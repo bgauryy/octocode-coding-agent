@@ -11,11 +11,10 @@ import { type SkillBatchDetails, skillReference } from "./batch.ts";
 import { skillHeader, skillInstructions, skillLoadSummary } from "./render.ts";
 
 /** What a batch call asked for, as its header shows it: each skill's name, a listed path shown as its folder's name. */
-function requestedNames(args: { name?: unknown; names?: unknown } | undefined): string[] {
-	const all = [
-		...(Array.isArray(args?.names) ? args.names : []),
-		...(typeof args?.name === "string" ? [args.name] : []),
-	].filter((value): value is string => typeof value === "string");
+function requestedNames(args: { names?: unknown } | undefined): string[] {
+	const all = [...(Array.isArray(args?.names) ? args.names : [])].filter(
+		(value): value is string => typeof value === "string",
+	);
 	return all
 		.map(skillReference)
 		.filter(Boolean)
@@ -23,11 +22,7 @@ function requestedNames(args: { name?: unknown; names?: unknown } | undefined): 
 }
 
 /** The row header: `Skill(alpha, beta)`. */
-export function batchHeader(
-	theme: Theme,
-	context: RenderContext,
-	args: { name?: unknown; names?: unknown } | undefined,
-): Component {
+export function batchHeader(theme: Theme, context: RenderContext, args: { names?: unknown } | undefined): Component {
 	return skillHeader(theme, context, requestedNames(args).join(", "));
 }
 
@@ -95,7 +90,7 @@ export function batchResult(
 
 /** The web and ACP view of a call: the skills in the title, a path block per loaded skill, a text block per failure. */
 export function batchDisplay(
-	args: { name?: unknown; names?: unknown } | undefined,
+	args: { names?: unknown } | undefined,
 	details: unknown,
 	text: string,
 ): Pick<ToolDisplay, "title" | "outcome" | "blocks"> {

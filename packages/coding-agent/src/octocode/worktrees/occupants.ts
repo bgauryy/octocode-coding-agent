@@ -41,8 +41,8 @@ export function innermostWorktree(roots: readonly string[], dir: string): string
 /**
  * Sorts live agents and tmux panes into the worktree each works in, keyed by the root as given. An agent belongs where
  * its `checkout` is (an isolated subagent reports its parent's checkout); a pane belongs to the innermost worktree holding
- * its current directory, unless an agent already names it. `unplaced`: agents in none of `roots`, such as rows of an
- * older build that recorded no checkout.
+ * its current directory, unless an agent already names it. `unplaced`: agents in none of `roots`, such as one that
+ * recorded no checkout.
  */
 export function placeOccupants(
 	roots: readonly string[],

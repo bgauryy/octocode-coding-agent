@@ -6,7 +6,9 @@
  *    "sizes": { "<group>": { "<tool>": { "bytes": <bytes>, "day": "<YYYY-MM-DD UTC>" } } },
  *    "snapshots": { "<group>": { "at": <ms>, "version": "<install>", "budget": <bytes>, "tools": ["<tool>"] } } }`
  *
- * `group` is `main` (a main or coordinator session) or `subagent`. `declared` (the tool was declared, or listed by name
+ * `group` is `main` (a main or coordinator session), `subagent`, or `subagent:<profile>` (a child started with that
+ * role; it counts in both groups, and the profile's counts answer for a tool once its sessions declared it 20 times,
+ * else the `subagent` counts do). `declared` (the tool was declared, or listed by name
  * to load on demand), `called`, `loaded` (the full description read through the `mcp` tool) and `used` (called or
  * loaded) count a session once; `refused` counts each call a deferred tool's schema rejected, so a tool whose callers
  * need more than one try stands out. A tool is `<server>/<tool>` or `native/<tool>`, as in `tool-use.json`.
@@ -23,9 +25,13 @@
  * no data (writes skip the fsync), and nothing here throws.
  */
 
-import { envFlag, SUBAGENT_ENV } from "./env.ts";
+import { AGENT_ROLE_ENV, envFlag, SUBAGENT_ENV } from "./env.ts";
 import {
+	countedGroups,
 	dayKey,
+	declaredDays,
+	isUsageGroup,
+	PROFILE_MIN_DECLARED,
 	emptyCounts,
 	load,
 	oldestDay,
@@ -41,7 +47,6 @@ import {
 } from "./usage-file.ts";
 
 export {
-	USAGE_GROUPS,
 	USAGE_RETENTION_DAYS,
 	type UsageByTool,
 	type UsageCounts,
@@ -53,16 +58,22 @@ export const USAGE_FILE_NAME = "tool-usage.json";
 /** A tool is promoted at this share of declaring sessions that called or loaded it... */
 export const PROMOTE_MIN_RATE = 0.1;
 /** ...once this many sessions of its role group declared it. Below it the tool has no verdict and keeps its default. */
-export const PROMOTE_MIN_DECLARED = 20;
+export const PROMOTE_MIN_DECLARED = PROFILE_MIN_DECLARED;
 /** A tool is also promoted when refusals exceed this many per session that used it. */
 export const PROMOTE_MAX_REFUSALS_PER_USE = 1;
 
 /** Bumps a recorder keeps while it cannot write; the oldest go first past this. */
 const MAX_PENDING = 512;
 
-/** The role group of the process the environment describes: a subagent child, else main. */
-export const usageGroupOf = (env: NodeJS.ProcessEnv = process.env): UsageGroup =>
-	envFlag(env, SUBAGENT_ENV) ? "subagent" : "main";
+/**
+ * The role group of the process the environment describes: `main`, a subagent child of a profile
+ * (`subagent:<profile>`), or a subagent whose role is not a plain profile name (`subagent`).
+ */
+export function usageGroupOf(env: NodeJS.ProcessEnv = process.env): UsageGroup {
+	if (!envFlag(env, SUBAGENT_ENV)) return "main";
+	const profile = `subagent:${env[AGENT_ROLE_ENV]?.toLowerCase() ?? ""}`;
+	return isUsageGroup(profile) ? profile : "subagent";
+}
 
 /** The counts of each tool in `group` over the retained days ending at `now`. Empty when there is no data. */
 export function usageCounts(file: string, group: UsageGroup, now: number = Date.now()): UsageByTool {
@@ -92,14 +103,72 @@ export function isPromoted(counts: UsageCounts): boolean {
 
 const rateOf = (counts: UsageCounts): number => (counts.declared > 0 ? counts.used / counts.declared : 1);
 
+/** A tool is demoted (listed by name and description only) below this share of declaring sessions... */
+export const DEMOTE_MAX_RATE = 0.02;
+/** ...and declared in full from this share (with few refusals). */
+export const FULL_MIN_RATE = 0.25;
+/** A demoted tool needs this many retained days of data before it is demoted the first time. */
+export const DEMOTE_MIN_DAYS = 3;
+/** A tool is declared in full only while refusals stay at or below this many per session that used it. */
+export const FULL_MAX_REFUSALS_PER_USE = 0.5;
+
+export interface TierThresholds {
+	demoteMaxRate: number;
+	fullMinRate: number;
+}
+export const DEFAULT_TIER_THRESHOLDS: TierThresholds = { demoteMaxRate: DEMOTE_MAX_RATE, fullMinRate: FULL_MIN_RATE };
+
 /**
- * The promoted tools of `group`, most used first (by rate, then name), kept while the sizes they add fit `budget`; a
- * tool that does not fit is skipped and smaller ones after it may still fit. Sorted by name. No budget keeps every one.
+ * Whether counts demote a tool: at least `PROMOTE_MIN_DECLARED` declaring sessions over `DEMOTE_MIN_DAYS` days, a rate
+ * below `demoteMaxRate` and no refusals. A tool already demoted stays so until its rate reaches `PROMOTE_MIN_RATE` (or
+ * a call is refused), so a rate between the two never flips it.
  */
-function promotedWithin(usage: UsageFile, group: UsageGroup, now: number, budget?: number): string[] {
-	const ranked = Object.entries(totals(usage, group, now))
-		.filter(([, counts]) => isPromoted(counts))
-		.sort(([a, x], [b, y]) => rateOf(y) - rateOf(x) || (a < b ? -1 : a > b ? 1 : 0));
+export function isDemoted(counts: UsageCounts, days: number, wasDemoted: boolean, rates: TierThresholds): boolean {
+	if (counts.declared < PROMOTE_MIN_DECLARED || counts.refused > 0 || isPromoted(counts)) return false;
+	if (wasDemoted) return true;
+	return days >= DEMOTE_MIN_DAYS && rateOf(counts) < rates.demoteMaxRate;
+}
+
+/** Whether counts declare a tool in full: a high enough rate over enough sessions, and few refusals per use. */
+export function isFull(counts: UsageCounts, rates: TierThresholds): boolean {
+	return (
+		counts.declared >= PROMOTE_MIN_DECLARED &&
+		counts.used > 0 &&
+		rateOf(counts) >= rates.fullMinRate &&
+		counts.refused / counts.used <= FULL_MAX_REFUSALS_PER_USE
+	);
+}
+
+/** What the counts of a role group decide for the tools of a session start: see `usageTiers`. */
+export interface UsageTiers {
+	/** Tools declared thin from the start, or in full when also in `full`; most used first within the budget. */
+	promoted: Set<string>;
+	/** The promoted tools declared in full. */
+	full: Set<string>;
+	/** Tools listed by name and description only; the caller leaves out the ones it never demotes (core, pinned). */
+	demoted: Set<string>;
+}
+
+const byName = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * The tiers the counts of `group` decide: promoted (>= 10%, or many refusals), the promoted ones in full, and the
+ * demoted. The promoted tools are the most used first, kept while the sizes they add fit `budget`; a tool that does not
+ * fit is skipped and smaller ones after it may still fit. Sorted by name. No budget keeps every one.
+ */
+function decide(
+	usage: UsageFile,
+	group: UsageGroup,
+	now: number,
+	rates: TierThresholds,
+	budget?: number,
+): { tools: string[]; full: string[]; demoted: string[] } {
+	const counts = totals(usage, group, now);
+	const days = declaredDays(usage, group, now);
+	const before = new Set(usage.snapshots[group]?.demoted);
+	const ranked = Object.entries(counts)
+		.filter(([, each]) => isPromoted(each))
+		.sort(([a, x], [b, y]) => rateOf(y) - rateOf(x) || byName(a, b));
 	const sizes = usage.sizes[group] ?? {};
 	let spent = 0;
 	const kept: string[] = [];
@@ -109,12 +178,19 @@ function promotedWithin(usage: UsageFile, group: UsageGroup, now: number, budget
 		spent += cost;
 		kept.push(name);
 	}
-	return kept.sort();
+	const demoted = Object.entries(counts)
+		.filter(([name, each]) => isDemoted(each, days.get(name) ?? 0, before.has(name), rates))
+		.map(([name]) => name);
+	return {
+		tools: kept.sort(),
+		full: kept.filter((name) => isFull(counts[name], rates)).sort(),
+		demoted: demoted.sort(),
+	};
 }
 
 /** The tools the counts of `group` promote, with no budget. Nothing when there is no data. */
 export function promotedTools(file: string, group: UsageGroup, now: number = Date.now()): Set<string> {
-	return new Set(promotedWithin(load(file), group, now));
+	return new Set(decide(load(file), group, now, DEFAULT_TIER_THRESHOLDS).tools);
 }
 
 export interface UsageSnapshotOptions {
@@ -122,48 +198,92 @@ export interface UsageSnapshotOptions {
 	version?: string;
 	/** Bytes the promoted tools' sizes may add up to; a snapshot computed under another budget is computed again. */
 	budget?: number;
+	/** The demotion rate (default `DEMOTE_MAX_RATE`); a snapshot computed under another is computed again. */
+	demoteMaxRate?: number;
+	/** The rate from which a tool is declared in full (default `FULL_MIN_RATE`); likewise. */
+	fullMinRate?: number;
 }
 
-/** Whether `saved` holds for `now`: computed the same UTC day, by the same install, under the same budget. */
-const holds = (saved: Snapshot, now: number, options: UsageSnapshotOptions): boolean =>
-	now >= saved.at &&
-	dayKey(saved.at) === dayKey(now) &&
-	(options.version === undefined || saved.version === undefined || saved.version === options.version) &&
-	(options.budget === undefined || saved.budget === undefined || saved.budget === options.budget);
+const ratesOf = (options: UsageSnapshotOptions): TierThresholds => ({
+	demoteMaxRate: options.demoteMaxRate ?? DEMOTE_MAX_RATE,
+	fullMinRate: options.fullMinRate ?? FULL_MIN_RATE,
+});
+
+/** Whether `saved` holds for `now`: computed the same UTC day, by the same install, under the same budget and rates. */
+const holds = (saved: Snapshot, now: number, options: UsageSnapshotOptions): boolean => {
+	const rates = ratesOf(options);
+	return (
+		now >= saved.at &&
+		dayKey(saved.at) === dayKey(now) &&
+		(options.version === undefined || saved.version === undefined || saved.version === options.version) &&
+		(options.budget === undefined || saved.budget === undefined || saved.budget === options.budget) &&
+		(saved.rates === undefined ||
+			(saved.rates.demoteMaxRate === rates.demoteMaxRate && saved.rates.fullMinRate === rates.fullMinRate))
+	);
+};
+
+const tiersOfSnapshot = (saved: Snapshot): UsageTiers => ({
+	promoted: new Set(saved.tools),
+	full: new Set(saved.full),
+	demoted: new Set(saved.demoted),
+});
 
 /**
- * The promotion snapshot for `group`: the saved one while it holds (same UTC day, install and budget), else the tools
- * the counts promote now within `options.budget`. A caller that names its `version` (a session deciding its tools)
- * saves a new one for the day's later sessions; one that names none (a settings view) only reads. Sessions read it once
- * at start and keep it.
+ * The tiers for `group`: the saved snapshot while it holds (same UTC day, install, budget and thresholds), else what the
+ * counts decide now. A caller that names its `version` (a session deciding its tools) saves a new snapshot for the
+ * day's later sessions; one that names none (a settings view) only reads. Sessions read it at their start and at a
+ * compaction, and keep it between: counts that change in the day never change a running session's tool list.
  */
+export function usageTiers(
+	file: string,
+	group: UsageGroup,
+	now: number = Date.now(),
+	options: UsageSnapshotOptions = {},
+): UsageTiers {
+	const usage = load(file);
+	const saved = usage.snapshots[group];
+	if (saved && holds(saved, now, options)) return tiersOfSnapshot(saved);
+	const { version, budget } = options;
+	const rates = ratesOf(options);
+	let decided = decide(usage, group, now, rates, budget);
+	if (version === undefined) return tiersOfDecision(decided);
+	try {
+		update(file, now, (latest) => {
+			// Another session saved one since: take it, so every session of the day declares the same tools.
+			const since = latest.snapshots[group];
+			if (since && holds(since, now, options)) {
+				decided = { tools: since.tools, full: since.full ?? [], demoted: since.demoted ?? [] };
+				return false;
+			}
+			decided = decide(latest, group, now, rates, budget);
+			latest.snapshots[group] = {
+				at: now,
+				version,
+				...(budget === undefined ? {} : { budget }),
+				rates,
+				...decided,
+			};
+		});
+	} catch {
+		// A hint: the next session computes it again.
+	}
+	return tiersOfDecision(decided);
+}
+
+const tiersOfDecision = (decided: { tools: string[]; full: string[]; demoted: string[] }): UsageTiers => ({
+	promoted: new Set(decided.tools),
+	full: new Set(decided.full),
+	demoted: new Set(decided.demoted),
+});
+
+/** The promoted tools of `usageTiers`: what declares thin from a session's start. */
 export function usageSnapshot(
 	file: string,
 	group: UsageGroup,
 	now: number = Date.now(),
 	options: UsageSnapshotOptions = {},
 ): Set<string> {
-	const usage = load(file);
-	const saved = usage.snapshots[group];
-	if (saved && holds(saved, now, options)) return new Set(saved.tools);
-	const { version, budget } = options;
-	let tools = promotedWithin(usage, group, now, budget);
-	if (version === undefined) return new Set(tools);
-	try {
-		update(file, now, (latest) => {
-			// Another session saved one since: take it, so every session of the day declares the same tools.
-			const since = latest.snapshots[group];
-			if (since && holds(since, now, options)) {
-				tools = since.tools;
-				return false;
-			}
-			tools = promotedWithin(latest, group, now, budget);
-			latest.snapshots[group] = { at: now, version, ...(budget === undefined ? {} : { budget }), tools };
-		});
-	} catch {
-		// A hint: the next session computes it again.
-	}
-	return new Set(tools);
+	return usageTiers(file, group, now, options).promoted;
 }
 
 interface PendingBump {
@@ -215,7 +335,9 @@ export class UsageRecorder {
 				this.#seen.add(key);
 				return true;
 			});
-			if (fresh.length > 0) this.#pending.push({ day: dayKey(now), group, name, kinds: fresh });
+			if (fresh.length > 0)
+				for (const each of countedGroups(group))
+					this.#pending.push({ day: dayKey(now), group: each, name, kinds: fresh });
 		}
 		this.#flush(now);
 	}
@@ -224,11 +346,12 @@ export class UsageRecorder {
 	recordSizes(sizes: Iterable<readonly [string, number]>, now: number = Date.now()): void {
 		const group = this.#group();
 		const day = dayKey(now);
-		for (const [name, bytes] of sizes) {
-			const key = `${group}\0${name}`;
-			if (this.#writtenSizes.get(key) !== `${bytes} ${day}`)
-				this.#pendingSizes.set(key, { group, name, size: { bytes, day } });
-		}
+		for (const [name, bytes] of sizes)
+			for (const each of countedGroups(group)) {
+				const key = `${each}\0${name}`;
+				if (this.#writtenSizes.get(key) !== `${bytes} ${day}`)
+					this.#pendingSizes.set(key, { group: each, name, size: { bytes, day } });
+			}
 		this.#flush(now);
 	}
 

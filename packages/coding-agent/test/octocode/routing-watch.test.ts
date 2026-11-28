@@ -36,6 +36,7 @@ describe("routing facts", () => {
 			],
 			small: "p/haiku",
 			medium: "p/sonnet",
+			large: "p/opus",
 			profiles: { researcher: "p/haiku:medium" },
 		});
 		// A provider that refused its credential is not offered.
@@ -61,6 +62,7 @@ describe("RoutingWatch", () => {
 		providers: providers.map((id) => ({ id, count })),
 		small,
 		medium: "p/sonnet",
+		large: "p/opus",
 		profiles: { researcher: `${small}:medium` },
 	});
 
@@ -99,7 +101,9 @@ describe("RoutingWatch", () => {
 		expect(notice).toContain(
 			"Providers (models that can run a task): `p` (2), `r` (2) (added `r`) (no longer available: `q`).",
 		);
-		expect(notice).toContain("`small` runs `r/tiny`; `medium` runs `p/sonnet`. Profiles: researcher `r/tiny:medium`.");
+		expect(notice).toContain(
+			"`small` runs `r/tiny`; `medium` runs `p/sonnet`; `large` runs `p/opus`. Profiles: researcher `r/tiny:medium`.",
+		);
 		expect(watch.notice(changed)).toBeUndefined();
 		watch.reset();
 		expect(watch.prompt(changed)).toBe(changed);
@@ -113,6 +117,7 @@ describe("RoutingWatch notice cause", () => {
 		providers: providers.map((id) => ({ id, count: 2 })),
 		small,
 		medium: "p/sonnet",
+		large: "p/opus",
 		profiles: { researcher: `${small}:medium` },
 	});
 
@@ -257,7 +262,7 @@ describe("coordinator prompt routing", () => {
 
 		const first = await start();
 		expect(first.prompt).toContain(
-			"- Models: you run `p/opus`; providers: `p` (3), `q` (1); `small`: `p/haiku`; `medium`: `p/sonnet`.",
+			"- Models: you run `p/opus`; providers: `p` (3), `q` (1); `small`: `p/haiku`; `medium`: `p/sonnet`; `large`: `p/opus`.",
 		);
 		expect(first.prompt).toContain("  - researcher (`p/haiku:medium`): Reads code");
 		expect(first.message).toBeUndefined();

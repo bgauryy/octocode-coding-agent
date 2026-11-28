@@ -147,7 +147,7 @@ export class SessionRegistry {
 
 	/**
 	 * Tells every attached session of the repository `repoKey` that the daemon changed its board, so each repaints its
-	 * footer counts. Fire and forget: a session that does not answer (an older build) keeps its counts until its next run.
+	 * footer counts. Fire and forget: a session that does not answer keeps its counts until its next run.
 	 */
 	boardChanged(repoKey: string): void {
 		for (const link of this.links.values())

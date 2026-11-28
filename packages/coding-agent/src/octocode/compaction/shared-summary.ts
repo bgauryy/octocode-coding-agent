@@ -25,6 +25,8 @@ import {
 import { CHARS_PER_TOKEN, charsToTokens, estimateContextTokens } from "@octocodeai/octocode-ai/utils/estimate";
 import { SUMMARY_CHECKPOINT_FORMAT, summarySizeTarget, TLDR_HEADING } from "../../core/compaction/summary-format.ts";
 import { computeFileLists, formatFileOperations } from "../../core/compaction/utils.ts";
+import { DEFAULT_SUMMARY_CHARS } from "../../core/compaction/settings.ts";
+import { boundSummary } from "../../core/compaction/summary-budget.ts";
 import { applyLedger, ledgerDetails, ledgerOf, ledgerPrompt } from "../../core/compaction/ledger.ts";
 import { splitSummary } from "../../core/compaction/summary-view.ts";
 import { errorMessage, isRecord } from "@octocodeai/octocode-contracts/guards";
@@ -201,6 +203,7 @@ export async function sharedSummary(
 		const cold = cacheCold || rewritten || historyPrefixRewritten(ctx.sessionManager);
 		if (speculative && cold) return fail("the request prefix is cold");
 		const ceiling = summaryCapTokens(model, preparation.settings.reserveTokens);
+		const summaryChars = preparation.settings.summaryChars ?? DEFAULT_SUMMARY_CHARS;
 		const target = summaryTargetTokens(ceiling);
 		// The earlier checkpoint's standing constraints and decisions, which code writes back (`ledger.ts`).
 		const ledger = ledgerOf(
@@ -210,7 +213,7 @@ export async function sharedSummary(
 			SHARED_SUMMARY_PROMPT,
 			boundaryNote(projection.entries, preparation.firstKeptEntryId),
 			// Every summary gets the size target: a first one without it ran past the cap on long sessions.
-			`${preparation.previousSummary === undefined ? "" : PREVIOUS_SUMMARY_NOTE} ${summarySizeTarget(target)}`.trim(),
+			`${preparation.previousSummary === undefined ? "" : PREVIOUS_SUMMARY_NOTE} ${summarySizeTarget(Math.min(target * CHARS_PER_TOKEN, summaryChars))}`.trim(),
 			archivedPreviousNote(projection.entries),
 			ledgerPrompt(ledger),
 			instructions,
@@ -292,6 +295,7 @@ export async function sharedSummary(
 		if (overCap(response, text, cap)) return fail("the reply was longer than the cap");
 		const lists = computeFileLists(preparation.fileOps);
 		const carried = applyLedger(text, ledger);
+		carried.text = boundSummary(carried.text, summaryChars);
 		return {
 			summary: `${carried.text}${formatFileOperations(lists.readFiles, lists.modifiedFiles)}`,
 			firstKeptEntryId: preparation.firstKeptEntryId,

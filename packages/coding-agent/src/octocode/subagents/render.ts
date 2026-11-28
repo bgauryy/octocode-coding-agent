@@ -180,7 +180,7 @@ interface AgentArgs {
 	profile?: string | undefined;
 	model?: string | undefined;
 	background?: boolean | undefined;
-	isolate?: boolean | undefined;
+	isolate?: string | boolean | undefined;
 }
 
 const argsOf = (context: RenderContext): AgentArgs => asRecord(context.args);

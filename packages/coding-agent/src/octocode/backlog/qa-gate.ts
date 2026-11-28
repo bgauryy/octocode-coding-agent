@@ -107,23 +107,19 @@ function refusal(ref: string, review: QaVerdictReview, version?: number): string
 	const now = version === undefined ? "" : ` The item is now at version ${version}: pass that, or none.`;
 	if (verdict === "Changes required")
 		return `${ref} was not completed: QA found changes required ${cost}: ${review.verdict.summary}${found}\nThe item stays ongoing: fix these, then mark it done again.${now}`;
-	return `${ref} was not completed: QA could not verify it ${cost}: ${review.verdict.summary}${found}\nThe item went back to the backlog with your claim released: run the missing checks (or have them run), then claim and complete it again.${now}`;
+	return `${ref} was not completed: QA could not verify it ${cost}: ${review.verdict.summary}${found}\nThe item stays ongoing: fix these, then mark it done again.${now}`;
 }
-
-/** Where a verdict that is not Ready sends the item: back to the holder to fix, or to the backlog when verification is incomplete. */
-export const sendBackState = (verdict: QaVerdictWord): "ongoing" | "backlog" =>
-	verdict === "Verification incomplete" ? "backlog" : "ongoing";
 
 /** The note of a review owed because no reviewer could start: says the cause and what happens next. */
 const owedNote = (cause: string): string =>
 	`${QA_OWED_PREFIX} the independent review did not run (${cause}); it reruns when a reviewer can start. The item is done on the holder's word until then.`;
 
-/** The write that sends an item back: a note, and for verification incomplete the backlog state (which also releases the claim). */
-export type QaSendBack = (ref: string, state: "ongoing" | "backlog", note: string) => Promise<number | undefined>;
+/** The write that sends an item back to its holder: the state `ongoing` and a note. */
+export type QaSendBack = (ref: string, note: string) => Promise<number | undefined>;
 
 /**
  * Applies a review before the completion is written; only a session that is not a subagent runs one (a subagent may not move an item to the backlog). A pass returns the note to record with the completion; a skip
- * or an unavailable reviewer returns a note saying so (the latter marks the review owed and never blocks the item); changes required and verification incomplete write their note through `sendBack`, then
+ * or an unavailable reviewer returns a note saying so (the latter marks the review owed and never blocks the item); a verdict that is not Ready writes their note through `sendBack`, then
  * throw the refusal the holder reads (so the holder is told in the same call that asked).
  */
 export async function applyReview(item: Item, review: QaReview, sendBack: QaSendBack): Promise<string> {
@@ -132,6 +128,6 @@ export async function applyReview(item: Item, review: QaReview, sendBack: QaSend
 	if ("unavailable" in review) return owedNote(review.unavailable);
 	const note = qaNote(review);
 	if (review.verdict.verdict === "Ready") return note;
-	const version = await sendBack(item.ref, sendBackState(review.verdict.verdict), note);
+	const version = await sendBack(item.ref, note);
 	throw new Error(refusal(item.ref, review, version));
 }

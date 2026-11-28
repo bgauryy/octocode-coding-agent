@@ -8,7 +8,7 @@ Bring the requested scope up to date with the code, live sessions and the user's
 
 1. Run `octocode backlog groom` with `bash` first. Judge its flagged stale claims, finished epics, gone paths, likely duplicates, and blocked or idle items before anything else; do not redo its mechanical checks.
 2. Take before-counts from `backlogPlan` `stat` or `list`; list the requested scope with `sort` `board`, `limit` 200 to judge rows the report did not flag.
-3. Run `agent` `coordinate` `list`. An item a live session or child holds is theirs: only `note` it or `message` the holder with a finding.
+3. Run `coordinate` `list`. An item a live session or child holds is theirs: only `note` it or `message` the holder with a finding.
 4. Read items in batches with `backlog` `get`: goal, why, paths, evidence, plan, notes, steps, prerequisites, and created, updated and claimed ages.
 5. For more than about 40 items, delegate read-only batches per [delegation](delegation.md); you apply every change.
 
@@ -41,7 +41,7 @@ Give each item one verdict with path:line, command output or report evidence; se
 
 ## 4. Assign
 
-Claim work you will do now; delegate with `agent` `task` `item`; message live holders rather than editing their claims; take over or release stale claims with a note. Promote ready, unowned items to todo. If one waits, note the decision, prerequisite or platform and use `notify` `on` `item.state` when another item unblocks it.
+Claim work you will do now; delegate with `agent` `item`; message live holders rather than editing their claims; take over or release stale claims with a note. Promote ready, unowned items to todo. If one waits, note the decision, prerequisite or platform and use `notify` `on` `item.state` when another item unblocks it.
 
 ## 5. Report
 

@@ -1,3 +1,4 @@
+import { splits } from "../shared/shell-words.ts";
 import type { ParsedCommand, ParsedShell } from "../shared/shell-commands.ts";
 
 /**
@@ -89,7 +90,15 @@ const WRITES_OR_RUNS: Record<string, RegExp> = {
 };
 
 /** A redirection that writes no file: a duplicated descriptor (`2>&1`) or output sent to `/dev/null`. */
-const HARMLESS_REDIRECT = /^(?:\d*>&\d+|(?:\d*|&)>>?\s*\/dev\/null)$/;
+const HARMLESS_REDIRECT = /^(?:\d*>&\d+|(?:\d*|&)>>?\s*\/dev\/null|\d*<\s*[^<>&(\s]\S*)$/;
+
+/**
+ * Whether a redirection writes no file and runs nothing: `HARMLESS_REDIRECT`, and for an input file no substitution
+ * in its name (`< $(cmd)`, `` < `cmd` ``, `< <(cmd)`): the name is computed by code the redirect does not show. A plain
+ * variable (`< $f`) only names what is read.
+ */
+const harmlessRedirect = (redirect: string): boolean =>
+	HARMLESS_REDIRECT.test(redirect.trim()) && !/\$\(|`|[<>]\(/.test(redirect);
 
 /** The words between the program and `--`, each as source text and as value: what an option test reads. */
 function optionWords(command: ParsedCommand): string[] {
@@ -104,12 +113,38 @@ function optionWords(command: ParsedCommand): string[] {
 	return found;
 }
 
-function allowedReader(command: ParsedCommand): boolean {
+/** Builtins that print or set a shell flag and write nothing: `shift`, `set +e`, `set -u`; not `set -o`, `set --`. */
+function harmlessBuiltin(name: string, args: Array<string | undefined>): boolean {
+	return name === "shift" || (name === "set" && args.every((arg) => arg !== undefined && /^[+-][eux]+$/.test(arg)));
+}
+
+/**
+ * A call of a function the line defines: its body is among the commands, each judged alone, so the call adds only what
+ * its words pass in (`"$@"`, `$1`): none may be, or split into, an option: no leading `-`, no whitespace, no unquoted expansion.
+ */
+function allowedCall(command: ParsedCommand, splitting: boolean): boolean {
+	return command.words.slice(1).every((word, at) => {
+		const literal = command.literals[at + 1];
+		// A literal word is one argument unless it holds whitespace (`$1` unquoted in the body would split it into options).
+		if (literal !== undefined) return !literal.startsWith("-") && !(splitting && /\s/.test(literal));
+		return !splits(word) && /^["']?[A-Za-z0-9_./~]/.test(word);
+	});
+}
+
+function allowedReader(command: ParsedCommand, functions: ReadonlySet<string>, splitting: boolean): boolean {
+	if (command.reads === true && !command.opaque && !FILTERS.has(command.literals[command.program ?? 0] ?? "")) {
+		return command.redirects.every(harmlessRedirect);
+	}
+	const called = command.literals[0];
+	if (command.program === 0 && called !== undefined && !command.opaque && command.redirects.every(harmlessRedirect)) {
+		if (functions.has(called)) return allowedCall(command, splitting);
+		if (harmlessBuiltin(called, command.literals.slice(1))) return true;
+	}
 	// The program is the first word: no assignment before it (`GIT_EXTERNAL_DIFF=x git diff`) and no wrapper.
 	if (command.program !== 0) return false;
 	const name = command.literals[0];
 	if (name === undefined) return false;
-	if (!command.redirects.every((redirect) => HARMLESS_REDIRECT.test(redirect.trim()))) return false;
+	if (!command.redirects.every(harmlessRedirect)) return false;
 	if (FILTERS.has(name)) {
 		if (command.opaque) return false;
 		return !FILTER_WRITES[name]?.(optionWords(command), command.literals.slice(1));
@@ -132,15 +167,22 @@ function allowedReader(command: ParsedCommand): boolean {
  * others (`ParsedShell`), so `$(sed -i …)` fails on its `sed`. An unparsed line is never allowed.
  */
 export function onlyAllowedReaders(parsed: ParsedShell | undefined): boolean {
-	if (!parsed || parsed.commands.length === 0 || parsed.functions.length > 0) return false;
-	return parsed.commands.every(checked);
+	if (!parsed || parsed.commands.length === 0) return false;
+	const functions = new Set(parsed.functions);
+	const splitting = splitsArguments(parsed.commands);
+	return parsed.commands.every((command) => checked(command, functions, splitting));
 }
 
 /**
- * The synthetic hidden-arithmetic command is no program and names no path: the permission policy keeps it opaque, but
- * the reservation gate has nothing to check in it (accepted risk, see the top of this file).
+ * The synthetic hidden-arithmetic command stands for arithmetic on a variable whose value the line does not show: bash
+ * evaluates that value, and a subscript in it runs a command (`n='a[$(cmd)]'; echo $((n))`). It is never a reader.
  */
-const checked = (command: ParsedCommand): boolean => command.hiddenArithmetic === true || allowedReader(command);
+const checked = (command: ParsedCommand, functions: ReadonlySet<string>, splitting: boolean): boolean =>
+	command.hiddenArithmetic !== true && allowedReader(command, functions, splitting);
+
+/** Whether a command of the line uses a positional parameter (`$1`, `$@`, `$*`) outside quotes, so a call's argument holding whitespace splits into words there. */
+const splitsArguments = (commands: readonly ParsedCommand[]): boolean =>
+	commands.some((command) => command.words.some((word) => /\$(?:[@*0-9]|\{[@*0-9])/.test(word) && splits(word)));
 
 /**
  * The first stage that keeps a line from `onlyAllowedReaders`, as the refusal names it; undefined when no single stage does.
@@ -149,7 +191,11 @@ const checked = (command: ParsedCommand): boolean => command.hiddenArithmetic ==
  */
 export function refusedStage(parsed: ParsedShell | undefined): { name: string; cause: string } | undefined {
 	if (!parsed?.commands.some((command) => command.hiddenArithmetic === true)) return undefined;
-	const stage = parsed?.commands.find((command) => !checked(command));
+	// A stage that is itself no reader is named first; the arithmetic only when nothing else stops the line.
+	const functions = new Set(parsed.functions);
+	const splitting = splitsArguments(parsed.commands);
+	const refused = parsed.commands.filter((command) => !checked(command, functions, splitting));
+	const stage = refused.find((command) => command.hiddenArithmetic !== true) ?? refused[0];
 	if (!stage) return undefined;
 	const text = stage.words.join(" ");
 	return {

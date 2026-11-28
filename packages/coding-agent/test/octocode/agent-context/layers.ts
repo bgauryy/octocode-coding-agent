@@ -1,3 +1,4 @@
+import { NATIVE_TOOL_TIERS } from "@octocodeai/octocode-contracts/config";
 import { isMcpTool } from "./analyze.ts";
 import type { AgentContext } from "./capture.ts";
 import { systemText } from "./render.ts";
@@ -89,4 +90,51 @@ export function measureLoads(context: AgentContext): Loads {
 		onDemand: tools.filter((tool) => tool.state === "onDemand").length,
 		fullBytes: tools.reduce((sum, tool) => sum + tool.fullBytes, 0),
 	};
+}
+
+/**
+ * Declaration bytes of one agent's first request by tier: native `core` tools (always full), native `common` tools in
+ * full or thin, MCP tools in full or thin (a measured total, not a list of names), and the name-and-description lines
+ * of the tools left undeclared (`listed`, in the `<tools>` section). `unknown` is a native tool with no tier.
+ */
+export interface TierBytes {
+	core: number;
+	commonFull: number;
+	commonThin: number;
+	mcpFull: number;
+	mcpThin: number;
+	/** Tools declared by name and description only. */
+	listed: { tools: number; bytes: number };
+	unknown: string[];
+}
+
+export function declarationByTier(context: AgentContext): TierBytes {
+	const thin = new Set((context.deferred ?? []).filter((tool) => tool.state === "deferred").map((tool) => tool.name));
+	const onDemand = new Set(
+		(context.deferred ?? []).filter((tool) => tool.state === "onDemand").map((tool) => tool.name),
+	);
+	const skills = skillListingBytes(context);
+	const result: TierBytes = {
+		core: 0,
+		commonFull: 0,
+		commonThin: 0,
+		mcpFull: 0,
+		mcpThin: 0,
+		listed: { tools: onDemand.size, bytes: 0 },
+		unknown: [],
+	};
+	for (const tool of context.tools) {
+		const size = declared(tool) - (tool.name === "skill" ? skills : 0);
+		if (isMcpTool(tool.name)) result[thin.has(tool.name) ? "mcpThin" : "mcpFull"] += size;
+		else if (NATIVE_TOOL_TIERS[tool.name] === "core") result.core += size;
+		else if (NATIVE_TOOL_TIERS[tool.name] === "common")
+			result[thin.has(tool.name) ? "commonThin" : "commonFull"] += size;
+		else result.unknown.push(tool.name);
+	}
+	const lines = systemText(context).split("\n");
+	for (const name of onDemand)
+		result.listed.bytes += lines
+			.filter((line) => line.startsWith(`- ${name}:`))
+			.reduce((n, line) => n + bytes(line), 0);
+	return result;
 }

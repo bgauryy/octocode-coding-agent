@@ -40,8 +40,7 @@ function lookUpFeatureCommand(runner: CommandLookup, text: string) {
 	if (!parsed) return undefined;
 	const command = runner.getCommand(parsed.name);
 	if (command) return { command, ...parsed };
-	// A retired form the terminal resolves to a built-in (`/mcp disable x` runs `/settings`) still reaches its
-	// own handler where that built-in is not available, so the handler can say where the command moved.
+	// An alias of a built-in that a feature registers under the typed name runs the feature's own handler.
 	const typed = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text.trim());
 	const typedCommand = typed && typed[1] !== parsed.name ? runner.getCommand(typed[1]) : undefined;
 	if (typed && typedCommand) return { command: typedCommand, name: typed[1], args: typed[2] ?? "" };

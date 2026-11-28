@@ -49,10 +49,13 @@ export interface ThroughputStore {
 }
 
 /** Synchronous shared reservations: unlike derived cool-down writes, admission cannot use the asynchronous DB writer. */
-function agentDbThroughputStore(env: NodeJS.ProcessEnv = process.env): ThroughputStore {
+export function agentDbThroughputStore(
+	env: NodeJS.ProcessEnv = process.env,
+	open: (env: NodeJS.ProcessEnv) => AgentDb = sharedAgentDb,
+): ThroughputStore {
 	let agent: AgentDb | undefined;
 	const db = () => {
-		if (!agent?.db.isOpen) agent = sharedAgentDb(env);
+		if (!agent?.db.isOpen) agent = open(env);
 		return agent.db;
 	};
 	return {
@@ -131,6 +134,9 @@ interface Reservation {
 	windowStart: number;
 	reservationId: string;
 }
+
+/** The longest a compaction summary request waits for its window before it is shed. */
+const COMPACTION_MAX_WAIT_MS = 5_000;
 
 export class ThroughputShedError extends Error {
 	override readonly name = "ThroughputShedError";
@@ -233,7 +239,9 @@ export function throughputStep(
 						const windowStart = Math.floor(now / THROUGHPUT_WINDOW_MS) * THROUGHPUT_WINDOW_MS;
 						const state = throughput.state(policy.key);
 						metrics.adaptiveScale = state.scale;
-						if (shedsAtScale(admission, state.scale)) {
+						// A compaction summary is shed on arrival only: once it is waiting, a later drop in capacity must not
+						// discard the time already spent.
+						if ((!waiting || priority !== "compaction") && shedsAtScale(admission, state.scale)) {
 							metrics.shed = true;
 							throw new ThroughputShedError(
 								`${priority} request shed for ${sentModel.id}: shared capacity is ${Math.round(state.scale * 100)}%.`,
@@ -263,6 +271,13 @@ export function throughputStep(
 							);
 						}
 						const remainingMs = Math.max(0, admitted.retryAt - now);
+						// The agent waits for a compaction summary: past a short wait, Octocode's default summary goes out instead.
+						if (priority === "compaction" && admitted.retryAt - waitStarted > COMPACTION_MAX_WAIT_MS) {
+							metrics.shed = true;
+							throw new ThroughputShedError(
+								`${priority} request shed for ${sentModel.id}: its window is full for ${admitted.retryAt - waitStarted}ms.`,
+							);
+						}
 						const maxWaitMs = options?.maxRetryDelayMs ?? DEFAULT_MAX_RETRY_DELAY_MS;
 						if (maxWaitMs > 0 && admitted.retryAt - waitStarted > maxWaitMs)
 							throw new Error(

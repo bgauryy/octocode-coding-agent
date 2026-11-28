@@ -1,4 +1,3 @@
-import type { SessionEntry } from "../../../core/session-manager.ts";
 import { fence, inlineCode, MESSAGE_LINES, oneLine, templateLine } from "../../history/archive/text.ts";
 import { isRecord } from "@octocodeai/octocode-contracts/guards";
 import { contentText, stringOrEmpty } from "../../shared/util.ts";
@@ -82,31 +81,8 @@ export const isoTime = (timestamp: unknown): string | undefined =>
 		? new Date(timestamp).toISOString().replace(/\.\d{3}Z$/, "Z")
 		: undefined;
 
-/** Legacy lookup, for a preparation that carries no entry ids: the session entry a summarized message came from. Messages are the entries' own objects unless a context edit copied them, so a copy is found by role, time and call. */
-export function entryIndex(entries: readonly SessionEntry[]): (message: unknown) => string | undefined {
-	const key = (message: Record<string, unknown>): string =>
-		`${stringOrEmpty(message.role)}|${String(message.timestamp)}|${stringOrEmpty(message.toolCallId)}${stringOrEmpty(message.customType)}`;
-	const byObject = new Map<unknown, string>();
-	const byKey = new Map<string, string>();
-	for (const entry of entries) {
-		const message: unknown =
-			entry.type === "message"
-				? entry.message
-				: entry.type === "custom_message"
-					? { role: "custom", customType: entry.customType, timestamp: Date.parse(entry.timestamp) }
-					: undefined;
-		if (!isRecord(message)) continue;
-		byObject.set(message, entry.id);
-		byKey.set(key(message), entry.id);
-	}
-	return (message) => byObject.get(message) ?? (isRecord(message) ? byKey.get(key(message)) : undefined);
-}
-
 /** The messages as the segment file shows them: one `### role · time · entry id` section each, in order. */
-export function renderMessages(
-	messages: readonly unknown[],
-	entryOf: ((message: unknown) => string | undefined) | ReadonlyArray<string | undefined>,
-): string {
+export function renderMessages(messages: readonly unknown[], entryIds: ReadonlyArray<string | undefined> = []): string {
 	return messages
 		.map((message, index) => {
 			const record = isRecord(message) ? message : { role: "unknown", value: message };
@@ -114,7 +90,7 @@ export function renderMessages(
 				record.role === "custom"
 					? `custom (${oneLine(stringOrEmpty(record.customType))})`
 					: oneLine(stringOrEmpty(record.role)) || "unknown";
-			const entry = typeof entryOf === "function" ? entryOf(message) : entryOf[index];
+			const entry = entryIds[index];
 			const heading = [
 				"###",
 				role,

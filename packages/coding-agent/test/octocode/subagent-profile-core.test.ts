@@ -46,7 +46,7 @@ describe("linger front matter", () => {
 		expect(tools).toEqual(expect.arrayContaining(["mcp__browser__open", "mcp__octocode__*", "web"]));
 		expect(tools).not.toContain("browser");
 		// Core tools: commands (still read-only through the permission gate), communication and history.
-		expect(tools).toEqual(expect.arrayContaining(["bash", "agent", "notify", "file"]));
+		expect(tools).toEqual(expect.arrayContaining(["bash", "agent", "coordinate", "sendMessage", "notify", "file"]));
 		expect(tools).not.toContain("task");
 	});
 });
@@ -65,6 +65,8 @@ describe("core tools of a subagent profile", () => {
 			"bash",
 			"file",
 			"agent",
+			"coordinate",
+			"sendMessage",
 			"notify",
 			"archive",
 			"memory",
@@ -78,6 +80,8 @@ describe("core tools of a subagent profile", () => {
 			"bash",
 			"file",
 			"agent",
+			"coordinate",
+			"sendMessage",
 			"notify",
 			"archive",
 			"memory",
@@ -92,6 +96,8 @@ describe("core tools of a subagent profile", () => {
 			"bash",
 			"file",
 			"agent",
+			"coordinate",
+			"sendMessage",
 			"notify",
 			"archive",
 			"memory",
@@ -99,7 +105,7 @@ describe("core tools of a subagent profile", () => {
 			...MCP_ACCESS_TOOLS,
 			"mcp__*",
 		]);
-		expect(CORE_TOOLS).toEqual(["file", "agent", "notify", "archive", "memory"]);
+		expect(CORE_TOOLS).toEqual(["file", "agent", "coordinate", "sendMessage", "notify", "archive", "memory"]);
 		expect(SHELL_TOOLS).toEqual(["bash"]);
 		expect(DEFAULT_CHILD_TOOLS).toEqual(["skill"]);
 	});
@@ -110,6 +116,8 @@ describe("core tools of a subagent profile", () => {
 			"agent*",
 			"file",
 			"bash",
+			"coordinate",
+			"sendMessage",
 			"notify",
 			"archive",
 			"memory",
@@ -124,6 +132,8 @@ describe("core tools of a subagent profile", () => {
 			"bash",
 			"file",
 			"agent",
+			"coordinate",
+			"sendMessage",
 			"notify",
 			"archive",
 			"memory",
@@ -192,6 +202,8 @@ describe("core tools of a subagent profile", () => {
 			"bash",
 			"file",
 			"agent",
+			"coordinate",
+			"sendMessage",
 			"notify",
 			"archive",
 			"memory",
@@ -251,10 +263,12 @@ describe("core tools of a subagent profile", () => {
 		};
 		try {
 			const active = await activeTools(profile("tools: file").tools);
-			expect(active).toEqual(expect.arrayContaining(["file", ...CORE_TOOLS, ...MCP_ACCESS_TOOLS]));
+			expect(active).toEqual(
+				expect.arrayContaining(["file", ...CORE_TOOLS.filter((tool) => tool !== "agent"), ...MCP_ACCESS_TOOLS]),
+			);
 			expect(active).not.toContain("mcp__octocode__hidden");
 			// The evidence for the addition: the bare allowlist loses the messaging tools.
-			expect(await activeTools("file")).not.toContain("agent");
+			expect(await activeTools("file")).not.toContain("sendMessage");
 		} finally {
 			vi.unstubAllEnvs();
 		}

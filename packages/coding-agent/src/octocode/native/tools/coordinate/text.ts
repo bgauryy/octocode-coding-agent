@@ -9,7 +9,7 @@ export interface CoordinateParams {
 	branch?: string;
 	goal?: string;
 	paths?: string[];
-	withinMinutes?: number;
+	since?: number;
 	limit?: number;
 	requests?: number;
 	reason?: string;

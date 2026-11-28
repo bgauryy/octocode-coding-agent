@@ -3,9 +3,10 @@ import type { MachineRule } from "../rules.ts";
 /**
  * How a rule tells its session: starts a turn, joins the next request, wakes only when paced (else a note), wakes only the
  * session that owns the cause (else records it in the ledger), or only records the alert in the ledger (its hook and room)
- * and shows it to the user once, when the model can do nothing about it.
+ * and shows it to the user once, when the model can do nothing about it. A pressure rule is `ledger` in `shadow` mode and a
+ * note (or a backlog item) in `on` mode: `ledger or note`.
  */
-type AttentionDelivery = "wake" | "note" | "wake or note" | "wake or ledger" | "ledger";
+type AttentionDelivery = "wake" | "note" | "wake or note" | "wake or ledger" | "ledger" | "ledger or note";
 
 export interface AttentionRule {
 	id: string;
@@ -43,6 +44,18 @@ export const ATTENTION_RULES = [
 	{ id: "compaction-prewarm", trigger: "compaction cycle", delivery: "ledger", settings: [] },
 	{ id: "idle-items", trigger: "main session settles", delivery: "wake", settings: [] },
 	{ id: "stalled-item", trigger: "once a minute while children run", delivery: "wake", settings: [] },
+	{
+		id: "recurring-errors",
+		trigger: "main session settles, at most every 6 hours",
+		delivery: "ledger or note",
+		settings: ["monitor.pressures.recurring-errors"],
+	},
+	{
+		id: "stuck",
+		trigger: "each tool result and reply",
+		delivery: "ledger or note",
+		settings: ["monitor.pressures.stuck"],
+	},
 ] as const satisfies readonly AttentionRule[];
 
 export type AttentionRuleId = (typeof ATTENTION_RULES)[number]["id"];

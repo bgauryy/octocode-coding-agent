@@ -35,14 +35,16 @@ describe("UI store binders follow the host's lifetime", () => {
 		const showStatus = vi.spyOn(host, "showStatus").mockImplementation(() => {});
 		const store = host.uiStore;
 
-		store.getState().takeSlot({});
-		expect(requestRender).toHaveBeenCalledTimes(1);
+		// A slot change draws nothing itself (its owner, dialog-slot.ts, asks for its own frame); a notice reaches the UI.
+		store.getState().setToolsExpanded(true);
+		expect(showStatus).toHaveBeenCalledTimes(1);
 
 		host.stop();
 		requestRender.mockClear();
+		showStatus.mockClear();
 		store.getState().clearSlot();
 		store.getState().setHideThinking(true);
-		store.getState().setToolsExpanded(true);
+		store.getState().setToolsExpanded(false);
 
 		expect(requestRender).not.toHaveBeenCalled();
 		expect(showStatus).not.toHaveBeenCalled();

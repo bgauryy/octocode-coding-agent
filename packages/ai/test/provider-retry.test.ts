@@ -167,3 +167,30 @@ describe("retryAfterMsFromError beyond fetch headers", () => {
 		expect(retryAfterMsFromError(Object.assign(new Error(message), { status: 429 }))).toBe(500);
 	});
 });
+
+describe("a 429 Retry-After at and past the cap", () => {
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	it("is waited out when it equals the cap", async () => {
+		vi.useFakeTimers();
+		const request = vi
+			.fn<() => Promise<string>>()
+			.mockRejectedValueOnce(providerError(429, { "retry-after": "60" }))
+			.mockResolvedValue("ok");
+		const result = retryProviderRequest(request, { maxRetries: 1 });
+		await vi.advanceTimersByTimeAsync(60_000);
+		await expect(result).resolves.toBe("ok");
+	});
+
+	it("is refused unsent past the cap, after the rate limit was reported so the cool-down is recorded", async () => {
+		const request = vi.fn<() => Promise<string>>().mockRejectedValue(providerError(429, { "retry-after": "3600" }));
+		const onRateLimit = vi.fn();
+		await expect(retryProviderRequest(request, { maxRetries: 3, onRateLimit })).rejects.toBeInstanceOf(
+			RetryDelayExceededError,
+		);
+		expect(onRateLimit).toHaveBeenCalledWith(3_600_000);
+		expect(request).toHaveBeenCalledTimes(1);
+	});
+});

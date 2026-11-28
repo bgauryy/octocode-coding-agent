@@ -73,7 +73,7 @@ export interface RunDetails {
 	notices?: ChildNotices;
 	/** Its saved conversation. */
 	session?: ChildSessionDetails;
-	/** Its questions to the parent (`agent` with type `message` with `replyRequired`), each with its answer and wait; set when the run ends, absent when it asked none. */
+	/** Its questions to the parent (`sendMessage` with `replyRequired`), each with its answer and wait; set when the run ends, absent when it asked none. */
 	asks?: Ask[];
 	/** Someone stopped the run; it is closing (the child, an isolated run's worktree). */
 	stopping?: boolean;
@@ -96,7 +96,7 @@ export interface RunDetails {
 	outcomeSource?: OutcomeSource;
 	/** Host-validated final JSON result, if the caller requested a result contract. */
 	structured?: StructuredResultV1;
-	/** The exact saved report version; absent in legacy session entries. */
+	/** The exact saved report version; absent from session entries written before reports were versioned. */
 	reportArtifact?: ReportArtifact;
 	/** The subagent's latest screenshot, saved to this path. */
 	shot?: string;
@@ -135,7 +135,7 @@ export interface ResultDetails {
 	/** The `⎿` line, e.g. `Done (name · 4 tool calls · ↑12k ↓2k · ≈$0.12 · 38s)`. */
 	summary: string;
 	durationMs?: number;
-	/** A stop someone asked for (`/agents kill`, `agent` with type `coordinate` and action `stop`): drawn as an outcome, not as a failure. */
+	/** A stop someone asked for (`/agents kill`, `coordinate` and action `stop`): drawn as an outcome, not as a failure. */
 	requested?: boolean;
 	/** The full prompt the subagent was given, shown when the report is expanded. */
 	task?: string;

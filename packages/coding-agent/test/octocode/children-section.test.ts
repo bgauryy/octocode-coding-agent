@@ -69,7 +69,7 @@ describe("the children section", () => {
 		const first = await s.start();
 		expect(first.children).toBeTruthy();
 		await s.call("bash", { command: "ls" });
-		await s.call("agent", { type: "coordinate", action: "list", reason: "who is here" });
+		await s.call("coordinate", { action: "list", reason: "who is here" });
 		expect((await s.next()).children).toBe(first.children);
 		expect((await s.start()).children).toBe(first.children);
 	});
@@ -78,7 +78,7 @@ describe("the children section", () => {
 		["a child task", { type: "task", goal: "g", task: "t" }],
 		["a batch of tasks", { type: "task", tasks: [{ goal: "g", task: "t" }] }],
 		["a message to an agent", { type: "message", to: "peer", message: "m" }],
-		["an outside agent", { type: "external", externalAction: "prompt", promptText: "p" }],
+		["an outside agent", { type: "external", action: "prompt", text: "p" }],
 		["a legacy envelope", { type: "task", input: { goal: "g", task: "t" } }],
 		["a call without a type", { goal: "g" }],
 	])("does not change the prompt after %s", async (_name, input) => {
@@ -107,7 +107,7 @@ describe("the children section", () => {
 	it("keeps the same bytes after a reset", async () => {
 		const s = session();
 		const first = await s.start();
-		await s.call("agent", { type: "task", goal: "g", task: "t" });
+		await s.call("agent", { goal: "g", task: "t" });
 		s.turn.reset();
 		expect((await s.start(resumed([]))).children).toBe(first.children);
 		s.turn.reset();
@@ -133,12 +133,12 @@ describe("the children section", () => {
 	it("is never sent where the rules do not apply: a subagent, or a session without the agent tool", async () => {
 		const child = session(true);
 		expect((await child.start()).children ?? "").toBe("");
-		await child.call("agent", { type: "message", to: "parent", message: "m" });
+		await child.call("sendMessage", { to: "parent", message: "m" });
 		expect((await child.next()).children ?? "").toBe("");
 
 		const bare = session();
 		expect((await bare.start({}, ["bash"])).children ?? "").toBe("");
-		await bare.call("agent", { type: "task", goal: "g", task: "t" });
+		await bare.call("agent", { goal: "g", task: "t" });
 		expect((await bare.next()).children ?? "").toBe("");
 	});
 });

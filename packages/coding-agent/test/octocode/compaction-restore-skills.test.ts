@@ -41,6 +41,7 @@ function restore(branch: unknown[], kept: unknown[] = [], options: { system?: st
 		options: unknown;
 	}> = [];
 	const api = asSetup({
+		getSettings: () => ({}),
 		sendMessage: (message: never, sendOptions: unknown) => void sent.push({ message, options: sendOptions }),
 	});
 	const ctx = {
@@ -49,6 +50,7 @@ function restore(branch: unknown[], kept: unknown[] = [], options: { system?: st
 		sessionManager: {
 			getBranch: () => branch,
 			buildSessionProjection: () => ({
+				messages: kept,
 				entries: kept.map((message, index) => ({ sourceEntry: { id: `k${index}` }, messages: [message] })),
 			}),
 		},
@@ -66,6 +68,18 @@ describe("skill pointers across compactions", () => {
 		expect(loadedSkills([], second)).toEqual([]);
 		// A load in the span summarized next starts the count again.
 		expect(loadedSkills([skillResult("review")], second)).toEqual(named("review"));
+	});
+
+	it("keeps a restored workflow across repeated compaction and still expires an unused pointer", () => {
+		let carried = loadedSkills([skillResult("review")]);
+		for (let cycle = 0; cycle < 4; cycle++) {
+			carried = loadedSkills(
+				[{ role: "custom", customType: RESTORED_SKILLS_TYPE, content: block("review", "RULES") }],
+				carried,
+			);
+			expect(carried).toEqual(named("review"));
+		}
+		expect(loadedSkills([], loadedSkills([], carried))).toEqual([]);
 	});
 
 	it("ages a recorded skill once for each later compaction that kept no record (the default summary)", () => {

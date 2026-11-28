@@ -42,7 +42,7 @@ export interface LaunchedDaemon {
 	/** The launch capability for the page fragment. */
 	token: string;
 	record: DaemonRecord;
-	/** The daemon's idle limit in minutes, as its health answer reports it; absent from an older daemon. */
+	/** The daemon's idle limit in minutes, as its health answer reports it. */
 	idleMinutes?: number;
 }
 

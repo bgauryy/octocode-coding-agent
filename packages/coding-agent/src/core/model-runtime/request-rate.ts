@@ -10,6 +10,7 @@
 import type { Api, LazyStreamObserver, Model, ProviderRequestOptions, RequestPriority } from "@octocodeai/octocode-ai";
 import { createAbortError, sleepUnlessAborted } from "@octocodeai/octocode-ai/utils/abort";
 import type { ModelsJsonProvider } from "../model-config.ts";
+import { SharedRequestRate } from "./shared-request-rate.ts";
 import { ThroughputShedError } from "./throughput-request.ts";
 
 export const REQUEST_RATE_WINDOW_MS = 60_000;
@@ -30,6 +31,12 @@ export interface RequestRateOptions {
 	onCooldownWait?: (wait: RequestRateWait | undefined) => void;
 }
 
+/** A slot taken in a window. `release` gives it back when the send it was taken for never went out. */
+export interface RequestSlot {
+	waitedMs: number;
+	release(): void;
+}
+
 /** Windows kept before idle ones are swept: one per session and provider in use. */
 const SWEEP_ABOVE = 64;
 
@@ -44,7 +51,12 @@ export class RequestRateWindows {
 
 	/** Takes a slot for `provider`, waiting while the window is full. Returns the ms waited. Rejects with the abort error. */
 	async admit(provider: string, limit: number, options: RequestRateOptions = {}): Promise<number> {
-		if (limit <= 0) return 0;
+		return (await this.take(provider, limit, options)).waitedMs;
+	}
+
+	/** Like {@link admit}, but the slot can be given back, so a send stopped after its slot was taken costs none. */
+	async take(provider: string, limit: number, options: RequestRateOptions = {}): Promise<RequestSlot> {
+		if (limit <= 0) return { waitedMs: 0, release: () => {} };
 		const key = options.sessionId === undefined ? provider : `${options.sessionId}\0${provider}`;
 		const background = options.requestPriority === "background";
 		const started = this.now();
@@ -56,10 +68,11 @@ export class RequestRateWindows {
 				if (this.sends.size > SWEEP_ABOVE) this.sweep(now);
 				const sends = this.sends.get(key) ?? [];
 				while (sends.length > 0 && sends[0] <= now - REQUEST_RATE_WINDOW_MS) sends.shift();
-				if (sends.length < (background && limit > 1 ? limit - 1 : limit)) {
+				// A background send never takes the last slot, so with a limit of 1 it is always shed.
+				if (sends.length < (background ? limit - 1 : limit)) {
 					sends.push(now);
 					this.sends.set(key, sends);
-					return Math.max(0, now - started);
+					return { waitedMs: Math.max(0, now - started), release: () => this.give(key, sends, now) };
 				}
 				if (background) {
 					throw new ThroughputShedError(
@@ -77,6 +90,13 @@ export class RequestRateWindows {
 		}
 	}
 
+	/** Removes one send made at `at`; a no-op once it left the window or was given back. */
+	private give(key: string, sends: number[], at: number): void {
+		const index = sends.indexOf(at);
+		if (index !== -1) sends.splice(index, 1);
+		if (sends.length === 0 && this.sends.get(key) === sends) this.sends.delete(key);
+	}
+
 	/** Drops windows whose last send left the window: sessions that ended or went quiet. */
 	private sweep(now: number): void {
 		for (const [key, sends] of this.sends) {
@@ -86,6 +106,25 @@ export class RequestRateWindows {
 }
 
 const requestRateWindows = new RequestRateWindows();
+const sharedRequestRate = new SharedRequestRate();
+
+/** The limits of one request: the per-session window and the machine-wide one; 0 or undefined turns a window off. */
+export interface RequestLimits {
+	session?: number;
+	shared?: number;
+}
+
+/** What the limits of a model's provider come from. */
+export interface RequestRateHost {
+	/** Sends per minute one session may make to the model's provider (models.json, else the settings default). */
+	requestsPerMinute?(model: Model<Api>): number | undefined;
+	/** Sends per minute every session on this machine may make to it together; undefined: no shared limit. */
+	sharedRequestsPerMinute?(model: Model<Api>): number | undefined;
+}
+
+export function requestLimits(host: RequestRateHost, model: Model<Api>): RequestLimits {
+	return { session: host.requestsPerMinute?.(model), shared: host.sharedRequestsPerMinute?.(model) };
+}
 
 /** A models.json limit for the model: its own entry or override, else its provider's. Undefined: none configured. */
 export function configuredRequestsPerMinute(
@@ -118,18 +157,33 @@ type Hooks = Pick<ProviderRequestOptions, "onPayload" | "onTransportRetry">;
 /**
  * The step for one request to `model`'s provider. `wrap` puts a slot in front of the hooks that start each physical
  * send; `observer` adds the time waited to the request trace's `throughput.gateWaitMs`, once the throughput step has
- * attached it. `limit` 0, or undefined, turns the window off.
+ * attached it. A limit of 0, or undefined, turns its window off. The session's slot is taken first, so a send waiting on
+ * the shared window holds no shared slot while it waits on its own.
  */
 export function requestRateStep(
 	model: Model<Api>,
 	options: RequestRateOptions | undefined,
-	limit: number | undefined,
+	limits: RequestLimits,
 	windows: RequestRateWindows = requestRateWindows,
+	shared: SharedRequestRate = sharedRequestRate,
 ): { wrap<T extends Hooks>(upstream: T): T; observer: LazyStreamObserver } {
 	let waitedMs = 0;
 	let reported = false;
-	const admit = async () => {
-		waitedMs += await windows.admit(model.provider, limit ?? 0, options);
+	/** Takes a slot, runs `next` (the steps that may still stop the send) and gives the slot back if it throws. */
+	const guarded = async <T>(next: () => Promise<T>): Promise<T> => {
+		const slot = await windows.take(model.provider, limits.session ?? 0, options);
+		waitedMs += slot.waitedMs;
+		let sharedSlot: { release(): void } | undefined;
+		try {
+			const taken = await shared.take(model.provider, limits.shared ?? 0, options);
+			sharedSlot = taken;
+			waitedMs += taken.waitedMs;
+			return await next();
+		} catch (error) {
+			slot.release();
+			sharedSlot?.release();
+			throw error;
+		}
 	};
 	const report = (message: { requestTrace?: { throughput?: { gateWaitMs: number } } } | undefined) => {
 		if (reported || !message?.requestTrace?.throughput) return;
@@ -144,16 +198,11 @@ export function requestRateStep(
 			return {
 				...upstream,
 				onPayload: async (payload, payloadModel) => {
-					if (firstPayload) {
-						firstPayload = false;
-						await admit();
-					}
-					return upstream.onPayload?.(payload, payloadModel);
+					if (!firstPayload) return upstream.onPayload?.(payload, payloadModel);
+					firstPayload = false;
+					return guarded(async () => upstream.onPayload?.(payload, payloadModel));
 				},
-				onTransportRetry: async () => {
-					await admit();
-					await upstream.onTransportRetry?.();
-				},
+				onTransportRetry: () => guarded(async () => upstream.onTransportRetry?.()),
 			};
 		},
 		observer: {

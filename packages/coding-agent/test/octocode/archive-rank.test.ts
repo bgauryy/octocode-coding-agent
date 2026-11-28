@@ -160,23 +160,20 @@ describe("archive keywords (BM25)", () => {
 	it("ranks a segment and the library by what the session said, not by the wording each of them repeats", async () => {
 		const cwd = repo();
 		// The messages as compaction files them: headings, tool lines and fences around their text.
-		const body = renderMessages(
-			[
-				{ role: "user", content: "plan the zeppelin hangar" },
-				{
-					role: "assistant",
-					content: [
-						{ type: "text", text: "I will check the roof" },
-						{ type: "toolCall", name: "bash", id: "c7", arguments: { path: "hangar" } },
-						{ type: "image" },
-					],
-				},
-				{ role: "toolResult", toolName: "bash", toolCallId: "c7", isError: true, content: "hangar: not found" },
-				{ role: "bashExecution", command: "df -h", exitCode: 1, output: "disk full" },
-				{ role: "assistant", content: "", errorMessage: "rate limited" },
-			],
-			() => undefined,
-		);
+		const body = renderMessages([
+			{ role: "user", content: "plan the zeppelin hangar" },
+			{
+				role: "assistant",
+				content: [
+					{ type: "text", text: "I will check the roof" },
+					{ type: "toolCall", name: "bash", id: "c7", arguments: { path: "hangar" } },
+					{ type: "image" },
+				],
+			},
+			{ role: "toolResult", toolName: "bash", toolCallId: "c7", isError: true, content: "hangar: not found" },
+			{ role: "bashExecution", command: "df -h", exitCode: 1, output: "disk full" },
+			{ role: "assistant", content: "", errorMessage: "rate limited" },
+		]);
 		writeSegment(
 			{
 				...segment("me"),

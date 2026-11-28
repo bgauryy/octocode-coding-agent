@@ -86,7 +86,7 @@ it("runs native tools and releases team resources across a real session reload",
 					fauxToolCall("agent", {
 						type: "coordinate",
 						action: "join",
-						joinGoal: "Verify native lifecycle",
+						goal: "Verify native lifecycle",
 						reason: "Register this session in the team",
 					}),
 					{

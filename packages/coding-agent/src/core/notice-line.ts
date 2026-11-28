@@ -21,7 +21,7 @@ export interface NoticeLine {
 	text: string;
 	/** `provider/id` of the model a `lean_prompt` line is about. */
 	model?: string;
-	/** What a `spend_limit` line is once about: the limit and its value (`maxCost=0.5`). */
+	/** What a `spend_limit` line is once about: the limit and its value (`cost.max=0.5`). */
 	key?: string;
 }
 

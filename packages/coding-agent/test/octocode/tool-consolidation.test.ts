@@ -1,17 +1,21 @@
 import { Type } from "typebox";
 import { describe, expect, it, vi } from "vitest";
-import { agentModes, agentOperation } from "../../src/octocode/native/tools/agent/tool.ts";
+import { agentSurface } from "../../src/octocode/native/tools/agent/tool.ts";
 import { shellScript } from "../../src/octocode/files/bash-jobs/shell.ts";
 import octocode from "../../src/octocode/index.ts";
+import { validateToolArguments } from "../../../ai/src/utils/validation.ts";
 import { fakeCtx, fakeHost } from "./fake-host.ts";
 import { tmp } from "./helpers.ts";
 
-describe("unified agent", () => {
-	it("retains the selected mode's renderer for live updates", async () => {
+const validate = (tool: any, args: Record<string, unknown>) =>
+	validateToolArguments(tool, { type: "toolCall", id: "c", name: tool.name, arguments: args as never });
+
+describe("agent tool family", () => {
+	it("passes a live update and the result of the registered tool through unchanged", async () => {
 		const fake = fakeHost();
-		const modes = agentModes();
+		const surface = agentSurface(fake.api);
 		const progress = { content: [{ type: "text" as const, text: "working" }], details: { elapsed: 1 } };
-		modes.collect({
+		surface.register({
 			name: "agent",
 			label: "Task",
 			description: "Task",
@@ -21,103 +25,81 @@ describe("unified agent", () => {
 				return progress;
 			},
 		});
-		modes.register(fake.api);
 		const update = vi.fn();
-		await fake.tools
+		const result = await fake.tools
 			.get("agent")!
-			.execute("id", { type: "task" }, new AbortController().signal, update, fakeCtx({ cwd: tmp() }));
-		expect(update).toHaveBeenCalledWith({ ...progress, details: { elapsed: 1, agentType: "task" } });
+			.execute("id", { reason: "r" }, new AbortController().signal, update, fakeCtx({ cwd: tmp() }));
+		expect(update).toHaveBeenCalledWith(progress);
+		expect(result).toEqual(progress);
 	});
 
-	it("dispatches validated mode inputs and preserves cancellation and errors", async () => {
+	it("registers each tool under its own name and runs it with the arguments it was sent", async () => {
 		const fake = fakeHost();
-		const modes = agentModes();
+		const surface = agentSurface(fake.api);
 		const execute = vi.fn(async (_id, _input, signal) => ({
 			content: [{ type: "text" as const, text: "failed" }],
 			isError: true,
 			details: { aborted: signal.aborted },
 		}));
-		modes.collect({
-			name: "externalAgent",
+		surface.register({
+			name: "sendMessage",
 			label: "external",
 			description: "External",
 			parameters: Type.Object({ action: Type.Literal("list") }),
 			execute,
 		});
-		modes.register(fake.api);
-		expect([...fake.tools.keys()]).toEqual(["agent"]);
-		const agent = fake.tools.get("agent")!;
+		expect([...fake.tools.keys()]).toEqual(["sendMessage"]);
+		expect(surface.has("sendMessage")).toBe(true);
+		expect(surface.has("agent")).toBe(false);
 		const signal = new AbortController().signal;
-		const result = await agent.execute(
-			"id",
-			{ type: "external", externalAction: "list" },
-			signal,
-			undefined,
-			fakeCtx({ cwd: tmp() }),
-		);
-		expect(execute).toHaveBeenCalledWith("id", { action: "list" }, signal, undefined, expect.anything());
-		expect(result).toMatchObject({ isError: true, details: { agentType: "external", aborted: false } });
-		await expect(
-			agent.execute(
-				"id",
-				{ type: "external", externalAction: "list", skills: ["release"] },
-				signal,
-				undefined,
-				fakeCtx({ cwd: tmp() }),
-			),
-		).rejects.toThrow("agent type external does not take skills");
-		await expect(agent.execute("id", { type: "task" }, signal, undefined, fakeCtx({ cwd: tmp() }))).rejects.toThrow(
-			"Unknown agent type task",
-		);
-		await expect(
-			agent.execute("id", { type: "external", externalAction: "spawn" }, signal, undefined, fakeCtx({ cwd: tmp() })),
-		).rejects.toThrow("Invalid agent external call");
-		expect(execute).toHaveBeenCalledTimes(1);
+		const result = await fake.tools
+			.get("sendMessage")!
+			.execute("id", { action: "list", reason: "r" }, signal, undefined, fakeCtx({ cwd: tmp() }));
+		expect(execute).toHaveBeenCalledWith("id", { action: "list", reason: "r" }, signal, undefined, expect.anything());
+		expect(result).toMatchObject({ isError: true, details: { aborted: false } });
+		expect(() =>
+			validate(fake.tools.get("sendMessage"), { action: "list", reason: "r", skills: ["release"] }),
+		).toThrow();
+		expect(() => validate(fake.tools.get("sendMessage"), { action: "spawn", reason: "r" })).toThrow();
 	});
 
-	it("validates mode input like a directly registered tool: coercion, optional nulls and a named field", async () => {
+	it("refuses to register a tool twice", () => {
+		const surface = agentSurface(fakeHost().api);
+		const tool = { name: "agent", label: "a", description: "a", parameters: Type.Object({}), execute: vi.fn() };
+		surface.register(tool);
+		expect(() => surface.register(tool)).toThrow("registered twice");
+	});
+
+	it("validates input like a directly registered tool: coercion, optional nulls and a named field", async () => {
 		const fake = fakeHost();
-		const modes = agentModes();
+		const surface = agentSurface(fake.api);
 		const execute = vi.fn(async (_id, input) => ({
 			content: [{ type: "text" as const, text: "ok" }],
 			details: { input },
 		}));
-		modes.collect({
+		surface.register({
 			name: "agent",
 			label: "Task",
 			description: "Task",
 			parameters: Type.Object({ task: Type.String(), background: Type.Optional(Type.Boolean()) }),
 			execute,
 		});
-		modes.register(fake.api);
 		const agent = fake.tools.get("agent")!;
-		const call = (fields: Record<string, unknown>) =>
-			agent.execute(
-				"id",
-				{ type: "task", ...fields },
-				new AbortController().signal,
-				undefined,
-				fakeCtx({ cwd: tmp() }),
-			);
-		await call({ task: "a", background: "true" });
-		expect(execute).toHaveBeenLastCalledWith(
-			"id",
-			{ task: "a", background: true },
-			expect.anything(),
-			undefined,
-			expect.anything(),
-		);
-		await call({ task: "b", background: null });
-		expect(execute).toHaveBeenLastCalledWith("id", { task: "b" }, expect.anything(), undefined, expect.anything());
-		await expect(call({ background: true })).rejects.toThrow(/Invalid agent task call[\s\S]*task/);
+		expect(validate(agent, { task: "a", background: "true", reason: "r" })).toEqual({
+			task: "a",
+			background: true,
+			reason: "r",
+		});
+		expect(validate(agent, { task: "b", background: null, reason: "r" })).toEqual({ task: "b", reason: "r" });
+		expect(() => validate(agent, { background: true, reason: "r" })).toThrow(/task/);
 	});
 
-	it("gives a mode's renderers its own arguments as context.args, also for an error", () => {
+	it("gives a tool's renderers its own arguments as context.args, also for an error", () => {
 		const fake = fakeHost();
-		const modes = agentModes();
+		const surface = agentSurface(fake.api);
 		const seen: unknown[] = [];
 		const component = { render: () => [], invalidate() {} } as never;
-		modes.collect({
+		surface.register({
 			name: "sendMessage",
 			label: "Message",
 			description: "Message",
@@ -126,23 +108,11 @@ describe("unified agent", () => {
 			renderCall: (_args, _theme, context) => (seen.push(context.args), component),
 			renderResult: (_result, _options, _theme, context) => (seen.push(context.args), component),
 		});
-		modes.register(fake.api);
-		const agent = fake.tools.get("agent")!;
-		const args = { type: "message", to: "inky" };
-		agent.renderCall(args, {}, { args });
-		// A thrown error has no agentType in its details; the call's type still selects the mode's renderer.
-		agent.renderResult({ content: [{ type: "text", text: "boom" }], details: {}, isError: true }, {}, {}, { args });
+		const message = fake.tools.get("sendMessage")!;
+		const args = { to: "inky" };
+		message.renderCall(args, {}, { args });
+		message.renderResult({ content: [{ type: "text", text: "boom" }], details: {}, isError: true }, {}, {}, { args });
 		expect(seen).toEqual([{ to: "inky" }, { to: "inky" }]);
-		// An old `models` call has no mode now: its result renders as its text.
-		const old = { type: "models", input: { query: "opus" } };
-		const row = agent.renderResult(
-			{ content: [{ type: "text", text: "listing" }], details: { agentType: "models" } },
-			{},
-			{},
-			{ args: old },
-		);
-		expect(row.render(80).join("\n")).toContain("listing");
-		expect(agent.renderCall(old, {}, { args: old }).render(80).join("\n")).toContain("Agent models");
 	});
 
 	it("lists the commands this session registered in /status, not a fixed set", async () => {
@@ -159,44 +129,17 @@ describe("unified agent", () => {
 		for (const name of [...native, "mcp"]) expect(line).toContain(`/${name}`);
 	});
 
-	it("keeps only communication modes in a child without an installed runner", async () => {
+	it("keeps only coordination and messaging in a child without an installed runner", async () => {
 		vi.stubEnv("OCTOCODE_SUBAGENT", "1");
 		vi.stubEnv("PATH", tmp());
 		try {
 			const fake = fakeHost();
 			await octocode(fake.api);
-			expect(fake.tools.get("agent").parameters.properties.type.enum).toEqual(["coordinate", "message"]);
-			expect(fake.tools.has("models")).toBe(false);
-			for (const old of ["externalAgent", "coordinate", "sendMessage", "read", "powershell"])
-				expect(fake.tools.has(old)).toBe(false);
+			for (const name of ["coordinate", "sendMessage"]) expect(fake.tools.has(name)).toBe(true);
+			for (const name of ["agent", "models", "read", "powershell"]) expect(fake.tools.has(name)).toBe(false);
 		} finally {
 			vi.unstubAllEnvs();
 		}
-	});
-
-	it("gives domain policy each type's tool name and own arguments", () => {
-		const op = (input: Record<string, unknown>) => agentOperation({ toolName: "agent", toolCallId: "id", input });
-		expect(
-			op({ type: "external", externalAction: "prompt", connection: "r", promptText: "data", reason: "ask" }),
-		).toEqual({
-			toolName: "externalAgent",
-			toolCallId: "id",
-			input: { action: "prompt", id: "r", text: "data", reason: "ask" },
-		});
-		expect(op({ type: "coordinate", action: "stop", subagent: "kid", joinGoal: "g" })).toMatchObject({
-			toolName: "coordinate",
-			input: { action: "stop", id: "kid", goal: "g" },
-		});
-		expect(op({ type: "task", task: "t", profile: "reviewer" })).toMatchObject({
-			toolName: "agent",
-			input: { task: "t", profile: "reviewer" },
-		});
-		expect(op({ type: "message", to: "parent", message: "m" })).toMatchObject({
-			toolName: "sendMessage",
-			input: { to: "parent", message: "m" },
-		});
-		// No mode: the call stays the public `agent` call.
-		expect(op({ type: "models" })).toMatchObject({ toolName: "agent" });
 	});
 });
 

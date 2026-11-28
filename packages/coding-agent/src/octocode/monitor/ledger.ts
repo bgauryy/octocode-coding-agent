@@ -9,6 +9,14 @@ export interface Attention {
 	subject?: string;
 	/** When it tripped (epoch ms); the time of recording when absent. */
 	at?: number;
+	/** `pressure` for a pressure rule's reading (`monitor/attention/pressure.ts`); absent for the other rules. */
+	alertKind?: "pressure";
+	/** Whether the alert may start a turn. A pressure alert never does. */
+	wakes?: boolean;
+	/** A pressure rule's mode when it fired: `shadow` records only, `on` acted. */
+	mode?: "shadow" | "on";
+	/** What a pressure rule recorded about the reading, secrets redacted. */
+	sample?: string;
 }
 
 export interface RuleState {

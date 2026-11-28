@@ -15,14 +15,11 @@ vi.mock("../../src/config.ts", async (original) => ({
 useScriptedChild();
 
 describe("isolated subagents and /agents merge", () => {
-	it("requires isolation for a working-copy snapshot and leaves a dirty parent untouched", async () => {
+	it("starts a working-copy snapshot with isolate copy and leaves a dirty parent untouched", async () => {
 		const dir = repo();
 		const s = setup(dir);
-		await expect(s.run({ task: "report quickly", workingCopy: true })).rejects.toThrow(
-			"workingCopy requires isolate: true",
-		);
 		fs.writeFileSync(path.join(dir, "parent.txt"), "dirty parent\n");
-		const result = await s.run({ task: "edit a file", isolate: true, workingCopy: true });
+		const result = await s.run({ task: "edit a file", isolate: "copy" });
 		const id = result.details.id as string;
 		expect(result.content[0].text).toContain(`/agents merge ${id}`);
 		expect(fs.readFileSync(path.join(dir, "parent.txt"), "utf8")).toBe("dirty parent\n");
@@ -40,7 +37,7 @@ describe("isolated subagents and /agents merge", () => {
 			type: "warning",
 		});
 
-		const result = await s.run({ task: "edit a file", isolate: true });
+		const result = await s.run({ task: "edit a file", isolate: "worktree" });
 		const id = result.details.id as string;
 		expect(result.content[0].text).toContain(`/agents merge ${id}`);
 		expect(fs.existsSync(path.join(dir, "child.txt"))).toBe(false);
@@ -54,9 +51,9 @@ describe("isolated subagents and /agents merge", () => {
 		expect(s.ctx.ui.notes.at(-1)!.type).toBe("error");
 
 		// Background isolated runs report the outcome in their message: child.txt is already merged, so nothing changed.
-		await s.run({ task: "edit in background", isolate: true, background: true });
+		await s.run({ task: "edit in background", isolate: "worktree", background: true });
 		await vi.waitFor(() => expect(s.sent.at(-1)?.message.content).toMatch(/reported done[\s\S]*changed no files/));
-		await expect(s.run({ task: "fail isolated", isolate: true })).rejects.toThrow(
+		await expect(s.run({ task: "fail isolated", isolate: "worktree" })).rejects.toThrow(
 			/Subagent failed \(startup\): exited with code 3/,
 		);
 		await s.emit("session_start", {}, s.ctx);
@@ -74,7 +71,7 @@ describe("isolated subagents and /agents merge", () => {
 			const s = setup(dir);
 			const controller = new AbortController();
 			const updates: Array<{ details: { toolCalls: number } }> = [];
-			const running = s.run({ task: "slow isolated", isolate: true }, controller.signal, (update) =>
+			const running = s.run({ task: "slow isolated", isolate: "worktree" }, controller.signal, (update) =>
 				updates.push(update as never),
 			);
 			// The child is running its command, so the abort stops a live process rather than the launch.
@@ -91,7 +88,7 @@ describe("isolated subagents and /agents merge", () => {
 			const s = setup(dir);
 			const controller = new AbortController();
 			controller.abort();
-			await expect(s.run({ task: "slow isolated", isolate: true }, controller.signal)).rejects.toThrow();
+			await expect(s.run({ task: "slow isolated", isolate: "worktree" }, controller.signal)).rejects.toThrow();
 			expect(leftovers(dir)).toEqual([]);
 			expect(git(dir, "worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(1);
 		}, 30_000);
@@ -99,7 +96,7 @@ describe("isolated subagents and /agents merge", () => {
 		it("removes the worktree of a background run that /agents kill stops", async () => {
 			const dir = repo();
 			const s = setup(dir);
-			const started = await s.run({ task: "slow isolated", isolate: true, background: true });
+			const started = await s.run({ task: "slow isolated", isolate: "worktree", background: true });
 			const id = started.details.id as string;
 			await vi.waitFor(() => expect(leftovers(dir).length).toBeGreaterThan(0));
 			await s.commands.get("agents").handler(`kill ${id}`, s.ctx);
@@ -114,8 +111,8 @@ describe("isolated subagents share the leading prompt", () => {
 	it("passes the main checkout as the prompt root and names the worktree in the task", async () => {
 		const dir = repo();
 		const s = setup(dir);
-		const a = reportOf((await s.run({ task: "report one", isolate: true })).content[0].text);
-		const b = reportOf((await s.run({ task: "report two", isolate: true })).content[0].text);
+		const a = reportOf((await s.run({ task: "report one", isolate: "worktree" })).content[0].text);
+		const b = reportOf((await s.run({ task: "report two", isolate: "worktree" })).content[0].text);
 		// The real cwd (tools, permissions) is each worktree; only the prompt text names the main checkout.
 		expect(a.cwd).not.toBe(b.cwd);
 		// The child's cwd is the resolved path of its worktree (a symlinked temp directory differs in its prefix).
@@ -135,7 +132,7 @@ describe("trust for isolated subagents", () => {
 	it("never hands trust down by environment, and a session nobody can ask creates no worktree", async () => {
 		const trusted = repo();
 		const s = setup(trusted);
-		const facts = reportOf((await s.run({ task: "report", isolate: true })).content[0].text);
+		const facts = reportOf((await s.run({ task: "report", isolate: "worktree" })).content[0].text);
 		expect(facts).toMatchObject({ workspace: trusted });
 
 		const undecided = repo();
@@ -147,12 +144,12 @@ describe("trust for isolated subagents", () => {
 		git(undecided, "add", "-A");
 		git(undecided, "commit", "-q", "-m", "hooks");
 		const u = setup(undecided);
-		const child = reportOf((await u.run({ task: "report", isolate: true })).content[0].text);
+		const child = reportOf((await u.run({ task: "report", isolate: "worktree" })).content[0].text);
 		expect(child).toMatchObject({ workspace: undecided });
 
 		// No UI to ask and no `--trust`: the worktree is refused before it is created.
 		const headless = setup(repo(), false);
-		await expect(headless.run({ task: "report", isolate: true })).rejects.toThrow(/--trust/u);
+		await expect(headless.run({ task: "report", isolate: "worktree" })).rejects.toThrow(/--trust/u);
 	}, 30_000);
 });
 
@@ -163,8 +160,8 @@ describe("a start that fails after the child joined its step's group", () => {
 		try {
 			// No UI to ask and no `--trust`: the worktree is refused inside the start, after the claim joined the group.
 			const headless = setup(repo(), false);
-			await expect(headless.run({ task: "report", isolate: true })).rejects.toThrow(/--trust/u);
-			await expect(headless.run({ task: "report", isolate: true, background: true })).rejects.toThrow(/--trust/u);
+			await expect(headless.run({ task: "report", isolate: "worktree" })).rejects.toThrow(/--trust/u);
+			await expect(headless.run({ task: "report", isolate: "worktree", background: true })).rejects.toThrow(/--trust/u);
 			const joined = join.mock.calls.map(([id]) => id);
 			expect(joined).toHaveLength(2);
 			for (const id of joined) expect(leave.mock.calls.map(([left]) => left)).toContain(id);

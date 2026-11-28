@@ -1,4 +1,3 @@
-import { agentCall } from "../child-sessions/agent-call.ts";
 import { fileChanges } from "../tool-input/file-input.ts";
 import { visibleWidth } from "@octocodeai/octocode-tui";
 import { redactSecrets, sanitizeTerminalText } from "@octocodeai/octocode-common/sanitize";
@@ -45,7 +44,7 @@ function safeText(text: string): string {
  * whose input has a `queries` array) with the count of the others, else the top-level argument `toolHint` picks.
  */
 export function callTarget(name: string, args: unknown): { hint: string; more: number } {
-	const input = name === "agent" ? agentCall(args).input : asRecord(args);
+	const input = asRecord(args);
 	if (shortToolName(name) === "agent" && typeof input.goal === "string") return { hint: safeText(input.goal), more: 0 };
 	const queries =
 		name === "file" ? fileChanges(input) : Array.isArray(input.queries) ? input.queries.filter(isRecord) : [];

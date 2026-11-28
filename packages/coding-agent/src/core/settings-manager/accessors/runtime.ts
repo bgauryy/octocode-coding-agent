@@ -4,7 +4,7 @@ import { builtInCompactionSettings } from "../../compaction/settings.ts";
 import { DEFAULT_HTTP_IDLE_TIMEOUT_MS } from "../../http-dispatcher.ts";
 import { limitsModelKey, type ResolvedLimits, resolveLimits } from "../../limits.ts";
 import { FALLBACK_ON_CLASSES, type FallbackOnClass, SETTINGS_DEFAULTS } from "../../settings-defaults.ts";
-import type { CacheWarmingMode } from "../../settings-schema.ts";
+import type { CacheWarmingMode, Settings } from "../../settings-schema.ts";
 import type { SmartRouterOptions } from "../../smart-router/index.ts";
 import type { CompactionPolicyModel, RetrySettings, RuntimeSettingsApi } from "../api/runtime.ts";
 import { CACHE_WARMING_MODES } from "../constants.ts";
@@ -186,10 +186,31 @@ export abstract class RuntimeSettingsAccessors extends ModelSettingsAccessors im
 	}
 
 	getRequestsPerMinute(): number {
-		const limit = this.settings.requestsPerMinute;
-		return typeof limit === "number" && Number.isInteger(limit) && limit >= 0
-			? limit
-			: SETTINGS_DEFAULTS.requestsPerMinute;
+		// An invalid merged (project or override) value falls back to the global one, not past it to the default.
+		const valid = (limit: unknown): limit is number =>
+			typeof limit === "number" && Number.isInteger(limit) && limit >= 0;
+		return (
+			[this.settings.requestsPerMinute, this.globalSettings.requestsPerMinute].find(valid) ??
+			SETTINGS_DEFAULTS.requestsPerMinute
+		);
+	}
+
+	getRequestsPerMinuteShared(): number | undefined {
+		const limit = this.settings.requestsPerMinuteShared;
+		return typeof limit === "number" && Number.isInteger(limit) && limit >= 0 ? limit : undefined;
+	}
+
+	setRequestsPerMinute(scope: "global" | "project", limit: number | undefined): void {
+		if (limit !== undefined && (!Number.isInteger(limit) || limit < 0))
+			throw new RangeError("requestsPerMinute must be an integer of 0 or more");
+		const update = (settings: Settings) => {
+			if (limit === undefined) delete settings.requestsPerMinute;
+			else settings.requestsPerMinute = limit;
+		};
+		if (scope === "project") return this.updateProjectSettings("requestsPerMinute", update);
+		update(this.globalSettings);
+		this.markModified("requestsPerMinute");
+		this.save();
 	}
 
 	getProviderRetrySettings(): { timeoutMs?: number; maxRetries?: number; maxRetryDelayMs: number } {

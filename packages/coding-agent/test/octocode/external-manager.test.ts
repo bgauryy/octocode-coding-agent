@@ -13,6 +13,7 @@ import {
 } from "../../src/octocode/external/manager.ts";
 import type { ExternalBackend, ExternalReply } from "@octocodeai/octocode-contracts/external";
 import type { ExternalInfo, ExternalParams } from "../../src/octocode/external/protocol.ts";
+import { externalCall } from "./external-call.ts";
 import { externalFailure, registerExternal } from "../../src/octocode/external/register.ts";
 import { Subcommands } from "../../src/octocode/shared/commands.ts";
 import { withDialog } from "../../src/octocode/shared/locks.ts";
@@ -500,9 +501,8 @@ describe("external manager policy and lifecycle", () => {
 		commands.register(fake.api);
 		const journal = join(state.cwd, "acp-events.jsonl");
 		const fixture = fileURLToPath(new URL("./fixtures/external-acp-agent.mjs", import.meta.url));
-		const tool = fake.tools.get("externalAgent")!;
-		const connected = await tool.execute(
-			"connect-tool",
+		const connected = await externalCall(
+			manager,
 			{
 				action: "connect",
 				id: "permission-agent",
@@ -513,9 +513,8 @@ describe("external manager policy and lifecycle", () => {
 				args: [fixture, "permission", journal],
 				timeoutMs: 5000,
 			},
-			new AbortController().signal,
-			undefined,
 			state.ctx,
+			new AbortController().signal,
 		);
 		expect(connected.details).toMatchObject({ id: "permission-agent", sessionId: "fixture-session" });
 		await fake.commands

@@ -109,7 +109,10 @@ export function completionField(description: string) {
 				lesson: { type: "string" },
 				replaces: { type: "integer", description: "Id to correct" },
 				operationKey: { type: "string", description: "Retry key" },
-				receipt: { type: "string", description: "receipt id or latest" },
+				receipt: {
+					type: "string",
+					description: "id, latest or none: <why>",
+				},
 			},
 			additionalProperties: false,
 			description,

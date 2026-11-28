@@ -1,0 +1,1 @@
+[{{id}}] Some subagent routes run below the thinking level they ask for. {{lines}} Tasks on these routes think less than their profile says; tell the user if a task needs more. `models` with `routes` set lists them.

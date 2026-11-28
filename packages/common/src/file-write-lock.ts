@@ -82,7 +82,7 @@ const syncLockIdentity = (lockfilePath: string) =>
 /**
  * Run the synchronous `update` holding `file`'s `proper-lockfile` lock (`lockfilePath`, default `<file>.lock`). Waiters
  * retry for about `attempts` × 20ms and then fail with `ELOCKED`; a matching owner record protects a stalled live holder.
- * A legacy holder without a matching record may be taken over after `proper-lockfile`'s stale limit (10s):
+ * A holder without a matching record may be taken over after `proper-lockfile`'s stale limit (10s):
  * `assertHeld` then throws `ECOMPROMISED`, so call it right before writing, and the release leaves the successor's lock
  * in place instead of removing it.
  */

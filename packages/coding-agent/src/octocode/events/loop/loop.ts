@@ -158,7 +158,7 @@ export class EventLoop<C = undefined> {
 		return taken;
 	}
 
-	/** A state input from the host: a run started or ended, the context neared its limit, a lock was taken. */
+	/** A state input from the host: a run started or ended, a lock was taken. */
 	signal(input: LoopInput): LoopState {
 		if (input === "run_start") {
 			this.runActive = true;
@@ -175,14 +175,7 @@ export class EventLoop<C = undefined> {
 
 	/** Between two steps of a run: typed input and every queued event join it, the urgent ones first. */
 	stepBoundary(): void {
-		if (
-			this.disposed ||
-			this.interrupted ||
-			this.replaying ||
-			(this.current !== "running" && this.current !== "nudged") ||
-			this.inflight
-		)
-			return;
+		if (this.disposed || this.interrupted || this.replaying || this.current !== "running" || this.inflight) return;
 		const taken = this.queues.takeBatch(true);
 		if (taken.length > 0) this.dispatch(taken, "boundary");
 	}
@@ -197,7 +190,6 @@ export class EventLoop<C = undefined> {
 			this.replaying ||
 			isLocked(this.current) ||
 			this.current === "draining" ||
-			this.current === "stopping" ||
 			this.interrupted ||
 			this.inflight ||
 			!this.queues.hasWake
@@ -209,10 +201,10 @@ export class EventLoop<C = undefined> {
 
 	/**
 	 * The run would stop. When something asks for a turn, everything queued goes out as one batch and the run continues
-	 * (returns true); otherwise the run ends. A requested hard stop waits for the compaction lock and delivers nothing.
+	 * (returns true); otherwise the run ends.
 	 */
 	settle(): boolean {
-		if (this.current === "stopping" || this.inflight) return false;
+		if (this.inflight) return false;
 		if (this.continueRun()) return true;
 		this.signal("run_end");
 		return false;

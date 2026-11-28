@@ -50,6 +50,24 @@ const MIGRATIONS: readonly SettingsMigration[] = [
 			return true;
 		},
 	},
+	{
+		// `subagents.maxCost` became `limits.cost.max`, which already bounded the session and its spawns: the lower of the
+		// two stays. `limits.cost` is global only, so a project file's `subagents.maxCost` is left as written (ignored).
+		scopes: ["global"],
+		run: (settings) => {
+			const subagents = settings.subagents as Record<string, unknown> | undefined;
+			const old = subagents?.maxCost;
+			if (subagents === undefined || old === undefined) return false;
+			delete subagents.maxCost;
+			if (Object.keys(subagents).length === 0) delete settings.subagents;
+			if (typeof old !== "number") return true;
+			settings.limits ??= {};
+			settings.limits.cost ??= {};
+			const cost = settings.limits.cost;
+			cost.max = cost.max === undefined ? old : Math.min(cost.max, old);
+			return true;
+		},
+	},
 ];
 
 /** Applies the steps for `scope` to `settings` in place; true when the file needs rewriting. */

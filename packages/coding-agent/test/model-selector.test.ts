@@ -224,7 +224,7 @@ describe("model selector", () => {
 			saveDefault,
 		);
 
-		expect(stripAnsi(selector.render(120).join("\n"))).toContain("ctrl+r set default");
+		expect(stripAnsi(selector.render(120).join("\n"))).toContain("ctrl+r make default");
 		selector.handleInput("\x13");
 		expect(saveDefault).not.toHaveBeenCalled();
 		selector.handleInput("\x12");
@@ -250,7 +250,7 @@ describe("model selector", () => {
 			saveDefault,
 		);
 		expect(stripAnsi(selector.render(120).join("\n"))).toContain(
-			`enter switch · ctrl+s set default · ${keyText("app.models.details")} details · esc/ctrl+c cancel`,
+			`enter switch · ctrl+s make default · ${keyText("app.models.details")} details · esc/ctrl+c cancel`,
 		);
 		selector.handleInput("\x1b[B");
 		selector.handleInput("\x13");
@@ -416,7 +416,7 @@ describe("model selector", () => {
 		const ENTER = "\r";
 		const DOWN = "\x1b[B";
 		const SAVE = "\x13";
-		const PREFER = "\x10";
+		const PREFER = "\x1bs";
 		const DETAILS = "\x1bi";
 		const open = async (withDefault = true) => {
 			harness = await createHarness({

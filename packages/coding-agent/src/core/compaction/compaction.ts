@@ -16,8 +16,9 @@ import { combineUsage } from "../usage-totals.ts";
 import { archivedSummary } from "./checkpoint.ts";
 import { findProjectedCutPoint } from "./cut-point.ts";
 import { generateTurnPrefixSummary } from "./bounded-summary.ts";
+import { boundSummary } from "./summary-budget.ts";
 import { ledgerDetails, type LiftedBullet } from "./ledger.ts";
-import { compactionThresholdTokens, inputRoomTokens, replyFloorTokens } from "./settings.ts";
+import { compactionThresholdTokens, DEFAULT_SUMMARY_CHARS, inputRoomTokens, replyFloorTokens } from "./settings.ts";
 import { generateSummaryWithUsage } from "./summarization.ts";
 import type { SummaryFocus } from "./summary-focus.ts";
 import { withTurnContext } from "./summary-format.ts";
@@ -104,6 +105,8 @@ export interface CompactionSettings {
 	enabled: boolean;
 	reserveTokens: number;
 	keepRecentTokens: number;
+	/** `limits.compaction.summaryChars`: the characters a summary is asked to stay under and held to. */
+	summaryChars?: number;
 }
 
 // Token calculation
@@ -304,6 +307,7 @@ export async function compact(
 				callbacks,
 				sessionId,
 				cache,
+				preparation.settings?.summaryChars,
 			);
 			historyText = historyResult.text;
 			historyUsage = historyResult.usage;
@@ -346,12 +350,14 @@ export async function compact(
 			callbacks,
 			sessionId,
 			cache,
+			preparation.settings?.summaryChars,
 		);
 		summary = result.text;
 		summaryUsage = result.usage;
 		lifted = result.lifted;
 		dropped = result.dropped;
 	}
+	summary = boundSummary(summary, preparation.settings?.summaryChars ?? DEFAULT_SUMMARY_CHARS);
 	if (dropped > 0) summary += `\n\n${renderPrompt("workflows/compaction/dropped-summary-note.md", { dropped })}`;
 
 	const { readFiles, modifiedFiles } = computeFileLists(fileOps);

@@ -6,6 +6,7 @@ import { declaresReason, settleReason, withoutReason, withReason } from "../shar
 import { declareToolEffect, declaresEffect } from "./tool-effects.ts";
 import {
 	reconsiderNativeOnDemand,
+	redecideNativeTiers,
 	redeclareLoadedNatives,
 	settleNativeDeferral,
 	withNativeDeferral,
@@ -29,7 +30,12 @@ const NATIVE_PERMISSION_OWNERS = new Map([
 		"memory",
 		"Memory tool: persistent memory scope checks (a global or pinned change asks; secrets and near-duplicates are refused); a subagent only reads",
 	],
-	["agent", "Agent modes: task/profile and external-process checks; session coordination and messages"],
+	["agent", "Agent tool: task, profile and spawn checks (`agent.spawn`)"],
+	["coordinate", "Session coordination: team listing, reservations and stops; merge and discard ask the user"],
+	[
+		"sendMessage",
+		"Team mail: inbound checks of `message` and `attach`; a message to another process is authorized by the messaging policy",
+	],
 	["models", "Session state only: lists model and provider state; check sends one small request per provider"],
 	[
 		"configuration",
@@ -104,6 +110,7 @@ export function withNativePermissionOwners(api: FeatureSetup): FeatureSetup {
 	api.bus.on("session_start", (_event, ctx) => settleNativeDeferral(api, ctx));
 	api.bus.on("tool_execution_end", (_event, ctx) => redeclareLoadedNatives(api, ctx));
 	api.bus.on("model_select", (_event, ctx) => reconsiderNativeOnDemand(api, ctx));
+	api.bus.on("session_compact", (_event, ctx) => redecideNativeTiers(api, ctx));
 	const registerTool: FeatureSetup["tools"]["register"] = (tool) => {
 		// Declaring an effect is the review: the permission layer reads it, so the tool needs no entry above.
 		if (!isNativeTool(tool.name) && !tool.effect) {

@@ -8,7 +8,7 @@ export const WAKE_TYPE = "octocode-wake";
 export interface WakeLine {
 	kind: string;
 	label: string;
-	/** The origin named by the event. Older session entries hold only a label. */
+	/** The origin named by the event, when it names one. */
 	from?: string;
 	data?: Record<string, unknown>;
 }

@@ -24,14 +24,9 @@ import { completeSimple, isContextOverflow } from "@octocodeai/octocode-ai/compa
 import { combineUsage } from "../usage-totals.ts";
 import { estimateTokens } from "./tokens.ts";
 import { SUMMARIZATION_SYSTEM_PROMPT, serializeMessages } from "./utils.ts";
-import { inlineSummaryTokens, summaryTargetTokens } from "./checkpoint.ts";
-import {
-	STOPPED_HEADING,
-	SUMMARY_CHECKPOINT_FORMAT,
-	summarySection,
-	summarySizeTarget,
-	TLDR_HEADING,
-} from "./summary-format.ts";
+import { inlineSummaryTokens } from "./checkpoint.ts";
+import { sizedPrompt } from "./summary-budget.ts";
+import { STOPPED_HEADING, SUMMARY_CHECKPOINT_FORMAT, summarySection, TLDR_HEADING } from "./summary-format.ts";
 import { carryLedger, ledgerPrompt, ledgerOf, type LiftedBullet } from "./ledger.ts";
 import { summaryMaxTokens, summaryThinkingLevel } from "./settings.ts";
 import { rethrowSummaryRequestError, summaryFailure } from "./summary-failure.ts";
@@ -239,12 +234,6 @@ const MAX_SHRINKS = 3;
 /** The smallest output cap a retry lowers to. */
 const MIN_SUMMARY_CAP = 1024;
 
-/** `prompt` asking for a summary of at most the share of `room` tokens that remains after `shrink` halvings. */
-function sizedPrompt(prompt: string, room: number, shrink: number): string {
-	const target = summarySizeTarget(Math.floor(summaryTargetTokens(room) / shrink));
-	return target ? `${prompt}\n\n${target}` : prompt;
-}
-
 /**
  * A summary request over `messages` that shrinks and retries: an overflow drops the oldest messages and a reply cut off
  * at the output cap is asked again, up to {@link MAX_SHRINKS} times, without reasoning and for half the size each
@@ -261,11 +250,13 @@ export async function completeBounded(
 	streamFn?: StreamFn,
 	retry?: RetryPolicy,
 	callbacks?: RetryCallbacks,
-	sizing?: { room?: number; first?: AssistantMessage; tally?: DroppedTally },
+	sizing?: { room?: number; summaryChars?: number; first?: AssistantMessage; tally?: DroppedTally },
 ): Promise<AssistantMessage> {
 	const room = sizing?.room;
 	const firstPrompt =
-		room === undefined ? buildPrompt : (remaining: AgentMessage[]) => sizedPrompt(buildPrompt(remaining), room, 1);
+		room === undefined
+			? buildPrompt
+			: (remaining: AgentMessage[]) => sizedPrompt(buildPrompt(remaining), room, 1, sizing?.summaryChars);
 	let response = await completeWithOverflowTrim(
 		messages,
 		firstPrompt,
@@ -290,7 +281,7 @@ export async function completeBounded(
 		}
 		shrink *= 2;
 		const sized = (remaining: AgentMessage[]) =>
-			sizedPrompt(buildPrompt(remaining), room ?? summaryMaxTokens(model), shrink);
+			sizedPrompt(buildPrompt(remaining), room ?? summaryMaxTokens(model), shrink, sizing?.summaryChars);
 		response = await completeWithOverflowTrim(
 			messages,
 			sized,
@@ -328,6 +319,7 @@ export async function generateSummaryWithUsage(
 	callbacks?: RetryCallbacks,
 	sessionId?: string,
 	cache?: CachePreferences,
+	summaryChars?: number,
 ): Promise<{ text: string; usage: Usage; lifted: LiftedBullet[]; dropped: number }> {
 	// Every summary is asked for a size (a first one without it ran past the cap); `completeBounded` halves it per retry.
 	const room = reserveTokens ? inlineSummaryTokens(reserveTokens) : summaryMaxTokens(model);
@@ -356,13 +348,14 @@ export async function generateSummaryWithUsage(
 	) =>
 		completeBounded(messages, buildPrompt(previous), model, options, streamFn, retry, callbacks, {
 			room,
+			summaryChars,
 			first,
 			tally,
 		});
 
 	const whole = await completeSummarization(
 		model,
-		buildSummarizationContext(sizedPrompt(buildPrompt(previousSummary)(currentMessages), room, 1)),
+		buildSummarizationContext(sizedPrompt(buildPrompt(previousSummary)(currentMessages), room, 1, summaryChars)),
 		options,
 		streamFn,
 		retry,

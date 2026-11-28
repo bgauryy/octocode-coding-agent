@@ -120,7 +120,7 @@ beforeAll(async () => {
 	trustFolder(cwd);
 	faux = createFauxCore({
 		provider: "faux",
-		models: [{ id: "faux-1", contextWindow: 200_000, maxTokens: 4_096 }] as never,
+		models: [{ id: "faux-1", reasoning: true, contextWindow: 200_000, maxTokens: 4_096 }] as never,
 	});
 	const provider: FeatureRegister = (api) => {
 		api.providers.register("faux", {

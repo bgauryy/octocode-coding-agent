@@ -25,7 +25,13 @@ interface PromptInputs {
 	profiles: Array<{ name: string; description: string; model?: string | undefined }>;
 	/** The coordinator's model, providers and purpose routes, frozen per session (`subagents/routing-watch.ts`). */
 	routing?:
-		| { sessionModel: string; providers: Array<{ id: string; count: number }>; small: string; medium: string }
+		| {
+				sessionModel: string;
+				providers: Array<{ id: string; count: number }>;
+				small: string;
+				medium: string;
+				large: string;
+		  }
 		| undefined;
 	/** Browser specialists to use when the main session has no browser tool. */
 	browserProfiles?: string[];
@@ -136,6 +142,7 @@ export function octocodePromptSections(input: PromptInputs): Record<string, stri
 		sessionModel: routing ? quote(routing.sessionModel) : "",
 		smallRoute: routing ? quote(routing.small) : "",
 		mediumRoute: routing ? quote(routing.medium) : "",
+		largeRoute: routing ? quote(routing.large) : "",
 	};
 	return Object.fromEntries(
 		SYSTEM_PROMPT_SECTIONS.filter((section) => section.group === "policy").map(({ name }) => [

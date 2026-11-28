@@ -145,7 +145,7 @@ const APP_KEYBINDINGS = {
 		description: "Show or hide model pricing and cache details",
 	},
 	"app.models.preferred": {
-		defaultKeys: "ctrl+p",
+		defaultKeys: "alt+s",
 		description: "Set the highlighted model as its provider's preferred model (model details open)",
 	},
 	"app.models.enableAll": {

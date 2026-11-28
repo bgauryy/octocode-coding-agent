@@ -11,7 +11,7 @@ const policy = (canDelegate: boolean, readOnly: boolean, canUseAgent = true) =>
 
 describe("coordination guidance", () => {
 	it("keeps the tool's own guideline free of lock guidance, so every role shares one cached base block", () => {
-		expect(renderPrompt("tools/coordinate/guidelines.md")).not.toMatch(LOCKS);
+		expect(renderPrompt("tools/coordinate/guidelines.md", { readOnly: false })).not.toMatch(LOCKS);
 	});
 
 	it("tells the main session and a writable subagent to lock the files they edit", () => {

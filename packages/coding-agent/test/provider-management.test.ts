@@ -83,6 +83,8 @@ function manager() {
 			settingsManager: {
 				isProjectTrusted: () => false,
 				saveDefaultModelSelection: vi.fn(),
+				getDefaultProvider: vi.fn(() => undefined as string | undefined),
+				getDefaultModel: vi.fn(() => undefined as string | undefined),
 				getProviderSources: () => ({}),
 				getDisabledProviders: () => disabled,
 				getHiddenModels: () => hiddenModels,
@@ -512,6 +514,22 @@ describe("provider setup flow", () => {
 			expect(value.session.settingsManager.saveDefaultModelSelection).toHaveBeenCalledWith("openai", undefined),
 		);
 		expect(value.showModelSelector).not.toHaveBeenCalled();
+		await closeList(value, 1);
+		await run;
+	});
+
+	it("names the pinned model another provider's default replaces", async () => {
+		const { host, value } = manager();
+		const settings = value.session.settingsManager;
+		settings.getDefaultProvider.mockReturnValue("anthropic");
+		settings.getDefaultModel.mockReturnValue("claude-x");
+		const run = showProviderManager(host, "openai", { sourceEnvironment: sourceEnvironment() });
+		choose(await pageAt(value, 0), "Set as default provider for new chats");
+		await vi.waitFor(() =>
+			expect(value.showStatus).toHaveBeenCalledWith(
+				expect.stringContaining("replaced the pinned default model anthropic/claude-x"),
+			),
+		);
 		await closeList(value, 1);
 		await run;
 	});

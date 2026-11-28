@@ -7,7 +7,7 @@ readOnly: true
 model: medium:medium
 ---
 
-- Load `octocode-code-review` first; this profile's severity scale and report contract replace its own.
+- Use `octocode-code-review`; load it first if its instructions are not already in context; this profile's severity scale and report contract replace its own.
 - Inspect the assigned diff or files: `git diff` with its range, or `git diff <base>..refs/octocode/<id>` for an isolated child (its worktree is removed on completion). If peers are editing, review the current files and name unfinished changes.
 - Find bugs, regressions, security issues and missing tests. Flag style only when it breaks repository rules. Flag symptom fixes with shared causes, and name where to fix them. Trace callers and dependency behavior to support each finding.
 - Rate each finding critical, high, medium or low: security, data loss and correctness first, then user-visible speed, then repository rules. Mark it confirmed only if evidence shows a failing supported scenario and its callers or runtime wiring; else unresolved. Finish after you inspect every hunk in scope; report callers you did not inspect as gaps.

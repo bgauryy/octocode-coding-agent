@@ -29,10 +29,10 @@ flowchart LR
 | Waiting, schedules, event wakes | `notify`, `/loop` | [tools: notify](tools.md#notify) |
 | Settings from the model | `configuration` | [tools: configuration](tools.md#configuration) |
 | Debugging, resuming other tools' sessions | core skills | [tools: skill](tools.md#debugging-and-resuming-other-tools-sessions) |
-| Subagents, profiles, model routing, chains | `agent` `task`, `/agents` | [subagents](subagents.md) |
+| Subagents, profiles, model routing, chains | `agent`, `/agents` | [subagents](subagents.md) |
 | Parents, children, nesting | `agent` | [subagents: parents and children](subagents.md#parents-children-and-nesting) |
 | Path reservations, deadlocks | `coordinate` | [subagents: path reservations](subagents.md#path-reservations) |
-| Team mail, relays, callbacks, reports | `agent` `message`, `/messages` | [subagents: communication](subagents.md#communication-and-results) |
+| Team mail, relays, callbacks, reports | `sendMessage`, `/messages` | [subagents: communication](subagents.md#communication-and-results) |
 | Worktrees, realms, places, landing | `--worktree`, `/worktree`, `/realm`, `coordinate` `merge` | [subagents: worktrees](subagents.md#worktrees) |
 | External agents and runners (Claude Code, Codex, Gemini, ...) | `agent` `external`, `runner` | [subagents: external runners](subagents.md#external-runners) |
 | Claude Code and other CLIs as the session model | `/model` | [subagents: Claude Code as the model](subagents.md#claude-code-as-the-sessions-model) |

@@ -103,7 +103,7 @@ async function placeInRepository(
 
 /**
  * Reaches another running Octocode by the name `/processes` and `coordinate list` show, over its local session API: the
- * model's `agent` type `message` to a name, so it needs no shell for this. A send does not wait for the receiver's run:
+ * model's `sendMessage` to a name, so it needs no shell for this. A send does not wait for the receiver's run:
  * an answer is a message back from that name, as with team mail, so two sessions cannot end up waiting on each other.
  * Only a top-level session gets this: a restricted child must not be able to ask an unrestricted session to act.
  */
@@ -175,7 +175,7 @@ export class Peers {
 		return visibleControls(
 			[
 				...(own ? [`You are ${own.name ?? own.id}.`] : []),
-				"Other Octocode sessions, reached by `agent` type `message` to the name:",
+				"Other Octocode sessions, reached by `sendMessage` to the name:",
 				...others.map(
 					({ instance, state }) =>
 						`${instance.name ?? instance.id} · ${(state !== "not answering" && doing(instance)) || state} · ${instance.cwd}${coordinators.includes(instance) ? ` · ${COORDINATOR} of this repository` : ""}`,

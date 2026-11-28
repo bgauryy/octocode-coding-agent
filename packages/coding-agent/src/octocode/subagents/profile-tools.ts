@@ -12,7 +12,7 @@ import {
 } from "./core-tools.ts";
 
 /** A lean profile's tools when its front matter names none. */
-const LEAN_DEFAULT_TOOLS = "bash,agent,file";
+const LEAN_DEFAULT_TOOLS = "bash,coordinate,sendMessage,file";
 
 /** A profile's comma-separated tool list. */
 export const toolList = (list: string | undefined): string[] =>

@@ -24,6 +24,10 @@ function globalOnlyWarning(keys: readonly string[]): string[] {
 const REMOVED_EXTENSIONS_KEY =
 	'Setting "extensions" is ignored: Octocode does not support extensions, so none of its entries (code paths or built-in switches) do anything. Remove the key from the settings file.';
 
+/** The warning for a project file's `subagents.maxCost`: the global file's copy converts on load, a project's cannot. */
+const MOVED_MAX_COST_KEY =
+	'Setting "subagents.maxCost" is ignored: it is now "limits.cost.max", which a project settings file cannot set. Remove the key and set "limits.cost.max" in the global settings file.';
+
 /**
  * Writes settings changes back to storage. Tracks which fields changed during the session, so a write merges only
  * those fields into the file's current content, and serializes writes through one queue.
@@ -88,12 +92,13 @@ export class SettingsPersistence {
 		const path = this.state.settingsPaths[scope];
 		const ignoredKeys = ignoredSettingsKeys(settings);
 		const ignored = describeIgnoredKeys(
-			ignoredKeys.filter((key) => key !== "extensions"),
+			ignoredKeys.filter((key) => key !== "extensions" && key !== "subagents.maxCost"),
 			scope,
 		);
 		const messages = [
 			...(ignored ? [ignored] : []),
 			...(ignoredKeys.includes("extensions") ? [REMOVED_EXTENSIONS_KEY] : []),
+			...(ignoredKeys.includes("subagents.maxCost") ? [MOVED_MAX_COST_KEY] : []),
 			...(scope === "project" ? globalOnlyWarning(globalOnlyKeysIn(settings)) : retentionProblems(settings.retention)),
 			...limitsProblems(settings.limits, scope === "project" ? "project" : "global"),
 		];

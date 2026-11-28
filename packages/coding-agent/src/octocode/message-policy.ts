@@ -129,7 +129,7 @@ export function messagePolicy({
 				signal,
 			);
 		},
-		/** `agent` type `message` to another process: the send hooks, then the same check as an external prompt, once per process when granted. */
+		/** `sendMessage` to another process: the send hooks, then the same check as an external prompt, once per process when granted. */
 		authorizePeer: async (
 			target: { name: string; cwd: string },
 			text: string,

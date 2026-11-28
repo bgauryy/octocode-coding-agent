@@ -1,12 +1,13 @@
 import { expect, it } from "vitest";
 import { Type } from "typebox";
 import type { ToolDefinition } from "../../src/core/features/index.ts";
-import { agentModes } from "../../src/octocode/native/tools/agent/tool.ts";
+import { agentSurface } from "../../src/octocode/native/tools/agent/tool.ts";
 import { renderAgentResult } from "../../src/octocode/subagents/render.ts";
 import { fakeCtx, fakeHost, rendered, theme } from "./fake-host.ts";
 
 function unified() {
-	const modes = agentModes();
+	const host = fakeHost();
+	const modes = agentSurface(host.api);
 	const parameters = Type.Object({ goal: Type.String(), task: Type.String() });
 	const mode: ToolDefinition<typeof parameters> = {
 		name: "agent",
@@ -18,16 +19,13 @@ function unified() {
 		},
 		renderResult: renderAgentResult,
 	};
-	modes.collect(mode);
-	const host = fakeHost();
-	modes.register(host.api);
+	modes.register(mode);
 	return host.tools.get("agent")!;
 }
 
 it("renders every rejected batch entry without presenting unused defaults as one prompt", async () => {
 	const tool = unified();
 	const args = {
-		type: "task",
 		reason: "render refused entries",
 		goal: "Inherited goal",
 		task: "unused fallback brief",
@@ -59,7 +57,7 @@ it("renders every rejected batch entry without presenting unused defaults as one
 
 it("keeps the single-task error prompt and output details", () => {
 	const tool = unified();
-	const args = { type: "task", goal: "Single goal", task: "single brief" };
+	const args = { goal: "Single goal", task: "single brief" };
 	const row = tool.renderResult(
 		{ content: [{ type: "text", text: "Refused single task\nAdditional detail" }] },
 		{ expanded: true, isPartial: false },

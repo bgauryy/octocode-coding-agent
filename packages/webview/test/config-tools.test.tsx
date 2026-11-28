@@ -65,6 +65,16 @@ const rowOf = (table: string, name: string) =>
 	});
 
 describe("ConfigView Tools panel", () => {
+	it("loads the tools when the host API arrives without a workspace or reload change", async () => {
+		const api = toolsApi(async () => list);
+		const { rerender } = render(<ToolsPanel reloadKey="1" />);
+		expect(api.list).not.toHaveBeenCalled();
+		rerender(<ToolsPanel api={api} reloadKey="1" />);
+		expect(await screen.findByRole("table", { name: "docs exposure" })).toBeInTheDocument();
+		expect(screen.getByRole("combobox", { name: "Pin drop" })).toHaveValue("hidden");
+		expect(api.list).toHaveBeenCalledExactlyOnceWith(undefined);
+	});
+
 	it("shows a table for the native tools and one per server, with each tool's state and what decided it", async () => {
 		render(<ConfigView load={async () => snapshot(true)} tools={toolsApi(async () => list)} />);
 		const native = await screen.findByRole("table", { name: "Native tools exposure" });

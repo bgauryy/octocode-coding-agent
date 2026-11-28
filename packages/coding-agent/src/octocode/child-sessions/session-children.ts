@@ -1,6 +1,5 @@
 import path from "node:path";
 import { isRecord } from "@octocodeai/octocode-contracts/guards";
-import { agentCall } from "./agent-call.ts";
 import { fencedParts } from "../shared/fence.ts";
 import { AGENT_RESULT_TYPE } from "../shared/messages.ts";
 import { entryMessage } from "../shared/util.ts";
@@ -196,7 +195,7 @@ export function sessionChildren(entries: readonly unknown[]): SessionChild[] {
 		delete child.outcome;
 		child.profile = profile;
 		child.goal = text(details.goal) ?? child.goal;
-		if (input.isolate === true) child.isolated = true;
+		if (input.isolate === "worktree" || input.isolate === "copy") child.isolated = true;
 		else delete child.isolated;
 		const runner = text(input.runner);
 		if (runner) child.runner = runner;
@@ -216,7 +215,7 @@ export function sessionChildren(entries: readonly unknown[]): SessionChild[] {
 		if (message.role === "assistant" && Array.isArray(message.content)) {
 			for (const part of message.content)
 				if (isRecord(part) && part.type === "toolCall" && typeof part.id === "string" && isRecord(part.arguments))
-					inputs.set(part.id, part.name === "agent" ? agentCall(part.arguments).input : part.arguments);
+					inputs.set(part.id, part.arguments);
 			continue;
 		}
 		if (message.role === "toolResult" && message.toolName === "agent" && isRecord(message.details)) {

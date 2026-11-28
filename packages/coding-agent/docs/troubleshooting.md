@@ -34,7 +34,7 @@ Inside a session, `/trust` shows and changes the decision. Details: [permissions
 
 A `429` or "too many requests" means the provider is limiting you, not that the key is wrong. Octocode retries with a growing wait and honours the provider's `retry-after`; a plain rate limit never switches model. A usage or billing limit (quota, no funds) is different: it does not recover in minutes, so Octocode moves to a fallback model if you set one and otherwise stops with the reset time.
 
-To stay under a provider's limit before it answers `429`, each session paces its model requests with the `requestsPerMinute` setting (default 12 per session, applied to the requests of that session and its helpers). Raise it if your plan allows more, lower it when many sessions share one key. Parallel sessions and subagents each count separately, so many of them on one key can still reach the provider's limit. See [settings](settings.md) for the exact name and scope, and [configuration](configuration.md) for retries.
+To stay under a provider's limit before it answers `429`, each session paces its model requests with the `requestsPerMinute` setting (default 20 per session, applied to the requests of that session and its helpers). Raise it if your plan allows more, lower it when many sessions share one key. Parallel sessions and subagents each count separately, so many of them on one key can still reach the provider's limit. See [settings](settings.md) for the exact name and scope, and [configuration](configuration.md) for retries.
 
 ## VS Code terminal
 

@@ -79,40 +79,47 @@ describe("skills in /harness", () => {
 		expect(fs.existsSync(file)).toBe(true);
 	});
 
-	it("list each core skill by name, and switching one off globally drops it from the session", async () => {
-		const f = fixture();
-		const { manager, rows } = await skillRows(f);
-		const core = rows.filter((item) => item.detail.startsWith("Octocode (core)"));
-		expect(core.map((item) => item.id)).toEqual(
-			expect.arrayContaining(["skill:octocode-debugging", "skill:resume-external-harness"]),
-		);
-		const row = core.find((item) => item.name === "resume-external-harness")!;
-		expect(row.on).toBe(true);
-		expect(() => switchItem(row, false, "project", manager, f)).toThrow(/switch it globally/);
-		switchItem(row, false, "global", manager, f);
-		await manager.flush();
-		// The pattern is relative to the core skills folder, so it survives a reinstall elsewhere.
-		expect(manager.getGlobalSettings().skills).toEqual(["-resume-external-harness/SKILL.md"]);
-		expect((await skillRows(f)).rows.find((item) => item.id === row.id)?.on).toBe(false);
-		// The session reads the core folder through `resources_discover`; the same pattern drops the skill there.
-		const loader = new DefaultResourceLoader({
-			settingsManager: SettingsManager.create(f.cwd, f.agentDir, { projectTrusted: true }),
-			cwd: f.cwd,
-			agentDir: f.agentDir,
-		});
-		await loader.reload();
-		loader.extendResources({
-			skillPaths: [
-				{
-					path: getNativeSkillsDir(),
-					metadata: { source: "extension:octocode", scope: "temporary", origin: "top-level" },
-				},
-			],
-		});
-		const names = loader.getSkills().skills.map((skill) => skill.name);
-		expect(names).toContain("octocode-debugging");
-		expect(names).not.toContain("resume-external-harness");
-	});
+	it.each(["resume-external-harness", "octocode-custom-harness"])(
+		"lists %s by name, and switching it off globally drops it from the session",
+		async (name) => {
+			const f = fixture();
+			const { manager, rows } = await skillRows(f);
+			const core = rows.filter((item) => item.detail.startsWith("Octocode (core)"));
+			expect(core.map((item) => item.id)).toEqual(
+				expect.arrayContaining([
+					"skill:octocode-debugging",
+					"skill:resume-external-harness",
+					"skill:octocode-custom-harness",
+				]),
+			);
+			const row = core.find((item) => item.name === name)!;
+			expect(row.on).toBe(true);
+			expect(() => switchItem(row, false, "project", manager, f)).toThrow(/switch it globally/);
+			switchItem(row, false, "global", manager, f);
+			await manager.flush();
+			// The pattern is relative to the core skills folder, so it survives a reinstall elsewhere.
+			expect(manager.getGlobalSettings().skills).toEqual([`-${name}/SKILL.md`]);
+			expect((await skillRows(f)).rows.find((item) => item.id === row.id)?.on).toBe(false);
+			// The session reads the core folder through `resources_discover`; the same pattern drops the skill there.
+			const loader = new DefaultResourceLoader({
+				settingsManager: SettingsManager.create(f.cwd, f.agentDir, { projectTrusted: true }),
+				cwd: f.cwd,
+				agentDir: f.agentDir,
+			});
+			await loader.reload();
+			loader.extendResources({
+				skillPaths: [
+					{
+						path: getNativeSkillsDir(),
+						metadata: { source: "extension:octocode", scope: "temporary", origin: "top-level" },
+					},
+				],
+			});
+			const names = loader.getSkills().skills.map((skill) => skill.name);
+			expect(names).toContain("octocode-debugging");
+			expect(names).not.toContain(name);
+		},
+	);
 
 	it.skipIf(!getOctocodeSkillsDir())(
 		"list each Octocode collection skill, and switching one off globally drops it from the resolved skills",

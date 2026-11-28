@@ -2,7 +2,7 @@
 name: lean
 description: Use for a small task bash, files and the web can finish; no research tools or MCP; name its skills in `skills`.
 lean: true
-tools: bash,file,web,agent
+tools: bash,file,web,coordinate,sendMessage
 model: small:low
 ---
 

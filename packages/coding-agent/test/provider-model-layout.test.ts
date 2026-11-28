@@ -140,7 +140,7 @@ describe("provider and model layout regressions", () => {
 			const lines = picker.render(width);
 			expect(lines.length).toBeLessThanOrEqual(24);
 			for (const line of lines) expect(visibleWidth(line)).toBeLessThanOrEqual(width);
-			expect(text(picker, width)).toContain("set default");
+			expect(text(picker, width)).toContain("make default");
 			expect(text(picker, width)).toContain("· default");
 			expect(text(picker, width)).not.toContain("cache read $0.3");
 		}

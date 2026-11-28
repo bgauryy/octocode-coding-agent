@@ -10,7 +10,6 @@ import { resultBlock, toolHeader } from "../../../render/tool.ts";
 import { notifyNote, notifyState, notifySummary, notifyTitle } from "./row.ts";
 import { contentText, textResult } from "../../../shared/util.ts";
 import { batchEntries } from "../../../shared/batch.ts";
-import { withReason } from "../../../shared/reason.ts";
 import type { ConditionDeps } from "../../../timer/conditions/types.ts";
 import { CHECK_CAPS } from "../../../timer/judge.ts";
 import { armUntil, parseUntil } from "../../../timer/conditions/index.ts";
@@ -26,14 +25,18 @@ import {
 import { cronOf, cronSetText, describeCron, nextRunAt, parseCron, settledDue } from "../../../timer/cron.ts";
 import { type EventFilter, LISTEN_EVENTS, untilOfEvent } from "../../../timer/on.ts";
 import type { LiveJob } from "../../../timer/job-poll.ts";
-import { type NotifyAliases, normalizeNotify } from "../../../timer/normalize.ts";
+import { normalizeNotify } from "../../../timer/normalize.ts";
+import { polledJob } from "../../../timer/job-poll.ts";
+import { reasonSchema, withReason } from "../../../shared/reason.ts";
+import { withItemRefs, withNote } from "./call.ts";
 
 const text = (description: string) => Type.Optional(Type.String({ description }));
 
 const parameters = Type.Object(
 	{
+		reason: Type.Optional(reasonSchema()),
 		op: StringEnum(["set", "on", "off", "list"] as const),
-		note: text("What to do on the notice"),
+		note: text("What to do on the notice (default: reason)"),
 		after: Type.Optional(Type.Number({ description: "set: notify once after N seconds" })),
 		every: Type.Optional(
 			Type.Number({
@@ -67,10 +70,10 @@ const parameters = Type.Object(
 		id: Type.Optional(Type.Integer({ description: "off: notify id" })),
 		all: Type.Optional(Type.Boolean({ description: "list: with ended; off: every one" })),
 		items: Type.Optional(
-			Type.Unsafe<object[]>({
+			Type.Unsafe<(object | string)[]>({
 				type: "array",
-				items: { type: "object" },
-				description: "batch entries",
+				items: { type: ["object", "string"] },
+				description: "batch entries; on item.state: item ids",
 			}),
 		),
 	},
@@ -82,19 +85,15 @@ const parameters = Type.Object(
  * batch is checked as strictly as one call while the declared schema stays short.
  */
 const validation = (() => {
-	const { op: _op, items: _items, ...declared } = parameters.properties;
-	// Shapes models send for declared fields: accepted here and mapped by `normalizeNotify`, so the declared schema stays short.
+	const { op: _op, items: _items, reason: _reason, ...declared } = parameters.properties;
+	// A `filter.job` is accepted here and answered by `normalizeNotify`, so the declared schema stays short.
 	const single = {
 		...declared,
-		delay: Type.Optional(Type.Number()),
-		seconds: Type.Optional(Type.Number()),
-		interval: Type.Optional(Type.Number()),
 		filter: Type.Optional(
 			Type.Object(
 				{
 					...(declared.filter as unknown as { properties: Record<string, never> }).properties,
 					job: Type.Optional(Type.String()),
-					name: Type.Optional(Type.String()),
 				},
 				{ additionalProperties: false },
 			),
@@ -104,25 +103,30 @@ const validation = (() => {
 		Type.Object(
 			{
 				...single,
+				reason: parameters.properties.reason,
 				op: parameters.properties.op,
-				items: Type.Optional(Type.Array(Type.Object(single, { additionalProperties: false }), { minItems: 1 })),
+				items: Type.Optional(
+					Type.Array(Type.Union([Type.Object(single, { additionalProperties: false }), Type.String()]), {
+						minItems: 1,
+					}),
+				),
 			},
 			{ additionalProperties: false },
 		),
 	);
 })();
 
-type Params = Omit<TimerSetInput, "until"> &
-	NotifyAliases & {
-		op: "set" | "on" | "off" | "list";
-		event?: string;
-		filter?: EventFilter;
-		check?: string;
-		id?: number;
-		all?: boolean;
-		/** set, on or off: several entries of the single-call fields, each run as its own call. */
-		items?: object[];
-	};
+type Params = Omit<TimerSetInput, "until"> & {
+	op: "set" | "on" | "off" | "list";
+	event?: string;
+	filter?: EventFilter;
+	check?: string;
+	id?: number;
+	all?: boolean;
+	/** set, on or off: several entries of the single-call fields, each run as its own call. */
+	items?: (object | string)[];
+	reason?: string;
+};
 
 /** Where the tool reads and writes: the shared database, this workspace and the owner session. */
 export interface TimerHost {
@@ -157,8 +161,9 @@ export interface TimerToolDetails {
 
 export function timerTool(host: TimerHost): ToolDefinition<typeof parameters, TimerToolDetails> {
 	/** One set, on or off: the checks each kind of wait needs, then its row; off cancels. */
-	async function write(sent: Params, toolCallId: string, signal: AbortSignal | undefined, ctx: FeatureContext) {
+	async function write(called: Params, toolCallId: string, signal: AbortSignal | undefined, ctx: FeatureContext) {
 		signal?.throwIfAborted();
+		const sent = withNote(called);
 		const meant = sent.op === "off" ? undefined : normalizeNotify(sent, host.children?.() ?? []);
 		if (meant?.kind === "implicit")
 			return textResult(
@@ -175,11 +180,18 @@ export function timerTool(host: TimerHost): ToolDefinition<typeof parameters, Ti
 			return textResult(result.text, result.details);
 		}
 		const listening = params.op === "on";
+		const polled =
+			listening && params.filter?.command !== undefined
+				? polledJob(params.filter.command, host.jobs?.(ctx) ?? [], ctx.cwd)
+				: undefined;
+		if (polled)
+			return textResult(
+				`You are already notified when ${polled.id} ends, with its exit and log: this is already covered, nothing was set. Keep working or end your turn.`,
+				{},
+			);
 		if (!listening && [params.event, params.filter, params.check].some((value) => value !== undefined))
 			throw new Error("event, filter and check belong to on; set wakes after or every seconds.");
-		const given = listening
-			? untilOfEvent(params.event, params.filter, params.check, { jobs: host.jobs?.(ctx) ?? [], cwd: ctx.cwd })
-			: undefined;
+		const given = listening ? untilOfEvent(params.event, params.filter, params.check) : undefined;
 		const backlog = host.deps.backlog;
 		// A backlog wait hears only what changes after it starts: the audit cursor of this moment is stored in it.
 		const until = given && backlog ? armUntil(given, () => backlog.head()) : given;
@@ -253,11 +265,12 @@ export function timerTool(host: TimerHost): ToolDefinition<typeof parameters, Ti
 		label: "Notify",
 		promptSnippet: renderPrompt("tools/notify/snippet.md"),
 		description:
-			"Receive scheduled or event notices. set a delay or interval in seconds, or a cron; repeats run until off. on filters by agent, item, path, load or check result. filter.command polls free and notifies on exit 0. check calls a paid model each time. list shows notices; off cancels by id.",
+			'Receive scheduled or event notices. on needs event and filter: agent.ended agent; item.state ref, state (or items: [B12]); path.unlocked path; check.result command. filter.command polls free. check calls a paid model each time. list shows notices; off cancels by id. Example: {op:"on",event:"agent.ended",filter:{agent:"a-1"},reason:"wait a-1"}.',
 		parameters,
 		validationParameters: validation,
-		async execute(toolCallId, params: Params, signal, _onUpdate, ctx) {
+		async execute(toolCallId, called: Params, signal, _onUpdate, ctx) {
 			signal?.throwIfAborted();
+			const params = withItemRefs(called);
 			if (params.op === "list") {
 				const { db } = host.db();
 				const session = ctx.sessionManager.getSessionId();
@@ -272,14 +285,14 @@ export function timerTool(host: TimerHost): ToolDefinition<typeof parameters, Ti
 				].join("\n");
 				return textResult(text, { shown: rows.length });
 			}
-			const { items, op, ...shared } = params;
+			const { items, op, reason, ...shared } = params;
 			if (items === undefined) return write(params, toolCallId, signal, ctx);
 			if (Object.values(shared).some((value) => value !== undefined))
 				throw new Error("items carries each entry's fields: move the others into the entries.");
 			const batch = await batchEntries(
-				items,
+				items as object[],
 				(entry, index) => ("id" in entry && typeof entry.id === "number" ? `notify ${entry.id}` : `items[${index}]`),
-				(entry) => write({ ...(entry as Omit<Params, "op">), op }, toolCallId, signal, ctx),
+				(entry) => write({ ...(entry as Omit<Params, "op">), op, reason }, toolCallId, signal, ctx),
 				{ operation: op, verb: op === "off" ? "Cancelled" : "Set", signal },
 			);
 			return textResult<TimerToolDetails>(contentText(batch.content), {});

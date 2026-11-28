@@ -197,7 +197,7 @@ describe("a foreground child handed over to the background", () => {
 		Object.assign(s.ctx.ui, { confirm: async () => true });
 		const gate = path.join(tmp(), "gate");
 		process.env.OCTOCODE_FAKE_GATE = gate;
-		const reply = await s.run({ task: "gated foreground", isolate: true });
+		const reply = await s.run({ task: "gated foreground", isolate: "worktree" });
 		expect(reply.details.status).toBe("background");
 		// The main checkout and the child's worktree.
 		expect(git(dir, "worktree", "list").split("\n")).toHaveLength(2);

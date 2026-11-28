@@ -62,7 +62,7 @@ describe("octocode-api events", () => {
 		seedTrust(box);
 		const child: Step[] = [{ text: "done: nothing to do" }];
 		const parent: Step[] = [
-			{ tool: "agent", args: { type: "task", goal: "end quickly", task: script(child) } },
+			{ tool: "agent", args: { goal: "end quickly", task: script(child) } },
 			{ text: "read its report" },
 		];
 		expect((await box.start(["-p", script(parent)]).exited).code).toBe(0);

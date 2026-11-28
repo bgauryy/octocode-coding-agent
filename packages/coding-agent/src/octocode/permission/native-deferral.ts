@@ -2,8 +2,9 @@
  * Deferred native tools. Under `mcpExposure: "usage"` (the default) every secondary native tool, and under `"recent"`
  * one of `DEFERRABLE_NATIVE_TOOLS` that this working directory has not called in the last 24 hours, is declared thin:
  * its description and its top-level fields with their types, the few values a field allows and the fields it requires
- * (`reason` among them). Usage promotion (`common/src/usage-counts.ts`) never declares a full schema: it only decides
- * whether an on-demand tool is declared at the session's start. A thin tool stays callable, a call its schema rejects
+ * (`reason` among them). Usage tiers (`common/src/usage-counts.ts`) move the schema only: a tool its role uses at the
+ * full-rate threshold is declared in full, one it never uses is left on demand (listed by name and description) and a promoted
+ * on-demand tool is declared thin, all decided at the session's start and again at a compaction (`redecideNativeTiers`). A thin tool stays callable, a call its schema rejects
  * returns the schema, and each call is recorded in the same files MCP tools use (`tool-use.json`, `tool-usage.json`), so
  * a subagent, which takes its parent's in-use set, declares the same tools. `nativeToolExposure` pins a tool either
  * way. Core tools are never deferred.
@@ -34,15 +35,15 @@ import {
 	NATIVE_USAGE_ONLY_TOOLS,
 } from "@octocodeai/octocode-contracts/config";
 import type { TSchema } from "typebox";
-import { envFlag, MCP_RECENT_TOOLS_ENV, SUBAGENT_ENV } from "@octocodeai/octocode-common/env";
-import { recentlyUsed, RecentUseRecorder } from "@octocodeai/octocode-common/recent-use";
-import { USAGE_FILE_NAME, UsageRecorder, usageGroupOf, usageSnapshot } from "@octocodeai/octocode-common/usage-counts";
-import { deferredParameters, promotionBudget, redeclaresInPlace, thinParameters } from "../../../../mcp/src/api.ts";
-import { getAgentDir, VERSION } from "../../config.ts";
-import { SETTINGS_DEFAULTS } from "../../core/settings-defaults.ts";
+import { envFlag, SUBAGENT_ENV } from "@octocodeai/octocode-common/env";
+import { RecentUseRecorder } from "@octocodeai/octocode-common/recent-use";
+import { USAGE_FILE_NAME, UsageRecorder, usageGroupOf } from "@octocodeai/octocode-common/usage-counts";
+import { deferredParameters, redeclaresInPlace, thinParameters } from "../../../../mcp/src/api.ts";
+import { getAgentDir } from "../../config.ts";
 import type { SetupPick, FeatureContext, FeatureSetup, ToolDefinition } from "../../core/features/index.ts";
 import { addsInPlace, type Forms, type OnDemandApi, onDemandForm, undeclared } from "./native-forms.ts";
 import { nativeLoads } from "./native-port.ts";
+import { type ExposureSettings, exposureSetting, nativeTiers, recentTools, useFile } from "./native-tiers.ts";
 
 export { nativeToolsPort } from "./native-port.ts";
 
@@ -56,36 +57,10 @@ const ON_DEMAND: ReadonlySet<string> = new Set(NATIVE_ON_DEMAND_TOOLS);
 const onDemandTool = (name: string): boolean =>
 	ON_DEMAND.has(name) || (name === "memory" && envFlag(process.env, SUBAGENT_ENV));
 
-const useFile = () => path.join(getAgentDir(), "tool-use.json");
 const uses = new RecentUseRecorder(useFile);
 const keyOf = (name: string): string => `native/${name}`;
 /** Counts of sessions that declared, called or were refused on each native tool (`usage-counts.ts`). */
 const usage = new UsageRecorder(() => path.join(getAgentDir(), USAGE_FILE_NAME), usageGroupOf);
-
-/**
- * The in-use set as a subagent's coordinator fixed it, else under `usage` the promotion snapshot, else this working
- * directory's record.
- */
-function recentTools(env: NodeJS.ProcessEnv, settings: ExposureSettings): ReadonlySet<string> {
-	if (envFlag(env, SUBAGENT_ENV) && env[MCP_RECENT_TOOLS_ENV] !== undefined) {
-		try {
-			const value: unknown = JSON.parse(env[MCP_RECENT_TOOLS_ENV] ?? "");
-			if (Array.isArray(value)) return new Set(value.filter((name): name is string => typeof name === "string"));
-		} catch {
-			// An unreadable handoff reads as the record below.
-		}
-	}
-	if (exposureSetting(settings) === "usage")
-		return usageSnapshot(path.join(getAgentDir(), USAGE_FILE_NAME), usageGroupOf(env), Date.now(), {
-			version: VERSION,
-			budget: promotionBudget(settings?.mcpPromotedBytes),
-		});
-	return recentlyUsed(useFile(), process.cwd());
-}
-
-type ExposureSettings = { mcpExposure?: unknown; nativeToolExposure?: unknown; mcpPromotedBytes?: unknown } | undefined;
-
-const exposureSetting = (settings: ExposureSettings): unknown => settings?.mcpExposure ?? SETTINGS_DEFAULTS.mcpExposure;
 
 /** The user's own choice for `name`: a pin, else a setting other than `recent` or `usage` (direct); undefined defers by use. */
 function chosenExposure(name: string, settings: ExposureSettings): boolean | undefined {
@@ -109,8 +84,17 @@ export function nativeToolDeferred(
 	if (!DEFERRABLE_ANY.has(name)) return false;
 	const chosen = chosenExposure(name, settings);
 	if (chosen !== undefined) return chosen;
-	return exposureSetting(settings) === "usage" || !recentTools(env, settings).has(keyOf(name));
+	// Under `usage` a tool is thin, in full once its role's use promoted it that far (`isFull`).
+	if (exposureSetting(settings) === "usage") return !nativeTiers(env, settings).full.has(keyOf(name));
+	return !recentTools(env, settings).has(keyOf(name));
 }
+
+/** Whether the role's counts list `name` by name and description only (`usageTiers`): not for a pinned or core tool. */
+const demotedNative = (name: string, settings: ExposureSettings): boolean =>
+	DEFERRABLE_ANY.has(name) &&
+	chosenExposure(name, settings) === undefined &&
+	exposureSetting(settings) === "usage" &&
+	nativeTiers(process.env, settings).demoted.has(keyOf(name));
 
 /** Whether an unpinned on-demand tool that would be deferred stays undeclared at the start: not in the in-use set. */
 const leftOnDemand = (name: string, settings: ExposureSettings): boolean =>
@@ -201,6 +185,7 @@ export function withNativeDeferral<P extends TSchema, D, S>(
 	if (!registry) registrations.set(api, (registry = { forms: new Map(), pending: new Set() }));
 	const { pending } = registry;
 	const load = (): void => {
+		forms.used = true;
 		if (forms.isDeferred && !forms.redeclared) pending.add(tool.name);
 	};
 	const recorded: ToolDefinition<P, D, S> = {
@@ -219,6 +204,7 @@ export function withNativeDeferral<P extends TSchema, D, S>(
 		deferred: deferred(recorded, load),
 		isDeferred,
 		redeclared: false,
+		used: false,
 		byRecord: isDeferred,
 	};
 	saved.set(tool.name, Math.max(0, declarationBytes(forms.direct) - declarationBytes(forms.deferred)));
@@ -255,6 +241,7 @@ export function settleNativeDeferral(
 	const registered = registry?.forms;
 	usage.reset();
 	registry?.pending.clear();
+	for (const forms of registered?.values() ?? []) forms.used = false;
 	if (!registered || registered.size === 0) return;
 	applyNativeDeclarations(api, ctx);
 	// Counted after the snapshot was read: the tools the session declares, and the on-demand ones it lists (its tool
@@ -281,6 +268,7 @@ export function settleNativeDeferral(
 function applyNativeDeclarations(
 	api: SetupPick<"settings", "get"> & SetupPick<"tools", "register"> & Partial<OnDemandApi>,
 	ctx: Pick<FeatureContext, "sessionManager"> & { model?: unknown },
+	redecide = false,
 ): void {
 	const registered = registrations.get(api)?.forms;
 	if (!registered) return;
@@ -314,13 +302,25 @@ function applyNativeDeclarations(
 		const setting = exposureSetting(settings);
 		const fresh = setting === "usage" || setting === "recent" ? nativeToolDeferred(name, settings) : forms.byRecord;
 		const chosen = chosenExposure(name, settings);
-		const transcript = sessionDeclares(name, forms);
+		// At a compaction every tool is decided again as a new session would, except one the session loaded or called.
+		if (
+			redecide &&
+			(forms.used || forms.redeclared || (forms.onDemand && onDemandApi?.tools.getActive().includes(name)))
+		)
+			continue;
+		const transcript = redecide ? undefined : sessionDeclares(name, forms);
 		const wasOnDemand = forms.onDemand;
 		forms.onDemand = undefined;
 		// On demand: a new session leaves it undeclared; a resumed one that loaded it declares it in full as it did.
 		const loaded = transcript === false && !headTools.has(name);
 		const startsOnDemand = fresh && transcript === undefined && leftOnDemand(name, settings);
-		if (tierApplies && onDemandTool(name) && chosen === undefined && (startsOnDemand || loaded)) {
+		const demoted = startsOnDemand && demotedNative(name, settings);
+		if (tierApplies && (onDemandTool(name) || demoted) && chosen === undefined && (startsOnDemand || loaded)) {
+			if (redecide && wasOnDemand) {
+				// Still listed only: the request keeps its tool list.
+				forms.onDemand = wasOnDemand;
+				continue;
+			}
 			try {
 				api.tools.register(onDemandForm(forms, loaded, onDemandApi));
 			} catch {
@@ -347,6 +347,18 @@ function applyNativeDeclarations(
 		forms.redeclared = false;
 		declared.set(name, target);
 	}
+}
+
+/**
+ * After a compaction, which rewrites the whole request anyway: declares each tool as a new session would under today's
+ * snapshot (`usageTiers`), so a tool the counts promoted, demoted or declared in full since the session began changes
+ * form here and nowhere between. A tool the session loaded or called keeps its form; the kept messages are untouched.
+ */
+export function redecideNativeTiers(
+	api: SetupPick<"settings", "get"> & SetupPick<"tools", "register"> & Partial<OnDemandApi>,
+	ctx: Pick<FeatureContext, "sessionManager"> & { model?: unknown },
+): void {
+	applyNativeDeclarations(api, ctx, true);
 }
 
 /**

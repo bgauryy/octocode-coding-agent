@@ -189,7 +189,7 @@ describe("SubagentStart runs once per subagent (S2)", () => {
 			thinkingLevel: "off",
 		});
 		registerHooks(fake.api, {
-			env: { OCTOCODE_SUBAGENT: "1", OCTOCODE_SUBAGENT_HOOKS: "1", OCTOCODE_PARENT_SESSION: "parent" },
+			env: { OCTOCODE_SUBAGENT: "1", OCTOCODE_SUBAGENT_HOOKS: "all", OCTOCODE_PARENT_SESSION: "parent" },
 			home,
 			metadata: () => ({ permissionMode: "workspace" }),
 		});
@@ -213,7 +213,7 @@ describe("Codex hooks in a child session (audit finding 6)", () => {
 		const ctx = fakeCtx({ cwd: tmp() });
 		ctx.sessionManager.getSessionId = () => "child-session";
 		const hooks = registerHooks(fake.api, {
-			env: { OCTOCODE_SUBAGENT: "1", OCTOCODE_SUBAGENT_HOOKS: "1", OCTOCODE_PARENT_SESSION: "parent-session" },
+			env: { OCTOCODE_SUBAGENT: "1", OCTOCODE_SUBAGENT_HOOKS: "all", OCTOCODE_PARENT_SESSION: "parent-session" },
 			home,
 		});
 		await fake.fire("session_start", { reason: "startup" }, ctx);

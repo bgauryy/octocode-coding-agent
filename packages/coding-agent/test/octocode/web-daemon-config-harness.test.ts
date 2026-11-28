@@ -11,6 +11,8 @@ import { previewHarness } from "../../src/octocode/web-daemon/harness-preview.ts
 import { startDaemonServer, type DaemonServer } from "../../src/octocode/web-daemon/server.ts";
 import { isolatedEnv } from "./web-daemon-fixture.ts";
 import { approveFixtureMcp } from "./guard-helpers.ts";
+import { createConfiguration } from "../../src/configuration/index.ts";
+import { SettingsManager } from "../../src/core/settings-manager.ts";
 
 let root: string;
 let home: string;
@@ -46,6 +48,31 @@ afterEach(async () => {
 });
 
 describe("Harness panel rows", () => {
+	it("keeps the custom harness skill visible while disabled and shares its switch with commands", async () => {
+		const id = "skill:octocode-custom-harness";
+		const before = await listHarness({ agentDir, home });
+		expect(row(before, id)).toMatchObject({ kind: "skill", on: true, appliesWhen: "reload" });
+		const off = await switchHarness({ id, on: false, scope: "global" }, options());
+		expect(row(off, id)).toMatchObject({ on: false, appliesWhen: "reload" });
+		const settings = SettingsManager.create(agentDir, agentDir, { projectTrusted: false });
+		const commands = createConfiguration({ cwd: agentDir, agentDir, home, settings, projectTrusted: false });
+		expect(await commands.get(id)).toMatchObject({ value: false });
+		expect((await commands.apply({ verb: "enable", id, scope: "global" })).status).toBe("applied");
+		expect(row(await listHarness({ agentDir, home }), id)).toMatchObject({ on: true });
+	});
+
+	it("lists and switches custom skills from the shared global folder", async () => {
+		vi.stubEnv("OCTOCODE_HOME", "");
+		vi.stubEnv("OCTOCODE_EXTRA_SKILLS", "1");
+		const file = path.join(home, ".octocode", "skills", "custom-checks", "SKILL.md");
+		write(file, "---\nname: custom-checks\ndescription: Reusable checks\n---\nRun the checks.\n");
+		const id = "skill:custom-checks";
+		expect(row(await listHarness({ agentDir, home }), id)).toMatchObject({ on: true, kind: "skill" });
+		expect(row(await switchHarness({ id, on: false, scope: "global" }, options()), id)).toMatchObject({ on: false });
+		expect(fs.existsSync(file)).toBe(true);
+		expect(row(await switchHarness({ id, on: true, scope: "global" }, options()), id)).toMatchObject({ on: true });
+	});
+
 	it("lists the /harness switches and adds Claude Code's skills and servers once its harness is switched on", async () => {
 		const before = await listHarness({ agentDir, home });
 		expect(Value.Check(HarnessListSchema, before)).toBe(true);

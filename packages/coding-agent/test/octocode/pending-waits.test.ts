@@ -23,7 +23,7 @@ const notice = (customType: string, details: unknown) => ({
 	message: { role: "custom", customType, details, content: "completed" },
 });
 const timerArgs = { op: "set", every: 30, note: "Keep checking" };
-const messageArgs = { type: "message", to: "peer", replyRequired: true };
+const messageArgs = { to: "peer", replyRequired: true };
 
 function setup() {
 	const state = newChildState();
@@ -33,8 +33,8 @@ function setup() {
 		apply(end("notify", timerArgs, `timer-${id}`, { timer: { id, kind: "every", status: "active" } }));
 	};
 	const message = () => {
-		apply(start("agent", messageArgs, "send-1"));
-		apply(end("agent", messageArgs, "send-1", { id: 42, to: ["peer"] }));
+		apply(start("sendMessage", messageArgs, "send-1"));
+		apply(end("sendMessage", messageArgs, "send-1", { id: 42, to: ["peer"] }));
 	};
 	return { state, apply, timer, message };
 }
@@ -264,7 +264,7 @@ describe("a child's pending work identities", () => {
 		expect(state.waitInputs.size).toBe(0);
 	});
 
-	it.each(["notify", "agent"])("drops a failed %s wait with the real argument-free RPC result", (tool) => {
+	it.each(["notify", "sendMessage"])("drops a failed %s wait with the real argument-free RPC result", (tool) => {
 		const { state, apply } = setup();
 		const args = tool === "notify" ? timerArgs : messageArgs;
 		apply(start(tool, args, "failed"));

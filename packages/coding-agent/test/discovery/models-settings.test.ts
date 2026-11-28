@@ -168,6 +168,26 @@ describe("project models.json", () => {
 		);
 		expect(shadowing[0]?.shadows).toEqual(["g"]);
 	});
+
+	it("lists files in the order ModelConfig merges them: Octocode before Pi at every scope", async () => {
+		write(globalFile(), provider("g"));
+		write(join(sandbox.cwd, ".pi", "models.json"), provider("g", "http://localhost:2/v1"));
+		const files = await customModelsFiles(
+			{ ownDir: sandbox.agentDir, piDirs: [sandbox.piAgentDir], project: { cwd: sandbox.cwd, trusted: true } },
+			true,
+			{},
+		);
+		expect(files.map((f) => `${f.origin} ${f.scope}`)).toEqual([
+			"Octocode project",
+			"Octocode global",
+			"Pi project",
+			"Pi global",
+		]);
+		// Octocode's global file outranks Pi's project file, so the Pi project file replaces nothing there.
+		expect(files.find((f) => f.origin === "Pi" && f.scope === "project")?.shadows).toEqual([]);
+		const config = await ModelConfig.load(globalFile(), project(true));
+		expect(config.getProvider("g")?.baseUrl).toBe("http://localhost:1/v1");
+	});
 });
 
 describe("settings through discovery", () => {

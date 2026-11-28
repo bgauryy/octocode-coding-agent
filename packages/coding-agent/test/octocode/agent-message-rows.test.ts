@@ -4,7 +4,6 @@
  */
 import fs from "node:fs";
 import { describe, expect, it } from "vitest";
-import { agentModes } from "../../src/octocode/native/tools/agent/tool.ts";
 import { INTERNAL_MESSAGE_TYPE } from "../../src/octocode/shared/messages.ts";
 import { ENTITY } from "../../src/octocode/shared/entity.ts";
 import { registerMessageRenderer, registerSendMessageTool } from "../../src/octocode/team/tools/messages.ts";
@@ -17,17 +16,15 @@ import { rendered, theme } from "./fake-host.ts";
 type Any = any;
 
 function setup() {
-	const modes = agentModes();
 	const tools = new Map<string, Any>();
 	const renderers = new Map<string, Any>();
 	const api = {
 		tools: { register: (tool: Any) => tools.set(tool.name, tool) },
 		renderers: { message: (type: string, render: Any) => renderers.set(type, render) },
 	} as Any;
-	registerSendMessageTool(api, {} as Team, modes.collect);
-	modes.register(api);
+	registerSendMessageTool(api, {} as Team);
 	registerMessageRenderer(api);
-	return { agent: tools.get("agent"), mail: renderers.get(INTERNAL_MESSAGE_TYPE) };
+	return { agent: tools.get("sendMessage"), mail: renderers.get(INTERNAL_MESSAGE_TYPE) };
 }
 
 const BODY = "one\ntwo\nthree\nfour\nfive";
@@ -36,15 +33,14 @@ const done = { isPartial: false, durationMs: 12 };
 describe("outgoing agent message rows", () => {
 	const { agent } = setup();
 	const call = (args: Record<string, unknown>) =>
-		rendered(agent.renderCall({ type: "message", ...args }, theme, { ...done, args: { type: "message", ...args } }));
+		rendered(agent.renderCall({ ...args }, theme, { ...done, args: { ...args } }));
 	const result = (args: Record<string, unknown>, details: Record<string, unknown>, expanded: boolean) =>
 		rendered(
-			agent.renderResult(
-				{ content: [{ type: "text", text: "Queued" }], details: { ...details, agentType: "message" } },
-				{ expanded },
-				theme,
-				{ ...done, args: { type: "message", ...args }, expanded },
-			),
+			agent.renderResult({ content: [{ type: "text", text: "Queued" }], details: details }, { expanded }, theme, {
+				...done,
+				args: { ...args },
+				expanded,
+			}),
 			1_000,
 		);
 
@@ -54,10 +50,11 @@ describe("outgoing agent message rows", () => {
 		expect(call({ replyTo: 17, message: "m" })).toBe("◉ Send(you → sender of #17 · reply)");
 		expect(call({ to: "ink", replyTo: 17, message: "m" })).toBe("◉ Send(you → ink · reply to #17)");
 		// a settled row draws its still state light (◉ done); ⏺ means running only.
-		expect(call({ to: "kelp", message: "m", interrupt: true })).toBe("◉ Send(you → kelp · interrupt)");
-		expect(call({ to: "kelp", message: "m", wake: true })).toBe("◉ Send(you → kelp · FYI)");
-		expect(call({ to: "kelp", message: "m", wake: false })).toBe("◉ Send(you → kelp · FYI · no wake)");
-		expect(call({ replyTo: 17, message: "m", wake: true })).toBe("◉ Send(you → sender of #17 · reply · wake)");
+		expect(call({ to: "kelp", message: "m", delivery: "interrupt" })).toBe("◉ Send(you → kelp · interrupt)");
+		expect(call({ to: ["kelp", "ink"], message: "m" })).toBe("◉ Send(you → kelp, ink · FYI)");
+		expect(call({ to: "kelp", message: "m", delivery: "wake" })).toBe("◉ Send(you → kelp · FYI)");
+		expect(call({ to: "kelp", message: "m", delivery: "next" })).toBe("◉ Send(you → kelp · FYI · no wake)");
+		expect(call({ replyTo: 17, message: "m", delivery: "wake" })).toBe("◉ Send(you → sender of #17 · reply · wake)");
 		expect(call({ to: "eel", forward: 17 })).toBe("◉ Send(you → eel · forward #17)");
 	});
 

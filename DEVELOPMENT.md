@@ -43,12 +43,12 @@ To update one hydrated provider, run `yarn run generate:models --providers openr
 
 Inside the app: `/providers` connects an account, `/model` picks a model, `/help` lists commands.
 
-| Command                      | Does                                                                                         |
-| ---------------------------- | -------------------------------------------------------------------------------------------- |
-| `yarn start research --help` | The research CLI (`octocode`; `octocode-cli` in agent shells, where `octocode` is the agent) |
-| `yarn start native --help`   | The native helper CLI                                                                        |
-| `yarn run build:offline`     | Builds every workspace after hydration; run `node packages/coding-agent/dist/bundle/cli.js`  |
-| `yarn run build`             | Refreshes model data, then builds                                                            |
+| Command                      | Does                                                                                                  |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `yarn start research --help` | The research CLI (`octocode-mcp`; also `octocode-cli` in agent shells, where `octocode` is the agent) |
+| `yarn start native --help`   | The native helper CLI                                                                                 |
+| `yarn run build:offline`     | Builds every workspace after hydration; run `node packages/coding-agent/dist/bundle/cli.js`           |
+| `yarn run build`             | Refreshes model data, then builds                                                                     |
 
 ## Verify
 

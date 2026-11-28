@@ -15,8 +15,8 @@ type Schema = {
 	anyOf?: Schema[];
 };
 
-/** Tools that declare their own `reason` with a tool-specific description (`native/tools/archive/history.ts`). */
-const ownReason = new Set(["archive"]);
+/** Tools that declare their own `reason` with a tool-specific description (`native/tools/archive/history.ts`, `coordinate` for its lock note). */
+const ownReason = new Set(["archive", "coordinate"]);
 
 /** The tools whose model-facing schema lacks a required string `reason`. */
 const missingReason = (tools: Array<{ name: string; parameters: unknown }>): string[] =>

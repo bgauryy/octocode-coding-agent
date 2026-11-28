@@ -5,8 +5,17 @@ import type { FeatureContext, SetupPick } from "../../core/features/index.ts";
 import { renderPrompt } from "../../core/prompt-template.ts";
 import { contextMessages } from "../files/reads.ts";
 import { harnessSource, sourcedText } from "../events/source.ts";
+import { restorationBudget } from "./restore-budget.ts";
+import { identityRecoveryText, inactiveAssignmentSkills } from "../subagents/identity-reminder.ts";
 import { contentText, isStaleSessionError } from "../shared/util.ts";
-import { carriedLoadedSkills, SKILL_BLOCK, skillBlocksIn, skillsOf } from "./loaded-skills.ts";
+import {
+	carriedLoadedSkills,
+	SKILL_BLOCK,
+	skillBlocksIn,
+	skillsOf,
+	shownSkills,
+	RESTORED_SKILLS_TYPE,
+} from "./loaded-skills.ts";
 
 /**
  * Skill instructions after a compaction. A loaded skill's body is an ordinary tool result (or a `/skill:` block in a user
@@ -19,7 +28,7 @@ import { carriedLoadedSkills, SKILL_BLOCK, skillBlocksIn, skillsOf } from "./loa
  * sent again. The message is written once, so the prompt stays byte-stable.
  */
 
-export const RESTORED_SKILLS_TYPE = "octocode-restored-skills";
+export { RESTORED_SKILLS_TYPE };
 
 /** At most this many skill bodies come back... */
 export const RESTORE_SKILLS = 2;
@@ -43,18 +52,6 @@ function blocksOf(message: unknown): Map<string, { location: string; block: stri
 
 /** The message text of restored skill bodies: under the skills source's header. */
 const restoredText = (content: string): string => sourcedText(content, harnessSource("skills"));
-
-/** The skills whose bodies `messages` (the context kept after a compaction) already show, a restored message included. */
-function shownSkills(messages: readonly unknown[]): Set<string> {
-	const names = new Set<string>();
-	for (const message of messages) {
-		for (const name of blocksOf(message).keys()) names.add(name);
-		if (!isRecord(message) || message.role !== "custom" || message.customType !== RESTORED_SKILLS_TYPE) continue;
-		const skills = isRecord(message.details) ? message.details.skills : undefined;
-		if (Array.isArray(skills)) for (const name of skills) if (typeof name === "string") names.add(name);
-	}
-	return names;
-}
 
 /**
  * `block` within `max` characters: whole, or its opening line and the whole lines that fit, a note saying where it was
@@ -96,6 +93,9 @@ function restoredSkills(
 	let left = budget - intro.length;
 	const seen = new Set<string>();
 	for (let at = messages.length - 1; at >= 0 && skills.length < RESTORE_SKILLS; at--) {
+		// Restoration is an excerpt; the original approved load remains the source of the body.
+		const message = messages[at];
+		if (isRecord(message) && message.role === "custom") continue;
 		const loaded = skillsOf(messages[at]);
 		if (loaded.length === 0) continue;
 		const blocks = blocksOf(messages[at]);
@@ -116,27 +116,33 @@ function restoredSkills(
 }
 
 type RestoreContext = Pick<FeatureContext, "sessionManager"> &
-	Partial<Pick<FeatureContext, "model" | "getSystemPrompt">>;
+	Partial<Pick<FeatureContext, "model" | "getSystemPrompt" | "getContextUsage">>;
 
 /** Sends the bodies of the skills loaded most recently back into the context after a compaction; returns the skills restored. */
 export async function restoreLoadedSkills(
-	api: SetupPick<"session", "sendMessage">,
+	api: SetupPick<"session", "sendMessage"> & SetupPick<"settings", "get">,
 	ctx: RestoreContext,
 ): Promise<string[]> {
 	try {
 		const branch = ctx.sessionManager.getBranch();
-		const carried = new Set(carriedLoadedSkills(branch).map((skill) => skill.name));
+		const inactive = inactiveAssignmentSkills(branch);
+		const carried = new Set(
+			carriedLoadedSkills(branch)
+				.map((skill) => skill.name)
+				.filter((name) => !inactive.has(name)),
+		);
 		if (carried.size === 0) return [];
 		const shown = shownSkills(contextMessages(ctx).map((entry) => entry.message));
-		const system = ctx.getSystemPrompt?.() ?? "";
+		const system = `${ctx.getSystemPrompt?.() ?? ""}\n${identityRecoveryText(branch)}`;
 		const inSystem = skillBlocksIn(system);
 		for (const name of carried) if (inSystem.has(name)) shown.add(name);
 		const window = ctx.model?.contextWindow;
 		const total = RESTORE_SKILLS_TOKENS * CHARS_PER_TOKEN;
-		const budget =
+		const cap =
 			typeof window === "number" && Number.isFinite(window) && window > 0
 				? Math.min(total, Math.floor(window * CHARS_PER_TOKEN * RESTORE_SKILLS_SHARE))
 				: total;
+		const budget = restorationBudget(api, ctx, cap);
 		const messages = branch.flatMap((entry) => (entry.type === "message" ? [entry.message] : []));
 		const restored = restoredSkills(messages, carried, shown, budget - restoredText("").length);
 		if (!restored) return [];

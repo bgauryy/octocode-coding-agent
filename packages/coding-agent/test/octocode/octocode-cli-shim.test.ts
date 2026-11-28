@@ -14,9 +14,9 @@ afterEach(() => setShellPathEntries(() => []));
 /** A project with an `octocode` dependency whose manifest is `manifest`; returns a file to resolve from. */
 function project(manifest: Record<string, unknown>, binFile?: string): string {
 	const dir = tmp();
-	const pkg = path.join(dir, "node_modules", "octocode");
+	const pkg = path.join(dir, "node_modules", "octocode-mcp");
 	fs.mkdirSync(path.join(pkg, "out"), { recursive: true });
-	fs.writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ name: "octocode", ...manifest }));
+	fs.writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ name: "octocode-mcp", ...manifest }));
 	if (binFile) fs.writeFileSync(path.join(pkg, binFile), "");
 	return path.join(dir, "index.js");
 }
@@ -27,11 +27,11 @@ describe("resolveOctocodeCli", () => {
 		const cli = resolveOctocodeCli(from);
 		expect(cli?.version).toBe("9.9.9");
 		expect(fs.realpathSync(cli!.bin)).toBe(
-			fs.realpathSync(path.join(path.dirname(from), "node_modules/octocode/out/octocode.js")),
+			fs.realpathSync(path.join(path.dirname(from), "node_modules/octocode-mcp/out/octocode.js")),
 		);
-		expect(resolveOctocodeCli(project({ version: "1.0.0", bin: { octocode: "out/x.js" } }, "out/x.js"))?.version).toBe(
-			"1.0.0",
-		);
+		expect(
+			resolveOctocodeCli(project({ version: "1.0.0", bin: { "octocode-mcp": "out/x.js" } }, "out/x.js"))?.version,
+		).toBe("1.0.0");
 	});
 
 	it("is undefined when the package is missing, names no bin, or its bin is not built", () => {
@@ -54,8 +54,8 @@ describe("resolveOctocodeCli", () => {
 
 	it("is undefined, without throwing, for a malformed or foreign manifest", () => {
 		const from = project({ version: "1.0.0", bin: "./out/octocode.js" }, "out/octocode.js");
-		const manifest = path.join(path.dirname(from), "node_modules", "octocode", "package.json");
-		fs.writeFileSync(manifest, '{"name": "octocode", "bin": ');
+		const manifest = path.join(path.dirname(from), "node_modules", "octocode-mcp", "package.json");
+		fs.writeFileSync(manifest, '{"name": "octocode-mcp", "bin": ');
 		expect(resolveOctocodeCli(from)).toBeUndefined();
 		fs.writeFileSync(manifest, JSON.stringify({ name: "other", version: "1.0.0", bin: "./out/octocode.js" }));
 		expect(resolveOctocodeCli(from)).toBeUndefined();
@@ -76,10 +76,11 @@ describe("the agent shell shims", () => {
 
 	it("runs the coding agent as `octocode` and the research CLI as `octocode-cli`, quoting every word", () => {
 		const files = shimFiles(cli, "/usr/bin/node", "darwin", agent);
-		expect(Object.keys(files).sort()).toEqual(["octocode", "octocode-cli"]);
+		expect(Object.keys(files).sort()).toEqual(["octocode", "octocode-cli", "octocode-mcp"]);
 		expect(files.octocode.startsWith("#!/bin/sh\n")).toBe(true);
 		expect(files.octocode).toContain(`exec '/usr/bin/node' '--import' 'file:///a/resolver.ts' '/a/src/cli.ts' "$@"\n`);
-		expect(files["octocode-cli"]).toContain(`exec '/usr/bin/node' '/opt/it'\\''s/octocode.js' "$@"\n`);
+		for (const name of ["octocode-cli", "octocode-mcp"])
+			expect(files[name]).toContain(`exec '/usr/bin/node' '/opt/it'\\''s/octocode.js' "$@"\n`);
 	});
 
 	it("writes only `octocode` when the research CLI is missing", () => {
@@ -91,7 +92,14 @@ describe("the agent shell shims", () => {
 			command: "C:\\node.exe",
 			prefix: ["C:\\a\\cli.js"],
 		});
-		expect(Object.keys(files).sort()).toEqual(["octocode", "octocode-cli", "octocode-cli.cmd", "octocode.cmd"]);
+		expect(Object.keys(files).sort()).toEqual([
+			"octocode",
+			"octocode-cli",
+			"octocode-cli.cmd",
+			"octocode-mcp",
+			"octocode-mcp.cmd",
+			"octocode.cmd",
+		]);
 		expect(files["octocode-cli.cmd"]).toBe('@echo off\r\n"C:\\node.exe" "C:\\o\\octocode.js" %*\r\n');
 		expect(files["octocode.cmd"]).toBe('@echo off\r\n"C:\\node.exe" "C:\\a\\cli.js" %*\r\n');
 	});
@@ -113,17 +121,17 @@ describe("the agent shell shims", () => {
 		const dir = writeOctocodeShim(cli, root, "/usr/bin/node", "linux", agent);
 		expect(path.dirname(dir)).toBe(root);
 		const expected = shimFiles(cli, "/usr/bin/node", "linux", agent);
-		for (const name of ["octocode", "octocode-cli"]) {
+		for (const name of ["octocode", "octocode-cli", "octocode-mcp"]) {
 			const file = path.join(dir, name);
 			expect(fs.readFileSync(file, "utf8")).toBe(expected[name]);
 			expect(fs.statSync(file).mode & 0o111).not.toBe(0);
 		}
-		const written = fs.statSync(path.join(dir, "octocode")).ino;
+		const written = fs.statSync(path.join(dir, "octocode-mcp")).ino;
 		expect(writeOctocodeShim(cli, root, "/usr/bin/node", "linux", agent)).toBe(dir);
-		expect(fs.statSync(path.join(dir, "octocode")).ino).toBe(written);
+		expect(fs.statSync(path.join(dir, "octocode-mcp")).ino).toBe(written);
 		expect(writeOctocodeShim({ ...cli, bin: "/other.js" }, root, "/usr/bin/node", "linux", agent)).not.toBe(dir);
 		expect(writeOctocodeShim(cli, root, "/usr/bin/node", "linux", { ...agent, prefix: ["/b/cli.js"] })).not.toBe(dir);
-		expect(fs.readdirSync(dir).sort()).toEqual(["octocode", "octocode-cli"]);
+		expect(fs.readdirSync(dir).sort()).toEqual(["octocode", "octocode-cli", "octocode-mcp"]);
 	});
 
 	it("comes first on the shell path, before Octocode's bin", () => {
@@ -166,7 +174,7 @@ describe("the agent shell shims", () => {
 			expect(research.status).toBe(0);
 			// The CLI may append its build id (`+c6361757`) to the package version.
 			expect(research.stdout.trim()).toMatch(
-				new RegExp(`^octocode ${real.version.replaceAll(".", "\\.")}(\\+[0-9A-Za-z.-]+)?$`),
+				new RegExp(`^octocode-mcp ${real.version.replaceAll(".", "\\.")}(\\+[0-9A-Za-z.-]+)?$`),
 			);
 			const agentHelp = run("octocode context --help");
 			expect(agentHelp.status).toBe(0);

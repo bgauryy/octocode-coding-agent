@@ -4,7 +4,7 @@ How a coordinator runs subagents, how agents talk, and what each channel guarant
 
 ## Who talks to whom
 
-One verb reaches everyone: the `agent` tool with `type: "message"` and `to` set to a name.
+One verb reaches everyone: the `sendMessage` tool with `to` set to a name.
 
 | `to`                            | Reaches                                                                 |
 | ------------------------------- | ----------------------------------------------------------------------- |
@@ -14,7 +14,7 @@ One verb reaches everyone: the `agent` tool with `type: "message"` and `to` set 
 | `coordinator` (from a worktree) | The session in the main checkout, which lands merges                    |
 | `all`                           | Everyone in your own tree only                                          |
 
-Example: a background child that needs a decision sends `{ type: "message", to: "parent", message: "Rename or keep the API?", replyRequired: true }` and keeps working on what does not depend on the answer.
+Example: a background child that needs a decision sends `{ to: "parent", message: "Rename or keep the API?", replyRequired: true }` and keeps working on what does not depend on the answer.
 
 ## Orchestration
 
@@ -83,9 +83,7 @@ A2A is not implemented (local agents already reach each other; it would only be 
 | ---------------------------------------- | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | An editor launches Octocode              | [ACP](../packages/coding-agent/docs/acp.md), `octocode --mode acp` | Client owns the broker; broker owns one worker per session                                                                                                           |
 | A local process drives a running session | [Session API](../packages/coding-agent/docs/session-api.md)        | On by default for top-level sessions; discover, send, observe                                                                                                        |
-| One session's model messages another     | `agent` `message`, `to` a process name or `coordinator`            | Does not wait for the receiver's run; its [`message.external` permission](../packages/coding-agent/docs/permissions.md#external-messages) decides whether it arrives |
-| Octocode drives an external coding agent | `agent` `type: "external"`, `transport: "acp"`                     | Connection owns the peer's process tree; returns each prompt's reply                                                                                                 |
-| Octocode attaches to a running Octocode  | `agent` `type: "external"`, `transport: "octocode"`                | Idle-only guarded message; disconnect leaves the peer running                                                                                                        |
+| One session's model messages another     | `sendMessage`, `to` a process name or `coordinator`            | Does not wait for the receiver's run; its [`message.external` permission](../packages/coding-agent/docs/permissions.md#external-messages) decides whether it arrives |
 | A host embeds a worker                   | [RPC](../packages/coding-agent/docs/rpc.md), `--mode rpc`          | Host owns process lifetime, request correlation, cancellation                                                                                                        |
 
 | Channel            | An acknowledgment means                                                                                                                               | Limit                                                                                                       |
@@ -173,7 +171,7 @@ The `AgentOn` and `AgentOff` [hooks](../packages/coding-agent/docs/hooks.md#agen
 
 ## Isolated workers
 
-`isolate: true` gives the child a detached git worktree starting at HEAD; `workingCopy: true` starts from your tracked and untracked non-ignored files without touching your branch or index.
+`isolate: "worktree"` gives the child a detached git worktree starting at HEAD; `isolate: "copy"` starts from your tracked and untracked non-ignored files without touching your branch or index.
 
 ```mermaid
 flowchart LR

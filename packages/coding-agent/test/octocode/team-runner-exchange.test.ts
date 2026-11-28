@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import { agentModes } from "../../src/octocode/native/tools/agent/tool.ts";
+import { agentSurface } from "../../src/octocode/native/tools/agent/tool.ts";
 import { connectAcp } from "../../src/octocode/external/acp-host.ts";
 import { runnerTurn } from "../../src/octocode/external/runner-session.ts";
 import { registerAgentTool } from "../../src/octocode/subagents/tool.ts";
@@ -51,12 +51,12 @@ it("exchanges and acknowledges mail across a real CLI process and internal team 
 	});
 	sibling.start(fakeCtx({ cwd }));
 	const journal = path.join(cwd, "cli.jsonl");
-	const modes = agentModes();
+	const modes = agentSurface(f.api);
 	const controls = registerAgentTool(f.api, {
 		profiles: () => new Map(),
 		team,
 		permission: fakePermission(),
-		registerTool: modes.collect,
+		registerTool: modes.register,
 		runners: {
 			ids: ["claude-code"],
 			communication: ["claude-code"],
@@ -68,13 +68,11 @@ it("exchanges and acknowledges mail across a real CLI process and internal team 
 				}),
 		},
 	});
-	modes.register(f.api);
 	const store = TeamStore.open(cwd, env.OCTOCODE_AGENT_DB, env);
 	try {
 		const receipt = await f.tools.get("agent").execute(
 			"mixed",
 			{
-				type: "task",
 				reason: "transport contract",
 				background: true,
 				tasks: [

@@ -2,7 +2,6 @@ import { type BillingFacts, billingFacts, meteredCost, runBilling } from "../../
 import type { SessionEntry } from "../../core/session-manager.ts";
 import type { FeatureContext, FeatureSetup } from "../../core/features/index.ts";
 import { resolveLimits } from "../../core/limits.ts";
-import type { Settings } from "../../core/settings-schema.ts";
 import { sessionChildren } from "../child-sessions/session-children.ts";
 import { appendNoticeLine, noticeLines } from "../../core/notice-line.ts";
 import { publishUserNotice } from "../shared/user-notice.ts";
@@ -16,7 +15,7 @@ interface RunningChildren {
 
 /** A refusal: what the model reads, and the line the user is told once for this limit and value. */
 interface SpawnRefusal {
-	/** `maxCost=0.5`: the user hears of each limit once per session, and again only after it changed. */
+	/** `maxChildren=3`: the user hears of each limit once per session, and again only after it changed. */
 	key: string;
 	text: string;
 	userLine: string;
@@ -28,19 +27,19 @@ const stillRunning = (runs: RunningChildren): string =>
 		: " None is running.";
 
 /**
- * Why a new subagent may not start under the opt-in `subagents` limits, or undefined. Off unless configured, and a refusal
- * only: what runs keeps running and its report still arrives. `maxChildren` counts the children this session started,
- * a resume of one of them being no new child; `maxCost` is the money the session spent, its own and its finished
+ * Why a new subagent may not start under the opt-in `subagents.maxChildren` and `limits.cost.max`, or undefined. Off unless
+ * configured, and a refusal only: what runs keeps running and its report still arrives. `maxChildren` counts the children
+ * this session started, a resume of one of them being no new child; `maxCost` (`limits.cost.max`) is the money the session spent, its own and its finished
  * children's, plus what the running ones spent so far: what a plan paid for is an estimate, not money, and never counts.
  */
 function spawnRefusal(
-	limits: Settings["subagents"],
+	limits: { maxChildren?: number; maxCost?: number },
 	entries: readonly SessionEntry[],
 	runs: RunningChildren,
 	facts: BillingFacts,
 	resuming?: string,
 ): SpawnRefusal | undefined {
-	const { maxChildren, maxCost } = limits ?? {};
+	const { maxChildren, maxCost } = limits;
 	if (maxChildren !== undefined && resuming === undefined) {
 		const started = new Set([...sessionChildren(entries).map((child) => child.id), ...runs.running.keys()]);
 		if (started.size >= maxChildren)
@@ -56,9 +55,9 @@ function spawnRefusal(
 		for (const details of runs.live.values()) if (runBilling(details, facts) === "metered") spent += details.cost;
 		if (spent >= maxCost)
 			return {
-				key: `maxCost=${maxCost}`,
-				text: `Not started: this session has spent $${spent.toFixed(2)}, and subagents.maxCost is $${maxCost.toFixed(2)}.${stillRunning(runs)} Do the work yourself, or ask the user to raise the limit.`,
-				userLine: `Subagent refused: this session has spent $${spent.toFixed(2)}, past the subagents.maxCost limit ($${maxCost.toFixed(2)}). Raise it to start more.`,
+				key: `cost.max=${maxCost}`,
+				text: `Not started: this session has spent $${spent.toFixed(2)}, and limits.cost.max is $${maxCost.toFixed(2)}.${stillRunning(runs)} Do the work yourself, or ask the user to raise the limit.`,
+				userLine: `Subagent refused: this session has spent $${spent.toFixed(2)}, past the limits.cost.max limit ($${maxCost.toFixed(2)}). Raise it to start more.`,
 			};
 	}
 	return undefined;
@@ -80,12 +79,8 @@ export function refuseOverLimit(
 ): void {
 	const entries = ctx.sessionManager.getEntries();
 	const settings = api.settings.get();
-	// `limits.cost.max` bounds the whole session (`run-budget.ts`), so it bounds its spawns too; the older key wins.
-	const sessionMax = resolveLimits(settings.limits).cost.max;
-	const limits =
-		settings.subagents?.maxCost === undefined && sessionMax !== undefined
-			? { ...settings.subagents, maxCost: sessionMax }
-			: settings.subagents;
+	// `limits.cost.max` bounds the whole session (`run-budget.ts`), so it bounds its spawns too.
+	const limits = { maxChildren: settings.subagents?.maxChildren, maxCost: resolveLimits(settings.limits).cost.max };
 	const refusal = spawnRefusal(limits, entries, runs, billingFacts(ctx), resuming);
 	if (!refusal) return;
 	const seen = told.get(api) ?? new Set<string>();

@@ -2,6 +2,6 @@ Check-in from Octocode, not from your coordinator's model: you and your coordina
 {{#if parentWaits}}
 {{> shared/parent-waits.md}} A teammate can still answer a message. Otherwise keep working.
 {{else}}
-If so, send `agent` type `message` to `parent`, or to the teammate who can settle it, with `replyRequired` when you need an answer. Otherwise keep working.
+If so, send `sendMessage` to `parent`, or to the teammate who can settle it, with `replyRequired` when you need an answer. Otherwise keep working.
 {{/if}}
 Do not reply to this check-in itself.

@@ -1,5 +1,7 @@
 import type { CommandContext, FeatureSetup } from "../../core/features/index.ts";
 import { builtinDescription } from "../../core/slash-commands.ts";
+import { PRESSURE_RULES } from "../../core/settings-schema/monitor.ts";
+import { pressureModeOf } from "../monitor/attention/pressure.ts";
 import { type MonitorLedger, monitorLedgerOf } from "../monitor/ledger.ts";
 import { type Subcommands, say, wordCompletions } from "../shared/commands.ts";
 import { type PageRow, showCommandPage } from "../shared/page.ts";
@@ -25,6 +27,7 @@ async function rulePage(ctx: CommandContext, row: RoomRow): Promise<void> {
 		title: `Monitor \u00b7 ${row.rule}`,
 		facts: [
 			{ label: "State", value: row.state },
+			...(row.mode ? [{ label: "Mode", value: row.mode }] : []),
 			{ label: "Reading", value: row.reading },
 			{ label: "Trips", value: String(row.trips) },
 			{ label: "Alerts", value: String(row.alerts) },
@@ -44,7 +47,11 @@ async function rulePage(ctx: CommandContext, row: RoomRow): Promise<void> {
  */
 export function registerMonitorRoom(commands: Subcommands, api: FeatureSetup, options: MonitorRoomOptions = {}): void {
 	const now = options.now ?? Date.now;
-	const rows = () => roomRows((options.ledger ?? monitorLedgerOf(api)).rules(), now());
+	const pressureMode = (rule: string) =>
+		(PRESSURE_RULES as readonly string[]).includes(rule)
+			? pressureModeOf(api.settings.get(), rule as (typeof PRESSURE_RULES)[number])
+			: undefined;
+	const rows = () => roomRows((options.ledger ?? monitorLedgerOf(api)).rules(), now(), pressureMode);
 	commands.add("monitor", {
 		description: builtinDescription("monitor"),
 		argumentHint: "[text]",

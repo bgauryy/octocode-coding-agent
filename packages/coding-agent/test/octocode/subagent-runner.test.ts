@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { agentModes } from "../../src/octocode/native/tools/agent/tool.ts";
+import { agentSurface } from "../../src/octocode/native/tools/agent/tool.ts";
 import { connectAcp } from "../../src/octocode/external/acp-host.ts";
 import { runnerTurn, type RunnerTurnInput } from "../../src/octocode/external/runner-session.ts";
 import { agentToolSpec } from "../../src/octocode/native/tools/agent/spec.ts";
@@ -70,18 +70,17 @@ describe("the runner field of agent tasks", () => {
 	it("declares the runner field only when runners are available", () => {
 		const declared = (runners?: Runners) => {
 			const f = fakeHost();
-			const modes = agentModes();
+			const modes = agentSurface(f.api);
 			registerAgentTool(
 				f.api,
 				asSetup({
 					profiles: () => new Map(),
 					team: new Team(f.api),
 					permission: fakePermission(),
-					registerTool: modes.collect,
+					registerTool: modes.register,
 					runners,
 				}),
 			);
-			modes.register(f.api);
 			return f.tools.get("agent");
 		};
 		const plain = declared();
@@ -180,7 +179,7 @@ describe("a task run by an external runner", () => {
 	it("can be started by a subagent: its task type then takes runner tasks only, and returns the runner's report", async () => {
 		const { runners, prompts } = scriptedRunners();
 		const f = fakeHost();
-		const modes = agentModes();
+		const modes = agentSurface(f.api);
 		const asked: string[] = [];
 		registerChildRunnerTask(
 			runners,
@@ -190,9 +189,8 @@ describe("a task run by an external runner", () => {
 					return { allowed: true };
 				}),
 			},
-			modes.collect,
+			modes.register,
 		);
-		modes.register(f.api);
 		const agent = f.tools.get("agent");
 		expect(agent.parameters.properties.runner.enum).toEqual(["claude-code"]);
 		expect(agent.parameters.properties).not.toHaveProperty("tasks");
@@ -200,7 +198,6 @@ describe("a task run by an external runner", () => {
 		const result = await agent.execute(
 			"call-7",
 			{
-				type: "task",
 				runner: "claude-code",
 				goal: "read the app",
 				task: "Read src/app.ts",
@@ -216,7 +213,6 @@ describe("a task run by an external runner", () => {
 			runner: "claude-code",
 			billing: "plan",
 			outcome: "done",
-			agentType: "task",
 		});
 		expect(prompts()[0]).toContain(cwd);
 	});

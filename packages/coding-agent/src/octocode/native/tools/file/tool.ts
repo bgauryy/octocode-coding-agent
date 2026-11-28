@@ -1,3 +1,4 @@
+import { readOnlyRole } from "../../../permission/read-only-role.ts";
 import { fileDisplay } from "../../../files/display.ts";
 import { KILL_GRACE_MS } from "../../../shared/process.ts";
 import { PS_TIMEOUT_MS } from "../../../shared/process-table.ts";
@@ -88,7 +89,9 @@ export function registerFileTool(
 					promptSnippet: renderPrompt("tools/file/snippet.md"),
 					description:
 						"Send queries or one Codex patch. Group a file's replacements in edits: [{oldText,newText}], matched against the original. Write creates or replaces a whole file. Read existing files before write or delete. Queries continue after execution errors. A patch checks all changes first and stops on failure. /rewind restores changes.",
-					promptGuidelines: renderPrompt("tools/file/guidelines.md").split("\n"),
+					promptGuidelines: renderPrompt("tools/file/guidelines.md", { readOnly: readOnlyRole() })
+						.split("\n")
+						.filter(Boolean),
 					parameters: Params,
 					prepareArguments: prepareChangeArguments,
 					// Exclusive in its batch: a `file` call starts after every earlier call of the message ended and every later one

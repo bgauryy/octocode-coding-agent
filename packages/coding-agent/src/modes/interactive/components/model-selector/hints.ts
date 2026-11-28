@@ -17,7 +17,7 @@ export function pickerHints(view: PickerHintView): RankedHint[] {
 	if (!view.empty) {
 		hints.push(moveHint(1), [keyText("tui.select.confirm"), "switch", 1]);
 		// Short enough that the save key and cancel still fit 40 columns; the docs say it switches the chat too.
-		if (view.canSave) hints.push([keyText("app.models.save"), "set default", 0]);
+		if (view.canSave) hints.push([keyText("app.models.save"), "make default", 0]);
 		hints.push([keyText("app.models.details"), view.details ? "hide details" : "details", 2]);
 	}
 	hints.push([keyText("tui.select.cancel"), "cancel", 0]);

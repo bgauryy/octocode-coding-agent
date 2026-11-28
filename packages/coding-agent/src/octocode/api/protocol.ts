@@ -48,7 +48,7 @@ export const MESSAGE_KEY_MAX = 128;
 export const WAIT_MS = { min: 1_000, max: 3_600_000, default: 600_000 } as const;
 /** How much longer than the server's wait a client waits for the answer, by default and at most (the server's own wait is the cap). */
 export const CLIENT_MARGIN_MS = { default: 10_000, max: 60_000 } as const;
-/** An `externalAgent` prompt's `timeoutMs` when none is given, and how much longer the CLI waits for the call that runs it. */
+/** An external prompt's `timeoutMs` when none is given, and how much longer the CLI waits for the call that runs it. */
 export const EXTERNAL_PROMPT_DEFAULT_MS = 120_000;
 export const EXTERNAL_CALL_MARGIN_MS = 15_000;
 

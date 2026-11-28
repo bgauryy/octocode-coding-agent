@@ -20,7 +20,7 @@ flowchart LR
   K --- memory
   K --- archive
   K --- compact
-  C --- agent["agent: task, external, coordinate, message"]
+  C --- agent["agent: task; coordinate; sendMessage"]
   C --- notify
   U --- askUser
   U --- render
@@ -78,7 +78,7 @@ Native tools are not MCP servers: ACP client MCP configuration exposes server to
 
 Where the model can add a tool after the cached prompt (Anthropic and OpenAI models that support it), some tools are on demand instead: every FreeLlama tool, the native `archive`, `models` and `configuration` (and `memory` in a subagent). The prompt lists each by name and a one-sentence trigger, and its first call or a read with the `mcp` tool declares it from the next request on, without touching the cached prompt; elsewhere they stay deferred.
 
-Use across sessions (the promotion snapshot, computed once a day) only declares an on-demand tool deferred from the start, within `mcpPromotedBytes` per role (default 8192 bytes); it never declares a full schema, so a new install gets the same tool list as a warm one.
+Use across sessions (the tier snapshot, computed once a day) moves only the schema, never the listing: every tool stays listed by name and description. A tool at least 10% of its role's sessions use is declared thin from the start (on-demand tools within `mcpPromotedBytes` per role, default 8192 bytes), from `toolFullMinRate` (25%) with few refused calls in full, and one under `toolDemoteMaxRate` (2%) of 20 or more declaring sessions over 3 days is listed by name and description only until called. The role is the subagent profile once it has 20 declaring sessions, else subagent or main. Core tools are always in full. The list changes at a session's start and at a compaction, so a new install gets the same tool list as a warm one.
 
 Where the model cannot change tools mid-conversation, a server that connects after the first request, or a tool the model turns on then, is callable at once and declared at the next compaction, so its arrival does not rewrite the cached prompt. Every other native tool is always declared in full. Server descriptions, schemas and instructions are never rewritten.
 
@@ -93,7 +93,7 @@ These names are not registered; drop them from `--tools`, `defaultTools` and hoo
 | `read`, `ls`, `find`, `grep`                 | Octocode MCP local tools, or `bash` when the server is off                                |
 | `edit`, `write`                              | `file`                                                                                    |
 | `powershell`                                 | `bash` with `type: "powershell"`                                                          |
-| `externalAgent`, `coordinate`, `sendMessage` | `agent` types `external`, `coordinate`, `message`                                         |
+| `coordinate`, `sendMessage` | `agent` types `coordinate`, `message`                                         |
 | `agentModels`                                | `models`                                                                                  |
 | `debug`                                      | the `octocode-debugging` skill                                                            |
 | `browser`                                    | the browser MCP server ([below](browser-and-desktop.md#browser))                                 |
@@ -112,7 +112,7 @@ Every call passes [permissions](permissions.md) first. The class a tool falls in
 | `file.outside`       | `file` outside the workspace                          | asks / asks / allows                                       |
 | `web`, `net.private` | `web` fetch (search is not gated)                     | `web`: asks / allows / allows; `net.private`: asks / asks / allows |
 | `mcp.*`              | MCP tools                                             | see [MCP tools](permissions.md#mcp-tools)                  |
-| `agent.spawn`        | `agent` type `task`                                   | asks / allows / allows                                     |
+| `agent.spawn`        | `agent`                                   | asks / allows / allows                                     |
 
 The table is the mode table in [permissions](permissions.md#modes). Invariants refuse in every mode: cloud metadata addresses, Octocode's state folder, another agent's reserved paths, read-only roles. `backlog`, `compact`, `render`, `askUser`, `skill`, `models` and `archive` change nothing outside Octocode's own state and have no class of their own.
 
@@ -219,7 +219,7 @@ flowchart TD
 
 | Call                                                                  | Past 15 s                                                                                                                       |
 | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| MCP tools (`mcp__<server>__<tool>`), `web`, `models`, `externalAgent` | `task-N`; the message carries the tool's answer or its error                                                                    |
+| MCP tools (`mcp__<server>__<tool>`), `web`, `models` | `task-N`; the message carries the tool's answer or its error                                                                    |
 | `agent` task in the foreground (a vendor runner's too)                | The child's id; it is now a background child, so its report arrives as for `background: true`, and `/agents kill <id>` stops it |
 | `bash`                                                                | Its own move to a [background job](#foreground-background-and-jobs) (`bash-N`)                                                                           |
 
@@ -468,16 +468,15 @@ Queues a context summary that runs when the current reply ends. The task resumes
 
 ## agent
 
-One tool, four types. Set `type` and put that type's fields at the top level beside it. A field of another type, or an old `input` envelope, is refused before dispatch. Only `paths` and `item` are shared.
+Three tools: `agent` starts a task, `coordinate` lists teammates and reserves files and `sendMessage` messages them (also another running Octocode); vendor CLI work goes through `agent` with `runner`. Each takes only its own fields; a field of another tool, or one an earlier release had (`type`, `context`, `forkAt`, `workingCopy`, `mcp`, `headless`, `wake`, `interrupt`, `messages`, `withinMinutes`, `subagent`, `joinGoal`), is refused with the field that replaced it. A tool declares its common fields; the description names the rest, which stay valid, and a rejected call returns their schema.
 
-| `type`       | Does                                                                                  | Present when                                        |
-| ------------ | ------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| `task`       | Delegates a self-contained task to a fresh session                                    | main session; a child gets a runner-only form       |
-| `external`   | Connects installed ACP agents or running Octocode; one prompt at a time per connection | the `externalAgents` setting is `true` and something can be reached |
-| `coordinate` | Lists teammates; reserves files against others' edits and bash writes                 | always                                              |
-| `message`    | Steers, asks or reports to teammates; resumes a finished non-isolated child           | always                                              |
+| Tool            | Does                                                                                    | Present when                                        |
+| --------------- | --------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| `agent`         | Delegates a self-contained task to a fresh session                                      | main session; a child gets a runner-only form       |
+| `coordinate`    | Lists teammates; reserves files against others' edits and bash writes                   | always                                              |
+| `sendMessage`   | Steers, asks or reports to teammates; resumes a finished non-isolated child             | always                                              |
 
-### type task
+### Task fields
 
 | Field                         | Meaning                                                                                     |
 | ----------------------------- | ------------------------------------------------------------------------------------------- |
@@ -488,36 +487,20 @@ One tool, four types. Set `type` and put that type's fields at the top level bes
 | `background`                  | Return the id now; the report arrives later                                                 |
 | `after`                       | With `background`: start after each `B<n>`, `agent:<name>`, `job:bash-<n>` ends and `lock:full-run` is free |
 | `resume`                      | Continue a finished or stopped child                                                        |
-| `profile`, `model`, `skills`, `mcp` | Profile (default general-purpose); `provider/id`, `id` or `small`/`medium`/`large` with optional `:off` … `:max`; skills (omit: the profile's; empty: none); MCP servers beyond the profile's |
+| `profile`, `model`, `skills`, `servers` | Profile (default general-purpose); `provider/id`, `id` or `small`/`medium`/`large` with optional `:off` … `:max`; skills (omit: the profile's; empty: none); MCP servers beyond the profile's |
 | `maxRequests`                 | Soft request limit, at most the profile's; stops at 1.5×                                    |
 | `resultSchema`                | JSON Schema for a structured verdict                                                        |
 | `hooks`                       | `off` (default), `decisions` or `all`: your [hooks in the child](hooks.md#hooks-in-subagents) |
 | `cache`                       | History cache tier: `short` or `long`                                                       |
-| `context`                     | `fork` copies your chat (costly)                                                            |
-| `isolate`, `workingCopy`      | Private worktree, landed with `coordinate` `merge`; `workingCopy` copies the working tree   |
-| `headless`                    | Browser profile: `false` shows the window                                                   |
+| `fork`, `forkAt`              | `fork: true` copies your chat (costly); `forkAt` (needs `fork`): an entry id or user message number (`-1` last) stops the copy at the end of that turn |
+| `isolate`                     | `worktree`: private worktree at HEAD, landed with `coordinate` `merge`; `copy`: starts from your working tree |
 | `apps`                        | Desktop profile: the only apps it may control (declared only when the desktop specialist exists) |
 | `runner`                      | A vendor CLI; declared only when `runners` names an installed one                           |
 | `tasks`                       | Several tasks in one call; top-level fields are defaults                                    |
 
-At most the configured number of children run at once; more queue. See [subagents](subagents.md).
+At most the configured number of children run at once; more queue. A browser child's window mode is its profile's `headless` setting. See [subagents](subagents.md).
 
-### type external
-
-| Field                 | Meaning                                                                                  |
-| --------------------- | ---------------------------------------------------------------------------------------- |
-| `externalAction`      | `list` (also running instances and installed ACP agents), `connect`, `prompt`, `cancel`, `disconnect` |
-| `connection`          | `prompt`, `cancel`, `disconnect`: the connection id                                       |
-| `transport`           | `connect`: `acp` or `octocode`                                                            |
-| `vendor`, `command`, `args` | `connect acp`: the agent's real vendor, its executable and arguments               |
-| `instanceId`          | `connect octocode`: instance id or process name from `list`                               |
-| `cwd`, `sessionId`, `externalModel` | `connect`: workspace; `acp` only: session to resume, model option          |
-| `promptText`, `refs`  | `prompt`: the whole message (the peer sees nothing else); `msg#N` or `report:<agent-id>` appended before approval |
-| `timeoutMs`           | `connect acp` and `prompt`: 1000 to 600000                                               |
-
-Replies are untrusted. An error may follow execution unless it says not-sent: inspect partial results and never auto-retry. See [external agents](external-agents.md).
-
-### type coordinate
+### coordinate
 
 | Field          | Meaning                                                                                      |
 | -------------- | -------------------------------------------------------------------------------------------- |
@@ -528,32 +511,28 @@ Replies are untrusted. An error may follow execution unless it says not-sent: in
 | `branch`       | `merge`: a linked worktree's branch                                                          |
 | `requests`     | `grant`: requests to add (positive)                                                          |
 | `goal`         | `join`: your goal                                                                            |
-| `withinMinutes`, `limit` | `changes`: minutes back (default 60), max files (default 20)                       |
+| `since`, `limit` | `changes`: minutes back (default 60), max files (default 20)                               |
 
 Reservations block conflicting edits and bash writes to reserved paths; scripts and other editors ignore them. `merge` and `discard` ask the user. See [reservations and the shell](permissions.md#reservations-and-the-shell) and [worktree merges](permissions.md#worktree-merges).
 
-### type message
+### sendMessage
 
 | Field           | Meaning                                                                                     |
 | --------------- | ------------------------------------------------------------------------------------------- |
-| `to`            | An agent id, a role, `parent` or `all`                                                      |
+| `to`            | An agent id, a role, `parent` or `all`; a list sends the message to each in order           |
 | `message`       | The text                                                                                    |
-| `messages`      | Several messages in one call, sent in order; other fields are defaults an entry overrides   |
 | `replyRequired` | `true` asks for an answer and wakes the recipient; otherwise FYI                            |
 | `replyTo`       | Message number answered; wakes the asker and closes its ask                                 |
 | `callback`      | A ticket resolved or rejected back to you: `on` (`reply`, `done`, `job.exit`, `agent.ended`), optional `filter` (`ref`, `state`, `job`, `agent`), `note`, `timeoutMinutes` |
-| `item`          | Backlog item for the running child `to` (claimed if unclaimed)                              |
-| `attach`        | A worktree text file up to 64 KB, sent by reference                                         |
-| `forward`       | A message number forwarded as is                                                            |
-| `wake`          | Default wakes an idle named agent; `false` is read next turn. Not with `to: all`            |
-| `interrupt`     | `true` stops the recipient's current step; default is its next step (starters only)         |
+| `item`          | Backlog item for the running child `to` (claimed if unclaimed; one recipient)               |
+| `delivery`      | `wake` (default) wakes an idle named agent; `next` is read at its next step; `interrupt` stops its current step (starters only). Not `wake` with `to: all` |
 
 **When the agent uses it:** to delegate work that does not need this conversation, to reserve files before editing next to a teammate, to report to a coordinator. See [communication and results](subagents.md#communication-and-results).
 
-**Gates:** `agent.spawn` for `task`; `coordinate` `merge` and `discard` ask the user; messages from outside agents are covered by [external messages](permissions.md#external-messages). A child cannot start Octocode children, and read-only roles stay read-only ([subagent asks](permissions.md#subagent-permission-asks)).
+**Gates:** `agent.spawn` for `agent`; `coordinate` `merge` and `discard` ask the user; messages from outside agents are covered by [external messages](permissions.md#external-messages). A child cannot start Octocode children, and read-only roles stay read-only ([subagent asks](permissions.md#subagent-permission-asks)).
 
 ```json
-{ "type": "task", "goal": "Write tools.md", "task": "Write the doc; verify every field in source.", "item": "B280", "background": true, "reason": "Parallel doc work" }
+{ "goal": "Write tools.md", "task": "Write the doc; verify every field in source.", "item": "B280", "background": true, "reason": "Parallel doc work" }
 ```
 
 ## notify

@@ -50,6 +50,7 @@ export function serverListings(state: McpFeatureState): McpServerListing[] {
 			state.deferRoles(),
 			state.recentTools(),
 			loadedOnDemand(state, server.entry.name),
+			state.fullTools(),
 		);
 		const connectionState = server.connection?.isStopped ? "stopped" : (server.connection?.state ?? "connecting");
 		const withheld = server.entry.scope === "default" && state.preset(server.entry)?.instructionsOnDemand === true;

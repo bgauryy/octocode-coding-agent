@@ -25,22 +25,28 @@ export type EndpointResolver = (id: string) => Endpoint;
 const text = (value: unknown): string =>
 	typeof value === "string" ? value : typeof value === "number" ? String(value) : "";
 
+/** `to` as the header names it: one recipient, or the list of them. */
+const recipientsText = (to: unknown): string => (Array.isArray(to) ? to.map(text).join(", ") : text(to));
+
 /** The Send header's summary: `you → parent · request`, `you → sender of #17 · reply`, `you → eel · forward #17`. */
 export function sendSummary(args: Record<string, unknown>): string {
-	const named = args.to === undefined ? undefined : text(args.to);
+	const named = args.to === undefined ? undefined : recipientsText(args.to);
 	const to = named ?? (args.replyTo === undefined ? "" : `sender of #${text(args.replyTo)}`);
 	if (!to && args.forward === undefined && args.message === undefined) return "";
-	const kind = args.forward === undefined ? mailKinds(args, named !== undefined) : [`forward #${text(args.forward)}`];
+	const kind =
+		args.forward === undefined
+			? mailKinds({ ...args, interrupt: args.interrupt === true || args.delivery === "interrupt" }, named !== undefined)
+			: [`forward #${text(args.forward)}`];
 	// A new message to a named agent wakes it by default, so only a choice that differs is shown: `no wake`, or a waking reply.
-	if (args.wake === false) kind.push("no wake");
-	else if (args.wake === true && args.replyTo !== undefined) kind.push("wake");
+	if (args.wake === false || args.delivery === "next") kind.push("no wake");
+	else if ((args.wake === true || args.delivery === "wake") && args.replyTo !== undefined) kind.push("wake");
 	return [`you → ${to || "?"}`, ...kind].join(" · ");
 }
 
 /** The result line: `#42 queued for kraken`; a recipient the header names already is not repeated. */
 export function sendOutcome(args: Record<string, unknown>, details: Record<string, unknown>): string {
 	const sent = Array.isArray(details.to) ? details.to.map(text) : [];
-	const named = args.to === undefined ? undefined : text(args.to);
+	const named = args.to === undefined ? undefined : recipientsText(args.to);
 	const verb = details.forwarded === true ? "forwarded" : "queued";
 	const [only] = sent;
 	const recipients =

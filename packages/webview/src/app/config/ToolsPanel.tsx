@@ -148,6 +148,7 @@ export function ToolsPanel({ api, repoId, reloadKey }: { api?: ToolsApi; repoId?
 	const list = loaded?.repoId === repoId ? loaded?.list : undefined;
 	const [error, setError] = useState<string | undefined>();
 	const [scope, setScope] = useState<Scope>("global");
+	const hasApi = api !== undefined;
 	const loader = useRef(api);
 	useEffect(() => {
 		loader.current = api;
@@ -168,7 +169,7 @@ export function ToolsPanel({ api, repoId, reloadKey }: { api?: ToolsApi; repoId?
 		return () => {
 			current = false;
 		};
-	}, [repoId, reloadKey]);
+	}, [hasApi, repoId, reloadKey]);
 
 	const canWorkspace = repoId !== undefined && list?.workspace?.trusted === true;
 	// A workspace choice holds only while a trusted workspace is chosen; otherwise pins go to the global files.

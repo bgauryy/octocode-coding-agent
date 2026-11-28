@@ -41,8 +41,20 @@ interface EventPayloads {
 	/**
 	 * A monitor rule that tripped for this session (`monitor/attention/rules.ts`): a machine threshold its processes tripped,
 	 * a stuck job, an idle child (`idle-agent`, whose `subject` is the child), held items nothing works on (`idle-items`, whose `subject` is the refs joined by `,`), or a delegated item with no progress (`stalled-item`, whose `subject` is the item).
+	 * A pressure rule's reading (`recurring-errors`, `stuck`) has `alertKind: "pressure"`, `wakes: false`, the rule's `mode` and
+	 * a redacted `sample`; its `subject` is the key (an error tag, a tool).
 	 */
-	"monitor.alert": { rule: string; value: number; threshold: number; at: number; subject?: string };
+	"monitor.alert": {
+		rule: string;
+		value: number;
+		threshold: number;
+		at: number;
+		subject?: string;
+		alertKind?: "pressure";
+		wakes?: boolean;
+		mode?: "shadow" | "on";
+		sample?: string;
+	};
 	"check.result": {
 		timerId: number;
 		command?: string;

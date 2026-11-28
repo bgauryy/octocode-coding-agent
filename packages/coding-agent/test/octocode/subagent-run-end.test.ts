@@ -5,7 +5,7 @@ import { fauxAssistantMessage } from "@octocodeai/octocode-ai";
 import type * as Config from "../../src/config.ts";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { wrapToolDefinition } from "../../src/core/tools/tool-definition-wrapper.ts";
-import { agentModes } from "../../src/octocode/native/tools/agent/tool.ts";
+import { agentSurface } from "../../src/octocode/native/tools/agent/tool.ts";
 import { withNativePermissionOwners } from "../../src/octocode/permission/native-tools.ts";
 import type * as ChildTasks from "../../src/octocode/subagents/child-tasks.ts";
 import { finishChildNotes } from "../../src/octocode/subagents/child-tasks.ts";
@@ -53,15 +53,14 @@ afterAll(() => {
 function setup() {
 	const f = fakeHost();
 	const team = new Team(f.api);
-	const modes = agentModes();
+	const modes = agentSurface(withNativePermissionOwners(f.api));
 	const control = registerAgentTool(f.api, {
 		profiles: () => new Map(),
 		team,
 		permission: fakePermission(),
 		refused: () => new Map(),
-		registerTool: modes.collect,
+		registerTool: modes.register,
 	});
-	modes.register(withNativePermissionOwners(f.api));
 	const ctx = fakeCtx({ cwd: tmp("octocode-agent-esc-cwd-"), hasUI: true });
 	const models = [{ provider: "faux", id: "model", reasoning: true }];
 	Object.assign(ctx, {
@@ -79,7 +78,7 @@ function setup() {
 	const run = (fields: Record<string, unknown>) =>
 		f.tools
 			.get("agent")
-			.execute("call-1", { type: "task", goal: "check things", reason: "test", ...fields }, undefined, undefined, ctx);
+			.execute("call-1", { goal: "check things", reason: "test", ...fields }, undefined, undefined, ctx);
 	return { tool, team, control, run };
 }
 
@@ -101,7 +100,7 @@ describe("Esc on a foreground agent call", () => {
 					type: "toolCall",
 					id: "call-1",
 					name: "agent",
-					arguments: { type: "task", goal: "check things", task: "spent then deaf", reason: "test" },
+					arguments: { goal: "check things", task: "spent then deaf", reason: "test" },
 				},
 				{
 					tools: [tool],

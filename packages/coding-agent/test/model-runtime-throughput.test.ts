@@ -459,4 +459,55 @@ describe("admission waiting and priority shedding", () => {
 		);
 		expect(collapsed.store.rows.size).toBe(0);
 	});
+
+	// The summary request holds the agent's turn: a window that stays full for a minute must hand over to the default
+	// summary at once, not hold the turn for the wait and then shed.
+	it("hands a compaction request that would wait past five seconds to the default summary at once", async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(0);
+		const { store, step, hooks, model } = setup(kimi, "compaction");
+		store.reserve({
+			key: `amazon-bedrock/${kimi.id}@eu-central-1`,
+			windowStart: 0,
+			reservationId: "existing",
+			now: 0,
+			estimatedTokens: 499_999,
+			tokenLimit: 500_000,
+			requestLimit: 60,
+		});
+		const outcome = Promise.resolve(hooks.onPayload?.({ max_tokens: 100 }, model)).then(
+			() => "admitted",
+			(error: unknown) => error,
+		);
+		await vi.advanceTimersByTimeAsync(5_000);
+		expect(await outcome).toBeInstanceOf(ThroughputShedError);
+		expect(Date.now()).toBeLessThanOrEqual(5_000);
+		expect(store.rows.size).toBe(1);
+		const error = reply(model, "error");
+		step.observer.onEvent?.({ type: "error", reason: "error", error });
+		expect(error.requestTrace?.throughput).toMatchObject({ priority: "compaction", shed: true });
+	});
+
+	it("does not shed a compaction request after a short wait when capacity fell meanwhile", async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(0);
+		vi.stubEnv(SUBAGENT_ENV, "1");
+		const key = `amazon-bedrock/${kimi.id}@eu-central-1`;
+		const { store, hooks, model } = setup(kimi, "compaction");
+		store.scales.set(key, { scale: 0.44, successes: 0 });
+		const refusal = {
+			admitted: false,
+			effectiveRequestLimit: 1,
+			effectiveTokenLimit: 100,
+			usage: { requests: 1, tokens: 100 },
+			retryAt: 2_000,
+		} as const;
+		vi.spyOn(store, "reserve").mockImplementationOnce(() => {
+			store.scales.set(key, { scale: 0.125, successes: 0 });
+			return refusal;
+		});
+		const admitted = hooks.onPayload?.({ max_tokens: 100 }, model);
+		await vi.advanceTimersByTimeAsync(2_000);
+		await expect(admitted).resolves.toBeUndefined();
+	});
 });

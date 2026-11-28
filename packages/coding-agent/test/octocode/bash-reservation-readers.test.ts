@@ -56,9 +56,8 @@ const ALLOWED = [
 	"cat <(rg -l foo src | sort)",
 	'echo "$(basename "$f")"',
 	'rg pat "$(cd "$dir" && pwd)"',
-	// Arithmetic on a variable the line does not show is no write for the gate (the permission policy still treats it as opaque).
-	'for f in a b; do echo "$((n-h)) $f"; done',
-	'echo "$((n-h))"',
+	// Arithmetic on variables the line gives only numbers.
+	'n=5; echo "$((n-1))"',
 	'n=$(ls | wc -l); echo "$((n-1))"',
 	'n=$(ls | wc -l src); echo "$((n-1))"',
 	'n=$(wc -c f); echo "$((n*2))"',
@@ -71,7 +70,6 @@ const KEPT = [
 	// A word that runs another command, one of which is not an allowed reader or writes.
 	'rg foo "$(sed -i s/a/b/ src/a.ts)" "$dir"',
 	'rg foo `sed -i s/a/b/ src/a.ts` "$dir"',
-	'rg foo $(sed -n 1p list) "$dir"',
 	"cat <(sed -i s/a/b/ src/a.ts)",
 	"echo ${x:-$(tee src/a.ts)}",
 	'rg foo "$(cat list > out.txt)" "$dir"',
@@ -85,7 +83,6 @@ const KEPT = [
 	'python3 -c "open(\\"src/a.ts\\", \\"w\\")"',
 	'sed -i s/a/b/ "$dir"/a.ts',
 	'awk "BEGIN{}" "$dir"',
-	'rg foo "$dir" | sed -n 1p',
 	'rg foo "$dir" | sort "$X"',
 	'sort "$X" in',
 	'find "$DIR" -name x',
@@ -161,16 +158,19 @@ describe("the readers the reservation gate allows with a computed word", () => {
 });
 
 describe("hidden arithmetic and the reservation gate", () => {
-	it("is tagged for the gate yet stays opaque for the permission policy", async () => {
+	it("is tagged, opaque for the permission policy and refused by the gate", async () => {
 		const parsed = await parsedShell('echo "$((n-h))"');
 		const tagged = parsed?.commands.find((command) => command.hiddenArithmetic);
 		expect(tagged).toMatchObject({ opaque: true });
 		expect(readOnlyCommand('echo "$((n-h))"')).toBe(false);
+		expect(onlyAllowedReaders(parsed)).toBe(false);
 	});
 	it("names the stage that refused, not the arithmetic", async () => {
 		const parsed = await parsedShell('for f in a; do echo "$((n-h))"; sed -i s/x/y/ "$f"; done');
 		expect(refusedStage(parsed)?.cause).toContain("sed -i");
-		expect(refusedStage(await parsedShell('echo "$((n-h))"'))).toBeUndefined();
+		expect(refusedStage(await parsedShell('echo "$((n-h))"'))?.cause).toContain(
+			"names a variable whose value the line does not show",
+		);
 	});
 });
 

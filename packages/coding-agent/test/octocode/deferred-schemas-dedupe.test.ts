@@ -36,6 +36,7 @@ function fixture(declared: ReturnType<typeof deferred>[], tail: unknown[], branc
 	const api = asSetup({
 		getAllTools: () => declared as never,
 		getActiveTools: () => declared.map((tool) => tool.name),
+		getSettings: () => ({}),
 		sendMessage: (message: Record<string, unknown>) => void sent.push(message),
 	});
 	const ctx = {
@@ -43,6 +44,7 @@ function fixture(declared: ReturnType<typeof deferred>[], tail: unknown[], branc
 		sessionManager: {
 			getBranch: () => [call(...branchCalls)].map((message) => ({ type: "message", message })),
 			buildSessionProjection: () => ({
+				messages: tail,
 				entries: tail.map((message) => ({ sourceEntry: { id: "e" }, messages: [message] })),
 			}),
 		},

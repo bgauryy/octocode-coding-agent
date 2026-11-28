@@ -28,6 +28,7 @@ import {
 import { getBranchEntries, type SessionState } from "./state.ts";
 import { adoptRecovery, endSessionTail } from "./session-tail.ts";
 import { loadSessionFile, writeNewSessionFile } from "./storage.ts";
+import { upgradeOpenedSession } from "./upgrade-file.ts";
 import { buildBranchedEntries, indexSessionEntries } from "./tree.ts";
 import type { FileEntry, NewSessionOptions, SessionEntry } from "./types.ts";
 import { blockWrites, liftWriteBlock } from "./write-recovery.ts";
@@ -90,6 +91,7 @@ export function setSessionFile(
 		state.codec = loaded?.codec ?? observedCodec(entries);
 		loadEntries(state, entries, undefined, loaded);
 		state.flushed = true;
+		upgradeOpenedSession(state, resolvedFile, rewriteSessionFile);
 		mirrorOpened(state, resolvedFile);
 	} else {
 		const explicitPath = resolvedFile;

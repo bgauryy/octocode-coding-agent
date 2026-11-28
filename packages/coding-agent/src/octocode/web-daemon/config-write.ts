@@ -97,7 +97,8 @@ export async function writeConfigSetting(command: ConfigSettingCommand, options:
 			: undefined;
 		if (pair) await assertKnownModel(options.agentDir, pair.provider, pair.model);
 		manager.setDefaultSelectionPair(scope, pair);
-	} else manager.setDefaultSelection(scope, command.key, command.value ?? undefined);
+	} else if (command.key === "requestsPerMinute") manager.setRequestsPerMinute(scope, command.value ?? undefined);
+	else manager.setDefaultSelection(scope, command.key, command.value ?? undefined);
 	await manager.flush();
 	if (manager.drainErrors().length > 0)
 		throw new ConfigWriteError(500, `The ${command.scope} settings file could not be written.`);

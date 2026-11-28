@@ -1,3 +1,4 @@
+import { readOnlyRole } from "../../../permission/read-only-role.ts";
 import { renderPrompt } from "../../../../core/prompt-template.ts";
 import { textResultDisplay } from "../../../render/display.ts";
 import path from "node:path";
@@ -34,7 +35,7 @@ import { type ChildBudgets, childStanding, grantRequests } from "../../../team/t
 import {
 	INTERPRETER_HELD,
 	NOT_CHECKED_HELD,
-	OPAQUE_RUNNER,
+	opaqueRunner,
 	OPAQUE_RUNNER_ASK,
 	POWERSHELL_HELD,
 } from "../../../team/tools/held-text.ts";
@@ -161,7 +162,7 @@ export function registerCollab(
 				markConfined(event.toolCallId);
 			}
 		}
-		if (command !== undefined && held && OPAQUE_RUNNER.test(command) && !options.shellReadOnly?.(command))
+		if (command !== undefined && held && opaqueRunner(command) && !options.shellReadOnly?.(command))
 			return { ask: OPAQUE_RUNNER_ASK(held) };
 		// Any other tool: the files its declared effect names (Pi's `write` and `edit` from an extension, a native writer).
 		const files =
@@ -210,7 +211,9 @@ function registerCoordinateTool(
 			label: "Coordinate",
 			description:
 				"List teammates and reserve files. Reservations block conflicting edits and bash writes to reserved paths; scripts and other editors ignore them. Agents in every git worktree are one team (marked `· worktree <folder>`); reservations, `changes` and scratch are per worktree.",
-			promptGuidelines: renderPrompt("tools/coordinate/guidelines.md").split("\n").filter(Boolean),
+			promptGuidelines: renderPrompt("tools/coordinate/guidelines.md", { readOnly: readOnlyRole() })
+				.split("\n")
+				.filter(Boolean),
 			parameters: Type.Object({
 				action: StringEnum(actions, {
 					description:
@@ -235,7 +238,7 @@ function registerCoordinateTool(
 						description: 'lock/unlock: files or "dir/"; changes: only under these',
 					}),
 				),
-				withinMinutes: Type.Optional(Type.Integer({ description: "changes: minutes back (default 60)" })),
+				since: Type.Optional(Type.Integer({ description: "changes: minutes back (default 60)" })),
 				limit: Type.Optional(Type.Integer({ description: "changes: max files (default 20)" })),
 				// The unified `agent` tool passes its call `reason` here: the lock note others see.
 				reason: Type.Optional(Type.String({ description: "lock: what you will change" })),
@@ -299,7 +302,7 @@ function registerCoordinateTool(
 				} else if (params.action === "grant") {
 					return grantRequests(team, budgets, params.id, params.requests, signal);
 				} else if (params.action === "changes") {
-					const requested = Math.max(1, Math.floor(params.withinMinutes ?? DEFAULT_CHANGES_WINDOW_MIN));
+					const requested = Math.max(1, Math.floor(params.since ?? DEFAULT_CHANGES_WINDOW_MIN));
 					// Changes older than the retention are gone: search what is kept and say so (describeChanges).
 					const minutes = Math.min(requested, EDIT_RETENTION_MINUTES);
 					const log = team.editLog();

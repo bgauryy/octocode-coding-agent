@@ -279,7 +279,7 @@ export class Lingering {
 		const launchSignal = this.launchSignal(signal);
 		launchSignal.throwIfAborted();
 		const { run: last, ctx } = prior;
-		// A resume like a `resume` task: past `subagents.maxCost` it is refused, and the user told, the same way.
+		// A resume like a `resume` task: past `limits.cost.max` it is refused, and the user told, the same way.
 		refuseOverLimit(runs.api, ctx, runs, id);
 		// A message is answered now: over the limit it is refused, not left waiting for a slot.
 		if (!runs.slots.tryTake()) throw new Error(subagentLimitError(runs.running.keys(), runs.limits.maxSubagents));

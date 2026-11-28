@@ -4,7 +4,7 @@ import { BACKLOG_ITEM_ENV, PARENT_SESSION_ENV } from "@octocodeai/octocode-commo
 import { historyWindows } from "../../storage/retention.ts";
 import { workspaceDb, workspaceDbWhenReady } from "../../storage/workspace-database.ts";
 import { sessionWorkspace } from "../shared/home/workspace.ts";
-import { type ReceiptLookup, receiptLookup } from "./receipts.ts";
+import { type Entry, type ReceiptLookup, receiptLookup } from "./receipts.ts";
 import { type Actor, BacklogStore } from "./store.ts";
 import { type AgentDb, type WorkspaceIdentity, scheduleHistoryArchive } from "../../../../db/src/api.ts";
 
@@ -25,6 +25,8 @@ export interface Backlog {
 	repoRoot: string;
 	/** Finds a shell receipt of this session by id; absent where no session ran the check (a `completion.receipt` is then refused). */
 	receipts?: ReceiptLookup;
+	/** This session's saved entries, where its shell receipts and file edits are read from. */
+	entries?: () => readonly Entry[];
 }
 
 /** A workspace owns its board. A child delegated an item works on the board that issued it. */
@@ -61,7 +63,8 @@ function backlogContext(
 		workspace.id,
 	);
 	const session = ctx.sessionManager.getSessionId();
-	const receipts = receiptLookup(() => ctx.sessionManager.getBranch());
+	const entries = () => ctx.sessionManager.getBranch();
+	const receipts = receiptLookup(entries);
 	if (!options.isSubagent) {
 		// Daily history housekeeping of the board's file and the machine file (the parent session runs it; its subagents
 		// share both).
@@ -81,6 +84,7 @@ function backlogContext(
 			repoName: workspace.name,
 			repoRoot: workspace.root,
 			receipts,
+			entries,
 		};
 	}
 	const id = options.agentId?.() || session;
@@ -92,7 +96,7 @@ function backlogContext(
 		);
 	const item = env[BACKLOG_ITEM_ENV];
 	const actor: Actor = { id, surface: "tool", owners: new Set([parent]), ...(item ? { item } : {}) };
-	return { store, actor, session, repoName: workspace.name, repoRoot: workspace.root, receipts };
+	return { store, actor, session, repoName: workspace.name, repoRoot: workspace.root, receipts, entries };
 }
 
 /** The user acting from `/backlog`: the session's actor as a human, recorded in the audit with the command surface. */

@@ -54,7 +54,7 @@ export function assign(
 	const parts = { referenced: "", browserMode: undefined, skillText: "", resultContract };
 	const assigned = { ...identity };
 	return {
-		identity: { ...identity, assignment: assignmentText(assigned, undefined, parts, false) },
+		identity: { ...identity, assignment: assignmentText(assigned, undefined, parts) },
 		assigned,
 		task: withIdentity(childTaskInput(task, parts), assigned),
 	};

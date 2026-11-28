@@ -11,7 +11,7 @@ export const mergeThrough =
 	async (id: string, ctx: FeatureContext, signal?: AbortSignal, discard?: boolean): Promise<MergeResult> =>
 		(await agents()?.merge(id, ctx, signal, discard)) ?? { ok: false, text: "Agent controls are unavailable." };
 
-/** `agent` `message` with `item`, for a registration that reaches the agent tool later, like `mergeThrough`. */
+/** `sendMessage` with `item`, for a registration that reaches the agent tool later, like `mergeThrough`. */
 const handThrough =
 	(agents: () => AgentControl | undefined): HandItem =>
 	(child, ref, ctx) => {

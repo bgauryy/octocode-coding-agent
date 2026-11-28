@@ -10,7 +10,8 @@ import { tmp } from "./helpers.ts";
 import { SYSTEM_PROMPT_SECTIONS } from "../../src/core/system-prompt-spec.ts";
 import { captureAll, captureMain, type AgentContext } from "./agent-context/capture.ts";
 import { isMcpTool } from "./agent-context/analyze.ts";
-import { measureLayers, measureLoads, ownLayers, type OwnCeilings } from "./agent-context/layers.ts";
+import { declarationByTier, measureLayers, measureLoads, ownLayers, type OwnCeilings } from "./agent-context/layers.ts";
+import { backlogPrompt } from "../../src/octocode/backlog/tool-text.ts";
 import { systemText } from "./agent-context/render.ts";
 import { RESEARCH as RESEARCH_ROLES } from "./research-roles.ts";
 import { MEMORY_SECTION } from "../../src/octocode/memory/file/section.ts";
@@ -151,8 +152,11 @@ const BACKLOG_ENTITIES_CEILING = 1_750;
  * anchor is a `get` id (the anchor rides on `id`, no new archive field); about 7 of the rest came from other changes.
  * Raised to 35_000 (measured 34_644) because the children policy is present from the first request: paying 1,250 cached
  * bytes up front prevents the first delegation from rewriting the whole system prefix and its cached conversation.
+ * Lowered to 33_600 (measured 33_450) when `agent` split into `agent`, `coordinate` and `sendMessage` with merged fields and
+ * the rare fields left out of the declaration (the three cost 4_559, from 6_172).
  */
-const MAIN_CEILING = 35_000;
+// Custom capability proposals add 613 policy characters to main sessions; keep the previous headroom unchanged.
+const MAIN_CEILING = 34_213;
 /**
  * A specialist with the shared file and communication tools, excluding entity fields. It declares
  * `backlog` alone (five work operations), never `backlogPlan`. Raised from 21_050 for the rules that make every specialist
@@ -164,9 +168,9 @@ const MAIN_CEILING = 35_000;
  * Then 22_450 (user-approved; measured 22_373): the user's testing rule (edge cases, the real path, outcomes over
  * internals), `wait`'s cron fields (+207) and `bash`'s `sandbox` parameter (+155), less the child ask line that now
  * defers to the escalation rule (-136). Lowered to 22_200 (measured 21_951) after the concise rewording of every native
- * tool's text.
+ * tool's text. Lowered to 20_850 (measured 20_707) with the agent split: a child's `coordinate` and `sendMessage` cost 2_229, from 2_968.
  */
-const SPECIALIST_CEILING = 22_200;
+const SPECIALIST_CEILING = 20_850;
 
 /**
  * Octocode-owned bytes per layer of each agent's first request with no usage data (`measureLayers`), and `loads`: how many
@@ -174,51 +178,51 @@ const SPECIALIST_CEILING = 22_200;
  */
 const FIRST_REQUEST_CEILINGS: Record<string, OwnCeilings> = {
 	main: {
-		// system measured 14,855, skills 3,734.
-		system: 15_450,
+		// Custom harness routing adds 613 system bytes and 128 listing bytes. Measured system 14,195, own 34,061.
+		system: 14_313,
 		skills: 8_300,
-		nativeTools: 18_100,
-		own: 37_700,
+		nativeTools: 16_100,
+		own: 34_191,
 		// 6 measured.
 		loads: 7,
 	},
 	general: {
 		system: 11_650,
 		skills: 2_800,
-		nativeTools: 9_950,
-		own: 20_600,
+		nativeTools: 8_100,
+		own: 18_850,
 		loads: 4,
 	},
 	researcher: {
-		system: 9_550,
+		system: 9_050,
 		skills: 1_550,
-		nativeTools: 9_950,
-		own: 18_850,
+		nativeTools: 8_100,
+		own: 16_600,
 		loads: 4,
 	},
 	implementer: {
 		system: 12_000,
 		skills: 2_800,
-		nativeTools: 9_950,
-		own: 21_150,
+		nativeTools: 8_100,
+		own: 19_350,
 		loads: 4,
 	},
 	reviewer: {
-		system: 10_600,
+		system: 10_100,
 		skills: 1_650,
-		nativeTools: 9_950,
-		own: 19_950,
+		nativeTools: 8_100,
+		own: 19_450,
 		loads: 4,
 	},
 	browser: {
-		system: 10_450,
+		system: 9_950,
 		skills: 300,
-		nativeTools: 9_950,
-		own: 19_000,
+		nativeTools: 7_750,
+		own: 16_700,
 		loads: 4,
 	},
-	// Declares web since the lean role names it: nativeTools measured 6,507, loads 0.
-	lean: { system: 4_350, skills: 0, nativeTools: 7_400, own: 11_850, loads: 1 },
+	// Declares web since the lean role names it: nativeTools measured 5,847, loads 0.
+	lean: { system: 4_050, skills: 0, nativeTools: 5_950, own: 9_900, loads: 1 },
 };
 
 /**
@@ -227,10 +231,11 @@ const FIRST_REQUEST_CEILINGS: Record<string, OwnCeilings> = {
  * skills. MCP tools and instructions are the servers' text and are not capped.
  */
 const LEAN_MAIN_CEILINGS: OwnCeilings = {
-	system: 5_100,
+	// The same approved main-only routing adds 613 bytes; measured system 5,260, own 20,882.
+	system: 5_363,
 	skills: 0,
-	nativeTools: 18_200,
-	own: 23_000,
+	nativeTools: 15_700,
+	own: 20_963,
 	loads: 7,
 };
 
@@ -282,7 +287,8 @@ describe("prompt size", () => {
 		);
 		expect(size.prompt).toBeGreaterThan(0);
 		expect(size.perTool.file).toBeGreaterThan(0);
-		expect(size.perTool.agent).toBeGreaterThan(0);
+		expect(size.perTool.coordinate).toBeGreaterThan(0);
+		expect(size.perTool.sendMessage).toBeGreaterThan(0);
 		expect(size.backlogEntities).toBeGreaterThan(0);
 		expect(size.backlogEntities).toBeLessThan(BACKLOG_ENTITIES_CEILING);
 		expect(
@@ -336,7 +342,7 @@ describe("prompt size", () => {
 		const exclude = profileExcludes(profile.excludeTools);
 		const scoped = await promptSize({ subagent: true, readOnly: profile.readOnly, exclude });
 		console.log(`${name}: ${scoped.total} chars`);
-		for (const tool of ["file", "bash", "agent", "archive", "memory", "skill"])
+		for (const tool of ["file", "bash", "coordinate", "sendMessage", "archive", "memory", "skill"])
 			expect(scoped.perTool[tool]).toBeGreaterThan(0);
 	});
 });
@@ -373,12 +379,59 @@ describe("first request with no usage data", () => {
 			expect(mcpBytes(context)).toBeGreaterThan(0);
 	});
 
+	it.each(Object.keys(FIRST_REQUEST_CEILINGS))(
+		"%s reports its declaration bytes by tier, every native tool tiered",
+		(name) => {
+			const context = named(name);
+			const tiers = declarationByTier(context);
+			const layers = measureLayers(context);
+			console.log(`${name}: tiers ${JSON.stringify(tiers)}`);
+			expect(tiers.unknown, `${name} native tools without a tier`).toEqual([]);
+			// The tiers cover every declared byte: the MCP total is measured, not named.
+			expect(tiers.mcpFull + tiers.mcpThin).toBe(layers.mcpTools);
+			expect(tiers.core + tiers.commonFull + tiers.commonThin).toBe(layers.nativeTools);
+			expect(tiers.core).toBeGreaterThan(0);
+			// Every tool left undeclared is still listed by name and description.
+			if (tiers.listed.tools > 0) expect(tiers.listed.bytes).toBeGreaterThan(0);
+		},
+	);
+
 	it.each(Object.keys(FIRST_REQUEST_CEILINGS))("%s stays under its Octocode-owned ceilings and load count", (name) => {
 		const { loads, ...own } = ownLayers(named(name));
 		const { loads: maxLoads, ...ceilings } = FIRST_REQUEST_CEILINGS[name];
 		for (const [layer, ceiling] of Object.entries(ceilings))
 			expect(own[layer as keyof typeof own], `${name} ${layer}`).toBeLessThanOrEqual(ceiling);
 		expect(loads, `${name} native tools a first use loads`).toBeLessThanOrEqual(maxLoads);
+	});
+
+	it.each([
+		["researcher", false],
+		["reviewer", false],
+		["implementer", true],
+	])("%s: the editing guidelines are present only for a role that edits (%s)", (name, edits) => {
+		const system = systemText(named(name));
+		for (const line of [
+			"Edit source with `file`, not `sed -i`",
+			"Inspect what a formatter rewrote.",
+			"Avoid deadlocks: lock all of a step's paths",
+		])
+			expect(system.includes(line), `${name}: ${line}`).toBe(edits);
+		expect(system.includes("are for agents that edit: skip them")).toBe(false);
+		// What a reader still needs stays.
+		expect(system).toContain("Read trimmed output's saved file by line ranges; do not rerun.");
+	});
+
+	it("puts each rule beside the field it governs", () => {
+		const implementer = named("implementer");
+		const declared = (tool: string) =>
+			JSON.stringify(implementer.tools.find((entry) => entry.name === tool)?.parameters);
+		expect(declared("file")).toContain("existing file: read it first");
+		expect(declared("file")).toContain("re-read after any edit");
+		expect(declared("mcp")).toContain("only one listed as loaded on demand");
+		expect(backlogPrompt(true).promptGuidelines.join("\n")).toContain(
+			"`done` only on your item; give the result in your report",
+		);
+		expect(systemText(implementer)).toContain("`reason` is one sentence of why");
 	});
 
 	it("counts what a fresh install defers: thin declarations and on-demand tools, with their full size", () => {
@@ -390,7 +443,7 @@ describe("first request with no usage data", () => {
 		const thin = named("main").tools.find((tool) => tool.name === thinOne.name)!;
 		const full = thinOne;
 		expect(full.fullBytes).toBeGreaterThan(bytes(thin.name + thin.description + JSON.stringify(thin.parameters)));
-		// Contract change: `web` became a core tool every role declares in full, so a lean child (bash, file, web and agent,
+		// Contract change: `web` became a core tool every role declares in full, so a lean child (bash, file, web, coordinate and sendMessage,
 		// asserted below) defers no declaration; it used to defer only its thin `web`.
 		expect(
 			named("lean")
@@ -409,7 +462,7 @@ describe("first request with no usage data", () => {
 	});
 
 	// Every role declares the shared core; what it does not use stays on demand (listed in `<tools>`, declared when used).
-	const CORE = ["bash", "file", "mcp", "notify", "agent", "skill"];
+	const CORE = ["bash", "file", "mcp", "notify", "coordinate", "sendMessage", "skill"];
 	const ON_DEMAND = ["archive", "models", "browser", "graphQuery", "graphBuild"];
 	it.each(["general", "implementer", "researcher", "reviewer"])(
 		"%s declares its core tools and leaves the rest on demand",
@@ -437,12 +490,12 @@ describe("first request with no usage data", () => {
 		},
 	);
 
-	it("only the browser role declares browser tools, and the lean role declares exactly bash, file, web and agent", () => {
+	it("only the browser role declares browser tools, and the lean role declares exactly bash, file, web, coordinate and sendMessage", () => {
 		const browser = named("browser").tools.map((tool) => tool.name);
 		expect(browser.some((tool) => tool.startsWith("mcp__browser__"))).toBe(true);
 		expect(browser).toContain("web");
 		const lean = named("lean").tools.map((tool) => tool.name);
-		expect([...lean].sort()).toEqual(["agent", "bash", "file", "web"]);
+		expect([...lean].sort()).toEqual(["bash", "coordinate", "file", "sendMessage", "web"]);
 	});
 
 	it("declares the coordinator's planning tool to no child", () => {

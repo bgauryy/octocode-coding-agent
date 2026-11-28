@@ -15,7 +15,7 @@ import { registerOctocodeCli } from "./cli/command.ts";
 import { octocodeShimDir } from "./cli/shim.ts";
 import type { FeatureSetup } from "../core/features/index.ts";
 import { currentToolRoles } from "../../../mcp/src/api.ts";
-import { agentModes, agentOperation } from "./native/tools/agent/tool.ts";
+import { agentSurface } from "./native/tools/agent/tool.ts";
 import { runningApiInstances } from "./api/register.ts";
 import { registerAskUser } from "./native/tools/ask-user/tool.ts";
 import { registerRender } from "./native/tools/render/tool.ts";
@@ -33,7 +33,6 @@ import { registerClaudeCode } from "./claude-code/register.ts";
 import { registerCliModels } from "./cli-models/register.ts";
 import type { ExternalAgents } from "./external/manager.ts";
 import { connectedRunners, runnerRows } from "./external/connected.ts";
-import { externalListing } from "./external/describe.ts";
 import { externalAgentSelection } from "./external/enabled.ts";
 import { externalPermission } from "./external/permission-dialog.ts";
 import { Peers } from "./external/peers.ts";
@@ -157,7 +156,7 @@ export default function octocode(host: FeatureSetup): void {
 	// After the receipts: it reads the files they credit.
 	registerNestedContext(api);
 	// Every result, nested tool calls included, before any later call can repeat its text.
-	api.bus.on("tool_result", async (event, ctx) => provenance.record(agentOperation(event), ctx));
+	api.bus.on("tool_result", async (event, ctx) => provenance.record(event, ctx));
 	recordChildReports(api, provenance, permission, isSubagent, attachmentTexts);
 	connectGuard(guard, team);
 	const checkpoints = new Checkpoints();
@@ -216,7 +215,7 @@ export default function octocode(host: FeatureSetup): void {
 		),
 	);
 	registerWebTool(api, permission);
-	const agentTool = agentModes();
+	const agentTool = agentSurface(api);
 	// Only a top-level session reaches other processes: a restricted child must not ask an unrestricted session to act.
 	const peers = isSubagent
 		? undefined
@@ -235,7 +234,7 @@ export default function octocode(host: FeatureSetup): void {
 			: {}),
 		...(isSubagent ? {} : { budgets: budgetsThrough(() => agents) }),
 		beforeLeave: async (reason) => agents?.stopAll(reason),
-		registerTool: agentTool.collect,
+		registerTool: agentTool.register,
 		...collaborationPorts(),
 	});
 	if (!isSubagent) {
@@ -260,7 +259,7 @@ export default function octocode(host: FeatureSetup): void {
 			team,
 			permission,
 			refused: () => refused,
-			registerTool: agentTool.collect,
+			registerTool: agentTool.register,
 			runners,
 		});
 		commands.add("agents", agents.command);
@@ -271,14 +270,11 @@ export default function octocode(host: FeatureSetup): void {
 		registerModelsTool(
 			api,
 			() => profiles,
-			async (ctx, _signal, filters) => [
-				...runnerRows(runners.states, filters),
-				...(agentTool.has("external") ? await externalListing(external, ctx, filters) : []),
-			],
+			async (_ctx, _signal, filters) => [...runnerRows(runners.states, filters)],
 		);
 	} else if (runners.ids.length > 0 && !envFlag(process.env, LEAN_ENV)) {
 		// A lean child's `agent` reaches its parent and teammates only: it starts no runner task.
-		registerChildRunnerTask(runners, permission, agentTool.collect, team);
+		registerChildRunnerTask(runners, permission, agentTool.register, team);
 	}
 	const skillCatalog = SkillCatalog.forSession(() => api.resources.getSkillResourceSnapshot(), isSubagent);
 	registerSkills(api, skillCatalog);
@@ -306,23 +302,16 @@ export default function octocode(host: FeatureSetup): void {
 		guard,
 	});
 	if (!isSubagent) {
-		external = registerExternal(
-			api,
-			commands,
-			{
-				...externalIdentity(team),
-				enabledRunners: externalAccess.runners,
-				beforeSend: messaging.beforeMessage,
-				afterReceive: (message, ctx) => hooks.messageReceive(message, ctx),
-				authorize: messaging.authorizeExternal,
-				permission: externalPermission(permission),
-			},
-			// Opt-in: without the `externalAgents` setting the `agent` tool does not declare `external` (`/agents external` stays).
-			externalAccess.enabled ? agentTool.collect : () => undefined,
-		);
+		external = registerExternal(api, commands, {
+			...externalIdentity(team),
+			enabledRunners: externalAccess.runners,
+			beforeSend: messaging.beforeMessage,
+			afterReceive: (message, ctx) => hooks.messageReceive(message, ctx),
+			authorize: messaging.authorizeExternal,
+			permission: externalPermission(permission),
+		});
 		permission.onRevoke(() => void external?.reset());
 	}
-	agentTool.register(api);
 	// After the hooks (handlers run in registration order): a PreCompact hook runs before Octocode adds its `file` tool's
 	// paths to the file lists Octocode carries into its summary. Octocode writes the summary itself.
 	registerCompactTool(
@@ -346,7 +335,7 @@ export default function octocode(host: FeatureSetup): void {
 		parentId: () => team.parentId,
 	});
 	registerSkillFirstUse(api, registerSkillTool(api, skillCatalog));
-	const runGuards = registerRunGuards(api, isSubagent); // after the file guard: see run-guards.ts
+	const runGuards = registerRunGuards(api, isSubagent, team); // after the file guard: see run-guards.ts
 	registerHarnessCommand(commands, hooks, api);
 	// Subagents have no terminal of their own: their parent's row and report carry their state. A child follows the parent's `/harness` switches instead.
 	if (isSubagent) registerHarnessSync(api);

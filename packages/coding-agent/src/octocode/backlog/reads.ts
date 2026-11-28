@@ -227,7 +227,7 @@ export function noteCount(db: Db, item: Item, kind?: NoteKind): number {
 /** `assignee` when it is a session whose process still runs, else undefined (a finished session's claim can be taken over). */
 /**
  * Whether `actor`, a subagent started for one item, may also touch `item`: its coordinator handed it over while it runs
- * (`agent` `message` with `item`).
+ * (`sendMessage` with `item`).
  */
 export function handedTo(db: Db, actor: { id: string }, item: Pick<Item, "rowId">): boolean {
 	return itemHandoffs.holds(db, actor.id, item.rowId);

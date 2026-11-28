@@ -2,6 +2,7 @@ import fs from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OctocodeApi } from "../../src/octocode/api/bridge.ts";
 import { ApiCallError, ApiClient } from "../../src/octocode/api/client.ts";
+import { externalCall } from "./external-call.ts";
 import { ExternalAgents } from "../../src/octocode/external/manager.ts";
 import { parseExternalCommand, registerExternal } from "../../src/octocode/external/register.ts";
 import { Subcommands } from "../../src/octocode/shared/commands.ts";
@@ -39,16 +40,14 @@ describe("external evidence boundaries", () => {
 		vi.spyOn(ExternalAgents.prototype, "call").mockResolvedValue({
 			reply: { text: token, updates: [{ text: "complete evidence" }] },
 		});
-		registerExternal(fake.api, new Subcommands(), {
+		const agents = registerExternal(fake.api, new Subcommands(), {
 			authorize: async () => undefined,
 			beforeSend: async () => undefined,
 			afterReceive: async () => undefined,
 			permission: () => async () => ({ outcome: { outcome: "cancelled" } }),
 			sender: () => "test",
 		});
-		const result = await fake.tools
-			.get("externalAgent")!
-			.execute("tool", { action: "list" }, undefined, undefined, fakeCtx({ cwd: tmp() }));
+		const result = await externalCall(agents, { action: "list" }, fakeCtx({ cwd: tmp() }));
 		expect(JSON.stringify(result)).not.toContain(token);
 		expect(result.details).toEqual({ reply: { text: "[redacted]", updates: [{ text: "complete evidence" }] } });
 		expect(result.isError).toBe(false);
@@ -63,16 +62,14 @@ describe("external evidence boundaries", () => {
 				stderr: token,
 			}),
 		);
-		registerExternal(fake.api, new Subcommands(), {
+		const agents = registerExternal(fake.api, new Subcommands(), {
 			authorize: async () => undefined,
 			beforeSend: async () => undefined,
 			afterReceive: async () => undefined,
 			permission: () => async () => ({ outcome: { outcome: "cancelled" } }),
 			sender: () => "test",
 		});
-		const result = await fake.tools
-			.get("externalAgent")!
-			.execute("tool", { action: "prompt", id: "peer", text: "task" }, undefined, undefined, fakeCtx({ cwd: tmp() }));
+		const result = await externalCall(agents, { action: "prompt", id: "peer", text: "task" }, fakeCtx({ cwd: tmp() }));
 		expect(result.isError).toBe(true);
 		expect(result.details).toMatchObject({
 			execution: "uncertain",

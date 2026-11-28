@@ -46,6 +46,12 @@ describe("config schemas", () => {
 		])
 			expect(Value.Check(ConfigSettingCommandSchema, { ...command, value })).toBe(false);
 	});
+	it("accepts a requestsPerMinute command of 0 or more, or null, and refuses the rest", () => {
+		const command = (value: unknown) => ({ key: "requestsPerMinute", scope: "global", value });
+		for (const good of [0, 20, null]) expect(Value.Check(ConfigSettingCommandSchema, command(good))).toBe(true);
+		for (const bad of [-1, 1.5, 1000001])
+			expect(Value.Check(ConfigSettingCommandSchema, command(bad)), String(bad)).toBe(false);
+	});
 	it("accepts a snapshot with every source kind, an unset setting and a workspace", () => {
 		expect(Value.Check(ConfigSnapshotSchema, snapshot)).toBe(true);
 		for (const kind of CREDENTIAL_SOURCES) expect(Value.Check(CredentialSourceSchema, kind)).toBe(true);

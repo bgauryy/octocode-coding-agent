@@ -216,7 +216,7 @@ describe("children started by one `tasks` batch call", () => {
 				headless: false,
 				tasks: [
 					{ goal: "first", task: "do a" },
-					{ goal: "second", task: "do b", isolate: true },
+					{ goal: "second", task: "do b", isolate: "worktree" },
 				],
 			},
 			[
@@ -309,7 +309,7 @@ describe("the subagents a session started", () => {
 		),
 		...agentCall(
 			"call-3",
-			{ goal: "Try a worktree", task: "Try", isolate: true },
+			{ goal: "Try a worktree", task: "Try", isolate: "worktree" },
 			{
 				id: "general-iso",
 				profile: "general",

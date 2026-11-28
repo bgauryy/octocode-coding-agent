@@ -6,8 +6,8 @@ import { SEGMENT_NAME, segmentsIn } from "./segments.ts";
 
 /**
  * The messages of a segment file as addressable entries. A segment whose header says `entryIds` (`segments.ts`) heads
- * each message `### <role> · <time> · entry <session entry id>`; only then is the id authoritative. A legacy segment's
- * ids were derived by role and time, so it yields no entry and no anchor.
+ * each message `### <role> · <time> · entry <session entry id>`; only then is the id authoritative. A segment without
+ * that label (its ids were not persisted) yields no entry and no anchor.
  */
 
 export interface SegmentEntry {

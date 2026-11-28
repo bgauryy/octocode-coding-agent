@@ -60,11 +60,11 @@ describe("the subagent check-in", () => {
 			sleep,
 			sleep,
 			sleep,
-			{ tool: "agent", args: { type: "message", to: "parent", message: reply } },
+			{ tool: "sendMessage", args: { to: "parent", message: reply } },
 			{ text: "done: nothing else to do" },
 		];
 		const parent: Step[] = [
-			{ tool: "agent", args: { type: "task", background: true, goal: "check in on me", task: script(child) } },
+			{ tool: "agent", args: { background: true, goal: "check in on me", task: script(child) } },
 			{ text: "started it" },
 			{ text: "read its report" },
 		];
@@ -104,11 +104,11 @@ describe("the subagent check-in", () => {
 		const child: Step[] = [
 			sleep,
 			sleep,
-			{ tool: "agent", args: { type: "message", to: "parent", message: note } },
+			{ tool: "sendMessage", args: { to: "parent", message: note } },
 			{ text: "done: nothing else to do" },
 		];
 		const parent: Step[] = [
-			{ tool: "agent", args: { type: "task", goal: "check in on me", task: script(child) } },
+			{ tool: "agent", args: { goal: "check in on me", task: script(child) } },
 			{ text: "read its report" },
 		];
 		const { code } = await box.start(["-p", script(parent)]).exited;
@@ -136,7 +136,7 @@ describe("the subagent check-in", () => {
 		// One sleep outlasts the 1 s interval: a ping would join the request after it.
 		const child: Step[] = [sleep, { text: "done: nothing else to do" }];
 		const parent: Step[] = [
-			{ tool: "agent", args: { type: "task", goal: "leave me alone", task: script(child) } },
+			{ tool: "agent", args: { goal: "leave me alone", task: script(child) } },
 			{ text: "read its report" },
 		];
 		const { code } = await box.start(["-p", script(parent)]).exited;

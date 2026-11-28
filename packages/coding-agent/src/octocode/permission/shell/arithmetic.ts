@@ -67,14 +67,27 @@ function contexts(root: Node): string[] {
 const NUMERIC_COMMAND =
 	/^(?:date(?:\s+-u)?\s+(['"]?)\+(?:%s|%N|%\dN)+\1|nproc|id\s+-[ug]|wc\s+-[lcmw]+(?:\s+[\w./-]+)?)$/;
 
-/** Whether `value` is `$(…)` (bare or alone in double quotes) of one numeric command or a pipeline ending in one. */
-function numericSubstitution(value: Node): boolean {
-	const substitution = value.type === "string" && value.namedChildCount === 1 ? value.namedChild(0) : value;
-	if (substitution?.type !== "command_substitution" || substitution.namedChildCount !== 1) return false;
-	let last = substitution.namedChild(0);
+/** Whether `node` prints a number: a numeric command (as the last stage of a pipeline, with its redirects), `echo <digits>`, or such commands joined by `&&`/`||` (`wc -c < f 2>/dev/null || echo 0`). */
+function numericStatement(node: Node | null | undefined): boolean {
+	let last = node;
 	if (last?.type === "pipeline") last = last.namedChild(last.namedChildCount - 1);
 	if (last?.type === "redirected_statement") last = last.childForFieldName("body");
-	return last?.type === "command" && NUMERIC_COMMAND.test(last.text.trim().replace(/\s+/g, " "));
+	if (last?.type === "list")
+		return numericStatement(last.namedChild(0)) && numericStatement(last.namedChild(last.namedChildCount - 1));
+	return (
+		last?.type === "command" &&
+		(NUMERIC_COMMAND.test(last.text.trim().replace(/\s+/g, " ")) || /^echo \d+$/.test(last.text.trim()))
+	);
+}
+
+/** Whether `value` is `$(…)` (bare or alone in double quotes) of one numeric statement. */
+function numericSubstitution(value: Node): boolean {
+	const substitution = value.type === "string" && value.namedChildCount === 1 ? value.namedChild(0) : value;
+	return (
+		substitution?.type === "command_substitution" &&
+		substitution.namedChildCount === 1 &&
+		numericStatement(substitution.namedChild(0))
+	);
 }
 
 /** Whether an assignment's `value` is a number: a literal, arithmetic, or `$(…)` of a numeric command (`S=$(date +%s)`). */

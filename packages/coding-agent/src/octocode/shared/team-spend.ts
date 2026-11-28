@@ -7,7 +7,7 @@ import { spendOf, type TokenTotals } from "./util.ts";
 
 /**
  * What a live descendant adds to the total: its own replies (`Member.cost` never holds its children's), and who pays
- * for them (`runBilling` of its model, as `subagents.maxCost` judges it): `Σ` shows a plan's share apart from money.
+ * for them (`runBilling` of its model, as `limits.cost.max` judges it): `Σ` shows a plan's share apart from money.
  */
 export type LiveAgent = Pick<Member, "id" | "parentId" | "cost" | "unpriced"> & { billing?: ProviderPlan["billing"] };
 

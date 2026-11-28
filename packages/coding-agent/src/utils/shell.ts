@@ -261,7 +261,7 @@ let extraPathEntries: () => readonly string[] = () => [];
 
 /**
  * Folders every shell command finds before Octocode's `bin`: `octocode/index.ts` installs the shim folder
- * (`octocode/cli/shim.ts`) here, so in an agent shell `octocode` is this coding agent and `octocode-cli` the research CLI,
+ * (`octocode/cli/shim.ts`) here, so in an agent shell `octocode` is this coding agent and `octocode-cli` and `octocode-mcp` the research CLI,
  * whatever the user's path holds.
  */
 export function setShellPathEntries(entries: () => readonly string[]): void {

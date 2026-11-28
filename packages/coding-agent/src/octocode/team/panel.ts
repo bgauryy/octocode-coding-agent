@@ -160,7 +160,7 @@ export class AgentsView {
 			live = compute();
 			this.finished.update(self, this.members, live, now);
 			// The footer's one total adds what these agents spent until their results reach this session's ledger, each
-			// on the side of `Σ` its billing puts it (a plan's estimate apart from money), judged as `subagents.maxCost` does.
+			// on the side of `Σ` its billing puts it (a plan's estimate apart from money), judged as `limits.cost.max` does.
 			const facts = this.ctx ? billingFacts(this.ctx) : undefined;
 			publishLiveAgents(
 				this.live,

@@ -1,13 +1,9 @@
 import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ExternalAgents, type ExternalFactories, type ExternalPolicy } from "../../src/octocode/external/manager.ts";
 import type { ExternalBackend } from "@octocodeai/octocode-contracts/external";
-import { registerExternal } from "../../src/octocode/external/register.ts";
-import { Subcommands } from "../../src/octocode/shared/commands.ts";
 import type * as ReferenceResolver from "../../src/octocode/child-sessions/references.ts";
-import { fakeCtx, fakeHost } from "./fake-host.ts";
+import { fakeCtx } from "./fake-host.ts";
 import { tmp } from "./helpers.ts";
 
 // Owner B's resolver is stubbed: these tests pin how the external prompt uses it, not how references resolve.
@@ -127,70 +123,5 @@ describe("external prompt refs", () => {
 		await expect(state.manager.call({ action: "cancel", id: "peer", refs: ["msg#1"] }, state.ctx)).rejects.toThrow(
 			"does not accept: refs",
 		);
-	});
-});
-
-describe("external reply model view", () => {
-	const policy = {
-		authorize: async () => undefined,
-		beforeSend: async () => undefined,
-		afterReceive: async () => undefined,
-		permission: () => async () => ({ outcome: { outcome: "cancelled" as const } }),
-		sender: () => "lead",
-	};
-	const savedFile = (text: string) => {
-		const match = /"updatesSaved": "(\d+) updates? at (.+?) \(sha256 [0-9a-f]+, \d+ bytes\)"/.exec(text);
-		expect(match, text).not.toBeNull();
-		const file = match![2].startsWith("~") ? path.join(os.homedir(), match![2].slice(1)) : path.resolve(match![2]);
-		return { count: Number(match![1]), lines: fs.readFileSync(file, "utf8").trim().split("\n") };
-	};
-	const run = async (input: Record<string, unknown>) => {
-		const fake = fakeHost();
-		registerExternal(fake.api, new Subcommands(), policy);
-		return fake.tools.get("externalAgent")!.execute("tool", input, undefined, undefined, fakeCtx({ cwd: tmp() }));
-	};
-
-	it("gives the model the reply text, ids and a saved-updates path, and keeps the full updates in details", async () => {
-		const updates = [
-			{ sessionId: "s", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ANSWER" } } },
-			{ sessionId: "s", update: { sessionUpdate: "tool_call_update", toolCallId: "t1", rawOutput: "TOOL-SNAPSHOT" } },
-		];
-		const data = {
-			id: "peer",
-			messageId: "m-1",
-			reply: { text: "ANSWER", stopReason: "end_turn", remoteMessageId: "remote-7", updates },
-		};
-		vi.spyOn(ExternalAgents.prototype, "call").mockResolvedValue(data);
-		const result = await run({ action: "prompt", id: "peer", text: "go" });
-		const text = (result.content[0] as { text: string }).text;
-		expect(text.match(/ANSWER/g)).toHaveLength(1);
-		expect(text).not.toContain("TOOL-SNAPSHOT");
-		expect(text).toContain('"messageId": "m-1"');
-		expect(text).toContain('"remoteMessageId": "remote-7"');
-		expect(text).toContain('"stopReason": "end_turn"');
-		const saved = savedFile(text);
-		expect(saved.count).toBe(2);
-		expect(saved.lines.map((line) => JSON.parse(line))).toEqual(updates);
-		expect(result.details).toEqual(data);
-	});
-
-	it("treats a failure's partial reply the same way and leaves replies without updates alone", async () => {
-		const partial = { text: "half", updates: [{ update: { sessionUpdate: "plan", entries: ["PLAN-ENTRY"] } }] };
-		vi.spyOn(ExternalAgents.prototype, "call").mockRejectedValueOnce(
-			Object.assign(new Error("timed out"), { execution: "uncertain", partial }),
-		);
-		const failed = await run({ action: "prompt", id: "peer", text: "go" });
-		const failedText = (failed.content[0] as { text: string }).text;
-		expect(failed.isError).toBe(true);
-		expect(failedText).not.toContain("PLAN-ENTRY");
-		expect(failedText).toContain('"execution": "uncertain"');
-		expect(savedFile(failedText).count).toBe(1);
-		expect(failed.details).toMatchObject({ partial });
-
-		vi.spyOn(ExternalAgents.prototype, "call").mockResolvedValueOnce({ reply: { text: "plain", updates: [] } });
-		const plain = await run({ action: "prompt", id: "peer", text: "go" });
-		const plainText = (plain.content[0] as { text: string }).text;
-		expect(plainText).toContain('"text": "plain"');
-		expect(plainText).not.toContain("updates");
 	});
 });

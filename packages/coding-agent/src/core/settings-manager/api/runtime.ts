@@ -62,6 +62,10 @@ export interface RuntimeSettingsApi {
 	setOptimizePrompts(enabled: boolean): void;
 	/** Sends per minute to one provider (0: no limit); models.json limits win over it. */
 	getRequestsPerMinute(): number;
+	/** Shared per-provider send limit; undefined when not set. */
+	getRequestsPerMinuteShared(): number | undefined;
+	/** Sets or (with undefined) removes `requestsPerMinute` in one file; a project write needs a trusted project. */
+	setRequestsPerMinute(scope: "global" | "project", limit: number | undefined): void;
 	getProviderRetrySettings(): { timeoutMs?: number; maxRetries?: number; maxRetryDelayMs: number };
 	/** Native auto-code policy. Paid escalation comes from global settings only. */
 	getSmartRouterSettings(): SmartRouterOptions;

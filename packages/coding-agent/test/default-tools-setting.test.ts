@@ -207,37 +207,14 @@ describe("defaultTools setting", () => {
 	it.each([
 		{},
 		{
-			tools: [
-				"read",
-				"file",
-				"powershell",
-				"edit",
-				"write",
-				"grep",
-				"find",
-				"ls",
-				"coordinate",
-				"sendMessage",
-				"externalAgent",
-			],
+			tools: ["read", "file", "powershell", "edit", "write", "grep", "find", "ls", "coordinate", "sendMessage"],
 		},
 	])("does not register removed native tools, including after reload: %j", async (options) => {
 		const session = await createSession(["file"], options, [], true);
 		try {
 			for (let pass = 0; pass < 2; pass++) {
 				const names = session.getAllTools().map((tool) => tool.name);
-				for (const name of [
-					"read",
-					"powershell",
-					"edit",
-					"write",
-					"grep",
-					"find",
-					"ls",
-					"externalAgent",
-					"coordinate",
-					"sendMessage",
-				])
+				for (const name of ["read", "powershell", "edit", "write", "grep", "find", "ls", "coordinate", "sendMessage"])
 					expect(names).not.toContain(name);
 				expect(session.getActiveToolNames().sort()).toEqual(["file"]);
 				expect(session.systemPrompt).toContain("- file:");

@@ -35,11 +35,54 @@ export const NATIVE_USAGE_ONLY_TOOLS = ["memory", "notify"] as const;
 export const NATIVE_ON_DEMAND_TOOLS = ["archive", "models", "configuration"] as const;
 
 /**
+ * How a native tool's schema is declared. Every tool is listed by name and description in every session; the tier moves
+ * only the schema. `core` tools are always declared in full and never demoted. `common` tools are thin (description and
+ * field names) until their role's use promotes them to full, and are listed by name and description only (`demoted`)
+ * once their role's sessions stop using them. A registration of a new native tool must name its tier here: a test fails
+ * for a native tool that has none.
+ */
+export const TOOL_TIERS = ["core", "common"] as const;
+export type ToolTier = (typeof TOOL_TIERS)[number];
+
+/** The tier of every native tool; MCP tools are `common` unless the user's server configuration says otherwise. */
+export const NATIVE_TOOL_TIERS: Readonly<Record<string, ToolTier>> = {
+	agent: "core",
+	askUser: "core",
+	backlog: "core",
+	bash: "core",
+	compact: "core",
+	coordinate: "core",
+	file: "core",
+	mcp: "core",
+	sendMessage: "core",
+	skill: "core",
+	wait: "core",
+	web: "core",
+	archive: "common",
+	backlogPlan: "common",
+	configuration: "common",
+	memory: "common",
+	models: "common",
+	notify: "common",
+	render: "common",
+};
+
+/**
  * What decided a tool's state: its own pin, a `toolExposure` pattern, its server's `exposure`, use in the last 24 hours
- * (`mcpExposure: "recent"`), the promotion snapshot (`"usage"`, with the reason in the row's `audit`), another value of
+ * (`mcpExposure: "recent"`), the promotion snapshot (`"usage"`, with the reason in the row's `audit`), `demoted` (the snapshot lists it by name and description only), another value of
  * that setting, nothing (`default`), or `core` for a native tool that is never deferred.
  */
-export const TOOL_DECIDED_BY = ["pin", "pattern", "server", "recent", "usage", "setting", "default", "core"] as const;
+export const TOOL_DECIDED_BY = [
+	"pin",
+	"pattern",
+	"server",
+	"recent",
+	"usage",
+	"demoted",
+	"setting",
+	"default",
+	"core",
+] as const;
 
 /**
  * Why `mcpExposure: "usage"` left a tool as it is: `promoted`, a tool the configuration leaves on demand that the

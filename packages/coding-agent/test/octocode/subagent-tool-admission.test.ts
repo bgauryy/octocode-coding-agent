@@ -163,9 +163,13 @@ describe("agent tool with a scripted child", () => {
 	});
 
 	describe("the opt-in subagents limits", () => {
-		const limit = (subagents: { maxChildren?: number; maxCost?: number }) => {
+		const limit = ({ maxChildren, maxCost }: { maxChildren?: number; maxCost?: number }) => {
 			const settings = s.api.settings.get();
-			vi.spyOn(s.api.settings, "get").mockReturnValue({ ...settings, subagents });
+			vi.spyOn(s.api.settings, "get").mockReturnValue({
+				...settings,
+				subagents: { maxChildren },
+				...(maxCost === undefined ? {} : { limits: { cost: { max: maxCost } } }),
+			});
 		};
 
 		it("starts anything with no limit configured", async () => {
@@ -214,7 +218,7 @@ describe("agent tool with a scripted child", () => {
 						},
 					},
 				] as never;
-			await expect(s.run({ task: "report" })).rejects.toThrow(/spent \$0\.75, and subagents\.maxCost is \$0\.50/);
+			await expect(s.run({ task: "report" })).rejects.toThrow(/spent \$0\.75, and limits\.cost\.max is \$0\.50/);
 		});
 
 		it("counts money only: $1.24 metered and $3.10 a plan paid for start a child under maxCost 2 (RFC V8)", async () => {
@@ -238,7 +242,7 @@ describe("agent tool with a scripted child", () => {
 				expect(result.details.status).toBe("done");
 				// The same spend all metered is past the limit.
 				billing.mockImplementation(() => "metered");
-				await expect(s.run({ task: "report" })).rejects.toThrow(/spent \$4\.34, and subagents\.maxCost is \$2\.00/);
+				await expect(s.run({ task: "report" })).rejects.toThrow(/spent \$4\.34, and limits\.cost\.max is \$2\.00/);
 			} finally {
 				billing.mockRestore();
 			}
@@ -264,16 +268,16 @@ describe("agent tool with a scripted child", () => {
 			s.ctx.sessionManager.getEntries = () => entries as never;
 			const lines = () => s.entries.filter((entry) => entry.customType === "octocode-notice-line");
 			limit({ maxCost: 0.5 });
-			await expect(s.run({ task: "report" })).rejects.toThrow(/subagents\.maxCost is \$0\.50/);
-			await expect(s.run({ task: "report" })).rejects.toThrow(/subagents\.maxCost is \$0\.50/);
+			await expect(s.run({ task: "report" })).rejects.toThrow(/limits\.cost\.max is \$0\.50/);
+			await expect(s.run({ task: "report" })).rejects.toThrow(/limits\.cost\.max is \$0\.50/);
 			const line =
-				"Subagent refused: this session has spent $0.75, past the subagents.maxCost limit ($0.50). Raise it to start more.";
-			expect(lines().map((entry) => entry.data)).toEqual([{ kind: "spend_limit", key: "maxCost=0.5", text: line }]);
+				"Subagent refused: this session has spent $0.75, past the limits.cost.max limit ($0.50). Raise it to start more.";
+			expect(lines().map((entry) => entry.data)).toEqual([{ kind: "spend_limit", key: "cost.max=0.5", text: line }]);
 			expect(notices).toEqual([{ type: "spend_limit", title: "Octocode: subagent limit reached", message: line }]);
 			// A resumed session reads its own line and stays quiet; a raised limit that is reached again is news.
 			entries.push({ type: "custom", customType: "octocode-notice-line", data: lines()[0].data });
 			limit({ maxCost: 0.7 });
-			await expect(s.run({ task: "report" })).rejects.toThrow(/subagents\.maxCost is \$0\.70/);
+			await expect(s.run({ task: "report" })).rejects.toThrow(/limits\.cost\.max is \$0\.70/);
 			expect(lines()).toHaveLength(2);
 			expect(notices).toHaveLength(2);
 		});

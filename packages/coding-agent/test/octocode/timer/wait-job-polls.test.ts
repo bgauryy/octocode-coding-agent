@@ -59,23 +59,24 @@ describe("wait on a command that polls a job whose end already wakes the session
 		"test -e ROOT/.octocode/agent/tmp/build.log",
 		"[ -f .octocode/agent/tmp/build.log ]",
 		"pgrep -f 'yarn run build:offline'",
-	])("refuses %s, naming the job", async (shown) => {
+	])("answers %s with a no-op, naming the job", async (shown) => {
 		const command = shown.replace("ROOT", root);
 		const { host, ctx } = session(() => [job()]);
 		await host.fire("session_start", { reason: "startup" }, ctx);
-		await expect(
-			host.tools.get("notify").execute("c", { op: "on", note: "n", ...poll(command) }, undefined, undefined, ctx),
-		).rejects.toThrow("You are already notified when bash-3 ends");
+		const result = await host.tools
+			.get("notify")
+			.execute("c", { op: "on", note: "n", ...poll(command) }, undefined, undefined, ctx);
+		expect(JSON.stringify(result.content)).toContain("You are already notified when bash-3 ends");
 	});
 
 	it.each(["test -e .octocode/agent/tmp/task-4.out", "until ! tasks show task-4 | grep running; do sleep 1; done"])(
-		"refuses %s while task-4 runs, naming the job",
+		"answers %s with a no-op while task-4 runs, naming the job",
 		async (command) => {
 			const { host, ctx } = session(() => [{ id: "task-4" }]);
 			await host.fire("session_start", { reason: "startup" }, ctx);
 			const on = (shown: string) =>
 				host.tools.get("notify").execute("c", { op: "on", note: "n", ...poll(shown) }, undefined, undefined, ctx);
-			await expect(on(command)).rejects.toThrow("You are already notified when task-4 ends");
+			expect(JSON.stringify((await on(command)).content)).toContain("You are already notified when task-4 ends");
 			await on("test -e other.txt");
 			await on("echo task-44");
 		},

@@ -32,7 +32,7 @@ describe("native tools under mcpExposure usage", () => {
 		expect(nativeToolDeferred("bash", { mcpExposure: "usage" }, {})).toBe(false);
 	});
 
-	it("declares even the tools the snapshot names thin, and a pin wins either way", () => {
+	it("declares the tools the snapshot names thin below 25% use, and a pin wins either way", () => {
 		const dir = tmp();
 		vi.stubEnv("OCTOCODE_CODING_AGENT_DIR", dir);
 		seed(dir, "backlogPlan", 20, 2);
@@ -99,7 +99,7 @@ describe("native on-demand tools under mcpExposure usage, at session start", () 
 	it("declares a promoted on-demand tool thin from the start, leaves the rest on demand, and counts what it offers", () => {
 		const dir = tmp();
 		vi.stubEnv("OCTOCODE_CODING_AGENT_DIR", dir);
-		seed(dir, "archive", 20, 20);
+		seed(dir, "archive", 20, 3);
 		const s = start(["archive", "models", "backlogPlan", "notify"], ["mcp", "archive", "models", "backlogPlan"]);
 		expect(s.registered.get("archive")).toMatchObject({ parameters: { additionalProperties: true } });
 		expect(s.registered.get("archive")?.onDemand).toBeUndefined();

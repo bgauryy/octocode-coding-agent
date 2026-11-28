@@ -12,7 +12,7 @@ export function writtenRefs(tool: string, args: unknown): string[] {
 	if (!isRecord(args)) return [];
 	if (tool === "backlog")
 		return typeof args.id === "string" && typeof args.op === "string" && WRITING_OPS.has(args.op) ? [args.id] : [];
-	if (tool === "agent" && typeof args.item === "string") return [args.item];
+	if ((tool === "agent" || tool === "sendMessage") && typeof args.item === "string") return [args.item];
 	return [];
 }
 

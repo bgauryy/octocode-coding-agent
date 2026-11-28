@@ -47,7 +47,7 @@ it.each(["guidance", "guidance".repeat(4000)])(
 		registerHooks(fake.api, {
 			env: {
 				OCTOCODE_SUBAGENT: "1",
-				OCTOCODE_SUBAGENT_HOOKS: "1",
+				OCTOCODE_SUBAGENT_HOOKS: "all",
 				OCTOCODE_PARENT_SESSION: "parent",
 			},
 			home,
@@ -94,7 +94,7 @@ it("reports missing standalone child metadata without inventing permission or pa
 		const hooks = registerHooks(fake.api, {
 			env: {
 				OCTOCODE_SUBAGENT: "1",
-				OCTOCODE_SUBAGENT_HOOKS: "1",
+				OCTOCODE_SUBAGENT_HOOKS: "all",
 			},
 			home,
 		});
@@ -150,7 +150,7 @@ it("child source termination wins over native Stop continuation", async () => {
 	});
 	ctx.getTurnId = () => "turn";
 	registerHooks(fake.api, {
-		env: { OCTOCODE_SUBAGENT: "1", OCTOCODE_SUBAGENT_HOOKS: "1" },
+		env: { OCTOCODE_SUBAGENT: "1", OCTOCODE_SUBAGENT_HOOKS: "all" },
 		home,
 		metadata: () => ({
 			permissionMode: "full",
@@ -196,7 +196,7 @@ it("reads the live permission owner for each shell hook dispatch", async () => {
 	ctx.getTurnId = () => "turn";
 	let permissionMode: "workspace" | "full" = "workspace";
 	registerHooks(fake.api, {
-		env: { OCTOCODE_SUBAGENT: "1", OCTOCODE_SUBAGENT_HOOKS: "1" },
+		env: { OCTOCODE_SUBAGENT: "1", OCTOCODE_SUBAGENT_HOOKS: "all" },
 		home,
 		metadata: () => ({
 			permissionMode,

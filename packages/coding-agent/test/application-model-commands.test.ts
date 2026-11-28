@@ -72,6 +72,20 @@ it("setModel switches the session model and the snapshot follows before the rece
 	expect(changed).toBeLessThan(completed);
 });
 
+it("setModel from the web switches this session only: no global default or preferred model changes", async () => {
+	const { harness, run } = await setup();
+	const settings = harness.settingsManager;
+	settings.setDefaultModelAndProvider("faux", "one");
+	await settings.saveProviderModel("faux", "one");
+	const before = JSON.stringify(settings.getGlobalSettings());
+	expect(await run({ action: "setModel", provider: "faux", modelId: "plain" })).toMatchObject({ status: "completed" });
+	expect(harness.session.model?.id).toBe("plain");
+	await settings.flush();
+	expect(JSON.stringify(settings.getGlobalSettings())).toBe(before);
+	expect([settings.getDefaultProvider(), settings.getDefaultModel()]).toEqual(["faux", "one"]);
+	expect(settings.getProviderModels()).toEqual({ faux: "one" });
+});
+
 it("fails setModel for a model the session does not list and keeps the current one", async () => {
 	const { harness, run } = await setup();
 	const receipt = await run({ action: "setModel", provider: "faux", modelId: "missing" });

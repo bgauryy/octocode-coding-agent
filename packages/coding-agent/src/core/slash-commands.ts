@@ -336,21 +336,11 @@ const FEATURE_COMMANDS: ReadonlyMap<string, string> = new Map([["mcp", "mcp"]]);
 /** The built-in feature that owns slash command `name`, if one does. */
 export const featureOfCommand = (name: string): string | undefined => FEATURE_COMMANDS.get(name);
 
-/** `/mcp enable|disable <server>` as the `/settings` line that replaced it; the old `-l` flag becomes `--local`. */
-function movedMcpSwitch(args: string): string | undefined {
-	const [action, server, ...flags] = args.trim().split(/\s+/);
-	if ((action !== "enable" && action !== "disable") || !server) return undefined;
-	const local = flags.some((flag) => flag === "--local" || flag === "-l");
-	return `${action} mcp:${server}${local ? " --local" : ""}`;
-}
-
-/** The command a typed line runs, with its arguments: aliases and retired forms resolve to their replacement here, once. */
+/** The command a typed line runs, with its arguments: aliases resolve to their command here, once. */
 export function parseSlashCommand(text: string): { name: string; args: string } | undefined {
 	const match = /^\/([^\s]+)(?:\s+([\s\S]*))?$/.exec(text.trim());
 	if (!match) return undefined;
 	const [, typed, rest = ""] = match;
-	const moved = typed === "mcp" ? movedMcpSwitch(rest) : undefined;
-	if (moved) return { name: "settings", args: moved };
 	const leading = ALIAS_LEADING_ARGS.get(typed);
 	return {
 		name: COMMAND_ALIASES.get(typed) ?? typed,

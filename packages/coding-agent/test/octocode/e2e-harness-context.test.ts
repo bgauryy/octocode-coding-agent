@@ -158,7 +158,7 @@ describe("harness context in the first model request", () => {
 		enableHarnesses(box, "codex");
 		const child: Step[] = [{ text: "child done" }];
 		const steps: Step[] = [
-			{ tool: "agent", args: { type: "task", background: false, goal: "report", task: script(child) } },
+			{ tool: "agent", args: { background: false, goal: "report", task: script(child) } },
 			{ text: "read its report" },
 		];
 		const run = box.start(["-p", script(steps)]);

@@ -3,7 +3,7 @@ import { ROLE_VARIANT_ORDER } from "../../core/tool-roles.ts";
 import { isMcpToolName } from "@octocodeai/octocode-common/mcp-names";
 
 /** Every child can save files, communicate, ask for notices with timers, recover history and read memories; local research is added separately. */
-export const CORE_TOOLS = ["file", "agent", "notify", "archive", "memory"] as const;
+export const CORE_TOOLS = ["file", "agent", "coordinate", "sendMessage", "notify", "archive", "memory"] as const;
 /**
  * Every child, lean and read-only ones included, can run commands (`read-only-role.ts` still refuses a read-only role's
  * mutations). Not in `CORE_TOOLS`: a profile may replace `bash` with another shell tool such as `powershell`.
@@ -13,7 +13,7 @@ export const SHELL_TOOLS = ["bash"] as const;
  * What a lean child keeps besides its own list: commands and the means to message its parent. No `notify`: a lean task is
  * short and its end reports on its own; a profile that needs one names it in `tools`.
  */
-export const LEAN_FLOOR = [...SHELL_TOOLS, "agent"] as const;
+export const LEAN_FLOOR = [...SHELL_TOOLS, "coordinate", "sendMessage"] as const;
 /**
  * Tools every child gets by default, unlike `CORE_TOOLS` a profile may remove them (`excludeTools` or a `-` entry):
  * `skill` loads a listed skill by name, and stays out of requests while the child has none.

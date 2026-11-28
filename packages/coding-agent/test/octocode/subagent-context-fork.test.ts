@@ -9,6 +9,7 @@ import type { Identity } from "../../src/octocode/subagents/process/env.ts";
 import { emptyUsage } from "../../src/octocode/shared/util.ts";
 import { type Fixture, fixture } from "./agent-context/capture.ts";
 import { assign, runChild } from "./agent-context/child-run.ts";
+import { agentSurface } from "../../src/octocode/native/tools/agent/tool.ts";
 import { Team } from "../../src/octocode/team/session.ts";
 import { registerAgentTool } from "../../src/octocode/subagents/tool.ts";
 import { fakeCachePolicy, fakeCtx, fakeHost, fakePermission, meteredBilling } from "./fake-host.ts";
@@ -150,6 +151,84 @@ describe("agent task context: fork", () => {
 		expect(() => forkedContext({ context: "fork", runner: "claude" }, parent)).toThrow(/resume and runner/);
 	});
 
+	it("forkAt cuts the copy at the end of the anchored turn, by user-message number or entry id", () => {
+		fx = fixture();
+		const parent = parentSession(fx.cwd);
+		const text = (messages: ReturnType<typeof forkedContext>) => JSON.stringify(messages);
+		const first = text(forkedContext({ context: "fork", forkAt: 1 }, parent));
+		expect(first).toContain("VISIBLE-USER");
+		expect(first).toContain("FINISHED-RESULT");
+		expect(first).toContain("VISIBLE-ANSWER");
+		expect(first).not.toContain("VISIBLE-FOLLOWUP");
+		expect(text(forkedContext({ context: "fork", forkAt: "-1" }, parent))).toBe(
+			text(forkedContext({ context: "fork" }, parent)),
+		);
+		const byId = parent
+			.getBranch()
+			.find((entry) => entry.type === "message" && entry.message.role === "toolResult")!.id;
+		expect(text(forkedContext({ context: "fork", forkAt: byId }, parent))).toBe(first);
+
+		// An all-digit entry id is an id, not a message number: "2" names the first turn's tool result here.
+		const digits = {
+			readSessionProjection: () => {
+				const projection = parent.readSessionProjection();
+				const entries = projection.entries.map((entry) =>
+					entry.sourceEntry.id === byId ? { ...entry, sourceEntry: { ...entry.sourceEntry, id: "2" } } : entry,
+				);
+				return { ...projection, entries };
+			},
+		};
+		expect(text(forkedContext({ context: "fork", forkAt: "2" }, digits))).toBe(first);
+		expect(text(forkedContext({ context: "fork", forkAt: 2 }, parent))).not.toBe(first);
+	});
+
+	it("refuses an unknown forkAt with the numbered choices, and a forkAt without fork", () => {
+		fx = fixture();
+		const parent = parentSession(fx.cwd);
+		expect(() => forkedContext({ context: "fork", forkAt: 9 }, parent)).toThrow(
+			/valid: 1 "VISIBLE-USER".*2 "VISIBLE-FOLLOWUP"/,
+		);
+		expect(() => forkedContext({ context: "fork", forkAt: "nope" }, parent)).toThrow(/matches no point/);
+		expect(() => forkedContext({ forkAt: 1 }, parent)).toThrow(/needs context: "fork"/);
+		expect(() => forkedContext({ context: "fork", forkAt: 1, resume: "x" }, parent)).toThrow(/resume and runner/);
+	});
+
+	it("builds the anchored copy from the same messages as the unanchored one, through a compaction and display-only records", () => {
+		fx = fixture();
+		const session = SessionManager.inMemory(fx.cwd);
+		const user = (text: string) => ({ role: "user" as const, content: text, timestamp: Date.now() });
+		session.appendMessage(user("OLD-ASK"));
+		session.appendMessage(fauxAssistantMessage("OLD-ANSWER"));
+		const keptUser = session.appendMessage(user("KEPT-ASK"));
+		session.appendMessage(fauxAssistantMessage("KEPT-ANSWER"));
+		session.appendCompaction("EARLIER-SUMMARY", keptUser, 50_000);
+		session.appendCustomMessageEntry("note", PRIVATE, "only");
+		const lastUser = session.appendMessage(user("LAST-ASK"));
+		const lastAssistant = session.appendMessage(fauxAssistantMessage("LAST-ANSWER"));
+		const whole = JSON.stringify(forkedContext({ context: "fork" }, session));
+		expect(whole).toContain("EARLIER-SUMMARY");
+		for (const forkAt of [-1, lastUser, lastAssistant, session.getLeafId()!])
+			expect(JSON.stringify(forkedContext({ context: "fork", forkAt }, session))).toBe(whole);
+		const keptOnly = JSON.stringify(forkedContext({ context: "fork", forkAt: keptUser }, session));
+		expect(keptOnly).toContain("KEPT-ANSWER");
+		expect(keptOnly).not.toContain("LAST-ASK");
+	});
+
+	it("anchors by the id of a user message and of the last assistant message", () => {
+		fx = fixture();
+		const parent = parentSession(fx.cwd);
+		const branch = parent.getBranch();
+		const userId = branch.find((e) => e.type === "message" && e.message.role === "user")!.id;
+		const lastUserId = branch.findLast((e) => e.type === "message" && e.message.role === "user")!.id;
+		const assistants = branch.filter((e) => e.type === "message" && e.message.role === "assistant");
+		const lastAssistant = assistants[assistants.length - 1].id;
+		const first = JSON.stringify(forkedContext({ context: "fork", forkAt: 1 }, parent));
+		expect(JSON.stringify(forkedContext({ context: "fork", forkAt: userId }, parent))).toBe(first);
+		const whole = JSON.stringify(forkedContext({ context: "fork" }, parent));
+		expect(JSON.stringify(forkedContext({ context: "fork", forkAt: lastUserId }, parent))).toBe(whole);
+		expect(JSON.stringify(forkedContext({ context: "fork", forkAt: lastAssistant }, parent))).toBe(whole);
+	});
+
 	it("never overwrites a session file that exists", () => {
 		fx = fixture();
 		const child = { dir: path.join(fx.scratch, "session"), id: "child-example" };
@@ -208,7 +287,7 @@ describe("agent tool with context: fork and a scripted child", () => {
 		const agent = f.tools.get("agent");
 		const run = (params: Record<string, unknown>) =>
 			agent.execute("call-1", { goal: "check things", ...params }, undefined, undefined, ctx);
-		return { ...f, run, control };
+		return { ...f, run, control, ctx };
 	}
 
 	/** What the child's session file holds when it starts: the conversation its first model request is built from. */
@@ -225,7 +304,7 @@ describe("agent tool with context: fork and a scripted child", () => {
 
 	it("starts a foreground child from the parent's visible branch, and a call without context from none of it", async () => {
 		const s = setup();
-		const forked = await s.run({ task: "report back", context: "fork" });
+		const forked = await s.run({ task: "report back", fork: true });
 		expect(forked.isError).toBeUndefined();
 		expectFork(startFile(forked.details.session.dir));
 		const fresh = await s.run({ task: "report back" });
@@ -235,13 +314,35 @@ describe("agent tool with context: fork and a scripted child", () => {
 			expect(saved).not.toContain(text);
 	}, 30_000);
 
+	it("takes forkAt as an integer or a string through the agent tool's validation, and refuses a bad anchor", async () => {
+		const s = setup();
+		const front = fakeHost();
+		const modes = agentSurface(front.api);
+		modes.register(s.tools.get("agent"));
+		const agent = front.tools.get("agent");
+		const call = (forkAt: unknown) =>
+			agent.execute("call-1", { goal: "check", task: "report back", fork: true, forkAt }, undefined, undefined, s.ctx);
+		for (const forkAt of [1, "1"]) {
+			const result = await call(forkAt);
+			expect(result.isError).toBeUndefined();
+			const saved = startFile(result.details.session.dir);
+			expect(saved).toContain("VISIBLE-ANSWER");
+			expect(saved).not.toContain("VISIBLE-FOLLOWUP");
+		}
+		await expect(call(9)).rejects.toThrow(/valid: 1 "VISIBLE-USER"/);
+		await expect(call({ at: 1 })).rejects.toThrow(/Invalid forkAt/);
+		await expect(
+			agent.execute("call-2", { goal: "check", task: "t", forkAt: "1" }, undefined, undefined, s.ctx),
+		).rejects.toThrow(/forkAt needs fork: true/);
+	}, 30_000);
+
 	it("freezes a queued background child's context at dispatch, before its slot frees", async () => {
 		const s = setup();
 		const gate = path.join(tmp("octocode-agent-fork-gate-"), "open");
 		const first = await s.run({ task: `chain gate ${gate}`, background: true });
 		const queued = await s.run({
 			task: "report back",
-			context: "fork",
+			fork: true,
 			background: true,
 			after: [`agent:${first.details.id}`],
 		});

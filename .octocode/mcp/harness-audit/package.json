@@ -1,0 +1,28 @@
+{
+	"name": "@octocode-local/harness-audit",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"description": "Read-only workspace skill and captured MCP contract audits",
+	"scripts": {
+		"start": "node src/cli.mjs",
+		"test": "node --test test/*.test.mjs"
+	},
+	"dependencies": {
+		"zod": "4.6.7"
+	},
+	"peerDependencies": {
+		"@modelcontextprotocol/server": "2.3.1"
+	},
+	"peerDependenciesMeta": {
+		"@modelcontextprotocol/server": {
+			"optional": true
+		}
+	},
+	"devDependencies": {
+		"@modelcontextprotocol/client": "2.4.0"
+	},
+	"engines": {
+		"node": ">=24.15.0"
+	}
+}

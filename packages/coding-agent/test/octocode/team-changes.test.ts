@@ -106,6 +106,17 @@ describe("recent changes by agent", () => {
 		expect(listed).not.toContain("c.md");
 	});
 
+	it("tells the user when an edit record cannot be written, and still returns the tool result", async () => {
+		const { a } = await pair();
+		a.team.join("one");
+		vi.spyOn(a.team.editLog()!, "record").mockImplementation(() => {
+			throw new Error("disk full");
+		});
+		await expect(wrote(a, "src/a.ts")).resolves.toBeUndefined();
+		const notes = (a.ctx.ui as unknown as { notes: Array<{ message: string; type?: string }> }).notes;
+		expect(notes).toEqual([{ message: expect.stringMatching(/could not be recorded.*disk full/), type: "warning" }]);
+	});
+
 	it("names every writer and tool of a file, latest first, and marks the reader", async () => {
 		const { a, b } = await pair();
 		const idA = a.team.join("one").id;
@@ -195,15 +206,13 @@ describe("recent changes by agent", () => {
 		const { a, b } = await pair();
 		a.team.join();
 		await wrote(a, "src/one.ts");
-		const listed = text(await changes(b, { withinMinutes: 10_080 }));
+		const listed = text(await changes(b, { since: 10_080 }));
 		expect(listed).toMatch(/^Files changed by agents in the last 1440m \(newest first\):/);
 		expect(listed).toContain("src/one.ts");
 		expect(listed).toContain("(You asked for 10080m; changes are kept only 24h");
-		expect(text(await changes(b, { withinMinutes: 10_080, paths: ["nothing/"] }))).toContain("in the last 1440m.");
-		expect(text(await changes(b, { withinMinutes: 10_080, paths: ["nothing/"] }))).toContain(
-			"changes are kept only 24h",
-		);
-		expect(text(await changes(b, { withinMinutes: 120 }))).not.toContain("You asked for");
+		expect(text(await changes(b, { since: 10_080, paths: ["nothing/"] }))).toContain("in the last 1440m.");
+		expect(text(await changes(b, { since: 10_080, paths: ["nothing/"] }))).toContain("changes are kept only 24h");
+		expect(text(await changes(b, { since: 120 }))).not.toContain("You asked for");
 	});
 
 	it("creates the team database when a main session starts (O6b), and none for a team that never started", async () => {

@@ -8,6 +8,8 @@ import { AGENT_ID_ENV } from "../team/store/env.ts";
 import { IDENTITY_REMINDER_TYPE, latestReminderOnly } from "../shared/reminder-view.ts";
 import type { ResultContract } from "./result-schema.ts";
 import { browserModeLine, resultContractBlock } from "./task-text.ts";
+import { contextMessages } from "../files/reads.ts";
+import { shownSkills, skillBlocksIn, skillsOf, SKILL_BLOCK } from "../compaction/loaded-skills.ts";
 
 /**
  * A child's identity after compaction. The parent appends the child's identity (`native/prompts/task.ts` `identityBlock`:
@@ -31,18 +33,16 @@ export function parentArchive(): { library: string } | undefined {
 }
 
 /**
- * What the child is reminded of after a compaction: its identity, then the browser mode, the skills the task listed by
- * name and location (inlined skill bodies are not repeated: which loaded skills a child keeps is not tracked) and the result
+ * What the child is reminded of after a compaction: its identity, then the browser mode, the task skills from the approved
+ * snapshot and the result
  * contract, each rendered as the task rendered it. The task's own text stays with the summary.
  */
 export function assignmentText(
 	identity: ChildIdentity,
 	archive: { library: string } | undefined,
 	parts: { browserMode: boolean | undefined; skillText: string; resultContract?: ResultContract },
-	inlineSkills: boolean,
 ): string {
-	const skills = inlineSkills ? "" : parts.skillText;
-	const extras = [browserModeLine(parts.browserMode), skills, resultContractBlock(parts.resultContract)];
+	const extras = [browserModeLine(parts.browserMode), parts.skillText, resultContractBlock(parts.resultContract)];
 	return [identityBlock(identity, archive), ...extras].filter(Boolean).join("\n\n");
 }
 
@@ -76,6 +76,38 @@ function latestIdentity(branch: readonly SessionEntry[], id: string): IdentityRe
 	return undefined;
 }
 
+/** Space reserved before optional recovery: the latest assignment will follow it, including required skill snapshots. */
+export function identityRecoveryText(branch: readonly SessionEntry[]): string {
+	for (let at = branch.length - 1; at >= 0; at--) {
+		const entry = branch[at];
+		if (entry.type !== "custom" || entry.customType !== IDENTITY_ENTRY || !isRecord(entry.data)) continue;
+		const record = typeof entry.data.id === "string" ? identityRecord(entry.data, entry.data.id) : undefined;
+		if (record) return record.text;
+	}
+	return "";
+}
+
+/** Required workflows from superseded assignments, unless explicitly loaded again after the replacement. */
+export function inactiveAssignmentSkills(branch: readonly SessionEntry[]): Set<string> {
+	const inactive = new Set<string>();
+	let current = new Set<string>();
+	for (const entry of branch) {
+		if (
+			entry.type === "custom" &&
+			entry.customType === IDENTITY_ENTRY &&
+			isRecord(entry.data) &&
+			typeof entry.data.text === "string"
+		) {
+			for (const name of current) inactive.add(name);
+			current = skillBlocksIn(entry.data.text);
+			for (const name of current) inactive.delete(name);
+		} else if (entry.type === "message" && entry.message.role !== "custom") {
+			for (const { name } of skillsOf(entry.message)) inactive.delete(name);
+		}
+	}
+	return inactive;
+}
+
 /** Registers the child's identity record and its reminder; a session that is not a subagent run records nothing. */
 export function registerIdentityReminder(api: FeatureSetup, env: NodeJS.ProcessEnv = process.env): void {
 	const id = env[AGENT_ID_ENV];
@@ -89,9 +121,17 @@ export function registerIdentityReminder(api: FeatureSetup, env: NodeJS.ProcessE
 	api.bus.on("session_compact", async (_event, ctx) => {
 		const latest = latestIdentity(ctx.sessionManager.getBranch(), id);
 		if (!latest) return;
+		// An old identity reminder is replaced by this one; other visible bodies need no second copy.
+		const visible = shownSkills(
+			contextMessages(ctx)
+				.map(({ message }) => message)
+				.filter((message) => !isRecord(message) || message.customType !== IDENTITY_REMINDER_TYPE),
+		);
+		for (const name of skillBlocksIn(ctx.getSystemPrompt())) visible.add(name);
+		const content = latest.text.replace(SKILL_BLOCK, (block, name: string) => (visible.has(name) ? "" : block));
 		try {
 			await api.session.sendMessage(
-				{ customType: IDENTITY_REMINDER_TYPE, content: latest.text, display: false },
+				{ customType: IDENTITY_REMINDER_TYPE, content, display: false },
 				{ triggerTurn: false },
 			);
 		} catch (error) {

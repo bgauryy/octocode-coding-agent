@@ -42,13 +42,7 @@ function setup(children: string[]) {
 }
 
 describe("notify takes the shapes models send", () => {
-	it.each([
-		[{ op: "set", delay: 30 }],
-		[{ op: "set", seconds: 30 }],
-		[{ op: "set", interval: 60 }],
-		[{ op: "on", event: "agent.ended", filter: { name: "x" } }],
-		[{ op: "on", event: "check.result", filter: { job: "bash-1" } }],
-	])("validates %j", (args) => {
+	it.each([[{ op: "on", event: "check.result", filter: { job: "bash-1" } }]])("validates %j", (args) => {
 		const t = setup([]);
 		try {
 			expect(t.accepted(args)).toBe(true);
@@ -59,13 +53,9 @@ describe("notify takes the shapes models send", () => {
 	});
 
 	it.each([
-		["delay", { op: "set", delay: 30 }],
-		["seconds", { op: "set", seconds: 30 }],
-		["interval", { op: "set", interval: 60 }],
 		["on with a time", { op: "on", after: 30 }],
 		["on time.due", { op: "on", event: "time.due", after: 30 }],
 		["set with an event", { op: "set", event: "agent.ended", filter: { agent: "x" } }],
-		["agent named by name", { op: "on", event: "agent.ended", filter: { name: "x" } }],
 		["agent from the filter alone", { op: "on", filter: { agent: "x" } }],
 		["command alone", { op: "on", filter: { command: "test -f a" } }],
 	])("sets a wait for %s", async (_name, args) => {

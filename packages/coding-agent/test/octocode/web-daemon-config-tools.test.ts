@@ -417,9 +417,10 @@ describe("/api/admin/config/tools", () => {
 		expect(readJson(globalSettings())).toEqual({ nativeToolExposure: { backlogPlan: "deferred" } });
 	});
 
-	it("predicts what a new session declares under usage: every deferrable tool thin, promoted or not", async () => {
+	it("predicts what a new session declares under usage: thin unless used in 25% of sessions", async () => {
 		vi.stubEnv("OCTOCODE_CODING_AGENT_DIR", agentDir);
-		for (const name of ["backlogPlan", "models"]) seedNativeUse(name, 25, 10);
+		seedNativeUse("backlogPlan", 25, 2);
+		seedNativeUse("models", 25, 10);
 		const { server, call } = await daemon();
 		const listed = await call(server.token);
 		expect(listed.status).toBe(200);
@@ -432,6 +433,8 @@ describe("/api/admin/config/tools", () => {
 				decidedBy: "usage",
 			});
 		expect(tool(list, "native", "backlogPlan")?.state).toBe("deferred");
+		// 10 of 25 sessions is 40%: the schema is declared in full.
+		expect(tool(list, "native", "models")?.state).toBe("direct");
 		// Only the on-demand tool the snapshot holds is declared from the start because of it.
 		expect(tool(list, "native", "models")?.audit?.reason).toBe("promoted");
 		expect(tool(list, "native", "backlogPlan")?.audit?.reason).toBeUndefined();

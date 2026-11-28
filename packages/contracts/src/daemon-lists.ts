@@ -19,7 +19,7 @@ export const DaemonSessionSchema = Type.Object(
 		needsYou: Type.Optional(Type.String({ maxLength: 300 })),
 		/**
 		 * The session's light, from the same `activity` mapping the terminal footer and the web header read (failed,
-		 * compacting, retrying included). Absent until the daemon has seen the session's state, and from an older daemon.
+		 * compacting, retrying included). Absent until the daemon has seen the session's state.
 		 */
 		activity: Type.Optional(ActivitySchema),
 	},

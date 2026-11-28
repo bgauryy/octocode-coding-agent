@@ -53,7 +53,7 @@ A skill without a description, or with malformed frontmatter, is not loaded. A n
 
 | Harness     | Folders                                                                              | Default   |
 | ----------- | ------------------------------------------------------------------------------------ | --------- |
-| Octocode    | `.octocode/skills/`, `~/.octocode/octocodecode/skills/`, the bundled skills          | always on |
+| Octocode    | `.octocode/skills/`, `~/.octocode/octocodecode/skills/`, `~/.octocode/skills/`, the bundled skills | always on |
 | `.agents`   | `.agents/skills/` (working directory up to the repository root), `~/.agents/skills/` | on        |
 | Pi          | `.pi/skills/`, `~/.pi/agent/skills/`, `~/.pi/skills/`                                | on        |
 | Claude Code | `.claude/skills/` (trusted project), `~/.claude/skills/` (not its `synced/` subtree) | off       |
@@ -61,6 +61,18 @@ A skill without a description, or with malformed frontmatter, is not loaded. A n
 | Cursor      | `.cursor/skills/`, `~/.cursor/skills/`                                               | off       |
 
 Folders are searched recursively for `SKILL.md`. In a subdirectory of a repository the root's `.octocode/skills/` also loads. `CLAUDE_CONFIG_DIR` and `CODEX_HOME` move the Claude and Codex user folders (a missing Codex home does not fall back to another). `OCTOCODE_HOME` moves the Octocode folder. Switch a harness on with `/settings enable harness:<name>` ([configuration](configuration.md#changing-configuration)). Other sources: `--skill <path>` (repeatable), the `skills` setting, and [packages](packages.md).
+
+New global custom skills can live in `~/.octocode/skills/<name>/SKILL.md`. The selected agent directory's skills and legacy `~/.octocode/octocodecode/skills/` keep precedence on name collisions; nothing is moved automatically. `OCTOCODE_HOME` redirects the shared location to `<OCTOCODE_HOME>/skills/`. The extra shared location follows `OCTOCODE_EXTRA_SKILLS`; children inherit their parent's captured inventory. After additions, edits or removals, run `/reload` and check the winning path and security-review state. Discovery does not approve changed content.
+
+## Custom skills and MCP workflows
+
+The bundled `octocode-custom-harness` skill helps the main agent turn repeated work into a reusable skill or local MCP tool, or refine, profile, disable or remove an existing capability. It first explains the context, goal, reason, justification, scope and verification plan, then asks for approval before changing files or configuration. A concrete approval covers its listed steps; broader access or activation needs its own authorization if not included.
+
+Skill authoring uses `octocode-skills` from the Octocode skill collection; if unavailable, the agent reports the missing dependency before authoring. Workspace skills go in `.octocode/skills/<name>/`; global custom skills go in `~/.octocode/skills/<name>/`. Local MCP source goes in the corresponding `.octocode/mcp/<name>/` folder, with [explicit MCP registration and activation](mcp.md#add-a-server). A server source folder alone is not an installed server.
+
+The workflow checks instructions, descriptions, schemas, implementation, discovery and performance. Ongoing changes become available through the supported reload/restart lifecycle; there is no automatic filesystem watcher. Existing children retain their captured skills, and future children use the parent's refreshed inventory.
+
+You can disable the workflow skill itself with `/settings disable skill:octocode-custom-harness`, then `/reload`; use `enable` to restore it. As a core skill it switches globally. In the web Settings page, expand **Harness → Skills** and search for its name. Disabled skills remain listed there so you can re-enable them. Custom MCP servers have their own switches under **Harness → MCP servers**, and individual MCP tools can be set to **Hidden** under **Tools**. Tool pins affect the next session; use a live server disable/stop when immediate shutdown is needed.
 
 ### The four groups
 

@@ -117,7 +117,7 @@ export function registerFooter(api: FeatureSetup, quotas: Pick<ProviderQuotas, "
 		addReply(usage, spend.usage, unpricedModel(spend, find ?? modelLookup(ctx)) !== undefined);
 		set({ usage });
 		// Who paid is what the append stored on the entry, else the judgment every surface shares (`entryBilling`): `/web`,
-		// `/usage` and `subagents.maxCost` split the same spend the same way. `Σ (sub)` needs every plan-paid one.
+		// `/usage` and `limits.cost.max` split the same spend the same way. `Σ (sub)` needs every plan-paid one.
 		if (entryBilling(entry, billingFacts(ctx)) === "plan") {
 			const plan = pending.planBilled ?? store.getState().planBilled ?? { replies: 0, cost: 0 };
 			set({ planBilled: { replies: plan.replies + 1, cost: plan.cost + usage.cost - before } });

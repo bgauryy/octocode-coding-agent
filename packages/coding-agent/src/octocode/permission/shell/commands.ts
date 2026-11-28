@@ -8,6 +8,7 @@ import { unrollLoops } from "./loops.ts";
 import { programSwap, settingRisk } from "./environment.ts";
 import { gitProgram } from "./git-programs.ts";
 import { runInput } from "./input-runners.ts";
+import { readingStage } from "./stage-reads.ts";
 import { computedOption, inputMayWrite } from "./read-only.ts";
 import { SHELLS, base, splitString, wrappedCommand } from "./words.ts";
 
@@ -255,6 +256,14 @@ function add(
 		entry.opaqueBecause = computedBecause(name, computed);
 	}
 	if (name === "git") runsProgram(gitProgram(args, words.slice(real + 1)));
+	// A command that is the program itself, or `xargs` in front of it, and nothing before it that swaps what runs.
+	if (
+		!entry.opaque &&
+		first === 0 &&
+		(real === 0 || base(literals[0] ?? "") === "xargs") &&
+		readingStage(literals, words, real, input)
+	)
+		entry.reads = true;
 	if (SHELLS.has(name)) {
 		// The script is the first operand once the options are read (`-o pipefail`, `--`); `-s` reads it from stdin whatever follows.
 		const operands: Array<string | undefined> = [];

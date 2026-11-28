@@ -368,10 +368,13 @@ describe("interrupt", () => {
 	it("is offered by the sendMessage tool and /agents interrupt", async () => {
 		const { parent, child } = family(false);
 		const send = parent.tools.get("sendMessage");
-		expect(Object.keys(send.parameters.properties)).toContain("interrupt");
+		const delivery = send.parameters.properties.delivery as { enum: string[] };
+		// Declared only where the session starts children (its `hand` budget); this harness has none.
+		expect(delivery.enum).toEqual(["next", "wake"]);
+		expect(send.parameters.properties).not.toHaveProperty("interrupt");
 		const result = await send.execute(
 			"c",
-			{ to: child.team.id, message: "stop", interrupt: true },
+			{ to: child.team.id, message: "stop", delivery: "interrupt" },
 			undefined,
 			undefined,
 			parent.ctx,

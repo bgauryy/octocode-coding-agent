@@ -45,8 +45,31 @@ function alertHookInput(alert: Attention & { delivered: boolean }, now: () => nu
 		subject: alert.subject ?? null,
 		at: alert.at ?? now(),
 		delivered: alert.delivered,
+		...pressureFields(alert),
 	};
 }
+
+/** What a pressure alert adds: its kind, that it wakes nothing, the rule's mode and the redacted sample. */
+const pressureFields = (alert: Attention): Record<string, unknown> =>
+	alert.alertKind === undefined
+		? {}
+		: {
+				alert_kind: alert.alertKind,
+				wakes: alert.wakes ?? false,
+				mode: alert.mode ?? null,
+				sample: alert.sample ?? "",
+			};
+
+/** The payload fields a pressure alert adds to its event. */
+const pressurePayload = (alert: Attention) =>
+	alert.alertKind === undefined
+		? {}
+		: {
+				alertKind: alert.alertKind,
+				wakes: alert.wakes ?? false,
+				...(alert.mode === undefined ? {} : { mode: alert.mode }),
+				...(alert.sample === undefined ? {} : { sample: alert.sample }),
+			};
 
 /** The alert as a `monitor.alert` event for the log; whether it reached the session rides in the replay body. */
 function alertEvent(alert: Attention & { delivered: boolean }, now: () => number): Omit<AgentEvent, "seq"> {
@@ -58,6 +81,7 @@ function alertEvent(alert: Attention & { delivered: boolean }, now: () => number
 		threshold: alert.threshold,
 		at,
 		...(alert.subject === undefined ? {} : { subject: alert.subject }),
+		...pressurePayload(alert),
 	};
 	const { label, key } = describeEvent(payload);
 	const { kind: _kind, ...fields } = payload;
@@ -68,7 +92,8 @@ function alertEvent(alert: Attention & { delivered: boolean }, now: () => number
 		source: MONITOR_SOURCE,
 		payload: fields,
 		digest: label,
-		body: { delivered: alert.delivered },
+		// A pressure alert carries no body: nothing about it is replayed as a wake after a restart.
+		...(alert.alertKind === undefined ? { body: { delivered: alert.delivered } } : {}),
 	};
 }
 
@@ -81,7 +106,15 @@ function alertOf(event: AgentEvent): Attention & { delivered: boolean } {
 		threshold: payload.threshold,
 		at: payload.at,
 		...(payload.subject === undefined ? {} : { subject: payload.subject }),
-		delivered: event.body?.delivered === true,
+		...(payload.alertKind === undefined
+			? {}
+			: {
+					alertKind: payload.alertKind,
+					wakes: false,
+					...(payload.mode === undefined ? {} : { mode: payload.mode }),
+					...(payload.sample === undefined ? {} : { sample: payload.sample }),
+				}),
+		delivered: payload.alertKind !== undefined || event.body?.delivered === true,
 	};
 }
 

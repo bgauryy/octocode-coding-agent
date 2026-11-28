@@ -146,7 +146,7 @@ export async function mergeWorktreeBranch(
 	const { folder: main, here } = await mainCheckout(cwd);
 	if (!here)
 		return refuse(
-			"only the session in the main checkout merges. Send the request with `agent` type `message` to `coordinator`.",
+			"only the session in the main checkout merges. Send the request with `sendMessage` to `coordinator`.",
 		);
 	const { entries } = await locateRepo(cwd);
 	const linked = entries.slice(1).find((entry) => entry.branch === branch && !entry.prunable);

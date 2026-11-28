@@ -39,11 +39,11 @@ function childLeavesOut(only: readonly string[] | undefined, name: string): bool
 	return McpFeatureState.prototype.leavesOut.call(state, name);
 }
 
-describe("T6: per-task MCP servers (agent task `mcp`)", () => {
-	it("declares an optional mcp list on the task", () => {
+describe("T6: per-task MCP servers (agent task `servers`)", () => {
+	it("declares an optional servers list on the task", () => {
 		const properties = agentToolSpec().parameters.properties;
-		expect(properties.mcp).toBeDefined();
-		expect(agentToolSpec().parameters.required).not.toContain("mcp");
+		expect(properties.servers).toBeDefined();
+		expect(agentToolSpec().parameters.required).not.toContain("servers");
 	});
 
 	it("a named server reaches the child; an unnamed one does not", () => {

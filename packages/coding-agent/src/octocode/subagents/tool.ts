@@ -50,6 +50,7 @@ import { PERMISSION_STOP } from "./report-text.ts";
 import { startBackground } from "./run-execution.ts";
 import { messageResumer } from "./message-resume.ts";
 import { spawnAgent } from "./spawn.ts";
+import { taskParams } from "./task-fields.ts";
 import { startGate } from "./rate-gate.ts";
 import type { SpawnEnv } from "./spawn-env.ts";
 import { recordRun, runDetails, tracker } from "./tracking.ts";
@@ -367,7 +368,8 @@ export function registerAgentTool(api: FeatureSetup, options: AgentToolOptions):
 	registerTool(
 		timedTool({
 			...agentToolSpec(runners?.ids, desktopAvailable()),
-			execute: (id, params, signal, onUpdate, ctx) => spawnAgent(spawnEnv, id, params, signal, onUpdate, ctx),
+			execute: (id, params, signal, onUpdate, ctx) =>
+				spawnAgent(spawnEnv, id, taskParams(params), signal, onUpdate, ctx),
 			display: agentTaskDisplay,
 			renderCall: renderAgentCall,
 			renderResult: renderAgentResult,

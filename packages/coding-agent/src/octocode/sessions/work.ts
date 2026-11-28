@@ -1,6 +1,5 @@
 import fs from "node:fs";
 import { type AgentDb, agentRuns } from "../../../../db/src/api.ts";
-import { agentCall } from "../child-sessions/agent-call.ts";
 import { AGENT_RESULT_TYPE, JOB_TYPE } from "../shared/messages.ts";
 import { asRecord, isRecord } from "@octocodeai/octocode-contracts/guards";
 import { homeTilde } from "@octocodeai/octocode-common/home-tilde";
@@ -93,7 +92,7 @@ export function unreportedWork(entries: readonly unknown[], since?: number): Bac
 				...(log ? { log } : {}),
 			});
 		} else if (message.toolName === "agent" && details.status === "background" && typeof details.id === "string") {
-			const task = agentCall(input).input;
+			const task = input;
 			const goal = typeof task.goal === "string" ? flatLine(task.goal) : "";
 			const files = childFiles(details.session);
 			// A start receipt has no current report; report.md may be left by an earlier continuation.

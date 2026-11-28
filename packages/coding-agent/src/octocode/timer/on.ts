@@ -1,5 +1,4 @@
 import { CATALOG, parseEventKind } from "../wake/catalog.ts";
-import { type LiveJob, polledJob } from "./job-poll.ts";
 
 /** What an `on` call names beside its event: the fields of `filter`, each event taking its own. */
 export interface EventFilter {
@@ -56,21 +55,30 @@ const LISTENERS = {
 	"check.result": { required: ["command"], until: (f) => ({ command: f.command }) },
 } satisfies Record<string, Listener>;
 
+/** One complete call per event, shown in an error about a missing filter field. */
+const EXAMPLES: Record<keyof typeof LISTENERS, string> = {
+	"agent.ended": '{ op: "on", event: "agent.ended", filter: { agent: "a-1" } }',
+	"item.state": '{ op: "on", event: "item.state", filter: { ref: "B12", state: "done" } }',
+	"item.changed": '{ op: "on", event: "item.changed", filter: { ref: "B12" } }',
+	"peer.landed": '{ op: "on", event: "peer.landed", filter: { ref: "B12" } }',
+	"path.unlocked": '{ op: "on", event: "path.unlocked", filter: { path: "src/a.ts" } }',
+	"machine.load": '{ op: "on", event: "machine.load", filter: { perCoreBelow: 0.5 } }',
+	"check.result": '{ op: "on", event: "check.result", filter: { command: "test -f out.txt" } }',
+};
+
+/** The call that shows an `on` event's filter shape, as the tail of an error. */
+const exampleCall = (event: string): string =>
+	Object.hasOwn(EXAMPLES, event) ? ` Example: ${EXAMPLES[event as keyof typeof EXAMPLES]}.` : "";
+
 /** The events `on` listens for. */
 export const LISTEN_EVENTS = Object.keys(LISTENERS) as [keyof typeof LISTENERS, ...(keyof typeof LISTENERS)[]];
 
 /**
  * The `until` condition an `on` call stands for. `event` is parsed against the closed catalog: an event that already wakes
  * the session (a child's report, a job's exit) is refused with that reason, `time.due` points at `set`. `check` is the
- * question a small model judges once the event holds. A `check.result` command that polls one of `session.jobs` is
- * refused: the session is already notified when that job ends.
+ * question a small model judges once the event holds.
  */
-export function untilOfEvent(
-	event: unknown,
-	filter: EventFilter | undefined,
-	check: string | undefined,
-	session: { jobs: readonly LiveJob[]; cwd: string } = { jobs: [], cwd: process.cwd() },
-): object {
+export function untilOfEvent(event: unknown, filter: EventFilter | undefined, check: string | undefined): object {
 	if (event === undefined) throw new Error(`on needs an event: ${LISTEN_EVENTS.join(", ")}.`);
 	const kind = typeof event === "string" && Object.hasOwn(LISTENERS, event) ? event : parseEventKind(event);
 	if (kind === "time.due") throw new Error("time.due is a time: use set with after or every.");
@@ -86,17 +94,13 @@ export function untilOfEvent(
 		const value = filter?.[field];
 		return typeof value === "number" || (typeof value === "string" && value.trim() !== "");
 	};
-	for (const field of listener.required) if (!set(field)) throw new Error(`${kind} needs filter.${field}.`);
+	for (const field of listener.required)
+		if (!set(field)) throw new Error(`${kind} needs filter.${field}.${exampleCall(kind)}`);
 	if (listener.oneOf && !listener.oneOf.some(set))
-		throw new Error(`${kind} needs one of filter.${listener.oneOf.join(", filter.")}.`);
+		throw new Error(`${kind} needs one of filter.${listener.oneOf.join(", filter.")}.${exampleCall(kind)}`);
 	if (check !== undefined && filter?.command !== undefined && sameCommand(check, filter.command))
 		throw new Error(
 			"check repeats filter.command: the command alone notifies you free when it exits 0. check is a question in words that a paid small model judges after that; drop it.",
-		);
-	const polled = filter?.command === undefined ? undefined : polledJob(filter.command, session.jobs, session.cwd);
-	if (polled)
-		throw new Error(
-			`You are already notified when ${polled.id} ends, with its exit and log: filter.command polling it adds nothing. Nothing was set.`,
 		);
 	const until = listener.until(filter ?? {});
 	return check === undefined ? until : { ...until, check };

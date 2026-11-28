@@ -61,7 +61,7 @@ import { type CooldownRequestOptions, cooldownStep } from "./cooldown-request.ts
 import { instructionCacheBoundaryOption } from "./instruction-boundary.ts";
 import type { ProviderLayers } from "./provider-layers.ts";
 import { quotaStep } from "./quota-request.ts";
-import { requestRateStep } from "./request-rate.ts";
+import { type RequestRateHost, requestLimits, requestRateStep } from "./request-rate.ts";
 import { throughputStep } from "./throughput-request.ts";
 import type { ModelRuntimeAuthOverrides } from "./types.ts";
 
@@ -126,12 +126,10 @@ export async function resolveModelAuth(
 }
 
 /** What request preparation and routing need of the runtime. */
-export interface ModelRequestHost {
+export interface ModelRequestHost extends RequestRateHost {
 	getProvider(providerId: string): Provider | undefined;
 	getAuth(model: AnyModel, overrides?: ModelRuntimeAuthOverrides): Promise<AuthResult | undefined>;
 	getCachePolicy(model: Model<Api>, options?: StreamOptions): ReturnType<typeof resolveConfiguredCache>;
-	/** Sends per minute allowed to the model's provider (models.json, else the settings default); 0 or undefined: no limit. */
-	requestsPerMinute?(model: Model<Api>): number | undefined;
 	/** The models.json tokens per minute for the shared throughput gate; undefined: the gate's default. */
 	tokensPerMinute?(model: Model<Api>): number | undefined;
 	resolveModel(
@@ -232,7 +230,7 @@ export function streamChatModel<TApi extends Api>(
 			requestPriority: hints?.requestPriority,
 			onCooldownWait: hints?.onCooldownWait,
 		},
-		host.requestsPerMinute?.(model),
+		requestLimits(host, model),
 	);
 	const onResponse = quotaStep(model, options);
 	return lazyStream(
@@ -305,7 +303,7 @@ export function streamSimpleChatModel(
 		...options,
 		tokensPerMinute: host.tokensPerMinute?.bind(host),
 	});
-	const rate = requestRateStep(model, options, host.requestsPerMinute?.(model));
+	const rate = requestRateStep(model, options, requestLimits(host, model));
 	const onResponse = quotaStep(model, requestOptions);
 	return lazyStream(
 		model,

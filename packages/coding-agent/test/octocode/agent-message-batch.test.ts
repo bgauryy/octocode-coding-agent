@@ -1,56 +1,47 @@
-import { Type } from "typebox";
 import { describe, expect, it, vi } from "vitest";
-import { agentModes } from "../../src/octocode/native/tools/agent/tool.ts";
-import { withNativePermissionOwners } from "../../src/octocode/permission/native-tools.ts";
+import { registerSendMessageTool } from "../../src/octocode/team/tools/messages.ts";
 import { fakeCtx, fakeHost } from "./fake-host.ts";
 
-/** The unified agent tool over a message mode that numbers each delivery and refuses an unknown recipient. */
-function unified() {
-	const modes = agentModes();
-	let next = 0;
-	const send = vi.fn(async (_id: string, params: Record<string, unknown>) => {
-		if (params.to === "nobody") throw new Error("No agent nobody.");
-		next++;
-		return {
-			content: [{ type: "text" as const, text: `Sent #${next} to ${String(params.to)}.` }],
-			details: { id: next },
-		};
-	});
-	modes.collect({
-		name: "sendMessage",
-		label: "m",
-		description: "m",
-		parameters: Type.Object({
-			to: Type.Optional(Type.String()),
-			message: Type.Optional(Type.String()),
-			replyRequired: Type.Optional(Type.Boolean()),
-		}),
-		execute: send,
-	});
+const member = (id: string) => ({ id, role: id, pid: process.pid, parentId: undefined });
+
+/** The real sendMessage tool over a team that numbers each delivery and refuses an unknown recipient. */
+function sender(starter = true) {
 	const fake = fakeHost();
-	modes.register(withNativePermissionOwners(fake.api));
-	const tool = fake.tools.get("agent")!;
+	let next = 0;
+	const send = vi.fn(async (to: string | undefined, _text: string, _options: Record<string, unknown>) => {
+		if (to === "nobody") return { error: "No agent nobody." };
+		next++;
+		return { sent: [String(to)], id: next };
+	});
+	const team = {
+		members: () => [member("me"), member("kid-a"), member("kid-b")],
+		patiently: async (fn: () => unknown) => fn(),
+		join: () => member("me"),
+		send,
+	} as never;
+	let tool: any;
+	registerSendMessageTool(
+		fake.api,
+		team,
+		(registered) => (tool = registered),
+		undefined,
+		starter ? ({} as never) : undefined,
+	);
 	const run = (args: Record<string, unknown>) =>
-		tool.execute("c", { type: "message", reason: "tell", ...args }, undefined, undefined, fakeCtx({ cwd: "/" }));
-	return { run, send };
+		tool.execute("c", { reason: "tell", ...args }, undefined, undefined, fakeCtx({ cwd: "/" }));
+	return { run, send, tool };
 }
 
 const text = (result: { content: Array<{ type: string; text?: string }> }) =>
 	result.content.map((part) => part.text ?? "").join("\n");
 
-describe("agent message batches", () => {
-	it("sends each entry in order, one line each, with top-level fields as defaults", async () => {
-		const { run, send } = unified();
-		const result = await run({
-			replyRequired: true,
-			messages: [
-				{ to: "kid-a", message: "one" },
-				{ to: "kid-b", message: "two", replyRequired: false },
-			],
-		});
-		expect(send.mock.calls.map(([, params]) => params)).toEqual([
-			{ to: "kid-a", message: "one", replyRequired: true },
-			{ to: "kid-b", message: "two", replyRequired: false },
+describe("sendMessage to a list of recipients", () => {
+	it("sends the message to each recipient in order, one line each, with the shared fields", async () => {
+		const { run, send } = sender();
+		const result = await run({ to: ["kid-a", "kid-b"], message: "go", replyRequired: true });
+		expect(send.mock.calls.map(([to, body, options]) => [to, body, options.replyRequired])).toEqual([
+			["kid-a", "go", true],
+			["kid-b", "go", true],
 		]);
 		const lines = text(result).split("\n");
 		expect(lines).toHaveLength(2);
@@ -58,35 +49,42 @@ describe("agent message batches", () => {
 		expect(lines[1]).toContain("kid-b");
 	});
 
-	it("reports a failed entry on its line and still sends the rest", async () => {
-		const { run, send } = unified();
-		const result = await run({
-			messages: [
-				{ to: "nobody", message: "lost" },
-				{ to: "kid-a", message: "kept", interrupt: true },
-				{ to: "kid-b", message: "sent" },
-			],
-		});
+	it("reports a failed recipient on its line and still sends the rest", async () => {
+		const { run, send } = sender();
+		const result = await run({ to: ["nobody", "kid-a", "kid-b"], message: "hi" });
 		const lines = text(result).split("\n");
-		expect(lines).toHaveLength(3);
 		expect(lines[0]).toMatch(/error: .*nobody/u);
-		// An entry is checked like a lone call: a field the message mode lacks fails that entry only.
-		expect(lines[1]).toMatch(/error: .*interrupt/u);
-		expect(lines[2]).toContain("kid-b");
+		expect(lines[1]).toContain("kid-a");
+		expect(send).toHaveBeenCalledTimes(3);
+	});
+
+	it("fails the call when every recipient fails, and refuses an empty list or an item with a list", async () => {
+		const { run, send } = sender();
+		await expect(run({ to: ["nobody", "nobody"], message: "x" })).rejects.toThrow(/nobody/u);
+		await expect(run({ to: [], message: "x" })).rejects.toThrow(/empty/u);
+		await expect(run({ to: ["kid-a", "kid-b"], message: "x", item: "B1" })).rejects.toThrow(/single recipient/u);
 		expect(send).toHaveBeenCalledTimes(2);
 	});
 
-	it("fails the call when every entry fails, and refuses an empty batch", async () => {
-		const { run } = unified();
-		await expect(run({ messages: [{ to: "nobody", message: "x" }] })).rejects.toThrow(/nobody/u);
-		await expect(run({ messages: [] })).rejects.toThrow(/empty/u);
+	it("keeps the single-recipient form and a one-element list the same", async () => {
+		const { run, send } = sender();
+		expect(text(await run({ to: "kid-a", message: "hi" }))).toBe("Sent #1 to kid-a.");
+		expect(text(await run({ to: ["kid-a"], message: "hi" }))).toBe("Sent #2 to kid-a.");
+		expect(send).toHaveBeenCalledTimes(2);
 	});
 
-	it("keeps the single-message form unchanged", async () => {
-		const { run, send } = unified();
-		const result = await run({ to: "parent", message: "hi" });
-		expect(send).toHaveBeenCalledTimes(1);
-		expect(text(result)).toBe("Sent #1 to parent.");
-		expect(result.details).toMatchObject({ agentType: "message", id: 1 });
+	it("maps delivery to wake and interrupt, and declares interrupt only for a session that starts children", async () => {
+		const { run, send, tool } = sender();
+		await run({ to: "kid-a", message: "m", delivery: "next" });
+		await run({ to: "kid-a", message: "m", delivery: "interrupt" });
+		await run({ to: "kid-a", message: "m" });
+		expect(send.mock.calls.map(([, , options]) => [options.wake, options.interrupt])).toEqual([
+			[false, undefined],
+			[undefined, true],
+			[undefined, undefined],
+		]);
+		const delivery = (t: { parameters: any }) => t.parameters.properties.delivery.enum;
+		expect(delivery(tool)).toEqual(["next", "wake", "interrupt"]);
+		expect(delivery(sender(false).tool)).toEqual(["next", "wake"]);
 	});
 });

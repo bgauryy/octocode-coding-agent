@@ -31,7 +31,7 @@ export interface BashExecutionMessage {
 	cancelled: boolean;
 	truncated: boolean;
 	fullOutputPath?: string;
-	/** The first line of the result (exit, time, size, what was trimmed); absent from older sessions and feature results. */
+	/** The first line of the result (exit, time, size, what was trimmed); absent from feature results. */
 	header?: string;
 	/** Full display output, as older sessions recorded it; now a view reads `fullOutputPath`. Never added to model context. */
 	fullOutput?: string;

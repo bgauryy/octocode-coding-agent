@@ -105,11 +105,13 @@ export const CATALOG: { [K in AgentEventKind]: Entry<K> } = {
 		listener: "implicit",
 		wakes: "yes",
 		label: (p) =>
-			p.rule === "idle-items"
-				? `${idleRefs(p.subject).join(", ")} idle: you hold it, nothing works on it`
-				: p.rule === "idle-agent" || p.rule === "stalled-item"
-					? `${clipText(p.subject ?? "agent", 24)} no progress for ${p.value} min`
-					: `monitor: ${p.subject ? `${clipText(p.subject, 24)} ` : ""}${p.rule} ${p.value} (threshold ${p.threshold})`,
+			p.alertKind === "pressure"
+				? `pressure ${p.rule} (${p.mode ?? "shadow"}): ${clipText(p.subject ?? "", 40)}`
+				: p.rule === "idle-items"
+					? `${idleRefs(p.subject).join(", ")} idle: you hold it, nothing works on it`
+					: p.rule === "idle-agent" || p.rule === "stalled-item"
+						? `${clipText(p.subject ?? "agent", 24)} no progress for ${p.value} min`
+						: `monitor: ${p.subject ? `${clipText(p.subject, 24)} ` : ""}${p.rule} ${p.value} (threshold ${p.threshold})`,
 		key: (p) =>
 			p.rule === "idle-items"
 				? `idle:${idleRefs(p.subject).sort().join(",")}`

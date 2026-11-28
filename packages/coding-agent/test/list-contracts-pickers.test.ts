@@ -109,7 +109,7 @@ describe("model picker contract", () => {
 		const view = picker(vi.fn(), vi.fn(), vi.fn());
 		const hint = screen(view, 120)
 			.split("\n")
-			.filter((line) => line.includes("set default"));
+			.filter((line) => line.includes("make default"));
 		expect(hint).toHaveLength(1);
 		expect(hint[0]).toMatch(/esc\/ctrl\+c cancel$/);
 		for (const width of [40, 60]) {
@@ -130,7 +130,7 @@ describe("model picker contract", () => {
 		view.handleInput("\x1bi");
 		expect(screen(view, 120)).toContain("set as this provider’s preferred model");
 		expectFits(view, 40);
-		view.handleInput("\x10");
+		view.handleInput("\x1bs");
 		expect(select).not.toHaveBeenCalled();
 		expect(save).toHaveBeenCalledWith(models[0], "provider");
 		const again = picker(select, vi.fn(), save);

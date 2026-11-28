@@ -62,7 +62,7 @@ describe("monitor room rows", () => {
 describe("/monitor", () => {
 	function setup() {
 		const commands = new Subcommands();
-		registerMonitorRoom(commands, {} as never, { ledger: ledger(), now: () => NOW });
+		registerMonitorRoom(commands, { settings: { get: () => ({}) } } as never, { ledger: ledger(), now: () => NOW });
 		return commands.get("monitor")!;
 	}
 
@@ -110,6 +110,7 @@ describe("/monitor", () => {
 		await setup().handler("", ctx);
 		expect(screens).toHaveLength(3);
 		for (const { id } of ATTENTION_RULES) expect(screens[0]).toContain(id);
+		expect(screens[0]).toContain("shadow");
 		expect(screens[0]).toContain("tripped");
 		expect(screens[0]).toContain("92% vs 90%");
 		expect(screens[1]).toContain("Monitor \u00b7 load");

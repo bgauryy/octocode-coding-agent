@@ -18,8 +18,16 @@ const MERGE_ATTEMPTS = 3;
 /** Tries to take the lock, 20ms apart: a burst of children starting at once waits up to about half a second. */
 const LOCK_ATTEMPTS = 25;
 
-export type UsageGroup = "main" | "subagent";
-export const USAGE_GROUPS: readonly UsageGroup[] = ["main", "subagent"];
+/** `main`, every `subagent`, or the subagents of one profile (`subagent:reviewer`): a profile's sessions count in both. */
+export type UsageGroup = "main" | "subagent" | `subagent:${string}`;
+/** Declaring sessions a profile group needs before its counts replace the `subagent` counts of a tool. */
+export const PROFILE_MIN_DECLARED = 20;
+const PROFILE_GROUP = /^subagent:[a-z0-9][a-z0-9._-]{0,39}$/;
+export const isUsageGroup = (key: string): key is UsageGroup =>
+	key === "main" || key === "subagent" || PROFILE_GROUP.test(key);
+/** The groups a session of `group` counts in: its own, and `subagent` when it is a profile's. */
+export const countedGroups = (group: UsageGroup): UsageGroup[] =>
+	group.startsWith("subagent:") ? [group, "subagent"] : [group];
 /** `calledUndeclared`: an on-demand tool called before it was declared; it also counts as `loaded` and `used`. */
 export type UsageKind = "declared" | "called" | "loaded" | "calledUndeclared" | "refused" | "used";
 export type UsageCounts = Record<UsageKind, number>;
@@ -31,7 +39,14 @@ export interface Snapshot {
 	version?: string;
 	/** The byte budget it was computed under; absent when the caller set none. */
 	budget?: number;
+	/** The tiers' thresholds it was computed under (`usage-counts.ts`); absent: any caller's hold. */
+	rates?: { demoteMaxRate: number; fullMinRate: number };
+	/** The promoted tools (declared thin at least). */
 	tools: string[];
+	/** The promoted tools declared in full. */
+	full?: string[];
+	/** The tools listed by name and description only; kept across days as the hysteresis state. */
+	demoted?: string[];
 }
 /** The bytes promoting a tool adds, as last measured on `day`. */
 export interface ToolSize {
@@ -71,12 +86,20 @@ function parseTools(tools: Record<string, unknown>): UsageByTool {
 
 function parseSnapshot(snap: unknown): Snapshot | undefined {
 	if (!isRecord(snap) || typeof snap.at !== "number" || !Array.isArray(snap.tools)) return undefined;
-	const tools = snap.tools.filter((tool): tool is string => typeof tool === "string");
+	const names = (list: unknown): string[] =>
+		Array.isArray(list) ? [...new Set(list.filter((tool): tool is string => typeof tool === "string"))].sort() : [];
+	const tools = names(snap.tools);
+	const rates = isRecord(snap.rates) ? snap.rates : undefined;
 	return {
 		at: snap.at,
 		...(typeof snap.version === "string" ? { version: snap.version } : {}),
 		...(typeof snap.budget === "number" ? { budget: snap.budget } : {}),
-		tools: [...new Set(tools)].sort(),
+		...(typeof rates?.demoteMaxRate === "number" && typeof rates.fullMinRate === "number"
+			? { rates: { demoteMaxRate: rates.demoteMaxRate, fullMinRate: rates.fullMinRate } }
+			: {}),
+		tools,
+		...(Array.isArray(snap.full) ? { full: names(snap.full) } : {}),
+		...(Array.isArray(snap.demoted) ? { demoted: names(snap.demoted) } : {}),
 	};
 }
 
@@ -94,13 +117,13 @@ function parse(text: string | undefined): UsageFile {
 		for (const [day, groups] of Object.entries(value.days)) {
 			if (!isRecord(groups)) continue;
 			const kept: Partial<Record<UsageGroup, UsageByTool>> = {};
-			for (const group of USAGE_GROUPS) {
-				const tools = groups[group];
-				if (isRecord(tools)) kept[group] = parseTools(tools);
-			}
+			for (const [group, tools] of Object.entries(groups))
+				if (isUsageGroup(group) && isRecord(tools)) kept[group] = parseTools(tools);
 			usage.days[day] = kept;
 		}
-	for (const group of USAGE_GROUPS) {
+	const groupKeys = (field: unknown): UsageGroup[] => (isRecord(field) ? Object.keys(field).filter(isUsageGroup) : []);
+	const groupsOf = [...new Set([...groupKeys(value.sizes), ...groupKeys(value.snapshots)])];
+	for (const group of groupsOf) {
 		const sizes = isRecord(value.sizes) ? value.sizes[group] : undefined;
 		if (isRecord(sizes)) {
 			const kept: Record<string, ToolSize> = {};
@@ -142,7 +165,7 @@ function serialize(usage: UsageFile, now: number): string {
 	const oldest = oldestDay(now);
 	const days = Object.fromEntries(Object.entries(usage.days).filter(([day]) => day >= oldest));
 	const sizes: UsageFile["sizes"] = {};
-	for (const group of USAGE_GROUPS) {
+	for (const group of Object.keys(usage.sizes) as UsageGroup[]) {
 		const kept = Object.entries(usage.sizes[group] ?? {}).filter(([, size]) => size.day >= oldest);
 		if (kept.length > 0) sizes[group] = Object.fromEntries(kept);
 	}
@@ -180,7 +203,7 @@ export function update(file: string, now: number, mutate: (usage: UsageFile) => 
 	);
 }
 
-export function totals(usage: UsageFile, group: UsageGroup, now: number): UsageByTool {
+function groupTotals(usage: UsageFile, group: UsageGroup, now: number): UsageByTool {
 	const oldest = oldestDay(now);
 	const total: UsageByTool = {};
 	for (const [day, groups] of Object.entries(usage.days)) {
@@ -192,4 +215,33 @@ export function totals(usage: UsageFile, group: UsageGroup, now: number): UsageB
 		}
 	}
 	return total;
+}
+
+/**
+ * The counts of each tool of `group` over the retained days. A profile group answers per tool: its own counts once its
+ * sessions declared the tool `PROFILE_MIN_DECLARED` times, else the `subagent` counts.
+ */
+export function totals(usage: UsageFile, group: UsageGroup, now: number): UsageByTool {
+	const own = groupTotals(usage, group, now);
+	if (!group.startsWith("subagent:")) return own;
+	const all = groupTotals(usage, "subagent", now);
+	for (const [name, counts] of Object.entries(own)) if (counts.declared >= PROFILE_MIN_DECLARED) all[name] = counts;
+	return all;
+}
+
+/** The retained days each tool was declared on, for the group `totals` answers with: its own once it has the sessions. */
+export function declaredDays(usage: UsageFile, group: UsageGroup, now: number): Map<string, number> {
+	const verdict = totals(usage, group, now);
+	const own = groupTotals(usage, group, now);
+	const oldest = oldestDay(now);
+	const days = new Map<string, number>();
+	for (const [day, groups] of Object.entries(usage.days)) {
+		if (day < oldest) continue;
+		for (const name of Object.keys(verdict)) {
+			const source =
+				(own[name]?.declared ?? 0) >= PROFILE_MIN_DECLARED || !group.startsWith("subagent:") ? group : "subagent";
+			if ((groups[source]?.[name]?.declared ?? 0) > 0) days.set(name, (days.get(name) ?? 0) + 1);
+		}
+	}
+	return days;
 }

@@ -265,7 +265,12 @@
       "type": "integer",
       "description": "Most model requests one session sends to one provider per minute (a sliding 60-second window; retries, compaction and cache warming count). A request over the limit waits for a slot. 0 turns the limit off. A `requestsPerMinute` on a provider or model in models.json wins.",
       "minimum": 0,
-      "default": 12
+      "default": 20
+    },
+    "requestsPerMinuteShared": {
+      "type": "integer",
+      "description": "Most model requests all sessions and processes on this machine send to one provider together per minute (one sliding 60-second window). Off unless set; 0 is off too. The per-session `requestsPerMinute` still applies. A `requestsPerMinuteShared` on a provider or model in models.json wins.",
+      "minimum": 0
     },
     "toolExecution": {
       "type": "object",
@@ -468,6 +473,20 @@
       "minimum": 0,
       "description": "Under mcpExposure \"usage\": the bytes, per role group (main or subagent), that promoted on-demand tools may add to the tool list at the start of a session, most used first; a promoted tool that does not fit stays on demand. 0 keeps every on-demand tool on demand. Bytes, not a share of the context window, so changing models never changes the tool list.",
       "default": 8192
+    },
+    "toolDemoteMaxRate": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "Under mcpExposure \"usage\": a tool that fewer than this share of the sessions of its role (a profile, else main or subagent) used is listed by name and description only, once at least 20 sessions over 3 days declared it and none was refused; it returns at 10%. Core tools, pinned tools and tools a role names are never demoted. Applied when a session starts and at a compaction, so the cached prompt stays the same between. 0 demotes nothing.",
+      "default": 0.02
+    },
+    "toolFullMinRate": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "Under mcpExposure \"usage\": a promoted tool that at least this share of the sessions of its role used, with few refused calls, is declared with its full schema instead of the thin one, at the start of a session and at a compaction. 1 keeps every promoted tool thin.",
+      "default": 0.25
     },
     "nativeToolExposure": {
       "type": "object",
@@ -1471,6 +1490,49 @@
           "description": "Minutes a working agent may make no progress (no model reply or tool event) before the agent responsible for it is told, once per silence: a subagent's parent, or a main session itself (a note and a footer mark). Checked once a minute; an agent waiting on the user, its children or its jobs is excused, and nothing is stopped. 0 turns it off.",
           "default": 5,
           "minimum": 0
+        },
+        "pressures": {
+          "type": "object",
+          "properties": {
+            "recurring-errors": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "const": "off"
+                },
+                {
+                  "type": "string",
+                  "const": "shadow"
+                },
+                {
+                  "type": "string",
+                  "const": "on"
+                }
+              ],
+              "description": "Mode of the recurring-errors rule: a tool error that repeats (3 or more times in 2 or more sessions in 7 days, at least once in the last day) is proposed as one backlog item, at most 3 per day. `shadow` (default) only records what it would propose; `on` files the items; `off` runs nothing. It never edits skills, prompts, settings or tools.",
+              "default": "shadow"
+            },
+            "stuck": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "const": "off"
+                },
+                {
+                  "type": "string",
+                  "const": "shadow"
+                },
+                {
+                  "type": "string",
+                  "const": "on"
+                }
+              ],
+              "description": "Mode of the stuck rule: a run that repeats the same call and result, the same failing call, replies without acting or alternates between two calls gets one generic note naming the tool, and a second streak is reported to the parent or the user. `shadow` (default) only records; `on` sends the notes; `off` runs nothing. It never stops the run.",
+              "default": "shadow"
+            }
+          },
+          "additionalProperties": false,
+          "description": "Pressure rules, each `off`, `shadow` (records and publishes a `monitor.alert` that wakes nothing; acts on nothing) or `on`. All start in shadow."
         }
       },
       "additionalProperties": false
@@ -1760,11 +1822,6 @@
           "minimum": 1,
           "description": "Subagents one session may start; a resume of a child it started is no new one. Past it a new spawn is refused with the total; what runs keeps running. You are told the first time it refuses, once per session for each value."
         },
-        "maxCost": {
-          "type": "number",
-          "exclusiveMinimum": 0,
-          "description": "US dollars billed per token, the session's own and its subagents' (a plan's share is an estimate, not money, and never counts), past which a new spawn, a resume and a message to a lingering subagent are refused with the total; what runs keeps running. You are told the first time it refuses, once per session for each value."
-        },
         "queuedStarts": {
           "type": "boolean",
           "description": "Let a background `agent` task wait for prerequisites instead of being refused: its `after` list (backlog items `B<n>`, children `agent:<name>`) and the open `dependsOn` of its item. A queued child holds no slot, reservation or item claim; it starts when the last prerequisite ends well, and is held (the coordinator is told) when one fails. Off: such a task is refused as before.",
@@ -1794,6 +1851,11 @@
               "type": "number",
               "exclusiveMinimum": 0,
               "description": "The newest conversation kept word for word across a compaction: a share of the working window (up to 0.25) or a token count (above 1, at most a quarter of the window). Default: 10% of the window, at least 20,000 tokens."
+            },
+            "summaryChars": {
+              "type": "integer",
+              "minimum": 1000,
+              "description": "Characters a compaction summary is asked to stay under (each update prunes and merges the earlier one) and is held to: the lowest-priority sections are cut first, never the goal, rules, decisions or where work stopped. Default 20,000."
             }
           },
           "additionalProperties": false
@@ -1892,6 +1954,11 @@
                       "type": "number",
                       "exclusiveMinimum": 0,
                       "description": "The newest conversation kept word for word across a compaction: a share of the working window (up to 0.25) or a token count (above 1, at most a quarter of the window). Default: 10% of the window, at least 20,000 tokens."
+                    },
+                    "summaryChars": {
+                      "type": "integer",
+                      "minimum": 1000,
+                      "description": "Characters a compaction summary is asked to stay under (each update prunes and merges the earlier one) and is held to: the lowest-priority sections are cut first, never the goal, rules, decisions or where work stopped. Default 20,000."
                     }
                   },
                   "additionalProperties": false

@@ -6,13 +6,13 @@
 | docs | base | drop | - | - | system/docs.md |
 | mcps | base | keep | - | - | sections/mcps.md, and the connected MCP servers' instructions, tools and schemas |
 | addendum | session | keep | - | - | the user's APPEND_SYSTEM.md |
-| work | session | keep | policy | `policy/understand.md`, `policy/readonly.md` readOnly, `policy/change.md` !readOnly, `policy/finish.md`, `policy/linked.md` linked | the policy renderer |
+| work | session | keep | policy | `policy/understand.md`, `policy/readonly.md` readOnly, `policy/change.md` !readOnly, `policy/custom-harness.md` main, `policy/finish.md`, `policy/linked.md` linked | the policy renderer |
 | research | session | keep | policy | `policy/research.md` | the policy renderer |
 | delegation | session | keep | policy | `policy/delegation.md` main agentTool | the policy renderer; the main session only |
 | subagent | session | keep | policy | `policy/subagent.md` !main | the policy renderer; every subagent |
 | safety | session | keep | policy | `policy/safety.md` | the policy renderer |
 | communication | session | keep | policy | `policy/communication.md` | the policy renderer |
-| lean | session | keep | lean | `lean/lean.md` | the lean renderer |
+| lean | session | keep | lean | `lean/lean.md`, `policy/custom-harness.md` main | the lean renderer |
 | project_context | session | keep | - | - | system/project-context.md and the project's AGENTS.md files |
 | memory | session | keep | - | - | notices/memory-file-header.md and the global and workspace MEMORY.md files, read at session start and again after a compaction that finds them changed |
 | hooks | session | keep | - | - | sections/hooks.md and the hooks configured for this session |

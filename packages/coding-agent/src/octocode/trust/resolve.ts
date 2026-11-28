@@ -20,7 +20,7 @@ import {
  */
 
 export type GrantScope = "folder" | "subtree";
-export type GrantSource = "prompt" | "command" | "flag" | "worktree" | "import";
+export type GrantSource = "prompt" | "command" | "flag" | "worktree";
 
 /** Where, how and by whom a decision was made. */
 interface GrantInfo {

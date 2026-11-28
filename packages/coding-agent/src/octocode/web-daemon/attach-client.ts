@@ -368,7 +368,7 @@ export class AttachClient {
 		},
 	};
 
-	/** What the session declares of each tool; rejects when it cannot say (an older session) or the answer is malformed. */
+	/** What the session declares of each tool; rejects when it cannot say or the answer is malformed. */
 	async tools(): Promise<AttachToolStates> {
 		const states = await this.request("session.tools");
 		if (!Value.Check(AttachToolStatesSchema, states)) throw new Error("The session's tool states are invalid.");

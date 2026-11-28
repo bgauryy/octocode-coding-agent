@@ -28,12 +28,18 @@ export interface RoomRow {
 	/** `3m ago`, or `-` when no alert reached the session. */
 	lastAlert: string;
 	subject: string;
+	/** A pressure rule's mode (`off`, `shadow`, `on`); absent for the other rules. */
+	mode?: string;
 }
 
 const NONE = "-";
 
 /** One row per rule of `rules`, in their order. */
-export function roomRows(rules: readonly RuleState[], now: number): RoomRow[] {
+export function roomRows(
+	rules: readonly RuleState[],
+	now: number,
+	modeOf: (rule: string) => string | undefined = () => undefined,
+): RoomRow[] {
 	return rules.map((state) => {
 		const unit = UNITS[state.rule] ?? "";
 		return {
@@ -47,6 +53,7 @@ export function roomRows(rules: readonly RuleState[], now: number): RoomRow[] {
 			alerts: state.alerts,
 			lastAlert: state.lastAlertAt === undefined ? NONE : formatAgo(now - state.lastAlertAt),
 			subject: state.subject ?? NONE,
+			...(modeOf(state.rule) === undefined ? {} : { mode: modeOf(state.rule) }),
 		};
 	});
 }
@@ -56,7 +63,7 @@ const HEADER = ["rule", "state", "reading", "trips", "alerts", "last alert", "su
 /** The rows as an aligned text table, for a session without a screen. */
 export function roomText(rows: readonly RoomRow[]): string {
 	const cells = rows.map((row) => [
-		row.rule,
+		row.mode ? `${row.rule} (${row.mode})` : row.rule,
 		row.state,
 		row.reading,
 		String(row.trips),
@@ -69,7 +76,7 @@ export function roomText(rows: readonly RoomRow[]): string {
 
 /** The page row's muted text: everything but the rule and the state, which the row and its badge carry. */
 export function roomDetail(row: RoomRow): string {
-	const parts = [row.reading, `trips ${row.trips}`, `alerts ${row.alerts}`];
+	const parts = [...(row.mode ? [row.mode] : []), row.reading, `trips ${row.trips}`, `alerts ${row.alerts}`];
 	if (row.lastAlert !== NONE) parts.push(`last ${row.lastAlert}`);
 	if (row.subject !== NONE) parts.push(row.subject);
 	return parts.join(" · ");

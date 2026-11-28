@@ -1,6 +1,11 @@
-import { activeRates, type Api, type Model } from "@octocodeai/octocode-ai";
+import { type Api, type Model } from "@octocodeai/octocode-ai";
 import { asRecord } from "@octocodeai/octocode-contracts/guards";
 import { charsToTokens } from "@octocodeai/octocode-ai/utils/estimate";
+import { estimateTokens } from "../../core/compaction/tokens.ts";
+import { RESTORED_FILES_TYPE } from "../files/reads.ts";
+import { RESTORED_SKILLS_TYPE } from "./loaded-skills.ts";
+import { RESTORED_SCHEMAS_TYPE } from "./deferred-schemas.ts";
+import { IDENTITY_REMINDER_TYPE } from "../shared/reminder-view.ts";
 import { MAX_COMPACTION_INSTRUCTIONS } from "../../core/compaction/manual-options.ts";
 import { builtInCompactionSettings } from "../../core/compaction/settings.ts";
 import type { FeatureContext, FeatureSetup } from "../../core/features/index.ts";
@@ -111,12 +116,28 @@ export function registerCompactOnDone(
 			const limit = autoCompactAt(model, thinking, limits);
 			const average = averageRequestsPerItem(perItem);
 			const expected = expectedRequests(average, latest.remaining);
+			// Previous recovery is the session's observed floor for what a new checkpoint will put back.
+			const restoredTokens = ctx.sessionManager
+				.buildSessionProjection()
+				.entries.flatMap((entry) => entry.messages)
+				.reduce(
+					(sum, message) =>
+						sum +
+						(message.role === "custom" &&
+						[RESTORED_FILES_TYPE, RESTORED_SKILLS_TYPE, RESTORED_SCHEMAS_TYPE, IDENTITY_REMINDER_TYPE].includes(
+							message.customType,
+						)
+							? estimateTokens(message, model)
+							: 0),
+					0,
+				);
 			const gain = doneGain({
 				tokens,
 				fixedTokens,
 				keepTokens: builtInCompactionSettings(model, thinking, limits).keepRecentTokens,
 				cached: cached(ctx),
-				cost: model.cost ? activeRates(model.cost) : undefined,
+				model,
+				restoredTokens,
 				expectedRequests: expected,
 			});
 			const share = gain.historyTokens / Math.max(1, limit);
@@ -124,6 +145,7 @@ export function registerCompactOnDone(
 				tokens,
 				historyTokens: gain.historyTokens,
 				freed: gain.freed,
+				restoredTokens,
 				estCost: Math.round(gain.estCost) / 1e6,
 				estSaving: Math.round(gain.estSaving) / 1e6,
 				// USD when the model states its input price; else millions of input-token equivalents (the fallback prices).

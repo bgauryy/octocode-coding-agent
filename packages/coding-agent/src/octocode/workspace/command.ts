@@ -19,7 +19,7 @@ export function parseWebArgs(args: string): { view: "board" | "activity"; item?:
 
 /**
  * What `/web` did with the daemon's page: opened it in a window or browser, or only gave its address; the daemon's pid,
- * and its idle limit in minutes (absent from an older daemon, which does not report it).
+ * and its idle limit in minutes (absent when the daemon reports none).
  */
 export interface DaemonOpened {
 	opened: boolean;

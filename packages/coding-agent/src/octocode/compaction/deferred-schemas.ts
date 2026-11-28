@@ -13,6 +13,7 @@ import { deferredInputSchema } from "../../../../mcp/src/api.ts";
 import type { FeatureSetup, SetupPick, FeatureContext } from "../../core/features/index.ts";
 import { renderPrompt } from "../../core/prompt-template.ts";
 import { contextMessages } from "../files/reads.ts";
+import { restorationBudget } from "./restore-budget.ts";
 import { isStaleSessionError } from "../shared/util.ts";
 
 export const RESTORED_SCHEMAS_TYPE = "octocode-restored-tool-schemas";
@@ -114,11 +115,12 @@ export function restoredSchemas(
 		: undefined;
 }
 
-type RestoreContext = Pick<FeatureContext, "sessionManager"> & Partial<Pick<FeatureContext, "model">>;
+type RestoreContext = Pick<FeatureContext, "sessionManager"> &
+	Partial<Pick<FeatureContext, "model" | "getContextUsage">>;
 
 /** Sends the schemas of the deferred tools this session called back into the context; returns the tools restored. */
 export async function restoreDeferredSchemas(
-	api: SetupPick<"session", "sendMessage"> & SetupPick<"tools", "getAll" | "getActive">,
+	api: SetupPick<"session", "sendMessage"> & SetupPick<"tools", "getAll" | "getActive"> & SetupPick<"settings", "get">,
 	ctx: RestoreContext,
 ): Promise<string[]> {
 	try {
@@ -130,10 +132,11 @@ export async function restoreDeferredSchemas(
 		const shown = stillRestored(kept);
 		for (const name of schemaInResults(kept, api.tools.getAll())) shown.add(name);
 		const window = ctx.model?.contextWindow;
-		const budget =
+		const cap =
 			typeof window === "number" && Number.isFinite(window) && window > 0
 				? Math.min(RESTORE_SCHEMAS_CHARS, Math.floor(window * CHARS_PER_TOKEN * RESTORE_SCHEMAS_SHARE))
 				: RESTORE_SCHEMAS_CHARS;
+		const budget = restorationBudget(api, ctx, cap);
 		const restored = restoredSchemas(
 			api.tools.getAll(),
 			api.tools.getActive(),

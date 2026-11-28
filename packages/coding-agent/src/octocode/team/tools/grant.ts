@@ -18,7 +18,7 @@ export interface ChildBudgets {
 	queued?(): string[];
 	/** How full running child `id`'s context is (`context 45% (90k of 200k)`); undefined before its first reply. */
 	context?(id: string): string | undefined;
-	/** Hands a backlog item to running child `id` (`agent` `message` with `item`). */
+	/** Hands a backlog item to running child `id` (`sendMessage` with `item`). */
 	hand?: HandItem;
 }
 

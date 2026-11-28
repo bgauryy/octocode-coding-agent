@@ -276,7 +276,7 @@ export class BacklogStore {
 		return holderOf(this.db, assignee, timer);
 	}
 
-	/** Lets running subagent `agent`, started by `by`, update `item` besides its start item (`agent` `message` with `item`). */
+	/** Lets running subagent `agent`, started by `by`, update `item` besides its start item (`sendMessage` with `item`). */
 	hand(item: Pick<Item, "rowId">, agent: string, by: string): void {
 		itemHandoffs.grant(this.db, agent, item.rowId, by, this.now());
 	}

@@ -37,6 +37,8 @@ A file is plain Markdown plus a small template syntax (renderer: [`../../../core
 
 Change the text here, never in the TypeScript. A new condition is a new named flag in `policy.ts` (`policyFlags`), then `{{#if}}` in the file. After an edit run `yarn workspace @octocodeai/octocode-agent run generate:prompts` and read the result; tests check behavior, not wording.
 
+`policy/custom-harness.md` routes recurring-work proposals to `octocode-custom-harness`. The section map includes it for main sessions in both the full `work` section and the lean policy; children do not receive it. The skill owns the approval, authoring, discovery and verification workflow, so the always-present policy stays short.
+
 ## Assembly order
 
 The core assembles the prompt from named sections in the order of `core/system-prompt-spec.ts` (`composeSystemPromptSections`); each is wrapped in a tag of its name, and `preamble` is bare. Three sections are families: `mcps` gives one `mcps:<server>` section per server block, `project_context` one `project_context:<path>` per instruction file, and `environment` one `environment:<field>` per line (`date`, `platform`...). A family keeps one tag: its head section opens it, each member is bare, and the `<family>:/` section closes it, so one server connecting, one file changing or a new day patches only that member. The tier decides cache reuse: `base` sections depend only on tools and the install, `session` on the project and request, `volatile` change within a session.
@@ -55,7 +57,7 @@ Text here is for the agent reading it, so anything that depends on what a sessio
 
 The facts only one child has ride in its first message, after the coordinator's task, so every child of a profile shares a cached system prompt: `subagent/worktree.md` (isolated checkouts), `subagent/why.md` (the reason of the agent call that started it), `subagent/identity.md` (`## You`, which also says every child works on its coordinator's team, then the report contract from `subagent/report.md`). `identityBlock` (`task.ts`) renders the worktree note, the why and the identity as one block, which `withIdentity` appends to the task and which can be sent again on its own; the identity names the run mode (background or foreground) only when the caller passes it. Code: `task.ts`, `report.ts` (the parsed outcome words and the 8 KB preview are values in the text, so the coordinator and the child agree).
 
-After a child's context is compacted, `subagents/identity-reminder.ts` sends the latest assignment its caller gave it again as a hidden message at the tail: the identity block, the browser mode line, the skill pointers and the result contract, rendered by the same functions (`task.ts`, `subagents/task-text.ts`). A task resume replaces the assignment, so the reminder carries the newest goal and item. It does not repeat the task text or inline skill bodies.
+After a child's context is compacted, `subagents/identity-reminder.ts` sends the latest assignment its caller gave it again as a hidden message at the tail: the identity block, the browser mode line, the approved task-skill snapshots and the result contract, rendered by the same functions (`task.ts`, `subagents/task-text.ts`). A task resume replaces the assignment, so the reminder carries the newest goal and item. It does not repeat the task text. Required skill bodies already visible in the retained context or system prompt are omitted from the reminder. A replacement assignment releases its old skill requirements.
 
 ## Where the rest lives
 

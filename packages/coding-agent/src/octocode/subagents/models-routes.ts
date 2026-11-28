@@ -19,6 +19,7 @@ import {
 } from "./model.ts";
 import type { AgentProfile } from "./profiles.ts";
 import { providerHealth } from "./provider-health.ts";
+import { weakTierLines, weakTiers } from "./weak-tier.ts";
 
 /** What the subagent purposes (`small`, `medium`) and profiles run on now, for the model listing and the routing facts. */
 
@@ -74,9 +75,18 @@ export function describeRoutes(
 				: ` (${profile.model}${isModelTier(profile.model.split(":")[0]) ? `, a purpose${source}` : ""})`;
 		return `  ${profile.name}: ${runs}${asked}`;
 	});
-	return ["Subagent purposes:", ...tiers, unsuffixed, ...(routed.length > 0 ? ["", "Profiles:", ...routed] : [])].join(
-		"\n",
+	const weak = weakTierLines(
+		weakTiers({ available, parent, catalog, refused, configured, billing }, profiles.values()),
 	);
+	return [
+		"Subagent purposes:",
+		...tiers,
+		unsuffixed,
+		...(routed.length > 0 ? ["", "Profiles:", ...routed] : []),
+		...(weak.length > 0
+			? ["", "Weak routes (a model below the thinking level asked):", ...weak.map((line) => `  ${line}`)]
+			: []),
+	].join("\n");
 }
 
 /** The model a purpose resolves to now, skipping providers that refused their credential; undefined: the parent's. */

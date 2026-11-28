@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	assignmentText,
+	inactiveAssignmentSkills,
 	IDENTITY_ENTRY,
 	IDENTITY_REMINDER_TYPE,
 	registerIdentityReminder,
@@ -30,7 +31,10 @@ function child(env: NodeJS.ProcessEnv, sendError?: Error, rejects = false) {
 		},
 	});
 	registerIdentityReminder(api, env);
-	const ctx = { sessionManager: { getBranch: () => branch } };
+	const ctx = {
+		getSystemPrompt: () => "",
+		sessionManager: { getBranch: () => branch, buildSessionProjection: () => ({ entries: [] }) },
+	};
 	return {
 		branch,
 		sent,
@@ -59,7 +63,7 @@ const parts = (resultContract?: typeof contractA) => ({
 
 describe("child identity reminder after compaction", () => {
 	it("renders the identity, skill pointers and result contract with their owning renderers", () => {
-		const text = assignmentText(identityA, undefined, parts(contractA), false);
+		const text = assignmentText(identityA, undefined, parts(contractA));
 		const block = identityBlock(identityA);
 		expect(text.startsWith(block)).toBe(true);
 		// The task the child got ends with the same contract text the reminder carries.
@@ -68,13 +72,27 @@ describe("child identity reminder after compaction", () => {
 		expect(withIdentity(task, identityA)).toContain(block);
 		for (const line of ["/wt/kid/pkg", "B1", "done", "blocked", "Result contract (SHA-256 aaaa"])
 			expect(text).toContain(line);
-		// Inlined skill bodies are not repeated.
-		expect(assignmentText(identityA, undefined, parts(contractA), true)).not.toContain("## Skills");
+		// Required task skills remain part of the assignment across compaction.
+		expect(assignmentText(identityA, undefined, parts(contractA))).toContain("## Skills");
+	});
+
+	it("preserves required inline instructions for repeated compaction and releases superseded requirements", async () => {
+		const body = '<skill name="required" location="/snapshot/SKILL.md">\nCheck the contract.\n</skill>';
+		const current = child({ [AGENT_ID_ENV]: "kid", [SUBAGENT_ASSIGNMENT_ENV]: body });
+		await current.emit("session_start");
+		for (let cycle = 0; cycle < 4; cycle++) {
+			await current.emit("session_compact");
+			expect(current.sent.at(-1)?.message.content).toContain("Check the contract.");
+		}
+		current.add({ type: "custom", customType: IDENTITY_ENTRY, data: { version: 1, id: "kid", text: "Next task" } });
+		expect(inactiveAssignmentSkills(current.branch as never)).toEqual(new Set(["required"]));
+		await current.emit("session_compact");
+		expect(current.sent.at(-1)?.message.content).toBe("Next task");
 	});
 
 	it("records each new assignment once and re-sends the latest after a compaction, hidden at the tail", async () => {
-		const textA = assignmentText(identityA, undefined, parts(contractA), false);
-		const textB = assignmentText(identityB, undefined, parts(), false);
+		const textA = assignmentText(identityA, undefined, parts(contractA));
+		const textB = assignmentText(identityB, undefined, parts());
 		const env: NodeJS.ProcessEnv = { [AGENT_ID_ENV]: "kid", [SUBAGENT_ASSIGNMENT_ENV]: textA };
 		const first = child(env);
 		await first.emit("session_start");

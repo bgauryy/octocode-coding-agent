@@ -61,7 +61,7 @@ export const SETTINGS_DEFAULTS = {
 	referenceOpener: "auto",
 	bashBackgroundAfterSeconds: 90,
 	/** Sends per minute to one provider from one process; 0 turns the window off (`model-runtime/request-rate.ts`). */
-	requestsPerMinute: 12,
+	requestsPerMinute: 20,
 	bashOutputMaxBytes: BASH_RESULT_DEFAULT_BYTES,
 	bash: {
 		inheritProviderKeys: false,
@@ -85,6 +85,10 @@ export const SETTINGS_DEFAULTS = {
 	mcpExposure: "usage",
 	/** Bytes per role group that usage promotion may add to the tool list (the MCP package's `DEFAULT_MCP_PROMOTED_BYTES`). */
 	mcpPromotedBytes: 8192,
+	/** Share of a role's sessions below which a tool is listed by name and description only (`common/src/usage-counts.ts` `DEMOTE_MAX_RATE`). */
+	toolDemoteMaxRate: 0.02,
+	/** Share from which a promoted tool is declared in full (`FULL_MIN_RATE`). */
+	toolFullMinRate: 0.25,
 	collapseChangelog: false,
 	enableInstallTelemetry: true,
 	enableAnalytics: false,

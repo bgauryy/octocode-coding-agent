@@ -1,4 +1,4 @@
-/** A message to a lingering child resumes it as a `resume` task would: past `subagents.maxCost` it is refused (O6). */
+/** A message to a lingering child resumes it as a `resume` task would: past `limits.cost.max` it is refused (O6). */
 import fs from "node:fs";
 import path from "node:path";
 import { type CachePreferenceLayer, mergeCachePreferences } from "@octocodeai/octocode-ai/utils/cache-policy";
@@ -37,7 +37,7 @@ afterAll(() => {
 	process.env = savedEnv;
 });
 
-it("refuses a message to a lingering child once the session spent past subagents.maxCost", async () => {
+it("refuses a message to a lingering child once the session spent past limits.cost.max", async () => {
 	const f = fakeHost();
 	const team = new Team(f.api);
 	const control = registerAgentTool(f.api, { profiles: () => new Map(), team, permission: fakePermission("full") });
@@ -67,7 +67,7 @@ it("refuses a message to a lingering child once the session spent past subagents
 		await control.settle();
 		// The session has now spent $0.75 against a $0.50 cap.
 		const settings = f.api.settings.get();
-		vi.spyOn(f.api.settings, "get").mockReturnValue({ ...settings, subagents: { maxCost: 0.5 } });
+		vi.spyOn(f.api.settings, "get").mockReturnValue({ ...settings, limits: { cost: { max: 0.5 } } });
 		ctx.sessionManager.getEntries = () =>
 			[
 				{
@@ -83,10 +83,10 @@ it("refuses a message to a lingering child once the session spent past subagents
 		// A new task is refused…
 		await expect(
 			f.tools.get("agent").execute("c2", { task: "report", goal: "g2" }, undefined, undefined, ctx),
-		).rejects.toThrow(/maxCost/);
+		).rejects.toThrow(/limits\.cost\.max/);
 		// …and so is the message that would resume the lingering child.
 		await expect(team.send(details.id, "linger answered: go on", { replyRequired: false })).rejects.toThrow(
-			/spent \$0\.75, and subagents\.maxCost is \$0\.50/,
+			/spent \$0\.75, and limits\.cost\.max is \$0\.50/,
 		);
 	} finally {
 		await control.stopAll();

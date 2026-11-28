@@ -25,7 +25,7 @@ export type GrantTarget = "folder" | "parent" | "grandparent";
 
 export interface GrantMeta {
 	source: GrantSource;
-	/** `tui`, `print`, `json`, `rpc`, `acp`, `web`, `cli`, `worktree` or `migration`. */
+	/** `tui`, `print`, `json`, `rpc`, `acp`, `web`, `cli` or `worktree`. */
 	surface: string;
 	/** A worktree's source checkout. */
 	fromPath?: string;

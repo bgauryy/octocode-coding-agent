@@ -1,11 +1,11 @@
 import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { createRequire } from "node:module";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { getPackageDir, isBunBinary } from "./install/package-detection.ts";
 import { normalizePath } from "@octocodeai/octocode-common/paths";
 import { readJsonFile } from "@octocodeai/octocode-common/json";
+import { installedPackageDir } from "@octocodeai/octocode-common/package";
 
 export { findNodePackageDir, getPackageDir, isBundledNode, isBunBinary } from "./install/package-detection.ts";
 export {
@@ -98,18 +98,14 @@ export function getNativeSkillsDir(): string {
 
 /**
  * The public Octocode skill collection (`octocode-research`, `octocode-roast`, ...): `skills/` of the installed
- * `octocode` research CLI package, or `skills/` next to a standalone executable, which `stage-binary` fills from it.
+ * `octocode-mcp` package, or `skills/` next to a standalone executable, which `stage-binary` fills from it.
  * Undefined when neither exists, so a build without the research CLI lists no collection.
  */
 export function getOctocodeSkillsDir(): string | undefined {
-	let dir: string;
-	try {
-		dir = isBunBinary
-			? join(getPackageDir(), "skills")
-			: join(dirname(createRequire(getPackageJsonPath()).resolve("octocode/package.json")), "skills");
-	} catch {
-		return undefined; // The research CLI package is not installed.
-	}
+	// Found by folder: the package's `exports` do not list `package.json`, so `require.resolve` cannot.
+	const root = isBunBinary ? getPackageDir() : installedPackageDir(dirname(getPackageJsonPath()), "octocode-mcp");
+	if (root === undefined) return undefined; // The research CLI package is not installed.
+	const dir = join(root, "skills");
 	return existsSync(dir) ? dir : undefined;
 }
 

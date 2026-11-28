@@ -30,13 +30,19 @@ import {
 	type McpDeferRole,
 	defersByRecentUse,
 	defersByUsage,
-	promotionBudget,
+	usageTierOptions,
 	recentToolKey,
 	recentToolsFromEnv,
 } from "./deferral.ts";
 import { envFlag, SUBAGENT_ENV } from "@octocodeai/octocode-common/env";
 import { recentlyUsed, RecentUseRecorder } from "@octocodeai/octocode-common/recent-use";
-import { USAGE_FILE_NAME, UsageRecorder, usageGroupOf, usageSnapshot } from "@octocodeai/octocode-common/usage-counts";
+import {
+	USAGE_FILE_NAME,
+	UsageRecorder,
+	usageGroupOf,
+	usageTiers,
+	type UsageTiers,
+} from "@octocodeai/octocode-common/usage-counts";
 import { isParentStopped } from "./session-servers.ts";
 import { findMcpPreset, type McpServerPreset } from "./preset.ts";
 import { expandLaunchTemplates } from "./launch-templates.ts";
@@ -231,12 +237,32 @@ export class McpFeatureState {
 			(envFlag(process.env, SUBAGENT_ENV) ? recentToolsFromEnv(process.env) : undefined) ??
 			this.#restored ??
 			(defersByUsage(this.exposureSetting())
-				? usageSnapshot(join(hostPaths().agentDir(), USAGE_FILE_NAME), usageGroupOf(), Date.now(), {
-						version: hostIdentity().version,
-						budget: promotionBudget(this.#settings()?.mcpPromotedBytes),
-					})
+				? this.#tiers().promoted
 				: recentlyUsed(join(hostPaths().agentDir(), "tool-use.json"), this.sessionCwd));
 		return this.#recent;
+	}
+
+	#tiersSnapshot: UsageTiers | undefined;
+
+	/** The tiers the counts of this process's role group decide (`usageTiers`), read once until the next boundary. */
+	#tiers(): UsageTiers {
+		return (this.#tiersSnapshot ??= usageTiers(
+			join(hostPaths().agentDir(), USAGE_FILE_NAME),
+			usageGroupOf(),
+			Date.now(),
+			usageTierOptions(this.#settings(), hostIdentity().version),
+		));
+	}
+
+	/** Under `usage`: the tools declared in full (`full`) or listed by name and description only (`demoted`), by `recentToolKey`. */
+	fullTools = (): ReadonlySet<string> => (defersByUsage(this.exposureSetting()) ? this.#tiers().full : new Set());
+	demotedTools = (): ReadonlySet<string> => (defersByUsage(this.exposureSetting()) ? this.#tiers().demoted : new Set());
+
+	/** A compaction rewrites the whole request: the tiers are decided again from today's snapshot, for the next registration. */
+	redecideTiers(): void {
+		this.#recent = undefined;
+		this.#restored = undefined;
+		this.#tiersSnapshot = undefined;
 	}
 
 	/** Whether the in-use set comes from this instance's option or the coordinator: nothing to save or restore. */
@@ -250,6 +276,7 @@ export class McpFeatureState {
 	/** A new session reads the record again; a resumed one passes the set it saved. */
 	forgetRecentTools(restored?: ReadonlySet<string>): void {
 		this.#recent = undefined;
+		this.#tiersSnapshot = undefined;
 		this.#usage.reset();
 		this.#restored = restored;
 	}

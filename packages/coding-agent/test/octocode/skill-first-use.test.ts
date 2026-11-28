@@ -40,7 +40,17 @@ function setup(options: { names?: string[]; systemPrompt?: string; sessionId?: s
 	let sessionId = options.sessionId ?? "session-1";
 	const ctx = {
 		...fakeCtx({ cwd: root }),
-		sessionManager: { getBranch: () => branch, getSessionId: () => sessionId },
+		sessionManager: {
+			getBranch: () => branch,
+			getSessionId: () => sessionId,
+			getLeafId: () => String(branch.length),
+			buildSessionProjection: () => ({
+				entries: branch
+					.slice(branch.findLastIndex((e) => e.type === "compaction") + 1)
+					.filter((e) => e.type === "message")
+					.map((e, i) => ({ sourceEntry: { id: String(i) }, messages: [e.message] })),
+			}),
+		},
 		getSystemPrompt: () => options.systemPrompt ?? "SYSTEM",
 	};
 	/** Runs a tool result through the hook and records the outcome on the branch, as the session does. */
@@ -58,7 +68,13 @@ function setup(options: { names?: string[]; systemPrompt?: string; sessionId?: s
 		const changed = (await fp.fire("tool_result", { ...event, content }, ctx)) as Result;
 		branch.push({
 			type: "message",
-			message: { role: "toolResult", toolName, isError: extra.isError === true, details: changed?.details },
+			message: {
+				role: "toolResult",
+				toolName,
+				isError: extra.isError === true,
+				details: changed?.details,
+				content: changed?.content ?? content,
+			},
 		});
 		return changed;
 	};
@@ -110,8 +126,8 @@ describe("first-use skill delivery", () => {
 
 	it("does not deliver for other agent types, other tools, failures or nested calls", async () => {
 		const { result } = setup();
-		expect(await result("agent", { type: "message", to: "parent", message: "hi" })).toBeUndefined();
-		expect(await result("agent", { type: "coordinate", action: "list" })).toBeUndefined();
+		expect(await result("sendMessage", { to: "parent", message: "hi" })).toBeUndefined();
+		expect(await result("coordinate", { action: "list" })).toBeUndefined();
 		expect(await result("backlog", { op: "get", id: "B1" })).toBeUndefined();
 		expect(await result("agent", START, { isError: true })).toBeUndefined();
 		expect(await result("backlogPlan", ADD, { parentToolCallId: "p" })).toBeUndefined();
@@ -123,10 +139,14 @@ describe("first-use skill delivery", () => {
 		const { fp, ctx, branch, result } = setup();
 		const loaded = (await fp.tools
 			.get("skill")
-			.execute("s1", { name: "octocode-subagents", reason: "r" }, undefined, undefined, ctx)) as {
+			.execute("s1", { names: ["octocode-subagents"], reason: "r" }, undefined, undefined, ctx)) as {
+			content: unknown;
 			details: unknown;
 		};
-		branch.push({ type: "message", message: { role: "toolResult", toolName: "skill", details: loaded.details } });
+		branch.push({
+			type: "message",
+			message: { role: "toolResult", toolName: "skill", details: loaded.details, content: loaded.content },
+		});
 		expect(await result("agent", START)).toBeUndefined();
 		// The other skill is still delivered.
 		expect(await result("backlogPlan", ADD)).toBeDefined();
@@ -151,13 +171,21 @@ describe("first-use skill delivery", () => {
 		expect(await result("agent", START)).toBeUndefined();
 	});
 
-	it("counts a skill a compaction carried as loaded", async () => {
+	it("does not mistake a carried pointer for visible instructions", async () => {
 		const { branch, result } = setup();
 		branch.push({
 			type: "compaction",
 			details: { [LOADED_SKILLS_DETAILS]: [{ name: "octocode-subagents", location: "/x/SKILL.md" }] },
 		});
-		expect(await result("agent", START)).toBeUndefined();
+		expect(await result("agent", START)).toBeDefined();
+	});
+
+	it("redelivers after compaction even when the original delivery remains archived", async () => {
+		const { fp, ctx, branch, result, texts } = setup();
+		expect(await result("agent", START)).toBeDefined();
+		branch.push({ type: "compaction", details: {} });
+		await fp.fire("session_compact", {}, ctx);
+		expect(texts(await result("agent", START))).toContain("RULES_OF_octocode-subagents");
 	});
 
 	it("delivers again in a new session, not twice in one", async () => {

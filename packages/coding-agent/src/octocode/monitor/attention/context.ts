@@ -77,8 +77,6 @@ function lastNoticeState(
 		const message = messages[index].message;
 		if (!isRecord(message) || message.role !== "custom" || message.customType !== CONTEXT_NOTICE_TYPE) continue;
 		if (supersededNotice(message, compactionId)) continue;
-		// A legacy notice cannot establish occupancy in this new checkpoint; one fresh append upgrades its provenance.
-		if (compactionId && (!isRecord(message.details) || message.details.compactionId === undefined)) continue;
 		const band = isRecord(message.details) ? message.details.band : undefined;
 		if (typeof band !== "number") return undefined;
 		const compactHint =

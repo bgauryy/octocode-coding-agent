@@ -11,7 +11,7 @@ import { fileShapeError } from "../../tool-input/file-shape.ts";
 /** The `file` tool's parameters and the text of its outcomes. */
 
 const Edit = Type.Object({
-	oldText: Type.String({ description: "Unique original text unless replaceAll" }),
+	oldText: Type.String({ description: "Exact incl. whitespace; unique unless replaceAll; re-read after any edit" }),
 	newText: Type.String(),
 	line: Type.Optional(
 		Type.Integer({ description: "1-based complete line; pair with the last read or written sourceSha256" }),
@@ -25,7 +25,8 @@ const Edit = Type.Object({
 const Query = Type.Object({
 	reason: Type.Optional(Type.String({ description: "Only if it differs from the call's reason" })),
 	type: StringEnum(["edit", "write", "delete"] as const, {
-		description: "edit: exact replacements; write: create or replace; delete: /rewind restores",
+		description:
+			"edit: exact replacements; write: create or replace (existing file: read it first); delete: /rewind restores",
 	}),
 	path: Type.String(),
 	edits: Type.Optional(Type.Array(Edit, { description: "edit: non-overlapping, matched against the original" })),

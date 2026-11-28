@@ -17,9 +17,9 @@ export interface Member {
 	activity?: string;
 	/** The model it runs (`claude-opus-4-5`), as Octocode names it; absent until known. */
 	model?: string;
-	/** The worktree root it works in (absolute), where its `locks` are relative to; absent in rows older builds wrote. Worktrees of one repository share a team, so it can differ from the caller's. */
+	/** The worktree root it works in (absolute), where its `locks` are relative to; absent until it is recorded. Worktrees of one repository share a team, so it can differ from the caller's. */
 	checkout?: string;
-	/** The tmux pane a main session runs in (`%12`, from `TMUX_PANE`); absent outside tmux, for subagents and in rows older builds wrote. */
+	/** The tmux pane a main session runs in (`%12`, from `TMUX_PANE`); absent outside tmux, and for subagents. */
 	tmuxPane?: string;
 	/** Where the agent works: its folder, git branch and process title, recorded when it joined (shown by `coordinate list`). */
 	cwd?: string;

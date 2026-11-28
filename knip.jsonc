@@ -3,6 +3,7 @@
 	"workspaces": {
 		".": {
 			// `scripts/build/build-workspace-state.mjs` reads Mermaid from the webview workspace's dependency (listed there).
+			// `scripts/build/stage-binary.mjs` resolves `octocode-mcp/package.json` from the coding-agent package, which lists it.
 			"ignoreDependencies": ["mermaid"],
 			// Build inputs and developer commands invoked by path rather than static imports.
 			"entry": [
@@ -35,7 +36,6 @@
 			// private ACP, MCP, DB and terminal workspaces, whose sources are compiled into this package.
 			"ignoreDependencies": [
 				"octocode-mcp",
-				"octocode",
 				"@octocodeai/octocode-chrome-devtools",
 				"@octocodeai/octocode-native",
 				"@octocodeai/octocode-acp",

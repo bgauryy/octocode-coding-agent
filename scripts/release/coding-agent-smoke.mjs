@@ -66,8 +66,8 @@ export function smokeTestCodingAgent(directory, runtime = process.execPath, { st
 			throw new Error("Installed Octocode is missing its MCP executable");
 		const args = [entry, codingAgentName];
 		if (strictRuntime) {
-			// The research skills the agent lists by default come from the installed octocode package (`getBundledSkillsDir`).
-			const skillsDir = join(installedPackageDir(packageDir, "octocode"), "skills");
+			// The research skills the agent lists by default come from the installed octocode-mcp package (`getOctocodeSkillsDir`).
+			const skillsDir = join(installedPackageDir(packageDir, "octocode-mcp"), "skills");
 			if (
 				!existsSync(skillsDir) ||
 				!readdirSync(skillsDir).some((name) => existsSync(join(skillsDir, name, "SKILL.md")))
@@ -99,7 +99,7 @@ export function smokeTestCodingAgent(directory, runtime = process.execPath, { st
 		if (strictRuntime) {
 			const options = { cwd: directory, env, stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 };
 			for (const kind of ["research", "native"]) {
-				const manifestName = kind === "research" ? "octocode" : "@octocodeai/octocode-native";
+				const manifestName = kind === "research" ? "octocode-mcp" : "@octocodeai/octocode-native";
 				const siblingDir = installedPackageDir(packageDir, manifestName);
 				const sibling = JSON.parse(readFileSync(join(siblingDir, "package.json"), "utf8"));
 				if (kind === "native" && sibling.bin === undefined) {
@@ -107,7 +107,10 @@ export function smokeTestCodingAgent(directory, runtime = process.execPath, { st
 					execFileSync(resolver.resolveNativeBinaryPath(), ["--help"], options);
 					continue;
 				}
-				const bin = typeof sibling.bin === "string" ? sibling.bin : sibling.bin?.octocode;
+				const bin =
+					typeof sibling.bin === "string"
+						? sibling.bin
+						: sibling.bin?.[kind === "research" ? "octocode-mcp" : "octocode"];
 				if (!bin || !existsSync(join(siblingDir, bin))) throw new Error(`Installed ${kind} executable is missing`);
 				execFileSync(runtime, [join(siblingDir, bin), "--help"], options);
 			}

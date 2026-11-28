@@ -40,23 +40,10 @@ describe("bash: `type` names a declared tool", () => {
 });
 
 describe("bash: Claude Code's Bash field names", () => {
-	it("runs `run_in_background` in the background and takes `description` as the reason", () => {
+	it("does not map `run_in_background` or `description`, so the schema check refuses them", () => {
 		const tool = bashTool();
-		expect(
-			tool.prepareArguments({ command: "yarn test", run_in_background: true, description: "Run the tests" }),
-		).toEqual({ command: "yarn test", background: true, reason: "Run the tests" });
-	});
-
-	it("keeps our own fields when a call sends both", () => {
-		const tool = bashTool();
-		expect(
-			tool.prepareArguments({
-				command: "ls",
-				background: false,
-				run_in_background: true,
-				reason: "mine",
-				description: "x",
-			}),
-		).toEqual({ command: "ls", background: false, reason: "mine" });
+		const args = { command: "yarn test", run_in_background: true, description: "Run the tests" };
+		// Passed through untouched: the strict schema, not a mapping, answers a field the tool does not declare.
+		expect(tool.prepareArguments(args)).toBe(args);
 	});
 });

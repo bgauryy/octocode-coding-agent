@@ -29,7 +29,7 @@ flowchart LR
 
 From a source checkout use `yarn start` for the session and the same commands through the checkout's `octocode-api` entry.
 
-`--to` accepts an instance id (`oc-1a2b3c`), a process name (`octocode-agent-main-c0ea9f3e`, as in `ps` and `/processes`), a session id or a pid. Without it the CLI picks the only instance, or the unique one in the current folder, and rejects ambiguity: use `--to` in scripts. A session switch (`/new`, `/resume`) starts a new endpoint with a new id. `send` refuses the caller's own session. The same names work for `/agents external connect octocode`, the `agent` tool's `instanceId`, and `agent` type `message` ([protocol](subagents.md#communication-and-results)).
+`--to` accepts an instance id (`oc-1a2b3c`), a process name (`octocode-agent-main-c0ea9f3e`, as in `ps` and `/processes`), a session id or a pid. Without it the CLI picks the only instance, or the unique one in the current folder, and rejects ambiguity: use `--to` in scripts. A session switch (`/new`, `/resume`) starts a new endpoint with a new id. `send` refuses the caller's own session. The same names work for `/agents external connect octocode`, the `agent` tool's `instanceId`, and `sendMessage` ([protocol](subagents.md#communication-and-results)).
 
 ## Turn it on or off
 
@@ -83,7 +83,7 @@ The model sees a one-line external-message header: the transport (socket: a prog
 
 ### What the sender gets
 
-| Receiving session | `send` without `--wait`                                                                                     | `send --wait`                                          | `agent` type `message`                                       |
+| Receiving session | `send` without `--wait`                                                                                     | `send --wait`                                          | `sendMessage`                                       |
 | ----------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------ |
 | Takes it          | `queued`: `turn`, `steer` or `followUp`                                                                     | The run's result                                       | "Sent to `<name>`"                                           |
 | Asks its user     | At once `queued: "waiting-for-user"` and a `key`; repeat the send with that `--key` to wait for the outcome | Waits within `--timeout`, which also closes the dialog | At once "Waiting for `<name>`'s user"; told later if refused |
@@ -92,7 +92,7 @@ The model sees a one-line external-message header: the transport (socket: a prog
 
 A refusal names the session and what its user can do, with `execution: "not-sent"`. The same key repeats it; a new key asks again.
 
-An `agent` type `message` that fails says whether the message arrived:
+An `sendMessage` that fails says whether the message arrived:
 
 | Failure                                                          | `execution`                          | What the sender is told                                         |
 | ---------------------------------------------------------------- | ------------------------------------ | --------------------------------------------------------------- |

@@ -12,8 +12,10 @@ import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { StateMark } from "../ui/StateMark.tsx";
 import { Badge, Button, EmptyState } from "../ui/primitives.tsx";
 import type { SaveSetting } from "./SettingEditor.tsx";
+import { RoutesPanel } from "./RoutesPanel.tsx";
 import { SettingsPanel } from "./SettingsPanel.tsx";
 import { ConfigSkeleton } from "./ConfigSkeleton.tsx";
+import { defaultProviderNotice } from "./default-provider-notice.ts";
 import { SourcesPanel, type SetProvider } from "./ProviderControls.tsx";
 import { TemplateProviderForm } from "./TemplateProviderForm.tsx";
 import { McpPanel, type McpAddStatus } from "./McpPanel.tsx";
@@ -316,14 +318,19 @@ export function ConfigView(props: ConfigViewProps) {
 		[saveCredential, repoId],
 	);
 
+	const [notice, setNotice] = useState<string | undefined>();
 	const setProvider = useMemo<SetProvider | undefined>(
 		() =>
 			saveProvider &&
 			(async (command) => {
+				const before = state.status === "ready" ? state.snapshot : undefined;
 				const next = await saveProvider(command, repoId);
 				setState((current) => (current.status === "ready" ? { ...current, snapshot: next } : current));
+				setNotice(
+					command.action === "set-default-provider" ? defaultProviderNotice(command.provider, before) : undefined,
+				);
 			}),
-		[saveProvider, repoId],
+		[saveProvider, repoId, state],
 	);
 
 	if (state.status === "loading") return <ConfigSkeleton />;
@@ -353,6 +360,7 @@ export function ConfigView(props: ConfigViewProps) {
 					Refresh
 				</Button>
 			</div>
+			{notice && <output className="callout">{notice}</output>}
 			<SourcesPanel sources={snapshot.sources ?? []} set={snapshot.writable ? setProvider : undefined} />
 			<ProviderTestProvider test={snapshot.writable ? testProviders : undefined}>
 				<Providers
@@ -369,6 +377,7 @@ export function ConfigView(props: ConfigViewProps) {
 				save={snapshot.writable ? saveSetting : undefined}
 				workspace={repoId && snapshot.workspace ? { id: repoId, trusted: snapshot.workspace.trusted } : undefined}
 			/>
+			{snapshot.routes && <RoutesPanel routes={snapshot.routes} />}
 			<McpPanel
 				key={repoId ?? "global"}
 				add={snapshot.writable && !refreshing ? addMcp : undefined}

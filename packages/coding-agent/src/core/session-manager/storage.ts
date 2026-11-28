@@ -221,7 +221,7 @@ export function resolveOpenedSession(
 		} catch (error) {
 			if (!(error instanceof SessionHeaderScanLimitError)) throw error;
 			// The bounded scan is only a discovery optimization. A full load remains
-			// authoritative for legacy files with very large headers or prefixes.
+			// authoritative for files with very large headers or prefixes.
 			preloadedFileEntries = loadEntriesFromFile(resolvedPath);
 			const firstEntry = preloadedFileEntries[0];
 			header = firstEntry?.type === "session" ? firstEntry : null;

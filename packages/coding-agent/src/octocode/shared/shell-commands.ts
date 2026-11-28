@@ -15,6 +15,8 @@ export interface ParsedCommand {
 	redirects: string[];
 	/** Where its standard input comes from: its own here-document or here-string, else a pipe or an input redirect it sits behind. */
 	stdin?: "heredoc" | "pipe" | "file";
+	/** The command is known to write nothing and run nothing: a reader of the permission guard, or a `sed`/`awk` whose script it reads, with no word that may become an option (`stage-reads.ts`). Absent is "not known", not "writes". */
+	reads?: true;
 	/** Runs code the parse could not read: `bash -c "$X"`, `eval $X`, a shell reading its script from stdin, a nested script too deep, a wrapper whose command cannot be found (`timeout $T …`), a computed program name (`$X a b`). */
 	opaque?: true;
 	/** Why the command is opaque when the generic reason does not fit: a reader given a computed word that may become a writing option (`sort $X in`). */

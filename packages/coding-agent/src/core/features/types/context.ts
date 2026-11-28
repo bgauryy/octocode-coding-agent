@@ -22,6 +22,8 @@ import type { SessionUI } from "./ui.ts";
 export interface ContextUsage {
 	/** Estimated context tokens, or null if unknown (e.g. right after compaction, before next LLM response). */
 	tokens: number | null;
+	/** Context-only messages queued for the next request but not yet in the session projection. */
+	pendingTokens?: number;
 	contextWindow: number;
 	/** Effective window less the output reserve, using the latest physical route and thinking level. */
 	compactionThreshold?: number;

@@ -41,7 +41,7 @@ describe("replaced session callbacks", () => {
 		mkdirSync(tempDir, { recursive: true });
 
 		const faux = registerFauxProvider({
-			models: [{ id: "faux-1", reasoning: false }],
+			models: [{ id: "faux-1", reasoning: true }],
 		});
 		faux.setResponses(responses.map((response) => fauxAssistantMessage(response)));
 

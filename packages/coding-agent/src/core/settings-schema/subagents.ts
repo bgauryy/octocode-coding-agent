@@ -2,7 +2,7 @@ import { Type } from "typebox";
 import { SETTINGS_DEFAULTS } from "../settings-defaults.ts";
 
 /**
- * The `subagents` settings: opt-in limits, off when absent, whose one reader is `spawnRefusal`
+ * The `subagents` settings: the opt-in `maxChildren` limit, off when absent, whose reader is `spawnRefusal`
  * (octocode/subagents/spawn-limits.ts).
  */
 export const SubagentSettingsSchema = Type.Object(
@@ -26,13 +26,6 @@ export const SubagentSettingsSchema = Type.Object(
 				minimum: 1,
 				description:
 					"Subagents one session may start; a resume of a child it started is no new one. Past it a new spawn is refused with the total; what runs keeps running. You are told the first time it refuses, once per session for each value.",
-			}),
-		),
-		maxCost: Type.Optional(
-			Type.Number({
-				exclusiveMinimum: 0,
-				description:
-					"US dollars billed per token, the session's own and its subagents' (a plan's share is an estimate, not money, and never counts), past which a new spawn, a resume and a message to a lingering subagent are refused with the total; what runs keeps running. You are told the first time it refuses, once per session for each value.",
 			}),
 		),
 		queuedStarts: Type.Optional(

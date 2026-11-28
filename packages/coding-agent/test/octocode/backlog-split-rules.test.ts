@@ -176,10 +176,10 @@ describe("G4: refusals say what to do next", () => {
 		const stale = store().get("B1")!.version;
 		await call({ op: "note", id: "B1", note: "moved on" });
 		await expect(call({ op: "note", id: "B1", note: "late", version: stale })).rejects.toThrow(
-			`B1 changed elsewhere (now version ${stale + 1}): get it, then retry.`,
+			`B1 changed elsewhere (now version ${stale + 1}).`,
 		);
 		await expect(call({ op: "edit", items: [{ id: "B1", priority: "p1", version: stale }] })).rejects.toThrow(
-			`B1 changed elsewhere (now version ${stale + 1}): get it, then retry.`,
+			`B1 changed elsewhere (now version ${stale + 1}).`,
 		);
 		// The store's own text is the board's, which a person reloads.
 		expect(() => store().update("B1", { title: "x", version: stale }, { id: "me" })).toThrow(

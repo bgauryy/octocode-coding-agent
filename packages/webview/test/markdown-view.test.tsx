@@ -28,6 +28,15 @@ describe("Markdown view", () => {
 		expect(container.querySelector("[href^='javascript']")).toBeNull();
 	});
 
+	it("never turns a file link into something the page opens: the host's files stay with the terminal", () => {
+		const { container } = render(
+			<Markdown text={"[a](file:///etc/passwd) [b](file://localhost/etc/hosts#L3) [c](/Users/me/a.ts:3)"} />,
+		);
+		expect(screen.queryAllByRole("link")).toHaveLength(0);
+		expect(container.querySelector("[href]")).toBeNull();
+		expect(screen.getByText("a")).toBeInTheDocument();
+	});
+
 	it("drops raw HTML elements, event handlers and inline styles from the rendered output", () => {
 		const { container } = render(
 			<Markdown

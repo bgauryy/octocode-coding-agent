@@ -54,7 +54,7 @@ export const DaemonStatusSchema = Type.Object(
 		tabs: Type.Integer({ minimum: 0 }),
 		sessions: Type.Integer({ minimum: 0 }),
 		draining: Type.Boolean(),
-		/** Minutes with no tab, attached session or relay device after which it exits; absent from an older daemon. */
+		/** Minutes with no tab, attached session or relay device after which it exits. */
 		idleMinutes: Type.Optional(Type.Number({ exclusiveMinimum: 0 })),
 	},
 	{ additionalProperties: false },

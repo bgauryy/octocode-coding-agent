@@ -43,10 +43,12 @@
 			"registerSkillDescriptions@octocode/context-optimization/skills.ts",
 			"installLiveInput@octocode/wake/live-input.ts",
 			"registerTurnSetup@octocode/turn.ts",
+			"registerTurnSetup@octocode/turn.ts",
 			"registerHooksPromptSection@octocode/hooks/prompt-section.ts",
 			"registerSourcePolicy@octocode/permission/source-policy-loader.ts",
 			"registerRunBudget@octocode/run-budget.ts",
 			"registerLoopGuard@octocode/loop-guard.ts",
+			"registerStuckWatch@octocode/monitor/attention/stuck.ts",
 			"registerWakeRetry@octocode/wake-retry.ts",
 			"registerNativeSessionLifecycle@octocode/session-lifecycle.ts"
 		],
@@ -76,6 +78,7 @@
 			"registerRunBudget@octocode/run-budget.ts",
 			"registerRepeatedProseGuard@octocode/repeated-prose.ts",
 			"registerLoopGuard@octocode/loop-guard.ts",
+			"registerStuckWatch@octocode/monitor/attention/stuck.ts",
 			"registerUsageRecording@octocode/usage/record.ts"
 		],
 		"message_start": [
@@ -116,6 +119,7 @@
 			"registerCheckpoints@octocode/files/checkpoint-command.ts"
 		],
 		"session_compact": [
+			"withNativePermissionOwners@octocode/permission/native-tools.ts",
 			"registerPlanning@octocode/plan/register.ts",
 			"registerRunningWork@octocode/sessions/register.ts",
 			"registerMemorySection@octocode/memory/file/section.ts",
@@ -193,6 +197,8 @@
 			"registerSkillTool@octocode/native/tools/skill/tool.ts",
 			"registerRunBudget@octocode/run-budget.ts",
 			"registerLoopGuard@octocode/loop-guard.ts",
+			"registerPressures@octocode/pressures/register.ts",
+			"registerStuckWatch@octocode/monitor/attention/stuck.ts",
 			"registerHarnessSync@octocode/subagents/harness-sync.ts",
 			"registerMonitor@octocode/monitor/register.ts",
 			"registerUsageRecording@octocode/usage/record.ts",
@@ -231,7 +237,8 @@
 			"registerTeamEvents@octocode/team/tools/events.ts",
 			"registerWake@octocode/wake/register.ts",
 			"registerActivity@octocode/ui/activity.ts",
-			"registerLoopGuard@octocode/loop-guard.ts"
+			"registerLoopGuard@octocode/loop-guard.ts",
+			"registerStuckWatch@octocode/monitor/attention/stuck.ts"
 		],
 		"tool_execution_update": [
 			"registerTeamEvents@octocode/team/tools/events.ts"
@@ -277,7 +284,8 @@
 		"backlogPlan",
 		"memory",
 		"web",
-		"agent",
+		"coordinate",
+		"sendMessage",
 		"archive",
 		"skill",
 		"notify"

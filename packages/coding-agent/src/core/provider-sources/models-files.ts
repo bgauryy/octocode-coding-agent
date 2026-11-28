@@ -47,8 +47,8 @@ export interface ModelsFileLocations {
 }
 
 /**
- * The files in precedence order, as `ModelConfig.load` merges them: Octocode's project file, Pi's project file, then
- * Octocode's global file and Pi's. Only paths, provider ids and key presence are read; no secret is resolved.
+ * The files in precedence order, as `ModelConfig.load` merges them (discovery's `layered` rule: product, then scope):
+ * Octocode's project file, Octocode's global file, then Pi's project file and Pi's global files. Only paths, provider ids and key presence are read; no secret is resolved.
  */
 export async function customModelsFiles(
 	locations: ModelsFileLocations,
@@ -67,7 +67,6 @@ export async function customModelsFiles(
 	});
 	const lists: Entry[] = [
 		...(projectFiles[0] ? [projectEntry(projectFiles[0], "Octocode")] : []),
-		...(projectFiles[1] ? [projectEntry(projectFiles[1], "Pi")] : []),
 		...(locations.ownDir
 			? [
 					{
@@ -79,6 +78,7 @@ export async function customModelsFiles(
 					},
 				]
 			: []),
+		...(projectFiles[1] ? [projectEntry(projectFiles[1], "Pi")] : []),
 		...locations.piDirs.map((dir) => ({
 			origin: "Pi" as const,
 			scope: "global" as const,
@@ -139,8 +139,15 @@ export async function customModelsFiles(
 			};
 		}),
 	);
-	const global = new Set(entries.filter((entry) => entry.scope === "global").flatMap((entry) => entry.defines));
-	return entries.map((entry) =>
-		entry.scope === "project" ? { ...entry, shadows: entry.defines.filter((id) => global.has(id)) } : entry,
-	);
+	// A project file replaces only the global files ranked below it: Pi's project file never replaces Octocode's.
+	return entries.map((entry, index) => {
+		if (entry.scope !== "project") return entry;
+		const below = new Set(
+			entries
+				.slice(index + 1)
+				.filter((other) => other.scope === "global")
+				.flatMap((other) => other.defines),
+		);
+		return { ...entry, shadows: entry.defines.filter((id) => below.has(id)) };
+	});
 }

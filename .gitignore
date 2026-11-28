@@ -8,7 +8,7 @@ dist/
 packages/*/dist/
 packages/*/dist-chrome/
 .octocode
-**/.octocode/agent/
+# Approved workspace capabilities; runtime state and other local capabilities remain ignored.
 **/.octa/code/
 packages/*/dist-firefox/
 packages/ai/src/providers/data/

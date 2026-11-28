@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { hostname } from "node:os";
 import { posix, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
@@ -27,6 +28,9 @@ export function referenceLocation(target: string): FileLocation | undefined {
 	if (!URL.canParse(target) || /[\x00-\x1f\x7f-\x9f]/u.test(target)) return undefined;
 	const url = new URL(target);
 	if (url.protocol !== "file:") return undefined;
+	// `linkPath` names this host so a terminal on another machine does not open its own file; Node accepts only an
+	// empty host or `localhost` on POSIX, so this host's name is cleared and any other host stays refused.
+	if (url.hostname && url.hostname.toLowerCase() === hostname().toLowerCase()) url.hostname = "";
 	try {
 		const position = /^#L([1-9]\d*)(?::([1-9]\d*))?$/.exec(url.hash);
 		url.hash = "";

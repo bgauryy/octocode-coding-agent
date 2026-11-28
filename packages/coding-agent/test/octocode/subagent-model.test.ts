@@ -12,6 +12,7 @@ import {
 	SUBAGENT_THINKING_ENV,
 	subagentThinking,
 } from "../../src/octocode/subagents/model.ts";
+import { describeRoutes } from "../../src/octocode/subagents/models-routes.ts";
 import { loadProfiles } from "../../src/octocode/subagents/profiles.ts";
 import { buildAgentArgs } from "../../src/octocode/subagents/process/session.ts";
 import { meteredBilling } from "./fake-host.ts";
@@ -295,5 +296,22 @@ describe("a child whose session has no model", () => {
 		expect(args.slice(args.indexOf("--thinking"), args.indexOf("--thinking") + 2)).toEqual(["--thinking", "medium"]);
 		// A model route carries its level in the suffix: no separate flag.
 		expect(buildAgentArgs(undefined, "openai/gpt-5:low", SESSION, [], "low")).not.toContain("--thinking");
+	});
+});
+
+describe("the routing facts", () => {
+	const facts = (parent: ModelRef | undefined) =>
+		describeRoutes(available, parent, new Map(), undefined, () => false, {});
+
+	it("list a large route that stays on the parent's own model, without a price explanation", () => {
+		const parent = available[1];
+		const line = facts(parent)
+			.split("\n")
+			.find((row) => row.startsWith("  large:"));
+		expect(line).toBe(`  large: ${parent.provider}/${parent.id}, this session's`);
+	});
+
+	it("list a large route on the session's model when no parent is known", () => {
+		expect(facts(undefined)).toMatch(/\n {2}large: [^\n]+/);
 	});
 });

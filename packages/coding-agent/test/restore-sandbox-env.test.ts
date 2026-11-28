@@ -1,10 +1,14 @@
+import type * as Fs from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 
 const readFileSync = vi.fn();
 
-vi.mock("node:fs", () => ({
-	readFileSync,
-}));
+// Everything but `readFileSync` stays real: modules loaded alongside read their own files through `node:fs`.
+vi.mock("node:fs", async (importOriginal) => {
+	const actual = await importOriginal<typeof Fs>();
+	readFileSync.mockImplementation(actual.readFileSync);
+	return { ...actual, readFileSync };
+});
 
 const { restoreSandboxEnv } = await import("../src/bun/restore-sandbox-env.ts");
 

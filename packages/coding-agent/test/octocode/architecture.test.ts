@@ -230,6 +230,8 @@ const ALLOWED: Record<string, string[]> = {
 	processes: ["shared", "team"],
 	// The machine monitor: process titles from `processes` name the owner of a cause; alerts wake through the gate.
 	monitor: ["shared", "processes", "wake", "events"],
+	// The pressure rules: wires the monitor's rules to the backlog (proposals), the transcripts (errors) and the team (escalation); `run-guards.ts` registers it.
+	pressures: ["shared", "monitor", "backlog", "history", "team"],
 	// `/monitor`: lists the rules of the monitor ledger; it reads them and owns none.
 	"monitor-room": ["shared", "monitor"],
 	"native/skills": [],

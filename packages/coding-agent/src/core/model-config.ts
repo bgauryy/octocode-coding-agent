@@ -32,6 +32,7 @@ import {
 	HeadersSchema,
 	ModelFieldDescriptions,
 	RequestsPerMinuteSchema,
+	RequestsPerMinuteSharedSchema,
 	SamplingParamsByThinkingLevelSchema,
 	SamplingParamsFieldSchema,
 	TokensPerMinuteSchema,
@@ -63,6 +64,7 @@ const ModelDefinitionSchema = Type.Object({
 	headers: Type.Optional(HeadersSchema),
 	compat: Type.Optional(ProviderCompatSchema),
 	requestsPerMinute: Type.Optional(RequestsPerMinuteSchema),
+	requestsPerMinuteShared: Type.Optional(RequestsPerMinuteSharedSchema),
 	tokensPerMinute: Type.Optional(TokensPerMinuteSchema),
 });
 
@@ -82,6 +84,7 @@ const ModelOverrideSchema = Type.Object({
 	headers: Type.Optional(HeadersSchema),
 	compat: Type.Optional(ProviderCompatSchema),
 	requestsPerMinute: Type.Optional(RequestsPerMinuteSchema),
+	requestsPerMinuteShared: Type.Optional(RequestsPerMinuteSharedSchema),
 	tokensPerMinute: Type.Optional(TokensPerMinuteSchema),
 });
 
@@ -132,6 +135,7 @@ const ProviderConfigSchema = Type.Object({
 	headers: Type.Optional(HeadersSchema),
 	compat: Type.Optional(ProviderCompatSchema),
 	requestsPerMinute: Type.Optional(RequestsPerMinuteSchema),
+	requestsPerMinuteShared: Type.Optional(RequestsPerMinuteSharedSchema),
 	tokensPerMinute: Type.Optional(TokensPerMinuteSchema),
 	profile: Type.Optional(ProviderProfileSchema),
 	defaults: Type.Optional(ProviderDefaultsSchema),

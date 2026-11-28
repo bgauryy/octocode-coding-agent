@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { Type } from "typebox";
 import type { ToolDefinition } from "../../src/core/features/index.ts";
-import { agentModes } from "../../src/octocode/native/tools/agent/tool.ts";
+import { agentSurface } from "../../src/octocode/native/tools/agent/tool.ts";
 import { batchCallText } from "../../src/octocode/native/tools/agent/batch.ts";
 import { sessionChildren } from "../../src/octocode/child-sessions/session-children.ts";
 import { spendOf } from "../../src/octocode/shared/util.ts";
@@ -26,21 +26,20 @@ const taskParameters = Type.Object({
 });
 
 function unified(execute: ToolDefinition<typeof taskParameters>["execute"]) {
-	const modes = agentModes();
-	modes.collect({
+	const host = fakeHost();
+	const modes = agentSurface(host.api);
+	modes.register({
 		name: "agent",
 		label: "Task",
 		description: "Task",
 		parameters: taskParameters,
 		execute,
 	});
-	const host = fakeHost();
-	modes.register(host.api);
 	const tool = host.tools.get("agent")!;
 	const run = (args: Record<string, unknown>) =>
 		tool.execute(
 			"batch",
-			{ type: "task", reason: "contract regression", ...args },
+			{ reason: "contract regression", ...args },
 			undefined,
 			undefined,
 			fakeCtx({ cwd: process.cwd() }),
@@ -106,7 +105,7 @@ it("preserves an explicit schema failure and still discovers the dispatched chil
 			type: "message",
 			message: {
 				role: "assistant",
-				content: [{ type: "toolCall", id: "batch", name: "agent", arguments: { type: "task", ...args } }],
+				content: [{ type: "toolCall", id: "batch", name: "agent", arguments: { ...args } }],
 			},
 		},
 		{ type: "message", message: { role: "toolResult", toolName: "agent", toolCallId: "batch", ...actual } },
@@ -151,7 +150,6 @@ it("adds no spend for background starts before their eventual reports", async ()
 it("resolves inherited goals consistently in application and terminal displays", () => {
 	const { tool } = unified(async () => result("unused", "unused"));
 	const args = {
-		type: "task",
 		goal: "Shared objective",
 		tasks: [{ task: "first" }, { goal: "Own objective", task: "second" }],
 	};

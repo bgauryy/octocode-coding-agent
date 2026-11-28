@@ -36,7 +36,7 @@ interface OwnerRecord {
 
 /**
  * Removes worktrees of this repository whose owning Octocode processes (parent and subagent) are all gone, whichever of
- * its checkouts created them: the repository's shared folder, and the folder earlier versions kept for this checkout.
+ * its checkouts created them: the repository's shared folder.
  * Their changes are first committed to the agent's ref; a worktree whose changes cannot be saved is kept and reported,
  * so a crash never loses an isolated subagent's work. A call while a prune of the same repository runs in this process
  * joins it: two would only contend for git's index lock (other processes are kept apart by the rename claim).

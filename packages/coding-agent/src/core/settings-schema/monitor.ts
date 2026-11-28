@@ -16,6 +16,23 @@ export const MONITOR_DEFAULTS = {
 	idleAgentMinutes: 5,
 } as const;
 
+/** How a pressure rule runs: `off` evaluates nothing, `shadow` records and publishes without waking and acts on nothing, `on` acts. */
+export type PressureMode = "off" | "shadow" | "on";
+
+/** The pressure rules a mode can be set for; each is a rule id of `monitor/attention/rules.ts`. */
+export const PRESSURE_RULES = ["recurring-errors", "stuck"] as const;
+
+/** What `monitor.pressures.<rule>` falls back to: every rule only records until the user turns it on. */
+export const PRESSURE_MODE_DEFAULT: PressureMode = "shadow";
+
+const pressureMode = (description: string) =>
+	Type.Optional(
+		Type.Union([Type.Literal("off"), Type.Literal("shadow"), Type.Literal("on")], {
+			description,
+			default: PRESSURE_MODE_DEFAULT,
+		}),
+	);
+
 const number = (description: string, value: number, minimum: number, maximum?: number) =>
 	Type.Optional(Type.Number({ description, default: value, minimum, ...(maximum === undefined ? {} : { maximum }) }));
 
@@ -81,6 +98,23 @@ export const MonitorSettingsProperties = {
 					"Minutes a working agent may make no progress (no model reply or tool event) before the agent responsible for it is told, once per silence: a subagent's parent, or a main session itself (a note and a footer mark). Checked once a minute; an agent waiting on the user, its children or its jobs is excused, and nothing is stopped. 0 turns it off.",
 					MONITOR_DEFAULTS.idleAgentMinutes,
 					0,
+				),
+				pressures: Type.Optional(
+					Type.Object(
+						{
+							"recurring-errors": pressureMode(
+								"Mode of the recurring-errors rule: a tool error that repeats (3 or more times in 2 or more sessions in 7 days, at least once in the last day) is proposed as one backlog item, at most 3 per day. `shadow` (default) only records what it would propose; `on` files the items; `off` runs nothing. It never edits skills, prompts, settings or tools.",
+							),
+							stuck: pressureMode(
+								"Mode of the stuck rule: a run that repeats the same call and result, the same failing call, replies without acting or alternates between two calls gets one generic note naming the tool, and a second streak is reported to the parent or the user. `shadow` (default) only records; `on` sends the notes; `off` runs nothing. It never stops the run.",
+							),
+						},
+						{
+							additionalProperties: false,
+							description:
+								"Pressure rules, each `off`, `shadow` (records and publishes a `monitor.alert` that wakes nothing; acts on nothing) or `on`. All start in shadow.",
+						},
+					),
 				),
 			},
 			{ additionalProperties: false },

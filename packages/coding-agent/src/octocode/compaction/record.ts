@@ -25,7 +25,9 @@ type CompactionNoteKind =
 	/** The summary requested ahead of the threshold (`early-summary.ts`): requested, ready, or why it cannot be used. */
 	| "early-summary"
 	/** The decision at a finished backlog item (`on-done.ts`): its measures and whether it compacted. */
-	| "done-compaction";
+	| "done-compaction"
+	/** The first projected request after recovery; linked to its checkpoint for net-gain measurement. */
+	| "recovery-context";
 
 /** Appends a compaction note to the session; a session replaced meanwhile (a stale `api`) records nothing. */
 export function recordCompactionNote(

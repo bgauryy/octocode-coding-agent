@@ -190,6 +190,8 @@ export interface RoutingFacts {
 	providers: Array<{ id: string; count: number }>;
 	small: string;
 	medium: string;
+	/** This session's model unless `subagents.models.large` routes elsewhere. */
+	large: string;
 	/** Profile name to the model it runs on. */
 	profiles: Record<string, string>;
 }
@@ -229,6 +231,7 @@ export function routingFacts(
 			})),
 		small: purpose("small"),
 		medium: purpose("medium"),
+		large: purpose("large"),
 		profiles: Object.fromEntries(
 			[...profiles].map((profile) => [
 				profile.name,

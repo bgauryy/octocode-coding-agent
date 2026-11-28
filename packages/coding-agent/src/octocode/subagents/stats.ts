@@ -28,7 +28,7 @@ interface ProfileStats {
 	/** Runs that failed before their first model turn (`details.startup.failed`). */
 	startupFailures: number;
 	compactions: number;
-	/** First-request context, including cached input. Keep the legacy field name for stats consumers. */
+	/** First-request context of runs that started cold, including cached input. */
 	cold: { runs: number; tokens: number };
 	/** Model requests of each run that recorded them (`details.requests`), in the order the runs came. */
 	requests: number[];

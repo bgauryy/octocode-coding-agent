@@ -102,7 +102,7 @@ function isolatedChild(id: string): unknown[] {
 	const { dir } = transcript(id);
 	return agentCall(
 		`call-${id}`,
-		{ goal: "Try a worktree", task: "Try it", background: true, isolate: true },
+		{ goal: "Try a worktree", task: "Try it", background: true, isolate: "worktree" },
 		{ id, profile: "general", goal: "Try a worktree", status: "stopped", session: { id, dir } },
 	);
 }

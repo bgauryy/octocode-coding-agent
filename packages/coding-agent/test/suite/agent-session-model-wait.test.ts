@@ -11,10 +11,13 @@ describe("a stalled model request is visible to the user", () => {
 		harness?.cleanup();
 		harness = undefined;
 		vi.useRealTimers();
+		vi.restoreAllMocks();
 	});
 
 	it("says the model is quiet while it stalls, then names the retry, and clears when tokens arrive", async () => {
 		vi.useFakeTimers();
+		// Retry delays carry random spread; zero random pins the delay to the base.
+		vi.spyOn(Math, "random").mockReturnValue(0);
 		harness = await createHarness({ settings: { retry: { enabled: true, maxRetries: 2, baseDelayMs: 30_000 } } });
 		const port = getApplicationPort(harness.session);
 		const seen: Array<{ status: string; detail?: string; until?: number }> = [];

@@ -1,4 +1,10 @@
+import { hostname } from "node:os";
 import { describe, expect, it } from "vitest";
+import { linkPath } from "@octocodeai/octocode-tui";
+
+/** The URL a rendered path link carries. */
+const pathLink = (file: string, cwd: string) =>
+	/\x1b\]8;[^;]*;([^\x1b\x07]*)/.exec(linkPath(file, file, cwd, true))![1];
 import { splitConfigWords } from "../src/configuration/command.ts";
 import {
 	type FileLocation,
@@ -15,6 +21,13 @@ function editorLocationCommand(command: string, location: FileLocation) {
 }
 
 describe("portable reference activation", () => {
+	it("opens a path link that names this host, as rendered file paths do", () => {
+		const url = new URL("file:///work/a.ts#L4");
+		url.hostname = hostname();
+		expect(referenceLocation(url.href)).toEqual({ path: "/work/a.ts", line: 4 });
+		expect(referenceLocation(pathLink("a.ts", "/work"))).toEqual({ path: "/work/a.ts" });
+	});
+
 	it("retains file locations and encodes paths independently from editor arguments", () => {
 		const location = referenceLocation("file:///work/space%20dir/a.ts#L12:3")!;
 		expect(location).toEqual({ path: "/work/space dir/a.ts", line: 12, column: 3 });
@@ -43,6 +56,7 @@ describe("portable reference activation", () => {
 		});
 	});
 	it("does not interpret arbitrary URI schemes or controls as files", () => {
+		expect(referenceLocation("file://some-other-host.invalid/work/a.ts")).toBeUndefined();
 		expect(referenceLocation("javascript:alert(1)")).toBeUndefined();
 		expect(referenceLocation("https://example.com/a.ts#L2")).toBeUndefined();
 		expect(referenceLocation("file:///work/a%0A.ts")).toBeUndefined();

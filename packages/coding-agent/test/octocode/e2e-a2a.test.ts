@@ -119,7 +119,7 @@ describe("two sessions", () => {
 		await until(() => requestsOf(endpoint, busy).length > 0, "the busy turn");
 		const folder = linkedWorktree(box, "listing");
 		const worktree = await session(box, folder);
-		const steps = script([{ tool: "agent", args: { type: "coordinate", action: "list" } }, { text: "done" }]);
+		const steps = script([{ tool: "coordinate", args: { action: "list" } }, { text: "done" }]);
 		prompt(worktree.run, "go", steps);
 		await reachedStep(endpoint, steps, 1, "the list");
 		const results = resultsOf(endpoint, steps);
@@ -265,7 +265,7 @@ describe("the paths the protocol keeps", () => {
 			{ text: "child done" },
 		]);
 		const steps = script([
-			{ tool: "agent", args: { type: "task", background: true, goal: "greet", task: child } },
+			{ tool: "agent", args: { background: true, goal: "greet", task: child } },
 			{ text: "started" },
 		]);
 		prompt(parent.run, "go", steps);

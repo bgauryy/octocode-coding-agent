@@ -21,7 +21,7 @@ const QA_OWED = new RegExp(`^${QA_OWED_PREFIX}`, "m");
 /** Finds a receipt by a reference (an id or `latest`) among this session's saved bash results; throws when none resolves. */
 export type ReceiptLookup = (ref: string) => CompletionReceipt;
 
-interface Entry {
+export interface Entry {
 	type: string;
 	message?: unknown;
 }
@@ -88,6 +88,53 @@ export function receiptLookup(entries: () => readonly Entry[]): ReceiptLookup {
 			);
 		return facts(found);
 	};
+}
+
+/** A passing check this session ran that no later edit has moved past, with when it started. */
+export interface FreshReceipt extends CompletionReceipt {
+	startedAt: number;
+}
+
+/**
+ * The session's receipts that show a passing check now: exited 0 and not stale (no edit or other process has moved the
+ * workspace since it ran, so it also postdates this session's last edit). Oldest first; a newer result of the same
+ * receipt wins. Stale and failed receipts are never listed.
+ */
+export function freshPassingReceipts(entries: readonly Entry[]): FreshReceipt[] {
+	const byId = new Map<string, FreshReceipt>();
+	for (const entry of entries) {
+		const receipt = receiptOf(entry);
+		if (!receipt) continue;
+		const known = facts(receipt);
+		byId.delete(known.id);
+		if (known.state === "finished" && known.exitCode === 0 && !known.stale)
+			byId.set(known.id, { ...known, startedAt: receipt.startedAt as number });
+	}
+	return [...byId.values()];
+}
+
+/** What a session's saved entries say of edits and checks: the files `file` edited after the newest fresh passing check, and the command of the newest passing one. */
+export function editsSincePassingCheck(entries: readonly Entry[]): { files: string[]; command?: string } {
+	let command: string | undefined;
+	let files = new Set<string>();
+	for (const entry of entries) {
+		const receipt = receiptOf(entry);
+		if (receipt) {
+			if (receipt.state === "finished" && receipt.exitCode === 0) {
+				command = redactSecrets(receipt.command as string);
+				// Only a check that no edit has moved past answers for the files edited before it.
+				if (!facts(receipt).stale) files = new Set();
+			}
+			continue;
+		}
+		const message = entry.type === "message" && isRecord(entry.message) ? entry.message : undefined;
+		if (message?.role !== "toolResult" || message.toolName !== "file" || !isRecord(message.details)) continue;
+		const outcomes = message.details.outcomes;
+		if (!Array.isArray(outcomes)) continue;
+		for (const outcome of outcomes)
+			if (isRecord(outcome) && outcome.ok === true && typeof outcome.path === "string") files.add(outcome.path);
+	}
+	return { files: [...files], ...(command ? { command } : {}) };
 }
 
 /** The indicator a reader sees beside a completion's verification: what the evidence says about the command, never that the goal is met. */

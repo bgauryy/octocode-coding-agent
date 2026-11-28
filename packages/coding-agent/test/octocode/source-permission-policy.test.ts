@@ -33,8 +33,8 @@ describe("Claude permission policy", () => {
 	});
 	it("matches raw scalar parameters and does not invent omitted inputs", () => {
 		const policy = parseSourcePolicy({ permissions: { ask: ["Agent(model:opus)"] } }, source);
-		expect(evaluateSourcePolicy(policy, call("agent", { type: "task", model: "opus" }), "/work").decision).toBe("ask");
-		expect(evaluateSourcePolicy(policy, call("agent", { type: "task" }), "/work").decision).toBe("none");
+		expect(evaluateSourcePolicy(policy, call("agent", { model: "opus" }), "/work").decision).toBe("ask");
+		expect(evaluateSourcePolicy(policy, call("agent", {}), "/work").decision).toBe("none");
 	});
 	it("does not use path specifiers as tool-wide denial", () => {
 		const policy = parseSourcePolicy({ permissions: { deny: ["Edit(secret/**)"] } }, source);
@@ -56,10 +56,9 @@ it("keeps native operation envelopes in their actual source tool category", () =
 		evaluateSourcePolicy(policy, call("bash", { type: "powershell", command: "Write-Output ok" }), "/work").decision,
 	).toBe("none");
 	expect(evaluateSourcePolicy(policy, call("web", { query: "test" }), "/work").decision).toBe("none");
-	expect(
-		evaluateSourcePolicy(policy, call("agent", { type: "message", input: { id: "one", message: "hi" } }), "/work")
-			.decision,
-	).toBe("none");
+	expect(evaluateSourcePolicy(policy, call("sendMessage", { to: "parent", message: "hi" }), "/work").decision).toBe(
+		"none",
+	);
 	expect(
 		evaluateSourcePolicy(policy, call("file", { queries: [{ type: "write", path: "a", content: "ok" }] }), "/work")
 			.decision,
@@ -137,7 +136,10 @@ it("bounds adversarial wildcard matching without regex backtracking", () => {
 });
 it("retains unrelated operations of combined native tools in the loadout", () => {
 	const policy = parseSourcePolicy({ permissions: { deny: ["Agent", "WebFetch", "Write"] } }, source);
-	expect(sourceToolDenied(policy, "agent")).toBe(false);
+	// `Agent` names the task tool: the session tools keep their own operations.
+	expect(sourceToolDenied(policy, "agent")).toBe(true);
+	expect(sourceToolDenied(policy, "coordinate")).toBe(false);
+	expect(sourceToolDenied(policy, "sendMessage")).toBe(false);
 	expect(sourceToolDenied(policy, "web")).toBe(false);
 	expect(sourceToolDenied(policy, "file")).toBe(false);
 });

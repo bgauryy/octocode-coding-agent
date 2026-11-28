@@ -38,6 +38,7 @@ describe("layout", () => {
 	it("puts runtime state under OCTOCODE_HOME, else <home>/.octocode/octocodecode with agent state in <home>/.octocode/agent", () => {
 		const home = tmp();
 		expect(globalPaths({}, home).home).toBe(path.join(home, ".octocode", "octocodecode"));
+		expect(globalPaths({}, home).skills).toBe(path.join(home, ".octocode", "skills"));
 		expect(globalPaths({}, home).agentState).toBe(path.join(home, ".octocode", "agent"));
 		expect(globalPaths({}, home).peerCommunication).toBe(path.join(home, ".octocode", "agents-communication"));
 		const moved = tmp();

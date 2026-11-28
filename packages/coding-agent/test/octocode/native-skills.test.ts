@@ -73,6 +73,7 @@ describe("skills the application ships", () => {
 			"octocode-code-review",
 			"octocode-context-optimization",
 			"octocode-critical-thinking",
+			"octocode-custom-harness",
 			"octocode-debugging",
 			"octocode-github-research",
 			"octocode-local-research",
@@ -90,7 +91,13 @@ describe("skills the application ships", () => {
 				.filter((skill) => skill.audience === "coordinator")
 				.map((skill) => skill.name)
 				.sort(),
-		).toEqual(["octocode-backlog", "octocode-maintenance", "octocode-memory", "octocode-subagents"]);
+		).toEqual([
+			"octocode-backlog",
+			"octocode-custom-harness",
+			"octocode-maintenance",
+			"octocode-memory",
+			"octocode-subagents",
+		]);
 		const dir = path.join(getNativeSkillsDir(), "octocode-context-optimization");
 		// Every file the skill links exists.
 		const body = fs.readFileSync(path.join(dir, "SKILL.md"), "utf8");

@@ -3,7 +3,6 @@ import os from "node:os";
 import path from "node:path";
 import ignore from "ignore";
 import type { ToolInvocation } from "../../../core/features/types.ts";
-import { agentCall } from "../../child-sessions/agent-call.ts";
 import { toolEffect } from "../tool-effects.ts";
 import { resolveToolPath } from "../../shared/home.ts";
 import { canonicalPath } from "@octocodeai/octocode-common/canonical-path";
@@ -22,6 +21,12 @@ export interface Operation {
 	path?: string;
 	mutation?: boolean;
 }
+/** The `agent.*` operation names the session tools answer to in permission rules. */
+const SESSION_OPERATIONS: Readonly<Record<string, string>> = {
+	coordinate: "agent.coordinate",
+	sendMessage: "agent.message",
+};
+
 export function operations(invocation: ToolInvocation): Operation[] {
 	const input = asRecord(invocation.input);
 	const declared = toolEffect(invocation.toolName);
@@ -32,10 +37,9 @@ export function operations(invocation: ToolInvocation): Operation[] {
 			path: change.path,
 			mutation: true,
 		}));
-	if (invocation.toolName === "agent") {
-		const call = agentCall(input);
-		return [{ name: call.type === "task" ? "Agent" : `agent.${call.type ?? "unknown"}`, input: call.input }];
-	}
+	if (invocation.toolName === "agent") return [{ name: "Agent", input }];
+	const session = SESSION_OPERATIONS[invocation.toolName];
+	if (session) return [{ name: session, input }];
 	if (invocation.toolName === "bash") return [{ name: input.type === "powershell" ? "PowerShell" : "Bash", input }];
 	// A wait's command runs as the bash call it is: the call is both `wait` and `Bash`, so a deny or ask on either
 	// name applies and an allow needs both. A wait without one is only a `wait` call.

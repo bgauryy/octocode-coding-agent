@@ -84,4 +84,43 @@ describe("provider model checkboxes", () => {
 		await userEvent.type(screen.getByLabelText("Search models of My gateway"), "m2");
 		expect(screen.getAllByRole("checkbox")).toHaveLength(1);
 	});
+
+	it("tells which pinned default model setting the default provider replaced, as the terminal does", async () => {
+		const row = snapshot.providers[0];
+		const pinned = {
+			...snapshot,
+			providers: [{ ...row, modelChoice: { ...row.modelChoice!, preferred: "m2" } }],
+			settings: [
+				{ key: "defaultProvider", value: "openai", source: "global" as const },
+				{ key: "defaultModel", value: "gpt-a", source: "global" as const },
+			],
+		};
+		const after: ConfigSnapshot = {
+			...pinned,
+			providers: [
+				{ ...pinned.providers[0], modelChoice: { ...pinned.providers[0].modelChoice, defaultProvider: true } },
+			],
+			settings: [
+				{ key: "defaultProvider", value: "gateway", source: "global" },
+				{ key: "defaultModel", source: "default" },
+			],
+		};
+		const saveProvider = vi.fn(async (_command: ConfigProviderCommand) => after);
+		render(<ConfigView load={async () => pinned} saveProvider={saveProvider} />);
+		await userEvent.click(await screen.findByRole("button", { name: "Choose models of My gateway" }));
+		await userEvent.click(screen.getByRole("button", { name: "Set as default provider" }));
+		expect(await screen.findByRole("status")).toHaveTextContent(
+			"Saved global default provider: My gateway. New chats use its preferred model. It replaced the pinned default model openai/gpt-a.",
+		);
+	});
+
+	it("says nothing about a replaced model when none was pinned", async () => {
+		const after = { ...snapshot, settings: [{ key: "defaultProvider", value: "gateway", source: "global" as const }] };
+		const saveProvider = vi.fn(async (_command: ConfigProviderCommand) => after);
+		render(<ConfigView load={async () => snapshot} saveProvider={saveProvider} />);
+		await userEvent.click(await screen.findByRole("button", { name: "Choose models of My gateway" }));
+		await userEvent.click(screen.getByRole("button", { name: "Set as default provider" }));
+		await vi.waitFor(() => expect(saveProvider).toHaveBeenCalled());
+		expect(screen.queryByText(/replaced the pinned/)).toBeNull();
+	});
 });

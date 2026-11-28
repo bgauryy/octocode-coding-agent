@@ -87,6 +87,7 @@ export function createLiveSettingsSelector(host: SettingsSelectorHost, done: () 
 			fullscreenCopyOnSelect: host.settingsManager.getFullscreenCopyOnSelect(),
 			fullscreenWheelScrollLines: host.settingsManager.getFullscreenWheelScrollLines(),
 			warnings: host.settingsManager.getWarnings(),
+			requestsPerMinute: host.settingsManager.getRequestsPerMinute(),
 		},
 		{
 			onShowImagesChange: (enabled) => {
@@ -263,6 +264,12 @@ export function createLiveSettingsSelector(host: SettingsSelectorHost, done: () 
 			onFullscreenWheelScrollLinesChange: (lines) => {
 				host.settingsManager.setFullscreenWheelScrollLines(lines);
 				if (host.renderer instanceof TuiAltScreen) host.renderer.setWheelScrollLines(lines);
+			},
+			onRequestsPerMinuteChange: (limit) => {
+				// Save where the shown value comes from: a workspace limit would hide a global change.
+				const settings = host.settingsManager;
+				const fromWorkspace = settings.getProjectSettings().requestsPerMinute === settings.getRequestsPerMinute();
+				settings.setRequestsPerMinute(fromWorkspace ? "project" : "global", limit);
 			},
 			onWarningsChange: (warnings) => {
 				host.settingsManager.setWarnings(warnings);

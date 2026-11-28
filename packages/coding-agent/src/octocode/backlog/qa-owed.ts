@@ -3,7 +3,7 @@ import type { FeatureContext } from "../../core/features/index.ts";
 import { harnessSource } from "../events/source.ts";
 import type { Backlog } from "./context.ts";
 import type { Item } from "./item.ts";
-import { linkedPullRequest, qaNote, type QaReviewer, sendBackState } from "./qa-gate.ts";
+import { linkedPullRequest, qaNote, type QaReviewer } from "./qa-gate.ts";
 import { sendBackOf } from "./qa-send-back.ts";
 import { qaVerification } from "./receipts.ts";
 
@@ -94,7 +94,7 @@ export async function reviewOwed(
 			);
 			lines.push(`${item.ref}: owed QA review ran, Ready`);
 		} else {
-			await sendBack(item.ref, sendBackState(word), note);
+			await sendBack(item.ref, note);
 			lines.push(`${item.ref}: owed QA review ran, ${word}: the item was reopened (see its note)`);
 		}
 	}

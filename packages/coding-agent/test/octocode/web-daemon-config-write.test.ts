@@ -111,9 +111,9 @@ describe("writeConfigSetting", () => {
 			{ agentDir, cwd },
 		);
 		expect(readJson(workspaceFile())).toEqual({ defaultProvider: "workspace", defaultModel: "second" });
-		expect((await snapshotOf()).settings.map((setting) => setting.value)).toEqual(["workspace", "second"]);
+		expect((await snapshotOf()).settings.slice(0, 2).map((setting) => setting.value)).toEqual(["workspace", "second"]);
 		await writeConfigSetting({ key: "modelDefault", scope: "workspace", value: null }, { agentDir, cwd });
-		expect((await snapshotOf()).settings.map((setting) => setting.value)).toEqual(["global", "first"]);
+		expect((await snapshotOf()).settings.slice(0, 2).map((setting) => setting.value)).toEqual(["global", "first"]);
 	});
 	it("sets and clears a global setting and keeps the keys it does not own", async () => {
 		fs.writeFileSync(globalFile(), JSON.stringify({ theme: "dark", defaultModel: "gpt-a" }));

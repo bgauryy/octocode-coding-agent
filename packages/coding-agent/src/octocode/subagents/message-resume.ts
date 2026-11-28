@@ -13,7 +13,7 @@ function ownDecision(parentId: string | undefined, from: string, request: Resume
 
 /**
  * The team's resumer. A message to a lingering run revives it (`env.lingering`). Otherwise a message the parent or
- * the user sends to a finished child of this session that ran in this tree starts the resume `agent` `task` with
+ * the user sends to a finished child of this session that ran in this tree starts the resume `agent` with
  * `resume` starts (`spawnAgent`: the same permission prompt, slot limit and item rules), in the background, with the
  * stored message as its follow-up. Undefined, so the sender gets its refusal, for an isolated or unknown child or a
  * message the parent or user did not write or pass on.

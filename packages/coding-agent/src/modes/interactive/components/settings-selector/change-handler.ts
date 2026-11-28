@@ -114,6 +114,9 @@ export function applySettingChange(callbacks: SettingsCallbacks, id: string, new
 		case "fullscreen-wheel-scroll-lines":
 			callbacks.onFullscreenWheelScrollLinesChange(newValue === "auto" ? "auto" : parseInt(newValue, 10));
 			break;
+		case "requests-per-minute":
+			callbacks.onRequestsPerMinuteChange(newValue === "off" ? 0 : parseInt(newValue, 10));
+			break;
 		case "theme":
 			callbacks.onThemeChange(newValue);
 			break;

@@ -68,7 +68,7 @@ describe("plan mode through the real tool registry", () => {
 			}),
 			read("archive", { op: "list" }),
 			read("memory", { op: "list" }),
-			read("skill", { name: "no-such-skill" }),
+			read("skill", { names: ["no-such-skill"] }),
 			// Loopback, so this never leaves the machine; the gate is what is under test, not what `web` answers.
 			read("web", { url: endpoint.url }),
 			read("mcp", { intent: "list" }),
@@ -76,7 +76,7 @@ describe("plan mode through the real tool registry", () => {
 			read("memory", { op: "set", title: "A plan-mode save" }),
 			read("file", { queries: [{ type: "write", path: "written.txt", content: "x" }] }),
 			read("bash", { command: "echo x > redirected.txt" }),
-			read("agent", { type: "task", goal: "no delegation", task: "no" }),
+			read("agent", { goal: "no delegation", task: "no" }),
 			{ text: "the plan" },
 		];
 		const run = start(["--plan", "-p", script(steps)]);
@@ -104,7 +104,7 @@ describe("a signal while a headless run holds for background work", () => {
 		const child: Step[] = [{ tool: "bash", args: { command: holdCommand(marker) } }, { text: "child done" }];
 		const parent: Step[] = [
 			{ tool: "bash", args: { command: holdCommand(jobMarker), background: true, timeout: 280 } },
-			{ tool: "agent", args: { type: "task", background: true, goal: "sleep in a child", task: script(child) } },
+			{ tool: "agent", args: { background: true, goal: "sleep in a child", task: script(child) } },
 			{ text: "waiting for the child" },
 		];
 		const run = start(["-p", script(parent)]);
@@ -159,7 +159,7 @@ describe("a parent's tool restrictions reach its children", () => {
 		{ text: "child done" },
 	];
 	const parentSteps = (child: readonly Step[]): Step[] => [
-		{ tool: "agent", args: { type: "task", goal: "report what you can do", task: script(child) } },
+		{ tool: "agent", args: { goal: "report what you can do", task: script(child) } },
 		{ text: "parent done" },
 	];
 
@@ -317,9 +317,9 @@ describe("isolate and merge", () => {
 		const { project, start } = fresh();
 		const child: Step[] = [{ tool: "bash", args: { command: "echo isolated > isolated.txt" } }, { text: "child done" }];
 		const parent: Step[] = [
-			{ tool: "agent", args: { type: "task", isolate: true, goal: "write in a worktree", task: script(child) } },
+			{ tool: "agent", args: { isolate: true, goal: "write in a worktree", task: script(child) } },
 			{ tool: "bash", args: { command: "ls" } },
-			{ tool: "agent", args: { type: "coordinate", action: "merge", subagent: "{{CHILD}}" } },
+			{ tool: "coordinate", args: { action: "merge", id: "{{CHILD}}" } },
 			{ tool: "bash", args: { command: "ls" } },
 			{ text: "parent done" },
 		];

@@ -8,6 +8,7 @@ import { processStartTime } from "../../src/octocode/shared/process.ts";
 import { MAX_SUBAGENTS_ENV } from "../../src/octocode/subagents/claim.ts";
 import { subagentProcessEnv } from "../../src/octocode/subagents/process/env.ts";
 import type { AgentProfile } from "../../src/octocode/subagents/profiles.ts";
+import { openBacklog } from "../../src/octocode/backlog/context.ts";
 import { registerAgentTool } from "../../src/octocode/subagents/tool.ts";
 import { heldChildMember } from "../../src/octocode/team/identity.ts";
 import { PeerLeases } from "../../src/octocode/team/peer-leases.ts";
@@ -447,7 +448,7 @@ describe("not reserving", () => {
 		s.store.save(member("peer-one", { goal: "fix auth" }));
 		s.store.lock("peer-one", [{ path: "a.txt", kind: "file", reason: "r" }]);
 		const reserve = vi.spyOn(s.team.childLeases, "reserve");
-		const result = await s.run({ task: "report back", isolate: true, paths: ["a.txt", "b.txt"] });
+		const result = await s.run({ task: "report back", isolate: "worktree", paths: ["a.txt", "b.txt"] });
 		expect(result.details.status).toBe("done");
 		expect(textOf(result)).toContain("paths not reserved: an isolated child edits its own worktree");
 		expect(reserve).not.toHaveBeenCalled();
@@ -610,3 +611,39 @@ vi.mock("../../src/config.ts", async (original) => ({
 	...(await original<typeof NativeConfig>()),
 	getCliInvocation: () => ({ command: process.execPath, prefix: [process.argv[1]] }),
 }));
+
+describe("a task whose paths overlap an ongoing item this session holds", () => {
+	const hold = (s: ReturnType<typeof setup>, paths: string[]) => {
+		const backlog = openBacklog(s.ctx, { isSubagent: false });
+		backlog.store.add({ goal: "g", why: "w", title: "parser work", state: "todo", createdBy: "user", paths });
+		backlog.store.update("B1", { state: "ongoing" }, { id: backlog.session });
+	};
+
+	it("hints at `item` in the start reply without refusing the task", async () => {
+		const s = setup();
+		hold(s, ["src/"]);
+		const text = textOf(await s.run({ task: "echo whole task", paths: ["src/a.ts"] }));
+		expect(text).toContain("overlap B1 (parser work)");
+		expect(text).toContain('item: "B1"');
+		expect(text).toContain("Reserved until it reports: src/a.ts.");
+	});
+
+	it("says nothing when `item` is given, the paths are apart, or none are named", async () => {
+		const s = setup();
+		hold(s, ["src/"]);
+		expect(textOf(await s.run({ task: "echo whole task", paths: ["lib/b.ts"] }))).not.toContain("overlap B1");
+		expect(textOf(await s.run({ task: "echo whole task" }))).not.toContain("overlap B1");
+		expect(textOf(await s.run({ task: "echo whole task", paths: ["src/a.ts"], item: "B1" }))).not.toContain(
+			"overlap B1",
+		);
+	});
+
+	// Another session's claim takes only notes from this one, so `item` would not link the child: no hint.
+	it("says nothing for an ongoing item another session holds", async () => {
+		const s = setup();
+		const backlog = openBacklog(s.ctx, { isSubagent: false });
+		backlog.store.add({ goal: "g", why: "w", title: "peer work", state: "todo", createdBy: "user", paths: ["src/"] });
+		backlog.store.update("B1", { state: "ongoing" }, { id: "other-session" });
+		expect(textOf(await s.run({ task: "echo whole task", paths: ["src/a.ts"] }))).not.toContain("overlap B1");
+	});
+});

@@ -186,7 +186,7 @@ export async function sendMessage(
 ): Promise<SendResult> {
 	options.signal?.throwIfAborted();
 	const from = options.from ?? host.me()?.id;
-	if (!from) return { error: 'Join first: call `agent` type "coordinate" with action "join".' };
+	if (!from) return { error: 'Join first: call `coordinate` with action "join".' };
 	const { db, signal, check, ready } = outbound(host, from, options.signal);
 	const answered = options.replyTo === undefined ? undefined : db.replyTarget(options.replyTo);
 	if (options.replyTo !== undefined && !answered)

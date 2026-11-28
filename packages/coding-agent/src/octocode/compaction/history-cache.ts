@@ -5,7 +5,6 @@ import { BranchIndex, type BranchSource } from "../shared/branch-index.ts";
 interface Input {
 	at: number;
 	editable: boolean;
-	blocks: boolean;
 	content: unknown;
 	/** A result's saved copy once cleared; for an assistant message, the calls whose `file` payload was cleared. */
 	saved?: string;
@@ -51,7 +50,6 @@ function noteHistory(state: History, value: unknown): void {
 	const input: Input = {
 		at,
 		editable,
-		blocks: message?.role === "assistant" || message?.role === "toolResult",
 		content: message ? message.content : value.content,
 	};
 	if (typeof value.id === "string") state.entries.set(value.id, input);
@@ -84,8 +82,7 @@ function noteHistory(state: History, value: unknown): void {
 			change(state, target, () => {
 				const content =
 					value.replacement === null ? null : isRecord(value.replacement) ? value.replacement.content : target.content;
-				// The canonical projection represents assistant/tool strings as text blocks, including legacy edits.
-				target.content = target.blocks && typeof content === "string" ? [{ type: "text", text: content }] : content;
+				target.content = content;
 			});
 	}
 	if (

@@ -33,7 +33,7 @@ const LOOP_REPEAT_EVERY = 3;
 export const LOOP_HALT_AT = 8;
 
 /** Tools whose repeated, identical calls are legitimate: messaging, questions and bookkeeping. */
-const EXEMPT = new Set(["agent", "askUser", "backlog", "backlogPlan", "coordinate"]);
+const EXEMPT = new Set(["agent", "askUser", "backlog", "backlogPlan", "coordinate", "sendMessage"]);
 /**
  * A shell command that waits (polling a job, a log, a port) is expected to repeat: `sleep`, `wait` or `watch` run as a
  * command (at the start or after `;`, `&&`, `||`, `|`), or `tail -f`. The words inside an argument do not count.
@@ -60,7 +60,7 @@ export function loopNote(tool: string, count: number, failed: boolean, at: LoopC
  * The call's identity: its tool and arguments without any `reason`, at any depth. `reason` is the model's free text
  * about the goal and is reworded on a retry of the same call. Undefined for a call the guard never counts.
  */
-function loopCallKey(toolName: string, input: unknown): string | undefined {
+export function loopCallKey(toolName: string, input: unknown): string | undefined {
 	if (EXEMPT.has(toolName)) return undefined;
 	const args = asRecord(input);
 	if (toolName === "memory" && memoryMutation(args)) return undefined;

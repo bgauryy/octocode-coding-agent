@@ -7,13 +7,13 @@ flowchart LR
   E[Editor or ACP client] -->|octocode --mode acp| B[Octocode broker]
   B --> W1[Worker: session 1]
   B --> W2[Worker: session 2]
-  O[Octocode agent tool, transport acp] -->|stdio| P[Peer agent: Codex, Claude, Gemini, another Octocode]
+  O[Octocode `/agents external` or an `agent` runner task] -->|stdio| P[Peer agent: Codex, Claude, Gemini, another Octocode]
 ```
 
 | Direction | What                                            | Entry                                                |
 | --------- | ----------------------------------------------- | ---------------------------------------------------- |
 | Inbound   | An editor or other ACP client controls Octocode | `octocode --mode acp`                                |
-| Outbound  | Octocode prompts another agent                  | `agent` tool, `type: "external"`, `transport: "acp"` |
+| Outbound  | Octocode prompts another agent                  | `/agents external`, or `agent` with `runner` |
 
 Stdio is the only transport (ACP's HTTP transport is still a draft). Diagnostics go to stderr.
 
@@ -74,14 +74,13 @@ ACP cannot reach a running process: the client launches the agent and owns its s
 
 ## Connect from Octocode to another agent
 
-The global `externalAgents` setting is on by default; an explicit `false` disables agent-initiated external connections and runner tasks for new sessions. Installed runner tasks check sign-in when used. Call `agent` with flat fields and real absolute paths:
+The global `externalAgents` setting is on by default; an explicit `false` disables agent-initiated external connections and runner tasks for new sessions. Installed runner tasks check sign-in when used. Call `externalAgent` with real absolute paths:
 
 ```json
 {
-	"type": "external",
-	"externalAction": "connect",
+	"action": "connect",
 	"transport": "acp",
-	"connection": "peer",
+	"id": "peer",
 	"vendor": "octocode",
 	"command": "/absolute/path/to/octocode",
 	"args": ["--mode", "acp"],
@@ -90,7 +89,7 @@ The global `externalAgents` setting is on by default; an explicit `false` disabl
 }
 ```
 
-Then `{"type":"external","externalAction":"prompt","connection":"peer","promptText":"Reply with ACK.","timeoutMs":120000,"reason":"Check the peer reply"}`. Reuse `peer` to keep its context; finish with `disconnect`. Up to eight connections at once.
+Then `{"action":"prompt","id":"peer","text":"Reply with ACK.","timeoutMs":120000,"reason":"Check the peer reply"}`. Reuse `peer` to keep its context; finish with `disconnect`. Up to eight connections at once.
 
 | Topic            | Behaviour                                                                                                                                                                                                                                                                                                                                                                             |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

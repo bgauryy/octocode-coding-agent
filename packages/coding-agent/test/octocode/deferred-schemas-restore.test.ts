@@ -103,6 +103,7 @@ describe("schemas of deferred tools after a compaction", () => {
 		const api = asSetup({
 			getAllTools: () => [plan, search] as never,
 			getActiveTools: () => ["models", "mcp__octocode__localSearch"],
+			getSettings: () => ({}),
 			sendMessage: (message: Record<string, unknown>, options: unknown) => void sent.push({ message, options }),
 		});
 		const context: unknown[] = [];
@@ -112,6 +113,7 @@ describe("schemas of deferred tools after a compaction", () => {
 			sessionManager: {
 				getBranch: () => branch.map((message) => ({ type: "message", message })),
 				buildSessionProjection: () => ({
+					messages: context,
 					entries: context.map((message) => ({ sourceEntry: { id: "e" }, messages: [message] })),
 				}),
 			},

@@ -180,7 +180,7 @@ describe("agent tool with a scripted child", () => {
 				"--model",
 				"faux/model:medium",
 				"--tools",
-				"read,bash,file,agent,notify,archive,memory,skill,mcp,mcp__*",
+				"read,bash,file,agent,coordinate,sendMessage,notify,archive,memory,skill,mcp,mcp__*",
 				"--exclude-tools",
 				"browser",
 			]),

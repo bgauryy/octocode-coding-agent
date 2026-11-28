@@ -188,7 +188,7 @@ describe("installed MCP and skills through the native SDK", () => {
 					(context) => {
 						turns.push(context);
 						const names = getCurrentTools(context.messages).map((tool) => tool.name);
-						expect(names).toEqual(expect.arrayContaining(["file", "agent", "archive"]));
+						expect(names).toEqual(expect.arrayContaining(["file", "coordinate", "sendMessage", "archive"]));
 						// Browsing defaults to the browser MCP server (docs/native-features.md); no role has a native `browser` tool.
 						expect(names).not.toContain("browser");
 						// Every child keeps `bash` (SHELL_TOOLS); a read-only role's permission layer refuses its mutations.

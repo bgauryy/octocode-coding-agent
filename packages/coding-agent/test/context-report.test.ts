@@ -313,3 +313,21 @@ it("warns when one MCP server's instructions or the context files pass 1% of the
 		harness.cleanup();
 	}
 });
+
+it("reports queued context-only messages before they enter the projection", async () => {
+	const harness = await createHarness();
+	const { session } = harness;
+	const streaming = vi.spyOn(session, "isStreaming", "get").mockReturnValue(true);
+	try {
+		const before = session.sessionManager.getBranch().length;
+		await session.sendCustomMessage(
+			{ customType: "test-recovery", content: "Queued recovery".repeat(100), display: false },
+			{ triggerTurn: false },
+		);
+		expect(session.sessionManager.getBranch()).toHaveLength(before);
+		expect(session.getContextUsage()?.pendingTokens).toBeGreaterThan(0);
+	} finally {
+		streaming.mockRestore();
+		harness.cleanup();
+	}
+});

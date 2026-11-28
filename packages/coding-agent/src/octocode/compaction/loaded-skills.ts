@@ -15,6 +15,7 @@ import { carriedRecords } from "./saved-results.ts";
 
 /** The compaction `details` key that carries the skills into the next summary; a tool result lists the skills it delivered under it too. */
 export const LOADED_SKILLS_DETAILS = "loadedSkills";
+export const RESTORED_SKILLS_TYPE = "octocode-restored-skills";
 
 /** A carried skill is dropped once this many compactions in a row summarized no load of it. */
 export const SKILL_POINTER_COMPACTIONS = 2;
@@ -35,6 +36,18 @@ export const SKILL_BLOCK = /<skill name="([^"\n]*)" location="([^"\n]*)">\n[\s\S
 /** The skills whose whole text `text` holds (a `SKILL_BLOCK`); a catalog line naming a skill and its file is not one. */
 export function skillBlocksIn(text: string): Set<string> {
 	return new Set([...text.matchAll(SKILL_BLOCK)].map(([, name]) => name));
+}
+
+/** Bodies actually visible to the model; recovery pointers and cut excerpts are not complete instructions. */
+export function shownSkills(messages: readonly unknown[]): Set<string> {
+	const shown = new Set<string>();
+	for (const message of messages) {
+		if (!isRecord(message) || message.isError === true) continue;
+		if (!["user", "toolResult", "custom"].includes(String(message.role))) continue;
+		const cut = isRecord(message.details) && Array.isArray(message.details.cut) ? message.details.cut : [];
+		for (const name of skillBlocksIn(contentText(message.content))) if (!cut.includes(name)) shown.add(name);
+	}
+	return shown;
 }
 
 /** A skill that fits one Recovery bullet: `splitSummary` removes that section by its one-line shape. */
@@ -65,7 +78,7 @@ export function skillsOf(message: unknown): LoadedSkill[] {
 			? [{ name: message.details.name, location: message.details.location }]
 			: [];
 	}
-	if (message.role !== "user") return [];
+	if (message.role !== "user" && !(message.role === "custom" && message.customType === RESTORED_SKILLS_TYPE)) return [];
 	return [...contentText(message.content).matchAll(SKILL_BLOCK)].map(([, name, location]) => ({ name, location }));
 }
 

@@ -77,8 +77,15 @@ export async function showProviderDetail(
 		if (!disabled)
 			actions.set("Set as default provider for new chats", {
 				run: async () => {
-					await host.session.settingsManager.saveDefaultModelSelection(id, undefined);
-					host.showStatus(`Saved global default provider: ${name}. New chats use its preferred model.`);
+					const settings = host.session.settingsManager;
+					const pinnedProvider = settings.getDefaultProvider();
+					const pinnedModel = settings.getDefaultModel();
+					await settings.saveDefaultModelSelection(id, undefined);
+					const replaced =
+						pinnedModel !== undefined && pinnedProvider !== undefined
+							? ` It replaced the pinned default model ${pinnedProvider}/${pinnedModel}.`
+							: "";
+					host.showStatus(`Saved global default provider: ${name}. New chats use its preferred model.${replaced}`);
 				},
 			});
 		actions.set("Choose a model for this chat", { run: () => host.showModelSelector(`${id}/`), leaves: true });

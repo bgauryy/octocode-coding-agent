@@ -217,7 +217,7 @@ describe("subagents", () => {
 			started ? `${process.pid} ${started}` : String(process.pid),
 		);
 		// The user's command hooks stay in the main session unless the profile opts in.
-		expect(subagentProcessEnv(undefined, { OCTOCODE_SUBAGENT_HOOKS: "1", PATH: "/bin" })).not.toHaveProperty(
+		expect(subagentProcessEnv(undefined, { OCTOCODE_SUBAGENT_HOOKS: "all", PATH: "/bin" })).not.toHaveProperty(
 			"OCTOCODE_SUBAGENT_HOOKS",
 		);
 		expect(subagentProcessEnv(undefined, { PATH: "/bin" }).PATH).toBe("/bin");
@@ -242,7 +242,7 @@ describe("subagents", () => {
 			name: "researcher",
 			description: "Reads code",
 			prompt: "Be precise.",
-			tools: "read,grep,bash,file,agent,notify,archive,memory,skill,mcp,mcp__*",
+			tools: "read,grep,bash,file,agent,coordinate,sendMessage,notify,archive,memory,skill,mcp,mcp__*",
 			hash: expect.stringMatching(/^[0-9a-f]{16}$/),
 		});
 		const args = buildAgentArgs(profile, "anthropic/claude", SESSION);
@@ -258,7 +258,7 @@ describe("subagents", () => {
 			"--model",
 			"anthropic/claude",
 			"--tools",
-			"read,grep,bash,file,agent,notify,archive,memory,skill,mcp,mcp__*",
+			"read,grep,bash,file,agent,coordinate,sendMessage,notify,archive,memory,skill,mcp,mcp__*",
 		]);
 		expect(args).not.toContain("--append-system-prompt");
 	});
@@ -306,7 +306,19 @@ describe("subagents", () => {
 			"--session-id",
 			SESSION.id,
 			"--tools",
-			["bash", "file", "agent", "notify", "archive", "memory", "skill", "mcp", ...localResearchTools()]
+			[
+				"bash",
+				"file",
+				"agent",
+				"coordinate",
+				"sendMessage",
+				"notify",
+				"archive",
+				"memory",
+				"skill",
+				"mcp",
+				...localResearchTools(),
+			]
 				.map((name) => `+${name}`)
 				.join(","),
 			"--exclude-tools",

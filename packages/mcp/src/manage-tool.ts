@@ -7,7 +7,7 @@ import { formatMcpTool, type McpToolListing } from "./inspection.ts";
 const INTENTS = ["list", "tools", "resources", "read", "restart", "stop"] as const;
 type Intent = (typeof INTENTS)[number];
 
-/** Intents earlier versions accepted; a call or replayed session that still names one learns what replaces it. */
+/** Intents that no longer exist, with what to do instead; the schema's bare enum error alone would not say. */
 const REMOVED_INTENTS: Record<string, string> = {
 	status: "use list (add server for one server)",
 	connect: "use restart, which also starts a stopped or failed server",
@@ -16,8 +16,8 @@ const REMOVED_INTENTS: Record<string, string> = {
 };
 
 function assertCurrentIntent(intent: unknown): void {
-	const replacement = typeof intent === "string" ? REMOVED_INTENTS[intent] : undefined;
-	if (replacement) throw new Error(`The mcp intent "${intent as string}" was removed: ${replacement}.`);
+	const instead = typeof intent === "string" ? REMOVED_INTENTS[intent] : undefined;
+	if (instead) throw new Error(`The mcp intent "${intent as string}" was removed: ${instead}.`);
 }
 
 /** The `server` the `mcp` tool's `tools` intent reads a deferred native tool through; a configured server of this name wins. */
@@ -91,7 +91,8 @@ const ManageSchema = Type.Object({
 	intent: Type.Unsafe<Intent>({ type: "string", enum: [...INTENTS] }),
 	server: Type.Optional(
 		Type.String({
-			description: "Required for server operations. Omit for list or to inspect a named native tool.",
+			description:
+				"Required for server operations. Omit for list or to inspect a named native tool, only one listed as loaded on demand.",
 		}),
 	),
 	tool: Type.Optional(Type.String({ description: "tools: name for schema" })),
@@ -191,7 +192,7 @@ export function createMcpManageTool(operations: McpManageOperations): McpToolDef
 		promptSnippet: "Inspect tool schemas and server status, load deferred tools, or read MCP resources",
 		description: `list shows server status and errors. tools lists tools or returns one tool's full schema when you name it. For invalid arguments, check that schema before retrying. resources lists resources and URI templates. To read a resource link, use read with its originating server and URI. restart reconnects a failed server (cooldown ${MCP_RESTART_COOLDOWN_MS / 1000}s). stop disconnects it.`,
 		parameters: ManageSchema,
-		// A removed intent fails the schema's enum with a bare list; this names its replacement instead.
+		// A removed intent fails the schema enum with a bare list; this names its replacement instead.
 		prepareArguments(args) {
 			assertCurrentIntent((args as { intent?: unknown } | null)?.intent);
 			return args as Static<typeof ManageSchema>;

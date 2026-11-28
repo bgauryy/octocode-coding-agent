@@ -396,7 +396,7 @@ describe("Native features through the SDK", () => {
 		peer.join("peer reviewer");
 		expect(peer.lock(["held.txt"], "review").ok).toBe(true);
 		const replies = [
-			calls(agentCall("coordinate", { action: "join", joinGoal: "main" })),
+			calls(agentCall("coordinate", { action: "join", goal: "main" })),
 			calls(agentCall("coordinate", { action: "lock", paths: ["held.txt", "mine.txt"] })),
 			calls(
 				nativeCall("file", {

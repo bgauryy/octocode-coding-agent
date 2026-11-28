@@ -28,7 +28,7 @@ export interface Handoff {
 export type HandItem = (child: string, ref: string, ctx: FeatureContext) => Handoff;
 
 /**
- * `agent` `message` with `item`: hands the item to the one running child `to` names, then sends the message with the
+ * `sendMessage` with `item`: hands the item to the one running child `to` names, then sends the message with the
  * item's notice in front. A failed send takes the item back from the child (a claim the hand-over made stays with this
  * session). The reply ends with what the hand-over did: the claim, the child's context fill, shared paths.
  */

@@ -142,16 +142,16 @@ describe("done on an important item", () => {
 		expect(notes(t.store())).toMatch(/QA Changes required.*src\/a\.ts:4 drops the error/s);
 	});
 
-	it("returns to the backlog on Verification incomplete: claim released, findings noted", async () => {
+	it("stays ongoing on Verification incomplete: claim kept, findings noted, same fix-then-done text", async () => {
 		const t = setup();
 		await t.open();
 		t.answer(verdict("Verification incomplete", ["no test exercises the failure path"]));
 		await expect(t.call({ op: "done", id: "B1", completion: DONE })).rejects.toThrow(
-			/B1 was not completed: QA could not verify it.*no test exercises the failure path/s,
+			/B1 was not completed: QA could not verify it.*no test exercises the failure path.*stays ongoing: fix these, then mark it done again/s,
 		);
 		const item = t.store().get("B1")!;
-		expect(item.state).toBe("backlog");
-		expect(item.assignee).toBeUndefined();
+		expect(item.state).toBe("ongoing");
+		expect(item.assignee).toBeDefined();
 		expect(notes(t.store())).toMatch(/QA Verification incomplete.*no test exercises the failure path/s);
 	});
 

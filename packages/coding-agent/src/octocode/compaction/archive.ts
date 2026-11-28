@@ -13,7 +13,7 @@ import {
 } from "../history/archive.ts";
 import { isStaleSessionError, stringList } from "../shared/util.ts";
 import { ENTRY_IDS_SOURCE } from "../history/archive/segments.ts";
-import { entryIndex, firstUserLine, isoTime, renderMessages } from "./archive/render.ts";
+import { firstUserLine, isoTime, renderMessages } from "./archive/render.ts";
 import { asRecord, isRecord } from "@octocodeai/octocode-contracts/guards";
 import { shownLine } from "../sessions/store.ts";
 
@@ -63,7 +63,6 @@ interface Pending {
 	messages: unknown[];
 	/** The session entry id of each of `messages`, from the preparation; absent for a preparation that carried none. */
 	entryIds?: Array<string | undefined>;
-	entryOf: (message: unknown) => string | undefined;
 }
 
 /**
@@ -95,7 +94,6 @@ export class ArchiveCapture {
 			firstKeptEntryId: preparation.firstKeptEntryId,
 			...(leaf ? { leaf } : {}),
 			messages,
-			entryOf: entryIndex(event.branchEntries),
 		};
 	}
 
@@ -150,7 +148,7 @@ export class ArchiveCapture {
 				...(pending.leaf ? { leaf: pending.leaf } : {}),
 				...(pending.entryIds ? { entryIds: ENTRY_IDS_SOURCE } : {}),
 			},
-			renderMessages(pending.messages, pending.entryIds ?? pending.entryOf),
+			renderMessages(pending.messages, pending.entryIds),
 		);
 	}
 }

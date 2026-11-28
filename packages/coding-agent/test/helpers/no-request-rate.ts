@@ -1,7 +1,7 @@
 import { beforeAll } from "vitest";
 
 /**
- * The product default (12 requests per session and provider per minute) would make any test that scripts more than 12
+ * The product default (20 requests per session and provider per minute) would make any test that scripts more than 20
  * faux requests in a minute wait for the window. The harness runs with the limit off unless a test sets
  * `requestsPerMinute` itself; `request-rate.test.ts` drives the real limit through its own host.
  *

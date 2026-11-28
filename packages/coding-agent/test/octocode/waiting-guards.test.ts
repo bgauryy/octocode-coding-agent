@@ -237,7 +237,7 @@ describe("a waiting-only final text of a child with pending work", () => {
 		const { report, state } = run([
 			userTurn,
 			reply("Done: the review is below."),
-			start("agent", { type: "message", to: "parent", replyRequired: true, message: "which schema?" }),
+			start("sendMessage", { to: "parent", replyRequired: true, message: "which schema?" }),
 			userTurn,
 			reply("Waiting for the parent's reply."),
 			userTurn,
@@ -248,7 +248,7 @@ describe("a waiting-only final text of a child with pending work", () => {
 	});
 
 	it("ends a requested reply only on its own answer; an FYI message starts no wait", () => {
-		const fyi = run([start("agent", { type: "message", to: "all", message: "fyi" })]);
+		const fyi = run([start("sendMessage", { to: "all", message: "fyi" })]);
 		expect(fyi.state.waits).toBe(0);
 		const mail = (...messages: Array<Record<string, unknown>>) => ({
 			type: "message_end",
@@ -258,14 +258,14 @@ describe("a waiting-only final text of a child with pending work", () => {
 			{
 				type: "tool_execution_start",
 				toolCallId: "c1",
-				toolName: "agent",
-				args: { type: "message", to: "parent", replyRequired: true },
+				toolName: "sendMessage",
+				args: { to: "parent", replyRequired: true },
 			},
 			{
 				type: "tool_execution_end",
 				toolCallId: "c1",
-				toolName: "agent",
-				args: { type: "message", to: "parent", replyRequired: true },
+				toolName: "sendMessage",
+				args: { to: "parent", replyRequired: true },
 				result: { details: { id: 7, to: ["wily-ink"] } },
 			},
 		];
@@ -312,8 +312,8 @@ describe("a waiting-only final text of a child with pending work", () => {
 			{
 				type: "tool_execution_start",
 				toolCallId: "c1",
-				toolName: "agent",
-				args: { type: "message", to: "parent", replyRequired: true },
+				toolName: "sendMessage",
+				args: { to: "parent", replyRequired: true },
 			},
 			{
 				type: "message_end",

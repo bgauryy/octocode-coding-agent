@@ -6,6 +6,7 @@
  */
 
 import { compactionThresholdTokens } from "../compaction/settings.ts";
+import { estimateTokens } from "../compaction/tokens.ts";
 import {
 	type AgentMessage,
 	type AgentState,
@@ -215,6 +216,10 @@ export abstract class AgentSessionState {
 		);
 		return {
 			...usage,
+			pendingTokens: this._c.inputs.pendingCustomMessages.reduce(
+				(sum, message) => sum + estimateTokens(message, model),
+				0,
+			),
 			compactionThreshold: compactionThresholdTokens(usage.contextWindow, settings),
 		};
 	}

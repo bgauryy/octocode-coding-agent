@@ -62,14 +62,16 @@ describe("leaving a session with running work", () => {
 		Object.assign(ctx, { mode: "rpc" });
 		await fake.fire("session_start", { type: "session_start", reason: "startup" }, ctx);
 		ctx.ui.selects.push("Allow once", "Allow once");
-		const agent = fake.tools.get("agent");
-		const call = (fields: Record<string, unknown>) =>
-			agent.execute("external-guard", { type: "external", ...fields }, undefined, undefined, ctx);
+		// `/agents external` is the one way in: the model has no external tool.
+		const call = async (fields: Record<string, unknown>) => {
+			await fake.commands.get("agents")!.handler(`external ${JSON.stringify(fields)}`, ctx);
+			return { note: ctx.ui.notes.at(-1)?.message ?? "" };
+		};
 		try {
 			expect(
 				await call({
-					externalAction: "connect",
-					connection: "peer",
+					action: "connect",
+					id: "peer",
 					transport: "acp",
 					vendor: "fixture",
 					command: process.execPath,
@@ -80,12 +82,9 @@ describe("leaving a session with running work", () => {
 					],
 					cwd,
 				}),
-			).toMatchObject({ details: { id: "peer" } });
-			expect(
-				await call({ externalAction: "prompt", connection: "peer", promptText: "work", timeoutMs: 1000 }),
-			).toMatchObject({
-				isError: true,
-				details: { execution: "uncertain" },
+			).toMatchObject({ note: expect.stringContaining("peer") });
+			expect(await call({ action: "prompt", id: "peer", text: "work", timeoutMs: 1000 })).toMatchObject({
+				note: expect.stringMatching(/uncertain|timed out/iu),
 			});
 			const questions: string[] = [];
 			Object.assign(ctx.ui, {
@@ -104,13 +103,13 @@ describe("leaving a session with running work", () => {
 				"Stop 1 external prompt and start a new session?",
 				"Stop 1 external prompt and fork?",
 			]);
-			await call({ externalAction: "cancel", connection: "peer" });
+			await call({ action: "cancel", id: "peer" });
 			expect(
 				await decide(fake, "session_before_switch", { type: "session_before_switch", reason: "new" }, ctx),
 			).toBeUndefined();
 			expect(questions).toHaveLength(2);
 		} finally {
-			await call({ externalAction: "disconnect", connection: "peer" });
+			await call({ action: "disconnect", id: "peer" });
 			await fake.emit("session_shutdown", { type: "session_shutdown" }, ctx);
 		}
 	});

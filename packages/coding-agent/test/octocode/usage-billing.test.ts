@@ -1,6 +1,6 @@
 /**
  * Who paid for each spend is stored on its entry when it is appended and read back by every surface through one
- * function (`entryBilling`): the footer's `Σ`, the web's spend split, `subagents.maxCost` and `/usage` (N5).
+ * function (`entryBilling`): the footer's `Σ`, the web's spend split, `limits.cost.max` and `/usage` (N5).
  */
 import path from "node:path";
 import type { Usage } from "@octocodeai/octocode-ai";
@@ -120,9 +120,9 @@ describe("who paid, stored when the spend is written", () => {
 
 		expect(entries.reduce((sum, entry) => sum + meteredCost(entry, facts), 0)).toBe(10);
 		const f = fakeHost();
-		vi.spyOn(f.api.settings, "get").mockReturnValue({ subagents: { maxCost: 9 } });
+		vi.spyOn(f.api.settings, "get").mockReturnValue({ limits: { cost: { max: 9 } } });
 		expect(() => refuseOverLimit(f.api, ctx, { running: new Map(), live: new Map() })).toThrow(
-			/spent \$10\.00, and subagents\.maxCost is \$9\.00/,
+			/spent \$10\.00, and limits\.cost\.max is \$9\.00/,
 		);
 
 		const footer = fakeHost();

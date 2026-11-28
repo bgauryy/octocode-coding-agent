@@ -38,7 +38,7 @@ const waitFor = (file: string): Step => ({
 	args: { command: `for i in $(seq 1 1200); do [ -f ${JSON.stringify(file)} ] && break; sleep 0.1; done` },
 });
 const mark = (file: string): Step => ({ tool: "bash", args: { command: `touch ${JSON.stringify(file)}` } });
-const list: Step = { tool: "agent", args: { type: "coordinate", action: "list" } };
+const list: Step = { tool: "coordinate", args: { action: "list" } };
 const isolated = (profile: string, goal: string, task: string): Step => ({
 	tool: "agent",
 	args: { type: "task", background: true, isolate: true, profile, goal, task },
@@ -66,7 +66,7 @@ describe("isolated children on one team", () => {
 			mark(gate("researcher-joined")),
 			waitFor(gate("implementer-sent")),
 			// The implementer's message is the first in this database: a reply names it.
-			{ tool: "agent", args: { type: "message", replyTo: 1, message: "reply from the researcher" } },
+			{ tool: "sendMessage", args: { replyTo: 1, message: "reply from the researcher" } },
 			message("parent", "hello coordinator from the researcher", { wake: true }),
 			mark(gate("researcher-sent")),
 			waitFor(gate("coordinator-replied")),

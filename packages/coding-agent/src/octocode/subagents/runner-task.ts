@@ -10,14 +10,14 @@ import type { Runners } from "./runner-port.ts";
 import type { Team } from "../team/session.ts";
 
 /** Task fields that belong to an Octocode child: a runner has its own tools, skills and session, so they do not apply. */
-const NATIVE_ONLY = ["skills", "mcp", "profile", "headless", "maxRequests"] as const;
+const NATIVE_ONLY = ["skills", "mcp", "profile", "maxRequests"] as const;
 
 /** The `runner` field of a task, declared when an installed runnable CLI is available in this session. */
 export const runnerField = (ids: readonly string[]) =>
 	Type.Optional(
 		StringEnum(ids, {
 			description:
-				"Installed vendor CLI with its own model/sign-in (checked when used; plan or metered key). No skills, mcp, profile, headless or maxRequests; resume continues its own CLI session where the vendor supports it.",
+				"Installed vendor CLI with its own model/sign-in (checked when used; plan or metered key). No skills, servers, profile or maxRequests; resume continues its own CLI session where the vendor supports it.",
 		}),
 	);
 
@@ -32,7 +32,10 @@ export function runnerPlan(params: Record<string, unknown>, runners: Runners | u
 			`Runner ${runner} is unavailable in this session${runners?.ids.length ? `; available: ${runners.ids.join(", ")}` : ""}. Check /providers (External agents), then start a new session to discover installed runners.`,
 		);
 	const native = NATIVE_ONLY.filter((field) => params[field] !== undefined);
-	if (native.length) throw new Error(`A runner task does not take ${native.join(", ")}.`);
+	if (native.length)
+		throw new Error(
+			`A runner task does not take ${native.map((field) => (field === "mcp" ? "servers" : field)).join(", ")}.`,
+		);
 	const model = typeof params.model === "string" && params.model.trim() ? params.model.trim() : undefined;
 	return { profile: undefined, route: { model: model ? `${runner}/${model}` : runner, via: `runner ${runner}` } };
 }

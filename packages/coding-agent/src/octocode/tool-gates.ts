@@ -2,7 +2,6 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import type { FeatureSetup, ToolAnnotations, ToolCallEvent } from "../core/features/index.ts";
 import { renderPrompt } from "../core/prompt-template.ts";
-import { agentOperation } from "./native/tools/agent/tool.ts";
 import type { Permission } from "./permission/ask.ts";
 import { permissionGate } from "./permission/gate.ts";
 import { classify } from "./permission/gate/classify.ts";
@@ -155,7 +154,7 @@ export function registerToolGates(
 				refresh: (ctx) => sourcePolicy.refresh(ctx),
 				reserved: invariants,
 			},
-		})(timerOperation(agentOperation(event)), ctx, prior, event);
+		})(timerOperation(event), ctx, prior, event);
 	const bodies: GateStepBodies = {
 		loop,
 		"plan-mode": async (event) => planning?.gate(event),

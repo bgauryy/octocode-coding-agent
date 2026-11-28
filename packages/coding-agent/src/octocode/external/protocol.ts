@@ -8,7 +8,7 @@ export const PROMPT_TIMEOUT_MS = { min: 1000, max: 600_000 } as const;
 export const promptTimeoutValid = (ms: number): boolean =>
 	Number.isInteger(ms) && ms >= PROMPT_TIMEOUT_MS.min && ms <= PROMPT_TIMEOUT_MS.max;
 
-export const ExternalParamsSchema = Type.Object(
+const ExternalParamsSchema = Type.Object(
 	{
 		action: StringEnum(["list", "connect", "prompt", "cancel", "disconnect"] as const, {
 			description:
@@ -46,8 +46,7 @@ export const ExternalParamsSchema = Type.Object(
 export type ExternalParams = Static<typeof ExternalParamsSchema>;
 
 export function parseExternalParams(value: unknown): ExternalParams {
-	if (!Check(ExternalParamsSchema, value))
-		throw new Error('Invalid agent external input; use the schema of `agent` type "external".');
+	if (!Check(ExternalParamsSchema, value)) throw new Error("Invalid external input.");
 	const input = value;
 	for (const [name, field] of Object.entries(input)) {
 		if (typeof field === "string" && !field.trim()) throw new Error(`${name} must be non-empty.`);

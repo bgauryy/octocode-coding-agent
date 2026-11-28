@@ -31,7 +31,7 @@ export interface Segment {
 	messages: number;
 	/** The session entry that was the branch's leaf when the compaction began: segments of different `/tree` branches differ here. */
 	leaf?: string;
-	/** `session-entries` when every message heading's entry id is the persisted entry id carried from the compaction's preparation; absent in segments written before that, whose ids were derived by role and time. */
+	/** `session-entries` when every message heading's entry id is the persisted entry id carried from the compaction's preparation; absent in a segment whose ids were not persisted: its headings are not anchors. */
 	entryIds?: typeof ENTRY_IDS_SOURCE;
 }
 

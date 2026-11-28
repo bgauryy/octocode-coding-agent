@@ -2,21 +2,18 @@ import { renderPrompt } from "../../core/prompt-template.ts";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { estimateProjectedContextTokens } from "../../core/compaction/index.ts";
 import type { SetupPick, FeatureContext, SessionBeforeCompactEvent } from "../../core/features/index.ts";
 import { firstGap, type LineRange, lineCount } from "../files/coverage.ts";
 import { contextReads, RESTORED_FILES_TYPE, seenFiles, type WorkedFile } from "../files/reads.ts";
 import type { FileGuard } from "../files/tool/guard.ts";
 import { sha256 } from "@octocodeai/octocode-common/atomic-file";
 import { canonicalPath } from "@octocodeai/octocode-common/canonical-path";
-import { CHARS_PER_TOKEN } from "@octocodeai/octocode-ai/utils/estimate";
 import { isRecord } from "@octocodeai/octocode-contracts/guards";
 import type { CompactionThinking } from "../../core/compaction/settings.ts";
 import { covers, shownRanges } from "./restore-shown.ts";
 import { type Outline, outlineOf } from "./restore-outline.ts";
 import { restoreLimits, type RestoreLimits, RESTORE_TOTAL_CHARS } from "./restore-limits.ts";
-import { limitsFor } from "./limits.ts";
-import { autoCompactAt } from "../shared/tokens.ts";
+import { restorationBudget } from "./restore-budget.ts";
 import { isStaleSessionError } from "../shared/util.ts";
 import { cutText } from "@octocodeai/octocode-common/text";
 import { RESTORE_MAX_BYTES, sameStamp, type Stamp, textOf } from "./restore-read.ts";
@@ -286,22 +283,12 @@ export interface PendingRestore {
 export async function deliverRestoredFiles(
 	api: SetupPick<"session", "sendMessage"> & SetupPick<"settings", "get">,
 	pending: readonly WorkedFile[],
-	ctx: Pick<FeatureContext, "cwd" | "sessionManager"> & Partial<Pick<FeatureContext, "model">>,
+	ctx: Pick<FeatureContext, "cwd" | "sessionManager"> & Partial<Pick<FeatureContext, "model" | "getContextUsage">>,
 	budget: number,
 	thinking?: CompactionThinking,
 	contextHeld: ReadonlySet<string> = new Set(),
 ): Promise<PendingRestore | undefined> {
-	let total = budget;
-	if (ctx.model && Number.isFinite(ctx.model.contextWindow) && ctx.model.contextWindow > 0) {
-		const tokens = estimateProjectedContextTokens(
-			ctx.sessionManager.buildSessionProjection(),
-			ctx.sessionManager.getBranch(),
-		).tokens;
-		// The trigger the session compacts at (`limits.compaction`), as every other caller reads it.
-		const remaining =
-			autoCompactAt(ctx.model, thinking, limitsFor({ settings: api.settings }, ctx.model).compaction) - tokens;
-		total = Math.min(total, Math.max(0, Math.floor(remaining * CHARS_PER_TOKEN)));
-	}
+	const total = restorationBudget(api, ctx, budget, thinking);
 	const reads = contextReads(ctx);
 	const restored = restoreFiles(
 		pending,

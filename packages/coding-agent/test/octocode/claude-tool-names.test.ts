@@ -29,7 +29,9 @@ const RULE_NAMES: Record<string, string[]> = {
 	find: ["Glob"],
 	ls: ["LS"],
 	web: ["WebFetch", "WebSearch"],
-	agent: ["Agent", "agent.message", "agent.coordinate"],
+	agent: ["Agent"],
+	coordinate: ["agent.coordinate"],
+	sendMessage: ["agent.message"],
 };
 
 describe("Claude Code tool names", () => {

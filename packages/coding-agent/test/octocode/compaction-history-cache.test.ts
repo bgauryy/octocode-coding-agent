@@ -112,17 +112,10 @@ describe("compaction cache after context changes", () => {
 		expect(historyPrefixRewritten(manager)).toBe(false);
 	});
 
-	it("does not invalidate cached tool text for an equivalent string replacement", () => {
+	it("does not invalidate cached tool text for a string replacement stored as a text block", () => {
 		const { manager, evidence } = setup();
 		manager.appendContextEdit(evidence, { content: "Original file evidence." });
 		expect(historyPrefixRewritten(manager)).toBe(false);
-		// Earlier records can hold the string form that the projection normalizes to text blocks.
-		const branch = manager
-			.getBranch()
-			.map((entry) =>
-				entry.type === "context_edit" ? { ...entry, replacement: { content: "Original file evidence." } } : entry,
-			);
-		expect(historyPrefixRewritten({ getBranch: () => branch })).toBe(false);
 	});
 
 	it("does not request an early summary when history changed after the cached reply", async () => {

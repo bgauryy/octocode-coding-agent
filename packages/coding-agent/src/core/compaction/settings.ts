@@ -21,7 +21,11 @@ export interface CompactionModel {
 export interface CompactionLimits {
 	trigger?: number;
 	keepRecent?: number;
+	summaryChars?: number;
 }
+
+/** The characters a compaction summary is asked to stay under, and held to, when `limits.compaction.summaryChars` names none. */
+export const DEFAULT_SUMMARY_CHARS = 20_000;
 
 /** The share of the window kept as recent messages when `limits.compaction.keepRecent` names none. */
 const KEEP_RECENT_SHARE = 0.1;
@@ -91,8 +95,9 @@ export function builtInCompactionSettings(
 	limits?: CompactionLimits,
 ) {
 	const defaults = SETTINGS_DEFAULTS.compaction;
+	const summaryChars = limits?.summaryChars === undefined ? {} : { summaryChars: limits.summaryChars };
 	const window = model?.contextWindow;
-	if (window === undefined || !Number.isFinite(window) || window <= 0) return { ...defaults };
+	if (window === undefined || !Number.isFinite(window) || window <= 0) return { ...defaults, ...summaryChars };
 	const base = Math.min(defaults.reserveTokens, Math.max(1, Math.floor(window / 8)));
 	const need = thinkingBudgetTokens(model, thinking) + ANSWER_ROOM_TOKENS + CONTEXT_CLAMP_TOKENS;
 	const sixth = Math.floor(window / 6);
@@ -111,6 +116,7 @@ export function builtInCompactionSettings(
 			: { triggerTokens: Math.max(tokensOfWindow(limits.trigger, window), 2 * keepRecentTokens) }),
 		reserveTokens: Math.max(base, Math.min(wanted, sixth)),
 		keepRecentTokens,
+		...summaryChars,
 	};
 }
 

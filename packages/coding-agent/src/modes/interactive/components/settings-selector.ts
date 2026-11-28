@@ -1,6 +1,7 @@
 import { Container, getCapabilities, type SettingItem } from "@octocodeai/octocode-tui";
 import { SettingsListView } from "./settings-list-view.ts";
 import { formatHttpIdleTimeoutMs, HTTP_IDLE_TIMEOUT_CHOICES } from "../../../core/http-dispatcher.ts";
+import { SETTINGS_DEFAULTS } from "../../../core/settings-defaults.ts";
 import { CACHE_WARMING_MODES } from "../../../core/settings-manager.ts";
 import { DynamicBorder } from "../../../theme/dynamic-border.ts";
 import { keyText } from "../../../theme/theme-tui-helpers.ts";
@@ -14,6 +15,16 @@ import {
 import { ThemeSubmenu } from "./settings-selector/theme-submenu.ts";
 import type { SettingsCallbacks, SettingsConfig } from "./settings-selector/types.ts";
 import { WarningSettingsSubmenu } from "./settings-selector/warnings-submenu.ts";
+
+const requestsLabel = (limit: number): string => (limit === 0 ? "off" : String(limit));
+
+/** The limits the list cycles through; the current one is always among them, even when it is custom. */
+function requestsChoices(current: number): string[] {
+	const limits = [...new Set([0, 5, 10, SETTINGS_DEFAULTS.requestsPerMinute, 30, 60, 120, current])]
+		.filter((limit) => Number.isInteger(limit) && limit >= 0)
+		.sort((a, b) => a - b);
+	return limits.map(requestsLabel);
+}
 
 export type { SettingsCallbacks, SettingsConfig } from "./settings-selector/types.ts";
 
@@ -72,6 +83,13 @@ export class SettingsSelectorComponent extends Container {
 				description: "off; streaming while the agent runs; idle also between runs while continuation stays profitable",
 				currentValue: config.cacheWarmingMode,
 				values: [...CACHE_WARMING_MODES],
+			},
+			{
+				id: "requests-per-minute",
+				label: "Requests per minute",
+				description: `Most requests one session sends to one provider per minute (default ${SETTINGS_DEFAULTS.requestsPerMinute}; off removes the limit). A models.json limit wins. Saved where the current value comes from: the workspace if it sets one, else global settings.`,
+				currentValue: requestsLabel(config.requestsPerMinute),
+				values: requestsChoices(config.requestsPerMinute),
 			},
 			{
 				id: "hide-thinking",

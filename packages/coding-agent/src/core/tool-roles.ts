@@ -21,6 +21,8 @@ export const ROLE_VARIANT_ORDER = [
 	"memory",
 	"askUser",
 	"agent",
+	"coordinate",
+	"sendMessage",
 	"models",
 	"compact",
 ];

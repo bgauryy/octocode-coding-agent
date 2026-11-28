@@ -1,10 +1,10 @@
-import type { ModelCost } from "@octocodeai/octocode-ai";
+import { activeRates, type Api, type Model } from "@octocodeai/octocode-ai";
+import { price } from "../../core/cache-warmer/economics.ts";
 
 /**
  * Whether compacting at a finished backlog item pays. A compaction frees the history beyond what it keeps; every later
- * request then reads fewer tokens. It costs one summary request (which reads the whole context), the summary itself and,
- * on a caching provider, a cache write of what is kept. Prices are per million tokens; a price a model does not state
- * (0 or missing) follows a fixed ratio to its input price, itself 1 when not stated.
+ * request then reads fewer tokens. It costs one summary request and the incremental rewrite of the retained history, summary and recovery.
+ * Whole-request pricing preserves context tiers and time-limited rates. Unknown input prices use token equivalents.
  */
 
 /** Cached reads, cache writes and output relative to the input price, for models that state none. */
@@ -14,26 +14,18 @@ const MAX_EXPECTED_REQUESTS = 50;
 /** The largest summary the estimate assumes, in tokens; a short history gets a tenth of itself. */
 const SUMMARY_TOKENS_MAX = 4_000;
 
-type Cost = Partial<Pick<ModelCost, "input" | "output" | "cacheRead" | "cacheWrite">> | undefined;
-
-interface Prices {
-	input: number;
-	read: number;
-	write: number;
-	output: number;
-}
-
-function priced(value: number | undefined, fallback: number): number {
-	return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback;
-}
-
-function pricesOf(cost: Cost, cached: boolean): Prices {
-	const input = priced(cost?.input, 1);
+/** Missing catalog prices use token equivalents; known zero rates remain zero. */
+function pricedModel(model: Model<Api>): Model<Api> {
+	const rates = model.cost && activeRates(model.cost);
+	if (rates && rates.input > 0) return model;
 	return {
-		input,
-		read: cached ? priced(cost?.cacheRead, input * FALLBACK_RATIO.cacheRead) : input,
-		write: cached ? priced(cost?.cacheWrite, input * FALLBACK_RATIO.cacheWrite) : 0,
-		output: priced(cost?.output, input * FALLBACK_RATIO.output),
+		...model,
+		cost: {
+			input: 1,
+			cacheRead: FALLBACK_RATIO.cacheRead,
+			cacheWrite: FALLBACK_RATIO.cacheWrite,
+			output: FALLBACK_RATIO.output,
+		},
 	};
 }
 
@@ -46,7 +38,9 @@ export interface DoneGainInput {
 	keepTokens: number;
 	/** Whether the provider reads this session's prefix from a cache. */
 	cached: boolean;
-	cost: Cost;
+	model: Model<Api>;
+	/** Estimated recovery content appended after the summary. */
+	restoredTokens?: number;
 	/** Requests the session is expected to make while the freed history would have been read. */
 	expectedRequests: number;
 }
@@ -64,11 +58,26 @@ export interface DoneGain {
 export function doneGain(input: DoneGainInput): DoneGain {
 	const historyTokens = Math.max(0, input.tokens - input.fixedTokens);
 	const kept = Math.min(input.keepTokens, historyTokens);
-	const freed = historyTokens - kept;
 	const summary = Math.min(SUMMARY_TOKENS_MAX, Math.floor(historyTokens / 10));
-	const price = pricesOf(input.cost, input.cached);
-	const estCost = input.tokens * price.read + summary * price.output + (kept + summary) * price.write;
-	const estSaving = freed * price.read;
+	const recovered = Math.max(0, input.restoredTokens ?? 0);
+	const after = input.fixedTokens + kept + summary + recovered;
+	const freed = Math.max(0, input.tokens - after);
+	const model = pricedModel(input.model);
+	const read = (tokens: number) => price(model, input.cached ? { cacheRead: tokens } : { input: tokens });
+	// Price complete requests: a shorter context can cross a catalog pricing tier.
+	const estSaving = Math.max(0, read(input.tokens) - read(after)) * 1e6;
+	const summaryCost = price(model, {
+		...(input.cached ? { cacheRead: input.tokens } : { input: input.tokens }),
+		output: summary,
+	});
+	const rewrite = kept + summary + recovered;
+	const rewriteCost = input.cached
+		? price(model, {
+				cacheRead: input.fixedTokens,
+				...(activeRates(model.cost).cacheWrite > 0 ? { cacheWrite: rewrite } : { input: rewrite }),
+			}) - read(after)
+		: 0;
+	const estCost = (summaryCost + Math.max(0, rewriteCost)) * 1e6;
 	return { historyTokens, freed, estCost, estSaving, pays: estSaving * input.expectedRequests > estCost };
 }
 

@@ -1,7 +1,7 @@
 import { type FeatureSetup, readsMessagesOnly } from "../../../core/features/index.ts";
 import { resolveToolPath } from "../../shared/home.ts";
 import { modelLookup, optionalString, unpricedModel } from "../../shared/util.ts";
-import { isRecord } from "@octocodeai/octocode-contracts/guards";
+import { errorMessage, isRecord } from "@octocodeai/octocode-contracts/guards";
 import { unjoinedAgent } from "../edits.ts";
 import { modelRoute } from "../identity.ts";
 import type { Team } from "../session.ts";
@@ -106,8 +106,10 @@ export function registerTeamEvents(
 				event.toolName,
 				files.map((file) => resolveToolPath(ctx.cwd, file)),
 			);
-		} catch {
-			// A missing record only makes `coordinate changes` less complete.
+		} catch (error) {
+			// The tool result stands; the missing record only makes `coordinate changes` less complete, which the user is told.
+			const text = `An edit could not be recorded for \`coordinate changes\`: ${errorMessage(error)}`;
+			ctx.ui.notify(text, "warning");
 		}
 	});
 	// `provider/id:thinking`: `coordinate list` and the panel show every agent's route and effort, so a coordinator sees what each child runs on.

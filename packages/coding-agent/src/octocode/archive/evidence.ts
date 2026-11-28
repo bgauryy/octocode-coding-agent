@@ -12,7 +12,7 @@ import { historySessions } from "../history/transcripts.ts";
 
 /**
  * The one bounded, scoped read of an anchor, for the `archive` tool, the terminal and the web. An anchor resolves only
- * inside the caller's history scope; a foreign session, a legacy segment (its ids were derived, not persisted), an
+ * inside the caller's history scope; a foreign session, a segment whose header does not declare persisted entry ids, an
  * entry the segment does not hold and any other anchor that cannot be verified read as `missing`, never as another
  * session's text or "the latest". Retention-removed segments read as `expired`.
  */

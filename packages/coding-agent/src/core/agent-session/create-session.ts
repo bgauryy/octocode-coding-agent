@@ -120,6 +120,7 @@ export async function createSessionFromServices(
 	const { sessionManager } = options;
 	// Every request of this runtime (turns, compaction, cache warming) reads the live setting for providers models.json leaves unset.
 	modelRuntime.defaultRequestsPerMinute = () => settingsManager.getRequestsPerMinute();
+	modelRuntime.defaultSharedRequestsPerMinute = () => settingsManager.getRequestsPerMinuteShared();
 
 	// Check if session has existing data to restore
 	const existingSession = sessionManager.buildSessionContext();
@@ -157,8 +158,6 @@ export async function createSessionFromServices(
 			isContinuing: hasExistingSession,
 			defaultProvider: settingsManager.getDefaultProvider(),
 			defaultModelId: settingsManager.getDefaultModel(),
-			defaultThinkingLevel: settingsManager.getDefaultThinkingLevel(),
-			modelThinkingLevels: settingsManager.getAllModelThinkingLevels(),
 			providerModels: settingsManager.getProviderModels(),
 			unattended: options.unattended,
 			modelRuntime,

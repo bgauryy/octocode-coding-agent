@@ -152,7 +152,9 @@ export function names(tool: string): string[] {
 		bash: process.platform === "win32" ? ["Bash", "PowerShell"] : ["Bash"],
 		powershell: ["PowerShell"],
 		file: ["Write", "Edit", "Delete"],
-		agent: ["Agent", "agent.message", "agent.coordinate"],
+		agent: ["Agent"],
+		coordinate: ["agent.coordinate"],
+		sendMessage: ["agent.message"],
 	};
 	return [...(extras[tool] ?? CLAUDE_TOOL_NAMES[tool] ?? [tool])];
 }

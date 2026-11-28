@@ -117,7 +117,15 @@ describe("profile selectors against native Octocode tool exposure", () => {
 			}));
 			const active = new Set(session.getActiveToolNames());
 			expect([...active]).toEqual(
-				expect.arrayContaining(["file", "agent", "notify", "archive", "memory", ...localResearchTools()]),
+				expect.arrayContaining([
+					"file",
+					"coordinate",
+					"sendMessage",
+					"notify",
+					"archive",
+					"memory",
+					...localResearchTools(),
+				]),
 			);
 			if (fields.tools === "web,mcp__example__lookup") {
 				expect(active.has("mcp__example__lookup")).toBe(true);
@@ -135,7 +143,9 @@ describe("profile selectors against native Octocode tool exposure", () => {
 				defaults?.length === 1 &&
 				defaults[0] === "read"
 			) {
-				expect([...active]).toEqual(expect.arrayContaining(["agent", "notify", "archive", "memory"]));
+				expect([...active]).toEqual(
+					expect.arrayContaining(["coordinate", "sendMessage", "notify", "archive", "memory"]),
+				);
 				// Without a `-bash` entry the child gets the shell even when its parent's defaults have none.
 				expect(active.has("bash")).toBe(fields.tools === undefined);
 			}
@@ -212,7 +222,7 @@ describe("bundled roles", () => {
 		const lean = loadProfiles(tmp(), tmp(), false, {}).get("lean");
 		expect(lean?.lean).toBe(true);
 		for (const tool of ["bash", "file"]) expect(profileSelectsTool(lean, tool, defaults), tool).toBe(true);
-		expect(profileSelectsTool(lean, "agent", defaults), "agent").toBe(true);
+		for (const tool of ["coordinate", "sendMessage"]) expect(profileSelectsTool(lean, tool, defaults), tool).toBe(true);
 		for (const tool of ["notify", "archive", "memory", "skill", "mcp"])
 			expect(profileSelectsTool(lean, tool, defaults), tool).toBe(false);
 	});

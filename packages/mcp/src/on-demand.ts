@@ -33,9 +33,17 @@ function sessionOf(state: McpFeatureState): OnDemandSession {
 
 const keyOf = (server: string, tool: string): string => `${server}\0${tool}`;
 
-/** Whether the configuration gives the tool on-demand exposure (it may still be `deferred` in this session). */
-const configuredOnDemand = (entry: McpServerEntry, tool: string): boolean =>
-	configuredMcpToolExposure(entry.config, tool) === "onDemand";
+/**
+ * Whether the configuration gives the tool on-demand exposure (it may still be `deferred` in this session), or leaves it
+ * open and its role's use has demoted it (`demotedTools`): it is then listed by name and description only. A tool the
+ * configuration names by pattern, tool or server `exposure` is never demoted.
+ */
+const configuredOnDemand = (state: McpFeatureState, entry: McpServerEntry, tool: string): boolean => {
+	const configured = configuredMcpToolExposure(entry.config, tool);
+	return (
+		configured === "onDemand" || (configured === undefined && state.demotedTools().has(recentToolKey(entry.name, tool)))
+	);
+};
 
 /** Read the session model's transport: a model switch to one without in-place additions declares every unloaded tool deferred. */
 export function setOnDemandModel(state: McpFeatureState, model: unknown): void {
@@ -75,7 +83,7 @@ export function loadedOnDemand(state: McpFeatureState, server: string): Readonly
  * one the session loaded or called (`loadOnDemand`) is declared in full.
  */
 export function isOnDemand(state: McpFeatureState, entry: McpServerEntry, tool: string, name: string): boolean {
-	if (!configuredOnDemand(entry, tool)) return false;
+	if (!configuredOnDemand(state, entry, tool)) return false;
 	const session = sessionOf(state);
 	if (session.requiresInitialDeclaration || session.loaded.has(keyOf(entry.name, tool))) return false;
 	const active = state.api.tools.getActive();

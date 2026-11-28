@@ -70,7 +70,7 @@ describe("backlog version", () => {
 		t.store().update("B1", { priority: 0 }, OTHER);
 		const version = t.store().get("B1")!.version;
 		await expect(t.call({ op: "note", id: "B1", note: "progress", version: version - 1 })).rejects.toThrow(
-			`B1 changed elsewhere (now version ${version}): get it, then retry.`,
+			`B1 changed elsewhere (now version ${version}).`,
 		);
 		await expect(t.call({ op: "edit", items: [{ id: "B1", title: "Stale", version: version - 1 }] })).rejects.toThrow(
 			/changed elsewhere/,

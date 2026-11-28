@@ -23,6 +23,7 @@ import type { McpServerEntry } from "./config.ts";
 import { MCP_DEFER_ROLES_ENV, MCP_RECENT_TOOLS_ENV } from "@octocodeai/octocode-common/env";
 import { configuredMcpToolExposure } from "./servers.ts";
 import { MCP_MANAGE_TOOL_NAME } from "@octocodeai/octocode-common/mcp-names";
+import type { UsageSnapshotOptions } from "@octocodeai/octocode-common/usage-counts";
 
 /** What `describe` defers of one server: tools the configuration defers, and tools the auto budget may defer. */
 export interface McpDeferral {
@@ -74,6 +75,23 @@ export const DEFAULT_MCP_PROMOTED_BYTES = 8192;
 export const promotionBudget = (value: unknown): number =>
 	typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : DEFAULT_MCP_PROMOTED_BYTES;
 
+/** The options of a tier snapshot (`usageTiers`) for a session of install `version`: the budget and thresholds the settings name. */
+export function usageTierOptions(
+	settings: { mcpPromotedBytes?: unknown; toolDemoteMaxRate?: unknown; toolFullMinRate?: unknown } | undefined,
+	version?: string,
+): UsageSnapshotOptions {
+	const rate = (value: unknown): number | undefined =>
+		typeof value === "number" && value >= 0 && value <= 1 ? value : undefined;
+	const demoteMaxRate = rate(settings?.toolDemoteMaxRate);
+	const fullMinRate = rate(settings?.toolFullMinRate);
+	return {
+		...(version === undefined ? {} : { version }),
+		budget: promotionBudget(settings?.mcpPromotedBytes),
+		...(demoteMaxRate === undefined ? {} : { demoteMaxRate }),
+		...(fullMinRate === undefined ? {} : { fullMinRate }),
+	};
+}
+
 /** Whether the setting defers by use (`recent` or `usage`), so the caller knows to supply the in-use set. */
 export const defersByRecentUse = (setting: unknown): boolean => setting === "recent" || setting === "usage";
 
@@ -104,6 +122,8 @@ export function deferralOf(
 	recent: ReadonlySet<string> = new Set(),
 	/** On-demand tools this session declared in full (`loadedOnDemand`). */
 	loaded: ReadonlySet<string> = new Set(),
+	/** `usage`: the promoted tools their role's use declares in full (`recentToolKey`). */
+	full: ReadonlySet<string> = new Set(),
 ): McpDeferral {
 	if (!activeTools.includes(MCP_MANAGE_TOOL_NAME)) return { deferred: new Set() };
 	const fallback = parseSetting(setting);
@@ -129,8 +149,11 @@ export function deferralOf(
 			continue;
 		}
 		const roleDeferred = byRole.has(tool) && configuredMcpToolExposure(serverWide, tool) === undefined;
-		// `usage` promotes nothing to a full schema: an open tool is declared thin, used often or not.
-		const thin = fallback === "deferred" || fallback === "usage" || (fallback === "recent" && !inUse);
+		// `usage` declares an open tool thin unless its role's use is high enough for the full schema (`full`).
+		const thin =
+			fallback === "deferred" ||
+			(fallback === "usage" && !full.has(recentToolKey(entry.name, tool))) ||
+			(fallback === "recent" && !inUse);
 		if (configured === "deferred" || roleDeferred || (configured === undefined && thin)) deferred.add(tool);
 		else if (configured === undefined) open.add(tool);
 	}

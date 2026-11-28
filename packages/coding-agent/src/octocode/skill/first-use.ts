@@ -1,14 +1,9 @@
 import type { FeatureContext, FeatureSetup } from "../../core/features/index.ts";
-import { agentCall } from "../child-sessions/agent-call.ts";
-import {
-	carriedLoadedSkills,
-	LOADED_SKILLS_DETAILS,
-	loadedSkills,
-	skillBlocksIn,
-} from "../compaction/loaded-skills.ts";
+import { LOADED_SKILLS_DETAILS, shownSkills, skillBlocksIn } from "../compaction/loaded-skills.ts";
 import { asRecord } from "@octocodeai/octocode-contracts/guards";
 import type { SkillCatalog } from "./catalog.ts";
 import { loadSkill } from "./load.ts";
+import { contextMessages } from "../files/reads.ts";
 
 /**
  * A skill whose rules the model needs before it first uses a tool. The first successful use in a session delivers the
@@ -28,28 +23,28 @@ interface FirstUse {
 export const SUBAGENTS_SKILL = "octocode-subagents";
 
 const FIRST_USES: readonly FirstUse[] = [
-	// Starting a child, a resume included; messaging, coordinating and the external types do not brief one.
-	{ tool: "agent", skill: SUBAGENTS_SKILL, covers: (input) => agentCall(input).type === "task" },
+	// Starting a child, a resume included; messaging, coordinating and the external tools do not brief one.
+	{ tool: "agent", skill: SUBAGENTS_SKILL, covers: () => true },
 	{ tool: "backlogPlan", skill: "octocode-backlog", covers: (input) => input.op === "add" || input.op === "edit" },
 ];
 
 /** Whether the model already holds `name`: in the conversation (before any compaction too) or in the system prompt. */
 function held(name: string, ctx: Pick<FeatureContext, "sessionManager" | "getSystemPrompt">): boolean {
-	const branch = ctx.sessionManager.getBranch();
-	const messages = branch.flatMap((entry) => (entry.type === "message" ? [entry.message] : []));
-	if (loadedSkills(messages, carriedLoadedSkills(branch)).some((skill) => skill.name === name)) return true;
+	if (shownSkills(contextMessages(ctx).map((entry) => entry.message)).has(name)) return true;
 	return skillBlocksIn(ctx.getSystemPrompt()).has(name);
 }
 
 export function registerSkillFirstUse(api: FeatureSetup, catalog: SkillCatalog): void {
 	// Results of one message are recorded after all of them ran: this session's deliveries bridge that gap.
-	let delivered: { sessionId: string; names: Set<string> } | undefined;
+	let delivered: { sessionId: string; leaf: string | null; names: Set<string> } | undefined;
 	api.bus.on("tool_result", async (event, ctx) => {
 		if (event.isError || event.parentToolCallId) return undefined;
 		const use = FIRST_USES.find((candidate) => candidate.tool === event.toolName && candidate.covers(event.input));
 		if (!use) return undefined;
 		const sessionId = ctx.sessionManager.getSessionId();
-		if (delivered?.sessionId !== sessionId) delivered = { sessionId, names: new Set() };
+		const leaf = ctx.sessionManager.getLeafId();
+		if (delivered?.sessionId !== sessionId || delivered.leaf !== leaf)
+			delivered = { sessionId, leaf, names: new Set() };
 		if (delivered.names.has(use.skill) || held(use.skill, ctx)) return undefined;
 		// A session that cannot load the skill (not installed, or reserved for the user) has nothing to deliver.
 		const entry = catalog

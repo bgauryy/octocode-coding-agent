@@ -12,6 +12,10 @@ const CompactionLimits = Type.Optional(
 			keepRecent: Amount(
 				"The newest conversation kept word for word across a compaction: a share of the working window (up to 0.25) or a token count (above 1, at most a quarter of the window). Default: 10% of the window, at least 20,000 tokens.",
 			),
+			summaryChars: Count(
+				1000,
+				"Characters a compaction summary is asked to stay under (each update prunes and merges the earlier one) and is held to: the lowest-priority sections are cut first, never the goal, rules, decisions or where work stopped. Default 20,000.",
+			),
 		},
 		{ additionalProperties: false },
 	),

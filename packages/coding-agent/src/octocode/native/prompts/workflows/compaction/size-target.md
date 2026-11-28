@@ -1,1 +1,1 @@
-Keep your text under about {{tokens}} tokens. Consolidate older entries. Condense finished work to one line each.
+Keep your text under about {{chars}} characters. Prune and merge: fold older entries into the points still needed, keep every decision and standing rule, and cut finished work to one line each or drop it.

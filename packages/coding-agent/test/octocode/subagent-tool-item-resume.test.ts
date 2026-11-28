@@ -100,7 +100,7 @@ describe("a child bound to a backlog item", () => {
 		const backlog = openBacklog(s.ctx, { isSubagent: false });
 		backlog.store.add({ ...READY, title: "work", state: "todo", createdBy: "user" });
 		backlog.store.update("B1", { state: "ongoing" }, { id: "session-test" });
-		const result = await s.run({ task: "edit a file", isolate: true, item: "B1" });
+		const result = await s.run({ task: "edit a file", isolate: "worktree", item: "B1" });
 		const id = result.details.id as string;
 		const ref = `refs/octocode/${id}`;
 		expect(result.content[0].text).toContain(`Linked ${ref} on B1.`);
@@ -194,7 +194,7 @@ describe("a message to a finished subagent", () => {
 	}, 30_000);
 
 	it("keeps refusing an isolated child and a vendor runner's child", async () => {
-		for (const input of [{ isolate: true }, { runner: "codex" }]) {
+		for (const input of [{ isolate: "worktree" }, { runner: "codex" }]) {
 			const { s, id } = await finishedChild(input);
 			try {
 				const before = lingerReports(s).length;

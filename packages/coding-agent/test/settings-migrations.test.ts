@@ -79,4 +79,37 @@ describe("settings migrations at load", () => {
 		settings.setExternalAgents(true);
 		expect(isRunnerActive(settings, "codex")).toBe(false);
 	});
+
+	describe("subagents.maxCost became limits.cost.max", () => {
+		const migrated = () => JSON.parse(fs.readFileSync(globalFile(), "utf8"));
+
+		it("copies the value once and drops the old key", () => {
+			fs.writeFileSync(globalFile(), JSON.stringify({ subagents: { maxCost: 3, maxChildren: 2 } }));
+			open();
+			expect(migrated()).toEqual({ subagents: { maxChildren: 2 }, limits: { cost: { max: 3 } } });
+			const after = fs.readFileSync(globalFile(), "utf8");
+			open();
+			expect(fs.readFileSync(globalFile(), "utf8")).toBe(after);
+		});
+
+		it("keeps the lower of two values and removes an emptied subagents block", () => {
+			fs.writeFileSync(
+				globalFile(),
+				JSON.stringify({ subagents: { maxCost: 5 }, limits: { cost: { max: 2, warnAt: 1 } } }),
+			);
+			open();
+			expect(migrated()).toEqual({ limits: { cost: { max: 2, warnAt: 1 } } });
+			fs.writeFileSync(globalFile(), JSON.stringify({ subagents: { maxCost: 1 }, limits: { cost: { max: 4 } } }));
+			open();
+			expect(migrated()).toEqual({ limits: { cost: { max: 1 } } });
+		});
+
+		it("refuses a project file's key with a warning naming the new one, and leaves the file alone", () => {
+			const text = JSON.stringify({ subagents: { maxCost: 3 } });
+			fs.writeFileSync(projectFile(), text);
+			const settings = open(true);
+			expect(fs.readFileSync(projectFile(), "utf8")).toBe(text);
+			expect(settings.drainWarnings().some((warning) => warning.message.includes("limits.cost.max"))).toBe(true);
+		});
+	});
 });

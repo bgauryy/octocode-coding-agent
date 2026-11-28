@@ -2,7 +2,6 @@ import { type JsonObject, validateToolArguments } from "@octocodeai/octocode-ai"
 import type { TSchema } from "typebox";
 import type { ToolDefinition } from "../../../../core/features/index.ts";
 import { errorMessage, isRecord } from "@octocodeai/octocode-contracts/guards";
-import { agentCall } from "../../../child-sessions/agent-call.ts";
 import { declaresReason } from "../../../shared/reason.ts";
 import { addUsage, emptyUsage } from "../../../shared/util.ts";
 
@@ -89,7 +88,7 @@ export async function runBatch(
 	const announce = () =>
 		call.onUpdate?.({
 			content: [{ type: "text", text: [...latest].map(([index, text]) => `#${index + 1} ${text}`).join("\n") }],
-			details: { agentType: "task", batch: [] },
+			details: { batch: [] },
 		});
 	// Each entry's goal, its own or the batch default: a row names it whether the entry ran, was refused or crashed.
 	const goals = batchGoals(fields);
@@ -98,17 +97,17 @@ export async function runBatch(
 		const goal = goals[index] ?? "(no goal)";
 		const foreign = Object.keys(entry).filter((field) => !allowed.has(field));
 		if (foreign.length > 0) throw new Error(`does not take ${foreign.join(", ")}.`);
-		const own = agentCall({ type: "task", ...merged }).input;
+		const own: Fields = { ...merged };
 		if (reason !== undefined && own.reason === undefined && declaresReason(tool.parameters)) own.reason = reason;
 		const entryId = `${id}#${index + 1}`;
 		let input: Fields;
 		try {
 			input = validateToolArguments(
-				{ name: "agent task", description: tool.description, parameters: tool.parameters },
-				{ type: "toolCall", id: entryId, name: "agent task", arguments: own as JsonObject },
+				{ name: "agent", description: tool.description, parameters: tool.parameters },
+				{ type: "toolCall", id: entryId, name: "agent", arguments: own as JsonObject },
 			);
 		} catch (error) {
-			throw new Error(`Invalid agent task call. ${errorMessage(error)}`, { cause: error });
+			throw new Error(`Invalid agent call. ${errorMessage(error)}`, { cause: error });
 		}
 		const result = await tool.execute(
 			entryId,
@@ -148,7 +147,6 @@ export async function runBatch(
 		...(usage ? { usage } : {}),
 		content: [{ type: "text", text }],
 		details: {
-			agentType: "task",
 			...(outcomes.some((each) => isRecord(each.details) && each.details.unpriced === true) ? { unpriced: true } : {}),
 			batch: outcomes.map(({ goal, ok, isError, details, text: message }) => ({
 				goal,

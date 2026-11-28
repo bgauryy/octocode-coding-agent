@@ -33,7 +33,7 @@ export function contextText({ used, window }: ChildContext): string {
 }
 
 /** The paths `item` shares with `other`: equal, or one inside the other. */
-function sharedPaths(item: Pick<Item, "paths">, other: Pick<Item, "paths"> | undefined): string[] {
+export function sharedPaths(item: Pick<Item, "paths">, other: Pick<Item, "paths"> | undefined): string[] {
 	if (!other) return [];
 	const inside = (a: string, b: string) => {
 		const rel = path.relative(path.normalize(b), path.normalize(a));
@@ -45,7 +45,7 @@ function sharedPaths(item: Pick<Item, "paths">, other: Pick<Item, "paths"> | und
 type HandRuns = Pick<AgentRuns, "running" | "items" | "live" | "handed">;
 
 /**
- * `agent` `message` with `item`: hands a backlog item to `child`, a running subagent this session started, so work that
+ * `sendMessage` with `item`: hands a backlog item to `child`, a running subagent this session started, so work that
  * belongs with what it already holds goes to it instead of a new child. The item is checked as for a delegation (not an
  * epic, not finished, not held by another session, no open prerequisite) and claimed for this session when unheld; an
  * item another running or reachable child serves is refused. The child may then update it besides its start item, until

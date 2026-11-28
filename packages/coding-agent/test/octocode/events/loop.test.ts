@@ -61,13 +61,9 @@ describe("the loop's state machine", () => {
 			for (const input of LOOP_INPUTS) expect(LOOP_STATES).toContain(nextState(state, input));
 	});
 
-	it("runs idle → running → nudged → stopping → locked → draining → idle", () => {
+	it("runs idle → running → locked → draining → idle", () => {
 		let state = nextState("idle", "run_start");
 		expect(state).toBe("running");
-		state = nextState(state, "nudge");
-		expect(state).toBe("nudged");
-		state = nextState(state, "stop");
-		expect(state).toBe("stopping");
 		state = nextState(state, "lock");
 		expect(state).toBe("locked");
 		state = nextState(state, "unlock");
@@ -77,7 +73,11 @@ describe("the loop's state machine", () => {
 
 	it("keeps a lock through a late run end", () => {
 		expect(nextState("locked", "run_end")).toBe("locked");
-		expect(nextState("stopping", "run_end")).toBe("stopping");
+	});
+
+	it("lists only states and inputs a caller can reach", () => {
+		expect([...LOOP_STATES]).toEqual(["idle", "running", "locked", "draining"]);
+		expect([...LOOP_INPUTS]).toEqual(["run_start", "run_end", "lock", "unlock", "drained"]);
 	});
 });
 
@@ -322,20 +322,6 @@ describe("the event loop", () => {
 		expect(sent).toHaveLength(0);
 		loop.unlock();
 		expect(carries(sent[0])).toEqual(["event"]);
-	});
-
-	it("delivers nothing at a settle that follows a hard stop", () => {
-		const { wake, sent, loop } = rig();
-		loop.signal("run_start");
-		loop.signal("stop");
-		wake(jobExit("j1"), "finished");
-		loop.input("later", "user");
-		loop.stepBoundary();
-		expect(loop.settle()).toBe(false);
-		expect(sent).toHaveLength(0);
-		loop.lock();
-		loop.unlock();
-		expect(sent).toHaveLength(1);
 	});
 
 	it("drops an event whose dedupe key was already logged", async () => {

@@ -10,7 +10,7 @@ export const USER_NOTICE_CHANNEL = "octocode:user-notice";
  * - `compaction_lifted`: a compaction dropped standing rules or decisions the summaries carried;
  * - `memory_update`: a memory pass changed a memory file;
  * - `model_stalled`: the model request has been quiet long enough to tell the user;
- * - `spend_limit`: a `subagents` limit (`maxCost`, `maxChildren`) refused a new subagent.
+ * - `spend_limit`: `subagents.maxChildren` or `limits.cost.max` refused a new subagent.
  */
 type UserNoticeType = "compaction_lifted" | "memory_update" | "model_stalled" | "spend_limit";
 

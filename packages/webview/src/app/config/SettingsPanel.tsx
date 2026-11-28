@@ -1,5 +1,6 @@
 import type { ConfigSetting, ConfigSnapshot } from "@octocodeai/octocode-contracts/config";
 import { Badge } from "../ui/primitives.tsx";
+import { RequestLimitEditor } from "./RequestLimitEditor.tsx";
 import { SettingEditor, type SaveSetting } from "./SettingEditor.tsx";
 
 const SOURCE_LABELS = { global: "Global", workspace: "Workspace", default: "Default" } as const;
@@ -14,6 +15,7 @@ function SettingRow({ setting }: { setting: ConfigSetting }) {
 				) : (
 					<code>{typeof setting.value === "string" ? setting.value : JSON.stringify(setting.value)}</code>
 				)}
+				{typeof setting.default === "number" && <span className="muted">default {setting.default}</span>}
 				<Badge tone={setting.source === "workspace" ? "accent" : "neutral"}>
 					<span className="visually-hidden">Source: </span>
 					{SOURCE_LABELS[setting.source]}
@@ -67,6 +69,14 @@ export function SettingsPanel({
 					save={save}
 					workspace={workspace}
 					modelsPath={snapshot.modelsPath}
+				/>
+			)}
+			{save && typeof setting("requestsPerMinute").default === "number" && (
+				<RequestLimitEditor
+					key={`limit-${workspace?.id ?? ""}`}
+					setting={setting("requestsPerMinute")}
+					save={save}
+					workspace={workspace}
 				/>
 			)}
 		</section>

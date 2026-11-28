@@ -46,6 +46,8 @@ const entriesOf = (messages: Array<Record<string, unknown>>) =>
 
 const preparation = (messages: unknown[], turnPrefix: unknown[] = [], firstKeptEntryId = "keep") => ({
 	firstKeptEntryId,
+	messageEntryIds: messages.map((_, index) => `m${index}`),
+	turnPrefixEntryIds: turnPrefix.map((_, index) => `m${messages.length + index}`),
 	messagesToSummarize: messages,
 	turnPrefixMessages: turnPrefix,
 	tokensBefore: 90_000,
@@ -160,7 +162,7 @@ describe("the archive writer", () => {
 			"### toolResult · 2026-05-01T10:02:00Z · entry m2",
 			"### custom (octocode-restored-files) · 2026-05-01T10:03:00Z · entry m3",
 			"### bashExecution · 2026-05-01T10:04:00Z · entry m4",
-			"### user · 2026-05-01T10:06:00Z",
+			"### user · 2026-05-01T10:06:00Z · entry m5",
 		]);
 		// User and assistant text verbatim; tool call with name and JSON arguments; thinking skipped.
 		expect(text).toContain("Please fix the login redirect.");
@@ -396,7 +398,10 @@ describe("hostile message text in the archive", () => {
 	it("still reads a segment written without entry ids", () => {
 		const messages = [user("old", 0)];
 		const archive = new ArchiveCapture();
-		archive.capture({ preparation: preparation(messages), branchEntries: entriesOf(messages) } as never);
+		archive.capture({
+			preparation: { ...preparation(messages), messageEntryIds: undefined },
+			branchEntries: entriesOf(messages),
+		} as never);
 		archive.write(compactionEntry(), "s", summaryLabel(""), "octocode-default");
 		expect(readSegments()[0]?.entryIds).toBeUndefined();
 		expect(fs.readFileSync(segmentPath(1)!, "utf8")).not.toContain("Message entry ids");

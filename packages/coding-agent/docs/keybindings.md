@@ -203,17 +203,17 @@ On native Windows, `app.suspend` has no default because Windows terminals do not
 
 ### Models and Thinking
 
-| Keybinding id             | Default                                     | Description                                                                                                                                     |
-| ------------------------- | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `app.model.select`        | `ctrl+l`                                    | Open model selector                                                                                                                             |
-| `app.model.cycleForward`  | `ctrl+p`                                    | Cycle to next model                                                                                                                             |
-| `app.model.cycleBackward` | `shift+ctrl+p` (`alt+p` on Windows and WSL) | Cycle to previous model                                                                                                                         |
-| `app.models.save`         | `ctrl+s`                                    | In `/model`: switch this chat and save the model as the default (a trusted project asks: this project or global). In model shortcuts: save them |
-| `app.models.details`      | `alt+i`                                     | Toggle model identifiers, billing, pricing and cache details; PgUp/PgDn scroll                                                                  |
-| `app.models.preferred`    | `ctrl+p` (model details open)               | Set the highlighted model as its provider's preferred model                                                                                     |
-| `app.thinking.cycle`      | `shift+ctrl+t` (`alt+t` on Windows and WSL) | Cycle thinking level (`shift+tab` cycles the permission mode instead)                                                                           |
-| `app.thinking.save`       | `ctrl+s`                                    | Save current thinking level to settings                                                                                                         |
-| `app.thinking.toggle`     | `ctrl+t`                                    | Collapse or expand thinking blocks                                                                                                              |
+| Keybinding id             | Default                                     | Description                                                                                                                                                                           |
+| ------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `app.model.select`        | `ctrl+l`                                    | Open model selector                                                                                                                                                                   |
+| `app.model.cycleForward`  | `ctrl+p`                                    | Cycle to next model                                                                                                                                                                   |
+| `app.model.cycleBackward` | `shift+ctrl+p` (`alt+p` on Windows and WSL) | Cycle to previous model                                                                                                                                                               |
+| `app.models.save`         | `ctrl+s`                                    | In `/model`: "make default": switch this chat and save its provider and model together as the default (a trusted project asks: this project or global). In model shortcuts: save them |
+| `app.models.details`      | `alt+i`                                     | Toggle model identifiers, billing, pricing and cache details; PgUp/PgDn scroll                                                                                                        |
+| `app.models.preferred`    | `alt+s` (model details open)                | Set the highlighted model as its provider's preferred model                                                                                                                           |
+| `app.thinking.cycle`      | `shift+ctrl+t` (`alt+t` on Windows and WSL) | Cycle thinking level (`shift+tab` cycles the permission mode instead)                                                                                                                 |
+| `app.thinking.save`       | `ctrl+s`                                    | Save current thinking level to settings                                                                                                                                               |
+| `app.thinking.toggle`     | `ctrl+t`                                    | Collapse or expand thinking blocks                                                                                                                                                    |
 
 In the model selector, `tui.editor.cursorLeft` and `tui.editor.cursorRight` (`left`/`right`, `ctrl+b`/`ctrl+f`) switch the shown provider: all providers, then each provider in turn. The line under the search box names the provider shown.
 

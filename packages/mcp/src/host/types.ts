@@ -189,7 +189,15 @@ export interface McpFeatureApi {
 	};
 	commands: { register(name: string, options: McpRegisteredCommand): void };
 	renderers: { tool(resolver: McpToolRendererResolver): void };
-	settings: { get?(): { mcpPresentation?: McpPresentationMode; mcpExposure?: string; mcpPromotedBytes?: number } };
+	settings: {
+		get?(): {
+			mcpPresentation?: McpPresentationMode;
+			mcpExposure?: string;
+			mcpPromotedBytes?: number;
+			toolDemoteMaxRate?: number;
+			toolFullMinRate?: number;
+		};
+	};
 	resources: { getSkillDirectories(): string[] };
 	mcpServers: {
 		register(name: string, config: McpServerConfig, options?: { inherited?: boolean }): void;

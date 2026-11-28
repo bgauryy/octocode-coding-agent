@@ -23,7 +23,7 @@ describe("instructions agree with the tools their recipient receives", () => {
 							type: "toolCall",
 							id: "isolated-call",
 							name: "agent",
-							arguments: { type: "task", isolate: true, background: true, task: "Read an isolated fixture" },
+							arguments: { isolate: "worktree", background: true, task: "Read an isolated fixture" },
 						},
 					],
 				},
@@ -86,13 +86,9 @@ describe("instructions agree with the tools their recipient receives", () => {
 
 	it("keeps the child agent tool from starting agents and the runner field from naming absent tools", () => {
 		for (const child of contexts.filter((context) => context.kind === "child")) {
-			const agent = child.tools.find((tool) => tool.name === "agent")!;
-			const parameters = agent.parameters as { properties: Record<string, { description?: string }> };
 			expect(child.tools.some((tool) => tool.name === "models")).toBe(false);
-			expect(parameters.properties).not.toHaveProperty("profile");
-			// A child cannot start agents: its `agent` tool offers no `task` type, which the main agent's tool does.
-			const types = (agent.parameters as { properties: { type: { enum: string[] } } }).properties.type.enum;
-			expect(types).not.toContain("task");
+			// A child cannot start agents: it has no `agent` tool, only `coordinate` and `sendMessage`.
+			expect(child.tools.some((tool) => tool.name === "agent")).toBe(false);
 		}
 		// The runner field a child gets once a runner is enabled: external agents are opt-in, so the capture above has
 		// none, and the field is checked as the child would receive it.

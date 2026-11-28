@@ -1,3 +1,4 @@
+import { bashGuidelines } from "./guidelines.ts";
 import { bashDisplay } from "../../../files/display.ts";
 import { renderPrompt } from "../../../../core/prompt-template.ts";
 import type { FeatureSetup, FeatureContext } from "../../../../core/features/index.ts";
@@ -46,7 +47,6 @@ import { capturePipeStatus } from "./pipe-status.ts";
 import { ownerSpawnHook, runOwner, withRunOwner } from "./owner-env.ts";
 import { agentNameOf } from "../../../shared/agent-name.ts";
 import { refuseUnsandboxed } from "./unsandboxed.ts";
-import { claudeCodeBashAliases } from "../../../shared/claude-code-aliases.ts";
 import { activeCommandSandbox } from "../../../../utils/command-sandbox.ts";
 
 /**
@@ -200,11 +200,10 @@ export function registerBashTool(
 			// What the shell is for, then the work other tools own: code research goes to the declared search and read tools,
 			// content changes to `file` (checkpointed for /rewind). `sed` stays out of the list so it does not read as an editor.
 			promptSnippet: renderPrompt("tools/bash/snippet.md"),
-			// Not strict: provider strict mode makes every optional field required and nullable, so each call would spell
-			// out eight nulls and every request would carry a third more schema; a malformed call is refused with the schema anyway.
-			// Programmatic callers receive `structuredContent` only from tools that declare its schema.
+			// Not strict: strict mode makes every optional field required and nullable (a third more schema per request); a
+			// malformed call is refused with the schema anyway. Only a declared output schema gives callers `structuredContent`.
 			...(builtin.outputSchema !== undefined ? { outputSchema: bashOutputSchema(builtin.outputSchema) } : {}),
-			promptGuidelines: [...(builtin.promptGuidelines ?? []), renderPrompt("tools/bash/guidelines.md")],
+			promptGuidelines: [...(builtin.promptGuidelines ?? []), bashGuidelines()],
 			parameters: bashParameters,
 			// `type` only selects the shell; a declared tool's name there is refused with the call to make instead.
 			prepareArguments(args) {
@@ -212,7 +211,7 @@ export function registerBashTool(
 				if (misuse) throw new Error(misuse);
 				// Before the permission gate could ask: `sandbox: "false"` or `0` is coerced to false only after this runs.
 				if (isRecord(args)) refuseUnsandboxed(args.sandbox);
-				return claudeCodeBashAliases(args) as never;
+				return args as never;
 			},
 			async execute(toolCallId, params, signal, onUpdate, ctx) {
 				signal?.throwIfAborted();

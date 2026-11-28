@@ -11,6 +11,7 @@ import { PRIORITIES } from "./store.ts";
 import { epicCompletion, splitIds } from "./tool-arguments.ts";
 import { getResult } from "./tool-get.ts";
 import { withEvidence } from "./receipts.ts";
+import { staleAudit } from "./stale-audit.ts";
 import { entities, keyed, replayText } from "./tool-support.ts";
 
 /**
@@ -70,14 +71,18 @@ function updated(
 	store: Backlog["store"],
 	id: string,
 	input: Parameters<Backlog["store"]["update"]>[1],
-	actor: Backlog["actor"],
+	backlog: Backlog,
 ) {
 	try {
-		return store.update(id, input, actor);
+		return store.update(id, input, backlog.actor);
 	} catch (error) {
 		if (!(error instanceof BacklogError) || !error.current) throw error;
 		const { ref, version } = error.current;
-		throw new BacklogError(`${ref} changed elsewhere (now version ${version}): get it, then retry.`, error.current);
+		const audit = input.version === undefined ? "" : staleAudit(backlog, error.current, input.version);
+		const message = audit
+			? `${ref} changed elsewhere (now version ${version}).${audit}`
+			: `${ref} changed elsewhere (now version ${version}): get it, then retry.`;
+		throw new BacklogError(message, error.current);
 	}
 }
 
@@ -193,7 +198,7 @@ export function runBacklog(backlog: Backlog, args: RunParams, options: RunOption
 			...(params.note !== undefined ? { note: params.note } : {}),
 			...(params.close !== undefined ? { close: params.close } : {}),
 		},
-		actor,
+		backlog,
 	);
 	// The store accepted a retry of a recorded completion (same key, content and actor) without writing anything.
 	if (replayed) return textResult(`${replayText(item, replayed)}\n${itemLine(item, actor.id, actor.owners)}`, { item });

@@ -346,7 +346,7 @@ const backgroundWork = (log: string, timestamp: string): Entry[] => {
 		// A foreground bash and a foreground subagent are not background work.
 		call("c6", "bash", { command: "ls" }),
 		result("c6", "bash", {}),
-		call("c7", "agent", { type: "task", input: { task: "Inline" } }),
+		call("c7", "agent", { input: { task: "Inline" } }),
 		result("c7", "agent", { id: "general-fg", status: "done" }),
 	];
 };

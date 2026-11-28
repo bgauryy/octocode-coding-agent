@@ -130,8 +130,8 @@ describe("one batch of calls on one item", () => {
 		const s = agentTool();
 		try {
 			const outcome = await started([
-				s.run("call-1", { task: "edit a file", isolate: true }),
-				s.run("call-2", { task: "edit a file", isolate: true }),
+				s.run("call-1", { task: "edit a file", isolate: "worktree" }),
+				s.run("call-2", { task: "edit a file", isolate: "worktree" }),
 			]);
 			expect(outcome.started).toEqual([0]);
 			expect(outcome.refusals).toEqual([expect.stringMatching(/B1 is being worked on by/)]);
@@ -144,7 +144,7 @@ describe("one batch of calls on one item", () => {
 		const s = agentTool();
 		try {
 			const outcome = await started([
-				s.run("call-1", { task: "edit a file", isolate: true }),
+				s.run("call-1", { task: "edit a file", isolate: "worktree" }),
 				s.run("call-2", { task: "edit a file" }),
 			]);
 			expect(outcome.started).toEqual([0]);

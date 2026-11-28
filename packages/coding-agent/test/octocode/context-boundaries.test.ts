@@ -13,7 +13,7 @@ describe("agent context boundaries", () => {
 			OCTOCODE_PARENT_ID: "old-parent",
 			OCTOCODE_AGENT_GOAL: "old-task",
 			OCTOCODE_AGENT_SCRATCH: "/old",
-			OCTOCODE_SUBAGENT_HOOKS: "1",
+			OCTOCODE_SUBAGENT_HOOKS: "all",
 			OCTOCODE_MCP: "0",
 			PATH: "/bin",
 		};

@@ -112,7 +112,7 @@ export async function sweepScratch(
 }
 
 /**
- * Report files the parent has read through local fetch or a legacy reader, by agent id, with the time.
+ * Report files the parent has read through local fetch or the plain file reader, by agent id, with the time.
  * A report whose file was read after its last change reaches the parent without starting a turn.
  */
 export class ReadReports {

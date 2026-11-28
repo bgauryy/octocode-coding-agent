@@ -109,7 +109,7 @@ An entry waits in one of three queues until a safe point:
 
 Stop is not queued: it acts immediately (`EventLoop.preempt`, "Q0"), whatever the state, and it leaves every queue as it is.
 
-The loop is a small state machine: `idle`, `running`, `stopping`, `locked` (compaction in progress) and `draining` (the compaction ended and what it held is being delivered). `events/loop/state.ts` also lists a `nudged` state, but nothing signals it today, so a run is either idle or running.
+The loop is a small state machine: `idle`, `running`, `locked` (compaction in progress) and `draining` (the compaction ended and what it held is being delivered). A run is never stopped for context size: compaction after a response, which takes the lock between steps, is the only protection against a context that outgrows its window.
 
 ```mermaid
 stateDiagram-v2
@@ -400,19 +400,22 @@ A tool its configuration puts on demand (`onDemand`) is left undeclared only whe
 
 ### Usage-based promotion
 
-`"usage"` declares every deferrable tool thin, however often sessions use it: no tool is promoted to a full declaration. Use decides only when an on-demand tool is declared: one the snapshot names is `deferred` from the session's start, any other waits for its first call.
+`"usage"` declares every deferrable tool thin unless the counts say otherwise. Every tool stays listed by name and description; use moves only the schema: promoted tools are declared from the session's start, heavily used ones in full, idle ones not at all until their first call.
 
 | Rule                 | Value                                                                                                                                                                                                                                                       |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Counts               | Per tool and per role group (main, subagent): sessions that declared it, called it, read its description, and calls its schema refused. Kept for 7 days across all folders                                                                                  |
+| Counts               | Per tool and per role group (main, subagent, or `subagent:<profile>`; a profile answers for a tool once 20 of its sessions declared it, else subagent does): sessions that declared it, called it, read its description, and calls its schema refused. Kept for 7 days across all folders                                                                                  |
 | Promoted by use      | At least 10% of declaring sessions called or read it, and at least 20 sessions of that group declared it; a tool with fewer sessions keeps its configured exposure                                                                                          |
 | Promoted by refusals | Refused calls exceed one per session that used the tool                                                                                                                                                                                                     |
+| Full schema          | A promoted tool at least `toolFullMinRate` (25%) of declaring sessions used, with at most half a refusal per using session, is declared in full |
+| Demoted              | At least 20 declaring sessions over 3 retained days, below `toolDemoteMaxRate` (2%) used it and none was refused: listed by name and description only until called; it returns at 10%. Core tools, pinned tools and tools the configuration names never demote |
+| Boundaries           | The tiers change only at a session's start and at a compaction; a resumed session keeps what it declared until its next compaction |
 | Budget               | The promoted tools' thin declarations, most used first, fit `mcpPromotedBytes` (8,192 bytes per role group by default)                                                                                                                                      |
 | Snapshot             | Each group computes one per UTC day and installed version, at the first session start that needs it; the session, its resumptions and its subagents keep it                                                                                                 |
 | Native tools         | `memory` and `notify` are deferrable only under `"usage"` or a pin; `archive`, `models`, `backlogPlan` and `configuration` follow `recent` and `usage`; `archive`, `models` and `configuration` (and `memory` in a subagent) are the native on-demand tools |
 | No data              | Nothing is promoted: on-demand tools wait for their first call. Deleting the counts file has the same effect                                                                                                                                                |
 
-`"usage"` is the default. A tool sessions use often still sends only its thin declaration; its full schema arrives after its first call, in place where the model allows. Counts are a hint: an unreadable file reads as no data.
+`"usage"` is the default. A tool the counts do not promote sends only its thin declaration; its full schema arrives after its first call, in place where the model allows. Counts are a hint: an unreadable file reads as no data.
 
 **Usage audit.** Three places show the same numbers per tool: the **Use (7 days)** column of the Tools panel on the [web Settings page](web-workspace.md#settings-page), the `/mcp` → server → **Tools** page, and the `mcp` tool's `tools` listing. Each row shows the share of sessions that used the tool, its calls, the last day used (or "unused in 7 days"), refusals, and for a deferred tool the bytes its thin declaration saves. Under `"usage"` the row also gives the reason: `promoted` (an on-demand tool the snapshot declares from the session's start) or `unused` (deferred and never used in the window).
 

@@ -51,6 +51,11 @@ export class ThrashBreaker {
 		return this.#turnsSince;
 	}
 
+	/** Refines the initial summary-only judgment once recovery messages are in the request. */
+	recoveryMeasured(recovered: boolean): void {
+		this.#poorRecovery = !recovered;
+	}
+
 	/**
 	 * Records a finished compaction; a manual one starts the count over. One at a finished item (`item`) is the
 	 * harness's choice, not a refill: it restarts the turn count (the cooldown) and leaves the streak as it was.

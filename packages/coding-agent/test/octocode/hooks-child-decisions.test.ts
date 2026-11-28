@@ -94,7 +94,7 @@ describe("user hooks in a subagent by default", () => {
 		expect(s.hooks.promptSection()).toBe("");
 	});
 
-	it("reads the mode from the variable its parent set: decisions, all, and 1 for all", () => {
+	it("reads the mode from the variable its parent set: decisions or all, and refuses 1", () => {
 		const mode = (value?: string) =>
 			registerHooks(fakeHost(HOOK_SETTINGS).api, {
 				env: {
@@ -106,7 +106,7 @@ describe("user hooks in a subagent by default", () => {
 		expect(mode("off")).toMatch(/^off in this subagent/);
 		expect(mode("decisions")).toMatch(/hook mode decisions/);
 		expect(mode("all")).toBe("on, 0 hooks");
-		expect(mode("1")).toBe("on, 0 hooks");
+		expect(mode("1")).toMatch(/^off in this subagent/);
 	});
 });
 

@@ -39,10 +39,9 @@ export function skillReference(value: string): string {
 	return trimmed.replace(/^\/?(?:skill:)?/, "");
 }
 
-/** The skills one `skill` call asks for: `names`, or the single `name` older sessions send; empty entries and repeats dropped. */
-export function requestedSkills(params: { name?: string; names?: readonly string[] }): string[] {
-	const all = [...(params.names ?? []), ...(params.name === undefined ? [] : [params.name])];
-	return [...new Set(all.map(skillReference).filter(Boolean))];
+/** The skills one `skill` call asks for: `names`; empty entries and repeats dropped. */
+export function requestedSkills(params: { names?: readonly string[] }): string[] {
+	return [...new Set((params.names ?? []).map(skillReference).filter(Boolean))];
 }
 
 function unknownSkill(request: string, listing: SkillListing): SkillRefusal {

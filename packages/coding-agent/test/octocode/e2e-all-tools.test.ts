@@ -347,12 +347,12 @@ const NATIVE: Record<string, { ok: Case[]; fail: Case[] }> = {
 	skill: {
 		ok: [
 			answers(
-				call("skill", { name: "octocode-debugging" }),
+				call("skill", { names: ["octocode-debugging"] }),
 				'<skill name="octocode-debugging"',
 				"# Octocode Debugging",
 			),
 		],
-		fail: [answers(call("skill", { name: "no-such-skill" }), 'Unknown skill "no-such-skill"', "octocode-debugging")],
+		fail: [answers(call("skill", { names: ["no-such-skill"] }), 'Unknown skill "no-such-skill"', "octocode-debugging")],
 	},
 	models: {
 		ok: [
@@ -375,45 +375,29 @@ const NATIVE: Record<string, { ok: Case[]; fail: Case[] }> = {
 	agent: {
 		ok: [
 			answers(
-				call("agent", { type: "task", goal: "run one command", task: script(CHILD) }),
+				call("agent", { goal: "run one command", task: script(CHILD) }),
 				CHILD_REPORT,
 				/Subagent \S+ reported done/,
 			),
-			answers(call("agent", { type: "coordinate", action: "join", joinGoal: "prove it" }), "goal: prove it"),
-			answers(call("agent", { type: "coordinate", action: "list" }), "(you)", "main"),
-			answers(call("agent", { type: "coordinate", action: "lock", paths: ["src/math.ts"] }), "Reserved 1 path."),
-			answers(call("agent", { type: "coordinate", action: "unlock", paths: ["src/math.ts"] }), "Released 1"),
-			answers(call("agent", { type: "coordinate", action: "changes" }), "bash-effect.txt", "w.txt"),
-			answers(call("agent", { type: "coordinate", action: "leave" }), "Left the team"),
-			answers(call("agent", { type: "coordinate", action: "join" }), "(you)"),
+			answers(call("coordinate", { action: "join", goal: "prove it" }), "goal: prove it"),
+			answers(call("coordinate", { action: "list" }), "(you)", "main"),
+			answers(call("coordinate", { action: "lock", paths: ["src/math.ts"] }), "Reserved 1 path."),
+			answers(call("coordinate", { action: "unlock", paths: ["src/math.ts"] }), "Released 1"),
+			answers(call("coordinate", { action: "changes" }), "bash-effect.txt", "w.txt"),
+			answers(call("coordinate", { action: "leave" }), "Left the team"),
+			answers(call("coordinate", { action: "join" }), "(you)"),
 			// The parent's message to its finished child resumes it with that message.
-			answers(call("agent", { type: "message", to: "{{CHILD}}", message: "one more" }), "with your message"),
+			answers(call("sendMessage", { to: "{{CHILD}}", message: "one more" }), "with your message"),
 		],
 		fail: [
-			answers(call("agent", { type: "task", goal: "no task field" }), "Invalid agent task call", "task"),
-			answers(
-				call("agent", { type: "task", profile: "no-such", goal: "x", task: "x" }),
-				'Unknown profile "no-such"',
-				"researcher",
-			),
-			answers(
-				call("agent", { type: "task", model: "no/such", goal: "x", task: "x" }),
-				'Model "no/such" is not available',
-			),
-			answers(call("agent", { type: "task", skills: ["no-such"], goal: "x", task: "x" }), 'skill "no-such"'),
-			answers(call("agent", { type: "task", resume: "no-such", goal: "x", task: "x" }), 'No subagent "no-such"'),
-			answers(
-				call("agent", { type: "coordinate", action: "merge", subagent: "no-such" }),
-				"No isolated changes for no-such",
-			),
-			answers(
-				call("agent", { type: "coordinate", action: "stop", subagent: "no-such" }),
-				'No background subagent "no-such"',
-			),
-			answers(
-				call("agent", { type: "message", to: "no-such-agent", message: "hello?" }),
-				'No live agent "no-such-agent"',
-			),
+			answers(call("agent", { goal: "no task field" }), "Invalid agent task call", "task"),
+			answers(call("agent", { profile: "no-such", goal: "x", task: "x" }), 'Unknown profile "no-such"', "researcher"),
+			answers(call("agent", { model: "no/such", goal: "x", task: "x" }), 'Model "no/such" is not available'),
+			answers(call("agent", { skills: ["no-such"], goal: "x", task: "x" }), 'skill "no-such"'),
+			answers(call("agent", { resume: "no-such", goal: "x", task: "x" }), 'No subagent "no-such"'),
+			answers(call("coordinate", { action: "merge", id: "no-such" }), "No isolated changes for no-such"),
+			answers(call("coordinate", { action: "stop", id: "no-such" }), 'No background subagent "no-such"'),
+			answers(call("sendMessage", { to: "no-such-agent", message: "hello?" }), 'No live agent "no-such-agent"'),
 		],
 	},
 };
@@ -546,9 +530,9 @@ describe("the native paths that need a run of their own", () => {
 		const marker = path.join(box.root, "held.pid");
 		const child: Step[] = [call("bash", { command: box.holdCommand(marker) }), { text: "never" }];
 		const steps: Step[] = [
-			call("agent", { type: "task", background: true, goal: "hold until stopped", task: script(child) }),
+			call("agent", { background: true, goal: "hold until stopped", task: script(child) }),
 			call("bash", { command: `until [ -f ${JSON.stringify(marker)} ]; do sleep 0.1; done` }),
-			call("agent", { type: "coordinate", action: "stop", subagent: "{{CHILD}}" }),
+			call("coordinate", { action: "stop", id: "{{CHILD}}" }),
 			{ text: "stopped" },
 		];
 		const run = box.start(["-p", script(steps)]);
@@ -965,7 +949,7 @@ describe("every subagent profile, started through agent", () => {
 		...(role.readOnly
 			? [call("file", { queries: [{ type: "write", path: `ro-${label(role)}.txt`, content: "x" }] })]
 			: []),
-		call("agent", { type: "message", to: "parent", message: `note-from-${label(role)}` }),
+		call("sendMessage", { to: "parent", message: `note-from-${label(role)}` }),
 		{ text: `report-of-${label(role)}` },
 	];
 	let box: Sandbox;
@@ -1128,7 +1112,7 @@ describe.skipIf(process.env.OCTOCODE_E2E_CHROME !== "1")(
 					},
 				}),
 				call("mcp__browser__cleanup", { port }),
-				call("agent", { type: "message", to: "parent", message: "browser-note" }),
+				call("sendMessage", { to: "parent", message: "browser-note" }),
 				{ text: "browser-report" },
 			];
 			const parent: Step[] = [

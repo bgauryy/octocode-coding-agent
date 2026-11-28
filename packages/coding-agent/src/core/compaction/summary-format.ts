@@ -59,9 +59,9 @@ export function withTurnContext(checkpoint: string, turnPrefix: string): string 
 }
 
 /**
- * The size target of an updated summary, said in the request and never in the cached system prompt. Empty without a
+ * The size target of an updated summary, in characters, said in the request and never in the cached system prompt. Empty without a
  * target to give.
  */
-export function summarySizeTarget(tokens: number): string {
-	return tokens > 0 ? renderPrompt("workflows/compaction/size-target.md", { tokens }) : "";
+export function summarySizeTarget(chars: number): string {
+	return chars > 0 ? renderPrompt("workflows/compaction/size-target.md", { chars: Math.floor(chars) }) : "";
 }

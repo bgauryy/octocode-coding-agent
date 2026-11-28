@@ -29,6 +29,12 @@ export const RequestsPerMinuteSchema = Type.Integer({
 		"Most requests a session sends to this provider per minute (sliding 60 s window). 0 turns the limit off. A model's value wins over its provider's, which wins over the requestsPerMinute setting.",
 });
 
+export const RequestsPerMinuteSharedSchema = Type.Integer({
+	minimum: 0,
+	description:
+		"Most requests all sessions and processes on this machine send to this provider together per minute (one sliding 60 s window; a per-session requestsPerMinute still applies). 0 turns the limit off. A model's value wins over its override's, which wins over its provider's, which wins over the requestsPerMinuteShared setting.",
+});
+
 export const TokensPerMinuteSchema = Type.Integer({
 	minimum: 1,
 	description:

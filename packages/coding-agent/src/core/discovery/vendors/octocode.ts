@@ -30,16 +30,20 @@ import type { Vendor } from "./types.ts";
 const roots = (input: DiscoverInput) => productRoots(input, "octocode");
 
 /**
- * `.octocode/skills` (and the repository root's from a subdirectory), the global directory's, Octocode's home, then the
- * Octocode skill collection, which ranks below them and above the user copies other tools install.
+ * `.octocode/skills` (and the repository root's from a subdirectory), the global directory's, Octocode's legacy home
+ * and shared custom skills, then the collection. Existing locations keep their precedence over the shared folder.
  */
 function skills(input: DiscoverInput): ConfigItem[] {
 	const project = roots(input).find((root) => root.scope === "project");
 	const global = { product: "octocode", scope: "global", origin: "octocode" } as const;
 	const globalDirs = [join(input.agentDir, "skills")];
 	const env = input.env ?? process.env;
-	const home = globalPaths(env, input.home).skills;
-	if (externalSkillsEnabled(env) && resolve(home) !== resolve(globalDirs[0])) globalDirs.push(home);
+	const home = globalPaths(env, input.home);
+	if (externalSkillsEnabled(env)) {
+		for (const dir of [join(home.home, "skills"), home.skills]) {
+			if (!globalDirs.some((existing) => resolve(existing) === resolve(dir))) globalDirs.push(dir);
+		}
+	}
 	return [
 		...(project
 			? skillItemsIn(

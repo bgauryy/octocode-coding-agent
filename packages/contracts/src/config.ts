@@ -221,6 +221,8 @@ export const ConfigSettingSchema = Type.Object(
 		/** The effective value; absent when the setting is unset. */
 		value: Type.Optional(Type.Unknown()),
 		source: SettingSourceSchema,
+		/** What applies when nothing is set, for settings that have a built-in default. */
+		default: Type.Optional(Type.Unknown()),
 	},
 	{ additionalProperties: false },
 );
@@ -238,6 +240,28 @@ export const ConfigWorkspaceSchema = Type.Object(
 	{ additionalProperties: false },
 );
 export type ConfigWorkspace = Static<typeof ConfigWorkspaceSchema>;
+
+const RouteTextSchema = Type.String({ maxLength: 600 });
+
+/**
+ * What subagent purposes and profiles run on, as `/modelsettings` states it. Each text names the model and, in
+ * parentheses, what chose it. Read-only: nothing here is a command.
+ */
+export const ConfigRoutesSchema = Type.Object(
+	{
+		/** The model `large` and an unrouted profile inherit: the startup default. */
+		sessionModel: Type.String({ maxLength: 300 }),
+		small: RouteTextSchema,
+		medium: RouteTextSchema,
+		large: RouteTextSchema,
+		profiles: Type.Array(
+			Type.Object({ name: Type.String({ maxLength: 128 }), runs: RouteTextSchema }, { additionalProperties: false }),
+			{ maxItems: 128 },
+		),
+	},
+	{ additionalProperties: false },
+);
+export type ConfigRoutes = Static<typeof ConfigRoutesSchema>;
 
 /** The configuration page's model. It never carries a secret, a key value or `!` reference text. */
 export const ConfigSnapshotSchema = Type.Object(
@@ -259,6 +283,8 @@ export const ConfigSnapshotSchema = Type.Object(
 		/** Present when a settings file is invalid; its values are then not shown. */
 		settingsErrors: Type.Optional(Type.Array(SettingsFileErrorSchema, { maxItems: 4 })),
 		workspace: Type.Optional(ConfigWorkspaceSchema),
+		/** Absent without a startup model that can run, since nothing routes then. */
+		routes: Type.Optional(ConfigRoutesSchema),
 		/** True when this connection may change settings: the launch capability only, never a published link. */
 		writable: Type.Optional(Type.Boolean()),
 	},

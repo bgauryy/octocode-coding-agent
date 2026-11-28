@@ -117,9 +117,9 @@ describe("a subagent's run and report", () => {
 		const first: Step[] = [{ text: "done: earlier answer marker" }];
 		const second: Step[] = [{ text: "done: continued" }];
 		const parent: Step[] = [
-			{ tool: "agent", args: { type: "task", goal: "earlier goal marker", task: script(first) } },
-			{ tool: "agent", args: { type: "task", goal: "the rest", resume: "{{CHILD}}", task: script(second) } },
-			{ tool: "agent", args: { type: "task", background: false, goal: "do the work", task: script(blocked) } },
+			{ tool: "agent", args: { goal: "earlier goal marker", task: script(first) } },
+			{ tool: "agent", args: { goal: "the rest", resume: "{{CHILD}}", task: script(second) } },
+			{ tool: "agent", args: { background: false, goal: "do the work", task: script(blocked) } },
 			{ text: "read its report" },
 		];
 		const { code } = await box.start(["-p", script(parent)]).exited;

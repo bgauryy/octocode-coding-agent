@@ -55,7 +55,7 @@ describe("a finished child", () => {
 		const parent = await session(box);
 		const worker = script([{ text: "worker finished its first run" }]);
 		const start = script([
-			{ tool: "agent", args: { type: "task", background: true, goal: "finish first", task: worker } },
+			{ tool: "agent", args: { background: true, goal: "finish first", task: worker } },
 			{ text: "started" },
 		]);
 		prompt(parent.run, "start", start);

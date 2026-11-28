@@ -21,8 +21,8 @@ export const HOME_NAMES = {
 type GlobalPaths = { readonly [K in keyof typeof HOME_NAMES]: string } & { readonly home: string };
 
 /**
- * Native state paths. Agent state and peer communication sit in the shared `~/.octocode` root, beside the Octocode home,
- * unless `OCTOCODE_HOME` moves everything. Nothing is created.
+ * Native paths. Custom skills, agent state and peer communication sit in the shared `~/.octocode` root, beside the
+ * Octocode home, unless `OCTOCODE_HOME` moves everything. Nothing is created.
  */
 export function globalPaths(env: NodeJS.ProcessEnv = process.env, home = os.homedir()): GlobalPaths {
 	const base = getOctocodeHome(env, home);
@@ -31,6 +31,7 @@ export function globalPaths(env: NodeJS.ProcessEnv = process.env, home = os.home
 	return {
 		home: base,
 		...Object.fromEntries(entries),
+		skills: path.join(shared, HOME_NAMES.skills),
 		agentState: path.join(shared, HOME_NAMES.agentState),
 		peerCommunication: path.join(shared, HOME_NAMES.peerCommunication),
 	} as GlobalPaths;

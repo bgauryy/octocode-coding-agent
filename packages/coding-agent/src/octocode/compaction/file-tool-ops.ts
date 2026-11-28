@@ -1,10 +1,10 @@
 import path from "node:path";
 import type { SessionBeforeCompactEvent } from "../../core/features/index.ts";
-import { appliedFileOutcomes } from "../files/reads.ts";
+import { appliedFileOutcomes, seenFiles } from "../files/reads.ts";
 import { resolveToolPath } from "../shared/home.ts";
 import { recordedLocalReads } from "../shared/local-reads.ts";
 import { isRecord } from "@octocodeai/octocode-contracts/guards";
-import { parts } from "./images.ts";
+import { parts, type ContextEntry } from "./images.ts";
 
 type Preparation = SessionBeforeCompactEvent["preparation"];
 
@@ -39,4 +39,12 @@ export function addFileToolOps(
 	const { read, edited, written } = preparation.fileOps;
 	const changed = new Set([...edited, ...written].map((file) => resolveToolPath(cwd, file)));
 	for (const file of read) if (path.isAbsolute(file) && changed.has(file)) read.delete(file);
+}
+
+/**
+ * Files whose latest result in the context is among the `edited` entries (413 recovery replaced their images): their
+ * content left the model's view, so the file guard asks for a fresh read before they are changed.
+ */
+export function editedReadPaths(entries: ContextEntry[], edited: ReadonlySet<string>, cwd: string): string[] {
+	return [...seenFiles(entries, cwd).values()].filter((seen) => edited.has(seen.id)).map((seen) => seen.file);
 }

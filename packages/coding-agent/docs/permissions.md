@@ -123,7 +123,7 @@ For a headless run, approve in a setup step on a checkout you trust, before the 
 
 ## External messages
 
-A message another process sends a session through the [session API](session-api.md) (also `agent` type `message` to a process name, and the API's `agents.tell`, `turn.abort`, `external.call`) is class `message.external`. `external.call list`, `status`, `messages.list` and the event stream only read and stay open (each call is recorded).
+A message another process sends a session through the [session API](session-api.md) (also `sendMessage` to a process name, and the API's `agents.tell`, `turn.abort`, `external.call`) is class `message.external`. `external.call list`, `status`, `messages.list` and the event stream only read and stay open (each call is recorded).
 
 | Mode                                                                                  | A message                                                |
 | ------------------------------------------------------------------------------------- | -------------------------------------------------------- |
@@ -238,7 +238,7 @@ The parent agent never approves for you: a subagent's message is information, no
 
 ## Subagents and shared git state
 
-A subagent in the shared working tree (not `isolate: true`) is refused shell commands that change git state other agents share, in every mode, before hooks. The refusal tells it to leave git to its parent and report changed files. An isolated subagent works in its own worktree and keeps these commands.
+A subagent in the shared working tree (not `isolate: "worktree"`) is refused shell commands that change git state other agents share, in every mode, before hooks. The refusal tells it to leave git to its parent and report changed files. An isolated subagent works in its own worktree and keeps these commands.
 
 The main session is asked, not refused, before `git stash`, `git restore` or `git checkout -- <path>` (or `.`) while another live session works in the same checkout, because they can discard that session's uncommitted work. It asks in `manual` and `workspace`; in `full` it runs and is recorded, and where nobody can be asked it is refused. Without a peer session these commands follow the usual mode rules.
 

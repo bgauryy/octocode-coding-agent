@@ -273,7 +273,7 @@ describe("idle items", () => {
 
 describe("the rule registry", () => {
 	const docs = fs.readFileSync(
-		path.join(path.dirname(new URL(import.meta.url).pathname), "../../../docs/configuration.md"),
+		path.join(path.dirname(new URL(import.meta.url).pathname), "../../../docs/monitoring.md"),
 		"utf8",
 	);
 	const section = docs.slice(docs.indexOf("### Attention rules"));

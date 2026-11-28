@@ -18,6 +18,8 @@ export interface Forms {
 	redeclared: boolean;
 	/** What the use record decided at registration: deferred (true) or direct. */
 	byRecord: boolean;
+	/** Whether the session called or loaded the tool: a compaction keeps the form it has. */
+	used?: boolean;
 	/** Registered on demand this session (inactive until loaded or called); set by `settleNativeDeferral`. */
 	onDemand?: OnDemandApi;
 }

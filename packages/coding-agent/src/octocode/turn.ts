@@ -20,7 +20,13 @@ import { AGENT_ROLE_ENV } from "./team/store/env.ts";
 import { BROWSER_SERVER, DESKTOP_SERVER, mcpNamespace } from "@octocodeai/octocode-common/mcp-names";
 import { browserMcpTool } from "@octocodeai/octocode-common/browser-mcp";
 import { type AgentProfile, profileSelectsBrowser, profileSelectsServer } from "./subagents/profiles.ts";
-import { currentRouting, ROUTING_NOTICE_ID, RoutingWatch } from "./subagents/routing-watch.ts";
+import {
+	currentRouting,
+	ROUTING_NOTICE_ID,
+	RoutingWatch,
+	WEAK_TIER_NOTICE_ID,
+	WeakTierWatch,
+} from "./subagents/routing-watch.ts";
 import { isRecord } from "@octocodeai/octocode-contracts/guards";
 import { harnessSource, sourcedText } from "./events/source.ts";
 
@@ -71,6 +77,7 @@ export function registerTurnSetup(
 	const promptRoots = options.isSubagent ? promptRootsFromEnv(process.env) : undefined;
 	// Only the coordinator routes tasks: its prompt states the routes once per session, later changes arrive as a notice.
 	const routing = new RoutingWatch();
+	const weakTier = new WeakTierWatch();
 	const coordinates = (selected: readonly string[]) => !options.isSubagent && selected.includes("agent");
 	const leansMain = (ctx: Pick<FeatureContext, "model">) =>
 		!options.isSubagent && leanMainPolicy(ctx.model, typeof api.settings.get === "function" ? api.settings.get() : {});
@@ -127,6 +134,7 @@ export function registerTurnSetup(
 				providers: routes.providers,
 				small: routes.small,
 				medium: routes.medium,
+				large: routes.large,
 			},
 			browserProfiles:
 				!options.isSubagent && selected.includes("agent") && !browserMcp
@@ -143,7 +151,8 @@ export function registerTurnSetup(
 				!promptRoots &&
 				event.systemPromptOptions.cwd !== undefined &&
 				linkedWorktreeFact(event.systemPromptOptions.cwd) !== undefined,
-			canUseAgent: selected.includes("agent"),
+			// A child that starts no tasks still messages and coordinates: it reports to a coordinator.
+			canUseAgent: selected.includes("agent") || selected.includes("sendMessage"),
 			canStartRunner: declaresRunner(api, selected),
 			// Loadable by the model, so the first child task delivers it (`skill/first-use.ts`).
 			subagentsSkill:
@@ -209,6 +218,21 @@ export function registerTurnSetup(
 		return notice ? { message: { customType: ROUTING_NOTICE_ID, content: notice, display: false } } : undefined;
 	});
 
+	// The first prompt of a session names routes that run below the thinking level asked; a hidden message, so the prompt stays.
+	api.bus.on("before_agent_start", (_event, ctx) => {
+		if (!coordinates(api.tools.getActive()) || ownsPrompt(ctx) || leansMain(ctx)) return undefined;
+		const notice = weakTier.notice(currentRouting(ctx, options.profiles().values()).weak?.() ?? []);
+		return notice
+			? {
+					message: {
+						customType: WEAK_TIER_NOTICE_ID,
+						content: sourcedText(notice, harnessSource("routing")),
+						display: false,
+					},
+				}
+			: undefined;
+	});
+
 	api.bus.on("session_compact", () => routing.compacted());
 
 	// A change made during a run (a command while the agent works) reaches it after the current turn, not at the next prompt.
@@ -229,6 +253,7 @@ export function registerTurnSetup(
 			prompt = undefined;
 			promptKey = undefined;
 			routing.reset();
+			weakTier.reset();
 		},
 	};
 }

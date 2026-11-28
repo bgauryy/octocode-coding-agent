@@ -32,6 +32,8 @@ import { detectKeychain, type KeychainBackend } from "../../core/auth-storage/ke
 import { getConfigValueEnvVarNames, isCommandConfigValue } from "../../core/config-value.ts";
 import { providerFallbackDirs } from "../../config.ts";
 import { SettingsManager } from "../../core/settings-manager.ts";
+import { SETTINGS_DEFAULTS } from "../../core/settings-defaults.ts";
+import { readTierRoutes } from "./tier-routes.ts";
 import { providerTemplateInfos } from "./provider-template-infos.ts";
 import { readProviderOrigins, type ProviderOriginsView } from "./provider-origins.ts";
 import {
@@ -255,10 +257,17 @@ function providerRows(
 	});
 }
 
+const validLimit = (value: unknown): boolean => typeof value === "number" && Number.isInteger(value) && value >= 0;
+
 function settingRows(manager: SettingsManager): ConfigSetting[] {
 	const global = manager.getGlobalSettings();
 	const project = manager.getProjectSettings();
 	return CONFIG_SETTING_KEYS.map((key) => {
+		if (key === "requestsPerMinute") {
+			const fallback = { value: manager.getRequestsPerMinute(), default: SETTINGS_DEFAULTS.requestsPerMinute };
+			if (validLimit(project[key])) return { key, ...fallback, source: "workspace" };
+			return { key, ...fallback, source: validLimit(global[key]) ? "global" : "default" };
+		}
 		if (project[key] !== undefined) return { key, value: project[key], source: "workspace" };
 		if (global[key] !== undefined) return { key, value: global[key], source: "global" };
 		return { key, source: "default" };
@@ -293,6 +302,13 @@ export async function buildConfigSnapshot(options: ConfigStatusOptions): Promise
 		env,
 	});
 	const credentialsError = stored.error ?? origins.error;
+	const routes = await readTierRoutes(manager, {
+		agentDir: options.agentDir,
+		...(options.cwd !== undefined ? { cwd: options.cwd } : {}),
+		...(options.home ? { home: options.home } : {}),
+		env,
+		trusted,
+	});
 
 	return {
 		protocolVersion: CONFIG_PROTOCOL_VERSION,
@@ -305,6 +321,7 @@ export async function buildConfigSnapshot(options: ConfigStatusOptions): Promise
 		...(credentialsError ? { credentialsError } : {}),
 		settings: settingRows(manager),
 		...(settingsErrors.length > 0 ? { settingsErrors } : {}),
+		...(routes ? { routes } : {}),
 		...(options.cwd !== undefined ? { workspace: { repo: repoKey(options.cwd).name, trusted } } : {}),
 	};
 }

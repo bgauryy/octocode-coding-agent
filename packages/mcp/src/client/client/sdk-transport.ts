@@ -9,7 +9,7 @@ import {
 } from "../protocol/jsonrpc.ts";
 import type { McpTransport } from "../transports/transport.ts";
 
-/** Retains transport listeners and aborts legacy HTTP dispatch after its SDK request settles. */
+/** Retains transport listeners and aborts HTTP dispatch after its SDK request settles. */
 export class SdkTransportAdapter implements Transport {
 	onmessage?: Transport["onmessage"];
 	onerror?: Transport["onerror"];

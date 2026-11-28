@@ -53,6 +53,7 @@ export const settingsGroups: readonly SettingsGroup[] = [
 			"showCacheMissNotices",
 			"retry",
 			"requestsPerMinute",
+			"requestsPerMinuteShared",
 			"httpProxy",
 			"httpIdleTimeoutMs",
 		],

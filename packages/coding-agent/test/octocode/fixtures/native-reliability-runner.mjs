@@ -97,10 +97,6 @@ export async function runNativeReliability(output = process.env.OCTOCODE_NATIVE_
       children.filter((entry) => entry.child.exitCode === null && entry.child.signalCode === null).length);
     return peer;
   }
-  // The flat agent call names external fields as in src/octocode/child-sessions/agent-call.ts (AGENT_FIELD_RENAMES).
-  const flat = { action: 'externalAction', id: 'connection', model: 'externalModel', text: 'promptText' };
-  const tool = (peer, input) => peer.command('tool', { tool: 'agent', input: { type: 'external',
-    ...Object.fromEntries(Object.entries(input).map(([key, value]) => [flat[key] ?? key, value])) } });
   const record = (id) => {
     const found = listInstances(apiDir(env)).find((entry) => entry.id === id);
     assert(found, `Exact instance missing: ${id}`); return found;
@@ -121,18 +117,6 @@ export async function runNativeReliability(output = process.env.OCTOCODE_NATIVE_
     let [ra, rb] = await Promise.all([a.ready, b.ready]);
     assert.equal(listInstances(apiDir(env)).length, 2);
     assert.equal(leaseState().leases.length, 2);
-    const connection = await tool(a, { action: 'connect', transport: 'octocode', instanceId: rb.instanceId, cwd });
-    assert(!connection.details.error, JSON.stringify(connection));
-    const calls = await Promise.all(Array.from({ length: 24 }, (_, i) => caught(tool(a, { action: 'prompt', id: connection.details.id, text: `NONCE=burst_${i} HOLD_MS=${400 * scale}`, timeoutMs: 5_000 * scale }))));
-    const answers = calls.filter((call) => call.ok && !call.value.details.error);
-    const refused = calls.filter((call) => call.ok && call.value.details.error);
-    assert.equal(answers.length, 1, JSON.stringify(calls));
-    assert.equal(refused.length, 23, JSON.stringify(calls));
-    assert(refused.every((call) => JSON.stringify(call.value).includes('in flight')));
-    assert.equal(b.events.filter((event) => event.kind === 'provider-request').length, 1);
-    assert.match(answers[0].value.details.reply.text, /NONCE=burst_\d+/);
-    passed('24 concurrent callers on one execution connection', { submitted: 24, correlatedAnswers: 1, explicitRefusals: 23, providerExecutions: 1 });
-
     const independent = [];
     for (let i = 0; i < 24; i++) independent.push(await OctocodeBackend.connect({ instanceId: rb.instanceId, cwd }, env));
     const pressure = await Promise.all(independent.map((backend, i) => caught(backend.prompt(`NONCE=independent_${i} HOLD_MS=${400 * scale}`, { key: `independent-${i}`, timeoutMs: 5_000 * scale }))));

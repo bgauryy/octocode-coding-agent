@@ -1,5 +1,5 @@
 import type { AgentToolResult } from "@octocodeai/octocode-agent-core";
-import type { Static } from "typebox";
+import type { TaskParams } from "./task-fields.ts";
 import type { FeatureContext } from "../../core/features/index.ts";
 import { withIdentity } from "../native/prompts/task.ts";
 import { assignmentText, parentArchive } from "./identity-reminder.ts";
@@ -18,7 +18,6 @@ import { type StaggerTurn, staggeredLaunch } from "./stagger.ts";
 import { admitResultSchema } from "./result-schema.ts";
 import { awaitSiblings, planReservation, type ReservationPlan, takeReservation, waitingText } from "./reservation.ts";
 import { pendingRefs, recordWorktreePid } from "./worktree.ts";
-import type { agentToolSpec } from "../native/tools/agent/spec.ts";
 import { resumeChild, resumedTask, resumeText } from "./children.ts";
 import { Isolation } from "./isolation.ts";
 import { refuseLinkedIsolation } from "./worktree-create.ts";
@@ -34,6 +33,7 @@ import {
 	startedText,
 	startHeld,
 } from "./spawn-chain.ts";
+import { itemHint } from "./item-hint.ts";
 import { holdItem, refuseLeanItem, refuseSecondChild as refuseSecond } from "./second-child.ts";
 import { runRunnerChild } from "./runner-child.ts";
 import type { SpawnEnv } from "./spawn-env.ts";
@@ -49,7 +49,7 @@ import { resolveTaskServers } from "./task-servers.ts";
 import { joinTeamPatiently } from "./team-join.ts";
 import { type AgentUpdate, runDetails, tracker, waitingUpdate } from "./tracking.ts";
 
-type AgentParams = Static<ReturnType<typeof agentToolSpec>["parameters"]>;
+type AgentParams = TaskParams;
 /**
  * One `agent` task call. Foreground calls past the limit wait for a slot; background calls claim detached; foreground calls
  * exceeding the foreground budget hand over to the background unless `holdTurn` is set.
@@ -74,7 +74,6 @@ export async function spawnAgent(
 	const tooDeep = nestingRefusal();
 	if (tooDeep) throw new Error(tooDeep);
 	if (params.isolate) refuseLinkedIsolation(ctx.cwd);
-	if (params.workingCopy && !params.isolate) throw new Error("workingCopy requires isolate: true.");
 	const resultContract = params.resultSchema === undefined ? undefined : admitResultSchema(params.resultSchema);
 	const startedHeld = params.resume ? startHeld(runs, params.resume) : undefined;
 	if (startedHeld) return startedHeld;
@@ -240,7 +239,7 @@ export async function spawnAgent(
 		const lingers = canLinger && params.background === true;
 		const args = buildRouteArgs(run.profile, run.route, session, run.identity.mcpNamed);
 		const prefix = childCacheGroup(run, run.model);
-		const notes = `${run.teamNote}${reserved}${launchOverlap(team, run.identity.id, goal, env.overlapWarned)}`;
+		const notes = `${run.teamNote}${reserved}${launchOverlap(team, run.identity.id, goal, env.overlapWarned)}${itemHint(ctx, params)}`;
 		/** The part of a start that needs its slot: a worktree exists only for a run that can use it, and the teammates are those of the moment it starts. */
 		const begin = async (beginSignal: AbortSignal) => {
 			const cwd = isolated ? await isolation.start(ctx, run.identity, params.workingCopy, beginSignal) : ctx.cwd;
@@ -254,7 +253,10 @@ export async function spawnAgent(
 			const parts = { referenced, browserMode: run.profile?.headless, skillText, resultContract };
 			const assigned = { ...run.identity, background: params.background === true, why: params.reason };
 			const task = withIdentity(`${mail ? "" : told.prefix}${childTaskInput(told.text, parts)}`, assigned, archive);
-			run.identity.assignment = assignmentText(assigned, archive, parts, skillPlan.inline); // re-read after compacting
+			run.identity.assignment = assignmentText(assigned, archive, {
+				...parts,
+				skillText: namedSkills ? taskSkillText(namedSkills, true) : "",
+			});
 			const launch = (runSignal: AbortSignal | undefined, update: AgentUpdate | undefined, turn: StaggerTurn) => {
 				const tracked = tracking(update);
 				const progress: typeof tracked = (change) => {

@@ -59,7 +59,7 @@ export interface PlaceView {
 	/** The main checkout's root. */
 	main: string;
 	places: Place[];
-	/** Agents in no listed place, such as rows of an older build that recorded no folder. */
+	/** Agents in no listed place, such as one that recorded no folder. */
 	otherAgents: Member[];
 	/** Live sessions whose folder is in no listed place. */
 	otherSessions: PlaceSession[];

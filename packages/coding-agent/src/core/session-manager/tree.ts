@@ -1,4 +1,5 @@
 import { generateId } from "./entries.ts";
+import { canonicalReplacement } from "./upgrade.ts";
 import type { ContextEditEntry, FileEntry, LabelEntry, SessionEntry, SessionTreeNode } from "./types.ts";
 
 /**
@@ -69,12 +70,7 @@ export function normalizeContextEditReplacement(
 		(target.type === "message" &&
 			(target.message.role === "user" || target.message.role === "assistant" || target.message.role === "toolResult"));
 	if (!editable) throw new Error(`Entry ${targetId} does not contribute editable model content`);
-	const targetRole = target.type === "message" ? target.message.role : "custom";
-	return replacement !== null &&
-		(targetRole === "assistant" || targetRole === "toolResult") &&
-		typeof replacement.content === "string"
-		? { content: [{ type: "text" as const, text: replacement.content }] }
-		: replacement;
+	return canonicalReplacement(target.type === "message" ? target.message.role : "custom", replacement);
 }
 
 /**

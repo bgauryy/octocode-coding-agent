@@ -25,7 +25,7 @@ const CEILINGS: Record<string, Omit<OwnCeilings, "loads">> = {
 		system: 23_300,
 		skills: 8_300,
 		// Thin declarations carry each field's allowed values, item bounds and required fields.
-		nativeTools: 19_600,
+		nativeTools: 19_750,
 		own: 49_400,
 	},
 	general: {

@@ -91,7 +91,7 @@ fs.writeFileSync(
 );
 const { testFeatures } = await import("../../helpers/features.ts");
 const { nativeFeatureSet } = await import("../../helpers/native-features.ts");
-const { createFauxCore, fauxAssistantMessage, fauxToolCall } = await import("@octocodeai/octocode-ai");
+const { createFauxCore } = await import("@octocodeai/octocode-ai");
 const { createTestSession } = await import(path.join(packageRoot, "test/helpers/session.ts"));
 const { trustFolder } = await import(path.join(packageRoot, "test/octocode/helpers.ts"));
 trustFolder(workspace);
@@ -99,7 +99,6 @@ const { DefaultResourceLoader } = await import(path.join(packageRoot, "src/core/
 const { SettingsManager } = await import(path.join(packageRoot, "src/core/settings-manager.ts"));
 const { SessionManager } = await import(path.join(packageRoot, "src/core/session-manager.ts"));
 const { ApiClient } = await import(path.join(packageRoot, "src/octocode/api/client.ts"));
-const { AGENT_FIELD_RENAMES } = await import(path.join(packageRoot, "src/octocode/child-sessions/agent-call.ts"));
 const { apiDir, listInstances } = await import(path.join(packageRoot, "src/octocode/api/registry.ts"));
 const { redactData } = await import(path.join(packageRoot, "../common/src/sanitize.ts"));
 const { descendantPids, groupMembers, stopTree, processMatch } = await import(
@@ -197,37 +196,17 @@ function budget(vendor, phase, text) {
 function failure(error) {
 	return { error: error.message ?? String(error), ...error.data };
 }
-/** The external mode's own arguments (as the API CLI takes them) under the flat `agent` call's field names. */
-function externalFields(input) {
-	const publicName = Object.fromEntries(
-		Object.entries(AGENT_FIELD_RENAMES.external).map(([field, own]) => [own, field]),
-	);
-	return Object.fromEntries(Object.entries(input).map(([key, value]) => [publicName[key] ?? key, value]));
-}
+/** Runs each external call in the controller's own session, as `/agents external` does, and returns what it answered. */
 async function toolBatch(inputs) {
-	const ids = inputs.map(() => randomUUID());
-	const start = events.length;
-	faux.setResponses([
-		fauxAssistantMessage(
-			inputs.map((input, i) =>
-				fauxToolCall(
-					"agent",
-					{ type: "external", ...externalFields(input), reason: "Verify isolated ACP lifecycle" },
-					{ id: ids[i] },
-				),
-			),
-			{ stopReason: "toolUse" },
-		),
-		fauxAssistantMessage("Step complete."),
-	]);
-	await session.prompt("Execute the configured isolated external agent step.");
-	return ids.map((id) => {
-		const event = events.slice(start).find((event) => event.type === "tool_execution_end" && event.toolCallId === id);
-		assert.ok(event, "registered agent external result");
-		return event.result.details?.error || !event.isError
-			? event.result.details
-			: { error: JSON.stringify(event.result) };
-	});
+	return Promise.all(
+		inputs.map(async (input) => {
+			try {
+				return await api.call("external.call", input, { timeoutMs: 135000 });
+			} catch (error) {
+				return failure(error);
+			}
+		}),
+	);
 }
 const tool = async (input) => (await toolBatch([input]))[0];
 async function cli(input) {
@@ -399,7 +378,7 @@ try {
 		resourceLoader,
 		settingsManager,
 		sessionManager: SessionManager.inMemory(workspace),
-		tools: ["agent"],
+		tools: ["coordinate"],
 	}));
 	session.subscribe((event) => {
 		if (event.type === "tool_execution_start" || event.type === "tool_execution_end") events.push(event);

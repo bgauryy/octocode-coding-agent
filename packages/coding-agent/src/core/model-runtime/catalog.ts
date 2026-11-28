@@ -29,6 +29,7 @@ import { allowsUnattended, isSubscriptionBilled } from "../subscription.ts";
 import type { ModelAvailability } from "./availability.ts";
 import type { ProviderLayers } from "./provider-layers.ts";
 import { configuredRequestsPerMinute, configuredTokensPerMinute } from "./request-rate.ts";
+import { configuredSharedRequestsPerMinute } from "./shared-request-rate.ts";
 
 /** How a provider is signed in: a stored account login, a subscription (login or token), or a key. */
 export type CredentialKind = "account" | "subscription" | "key";
@@ -136,6 +137,17 @@ export abstract class ModelCatalog {
 		return (
 			configuredRequestsPerMinute(this.layers.config.getProvider(model.provider), model.id) ??
 			this.defaultRequestsPerMinute()
+		);
+	}
+
+	/** Where a model's shared provider limit falls back to when models.json sets none: the `requestsPerMinuteShared` setting. */
+	defaultSharedRequestsPerMinute: () => number | undefined = () => undefined;
+
+	/** Sends per minute all sessions on this machine share for the model's provider: models.json, else the setting. */
+	sharedRequestsPerMinute(model: Model<Api>): number | undefined {
+		return (
+			configuredSharedRequestsPerMinute(this.layers.config.getProvider(model.provider), model.id) ??
+			this.defaultSharedRequestsPerMinute()
 		);
 	}
 

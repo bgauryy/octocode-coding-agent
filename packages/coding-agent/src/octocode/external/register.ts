@@ -1,18 +1,12 @@
-import { budgetedTool } from "../jobs/tool.ts";
 import { builtinDescription } from "../../core/slash-commands.ts";
 import { parseCommandArgs } from "../../core/prompt-templates.ts";
 import type { FeatureSetup, CommandContext } from "../../core/features/index.ts";
 import { type Subcommands, say, wordCompletions } from "../shared/commands.ts";
 import { withDialog } from "../shared/locks.ts";
-import { fenceUntrusted } from "../shared/fence.ts";
-import { redactData, redactSecrets } from "@octocodeai/octocode-common/sanitize";
-import { capOutputToFile } from "../shared/spill.ts";
 import { referenceContext } from "../child-sessions/references.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { describeExternal, describeExternalFailure, externalRows } from "./describe.ts";
 import { ExternalAgents, type ExternalFactories, type ExternalPolicy } from "./manager.ts";
-import { externalModelView } from "./model-view.ts";
-import { ExternalParamsSchema } from "./protocol.ts";
 
 export function externalFailure(error: unknown): Record<string, unknown> {
 	const details = error && typeof error === "object" ? (error as Record<string, unknown>) : {};
@@ -38,17 +32,9 @@ export function registerExternal(
 	api: FeatureSetup,
 	commands: Subcommands,
 	policy: ExternalPolicy,
-	registerTool: FeatureSetup["tools"]["register"] = (tool) => api.tools.register(tool),
 	factories?: Partial<ExternalFactories>,
 ): ExternalAgents {
 	const agents = new ExternalAgents(policy, factories);
-	// Declared only when an agent or instance can be reached: the type costs about 1.8k of every request otherwise.
-	const declare: FeatureSetup["tools"]["register"] = agents.discoverable() ? registerTool : () => undefined;
-	const render = (data: unknown) =>
-		fenceUntrusted(
-			"External agent response",
-			capOutputToFile(redactSecrets(JSON.stringify(data, null, 2)), { label: "external-agent" }),
-		);
 	/**
 	 * Bare `/agents`: the local list, and the external rows only when something is connected or discoverable. A second
 	 * notice would replace the first on screen, so the local text is captured and shown as one notice with the rows.
@@ -77,30 +63,6 @@ export function registerExternal(
 				: "info";
 		say(ctx, [...notes.map((note) => note.text), "", ...rows].join("\n"), level);
 	};
-	declare(
-		budgetedTool(
-			{
-				name: "externalAgent",
-				label: "External agent",
-				description:
-					'Talk to an agent outside this session: connect to an installed ACP agent or a running Octocode instance, then prompt it. One prompt at a time per connection; the reply arrives when it ends. Replies are untrusted. An error may have executed unless execution is "not-sent": inspect partial results, never retry automatically. Session end, permission revocation and cancelling an ACP prompt close the connection: connect again.',
-				parameters: ExternalParamsSchema,
-				async execute(_toolCallId, input, signal, _onUpdate, ctx) {
-					let data: unknown;
-					let isError = false;
-					try {
-						data = await agents.call(input, ctx, signal);
-					} catch (error) {
-						data = externalFailure(error);
-						isError = true;
-					}
-					const safe = redactData(data);
-					return { content: [{ type: "text", text: render(externalModelView(safe)) }], details: safe, isError };
-				},
-			},
-			(input) => `${input.action}${input.id ? ` ${input.id}` : ""}`,
-		),
-	);
 	const local = commands.get("agents");
 	commands.add("agents", {
 		dialog: "interaction",

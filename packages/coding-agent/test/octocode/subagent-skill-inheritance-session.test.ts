@@ -224,7 +224,6 @@ async function fixture(lingerSeconds = "0") {
 					[
 						fauxToolCall("agent", {
 							reason: "Delegate the inspection",
-							type: "task",
 							goal: "Inspect inherited skills",
 							task,
 							model: "fixture-local/fixture",
@@ -253,9 +252,8 @@ async function fixture(lingerSeconds = "0") {
 			() =>
 				fauxAssistantMessage(
 					[
-						fauxToolCall("agent", {
+						fauxToolCall("sendMessage", {
 							reason: "Delegate the inspection",
-							type: "message",
 							to,
 							message: text,
 							replyRequired: true,

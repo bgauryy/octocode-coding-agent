@@ -112,12 +112,6 @@ describe("loading several skills", () => {
 		]);
 	});
 
-	it("keeps `name` working for one skill", async () => {
-		const { call } = setup(fixtures().snapshot);
-		const result = await call({ name: "alpha" });
-		expect(result.content[0].text).toContain("BODY_alpha");
-	});
-
 	it("refuses each entry that is not listed and still returns the others", async () => {
 		const f = fixtures();
 		const { call } = setup(f.snapshot);

@@ -63,6 +63,28 @@ describe("SettingsSelectorComponent", () => {
 		expect(onWheelScrollLinesChange.mock.calls.flat()).toEqual([10, "auto", 1]);
 	});
 
+	it("shows the effective request limit with its default and cycles it, keeping a custom value", () => {
+		const onRequestsPerMinuteChange = vi.fn();
+		const config = {
+			requestsPerMinute: 45,
+			warnings: {},
+			defaultModel: "not set",
+			availableDefaultModels: [],
+			availableThinkingLevels: [],
+			modelThinkingLevels: {},
+			availableThemes: [],
+		} as unknown as SettingsConfig;
+		const callbacks = { onRequestsPerMinuteChange } as unknown as SettingsCallbacks;
+		const list = new SettingsSelectorComponent(config, callbacks).getSettingsList();
+		for (const character of "Requests per minute") list.handleInput(character);
+		const screen = stripAnsi(list.render(120).join("\n"));
+		expect(screen).toContain("45");
+		expect(screen).toContain("default 20");
+		list.handleInput("\r");
+		list.handleInput("\r");
+		expect(onRequestsPerMinuteChange.mock.calls.flat()).toEqual([60, 120]);
+	});
+
 	it("toggles emoji marks from the selector", () => {
 		const onEmojiMarksChange = vi.fn();
 		const config = {

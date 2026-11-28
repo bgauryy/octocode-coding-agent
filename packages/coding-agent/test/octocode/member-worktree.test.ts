@@ -92,7 +92,7 @@ describe("surfaces", () => {
 	});
 	it("agent call row shows the folder once the result names the agent", () => {
 		const state: Record<string, unknown> = {};
-		const context = { args: { task: "t", isolate: true }, state, isError: false, isPartial: false, expanded: false };
+		const context = { args: { task: "t", isolate: "true" }, state, isError: false, isPartial: false, expanded: false };
 		renderAgentResult(
 			{
 				content: [{ type: "text", text: "ok" }],
@@ -115,7 +115,7 @@ describe("surfaces", () => {
 			theme,
 			context,
 		);
-		expect(rendered(renderAgentCall({ task: "t", goal: "fix", isolate: true }, theme, context as never))).toContain(
+		expect(rendered(renderAgentCall({ task: "t", goal: "fix", isolate: "true" }, theme, context as never))).toContain(
 			"fix · isolated · worktree iso-1",
 		);
 	});

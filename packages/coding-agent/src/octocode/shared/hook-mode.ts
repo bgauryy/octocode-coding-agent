@@ -22,11 +22,11 @@ export function childHookMode(profile: HookMode | undefined, task?: HookMode, st
 
 /**
  * The mode of this process, from its environment: a main session runs `all`; a subagent what its parent put in
- * `SUBAGENT_HOOKS_ENV` (`decisions`, `all` or a true flag such as `1`, which older parents sent for `all`), else `off`.
+ * `SUBAGENT_HOOKS_ENV` (`decisions` or `all`), else `off`.
  */
 export function sessionHookMode(env: NodeJS.ProcessEnv = process.env): HookMode {
 	if (!envFlag(env, SUBAGENT_ENV)) return "all";
 	const value = env[SUBAGENT_HOOKS_ENV]?.trim().toLowerCase();
 	if (value === "decisions") return "decisions";
-	return value === "all" || envFlag(env, SUBAGENT_HOOKS_ENV) ? "all" : "off";
+	return value === "all" ? "all" : "off";
 }

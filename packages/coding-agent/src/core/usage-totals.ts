@@ -197,7 +197,7 @@ export function judgeBilling(entry: SessionEntry, facts: BillingFacts): Billing 
 /**
  * Who paid for the spend an entry carries: what was stored on it when it was appended (`SessionEntry.billing`), else, for
  * an entry written before that, `judgeBilling` now. Every surface reads billing through this one function: the footer's
- * `Σ`, the web's spend split, `subagents.maxCost`, the delegated-cost notice and `/usage`.
+ * `Σ`, the web's spend split, `limits.cost.max`, the delegated-cost notice and `/usage`.
  */
 export function entryBilling(entry: SessionEntry, facts: BillingFacts): Billing {
 	return entry.billing === "plan" || entry.billing === "metered" ? entry.billing : judgeBilling(entry, facts);

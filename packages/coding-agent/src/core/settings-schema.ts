@@ -13,6 +13,7 @@ import { SessionApiTurnPermissionSchema } from "./settings-schema/session-api.ts
 import { LimitsSchema } from "./settings-schema/limits.ts";
 import { SubagentSettingsSchema } from "./settings-schema/subagents.ts";
 import { TimerSettingsProperties } from "./settings-schema/timer.ts";
+import { RequestRateSettingsProperties } from "./settings-schema/request-rate.ts";
 import { MonitorSettingsProperties } from "./settings-schema/monitor.ts";
 import { RuntimeSettingsProperties } from "./settings-schema/runtime.ts";
 import { FullscreenSettingsProperties } from "./settings-schema/fullscreen.ts";
@@ -88,6 +89,7 @@ export const SettingsSchema = Type.Object(
 				default: SETTINGS_DEFAULTS.requestsPerMinute,
 			}),
 		),
+		...RequestRateSettingsProperties,
 		toolExecution: Type.Optional(ToolExecutionSettingsSchema),
 		hideThinkingBlock: Type.Optional(Type.Boolean({ default: SETTINGS_DEFAULTS.hideThinkingBlock })),
 		showCacheMissNotices: Type.Optional(

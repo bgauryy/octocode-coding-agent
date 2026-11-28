@@ -1,0 +1,1 @@
+Octocode noticed {{#if agent}}that agent `{{agent}}`{{else}}that this run{{/if}} looks stuck again{{#if tool}} around the `{{tool}}` tool{{/if}}, after an earlier note about the same pattern. The run was not stopped.

@@ -11,7 +11,6 @@ You are a coding assistant in Octocode, a coding agent harness: you research cod
 - bash: Run builds, tests, git and platform CLIs; move or unpack files
 - file: Create, edit, delete or patch files
 - web: Look up public web pages: docs, release notes, advisories, anything the repository cannot answer
-- agent: Reserve files others may edit (coordinate), message a teammate (message)
 </tools>
 
 <rules>
@@ -86,7 +85,7 @@ Schema: `{"type":"object","required":["command","reason"],"properties":{"reason"
 Send queries or one Codex patch. Group a file's replacements in edits: [{oldText,newText}], matched against the original. Write creates or replaces a whole file. Read existing files before write or delete. Queries continue after execution errors. A patch checks all changes first and stops on failure. /rewind restores changes.
 ```
 
-Schema: `{"type":"object","required":["reason"],"properties":{"reason":{"type":"string"},"queries":{"type":"array","items":{"type":"object","required":["type","path"],"properties":{"reason":{"type":"string","description":"Only if it differs from the call's reason"},"type":{"type":"string","enum":["edit","write","delete"],"description":"edit: exact replacements; write: create or replace; delete: /rewind restores"},"path":{"type":"string"},"edits":{"type":"array","items":{"type":"object","required":["oldText","newText"],"properties":{"oldText":{"type":"string","description":"Unique original text unless replaceAll"},"newText":{"type":"string"},"line":{"type":"integer","description":"1-based complete line; pair with the last read or written sourceSha256"},"sourceSha256":{"type":"string"},"replaceAll":{"type":"boolean"}}},"description":"edit: non-overlapping, matched against the original"},"content":{"type":"string","description":"write: complete file content"},"fromAttachment":{"type":"string","description":"write: SHA-256 from received team mail"}}}},"patch":{"type":"string","description":"Codex apply_patch text"}}}`
+Schema: `{"type":"object","required":["reason"],"properties":{"reason":{"type":"string"},"queries":{"type":"array","items":{"type":"object","required":["type","path"],"properties":{"reason":{"type":"string","description":"Only if it differs from the call's reason"},"type":{"type":"string","enum":["edit","write","delete"],"description":"edit: exact replacements; write: create or replace (existing file: read it first); delete: /rewind restores"},"path":{"type":"string"},"edits":{"type":"array","items":{"type":"object","required":["oldText","newText"],"properties":{"oldText":{"type":"string","description":"Exact incl. whitespace; unique unless replaceAll; re-read after any edit"},"newText":{"type":"string"},"line":{"type":"integer","description":"1-based complete line; pair with the last read or written sourceSha256"},"sourceSha256":{"type":"string"},"replaceAll":{"type":"boolean"}}},"description":"edit: non-overlapping, matched against the original"},"content":{"type":"string","description":"write: complete file content"},"fromAttachment":{"type":"string","description":"write: SHA-256 from received team mail"}}}},"patch":{"type":"string","description":"Codex apply_patch text"}}}`
 
 ### web
 
@@ -96,11 +95,18 @@ Search by query or fetch one public HTTP(S) URL. Returns static text and metadat
 
 Schema: `{"type":"object","properties":{"reason":{"type":"string"},"url":{"type":"string","description":"Page to read"},"query":{"type":"string","description":"Search text"},"maxResults":{"type":"integer","description":"Search results (default 8, max 20)"},"maxChars":{"type":"integer","description":"Fetch preview chars (default 8000, 1,000–50,000); longer text is saved to a file to read by line range"}},"required":["reason"]}`
 
-### agent
+### coordinate
 
 ```text
-Set type and its fields. coordinate: List teammates; reserve worktree files against others' edits and bash writes.
-message: Questions or evidence to parent or teammates; runner mail waits.
+List teammates and reserve files. Reservations block conflicting edits and bash writes to reserved paths; scripts and other editors ignore them. Agents in every git worktree are one team (marked `· worktree <folder>`); reservations, `changes` and scratch are per worktree. Also accepted: since, limit; a rejected call returns their schema.
 ```
 
-Schema: `{"type":"object","required":["type","reason"],"properties":{"reason":{"type":"string"},"type":{"type":"string","enum":["coordinate","message"]},"action":{"type":"string","enum":["list","lock","unlock","changes"],"description":"coordinate: list: agents, held paths; lock: reserve paths; unlock: release (none: all); changes: recent file changes"},"paths":{"type":"array","items":{"type":"string"},"description":"coordinate: lock/unlock: files or \"dir/\"; changes: only under these"},"withinMinutes":{"type":"integer","description":"coordinate: changes: minutes back (default 60)"},"limit":{"type":"integer","description":"coordinate: changes: max files (default 20)"},"to":{"type":"string","description":"message: Agent id, role, \"parent\" (relays beyond) or \"all\"; omit with replyTo"},"message":{"type":"string","description":"message only"},"item":{"type":"string","description":"message: Backlog item for the running child `to` (claimed if unclaimed)"},"attach":{"type":"string","description":"message: Worktree text file ≤64 KB, sent by reference"},"forward":{"type":"integer","description":"message: Message # forwarded as is (message: a note); replies go to its sender"},"replyRequired":{"type":"boolean","description":"message: true: ask for an answer, waking recipients; else FYI"},"callback":{"type":"object","required":["on"],"properties":{"on":{"type":"string","enum":["reply","done","job.exit","agent.ended"],"description":"What settles it; reply is replyRequired"},"filter":{"type":"object","properties":{"ref":{"type":"string"},"state":{"type":"string"},"job":{"type":"string"},"agent":{"type":"string"}},"description":"Event fields it must match"},"note":{"type":"string"},"timeoutMinutes":{"type":"integer","description":"Else 10 (reply) or 60"}},"description":"message: Ticket resolved or rejected back to you; more than replyRequired"},"wake":{"type":"boolean","description":"message: Default: wake an idle named agent; false: read next turn. Not with to: all"},"replyTo":{"type":"integer","description":"message: Message # answered: wakes the asker, closes its ask"},"messages":{"type":"array","items":{},"description":"message: several; top-level fields default"}},"additionalProperties":false}`
+Schema: `{"type":"object","required":["action","reason"],"properties":{"reason":{"type":"string","description":"lock: what you will change"},"action":{"type":"string","enum":["list","lock","unlock","changes"],"description":"list: agents, held paths; lock: reserve paths; unlock: release (none: all); changes: recent file changes"},"paths":{"type":"array","items":{"type":"string"},"description":"lock/unlock: files or \"dir/\"; changes: only under these"}}}`
+
+### sendMessage
+
+```text
+Queue questions or evidence to parent or teammates; runner mail waits. Also accepted: attach, forward, callback; a rejected call returns their schema.
+```
+
+Schema: `{"type":"object","properties":{"reason":{"type":"string"},"to":{"type":"array","items":{"type":"string"},"description":"Agent id, role, \"parent\" (relays beyond) or \"all\", one or several; omit with replyTo"},"message":{"type":"string"},"item":{"type":"string","description":"Backlog item for the running child `to` (claimed if unclaimed)"},"replyRequired":{"type":"boolean","description":"true: ask for an answer, waking recipients; else FYI"},"delivery":{"type":"string","enum":["next","wake"],"description":"wake (default): wakes an idle named agent; next: read at its next step. Not wake with to: all"},"replyTo":{"type":"integer","description":"Message # answered: wakes the asker, closes its ask"}},"required":["reason"]}`

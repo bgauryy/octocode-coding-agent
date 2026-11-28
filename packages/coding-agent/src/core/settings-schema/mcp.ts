@@ -34,6 +34,24 @@ export const McpSettingsProperties = {
 			default: SETTINGS_DEFAULTS.mcpPromotedBytes,
 		}),
 	),
+	toolDemoteMaxRate: Type.Optional(
+		Type.Number({
+			minimum: 0,
+			maximum: 1,
+			description:
+				'Under mcpExposure "usage": a tool that fewer than this share of the sessions of its role (a profile, else main or subagent) used is listed by name and description only, once at least 20 sessions over 3 days declared it and none was refused; it returns at 10%. Core tools, pinned tools and tools a role names are never demoted. Applied when a session starts and at a compaction, so the cached prompt stays the same between. 0 demotes nothing.',
+			default: SETTINGS_DEFAULTS.toolDemoteMaxRate,
+		}),
+	),
+	toolFullMinRate: Type.Optional(
+		Type.Number({
+			minimum: 0,
+			maximum: 1,
+			description:
+				'Under mcpExposure "usage": a promoted tool that at least this share of the sessions of its role used, with few refused calls, is declared with its full schema instead of the thin one, at the start of a session and at a compaction. 1 keeps every promoted tool thin.',
+			default: SETTINGS_DEFAULTS.toolFullMinRate,
+		}),
+	),
 	nativeToolExposure: Type.Optional(
 		Type.Record(Type.String(), Type.Union([Type.Literal("direct"), Type.Literal("deferred")]), {
 			description:

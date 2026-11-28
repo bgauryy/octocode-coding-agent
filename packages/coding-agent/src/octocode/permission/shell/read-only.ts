@@ -1,4 +1,6 @@
+import { splits } from "../../shared/shell-words.ts";
 import { bashSyntax, parseBash } from "../bash-syntax.ts";
+import { hiddenArithmetic, hiddenVariableTest } from "./arithmetic.ts";
 import { programSwap } from "./environment.ts";
 import { programSetting } from "./git-programs.ts";
 import { gitInputIndexOnly, runInput, type RunInput } from "./input-runners.ts";
@@ -43,6 +45,7 @@ const READERS = new Set([
 	"shasum",
 	"sha256sum",
 	"date",
+	"uptime",
 	"uname",
 	"whoami",
 	"id",
@@ -154,20 +157,6 @@ const VALUE_OPTIONS: Record<string, ReadonlySet<string>> = {
 };
 const DOUBLE_QUOTED = /^"(?:[^"\\]|\\.)*"$/s;
 
-/** Whether `raw`, a word's source text, has a `$` or backtick outside quotes: the shell splits what it expands into words. */
-function splits(raw: string): boolean {
-	let quote: string | undefined;
-	for (let at = 0; at < raw.length; at++) {
-		const char = raw[at];
-		if (char === "\\" && quote !== "'") at++;
-		else if (quote) {
-			if (char === quote) quote = undefined;
-		} else if (char === "'" || char === '"') quote = char;
-		else if (char === "$" || char === "`") return true;
-	}
-	return false;
-}
-
 /**
  * A substitution that prints a commit id or ref name, so it cannot become an option: `$(git merge-base main HEAD)`, the
  * first step of reviewing a branch, with an optional `..HEAD`. `rev-parse` echoes words it does not know, so its flags
@@ -212,10 +201,16 @@ export function computedOption(
 	const test = writingTest(name, args);
 	if (name !== "uniq" && !test) return undefined;
 	const end = name === "find" || name === "uniq" ? -1 : args.indexOf("--");
+	const values = VALUE_OPTIONS[name];
+	// The value-taking option a word follows; none when the word before is itself the value of an earlier option (`-name -name "$X"`: the second `-name` is a value, so `"$X"` is read fresh).
+	let taker: string | undefined;
 	for (let at = 0; at < args.length && (end < 0 || at < end); at++) {
-		if (args[at] !== undefined) continue;
+		const previous = taker;
+		const word = args[at];
+		taker = word !== undefined && previous === undefined && values?.has(word) ? word : undefined;
+		if (word !== undefined) continue;
 		const raw = raws?.[at];
-		if (raw !== undefined && test && cannotBeOption(raw, args[at - 1], VALUE_OPTIONS[name], test)) continue;
+		if (raw !== undefined && test && cannotBeOption(raw, previous, values, test)) continue;
 		return raw ?? "a computed word";
 	}
 	return undefined;
@@ -268,6 +263,9 @@ function reads(tokens: ReadonlyArray<string | undefined>, input?: RunInput, raws
 	if (known.some((option) => test?.(option))) return false;
 	return name !== "uniq" || !writesOperand(known);
 }
+
+/** Whether one simple command only reads (`reads`); for the reservation gate's judgement of a single stage (`stage-reads.ts`). */
+export const readerStage = reads;
 
 /** The quick lexical reading: the command split at its operators (`mask`), each part's words past wrappers (`words`). */
 function maskedReadOnly(command: string): boolean {
@@ -326,7 +324,12 @@ function parsedReadOnly(command: string): boolean {
 	const syntax = bashSyntax(command);
 	if (syntax.incomplete || syntax.targets.some((target) => target.kind === "write")) return false;
 	// `bashSyntax` lists no assignment or `-v` test: a variable set anywhere, `$(…)` and groups included, is read from the tree.
-	if (parseBash(command, (root) => programSwap(root, true) !== undefined) !== false) return false;
+	// Arithmetic or a `-v` test on a value the line does not show evaluates it as code (`n='a[$(cmd)]'; echo $((n))`).
+	const hidden = (root: Parameters<typeof hiddenArithmetic>[0]): boolean =>
+		programSwap(root, true) !== undefined ||
+		hiddenArithmetic(root) !== undefined ||
+		hiddenVariableTest(root) !== undefined;
+	if (parseBash(command, hidden) !== false) return false;
 	return syntax.commands.every((part) => {
 		const literals = part.tokens.map((token) => token.literal);
 		const at = wrappedCommand(literals, 0);

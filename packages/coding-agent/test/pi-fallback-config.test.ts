@@ -9,6 +9,7 @@ import { PiFallbackCredentialStore } from "../src/core/auth-storage/pi-fallback.
 import { ReadOnlyAuthStorage } from "../src/core/auth-storage/read-only.ts";
 import { ModelRuntime } from "../src/core/model-runtime.ts";
 import { ModelConfig } from "../src/core/model-config.ts";
+import { configuredRequestsPerMinute } from "../src/core/model-runtime/request-rate.ts";
 import { runModelDiscoveryCommand } from "../src/main/model-discovery.ts";
 import { unsupportedPiSignIn } from "../src/modes/interactive/interactive-mode/provider-pi.ts";
 import { providerSourceGate } from "../src/core/provider-sources/index.ts";
@@ -177,6 +178,42 @@ describe("credential precedence across Octocode and Pi", () => {
 		write(join(home, ".pi", "agent", "auth.json"), { cerebras: { type: "api_key", key: "pi-auth-key" } });
 		const runtime = await createRuntime();
 		expect((await runtime.getAuth("cerebras"))?.auth.apiKey).toBe("pi-auth-key");
+	});
+});
+
+describe("requestsPerMinute in Pi's models.json", () => {
+	it("keeps Pi's file valid and applies its provider and model limits", async () => {
+		write(join(home, ".pi", "agent", "models.json"), {
+			providers: {
+				"pi-gateway": {
+					baseUrl: "https://gateway.example.test/v1",
+					api: "openai-completions",
+					apiKey: "pi-key",
+					requestsPerMinute: 7,
+					models: [{ id: "m" }, { id: "fast", requestsPerMinute: 30 }],
+				},
+			},
+		});
+		const config = await ModelConfig.load(join(agentDir, "models.json"));
+		expect(config.getError()).toBeUndefined();
+		const provider = config.getProvider("pi-gateway");
+		expect(configuredRequestsPerMinute(provider, "m")).toBe(7);
+		expect(configuredRequestsPerMinute(provider, "fast")).toBe(30);
+	});
+
+	it("refuses a negative limit in Pi's file", async () => {
+		write(join(home, ".pi", "agent", "models.json"), {
+			providers: {
+				"pi-gateway": {
+					baseUrl: "https://gateway.example.test/v1",
+					api: "openai-completions",
+					requestsPerMinute: -1,
+					models: [{ id: "m" }],
+				},
+			},
+		});
+		const config = await ModelConfig.load(join(agentDir, "models.json"));
+		expect(config.getProvider("pi-gateway")?.requestsPerMinute).not.toBe(-1);
 	});
 });
 

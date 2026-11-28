@@ -34,7 +34,8 @@ describe("agent keeps timer", () => {
 		Object.assign(fake.api.session, { getName: () => undefined });
 		await octocode(fake.api);
 		const tools = fake.api.tools.getAll() as { name: string; companionTools?: readonly string[] }[];
-		expect(tools.some((tool) => tool.name === "agent")).toBe(true);
-		expect(tools.find((tool) => tool.name === "agent")?.companionTools).toBeUndefined();
+		expect(tools.some((tool) => tool.name === "sendMessage")).toBe(true);
+		expect(tools.some((tool) => tool.name === "agent")).toBe(false);
+		expect(tools.every((tool) => tool.companionTools === undefined)).toBe(true);
 	});
 });

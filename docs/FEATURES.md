@@ -27,23 +27,23 @@ flowchart LR
   Ch -->|"agent message"| Co
   Ch <-->|"team mail"| Sib["Sibling"]
   Ex["Other session"] -->|"marked external, dialog decides"| Co
-  Ch -->|"isolate: true"| W["Private worktree"]
+  Ch -->|"isolate: worktree"| W["Private worktree"]
   W -->|"coordinate merge"| Co
 ```
 
 | Feature                  | What it does                                                                                                               | Read                                                                                             |
 | ------------------------ | -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| Subagents, orchestration | `agent` `type: "task"` starts a child (profile, model, background, isolation); the coordinator plans, briefs and reviews   | [Workers](AGENT_COMMUNICATION.md#workers)                                                        |
-| Messaging                | `agent` `type: "message"` to a child, `parent`, sibling, process name or `coordinator`                                     | [Communication](../packages/coding-agent/docs/subagents.md#communication-and-results)      |
+| Subagents, orchestration | `agent` starts a child (profile, model, background, isolation); the coordinator plans, briefs and reviews   | [Workers](AGENT_COMMUNICATION.md#workers)                                                        |
+| Messaging                | `sendMessage` to a child, `parent`, sibling, process name or `coordinator`                                     | [Communication](../packages/coding-agent/docs/subagents.md#communication-and-results)      |
 | External messages        | Another session's text arrives marked external; its permission dialog decides                                              | [Session API](../packages/coding-agent/docs/session-api.md#what-the-session-sees)                |
 | Check-ins                | A child quiet for `monitor.checkInSeconds` is asked if it needs something                                                  | [Check-in](../packages/coding-agent/docs/subagents.md#subagent-check-in)                   |
 | Request budgets          | Soft and hard limits per child; `coordinate` `grant` adds requests                                                         | [Budget](../packages/coding-agent/docs/subagents.md#subagent-request-budget)               |
 | Reservations             | `coordinate` lists the team and reserves paths; a task's `paths` reserves for a child                                      | [Reservations](../packages/coding-agent/docs/permissions.md#reservations-and-the-shell)          |
 | Local session API        | On by default: owner-only socket per top-level session (`octocode-api`, `/api`)                                            | [Session API](../packages/coding-agent/docs/session-api.md)                                      |
-| ACP                      | `octocode --mode acp` serves an editor; `agent` `type: "external"` drives another agent                                    | [ACP](../packages/coding-agent/docs/acp.md)                                                      |
+| ACP                      | `octocode --mode acp` serves an editor; `/agents external` and runner tasks drive another agent                                    | [ACP](../packages/coding-agent/docs/acp.md)                                                      |
 | RPC, headless            | `--mode rpc`, `-p`, JSON output                                                                                            | [RPC](../packages/coding-agent/docs/rpc.md)                                                      |
 | Worktrees                | `--worktree`, `/worktree`; one team across worktrees; a finished one messages `coordinator`, who runs `coordinate` `merge` | [Worktrees](../packages/coding-agent/docs/subagents.md#worktrees)                          |
-| Isolated children        | `isolate: true`: private worktree, saved to a ref                                                                          | [Isolated workers](AGENT_COMMUNICATION.md#isolated-workers)                                      |
+| Isolated children        | `isolate: "worktree"`: private worktree, saved to a ref                                                                          | [Isolated workers](AGENT_COMMUNICATION.md#isolated-workers)                                      |
 | tmux                     | Panes, windows, notifications; `/fork pane`, `/worktree open`                                                              | [tmux](../packages/coding-agent/docs/tmux.md)                                                    |
 | Processes                | `/processes`: names, memory samples, orphan cleanup                                                                        | [Process names](../packages/coding-agent/docs/monitoring.md#process-names-list-and-orphans) |
 

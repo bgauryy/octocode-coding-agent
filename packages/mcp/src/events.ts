@@ -250,6 +250,14 @@ export function registerSessionEvents(state: McpFeatureState): void {
 			if (connection.state === "connected") registerTools(state, connection);
 	});
 
+	// A compaction rewrites the whole request: the tiers are decided again, and each tool registers as they now say.
+	api.bus.on("session_compact", () => {
+		state.redecideTiers();
+		state.presentation.rebuild();
+		for (const connection of state.connections())
+			if (connection.state === "connected") registerTools(state, connection);
+	});
+
 	// The host applies the folders features add right after this event: the startup connections launch with them.
 	api.bus.on("resources_discover", () => {
 		state.startupGate.discovered();

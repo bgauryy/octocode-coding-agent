@@ -20,6 +20,12 @@ interface CompactionOutcome {
 	focus?: FocusRecord;
 	/** The context the next request sends, estimated from the session as saved with this compaction. */
 	estimatedTokensAfter: number;
+	/** The model's context window. */
+	limit: number;
+	/** Where automatic compaction starts (`compactionThresholdTokens`), the unit the agent's notices and floor use. */
+	thresholdTokens: number;
+	/** The context the summary replaced, estimated when the compaction began. */
+	contextUsageTokens: number;
 	/** The `compaction_attempt` usage entries this compaction paid for: its own run's, and any a feature names. */
 	attemptIds: string[];
 }
@@ -46,6 +52,9 @@ export function withOutcome(
 		trigger: CompactionTrigger;
 		focus: SummaryFocus | undefined;
 		estimatedTokensAfter: number;
+		limit: number;
+		thresholdTokens: number;
+		contextUsageTokens: number;
 		attemptIds: string[];
 	},
 ): unknown {
@@ -57,6 +66,9 @@ export function withOutcome(
 		trigger: outcome.trigger,
 		...(focus ? { focus: { ...(isRecord(details?.focus) ? details.focus : {}), ...focus } } : {}),
 		estimatedTokensAfter: outcome.estimatedTokensAfter,
+		limit: outcome.limit,
+		thresholdTokens: outcome.thresholdTokens,
+		contextUsageTokens: outcome.contextUsageTokens,
 		attemptIds: [...new Set([...earlier, ...outcome.attemptIds])],
 	};
 	return { ...details, ...recorded };

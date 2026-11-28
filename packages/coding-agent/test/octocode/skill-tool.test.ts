@@ -45,7 +45,7 @@ function setup(snapshot: () => unknown) {
 	const cwd = tmp("skill-cwd-");
 	const ctx = fakeCtx({ cwd });
 	const call = (name: string) =>
-		tool.execute("call-1", { name, reason: "the task matches" }, undefined, undefined, ctx) as Promise<{
+		tool.execute("call-1", { names: [name], reason: "the task matches" }, undefined, undefined, ctx) as Promise<{
 			content: Array<{ text: string }>;
 			details: Record<string, unknown>;
 		}>;
@@ -181,11 +181,11 @@ describe("skill tool", () => {
 	describe("rendering", () => {
 		it("draws the call as `Skill(<name>)` and the result as one compact, expandable line", async () => {
 			const { call, tool } = setup(fixtures().snapshot);
-			expect(rendered(tool.renderCall({ name: "alpha" }, theme, context({ isPartial: true })))).toMatch(
+			expect(rendered(tool.renderCall({ names: ["alpha"] }, theme, context({ isPartial: true })))).toMatch(
 				// Running: the still ⏺ light, in any motion mode; never a spinner frame or a half-filled circle.
 				/^⏺ Skill\(alpha\)/,
 			);
-			expect(rendered(tool.renderCall({ name: "skill:alpha" }, theme, context()))).toContain("Skill(alpha)");
+			expect(rendered(tool.renderCall({ names: ["skill:alpha"] }, theme, context()))).toContain("Skill(alpha)");
 			const result = await call("alpha");
 			const collapsed = rendered(tool.renderResult(result, { expanded: false }, theme, context()));
 			expect(collapsed).toContain("Global skill · 4 lines");
@@ -229,7 +229,7 @@ describe("skill tool", () => {
 		it("gives other surfaces the same summary, then the description, the file and the instructions", async () => {
 			const { call, tool } = setup(fixtures().snapshot);
 			const result = await call("alpha");
-			const display = tool.display({ args: { name: "alpha" }, status: "completed", result });
+			const display = tool.display({ args: { names: ["alpha"] }, status: "completed", result });
 			expect(display.outcome.text).toBe("Global skill \u00b7 4 lines \u00b7 temporary \u00b7 test");
 			expect(display.blocks.map((block: { type: string }) => block.type)).toEqual(["text", "path", "markdown"]);
 			expect(display.blocks[0].text).toBe("alpha: Use for alpha work.");
@@ -266,7 +266,7 @@ describe("skill tool", () => {
 			} as never;
 			const { tool, call } = setup(fixtures().snapshot);
 			void call;
-			tool.renderCall({ name: "alpha" }, recording, context());
+			tool.renderCall({ names: ["alpha"] }, recording, context());
 			// The mark (a returned tool's light is green), the title and the key argument in its parentheses, as on every tool row.
 			expect(new Set(colors)).toEqual(new Set(["success", "toolTitle", "muted"]));
 		});
@@ -322,7 +322,7 @@ describe("a session with skills", () => {
 		const h = await start();
 		expect(h.session.getActiveToolNames()).toContain("skill");
 		h.setResponses([
-			fauxAssistantMessage([fauxToolCall("skill", { name: "alpha", reason: "task matches alpha" })]),
+			fauxAssistantMessage([fauxToolCall("skill", { names: ["alpha"], reason: "task matches alpha" })]),
 			fauxAssistantMessage("done"),
 		]);
 		await h.session.prompt("do alpha work");

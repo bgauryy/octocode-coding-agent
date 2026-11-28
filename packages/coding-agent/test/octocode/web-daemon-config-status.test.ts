@@ -199,6 +199,7 @@ describe("settings and trust", () => {
 		expect(snapshot.settings).toEqual([
 			{ key: "defaultProvider", source: "default" },
 			{ key: "defaultModel", source: "default" },
+			{ key: "requestsPerMinute", value: 20, default: 20, source: "default" },
 		]);
 		expect(snapshot.workspace).toBeUndefined();
 		expect(Value.Check(ConfigSnapshotSchema, snapshot)).toBe(true);
@@ -217,8 +218,43 @@ describe("settings and trust", () => {
 		expect(snapshot.settings).toEqual([
 			{ key: "defaultProvider", value: "openai", source: "global" },
 			{ key: "defaultModel", value: "gpt-b", source: "workspace" },
+			{ key: "requestsPerMinute", value: 20, default: 20, source: "default" },
 		]);
 		expect(snapshot.workspace).toEqual({ repo: "repo", trusted: true });
+	});
+
+	describe("requestsPerMinute row", () => {
+		const row = (snapshot: ConfigSnapshot) => snapshot.settings.find((setting) => setting.key === "requestsPerMinute");
+		it("reports the default 20 when nothing sets it", async () => {
+			expect(row(await buildConfigSnapshot({ agentDir, keychain: null }))).toEqual({
+				key: "requestsPerMinute",
+				value: 20,
+				default: 20,
+				source: "default",
+			});
+		});
+		it("shows a valid trusted workspace value with source workspace", async () => {
+			const cwd = workspace();
+			fs.writeFileSync(path.join(agentDir, "settings.json"), JSON.stringify({ requestsPerMinute: 30 }));
+			fs.writeFileSync(path.join(cwd, ".octocode", "settings.json"), JSON.stringify({ requestsPerMinute: 7 }));
+			trustFolder(cwd);
+			expect(row(await buildConfigSnapshot({ agentDir, cwd, keychain: null }))).toEqual({
+				key: "requestsPerMinute",
+				value: 7,
+				default: 20,
+				source: "workspace",
+			});
+		});
+		it("falls back to the global value, with source global, when the workspace value is invalid", async () => {
+			const cwd = workspace();
+			fs.writeFileSync(path.join(agentDir, "settings.json"), JSON.stringify({ requestsPerMinute: 30 }));
+			fs.writeFileSync(path.join(cwd, ".octocode", "settings.json"), JSON.stringify({ requestsPerMinute: -4 }));
+			trustFolder(cwd);
+			expect(row(await buildConfigSnapshot({ agentDir, cwd, keychain: null }))).toMatchObject({
+				value: 30,
+				source: "global",
+			});
+		});
 	});
 
 	it("ignores workspace settings until the folder is trusted", async () => {

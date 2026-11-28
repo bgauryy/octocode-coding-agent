@@ -1,5 +1,5 @@
 import { limitsFor } from "./limits.ts";
-import { leftInRecoveryBand } from "./recovery-band.ts";
+import { leftInRecoveryBand, recordRecoveredContext } from "./recovery-band.ts";
 import type { Api, Model } from "@octocodeai/octocode-ai";
 import {
 	type FeatureSetup,
@@ -7,7 +7,7 @@ import {
 	readsMessagesOnly,
 	type SessionCompactEvent,
 } from "../../core/features/index.ts";
-import { contextReads, seenFiles } from "../files/reads.ts";
+import { contextReads } from "../files/reads.ts";
 import type { FileGuard } from "../files/tool/guard.ts";
 import { flushSessionRecords, scheduleSessionRecord } from "../history/archive/record.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
@@ -29,8 +29,7 @@ import { clearStaleResults, rewriteCause } from "./clearing.ts";
 import { COMPACT_TOOL, CompactRequests } from "../native/tools/compact/tool.ts";
 import { FallbackContinuity, latestCompaction } from "./continuity.ts";
 import { contextBands, noticeContextUsage } from "../monitor/attention/context.ts";
-import type { ContextEntry } from "./images.ts";
-import { addFileToolOps } from "./file-tool-ops.ts";
+import { addFileToolOps, editedReadPaths } from "./file-tool-ops.ts";
 import { restoreCandidates as pickRestoreCandidates } from "./restore-picks.ts";
 import {
 	contextTokens,
@@ -72,14 +71,6 @@ const FORK_EDGE_WAIT_MS = 2_000;
  * (`summary.ts`). Each compaction's summarized messages are also filed as a searchable Markdown segment once it
  * succeeded (`archive.ts`).
  */
-
-/**
- * Files whose latest result in the context is among the `edited` entries (413 recovery replaced their images): their
- * content left the model's view, so the file guard asks for a fresh read before they are changed.
- */
-function editedReadPaths(entries: ContextEntry[], edited: ReadonlySet<string>, cwd: string): string[] {
-	return [...seenFiles(entries, cwd).values()].filter((seen) => edited.has(seen.id)).map((seen) => seen.file);
-}
 
 export { registerCompactTool } from "../native/tools/compact/tool.ts";
 export { addFileToolOps } from "./file-tool-ops.ts";
@@ -170,6 +161,7 @@ export function registerCompaction(
 	let restoreCandidates: RestoreCandidate[] = [];
 	let restoreBudget = RESTORE_TOTAL_CHARS;
 	let pendingRestore: PendingRestore | undefined;
+	let recovery: { entry: SessionCompactEvent["compactionEntry"]; automatic: boolean } | undefined;
 	/** When this process started its session: background work started earlier ended with an earlier process. */
 	let workSince = Date.now();
 	// Near the threshold the summary is requested beside the run, inside the session's cached request (`early-summary.ts`).
@@ -237,6 +229,7 @@ export function registerCompaction(
 		downshiftFrom = undefined;
 		restoreCandidates = [];
 		pendingRestore = undefined;
+		recovery = undefined;
 		archive.discard();
 		continuity.discard();
 		// A forked session's history before the fork is in its sources' archives: its own (`ownArchives`, the pointer).
@@ -296,6 +289,7 @@ export function registerCompaction(
 		const manual = event.reason === "manual" && !requests.inFlight;
 		const item = onDone.compacted(() => event.compactionEntry.details);
 		thrash.compacted(manual, item, leftInRecoveryBand(api, ctx));
+		recovery = { entry: event.compactionEntry, automatic: !manual && !item };
 		requests.compacted();
 		const segment = archiveCompaction(api, archive, event, ctx);
 		// After Octocode's default summary, what code appends to a summary follows it, archive pointer included; any other
@@ -334,6 +328,10 @@ export function registerCompaction(
 			// the bash parse must confirm: load it first.
 			await shellParserReady();
 			const usage = ctx.getContextUsage();
+			if (recovery) {
+				recordRecoveredContext(api, ctx, recovery, thrash);
+				recovery = undefined;
+			}
 			clearStaleResults(api, ctx, guard, promptCacheTtlMs(lifetimes.of(ctx.model), cacheEnv(ctx)), {
 				rewrite: rewriteCause(event.transcript ?? event.messages, ctx.model),
 				// Compaction summarizes the old results at the threshold, before the window fills. A usage without a known
@@ -360,6 +358,7 @@ export function registerCompaction(
 		downshiftFrom = undefined;
 		restoreCandidates = [];
 		pendingRestore = undefined;
+		recovery = undefined;
 		continuity.discard();
 		guard.restore(contextReads(ctx));
 	});

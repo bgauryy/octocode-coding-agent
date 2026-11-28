@@ -4,6 +4,7 @@ import * as machineSamples from "./machine-samples.ts";
 import * as apiReceipts from "./api-receipts.ts";
 import * as itemHandoffs from "./item-handoffs.ts";
 import * as openings from "./openings.ts";
+import * as pressureEpisodes from "./pressure-episodes.ts";
 import * as processSamples from "./process-samples.ts";
 import { eraseMirror, eraseRows, processes } from "./sessions.ts";
 import { inTransaction } from "./transaction.ts";
@@ -240,12 +241,14 @@ export function all(db: DatabaseSync, mirror: DatabaseSync, options: PurgeOption
 		counts.worktree_openings = openings.clear(db);
 		counts.api_message_receipts = apiReceipts.clear(db);
 		counts.item_handoffs = itemHandoffs.clear(db);
+		counts.pressure_episodes = pressureEpisodes.clear(db);
 	});
 	// A workspace file keeps its `workspaces` rows and lease links: they name no session there to check against.
 	for (const file of options.workspaceFiles ?? [])
 		inTransaction(file, () => {
 			withoutAuditGuards(file, () => run(file, ALL.slice(0, -2), counts, kept));
 			counts.item_handoffs += itemHandoffs.clear(file);
+			counts.pressure_episodes += pressureEpisodes.clear(file);
 		});
 	return counts;
 }

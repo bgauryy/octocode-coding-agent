@@ -6,7 +6,7 @@ import { isRecord } from "@octocodeai/octocode-contracts/guards";
  */
 
 export interface ResolvedLimits {
-	compaction: { trigger?: number; keepRecent?: number };
+	compaction: { trigger?: number; keepRecent?: number; summaryChars?: number };
 	clearing: { keepTurns?: number; keepInUseTokens?: number };
 	loop?: { noteAt: number; stopAt: number; haltAt: number };
 	run: { maxRequests?: number };
@@ -51,6 +51,7 @@ const FIELDS: Record<string, Record<string, { ok: Check; rule: string }>> = {
 			ok: (value) => positive(value) && ((value as number) > 1 || (value as number) <= 0.25),
 			rule: "a share of the window up to 0.25, or a token count above 1",
 		},
+		summaryChars: { ok: count(1_000), rule: "a whole number of characters, 1000 or more" },
 	},
 	clearing: {
 		keepTurns: { ok: count(1), rule: "a whole number of 1 or more" },
@@ -188,6 +189,7 @@ export function resolveLimits(limits: unknown, modelKey?: string): ResolvedLimit
 		compaction: defined({
 			trigger: pick(all, "compaction", "trigger"),
 			keepRecent: pick(all, "compaction", "keepRecent"),
+			summaryChars: pick(all, "compaction", "summaryChars"),
 		}),
 		clearing: defined({
 			keepTurns: pick(all, "clearing", "keepTurns"),

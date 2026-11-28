@@ -11,7 +11,7 @@ import { renderPrompt } from "../../src/core/prompt-template.ts";
 import { CLEARED_RESULTS_TYPE } from "../../src/octocode/files/reads.ts";
 import { CHARS_PER_TOKEN, charsToTokens } from "@octocodeai/octocode-ai/utils/estimate";
 import { inlineSummaryTokens, summaryTargetTokens } from "../../src/core/compaction/checkpoint.ts";
-import { builtInCompactionSettings } from "../../src/core/compaction/settings.ts";
+import { builtInCompactionSettings, DEFAULT_SUMMARY_CHARS } from "../../src/core/compaction/settings.ts";
 import { summarySizeTarget } from "../../src/core/compaction/summary-format.ts";
 import { asSetup } from "./fake-host.ts";
 
@@ -494,7 +494,9 @@ describe("cache-sharing compaction summary", () => {
 		await sharedSummary(first.api, first.event, first.ctx, model as never, "x");
 		const next = setup({ previousSummary: "## Goal\nold" });
 		await sharedSummary(next.api, next.event, next.ctx, model as never, "x");
-		const target = summarySizeTarget(summaryTargetTokens(next.calls[0].options.maxTokens!));
+		const target = summarySizeTarget(
+			Math.min(summaryTargetTokens(next.calls[0].options.maxTokens!) * CHARS_PER_TOKEN, DEFAULT_SUMMARY_CHARS),
+		);
 		expect(target).not.toBe("");
 		expect(finalPrompt(next.calls[0])).toContain(target);
 		expect(finalPrompt(first.calls[0])).toContain(target);

@@ -4,7 +4,7 @@
  * things stay open because they are not credentials: the provider's `profile` (its cache and request-format family,
  * which moves no key or host), per-model tuning of official models (`modelOverrides`, and
  * `defaults` for all of them), limited to compat, limits and price (`cost`, for negotiated or enterprise rates;
- * `/model` details mark such a price "(your price)"), and the throttle (`requestsPerMinute`, `tokensPerMinute`) at
+ * `/model` details mark such a price "(your price)"), and the throttle (`requestsPerMinute`, `requestsPerMinuteShared`, `tokensPerMinute`) at
  * provider or model level.
  */
 
@@ -14,7 +14,7 @@ import { isRecord } from "@octocodeai/octocode-contracts/guards";
 /** The model fields an official provider's `defaults` and `modelOverrides` may set, nested fields included. */
 const OFFICIAL_TUNING_FIELDS: readonly string[] = ["compat", "contextWindow", "maxTokens", "inputLimits", "cost"];
 /** The throttle fields an official provider may set at provider level and in `modelOverrides`. */
-const OFFICIAL_RATE_FIELDS: readonly string[] = ["requestsPerMinute", "tokensPerMinute"];
+const OFFICIAL_RATE_FIELDS: readonly string[] = ["requestsPerMinute", "requestsPerMinuteShared", "tokensPerMinute"];
 /** The provider-level fields an official entry may carry. */
 const OFFICIAL_PROVIDER_FIELDS: readonly string[] = ["modelOverrides", "defaults", "profile", ...OFFICIAL_RATE_FIELDS];
 /** A `modelOverrides` entry's allowed fields: tuning and throttle. */
@@ -52,6 +52,6 @@ export function officialEntryProblem(providerId: string, entry: unknown, file: s
 		`so this entry was not loaded, its tuning included (blocked: ${blocked}; the other providers in the file still load). ` +
 		`For a custom endpoint, rename the entry (for example "${providerId}-mantle" or "${providerId}-custom") and keep its baseUrl, api and models. ` +
 		`To set an official provider's host or key, use /providers. ` +
-		`To tune official models or throttle them, keep only "modelOverrides" and "defaults" (${OFFICIAL_TUNING_FIELDS.join(", ")}) and "requestsPerMinute" / "tokensPerMinute" (also allowed in modelOverrides) and "profile", never host, api, key, headers, auth, env or models.`
+		`To tune official models or throttle them, keep only "modelOverrides" and "defaults" (${OFFICIAL_TUNING_FIELDS.join(", ")}) and "requestsPerMinute" / "requestsPerMinuteShared" / "tokensPerMinute" (also allowed in modelOverrides) and "profile", never host, api, key, headers, auth, env or models.`
 	);
 }

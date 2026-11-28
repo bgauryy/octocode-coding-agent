@@ -5,7 +5,6 @@ import { fauxAssistantMessage, validateToolArguments } from "@octocodeai/octocod
 import { Type } from "typebox";
 import { describe, expect, it, vi } from "vitest";
 import { wrapToolDefinition } from "../../src/core/tools/tool-definition-wrapper.ts";
-import { agentModes } from "../../src/octocode/native/tools/agent/tool.ts";
 import { registerFileTool } from "../../src/octocode/native/tools/file/tool.ts";
 import { FileGuard } from "../../src/octocode/files/tool/guard.ts";
 import { Params, prepareChangeArguments } from "../../src/octocode/files/tool/queries.ts";
@@ -103,51 +102,6 @@ describe("the required reason on native tools", () => {
 		expect(registered.prepareArguments({ command: "raw" })).toEqual({ command: "prepared", reason: "web prepared" });
 		expect(prepareArguments).toHaveBeenCalledWith({ command: "raw" });
 		expect(registered.renderCall).toBe(renderCall);
-	});
-
-	it("lets the flat agent call take a reason and hands its mode no unknown key", async () => {
-		const fake = fakeHost();
-		const api = withNativePermissionOwners(fake.api);
-		const agent = agentModes();
-		const modeExecute = vi.fn(async (..._args: unknown[]): Promise<Result> => ({
-			content: [{ type: "text", text: "ok" }],
-			details: {},
-		}));
-		agent.collect(tool("coordinate", modeExecute) as never);
-		agent.register(api);
-		const registered = fake.tools.get("agent");
-		const args = { type: "coordinate", command: "list", reason: "see who is running" };
-		expect(validate(registered, args)).toEqual(args);
-		expect(() => validate(registered, { type: "coordinate", command: "list" })).toThrow(/reason/);
-		const result = await registered.execute("c", args, undefined, undefined, {});
-		expect(result.details).toMatchObject({ agentType: "coordinate" });
-		// The test mode declares no reason of its own, so the call reason stays with the call.
-		expect(modeExecute.mock.calls[0][1]).toEqual({ command: "list" });
-		await expect(registered.execute("c", { ...args, stray: 1 }, undefined, undefined, {})).rejects.toThrow(
-			/does not take stray/,
-		);
-	});
-
-	it("requires the flat agent call's reason through the tool-call pipeline", async () => {
-		const fake = fakeHost();
-		const api = withNativePermissionOwners(fake.api);
-		const agent = agentModes();
-		const modeExecute = vi.fn(empty);
-		agent.collect(tool("coordinate", modeExecute) as never);
-		agent.register(api);
-		const registered = fake.tools.get("agent");
-		const beforeToolCall = vi.fn();
-		const args = { type: "coordinate", command: "list", reason: "top-level goal" };
-		expect((await run(registered, args, beforeToolCall)).isError).toBe(false);
-		expect(beforeToolCall.mock.calls[0][0].args.reason).toBe("top-level goal");
-		expect(callReason(args)).toBe("top-level goal");
-		expect(modeExecute.mock.calls[0][1]).toEqual({ command: "list" });
-		// A call that leaves the reason out still runs, with one derived from its arguments.
-		const missing = await run(registered, { type: "coordinate", command: "list" }, beforeToolCall);
-		expect(missing.isError).toBe(false);
-		expect(beforeToolCall.mock.calls[1][0].args.reason).toBe("agent list");
-		expect(modeExecute).toHaveBeenCalledTimes(2);
-		expect(modeExecute.mock.calls[1][1]).toEqual({ command: "list" });
 	});
 
 	it("leaves non-object parameters alone and reads only text reasons", () => {

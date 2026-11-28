@@ -24,14 +24,14 @@ export function isWaitingLine(text: string): boolean {
 
 /**
  * Whether a call starts something that will wake the child later: a background bash job, a wait set, or a message that
- * asks a teammate or the parent for a reply (`agent` type `message` with `replyRequired`).
+ * asks a teammate or the parent for a reply (`sendMessage` with `replyRequired`).
  */
 function startsWait(event: Record<string, unknown>): boolean {
 	const args = isRecord(event.args) ? event.args : {};
 	return (
 		(event.toolName === "bash" && args.background === true) ||
 		(event.toolName === "notify" && (args.op === "set" || args.op === "on")) ||
-		(event.toolName === "agent" && args.type === "message" && args.replyRequired === true)
+		(event.toolName === "sendMessage" && args.replyRequired === true)
 	);
 }
 
@@ -64,10 +64,7 @@ export interface WaitState {
 }
 
 const isReplyRequest = (event: Record<string, unknown>): boolean =>
-	event.toolName === "agent" &&
-	isRecord(event.args) &&
-	event.args.type === "message" &&
-	event.args.replyRequired === true;
+	event.toolName === "sendMessage" && isRecord(event.args) && event.args.replyRequired === true;
 
 /** The reply a send waits for, from its result when it has one (`details.id`, `details.to`) and its `to` argument. */
 function replyOf(event: Record<string, unknown>): ReplyWait {

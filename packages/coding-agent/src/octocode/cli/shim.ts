@@ -9,6 +9,9 @@ const shQuote = (text: string): string => `'${text.replace(/'/g, `'\\''`)}'`;
 /** cmd.exe expands `%name%` even inside double quotes; `%%` is a literal `%` in a batch file. */
 const cmdQuote = (text: string): string => `"${text.replace(/%/g, "%%")}"`;
 
+/** The names the research CLI has in agent shells: `octocode-cli` (this agent's own name for it) and its package bin. */
+const CLI_SHIM_NAMES = ["octocode-cli", "octocode-mcp"] as const;
+
 /** The program an agent shell's `octocode` starts: the runtime and the leading arguments (entry script, loader flags). */
 export type AgentInvocation = { command: string; prefix: string[] };
 
@@ -18,7 +21,7 @@ const cmdShim = (command: string[]): string => `@echo off\r\n${command.map(cmdQu
 
 /**
  * The shim files, by name, for agent shells: `octocode` runs this coding agent (`agent`: the runtime and CLI entry that
- * started the session, from `getCliInvocation()`) and `octocode-cli` runs the research CLI `cli` with `runtime`. Each is
+ * started the session, from `getCliInvocation()`) and `octocode-cli` and `octocode-mcp` run the research CLI `cli` with `runtime`. Each is
  * a POSIX script everywhere (agent shells are bash, Git Bash on Windows) and a `.cmd` beside it on Windows. Without
  * `cli`, only `octocode`.
  */
@@ -32,8 +35,10 @@ export function shimFiles(
 	const files: Record<string, string> = { octocode: posixShim("Octocode Agent", agentCommand) };
 	if (platform === "win32") files["octocode.cmd"] = cmdShim(agentCommand);
 	if (cli) {
-		files["octocode-cli"] = posixShim(`Octocode research CLI ${cli.version}`, [runtime, cli.bin]);
-		if (platform === "win32") files["octocode-cli.cmd"] = cmdShim([runtime, cli.bin]);
+		for (const name of CLI_SHIM_NAMES) {
+			files[name] = posixShim(`Octocode research CLI ${cli.version}`, [runtime, cli.bin]);
+			if (platform === "win32") files[`${name}.cmd`] = cmdShim([runtime, cli.bin]);
+		}
 	}
 	return files;
 }

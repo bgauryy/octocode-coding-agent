@@ -40,7 +40,7 @@ function contextMeasure(usage: ReturnType<NonNullable<UsageSource["getContextUsa
 }
 
 /**
- * The session's spend split by who pays, by the judgment the footer, `/usage` and `subagents.maxCost` share
+ * The session's spend split by who pays, by the judgment the footer, `/usage` and `limits.cost.max` share
  * (`entryBilling`: what was stored on the entry when it was appended, else its provider's billing): plan-paid spend counts
  * as a plan estimate, everything else as money. It reads the entries `/session` totals (`entryUsage`), all of them, not only
  * the current branch. Entries are append-only, so a read looks only at those added since the last one: one entry count

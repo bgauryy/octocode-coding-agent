@@ -29,13 +29,13 @@ export interface FolderGrantRow extends FolderIdentity {
 	path: string;
 	decision: FolderDecision;
 	scope: FolderScope;
-	/** How the decision was made: `prompt`, `command`, `flag`, `worktree` or `import`. */
+	/** How the decision was made: `prompt`, `command`, `flag` or `worktree`. */
 	source: string;
-	/** Where: `tui`, `print`, `json`, `rpc`, `acp`, `web`, `cli`, `worktree` or `migration`. */
+	/** Where: `tui`, `print`, `json`, `rpc`, `acp`, `web`, `cli` or `worktree`. */
 	surface: string;
 	decidedBy: string;
 	decidedAt: number;
-	/** A worktree's source checkout, or the legacy file an imported row came from. */
+	/** A worktree's source checkout. */
 	fromPath?: string;
 	revokedAt?: number;
 	revokedBy?: string;

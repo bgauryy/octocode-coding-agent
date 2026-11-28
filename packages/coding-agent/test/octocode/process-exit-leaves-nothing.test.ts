@@ -70,7 +70,7 @@ describe.runIf(process.platform !== "win32")("a run that ends while it holds bac
 		];
 		const parent: Step[] = [
 			{ tool: "bash", args: { command: box.holdCommand(jobMarker), background: true, timeout: 280 } },
-			{ tool: "agent", args: { type: "task", background: true, goal: "hold a command", task: script(child) } },
+			{ tool: "agent", args: { background: true, goal: "hold a command", task: script(child) } },
 			{ text: "waiting for the child" },
 		];
 		const run = box.start(["-p", script(parent)]);

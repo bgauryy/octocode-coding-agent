@@ -9,11 +9,6 @@ const releaseMap = {
 		sourceRevision: "abcdef123456",
 		integrity: `sha512-${Buffer.alloc(64, 1).toString("base64")}`,
 	},
-	octocode: {
-		version: "20.2.0",
-		sourceRevision: "abcdef123456",
-		integrity: `sha512-${Buffer.alloc(64, 2).toString("base64")}`,
-	},
 	"octocode-mcp": {
 		version: "20.2.0",
 		sourceRevision: "abcdef123456",
@@ -26,7 +21,6 @@ const source = {
 	version: "1.3.0",
 	dependencies: {
 		"@octocodeai/octocode-native": "link:../../../octocode/packages/octocode-native",
-		octocode: "link:../../../octocode/packages/octocode",
 		"octocode-mcp": "link:../../../octocode/packages/octocode-mcp",
 		"@octocodeai/octocode-ai": "1.3.0",
 	},
@@ -38,7 +32,6 @@ const source = {
 test("stages only explicitly mapped sibling links without changing the source manifest", () => {
 	const before = structuredClone(source);
 	const staged = stageRegistryManifest(source, releaseMap, { "@octocodeai/octocode-ai": "1.3.0" });
-	assert.equal(staged.dependencies.octocode, "20.2.0");
 	assert.equal(staged.dependencies["octocode-mcp"], "20.2.0");
 	assert.deepEqual(source, before);
 	assert.deepEqual(createInstallerManifest(staged).overrides, { protobufjs: "7.6.6" });
@@ -62,7 +55,7 @@ test("rejects mapping values that claim another package name", () => {
 		() =>
 			stageRegistryManifest(
 				source,
-				{ ...releaseMap, octocode: { ...releaseMap.octocode, name: "@octocodeai/octocode-ai" } },
+				{ ...releaseMap, "octocode-mcp": { ...releaseMap["octocode-mcp"], name: "@octocodeai/octocode-ai" } },
 				{ "@octocodeai/octocode-ai": "1.3.0" },
 			),
 		/Reviewed mapping value must not set name.*octocode/,
@@ -71,7 +64,7 @@ test("rejects mapping values that claim another package name", () => {
 
 test("fails closed for unmapped links, local protocols and wrong internal versions", () => {
 	assert.throws(
-		() => stageRegistryManifest(source, { ...releaseMap, octocode: undefined }, {}),
+		() => stageRegistryManifest(source, { ...releaseMap, "octocode-mcp": undefined }, {}),
 		/Missing reviewed release mapping.*octocode/,
 	);
 	assert.throws(
@@ -79,7 +72,7 @@ test("fails closed for unmapped links, local protocols and wrong internal versio
 		/Local dependency.*other/,
 	);
 	assert.throws(
-		() => stageRegistryManifest({ ...source, dependencies: { octocode: "file:../octocode" } }, releaseMap, {}),
+		() => stageRegistryManifest({ ...source, dependencies: { "octocode-mcp": "file:../octocode" } }, releaseMap, {}),
 		/Local dependency.*octocode/,
 	);
 	assert.throws(

@@ -6,7 +6,7 @@ import type { FeatureSetup, FeatureContext, ToolDefinition } from "../../../../c
 import { timedTool } from "../../../render/rows.ts";
 import { withReason } from "../../../shared/reason.ts";
 import { type Backlog, type BacklogOptions, openBacklogWhenReady } from "../../../backlog/context.ts";
-import { parseJsonStrings, splitIds } from "../../../backlog/tool-arguments.ts";
+import { completionInput, parseJsonStrings, splitIds } from "../../../backlog/tool-arguments.ts";
 import { batchGet, batchUpdate } from "../../../backlog/tool-batch.ts";
 import { backlogRenderers } from "../../../backlog/tool-render.ts";
 import { endedSignal } from "../../../backlog/ended-signal.ts";
@@ -18,6 +18,7 @@ import { dropBaseline, recordBaseline } from "../../../backlog/qa-baseline.ts";
 import { reviewBeforeDone } from "../../../backlog/qa-run.ts";
 import { startReviews } from "../../../backlog/qa-prefetch.ts";
 import { announceDone } from "../../../backlog/done-signal.ts";
+import { citeReceipt } from "../../../backlog/receipt-citation.ts";
 import { doneReply } from "../../../backlog/done-reply.ts";
 import type { QaReview, QaReviewer } from "../../../backlog/qa-gate.ts";
 import { completeStep } from "../../../backlog/tool-step.ts";
@@ -267,21 +268,35 @@ export function registerBacklogTool(
 	 * TaskCompleted hooks and the QA review, then the store write, alone in its transaction.
 	 */
 	async function write(
-		args: Params,
+		call: Params,
 		op: Exclude<Op, "get">,
 		ctx: FeatureContext,
 		signal?: AbortSignal,
 		run: EntryRun = {},
 	) {
+		let args = call;
 		/** The QA note recorded with the completion, when a review ran or was skipped. */
 		let qa: string | undefined;
 		/** The isolated-change refs git found merged, checked before (never inside) the write's transaction. */
 		let merged: readonly string[] | undefined;
+		/** What the done reply says of the receipt it attached, or of the checks it could not name. */
+		let receiptNotes: string[] = [];
 		if ((op === "done" || op === "close") && args.id) {
 			// The cheap checks, then the hooks and the paid review, all before the write, here, in the process that writes; a refusal leaves the item as it is.
 			const backlog = await openBacklogWhenReady(ctx, options, signal);
 			const item = backlog.store.get(args.id);
 			if (item && item.state !== "done") {
+				if (op === "done" && args.completion !== undefined) {
+					const completion = completionInput(args.completion);
+					// A retry of a completion already written replays what it recorded: it cites nothing anew.
+					const written =
+						completion.operationKey && item.completions.some((c) => c.operationKey === completion.operationKey);
+					if (!written) {
+						const cited = citeReceipt(completion, backlog.entries?.() ?? []);
+						args = { ...args, completion: cited.completion };
+						receiptNotes = cited.notes;
+					}
+				}
 				const held = op === "done" && options.holdings && doneRefusal(backlog.store, item, options.holdings, ctx.cwd);
 				if (held) throw new Error(held);
 				if (op === "done") merged = await checkMerged(backlog, item, signal);
@@ -329,7 +344,9 @@ export function registerBacklogTool(
 		const finished =
 			done && args.id ? (await openBacklogWhenReady(ctx, options, signal)).store.get(args.id) : undefined;
 		const rates = finished && (await signatureRates(finished, ctx.cwd, signal));
-		const reply = [done ? doneReply(args.completion, qa) : qa, rates].filter(Boolean).join("\n");
+		const reply = [done ? [doneReply(args.completion, qa), ...receiptNotes].join("\n") : qa, rates]
+			.filter(Boolean)
+			.join("\n");
 		return reply ? withText(written, reply) : written;
 	}
 

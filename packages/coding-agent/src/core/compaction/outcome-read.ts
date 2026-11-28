@@ -10,6 +10,12 @@ export interface CompactionOutcome {
 	tokensBefore: number | undefined;
 	/** The context the next request sends, estimated when the entry was saved; absent in older entries. */
 	estimatedTokensAfter: number | undefined;
+	/** The context window, the automatic threshold and the context the summary replaced; absent in older entries. */
+	limit: number | undefined;
+	thresholdTokens: number | undefined;
+	contextUsageTokens: number | undefined;
+	/** Milliseconds from the run's start to the entry's save; absent without `startedAt` in `details`. */
+	ms: number | undefined;
 	/** `threshold`, `overflow`, `user` or `agent`; absent in older entries. */
 	trigger: string | undefined;
 	/** Who wrote the focus the summary was given (`user` or `agent`); absent without one. */
@@ -22,11 +28,20 @@ const text = (value: unknown): string | undefined => (typeof value === "string" 
 const count = (value: unknown): number | undefined =>
 	typeof value === "number" && Number.isFinite(value) ? value : undefined;
 
-export function compactionOutcome(entry: { tokensBefore?: unknown; details?: unknown }): CompactionOutcome {
+export function compactionOutcome(entry: {
+	tokensBefore?: unknown;
+	timestamp?: unknown;
+	details?: unknown;
+}): CompactionOutcome {
 	const details = asRecord(entry.details);
 	const lifted = Array.isArray(details[LIFTED_DETAILS]) ? (details[LIFTED_DETAILS] as unknown[]) : [];
+	const ms = Date.parse(text(entry.timestamp) ?? "") - Date.parse(text(details.startedAt) ?? "");
 	return {
 		tokensBefore: count(entry.tokensBefore),
+		limit: count(details.limit),
+		thresholdTokens: count(details.thresholdTokens),
+		contextUsageTokens: count(details.contextUsageTokens),
+		ms: Number.isFinite(ms) && ms >= 0 ? ms : undefined,
 		estimatedTokensAfter: count(details.estimatedTokensAfter),
 		trigger: text(details.trigger),
 		focusSource: text(asRecord(details.focus).source),

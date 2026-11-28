@@ -290,7 +290,7 @@ describe("the gain gate", () => {
 			outcome: "compacted",
 			tokens: 60_000,
 			historyTokens: 60_000,
-			freed: 40_000,
+			freed: 36_000,
 			expectedRequests: 9,
 			tokensAfter: 21_000,
 		});

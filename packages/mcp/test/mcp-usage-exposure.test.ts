@@ -6,6 +6,7 @@ import type { McpServerEntry } from "../src/config.ts";
 import { SETTINGS_DEFAULTS } from "../../coding-agent/src/core/settings-defaults.ts";
 import { DEFAULT_MCP_PROMOTED_BYTES, deferralOf, promotionBudget, recentToolKey } from "../src/deferral.ts";
 import { USAGE_FILE_NAME, UsageRecorder, usageCounts } from "../../common/src/usage-counts.ts";
+import { isOnDemand } from "../src/on-demand.ts";
 import { mcpHost } from "./mcp-host-fixture.ts";
 
 /**
@@ -61,6 +62,58 @@ function seed(agent: string, tool: string, declaring: number, callers: number): 
 		if (i < callers) recorder.record("called", [recentToolKey("docs", tool)]);
 	}
 }
+
+const DAY = 24 * 60 * 60 * 1000;
+/** `declaring` sessions on each of 3 days declared `tool`, none used it. */
+function seedIdle(agent: string, tool: string, declaring = 21): void {
+	for (const ago of [0, 1, 2])
+		for (let i = 0; i < declaring / 3; i++)
+			new UsageRecorder(
+				() => file(agent),
+				() => "main",
+			).record("declared", [recentToolKey("docs", tool)], Date.now() - ago * DAY);
+}
+
+describe("mcpExposure usage tiers", () => {
+	it("declares a tool in full from 25% of its role's sessions, thin below", async () => {
+		const at = dirs();
+		seed(at.agent, "pick", 20, 10);
+		seed(at.agent, "shout", 20, 3);
+		const next = await session(at);
+		expect([...next.h.state.fullTools()]).toEqual(["docs/pick"]);
+		expect(next.mcps).not.toContain("\n- pick\n");
+		expect(next.mcps).toContain("\n- shout\n");
+	});
+
+	it("lists an idle open tool on demand, never one the configuration names", async () => {
+		const at = dirs();
+		seedIdle(at.agent, "pick");
+		seedIdle(at.agent, "shout");
+		const named = entry({ toolExposure: { shout: "deferred" } });
+		const next = await session(at, { servers: [named] });
+		next.h.api.tools.getActive = () => ["mcp"];
+		expect([...next.h.state.demotedTools()].sort()).toEqual(["docs/pick", "docs/shout"]);
+		expect(isOnDemand(next.h.state, named, "pick", "mcp__docs__pick")).toBe(true);
+		expect(isOnDemand(next.h.state, named, "shout", "mcp__docs__shout")).toBe(false);
+	});
+
+	it("decides again at a compaction, not before", async () => {
+		const at = dirs();
+		const next = await session(at);
+		seedIdle(at.agent, "pick");
+		expect([...next.h.state.demotedTools()]).toEqual([]);
+		// The day's snapshot holds across a compaction; the next day's counts decide.
+		next.h.state.redecideTiers();
+		expect([...next.h.state.demotedTools()]).toEqual([]);
+		vi.useFakeTimers({ toFake: ["Date"] }).setSystemTime(Date.now() + DAY);
+		try {
+			next.h.state.redecideTiers();
+			expect([...next.h.state.demotedTools()]).toEqual(["docs/pick"]);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+});
 
 describe("mcpExposure usage", () => {
 	it("defers every tool with no usage data", async () => {

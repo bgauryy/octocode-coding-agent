@@ -21,9 +21,9 @@ import { Value } from "typebox/value";
 import type { AttachToolStates } from "@octocodeai/octocode-contracts/daemon";
 import { recentlyUsed } from "@octocodeai/octocode-common/recent-use";
 import { hasUsageData, readUsageAudit, sortByAudit, toolAudit } from "@octocodeai/octocode-common/tool-audit";
-import { USAGE_FILE_NAME, usageSnapshot } from "@octocodeai/octocode-common/usage-counts";
+import { USAGE_FILE_NAME, usageTiers } from "@octocodeai/octocode-common/usage-counts";
 import type { ConfigAuditEntry } from "../../../../db/src/api.ts";
-import { isEnabled, currentMcpToolStates, promotionBudget, toolExposureState } from "../../../../mcp/src/api.ts";
+import { isEnabled, currentMcpToolStates, toolExposureState, usageTierOptions } from "../../../../mcp/src/api.ts";
 import { loadMcpServers } from "../../configuration/adapters/mcp.ts";
 import { writeSettingsKey } from "../../configuration/settings-write.ts";
 import type { ConfigContext } from "../../configuration/types.ts";
@@ -99,10 +99,11 @@ function nativeGroup(ctx: ConfigContext, setting: string, live: NativeToolsLive 
 	const pins: Record<string, unknown> = settings.nativeToolExposure ?? {};
 	const usage = setting === "usage";
 	const recent = setting === "recent" || usage;
-	const inUse = usage
-		? usageSnapshot(path.join(ctx.agentDir, USAGE_FILE_NAME), "main", Date.now(), {
-				budget: promotionBudget(settings.mcpPromotedBytes),
-			})
+	const tiers = usage
+		? usageTiers(path.join(ctx.agentDir, USAGE_FILE_NAME), "main", Date.now(), usageTierOptions(settings))
+		: undefined;
+	const inUse = tiers
+		? tiers.promoted
 		: recent
 			? recentlyUsed(path.join(ctx.agentDir, "tool-use.json"), ctx.cwd)
 			: new Set<string>();
@@ -122,7 +123,9 @@ function nativeGroup(ctx: ConfigContext, setting: string, live: NativeToolsLive 
 		const saved = pins[name];
 		const pin = saved === "direct" || saved === "deferred" ? saved : undefined;
 		const declared = live?.declared.get(name);
-		const predicted = pin ?? (usage || (recent && !inUse.has(`native/${name}`)) ? "deferred" : "direct");
+		const predicted =
+			pin ??
+			((usage ? !tiers?.full.has(`native/${name}`) : recent && !inUse.has(`native/${name}`)) ? "deferred" : "direct");
 		const state = declared === undefined ? predicted : declared ? "deferred" : "direct";
 		const bytes = live?.saved?.get(name);
 		return {

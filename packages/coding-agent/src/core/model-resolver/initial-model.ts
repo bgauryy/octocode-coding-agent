@@ -3,9 +3,7 @@
  * provider's, then the first connected provider's.
  */
 
-import type { ThinkingLevel } from "@octocodeai/octocode-agent-core";
 import type { Api, KnownProvider, Model } from "@octocodeai/octocode-ai";
-import { DEFAULT_THINKING_LEVEL } from "../defaults.ts";
 import type { ModelRuntime } from "../model-runtime.ts";
 import { defaultModelPerProvider, ownProviderDefault } from "./default-models.ts";
 import { savedDefaultNotice } from "./fallback-notice.ts";
@@ -13,8 +11,8 @@ import type { ScopedModel } from "./scoped-model.ts";
 import { isVirtualModel } from "../virtual-models.ts";
 
 export interface InitialModelResult {
+	/** The session's thinking level is chosen by its creator (`createAgentSession`) for this model. */
 	model: Model<Api> | undefined;
-	thinkingLevel: ThinkingLevel;
 	/** Set when a saved default was not used: why, and the model used instead (`savedDefaultNotice`). */
 	fallbackMessage: string | undefined;
 }
@@ -40,8 +38,6 @@ export async function findInitialModel(options: {
 	isContinuing: boolean;
 	defaultProvider?: string;
 	defaultModelId?: string;
-	defaultThinkingLevel?: ThinkingLevel;
-	modelThinkingLevels?: Record<string, ThinkingLevel>;
 	/** The user's default model id per provider (`providerModels`). */
 	providerModels?: Record<string, string>;
 	/** No one watches the run (print mode, an ACP server): automatic choice skips interactive-only plans. */
@@ -53,8 +49,6 @@ export async function findInitialModel(options: {
 		isContinuing,
 		defaultProvider,
 		defaultModelId,
-		defaultThinkingLevel,
-		modelThinkingLevels,
 		providerModels = {},
 		unattended = false,
 		modelRuntime,
@@ -62,13 +56,7 @@ export async function findInitialModel(options: {
 
 	// 1. Use first model from scoped models (skip if continuing/resuming)
 	if (scopedModels.length > 0 && !isContinuing) {
-		const scopedModel = scopedModels[0];
-		const perModel = modelThinkingLevels?.[`${scopedModel.model.provider}/${scopedModel.model.id}`];
-		return {
-			model: scopedModel.model,
-			thinkingLevel: scopedModel.thinkingLevel ?? perModel ?? defaultThinkingLevel ?? DEFAULT_THINKING_LEVEL,
-			fallbackMessage: undefined,
-		};
+		return { model: scopedModels[0].model, fallbackMessage: undefined };
 	}
 
 	const availableModels = [...modelRuntime.getAvailableSnapshot()];
@@ -77,21 +65,13 @@ export async function findInitialModel(options: {
 		const found = availableModels.find(
 			(candidate) => candidate.provider === defaultProvider && candidate.id === defaultModelId,
 		);
-		if (found && modelRuntime.hasConfiguredAuth(found.provider)) {
-			const perModel = modelThinkingLevels?.[`${defaultProvider}/${defaultModelId}`];
-			return {
-				model: found,
-				thinkingLevel: perModel ?? defaultThinkingLevel ?? DEFAULT_THINKING_LEVEL,
-				fallbackMessage: undefined,
-			};
-		}
+		if (found && modelRuntime.hasConfiguredAuth(found.provider)) return { model: found, fallbackMessage: undefined };
 	}
 
 	// A saved default that step 2 did not return is never replaced silently: the notice says why and what runs instead.
 	const saved = defaultProvider && defaultModelId ? { provider: defaultProvider, modelId: defaultModelId } : undefined;
 	const withLevel = (match: Model<Api> | undefined): InitialModelResult => ({
 		model: match,
-		thinkingLevel: DEFAULT_THINKING_LEVEL,
 		fallbackMessage: saved && savedDefaultNotice(modelRuntime, saved, match),
 	});
 	// Only when every available model is deprecated does one of them start the session.

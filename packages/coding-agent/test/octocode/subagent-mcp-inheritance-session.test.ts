@@ -147,14 +147,13 @@ async function fixture(registered = false, configured = false) {
 	await session.setModel(session.modelRuntime.getModel("faux-parent", "parent")!);
 	// The CLI's tool selection activates `mcp`; this loader composes only the extension.
 	session.setActiveToolsByName([...session.getActiveToolNames(), "mcp"]);
-	/** Scripts one delegation; `extra` adds task fields such as `mcp` or `profile`. */
+	/** Scripts one delegation; `extra` adds task fields such as `servers` or `profile`. */
 	const delegate = (extra: JsonObject = {}): void => {
 		faux.setResponses([
 			fauxAssistantMessage(
 				[
 					fauxToolCall("agent", {
 						reason: "Delegate the check",
-						type: "task",
 						goal: "Use the added server",
 						task: "Report the servers you have.",
 						model: "fixture-local/fixture",
@@ -238,7 +237,7 @@ it("keeps a configured server with the main session unless the child's task or p
 		const hasEcho = (request: JsonObject) => declaredTools(request).includes("mcp__cfgecho__shout");
 		f.delegate();
 		await f.session.prompt("Delegate.");
-		f.delegate({ mcp: ["cfgecho"] });
+		f.delegate({ servers: ["cfgecho"] });
 		await f.session.prompt("Delegate with the server.");
 		f.delegate({ profile: "echoer" });
 		await f.session.prompt("Delegate to the echo profile.");
@@ -289,7 +288,7 @@ it("leaves an extension server out of a child unless its task names it", async (
 it("inherits an extension server the task names even when the child's extension loader does not load its parent plugin", async () => {
 	const f = await fixture(true);
 	try {
-		f.delegate({ mcp: ["extension-echo"] });
+		f.delegate({ servers: ["extension-echo"] });
 		await f.session.prompt("Delegate with the extension server.");
 		expect(f.requests).toHaveLength(1);
 		// The child's first request carries the server's contract section and declares its tools.

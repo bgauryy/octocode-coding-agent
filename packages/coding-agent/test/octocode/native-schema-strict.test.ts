@@ -17,7 +17,6 @@ import { tmp } from "./helpers.ts";
  * `tool.path.to.property` and its property is replaced by an empty closed object before the check.
  */
 const FREE_FORM = new Map<string, string>([
-	["agent.resultSchema", "user-supplied JSON Schema for a child's structured result"],
 	// Batch entries are plain objects so every request stays small (about 150 characters instead of 550-700 for spelled-out
 	// entries); each entry is validated in code against the single call's own schema, so none goes unchecked.
 	// `backlogPlan.items` is not here: its entries are typed, so strict mode constrains them like any other field.

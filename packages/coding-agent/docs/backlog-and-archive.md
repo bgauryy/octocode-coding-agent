@@ -25,14 +25,14 @@ flowchart TD
   W -->|"session ends"| Y["Own ongoing items return to todo; stale claims after 24 h"]
 ```
 
-| Step | Tool call | Detail |
-| --- | --- | --- |
-| Find | `backlogPlan` `list` (filters, `blocked`, `touchingPaths`), `backlog` `get` | [versus `backlogPlan`](#backlog-versus-backlogplan) |
-| Claim | `backlog` `claim` | Claim in its own call; others' live claims take notes only. [Claims and stale claims](#claims-and-stale-claims) |
-| Progress | `backlog` `step`, `note` | [Steps](#steps-tasks) |
-| Delegate | `agent` `task` with `item`, or `message` with `item` | The child updates only its item. [Children and the board](#children-notifications-and-the-board) and [handing an item to a running child](subagents.md#handing-an-item-to-a-running-child) |
-| Finish | `backlog` `done` or `close` | [Completion](#completion-and-receipts) and [the `done` check](#the-done-check-and-the-state-change-line) |
-| Release | session end, `/new`, resume, fork | [States and lifecycle](#states-and-lifecycle) |
+| Step     | Tool call                                                                   | Detail                                                                                                                                                                                     |
+| -------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Find     | `backlogPlan` `list` (filters, `blocked`, `touchingPaths`), `backlog` `get` | [versus `backlogPlan`](#backlog-versus-backlogplan)                                                                                                                                        |
+| Claim    | `backlog` `claim`                                                           | Claim in its own call; others' live claims take notes only. [Claims and stale claims](#claims-and-stale-claims)                                                                            |
+| Progress | `backlog` `step`, `note`                                                    | [Steps](#steps-tasks)                                                                                                                                                                      |
+| Delegate | `agent` with `item`, or `message` with `item`                        | The child updates only its item. [Children and the board](#children-notifications-and-the-board) and [handing an item to a running child](subagents.md#handing-an-item-to-a-running-child) |
+| Finish   | `backlog` `done` or `close`                                                 | [Completion](#completion-and-receipts) and [the `done` check](#the-done-check-and-the-state-change-line)                                                                                   |
+| Release  | session end, `/new`, resume, fork                                           | [States and lifecycle](#states-and-lifecycle)                                                                                                                                              |
 
 Every state change adds one dim line to the transcript and the web activity; it never reaches the model.
 
@@ -40,30 +40,30 @@ Every state change adds one dim line to the transcript and the web activity; it 
 
 An item is a numbered record (`B12`; numbers are per repository and never reused, even after the newest item is deleted). It carries:
 
-| Field | Meaning |
-| --- | --- |
-| `title`, `goal`, `why` | One-line summary, the checkable Definition of Done, why it matters. An agent's `add` needs `goal` and `why`; a person may jot a bare title. Claiming or finishing an item needs both. |
-| `type` | `epic`, `feature` (default), `bug`, `research`. |
-| `parentId` | The epic the item belongs to. Depth is epic → item → step; an epic has no parent. |
-| `dependsOn` | Prerequisite items; an item with an open prerequisite is *blocked*. |
-| `priority` | `p0` urgent … `p3` someday (default `p2`). |
-| `state` | See below. |
-| `paths`, `evidence`, `plan`, `tags` | Affected files, observations with their source (`path:line`, command), approach, labels. |
-| `from` | The item this one was derived from. |
-| `links` | References with a relation `related`, `derived_from`, `evidence` or `output`; a target is a repository path, URL or item id, or a stored record (`sessions`, `messages`, `reports`, `memories`, `artifacts`). |
-| `version` | Bumped on every change; a write that passes a stale `version` is refused, so a board holding an old copy never overwrites another session. |
+| Field                               | Meaning                                                                                                                                                                                                       |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `title`, `goal`, `why`              | One-line summary, the checkable Definition of Done, why it matters. An agent's `add` needs `goal` and `why`; a person may jot a bare title. Claiming or finishing an item needs both.                         |
+| `type`                              | `epic`, `feature` (default), `bug`, `research`.                                                                                                                                                               |
+| `parentId`                          | The epic the item belongs to. Depth is epic → item → step; an epic has no parent.                                                                                                                             |
+| `dependsOn`                         | Prerequisite items; an item with an open prerequisite is _blocked_.                                                                                                                                           |
+| `priority`                          | `p0` urgent … `p3` someday (default `p2`).                                                                                                                                                                    |
+| `state`                             | See below.                                                                                                                                                                                                    |
+| `paths`, `evidence`, `plan`, `tags` | Affected files, observations with their source (`path:line`, command), approach, labels.                                                                                                                      |
+| `from`                              | The item this one was derived from.                                                                                                                                                                           |
+| `links`                             | References with a relation `related`, `derived_from`, `evidence` or `output`; a target is a repository path, URL or item id, or a stored record (`sessions`, `messages`, `reports`, `memories`, `artifacts`). |
+| `version`                           | Bumped on every change; a write that passes a stale `version` is refused, so a board holding an old copy never overwrites another session.                                                                    |
 
 Items, notes, comments and completions are never deleted by age; there is no delete operation. A write that carries text that looks like a secret is refused. Every change is audited with its actor and surface (`tool`, `web`, `command`).
 
 ### States and lifecycle
 
-| State | Meaning |
-| --- | --- |
-| `backlog` | Proposed, not accepted. A subagent's proposals always land here. |
-| `todo` | Accepted, unclaimed. |
-| `ongoing` | Claimed by one session (the assignee); the claim starts the cycle clock. |
-| `done` | Finished with a completion. |
-| `closed` | Ended without doing the work: stored as `done` with a close record and no completion. Kinds: `obsolete`, `duplicate` (with `of`, the original), `wont_do`. |
+| State     | Meaning                                                                                                                                                    |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `backlog` | Proposed, not accepted. A subagent's proposals always land here.                                                                                           |
+| `todo`    | Accepted, unclaimed.                                                                                                                                       |
+| `ongoing` | Claimed by one session (the assignee); the claim starts the cycle clock.                                                                                   |
+| `done`    | Finished with a completion.                                                                                                                                |
+| `closed`  | Ended without doing the work: stored as `done` with a close record and no completion. Kinds: `obsolete`, `duplicate` (with `of`, the original), `wont_do`. |
 
 `closed` is a list filter and a display state, not a fourth stored state: the stored states are `backlog`, `todo`, `ongoing` and `done`.
 
@@ -88,7 +88,7 @@ stateDiagram-v2
 
 Rules enforced in the store:
 
-- **Claim.** `claim` moves the item to `ongoing` for the caller. It is refused while another *live* session holds it; there is no steal. Others may only add a note.
+- **Claim.** `claim` moves the item to `ongoing` for the caller. It is refused while another _live_ session holds it; there is no steal. Others may only add a note.
 - **Release.** Moving an `ongoing` item to `todo` or `backlog` clears the claim. A session that ends gracefully returns its own ongoing items to `todo` (except those a child run is working on); resuming that session restores the ones nobody touched since.
 - **Reopen.** From `done` or `closed` back to an open state needs a note. A closed item must be reopened (state `todo`, with a note) before it can be completed.
 - **Done.** Needs a completion (below). Refused while the item has open steps or this session still holds resources made for it ([the `done` check](#the-done-check-and-the-state-change-line)), or while an isolated child's saved change for it is unmerged. `close` is never held by these: it ends dropped work.
@@ -97,7 +97,7 @@ Rules enforced in the store:
 
 ### Claims and stale claims
 
-A claim names its holder session. A claim is *stale* when the holder is no longer a live session, was not a parent of the viewer, and the item is still `ongoing`; the board and lists mark it `(stale: holder ended)` and the digest offers it for takeover ("Take over a claim marked stale, with its findings"). A stale claim with no child run working on the item and idle for 24 hours (`RELEASE_AFTER_MS`) is returned to `todo` by the next session start; one still inside the window, or with a child running, is only flagged. The board lists any item untouched for 7 days under **Attention**.
+A claim names its holder session. A claim is _stale_ when the holder is no longer a live session, was not a parent of the viewer, and the item is still `ongoing`; the board and lists mark it `(stale: holder ended)` and the digest offers it for takeover ("Take over a claim marked stale, with its findings"). A stale claim with no child run working on the item and idle for 24 hours (`RELEASE_AFTER_MS`) is returned to `todo` by the next session start; one still inside the window, or with a child running, is only flagged. The board lists any item untouched for 7 days under **Attention**.
 
 ### Steps (tasks)
 
@@ -109,19 +109,19 @@ Steps are created and dropped on the board (`/backlog`, `/web backlogs`); the ag
 
 `backlog` `op: done` takes `completion`:
 
-| Field | Meaning |
-| --- | --- |
-| `summary` | What changed (required). |
+| Field          | Meaning                                                                                                                                                          |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `summary`      | What changed (required).                                                                                                                                         |
 | `verification` | Required: a sentence ("passed …", "n/a …"), or an object `{status, summary}` with `status` one of `passed`, `failed`, `not_run`, `not_applicable`, `not_stated`. |
-| `files` | Paths, each stored with role `changed` unless given as objects (`changed`, `reviewed`, `produced`). |
-| `lesson` | Optional takeaway. |
-| `receipt` | A shell receipt id, or `latest`, from a `bash` call run with `verify: true`. A receipt from another session is refused. |
-| `operationKey` | Retry key: a retry with the same key and content replays; different content under the same key is refused. |
-| `replaces` | On a done item, the completion id to correct; omitted means the latest. |
+| `files`        | Paths, each stored with role `changed` unless given as objects (`changed`, `reviewed`, `produced`).                                                              |
+| `lesson`       | Optional takeaway.                                                                                                                                               |
+| `receipt`      | A shell receipt id, or `latest`, from a `bash` call run with `verify: true`. A receipt from another session is refused.                                          |
+| `operationKey` | Retry key: a retry with the same key and content replays; different content under the same key is refused.                                                       |
+| `replaces`     | On a done item, the completion id to correct; omitted means the latest.                                                                                          |
 
-A receipt records the command, state, exit code and whether it is *stale* (a later edit or another process moved the workspace on). The item shows **Recorded check** (exit 0, nothing changed since), **Reported** (no receipt or a nonzero exit), **Skipped** (QA did not run), **QA owed** or **Stale**. A zero exit proves the command succeeded, not that the goal is met.
+A receipt records the command, state, exit code and whether it is _stale_ (a later edit or another process moved the workspace on). The item shows **Recorded check** (exit 0, nothing changed since), **Reported** (no receipt or a nonzero exit), **Skipped** (QA did not run), **QA owed** or **Stale**. A zero exit proves the command succeeded, not that the goal is met.
 
-Before the write, `done` runs, in order: the held-resource check, the unmerged-change check, the `TaskCompleted` hooks (see [hooks](hooks.md)) and the [QA review](#qa-review); the open-step check runs inside the write itself. `backlog.qa` (`important` default, `all`, `off`) picks which items a small reviewer model checks: *Ready* completes the item; *Changes required* keeps it `ongoing` with findings noted and refuses the call; *Verification incomplete* returns it to `backlog` and releases the claim. With no reviewer available the item completes with `qa: skipped` or `qa: owed`. Subagents do not run reviews; the coordinating session does.
+Before the write, `done` runs, in order: the held-resource check, the unmerged-change check, the `TaskCompleted` hooks (see [hooks](hooks.md)) and the [QA review](#qa-review); the open-step check runs inside the write itself. `backlog.qa` (`important` default, `all`, `off`) picks which items a small reviewer model checks: _Ready_ completes the item; _Changes required_ keeps it `ongoing` with findings noted and refuses the call; _Verification incomplete_ does the same (the holder runs the missing checks, then marks it done again). With no reviewer available the item completes with `qa: skipped` or `qa: owed`. Subagents do not run reviews; the coordinating session does.
 
 ### The `done` check and the state-change line
 
@@ -149,11 +149,11 @@ When an agent marks an important item done, a small reviewer model checks the wo
 | `all`                 | every item except epics                                                      |
 | `off`                 | none                                                                         |
 
-| Verdict                 | Result                                                                                                        |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Ready                   | The item completes, with the verdict, model and cost noted on it.                                             |
-| Changes required        | The item stays ongoing with the findings noted, and the call that asked for `done` is refused with them.      |
-| Verification incomplete | The item returns to the backlog, its claim released and the findings noted, until the missing checks are run. |
+| Verdict                 | Result                                                                                                                             |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Ready                   | The item completes, with the verdict, model and cost noted on it.                                                                  |
+| Changes required        | The item stays ongoing with the findings noted, and the call that asked for `done` is refused with them.                           |
+| Verification incomplete | The item stays ongoing with the findings noted, like Changes required; the holder runs the missing checks and marks it done again. |
 
 Each review is a small-model run; its cost is in the note and counts toward the session's spend. Subagents do not run reviews: the session that coordinates them does, when it completes the item. Headless and print runs review the same way, since the gate sits in the `backlog` tool, not in the interface.
 
@@ -161,24 +161,24 @@ Each review is a small-model run; its cost is in the note and counts toward the 
 
 `backlog` works the one item you hold; `backlogPlan` plans and triages. Both are active in the main session. A subagent declares `backlog` only when its task names an item; it does not declare `backlogPlan`, and a read-only role that may list items reports follow-ups to its coordinator instead.
 
-| Tool | `op` | Does |
-| --- | --- | --- |
-| `backlog` | `get` | Read `id`, or several with `ids`; `limit`, `offset`, `changes` page the history. |
-| | `claim` | Start: `id`, plus `why` and `goal` if unset. |
-| | `note` | Record progress on an item. |
-| | `step` | Finish step `T…` with a result `note`. |
-| | `done` | Finish the item with `completion`. |
-| | `close` | End an unneeded item with `close: {kind, text, of?}`. |
-| `backlogPlan` | `add` | Propose items: `items: [{title, goal, why, …}]`. |
-| | `edit` | Change fields: `items: [{id, version?, …}]`. |
-| | `list` | Find items. |
-| | `stat` | Counts by state, priority and type. |
+| Tool          | `op`    | Does                                                                             |
+| ------------- | ------- | -------------------------------------------------------------------------------- |
+| `backlog`     | `get`   | Read `id`, or several with `ids`; `limit`, `offset`, `changes` page the history. |
+|               | `claim` | Start: `id`, plus `why` and `goal` if unset.                                     |
+|               | `note`  | Record progress on an item.                                                      |
+|               | `step`  | Finish step `T…` with a result `note`.                                           |
+|               | `done`  | Finish the item with `completion`.                                               |
+|               | `close` | End an unneeded item with `close: {kind, text, of?}`.                            |
+| `backlogPlan` | `add`   | Propose items: `items: [{title, goal, why, …}]`.                                 |
+|               | `edit`  | Change fields: `items: [{id, version?, …}]`.                                     |
+|               | `list`  | Find items.                                                                      |
+|               | `stat`  | Counts by state, priority and type.                                              |
 
 Both tools take `version` (refused if stale) and a `reason` (the purpose of the call, never the item's `why`). Details:
 
 - `backlog` also accepts `items`, a batch of entries each carrying its own op fields; entries run in order. An old-shape call (`list`, `add`, `update`) is refused with the tool and op to use instead. `backlog` writes run alone in their message.
 - `backlogPlan` `add` and `edit` entries take `title`, `goal`, `why`, `type`, `parentId`, `dependsOn`, `paths`, `evidence`, `plan`, `priority`, `tags`, `from`, `links`, `state` (`backlog`, `todo`, `ongoing`) and `note`; `edit` adds `id` and `version`. In `parentId` and `dependsOn`, an earlier entry's title in the same batch stands for its id. A refused entry does not stop the rest. `backlogPlan` never finishes an item (use `done`) and refuses `completion` and `close`.
-- `list` filters: `states` (`backlog`, `todo`, `ongoing`, `done`, `closed`; default the first three), `query` (text in any field, or a whole tag), `ids`, `inTitle`, `ofType`, `underEpic`, `dependingOn`, `touchingPaths`, `priorityAtLeast`, `anyTag`, `derivedFrom`, `blocked`, `since` (ISO time or age such as `2h`, `7d`), `sort` (`board`, `updated`, `created`), `limit` (up to 200; without `states`, `ids` or `limit`, 15 open items), `offset`. A reply ends with a *Next* line to continue.
+- `list` filters: `states` (`backlog`, `todo`, `ongoing`, `done`, `closed`; default the first three), `query` (text in any field, or a whole tag), `ids`, `inTitle`, `ofType`, `underEpic`, `dependingOn`, `touchingPaths`, `priorityAtLeast`, `anyTag`, `derivedFrom`, `blocked`, `since` (ISO time or age such as `2h`, `7d`), `sort` (`board`, `updated`, `created`), `limit` (up to 200; without `states`, `ids` or `limit`, 15 open items), `offset`. A reply ends with a _Next_ line to continue.
 
 ### Per-repository storage
 
@@ -194,7 +194,7 @@ Commands: `/backlog tui` (terminal board), `/backlog add <title>`, `/backlog <id
 
 ### Children, notifications and the board
 
-- **Delegation.** `agent` `task` with `item: B12` makes the parent claim the item (a claimable `todo`/`backlog` item with goal and why and no open prerequisite; epics, items held elsewhere or finished are refused) and lets the child update only that item. The child's report is noted on the item. The child reports results; the parent reviews, merges isolated changes and marks it done. A queued child (`after`) starts when the item it waits for is done.
+- **Delegation.** `agent` with `item: B12` makes the parent claim the item (a claimable `todo`/`backlog` item with goal and why and no open prerequisite; epics, items held elsewhere or finished are refused) and lets the child update only that item. The child's report is noted on the item. The child reports results; the parent reviews, merges isolated changes and marks it done. A queued child (`after`) starts when the item it waits for is done.
 - **Digest.** A fresh session gets a short notice: open counts, the items it holds or whose holder ended, and the most urgent open titles, ready ones first.
 - **Change feed.** While a session works, other writers' changes to items it holds are read from the audit log. A held item closed, finished, released or reassigned elsewhere is delivered right after the current tool result; the rest wait for the next user turn. A session's own writes are never echoed.
 - **Peer wakes.** A finished prerequisite wakes the holders of its dependents; an overlapping claim on the same paths wakes the holder (`subagents.peerOverlapWake`, default on). At most one wake per item per 5 minutes; other changes are FYI lines.
@@ -218,14 +218,14 @@ An agent hears of backlog changes to items related to the ones it holds or waits
 
 ### What is stored
 
-| Data | Where |
-| --- | --- |
+| Data                                                                                                | Where                                                                            |
+| --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
 | Session transcripts (messages, tool calls and results, branches, child reports, compaction entries) | JSONL files, by default `.octocode/agent/sessions/`; the record of every session |
-| Mirror of transcripts and compaction summaries | `<agent state>/transcripts.db`, a derived index rebuilt from the JSONL files |
-| Compaction detail (the full messages a compaction replaced) | `.octocode/agent/session-data/<session>/archive/` (Markdown segments) |
-| Search index over archive passages | `<agent state>/archive-index.db`, disposable, rebuilt in the background |
-| Agent records and lifecycle events | The repository's workspace file |
-| Aged history rows (backlog audits, configuration audits, workspace commands) | Gzip JSONL files per family and UTC month in `<octocode home>/archive/` |
+| Mirror of transcripts and compaction summaries                                                      | `<agent state>/transcripts.db`, a derived index rebuilt from the JSONL files     |
+| Compaction detail (the full messages a compaction replaced)                                         | `.octocode/agent/session-data/<session>/archive/` (Markdown segments)            |
+| Search index over archive passages                                                                  | `<agent state>/archive-index.db`, disposable, rebuilt in the background          |
+| Agent records and lifecycle events                                                                  | The repository's workspace file                                                  |
+| Aged history rows (backlog audits, configuration audits, workspace commands)                        | Gzip JSONL files per family and UTC month in `<octocode home>/archive/`          |
 
 See [configuration](configuration.md#runtime-storage) for the full table and [how it works](how-it-works.md) for what compaction replaces.
 
@@ -245,15 +245,15 @@ flowchart LR
 
 Call it when the answer is in earlier history, not in the code. Every call needs `reason` (why history is needed). `op` is `list` (newest first), `search` or `get` (a full record by `id`, or a `file`). `source` picks the collection; default `all`.
 
-| `source` | Reads |
-| --- | --- |
-| `all` | Overview: a few records of each source (5 per source; up to 50 with `limit`). |
-| `sessions` | Sessions in scope, session history and transcripts (calls, results, tool-call ids). |
-| `compactions` | Compaction summaries. |
-| `agents` | Agent records of the repository. |
-| `events` | Agent lifecycle events; main session only. Filter with `agentId`, `eventType`, `since`, `until`. |
-| `profile` | Context, cache and latency profile of a stored session: findings by cost and every agent (`sessionId`, default current); `agentId` lists that agent's requests; with `request` one request's prompt layers. |
-| `terminal` | UI-lag diagnostics of the terminal renderer; main session only, and only where a terminal renderer runs (not print, RPC or web). Pair with the `octocode-debugging` skill. |
+| `source`      | Reads                                                                                                                                                                                                       |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `all`         | Overview: a few records of each source (5 per source; up to 50 with `limit`).                                                                                                                               |
+| `sessions`    | Sessions in scope, session history and transcripts (calls, results, tool-call ids).                                                                                                                         |
+| `compactions` | Compaction summaries.                                                                                                                                                                                       |
+| `agents`      | Agent records of the repository.                                                                                                                                                                            |
+| `events`      | Agent lifecycle events; main session only. Filter with `agentId`, `eventType`, `since`, `until`.                                                                                                            |
+| `profile`     | Context, cache and latency profile of a stored session: findings by cost and every agent (`sessionId`, default current); `agentId` lists that agent's requests; with `request` one request's prompt layers. |
+| `terminal`    | UI-lag diagnostics of the terminal renderer; main session only, and only where a terminal renderer runs (not print, RPC or web). Pair with the `octocode-debugging` skill.                                  |
 
 Search fields: `query` (case-insensitive regular expression) or `keywords` (ranked topic words), `sessionId` (one session; `current` is this one), `file` (a history file or folder; relative paths start in this session's archive folder, absolute paths must be readable history) with `line` to read from, `errors: true` (tool errors from full transcripts, grouped, with rates by tool, model and day; main session only), `since` (ISO time), `limit` (1–50, default 10), and `cursor`. A reply with more results ends with a continuation line; send that `cursor` to go on. A hit's anchor (`archive:<session>/<segment>/<entry>` or `transcript:…`) is a `get` id; record ids are `session:<id>`, `compaction:<session>:<entry>`, `event:<id>` and `agent:<name>`.
 

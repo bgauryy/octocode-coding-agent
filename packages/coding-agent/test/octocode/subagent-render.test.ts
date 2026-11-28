@@ -59,7 +59,7 @@ describe("subagent renderers", () => {
 		expect(
 			rendered(
 				renderAgentCall(
-					{ task: "t", goal: "audit auth token refresh", profile: "reviewer", isolate: true },
+					{ task: "t", goal: "audit auth token refresh", profile: "reviewer", isolate: "true" },
 					theme,
 					ctx(),
 				),
@@ -125,7 +125,7 @@ describe("subagent renderers", () => {
 		expect(call).not.toContain("researcher");
 		expect(
 			rendered(
-				renderAgentCall({ task: "x", profile: "implementer", model: "openai/gpt-5", isolate: true }, theme, ctx()),
+				renderAgentCall({ task: "x", profile: "implementer", model: "openai/gpt-5", isolate: "true" }, theme, ctx()),
 			),
 		).toContain("Agent(openai/gpt-5 · isolated)");
 		expect(rendered(renderAgentCall({ background: true }, theme, ctx()))).toMatch(/^. Agent · background/);

@@ -16,6 +16,7 @@ import {
 } from "./compaction/index.ts";
 import type { CompactionRequester } from "./compaction/manual-options.ts";
 import { compactionAttemptIds, withOutcome } from "./compaction/outcome.ts";
+import { compactionThresholdTokens } from "./compaction/settings.ts";
 import type { SummaryFocus } from "./compaction/summary-focus.ts";
 import type { FeatureHost } from "./features/index.ts";
 import type { SessionEntry, SessionManager } from "./session-manager.ts";
@@ -158,6 +159,9 @@ export async function runCompaction(host: CompactionHost, run: CompactionRun): P
 		trigger: reason === "manual" ? (requestedBy ?? "user") : reason,
 		focus,
 		estimatedTokensAfter,
+		limit: run.contextWindow,
+		thresholdTokens: compactionThresholdTokens(run.contextWindow, preparation.settings),
+		contextUsageTokens: tokensBefore,
 		attemptIds: compactionAttemptIds(branch, startedAt),
 	});
 

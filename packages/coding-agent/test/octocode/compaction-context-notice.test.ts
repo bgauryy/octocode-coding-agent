@@ -13,7 +13,7 @@ const model = { provider: "anthropic", id: "claude-x", contextWindow: 200_000 };
 const BANDS = [0.5, 0.75, 0.9];
 
 describe("context usage notice", () => {
-	it.each([{ band: 0.9, compactionId: null }, { band: 0.9 }])(
+	it.each([{ band: 0.9, compactionId: null }])(
 		"starts notice bands over when an older notice survives in the retained tail: %j",
 		(details) => {
 			const sent: Array<Record<string, unknown>> = [];

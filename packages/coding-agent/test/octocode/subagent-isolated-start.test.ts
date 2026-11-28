@@ -61,7 +61,7 @@ describe("an isolated background start", () => {
 				.get("agent")
 				.execute(
 					"call-1",
-					{ goal: "work apart", task: "edit a file", background: true, isolate: true },
+					{ goal: "work apart", task: "edit a file", background: true, isolate: "worktree" },
 					undefined,
 					undefined,
 					ctx,

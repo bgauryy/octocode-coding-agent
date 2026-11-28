@@ -73,7 +73,10 @@ export function timerFields(
 	},
 ): NewTimer {
 	const note = input.note?.trim();
-	if (!note) throw new Error(`${input.op === "on" ? "on" : "set"} needs a note: what to do when the notice arrives.`);
+	if (!note)
+		throw new Error(
+			`${input.op === "on" ? "on" : "set"} needs a note or a reason: what to do when the notice arrives.`,
+		);
 	const condition = parseUntil(input.until);
 	const after = seconds(input.after, "after");
 	const every = seconds(input.every, "every");

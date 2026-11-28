@@ -276,6 +276,7 @@ export function applyModelsJson(
 		!config.defaults &&
 		!config.profile &&
 		config.requestsPerMinute === undefined &&
+		config.requestsPerMinuteShared === undefined &&
 		config.tokensPerMinute === undefined &&
 		!hasOverrides &&
 		!config.apiKey &&

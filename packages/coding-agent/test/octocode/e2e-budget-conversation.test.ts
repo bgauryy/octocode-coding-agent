@@ -56,7 +56,7 @@ const ask = (message: string): Step => ({
 });
 const grant = (requests: unknown): Step => ({
 	tool: "agent",
-	args: { type: "coordinate", action: "grant", subagent: "{{CHILD}}", requests },
+	args: { action: "grant", id: "{{CHILD}}", requests },
 });
 
 const requestsOf = (steps: readonly Step[]) => {
@@ -85,12 +85,12 @@ describe("a child that asks its parent for more requests", () => {
 		// Six replies reach the soft limit; the seventh asks; the eighth waits; old hard limit: nine.
 		const child: Step[] = [...ticks(1, 6), ask(need), waitFor(marker), ...ticks(9, 13), { text: "done: all of it" }];
 		const parent: Step[] = [
-			{ tool: "agent", args: { type: "task", background: true, goal: "long work", task: script(child) } },
+			{ tool: "agent", args: { background: true, goal: "long work", task: script(child) } },
 			{ text: "started it" },
 			// The child's message starts this turn.
 			grant(0),
 			grant(6),
-			{ tool: "agent", args: { type: "coordinate", action: "list" } },
+			{ tool: "coordinate", args: { action: "list" } },
 			{ tool: "bash", args: { command: `touch ${JSON.stringify(marker)}` } },
 			{ text: "granted" },
 			// Its report starts this one.

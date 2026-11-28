@@ -14,6 +14,15 @@ import { liveEndpoints, type LiveTeam } from "../endpoint-live.ts";
 import { mailRows, sendOutcome, sendSummary } from "./message-rows.ts";
 import { attachmentText } from "../attachment.ts";
 import { type HandItem, type SendParams, handAndSend } from "./hand.ts";
+import { runMessageBatch } from "../../native/tools/agent/message-batch.ts";
+
+/** How a message reaches a recipient: read at its next step, waking an idle one (the default), or stopping its current step. */
+const DELIVERIES = ["next", "wake", "interrupt"] as const;
+type Delivery = (typeof DELIVERIES)[number];
+
+/** `delivery` as the send path's flags: `next` queues without waking, `interrupt` stops the recipient's step. */
+const deliveryFlags = (delivery: Delivery | undefined): Pick<SendParams, "wake" | "interrupt"> =>
+	delivery === "interrupt" ? { interrupt: true } : delivery === undefined ? {} : { wake: delivery === "wake" };
 
 /** Shows team mail in the conversation: a header per message, its body previewed while collapsed. */
 export function registerMessageRenderer(api: FeatureSetup, team?: LiveTeam): void {
@@ -117,6 +126,8 @@ export function registerSendMessageTool(
 	peers?: PeerRoute,
 	hand?: HandItem,
 ): void {
+	// Only a session that starts children may interrupt (its `hand` hands them items).
+	const canInterrupt = hand !== undefined;
 	/** Sends one message (without a handoff: `handAndSend` puts its notice in front). */
 	const deliver = async (params: SendParams, signal: AbortSignal | undefined, ctx: FeatureContext) => {
 		// A teammate keeps its name: only a `to` no live agent answers to can be another process.
@@ -218,16 +229,18 @@ export function registerSendMessageTool(
 		timedTool({
 			name: "sendMessage",
 			label: "Send message",
-			description:
-				"Queue steering, questions or evidence to teammates; unread departures are reported. A message resumes your finished non-isolated child (not a runner's) or a lingering one (yours, or siblings via your coordinator).",
+			// A session that starts no children is told only what it can do: reach its parent and teammates.
+			description: canInterrupt
+				? "Queue steering, questions or evidence to teammates; unread departures are reported. A message resumes your finished non-isolated child (not a runner's) or a lingering one (yours, or siblings via your coordinator)."
+				: "Queue questions or evidence to parent or teammates; runner mail waits.",
 			promptGuidelines: renderPrompt("tools/send-message/guidelines.md").split("\n"),
 			parameters: Type.Object({
 				to: Type.Optional(
-					Type.String({
+					Type.Array(Type.String(), {
 						// Only a top-level session has `peers`; a subagent reaches its own session tree (`resolveTarget`).
 						description: peers
-							? 'Agent id, role, "parent" (exact ids cross trees), Octocode process name or "all" (your tree); "coordinator" from a linked worktree: the main checkout; omit with replyTo'
-							: 'Agent id, role, "parent" (relays beyond) or "all"; omit with replyTo',
+							? 'Agent id, role, "parent" (exact ids cross trees), Octocode process name or "all" (your tree), one or several; "coordinator" from a linked worktree: the main checkout; omit with replyTo'
+							: 'Agent id, role, "parent" (relays beyond) or "all", one or several; omit with replyTo',
 					}),
 				),
 				message: Type.Optional(Type.String()),
@@ -274,9 +287,9 @@ export function registerSendMessageTool(
 						{ description: "Ticket resolved or rejected back to you; more than replyRequired" },
 					),
 				),
-				wake: Type.Optional(
-					Type.Boolean({
-						description: "Default: wake an idle named agent; false: read next turn. Not with to: all",
+				delivery: Type.Optional(
+					StringEnum(canInterrupt ? DELIVERIES : DELIVERIES.filter((each) => each !== "interrupt"), {
+						description: `wake (default): wakes an idle named agent; next: read at its next step${canInterrupt ? "; interrupt: stop its current step" : ""}. Not wake with to: all`,
 					}),
 				),
 				replyTo: Type.Optional(
@@ -284,17 +297,30 @@ export function registerSendMessageTool(
 						description: "Message # answered: wakes the asker, closes its ask",
 					}),
 				),
-				interrupt: Type.Optional(
-					Type.Boolean({
-						description: "true: stop its current step; default: next step",
-					}),
-				),
 			}),
 			async execute(_id, params, signal, _onUpdate, ctx) {
 				signal?.throwIfAborted();
-				const { item, ...rest } = params;
-				if (item === undefined) return deliver(rest, signal, ctx);
-				return handAndSend(hand, rest, item, ctx, (sent) => deliver(sent, signal, ctx));
+				const { item, to, delivery, ...rest } = params;
+				const send = (target: string | undefined) => {
+					const fields: SendParams = {
+						...rest,
+						...(target === undefined ? {} : { to: target }),
+						...deliveryFlags(delivery),
+					};
+					if (item === undefined) return deliver(fields, signal, ctx);
+					return handAndSend(hand, fields, item, ctx, (sent) => deliver(sent, signal, ctx));
+				};
+				if (!Array.isArray(to)) return send(to);
+				if (to.length === 0) throw new Error("to is empty; name at least one recipient. Nothing was sent.");
+				// Each recipient goes through the one-message path, so it is checked like a lone message; one failure leaves the rest sent.
+				if (to.length === 1) return send(to[0]);
+				if (item !== undefined)
+					throw new Error("item hands one child one item: give a single recipient. Nothing was sent.");
+				return runMessageBatch(
+					to.map((target) => ({ to: target })),
+					{},
+					(entry) => send(entry.to as string),
+				);
 			},
 			// The app and web transcript get the same words as the terminal rows (`message-rows.ts`).
 			display(input) {

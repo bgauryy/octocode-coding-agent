@@ -12,7 +12,7 @@ interface AgentArgs {
 	goal?: string;
 	model?: string;
 	background?: boolean;
-	isolate?: boolean;
+	isolate?: string | boolean;
 }
 
 /**

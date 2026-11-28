@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { allRows } from "../rows.ts";
 
 /**
- * The backlog items a coordinator handed to one of its running children (`agent` `message` with `item`), by the
+ * The backlog items a coordinator handed to one of its running children (`sendMessage` with `item`), by the
  * child's agent id and the item's row id. The child's backlog writes accept them besides its start item; the
  * coordinator removes them when the child's run ends.
  */

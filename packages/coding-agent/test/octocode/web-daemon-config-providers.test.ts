@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildConfigSnapshot } from "../../src/octocode/web-daemon/config-status.ts";
 import { writeConfigProvider } from "../../src/octocode/web-daemon/provider-write.ts";
 import { startDaemonServer, type DaemonServer } from "../../src/octocode/web-daemon/server.ts";
+import { trustFolder } from "./helpers.ts";
 import { isolatedEnv } from "./web-daemon-fixture.ts";
 
 const SECRET = "SENTINEL-SECRET-b81e";
@@ -92,6 +93,67 @@ describe("providers from configuration", () => {
 		await writeConfigProvider({ action: "set-provider-model", provider, model: null }, options());
 		expect(row(await snapshotOf(), provider)?.modelChoice).not.toHaveProperty("preferred");
 		expect(row(await snapshotOf(), provider)?.modelChoice?.defaultProvider).toBe(true);
+	});
+
+	it("replaces a pinned default model when the default provider is set, keeping every preferred model", async () => {
+		const provider = "guy-provider-anthropic-x";
+		fs.writeFileSync(
+			settingsFile(),
+			JSON.stringify({
+				theme: "dark",
+				defaultProvider: "openai",
+				defaultModel: "gpt-a",
+				providerModels: { other: "o" },
+			}),
+		);
+		await writeConfigProvider({ action: "set-provider-model", provider, model: "m" }, options());
+		await writeConfigProvider({ action: "set-default-provider", provider }, options());
+		expect(readJson(settingsFile())).toEqual({
+			theme: "dark",
+			defaultProvider: provider,
+			providerModels: { other: "o", [provider]: "m" },
+		});
+		const snapshot = await snapshotOf();
+		expect(snapshot.settings).toEqual([
+			{ key: "defaultProvider", value: provider, source: "global" },
+			{ key: "defaultModel", source: "default" },
+			{ key: "requestsPerMinute", value: 20, default: 20, source: "default" },
+		]);
+		expect(row(snapshot, provider)?.modelChoice).toMatchObject({ defaultProvider: true, preferred: "m" });
+	});
+
+	it("takes a custom provider's models from the first of Octocode project, Octocode global, Pi project, Pi global", async () => {
+		const cwd = path.join(root, "work");
+		fs.mkdirSync(path.join(cwd, ".octocode"), { recursive: true });
+		fs.mkdirSync(path.join(cwd, ".pi"), { recursive: true });
+		trustFolder(cwd);
+		const define = (file: string, model: string) =>
+			write(file, {
+				providers: { dup: { baseUrl: "http://localhost:1/v1", api: "openai-completions", models: [{ id: model }] } },
+			});
+		const files = [
+			[path.join(cwd, ".octocode", "models.json"), "octocode-project"],
+			[path.join(agentDir, "models.json"), "octocode-global"],
+			[path.join(cwd, ".pi", "models.json"), "pi-project"],
+			[path.join(piDir, "models.json"), "pi-global"],
+		] as const;
+		const snapshotAt = () =>
+			buildConfigSnapshot({ agentDir, piDirs: [piDir], home: root, keychain: null, env: {}, cwd });
+		for (const [index, [, expected]] of files.entries()) {
+			for (const [file, model] of files.slice(index)) define(file, model);
+			if (index > 0) fs.rmSync(files[index - 1][0]);
+			expect(row(await snapshotAt(), "dup")?.models).toEqual([expected]);
+		}
+		// Turning the Pi source off drops its two files; Octocode's own stay.
+		for (const [file, model] of files) define(file, model);
+		await writeConfigProvider({ action: "set-source", source: "pi", enabled: false }, options());
+		expect(row(await snapshotAt(), "dup")).toMatchObject({
+			models: ["octocode-project"],
+			origins: [{ product: "octocode", file: "models-json" }],
+		});
+		fs.rmSync(files[0][0]);
+		fs.rmSync(files[1][0]);
+		expect(row(await snapshotAt(), "dup")).toBeUndefined();
 	});
 
 	it("reports the winning model definition when a lower-priority file also has a key", async () => {

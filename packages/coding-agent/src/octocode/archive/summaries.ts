@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { compactionOutcome } from "../../core/compaction/outcome-read.ts";
 import { type CompactionEntry } from "../../core/session-manager.ts";
 import { type AgentDb, agentEvents, compactions, sessions } from "../../../../db/src/api.ts";
 import { archiveFolder, segmentFiles } from "../history/archive.ts";
@@ -84,6 +85,7 @@ export function saveCompaction(
 								activationId: options.activationId ?? null,
 								compactionId: `compaction:${sessionId}:${entry.id}`,
 								recovered: options.recovered ?? false,
+								...recordedMeasures(entry),
 							},
 						},
 						`compaction:${sessionId}:${entry.id}`,
@@ -120,4 +122,12 @@ export async function writeSummaryLibrary(
 		]),
 	].join("\n");
 	await atomicWriteFile(path.join(folder, "LIBRARY.md"), content, undefined, { mode: 0o600 });
+}
+
+/** What the entry recorded about its cost and trigger, for the event row; a measure an older entry lacks is left out. */
+function recordedMeasures(entry: CompactionEntry): Record<string, unknown> {
+	const { tokensBefore, estimatedTokensAfter, trigger, limit, thresholdTokens, contextUsageTokens, ms } =
+		compactionOutcome(entry);
+	const measures = { trigger, tokensBefore, estimatedTokensAfter, limit, thresholdTokens, contextUsageTokens, ms };
+	return Object.fromEntries(Object.entries(measures).filter(([, value]) => value !== undefined));
 }

@@ -12,6 +12,8 @@ import { providerHealth } from "./provider-health.ts";
 import { providerCount } from "../native/prompts/policy.ts";
 import type { AgentProfile } from "./profiles.ts";
 import { isModelTier } from "./tier.ts";
+import { type WeakTier, weakTierLines, weakTiers } from "./weak-tier.ts";
+import { configuredSubagentModels } from "./configured-models.ts";
 
 /** The custom message type of the routing notice. */
 export const ROUTING_NOTICE_ID = "octocode-routing";
@@ -24,6 +26,8 @@ export interface RoutingReading {
 	under(catalog: Catalog | undefined): RoutingFacts | undefined;
 	/** The `retry.fallbackModels` switch that chose this session's model, if one did (read only when the model changed). */
 	switched?(): FallbackSwitch | undefined;
+	/** Routes that run below the thinking level asked (`weakTiers`). */
+	weak?(): WeakTier[];
 }
 
 /**
@@ -68,7 +72,20 @@ export function currentRouting(
 			list,
 			gone,
 		);
-	return { facts: under(catalog), catalog, under, switched };
+	const weak = () =>
+		weakTiers(
+			{
+				available,
+				parent:
+					modelEnabled(ctx.modelRegistry, model) && modelAvailableToChild(ctx.modelRegistry, model) ? model : undefined,
+				catalog,
+				refused: (provider, id, proven, cost) => providerHealth.refused(provider, id, proven, cost),
+				configured: configuredSubagentModels(),
+				billing,
+			},
+			list,
+		);
+	return { facts: under(catalog), catalog, under, switched, weak };
 }
 
 /** Why each model a profile pins is not offered now (hidden by the user, or no longer served); empty when all are offered. */
@@ -114,6 +131,31 @@ export function withReplacedProfileModels(
 			: [];
 	});
 	return notes.length === 0 ? facts : { ...facts, profiles: { ...facts.profiles, ...Object.fromEntries(notes) } };
+}
+
+/** The custom message type of the weak-route notice. */
+export const WEAK_TIER_NOTICE_ID = "octocode-weak-tier";
+
+/**
+ * Tells the agent once per session, with its first prompt, which routes run below the thinking level asked. A hidden
+ * message, so the cached prompt does not change; `reset` forgets it on a session switch.
+ */
+export class WeakTierWatch {
+	#told = false;
+
+	notice(weak: readonly WeakTier[]): string | undefined {
+		if (this.#told) return undefined;
+		this.#told = true;
+		if (weak.length === 0) return undefined;
+		return renderPrompt("notices/subagents/weak-tier.md", {
+			id: WEAK_TIER_NOTICE_ID,
+			lines: weakTierLines(weak).join(" "),
+		});
+	}
+
+	reset(): void {
+		this.#told = false;
+	}
 }
 
 const quote = (value: string) => (/\s/.test(value) ? value : `\`${value}\``);
@@ -201,6 +243,7 @@ export class RoutingWatch {
 			off: off.map(quote).join(", "),
 			small: quote(current.small),
 			medium: quote(current.medium),
+			large: quote(current.large),
 			profiles: Object.entries(current.profiles)
 				.map(([name, model]) => `${name} ${quote(model)}`)
 				.join(", "),

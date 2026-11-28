@@ -151,7 +151,7 @@ describe("a session tree", () => {
 		// Each child follows the script the stand-up carries once it reads it, at its next step. The database is new, so the
 		// stand-up is message #1: an answer naming it wakes the idle asker (a reply to anything else would only wait).
 		const answer = script([
-			{ tool: "agent", args: { type: "message", replyTo: 1, message: "stand-up answer: no blockers" } },
+			{ tool: "sendMessage", args: { replyTo: 1, message: "stand-up answer: no blockers" } },
 			{ text: "answered" },
 		]);
 		// Each child runs a short command at every step (the last step repeats) until the stand-up reaches it.

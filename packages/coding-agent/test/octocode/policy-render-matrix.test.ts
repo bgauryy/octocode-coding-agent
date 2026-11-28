@@ -30,7 +30,13 @@ const POLICY = SYSTEM_PROMPT_SECTIONS.filter((section) => section.group === "pol
 
 describe("policy section templates", () => {
 	it("render under every flag combination, with and without the research server, profiles and routing", () => {
-		const routing = { sessionModel: "a/b", providers: [{ id: "a", count: 2 }], small: "a/s", medium: "no route found" };
+		const routing = {
+			sessionModel: "a/b",
+			providers: [{ id: "a", count: 2 }],
+			small: "a/s",
+			medium: "no route found",
+			large: "a/b",
+		};
 		const extras: Array<Partial<Inputs>> = [
 			{ research: undefined, profiles: [] },
 			{

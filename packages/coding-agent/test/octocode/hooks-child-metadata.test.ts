@@ -96,7 +96,7 @@ it.each([false, true])("requires actual child marker (child=%s)", async (child) 
 	ctx.sessionManager.getSessionId = () => "actual-child";
 	const view = registerHooks(fake.api, {
 		env: child
-			? { OCTOCODE_SUBAGENT: "1", OCTOCODE_SUBAGENT_HOOKS: "1", OCTOCODE_PARENT_SESSION: "parent-session" }
+			? { OCTOCODE_SUBAGENT: "1", OCTOCODE_SUBAGENT_HOOKS: "all", OCTOCODE_PARENT_SESSION: "parent-session" }
 			: {},
 		home,
 		metadata: () => ({ agentName: "stale-worker", agentType: "reviewer" }),
@@ -164,7 +164,7 @@ it("snapshots identity and metadata before queued async launch", async () => {
 	ctx.sessionManager.getSessionId = () => sessionId;
 	ctx.getTurnId = () => "original-turn";
 	const view = registerHooks(fake.api, {
-		env: { OCTOCODE_SUBAGENT: "1", OCTOCODE_SUBAGENT_HOOKS: "1", OCTOCODE_PARENT_SESSION: "parent-session" },
+		env: { OCTOCODE_SUBAGENT: "1", OCTOCODE_SUBAGENT_HOOKS: "all", OCTOCODE_PARENT_SESSION: "parent-session" },
 		home,
 		metadata: () => {
 			calls++;
@@ -254,7 +254,7 @@ it.each(["claude", "codex"] as const)("carries %s child identity through both co
 	registerHooks(fake.api, {
 		env: {
 			OCTOCODE_SUBAGENT: "1",
-			OCTOCODE_SUBAGENT_HOOKS: "1",
+			OCTOCODE_SUBAGENT_HOOKS: "all",
 			OCTOCODE_PARENT_SESSION: "parent-session",
 		},
 		home,

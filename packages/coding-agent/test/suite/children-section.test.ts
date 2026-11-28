@@ -67,10 +67,9 @@ it("sends the run-and-report rules from the first request and never rewrites the
 		harness.setResponses([
 			(context) => {
 				capture(context);
-				return fauxAssistantMessage(
-					fauxToolCall("agent", { type: "coordinate", action: "list", reason: "See who works here" }),
-					{ stopReason: "toolUse" },
-				);
+				return fauxAssistantMessage(fauxToolCall("coordinate", { action: "list", reason: "See who works here" }), {
+					stopReason: "toolUse",
+				});
 			},
 			(context) => {
 				capture(context);

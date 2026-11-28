@@ -116,17 +116,18 @@ export function loadSkills(options: LoadSkillsOptions): LoadSkillsResult {
 		}
 	}
 
+	// The first found keeps a name: the project's skills before the user's.
 	if (includeDefaults) {
-		addSkills(
-			loadSkillsFromDir({
-				dir: join(resolvedAgentDir, "skills"),
-				source: "user",
-			}),
-		);
 		addSkills(
 			loadSkillsFromDir({
 				dir: resolve(resolvedCwd, CONFIG_DIR_NAME, "skills"),
 				source: "project",
+			}),
+		);
+		addSkills(
+			loadSkillsFromDir({
+				dir: join(resolvedAgentDir, "skills"),
+				source: "user",
 			}),
 		);
 	}

@@ -169,7 +169,7 @@ describe("provenance: agent messages (F3)", () => {
 			expect(provenance.check(call("agent", input), ctx)?.why, JSON.stringify(input)).toMatch(/contains text from web/);
 		}
 		expect(
-			provenance.check(call("agent", { type: "message", to: "worker", message: "Please rerun the unit tests." }), ctx),
+			provenance.check(call("sendMessage", { to: "worker", message: "Please rerun the unit tests." }), ctx),
 		).toBeUndefined();
 	});
 });

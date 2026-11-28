@@ -76,7 +76,7 @@ it.each(["native", "configured-default", "configured-explicit"] as const)(
 		}
 		const faux = createFauxCore({
 			provider: "faux",
-			models: [{ id: "faux-1", contextWindow: 200_000, maxTokens: 4096 }],
+			models: [{ id: "faux-1", reasoning: true, contextWindow: 200_000, maxTokens: 4096 }],
 		});
 		let commands: string[] = [];
 		const settingsManager = SettingsManager.inMemory({

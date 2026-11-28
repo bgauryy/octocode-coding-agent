@@ -424,7 +424,7 @@ describe("backlog tool", () => {
 				note: "fixed; yarn test passes",
 			}),
 		).toMatch(
-			/^Updated B1 \[done p2\] v\d+\nSummary: Implemented\nVerification: passed: Focused check passed\nQA: not run$/,
+			/^Updated B1 \[done p2\] v\d+\nSummary: Implemented\nVerification: passed: Focused check passed\nQA: not run\nReceipt: none attached; no fresh passing check ran with verify: true in this session\.$/,
 		);
 		expect(t.tool.executionMode).toBeUndefined();
 		expect(t.tool.parameters.properties.op.enum).toEqual(["get", "claim", "note", "done", "close", "step"]);

@@ -20,7 +20,7 @@ export function agentToolSpec(runners: readonly string[] = [], desktop = false) 
 		roleVariant: true,
 		label: "Agent",
 		description:
-			"Delegate a self-contained task to a fresh session without this conversation. " +
+			"Delegate a self-contained task. The session is fresh by default; fork copies this conversation. " +
 			`Foreground returns its report; background its id, the report later. At most ${maxSubagents(process.env)} at once; more queue.`,
 		parameters: Type.Object({
 			skills: Type.Optional(
@@ -28,7 +28,7 @@ export function agentToolSpec(runners: readonly string[] = [], desktop = false) 
 					description: "Skills; omit: profile's; empty: none",
 				}),
 			),
-			mcp: Type.Optional(
+			servers: Type.Optional(
 				Type.Array(Type.String(), {
 					description: "MCP servers beyond the profile's",
 				}),
@@ -62,11 +62,6 @@ export function agentToolSpec(runners: readonly string[] = [], desktop = false) 
 					description: "Profile; omit: general-purpose",
 				}),
 			),
-			headless: Type.Optional(
-				Type.Boolean({
-					description: "Browser: false shows the window",
-				}),
-			),
 			apps: Type.Optional(
 				Type.Array(Type.String(), {
 					description: "Desktop: the only apps it may control",
@@ -95,19 +90,14 @@ export function agentToolSpec(runners: readonly string[] = [], desktop = false) 
 			background: Type.Optional(Type.Boolean()),
 			hooks: Type.Optional(StringEnum(HOOK_MODES, { description: "User hooks (default off)" })),
 			cache: Type.Optional(StringEnum(CACHE_CHOICES, { description: "History cache tier" })),
-			context: Type.Optional(
-				StringEnum(["fork"], {
-					description: "fork: copies your chat (costly)",
-				}),
+			fork: Type.Optional(Type.Boolean({ description: "true: starts from a copy of your chat (costly)" })),
+			forkAt: Type.Optional(
+				Type.String({ description: "fork: copy only through this entry id or user message no. (-1 last)" }),
 			),
 			isolate: Type.Optional(
-				Type.Boolean({
-					description: "Private worktree; land via coordinate merge",
-				}),
-			),
-			workingCopy: Type.Optional(
-				Type.Boolean({
-					description: "With isolate: copy the working tree",
+				StringEnum(["worktree", "copy"] as const, {
+					description:
+						"worktree: private worktree at HEAD, land via coordinate merge; copy: starts from your working tree",
 				}),
 			),
 			paths: Type.Optional(
@@ -116,7 +106,7 @@ export function agentToolSpec(runners: readonly string[] = [], desktop = false) 
 				}),
 			),
 			runner: runnerField(runners),
-			// The `agent` call's own reason (`native/tools/agent/tool.ts` passes it to a type that declares one): the child's why.
+			// The call's own reason: the child's why.
 			reason: Type.Optional(reasonSchema()),
 		}),
 	};
