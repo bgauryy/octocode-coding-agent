@@ -1,15 +1,5 @@
-import { activeRates, type Usage } from "@octocodeai/octocode-ai";
-import { CACHE_WARMING_MINIMUM_EXPECTED_SAVINGS, price } from "./economics.ts";
+import { CACHE_WARMING_MINIMUM_EXPECTED_SAVINGS, price, priceWithCacheRewrite } from "./economics.ts";
 import type { ActiveRun, CacheWarmingDecision } from "./types.ts";
-
-type Tokens = Partial<Pick<Usage, "input" | "output" | "cacheRead" | "cacheWrite" | "cacheWrite1h" | "cacheWrite12h">>;
-
-function sum(...parts: Tokens[]): Tokens {
-	const total: Tokens = {};
-	for (const part of parts)
-		for (const [key, value] of Object.entries(part) as [keyof Tokens, number][]) total[key] = (total[key] ?? 0) + value;
-	return total;
-}
 
 /** The latest real request's size, `lastPromptTokens`: its cached prefix and its uncached tail. */
 export interface PromptSize {
@@ -30,31 +20,30 @@ export interface PromptSize {
  * model lists no write rate. The uncached tail goes out the same way in each request, so it changes only the tier.
  */
 export function warmingDecision(
-	run: Pick<ActiveRun, "model" | "phase" | "ttlMs" | "historyTier" | "instructionTokens">,
+	run: Pick<ActiveRun, "model" | "phase" | "historyWriteTier" | "instructionTokens">,
 	prompt: PromptSize,
 	outputTokens: number,
 	continuationProbability: number,
 ): CacheWarmingDecision {
 	const { model } = run;
-	const rates = activeRates(model.cost);
 	const expiring = Math.max(0, prompt.cached - run.instructionTokens);
-	const tail: Tokens = rates.cacheWrite > rates.input ? { cacheWrite: prompt.input } : { input: prompt.input };
-	const longField = run.ttlMs >= 12 * 3_600_000 ? "cacheWrite12h" : "cacheWrite1h";
-	const rewrite: Tokens =
-		rates.cacheWrite <= 0
-			? { input: expiring }
-			: run.historyTier === "long"
-				? { cacheWrite: expiring, [longField]: expiring }
-				: { cacheWrite: expiring };
-	const hit = sum({ cacheRead: prompt.cached }, tail);
-	const hitCost = price(model, hit);
-	const missCost = Math.max(0, price(model, sum({ cacheRead: prompt.cached - expiring }, rewrite, tail)) - hitCost);
-	const warmCost = price(model, sum(hit, { output: outputTokens }));
+	const billedInput = { cacheRead: prompt.cached, input: prompt.input };
+	const billedWrite = { cacheRead: prompt.cached, cacheWrite: prompt.input };
+	const inputCost = price(model, billedInput);
+	// Retain the more expensive tail estimate at the tier of the actual request.
+	const writeCost = price(model, billedWrite);
+	const hit = writeCost > inputCost ? billedWrite : billedInput;
+	const hitCost = Math.max(inputCost, writeCost);
+	const missCost = Math.max(
+		0,
+		priceWithCacheRewrite(model, { ...hit, cacheRead: prompt.cached - expiring }, expiring, run.historyWriteTier) -
+			hitCost,
+	);
+	const warmCost = price(model, { ...hit, output: outputTokens });
 	// Pricing is known when either rate applies; a layered prompt with no expiring history still has known economics.
 	const economicsAvailable =
 		prompt.cached > 0 &&
-		(price(model, { cacheRead: prompt.cached }) > 0 ||
-			price(model, rates.cacheWrite > 0 ? { cacheWrite: prompt.cached } : { input: prompt.cached }) > 0);
+		(hitCost > 0 || priceWithCacheRewrite(model, { input: prompt.input }, prompt.cached, run.historyWriteTier) > 0);
 	const expectedSavings = continuationProbability * missCost - warmCost;
 	return {
 		phase: run.phase,

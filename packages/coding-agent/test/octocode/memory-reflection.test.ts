@@ -600,9 +600,11 @@ describe("consolidation", () => {
 		await fake.fire("agent_start", { type: "agent_start" }, ctx);
 		await fake.fire("agent_start", { type: "agent_start" }, ctx);
 		await fake.fire("session_shutdown", { reason: "quit" }, ctx);
-		expect(small.prompts).toHaveLength(1);
+		// The database pass (`db-pass/`) asks the same model once more; its reply here is not ops and is refused.
+		expect(small.prompts.filter((prompt) => prompt.includes("## Files"))).toHaveLength(1);
 		expect(readWorkspace()).toContain("Use yarn; npm rewrites the lockfile");
-		expect(fake.entries.filter((entry) => entry.customType === MEMORY_PASS_TYPE)).toHaveLength(1);
+		const passes = fake.entries.filter((entry) => entry.customType === MEMORY_PASS_TYPE);
+		expect(passes.filter((entry) => (entry.data as { pass?: string }).pass !== "db-consolidation")).toHaveLength(1);
 	});
 
 	it("does not call the model when every candidate is a saved line, a repeat of AGENTS.md or a copy", async () => {

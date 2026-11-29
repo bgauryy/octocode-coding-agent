@@ -1,5 +1,7 @@
 import { type Api, type Context, type Model, normalizeContext } from "@octocodeai/octocode-ai";
+import { resolveGrammarConstrainedSampling } from "@octocodeai/octocode-ai/api/constrained-sampling";
 import { getBuiltinModel } from "@octocodeai/octocode-ai/providers/all";
+import { Type } from "typebox";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	childRunPromptCacheKey,
@@ -71,6 +73,21 @@ describe("prompt cache key by prefix group", () => {
 		expect(
 			instructionPrefixHash(normalizeContext(context("You are Octocode.", "x", ["read", "edit"])).messages),
 		).not.toBe(base);
+	});
+
+	it("distinguishes tools that the Responses adapter sends with different grammar declarations", () => {
+		const plain = context("You are Octocode.");
+		const constrained = context("You are Octocode.");
+		const head = constrained.messages[0];
+		if (head.role !== "system") throw new Error("expected a leading system message");
+		const tool = head.toolsAdded![0];
+		tool.parameters = Type.Object({ input: Type.String() });
+		const plainHead = plain.messages[0];
+		if (plainHead.role !== "system") throw new Error("expected a leading system message");
+		plainHead.toolsAdded![0].parameters = tool.parameters;
+		tool.constrainedSampling = { type: "grammar", variants: { openai_regex: "read [a-z]+" } };
+		expect(resolveGrammarConstrainedSampling(tool, true)).toBeDefined();
+		expect(instructionPrefixHash(constrained.messages)).not.toBe(instructionPrefixHash(plain.messages));
 	});
 
 	it("gives two sessions of one prefix group the same key, so the second reads what the first wrote", () => {

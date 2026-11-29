@@ -1,5 +1,6 @@
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { closeSharedAgentDb } from "../../../db/src/api.ts";
 import { Slots } from "../../src/octocode/subagents/claim.ts";
 import {
 	pendingReportsDir,
@@ -197,6 +198,9 @@ describe("session shutdown during child admission", () => {
 		expect(reports[0].details.id).toBe(result.details.id);
 		expect(reports[0].content).toContain("LATE CHILD ANSWER");
 		await releasePendingReports(reports);
+		// The process-owned database writers hold a start-up timer until their worker reports ready, which a fake clock never
+		// lets arrive; closing them (`DbWriter.close` clears it) leaves only timers this flow started.
+		closeSharedAgentDb();
 		expect(vi.getTimerCount()).toBe(0);
 	});
 });

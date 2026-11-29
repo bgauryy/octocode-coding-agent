@@ -1,6 +1,6 @@
 ---
 name: octocode-backlog
-description: "Use to file, update, split, close or groom backlog items (what an item needs, research plans, follow-ups) or run a sprint review: close done, obsolete or duplicate items, release stale claims, reprioritize, report the board."
+description: "Use to file, update, split, close or groom backlog items, run sprint reviews and release stale claims."
 metadata:
   audience: coordinator
 ---

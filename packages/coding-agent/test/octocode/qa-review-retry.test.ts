@@ -27,6 +27,14 @@ describe("the QA reviewer's answer off the schema", () => {
 		expect(review).toMatchObject({ verdict: { verdict: "Ready" }, cost: 0.03 });
 	});
 
+	it("starts even when the quoted summary reads like a reference (report:<script-name>)", async () => {
+		spawnAgent.mockResolvedValueOnce(valid);
+		await qaReviewer({} as never)({ ...request, summary: "ran report:tool-exposure" }, fakeCtx({ cwd: "/tmp" }));
+		expect(spawnAgent.mock.calls[0][2].task).toContain("report:tool-exposure");
+		// citeReferences: off, so the host-written task never fails on quoted text.
+		expect(spawnAgent.mock.calls[0][8]).toBe(false);
+	});
+
 	it("does not retry a valid first answer", async () => {
 		spawnAgent.mockResolvedValueOnce(valid);
 		await qaReviewer({} as never)(request, fakeCtx({ cwd: "/tmp" }));

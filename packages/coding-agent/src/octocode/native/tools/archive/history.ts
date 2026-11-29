@@ -18,6 +18,7 @@ import { redactSecrets } from "@octocodeai/octocode-common/sanitize";
 import { searchTranscripts, type TranscriptSearch } from "../../../history/transcript-search.ts";
 import { findErrors, renderErrors, sinceTime } from "../../../history/errors.ts";
 import { rankHistory } from "../../../history/rank.ts";
+import { fusedRank } from "./fused.ts";
 import { focusedSessionIds } from "../../../history/focus.ts";
 import { currentSessionId } from "../../../shared/home.ts";
 import { canonicalPath } from "@octocodeai/octocode-common/canonical-path";
@@ -43,6 +44,8 @@ interface ArchiveParams {
 	reason: string;
 	query?: string;
 	keywords?: string;
+	/** The archive tool's collection: summary hits join a ranking only for `sessions` (`compactions` and `all` list them themselves). */
+	source?: string;
 	file?: string;
 	line?: number;
 	/** The page to show: the archive cursor's (`cursor.ts`), never a field of the call. */
@@ -168,7 +171,7 @@ export function createHistoryTool() {
 		}),
 		async execute(_toolCallId, input, signal, _onUpdate, ctx) {
 			// `page` and `scan` come from the archive cursor (`tool.ts`), not from the declared fields.
-			const params = input as typeof input & Pick<ArchiveParams, "page" | "scan" | "limit">;
+			const params = input as typeof input & Pick<ArchiveParams, "page" | "scan" | "limit" | "source">;
 			signal?.throwIfAborted();
 			const reason = params.reason?.trim();
 			if (!reason) throw new Error("archive needs reason (why history is needed, not the code).");
@@ -274,11 +277,38 @@ export function createHistoryTool() {
 								];
 			}
 			if (keywords) {
+				// Without a regex filter or a file, every store is fused into one ranking that pages on its own.
+				const fuses = target === undefined && !query && [undefined, "sessions", "all"].includes(params.source);
+				if (fuses) {
+					const fused = await fusedRank(files, selected, keywords, page, {
+						cwd: ctx.cwd,
+						records: params.source === "all",
+						...(ids ? { sessionIds: ids } : {}),
+						signal,
+					});
+					const text =
+						fused.hits === 0
+							? `No passage matches. Try synonyms, other spellings, identifiers or file names, fewer words, or list the sessions.`
+							: [
+									`${plural(fused.hits, "hit")} fused by reciprocal rank across the stores searched, newest first on ties; open one with get id.\n${fused.text}`,
+									pageLine(fused.page, fused.pages),
+								]
+									.filter(Boolean)
+									.join("\n\n");
+					return textResult(fused.degraded ? `${text}\n\nWarning: ${fused.degraded}` : text, {
+						...why,
+						mode: "rank",
+						page: fused.page,
+						pages: fused.pages,
+						hits: fused.hits,
+						files: fused.files,
+					} satisfies ArchiveDetails);
+				}
 				const ranked = await rankHistory(files, keywords, page, query, signal);
-				const text =
-					ranked.hits === 0
-						? `${ranked.text}\n\nNo passage matches${query ? ` with /${query.source}/i` : ""}. Try synonyms, other spellings, identifiers or file names, fewer words, or list the sessions.`
-						: [ranked.text, pageLine(ranked.page, ranked.pages)].filter(Boolean).join("\n\n");
+				const none = ranked.hits === 0;
+				const text = none
+					? `${ranked.text}\n\nNo passage matches${query ? ` with /${query.source}/i` : ""}. Try synonyms, other spellings, identifiers or file names, fewer words, or list the sessions.`
+					: [ranked.text, pageLine(ranked.page, ranked.pages)].filter(Boolean).join("\n\n");
 				return textResult(ranked.degraded ? `${text}\n\nWarning: ${ranked.degraded}` : text, {
 					...why,
 					mode: "rank",

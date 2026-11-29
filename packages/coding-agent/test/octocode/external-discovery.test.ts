@@ -43,11 +43,9 @@ it("offers only other live Octocode instances as external destinations", async (
 		const agents = new ExternalAgents(policy, { discover: () => [] });
 		managers.push(agents);
 		const ctx = fakeCtx({ cwd: home });
-		expect(agents.discoverable()).toBe(false);
 		expect(await externalListing(agents, ctx)).toEqual([]);
 
 		record("peer-fixture", process.ppid);
-		expect(agents.discoverable()).toBe(true);
 		const listing = (await externalListing(agents, ctx)).join("\n");
 		expect(listing).toContain("peer-fixture");
 		expect(listing).not.toContain("coordinator-fixture");

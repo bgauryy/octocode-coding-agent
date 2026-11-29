@@ -1,0 +1,224 @@
+{
+	"archive": {
+		"hit1": 0.919,
+		"hit5": 0.919,
+		"hit10": 0.973,
+		"mrr": 0.925
+	},
+	"archive/cross": {
+		"hit1": 1,
+		"hit5": 1,
+		"hit10": 1,
+		"mrr": 1
+	},
+	"archive/id": {
+		"hit1": 1,
+		"hit5": 1,
+		"hit10": 1,
+		"mrr": 1
+	},
+	"archive/identifier": {
+		"hit1": 1,
+		"hit5": 1,
+		"hit10": 1,
+		"mrr": 1
+	},
+	"archive/paraphrase": {
+		"hit1": 0.667,
+		"hit5": 0.667,
+		"hit10": 0.833,
+		"mrr": 0.685
+	},
+	"archive/path": {
+		"hit1": 0.917,
+		"hit5": 0.917,
+		"hit10": 1,
+		"mrr": 0.927
+	},
+	"archive/transcript": {
+		"hit1": 1,
+		"hit5": 1,
+		"hit10": 1,
+		"mrr": 1
+	},
+	"archive/typo": {
+		"hit1": 1,
+		"hit5": 1,
+		"hit10": 1,
+		"mrr": 1
+	},
+	"backlog": {
+		"hit1": 0.867,
+		"hit5": 0.9,
+		"hit10": 0.9,
+		"mrr": 0.878
+	},
+	"backlog/cross": {
+		"hit1": 1,
+		"hit5": 1,
+		"hit10": 1,
+		"mrr": 1
+	},
+	"backlog/id": {
+		"hit1": 1,
+		"hit5": 1,
+		"hit10": 1,
+		"mrr": 1
+	},
+	"backlog/identifier": {
+		"hit1": 1,
+		"hit5": 1,
+		"hit10": 1,
+		"mrr": 1
+	},
+	"backlog/multiword": {
+		"hit1": 1,
+		"hit5": 1,
+		"hit10": 1,
+		"mrr": 1
+	},
+	"backlog/paraphrase": {
+		"hit1": 0.5,
+		"hit5": 0.75,
+		"hit10": 0.75,
+		"mrr": 0.583
+	},
+	"backlog/path": {
+		"hit1": 1,
+		"hit5": 1,
+		"hit10": 1,
+		"mrr": 1
+	},
+	"backlog/typo": {
+		"hit1": 0,
+		"hit5": 0,
+		"hit10": 0,
+		"mrr": 0
+	},
+	"fused": {
+		"hit1": 0.278,
+		"hit5": 0.889,
+		"hit10": 1,
+		"mrr": 0.56
+	},
+	"fused/cross": {
+		"hit1": 0,
+		"hit5": 0.833,
+		"hit10": 1,
+		"mrr": 0.417
+	},
+	"fused/fused": {
+		"hit1": 0,
+		"hit5": 0.8,
+		"hit10": 1,
+		"mrr": 0.317
+	},
+	"fused/typo": {
+		"hit1": 0.714,
+		"hit5": 1,
+		"hit10": 1,
+		"mrr": 0.857
+	},
+	"memory": {
+		"hit1": 0.5,
+		"hit5": 0.643,
+		"hit10": 0.643,
+		"mrr": 0.548
+	},
+	"memory/cross": {
+		"hit1": 0.5,
+		"hit5": 1,
+		"hit10": 1,
+		"mrr": 0.667
+	},
+	"memory/id": {
+		"hit1": 1,
+		"hit5": 1,
+		"hit10": 1,
+		"mrr": 1
+	},
+	"memory/identifier": {
+		"hit1": 1,
+		"hit5": 1,
+		"hit10": 1,
+		"mrr": 1
+	},
+	"memory/paraphrase": {
+		"hit1": 0.2,
+		"hit5": 0.4,
+		"hit10": 0.4,
+		"mrr": 0.267
+	},
+	"memory/path": {
+		"hit1": 1,
+		"hit5": 1,
+		"hit10": 1,
+		"mrr": 1
+	},
+	"memory/typo": {
+		"hit1": 0,
+		"hit5": 0,
+		"hit10": 0,
+		"mrr": 0
+	},
+	"summary": {
+		"hit1": 0.8,
+		"hit5": 0.8,
+		"hit10": 0.8,
+		"mrr": 0.8
+	},
+	"summary/cross": {
+		"hit1": 1,
+		"hit5": 1,
+		"hit10": 1,
+		"mrr": 1
+	},
+	"summary/id": {
+		"hit1": 0,
+		"hit5": 0,
+		"hit10": 0,
+		"mrr": 0
+	},
+	"summary/identifier": {
+		"hit1": 1,
+		"hit5": 1,
+		"hit10": 1,
+		"mrr": 1
+	},
+	"summary/multiword": {
+		"hit1": 1,
+		"hit5": 1,
+		"hit10": 1,
+		"mrr": 1
+	},
+	"summary/summary": {
+		"hit1": 1,
+		"hit5": 1,
+		"hit10": 1,
+		"mrr": 1
+	},
+	"summary/typo": {
+		"hit1": 0,
+		"hit5": 0,
+		"hit10": 0,
+		"mrr": 0
+	},
+	"transcript": {
+		"hit1": 1,
+		"hit5": 1,
+		"hit10": 1,
+		"mrr": 1
+	},
+	"transcript/path": {
+		"hit1": 1,
+		"hit5": 1,
+		"hit10": 1,
+		"mrr": 1
+	},
+	"transcript/transcript": {
+		"hit1": 1,
+		"hit5": 1,
+		"hit10": 1,
+		"mrr": 1
+	}
+}

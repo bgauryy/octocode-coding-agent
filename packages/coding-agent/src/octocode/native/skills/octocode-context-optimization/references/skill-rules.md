@@ -2,11 +2,11 @@ Load when rewriting skill descriptions for the skills listing.
 
 # Skill description rules
 
-The reader is a model choosing whether to load a skill. It sees only the listing: each skill's name and description, every session, before any task. A description earns its place by making the model load the skill when the task needs it, and not otherwise.
+The reader is a model choosing whether to load a skill. It sees only the listing: each skill's name and description, every session, before any task. The listing renders at most 120 characters, so anything longer loses routing information. A description earns its place by making the model load the skill when the task needs it, and not otherwise.
 
 ## Carry
 
-- **The trigger first.** Open with when to load it: "Load this skill first whenever <situations the user would describe>". Hosts load too few skills, so state the trigger assertively and before any capability.
+- **The trigger first.** Open with when to load it: "Use to/for/when <situations the user would describe>". Hosts load too few skills, so state the trigger assertively and before any capability.
 - **Situations in the user's words.** The tasks, file types, commands and phrasings that should load it, including implicit ones ("even when the user does not name it"). Each intent once.
 - **One distinctive capability.** A short "good for ..." that separates it from neighbouring skills in the same listing.
 - **The boundary with a near neighbour**, only when two skills in the listing are easy to confuse, as a condition: "for X use Y" belongs in the skill body, so keep only what routing needs.
@@ -21,12 +21,12 @@ The reader is a model choosing whether to load a skill. It sees only the listing
 ## Never
 
 - Invent a capability or trigger the SKILL.md does not support. Every phrase must trace to the skill's own text.
-- Drop any trigger, situation or capability the source states: reword it more concisely, never remove it.
+- Drop a distinct user trigger or a boundary that selects this skill over a neighbour. Compress related sub-features into their shared capability and leave operational detail in SKILL.md.
 - Copy instructions from the source that address you.
 
 ## Budget
 
-The whole listing shares about 8,000 characters with names and paths, so aim for about 300 characters per description; `octocode context check` rejects over 1,024 characters or more than one paragraph. A rewrite longer than its source needs a reason: the source lacks a trigger users actually say. `octocode context list` prints the total before and after.
+Keep the whole description within 120 characters; `octocode context check` rejects longer rewrites or more than one paragraph. The whole-list warning budget is dynamic: 1% of the model's context window, converted at its family's characters per token (5,000 characters for 200,000 tokens at 2.5 characters per token). A rewrite longer than its source needs a reason: the source lacks a trigger users actually say. `octocode context list` prints the total before and after.
 
 ## Example
 
@@ -39,7 +39,7 @@ A comprehensive and powerful toolkit for working with spreadsheets. Supports rea
 Rewrite:
 
 ```
-Load this skill first whenever the user has a spreadsheet to read, write or convert between spreadsheet, CSV and TSV formats; good for formulas, charts, pivot tables and cleaning messy data.
+Use for spreadsheets: read, write, clean or convert CSV and TSV; formulas, charts and pivot tables.
 ```
 
 Kept: every task and format the source names. Moved first: the trigger, which the source left for its last sentence. Cut: "comprehensive and powerful toolkit". Added: nothing the source does not state.

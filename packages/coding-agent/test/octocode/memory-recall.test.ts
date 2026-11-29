@@ -379,7 +379,7 @@ describe("/memory review", () => {
 		await command.handler("review 50", ctx);
 		expect(ctx.ui.notes.at(-1)!.message).not.toContain("Old used note");
 		await command.handler("review 0", ctx);
-		expect(ctx.ui.notes.at(-1)).toEqual({ message: "Usage: /memory review [days]", type: "warning" });
+		expect(ctx.ui.notes.at(-1)).toEqual({ message: "Usage: /memory review [days|dismiss]", type: "warning" });
 	});
 
 	it("opens the due memories in the picker, whose actions edit or delete them", async () => {

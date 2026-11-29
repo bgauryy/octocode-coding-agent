@@ -95,7 +95,7 @@ export function collapsedRows(tree: PanelEntry[], now: number, theme: Theme, wid
 export interface Detail {
 	/** Message bodies: every agent's, or only those whose line is worth a short terminal (`hasPriority`). */
 	bodies: "all" | "priority";
-	/** `↳ action` lines under rows whose action does not fit inline. */
+	/** Expanded rows' `↳ activity` lines. */
 	actions: boolean;
 	/** `↳` reason, message and detail lines: every agent's, only those worth a short terminal (`hasPriority`), or none. */
 	lines: "all" | "needs" | "none";
@@ -123,7 +123,7 @@ const head = (f: Frame, r: GridRow, goal: boolean): string[] =>
 const action = (f: Frame, r: GridRow): string | undefined =>
 	f.narrow ? narrowAction(f.theme, r, f.width) : actionLine(f.theme, r, f.grid);
 
-/** This session's lines: its grid row and, when it does not fit there, its action. */
+/** This session's lines: its grid row and its current activity below it. */
 export function rootLines(f: Frame, r: GridRow, detail: Detail): string[] {
 	const below = detail.actions ? action(f, r) : undefined;
 	return [...head(f, r, false), ...(below ? [below] : [])];
@@ -140,7 +140,7 @@ export function agentLines(f: Frame, r: GridRow, sent: Traffic | undefined, open
 	if (!extras) return lines;
 	const stats = open && detail.lines === "all" ? detailLine(f.theme, r, f.width) : undefined;
 	if (stats) lines.push(stats);
-	const below = detail.actions ? action(f, r) : undefined;
+	const below = open && detail.actions ? action(f, r) : undefined;
 	if (below) lines.push(below);
 	const reason = reasonLine(entry, f.now, f.theme, f.width, r.trunk);
 	if (reason) lines.push(reason);

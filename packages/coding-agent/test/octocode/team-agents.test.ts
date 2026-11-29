@@ -164,7 +164,7 @@ describe("what the team shows about an agent", () => {
 		}),
 	];
 
-	it("draws tree, mark, name and goal › activity in aligned columns, the role, model and spend under an open row, within the width", () => {
+	it("draws name and goal left, time and tokens right, and detail plus activity under an open row", () => {
 		const lines = widgetLines(team, "salty-squid", NOW, theme, 150);
 		// The root row is grid row 0 in the same columns, with no detail line of its own.
 		// An agent's detail line says its role and model, then its time, cost and counts ending at the terminal's edge.
@@ -172,77 +172,61 @@ describe("what the team shows about an agent", () => {
 		const edge = (left: string, right: string) =>
 			`${left}${" ".repeat(150 - visibleWidth(left) - visibleWidth(right))}${right}`;
 		expect(lines).toEqual([
-			" 🦑 salty-squid ○  · ship the release",
-			" ├ ⏺ inky-kraken   · audit auth token refresh › Thinking",
-			edge(" │   implementer · claude-opus-5-5", "8m38s · ≈$2.28 · 56 tool calls · 20 locks"),
-			" └ ○ deep-nautilus · review parser changes",
-			edge("     reviewer", "45s"),
+			" 🦑 salty-squid ○              · ship the release",
+			edge(" ├ ⏺ inky-kraken [implementer] · audit auth token refresh", "8m38s"),
+			edge(" │   claude-opus-5-5", "≈$2.28 · 56 tool calls · 20 locks"),
+			" │                               ↳ Thinking",
+			edge(" └ ○ deep-nautilus [reviewer]  · review parser changes", "45s"),
 		]);
-		for (const index of [2, 4]) expect(visibleWidth(lines[index])).toBe(150);
-		// The goals start in one column on every row, the roles in one column on every detail line.
+		for (const index of [1, 2, 4]) expect(visibleWidth(lines[index])).toBe(150);
+		// The goals start in one column on every row, and each real type is visible on its head row.
 		expect(lines[1].indexOf("audit")).toBe(lines[0].indexOf("ship the release"));
-		expect(lines[3].indexOf("review parser")).toBe(lines[0].indexOf("ship the release"));
-		expect(lines[2].indexOf("implementer")).toBe(lines[4].indexOf("reviewer"));
+		expect(lines[4].indexOf("review parser")).toBe(lines[0].indexOf("ship the release"));
+		expect(lines[1]).toContain("[implementer]");
+		expect(lines[4]).toContain("[reviewer]");
 		for (const width of [150, 100, 70, 60, 59, 54, 50, 40])
 			for (const line of widgetLines(team, "salty-squid", NOW, theme, width))
 				expect(visibleWidth(line)).toBeLessThanOrEqual(width);
 	});
 
-	it("keeps name, mark and the stats line's model and tokens when the terminal is narrow, moving the action below before cutting", () => {
-		// Token usage fills the optional stats columns, so narrowing has something to drop.
+	it("keeps head-row time and tokens while narrow detail cells give way and thinking stays below", () => {
 		const busy = team.map((m) =>
 			m.id === "inky-kraken" ? { ...m, input: 1_200_000, cacheRead: 1_128_000, output: 35_000 } : m,
 		);
 		const at = (width: number, members = busy) => widgetLines(members, "salty-squid", NOW, theme, width);
-		const kept = ["claude-opus-5-5", "107k tok", "20 locks"];
-		const head = " ├ ⏺ inky-kraken   · audit auth token refresh";
-		const who = " │   implementer · claude-opus-5-5";
-		// A short action beside a whole goal: nothing is cut, on the head row or the stats line.
-		const wide = at(104);
-		expect(wide[1]).toBe(`${head} › Thinking`);
-		expect(wide[2]).toBe(`${who}     8m38s · ≈$2.28 · 107k tok · 94% cached · 56 tool calls · 20 locks`);
-		// The stats line drops its tool calls first; the head row holds no spend, so nothing leaves it.
-		const medium = at(100);
-		expect(medium[1]).toBe(`${head} › Thinking`);
-		expect(medium[2]).toBe(`${who}                 8m38s · ≈$2.28 · 107k tok · 94% cached · 20 locks`);
-		// Then the cached share leaves.
-		const narrow = at(80);
-		expect(narrow[1]).toBe(`${head} › Thinking`);
-		expect(narrow[2]).toBe(`${who}          8m38s · ≈$2.28 · 107k tok · 20 locks`);
-		// The head row is whole down to the last width of the grid.
-		const slim = at(70);
-		const tighter = at(60);
-		for (const lines of [slim, tighter]) expect(lines[1]).toBe(`${head} › Thinking`);
-		// A longer action that no longer fits whole moves to a ↳ line and the goal stays whole.
+		const head = " ├ ⏺ inky-kraken [implementer] · audit auth token refresh";
+		const edge = (width: number, left: string, right: string) =>
+			`${left}${" ".repeat(width - visibleWidth(left) - visibleWidth(right))}${right}`;
+		for (const width of [104, 100, 80]) {
+			const lines = at(width);
+			expect(lines[1]).toBe(edge(width, head, "8m38s · 107k tok"));
+			expect(lines[1]).not.toContain("Thinking");
+			expect(lines[2]).toContain("claude-opus-5-5");
+			expect(lines[2]).toContain("20 locks");
+			expect(lines[2]).not.toMatch(/8m38s|107k tok/);
+			expect(lines[3]).toMatch(/^ │ +↳ Thinking$/);
+		}
+		for (const width of [70, 60]) {
+			const tight = at(width);
+			expect(tight[1]).toMatch(/^ ├ ⏺ inky-kraken \[implementer\] .* {2}8m38s · 107k tok$/);
+			expect(tight[1]).toContain("…");
+		}
 		const acting = busy.map((m) =>
 			m.id === "inky-kraken" ? { ...m, activity: "→ localSearch refreshToken in packages/auth/src" } : m,
 		);
-		expect(at(100, acting)[1]).toBe(`${head} › → localSearch refreshToken in packages/auth/src`);
 		const below = at(90, acting);
-		expect(below[1]).toBe(head);
-		expect(below[2]).toBe(`${who}       8m38s · ≈$2.28 · 107k tok · 94% cached · 20 locks`);
-		// Under the goal column, which keeps room for it.
-		expect(below[3]).toBe(" │                   ↳ → localSearch refreshToken in packages/auth/src");
+		expect(below[3]).toMatch(/^ │ +↳ → localSearch refreshToken in packages\/auth\/src$/);
 		expect(below[3].indexOf("↳")).toBe(below[1].indexOf("audit"));
-		// Without that room, under the name.
 		expect(at(60, acting)[3]).toBe(" │   ↳ → localSearch refreshToken in packages/auth/src");
-		// Below 60 columns, the narrow form: `mark name`, the goal, the stats, then `↳ action`.
+		// Below 60 columns the goal and detail stay on their own rows, with time and tokens still on the head.
 		const compact = at(59);
-		expect(compact.slice(1, 3)).toEqual([" ├ ⏺ inky-kraken", " │   audit auth token refresh"]);
-		// The time and the cost give way before the model, tokens and locks are cut.
-		expect(compact[3]).toBe(" │   implementer · claude-opus-5-5      107k tok · 20 locks");
+		expect(compact[1]).toBe(edge(59, " ├ ⏺ inky-kraken [implementer]", "8m38s · 107k tok"));
+		expect(compact[2]).toBe(" │   audit auth token refresh");
+		expect(compact[3]).toContain("claude-opus-5-5");
+		expect(compact[3]).toContain("20 locks");
+		expect(compact[3]).not.toMatch(/8m38s|107k tok/);
 		expect(compact[4]).toBe(" │   ↳ Thinking");
 		expect(compact.join("\n")).not.toMatch(/working/);
-		// The stats line keeps its model, tokens and locks at every width.
-		for (const [width, lines] of [
-			[104, wide],
-			[100, medium],
-			[80, narrow],
-			[70, slim],
-			[60, tighter],
-		] as const)
-			for (const text of kept) expect(lines[2], `${width} columns`).toContain(text);
-		for (const text of ["claude-opus-5-5", "107k tok"]) expect(compact[3], "59 columns").toContain(text);
 	});
 
 	it("lists name, role and goal in `coordinate list` and /agents", () => {

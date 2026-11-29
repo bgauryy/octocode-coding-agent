@@ -4,13 +4,27 @@
  */
 import { parentPort, workerData } from "node:worker_threads";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
+import type { EmbedKind } from "../vectors/embedder.ts";
 import { IndexCancelled, type IndexRequest, IndexService } from "./service.ts";
 
 const port = parentPort!;
 const service = new IndexService((workerData as { file: string }).file, { yields: false });
-port.on("message", (message: { id: number; request: IndexRequest } | { close: true }) => {
+interface EmbedMessage {
+	id: number;
+	embed: { model: string; cacheDir: string; texts: string[]; kind: EmbedKind };
+}
+
+port.on("message", (message: { id: number; request: IndexRequest } | EmbedMessage | { close: true }) => {
 	if ("close" in message) {
 		void service.close().then(() => port.close());
+		return;
+	}
+	if ("embed" in message) {
+		const { model, cacheDir, texts, kind } = message.embed;
+		service.embed(model, cacheDir, texts, kind).then(
+			(vectors) => port.postMessage({ id: message.id, ok: true, vectors }),
+			(error: unknown) => port.postMessage({ id: message.id, ok: false, error: errorMessage(error) }),
+		);
 		return;
 	}
 	service.run(message.request).then(

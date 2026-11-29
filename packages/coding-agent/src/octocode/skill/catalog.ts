@@ -1,6 +1,7 @@
 import type { Skill } from "../../core/skills.ts";
 import type { SkillResourceSnapshot } from "../../core/skill-resource-snapshot.ts";
 import { SKILL_CATALOG_ENV } from "@octocodeai/octocode-common/env";
+import { subagentMayUse } from "../../core/skills/eligibility.ts";
 import { isBundledSkill } from "../../core/skills/category.ts";
 import { SkillListing } from "../../core/skills/listing.ts";
 
@@ -57,7 +58,7 @@ export class SkillCatalog {
 	refresh({ allowStale = true }: { allowStale?: boolean } = {}): CatalogSkill[] {
 		try {
 			this.loaded = this.snapshot().resources.flatMap((resource) =>
-				resource.visible && !(this.forSubagent && resource.skill.audience === "coordinator")
+				resource.visible && !(this.forSubagent && this.coordinatorOnlyFor(resource.skill))
 					? [{ skill: resource.skill, file: resource.canonicalPath }]
 					: [],
 			);
@@ -66,6 +67,22 @@ export class SkillCatalog {
 			/* A failing snapshot may retain display metadata, but it must never authorize a file read. */
 		}
 		return this.loaded;
+	}
+
+	/** A subagent never holds a coordinator skill (`subagentMayUse`); `disable-model-invocation` is answered apart, as reserved. */
+	private coordinatorOnlyFor(skill: Skill): boolean {
+		return !subagentMayUse({ audience: skill.audience });
+	}
+
+	/** Whether this catalog withholds the named skill because only the coordinator may use it (a subagent's catalog only). */
+	coordinatorOnly(request: string): string | undefined {
+		if (!this.forSubagent) return undefined;
+		const wanted = request.toLowerCase();
+		return this.snapshot().resources.find(
+			(resource) =>
+				this.coordinatorOnlyFor(resource.skill) &&
+				(resource.skill.name.toLowerCase() === wanted || resource.canonicalPath === request),
+		)?.skill.name;
 	}
 
 	/** Show `descriptions` (skill name to text) in place of the skills' own, for the listing a model reads. */

@@ -30,7 +30,7 @@ import { getMissingSessionCwdIssue, MissingSessionCwdError } from "../core/sessi
 import { SessionManager } from "../core/session-manager.ts";
 import { collectSettingsDiagnostics, deduplicateDiagnostics } from "../core/settings-diagnostics.ts";
 import { SettingsManager } from "../core/settings-manager.ts";
-import { readSkillResourceSnapshot } from "../core/skill-resource-snapshot.ts";
+import { readSkillResourceSnapshot, withoutCoordinatorSkills } from "../core/skill-resource-snapshot.ts";
 import { printTimings, time } from "../core/timings.ts";
 import { runPrintMode } from "../modes/print-mode.ts";
 import { runRpcMode } from "../modes/rpc/rpc-mode.ts";
@@ -84,7 +84,9 @@ async function runSessionUnguarded(
 	const parsed = parseArgs(args);
 	const skillSnapshotFile = process.env[SKILL_SNAPSHOT_FILE_ENV];
 	const skillResourceSnapshot =
-		envFlag(process.env, SUBAGENT_ENV) && skillSnapshotFile ? readSkillResourceSnapshot(skillSnapshotFile) : undefined;
+		envFlag(process.env, SUBAGENT_ENV) && skillSnapshotFile
+			? withoutCoordinatorSkills(readSkillResourceSnapshot(skillSnapshotFile))
+			: undefined;
 	// The start mode is the process's: every session it starts and every subagent it spawns reads it from here.
 	if (parsed.permissionMode) process.env[PERMISSION_ENV] = parsed.permissionMode;
 	if (parsed.diagnostics.length > 0) {

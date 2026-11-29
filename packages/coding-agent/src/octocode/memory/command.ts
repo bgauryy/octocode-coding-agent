@@ -3,6 +3,8 @@ import { USER_AUTHOR } from "../../../../db/src/api.ts";
 import { type Subcommands, say, wordCompletions } from "../shared/commands.ts";
 import { confirmAction, successNotice } from "../shared/page.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
+import { dismissReviews, pendingReviews } from "./db-pass/review-queue.ts";
+import type { DbPassOutcome } from "./db-pass/pass.ts";
 import { type MemoryFileSync, syncDeletedMemory, syncSavedMemory } from "./file/sync.ts";
 import { lastInjection, lastInjectionIds } from "./inject.ts";
 import { ADD_ROW, memoryDetailPage, memoryListPage, sectionOf } from "./page.ts";
@@ -103,6 +105,8 @@ interface MemoryCommandDeps {
 	store: (ctx: CommandContext) => MemoryStore;
 	autoEnv: () => boolean;
 	sync: MemoryFileSync;
+	/** Runs the database consolidation now (`db-pass/pass.ts`); absent when no cheaper model is configured. */
+	consolidate?: (ctx: CommandContext, store: MemoryStore) => Promise<DbPassOutcome>;
 }
 
 /**
@@ -126,7 +130,7 @@ async function fileNote(
 }
 
 /**
- * `/memory`: browse (pinned/project/global), `search <q>`, `add [title]`, `auto`, `last`, `review [days]`. The TUI picks with `ui.select` and edits in `ui.editor`; without a UI every form prints text.
+ * `/memory`: browse (pinned/project/global), `search <q>`, `add [title]`, `auto`, `last`, `review [days|dismiss]`. The TUI picks with `ui.select` and edits in `ui.editor`; without a UI every form prints text.
  */
 export function registerMemoryCommand(commands: Subcommands, deps: MemoryCommandDeps): void {
 	commands.add("memory", {
@@ -191,12 +195,29 @@ async function run(args: string, ctx: CommandContext, store: MemoryStore, deps: 
 }
 
 /**
- * `/memory review [days]`: memories never injected, or not updated in `days` (default 30), oldest first. The TUI opens
+ * `/memory review [days|dismiss]`: memories never injected, or not updated in `days` (default 30), oldest first. The TUI opens
  * them in the browser, whose Edit and Delete act on one; headless, each line says why it is listed.
  */
 async function review(ctx: CommandContext, store: MemoryStore, rest: string, deps: MemoryCommandDeps): Promise<void> {
+	if (rest === "dismiss") {
+		dismissReviews(store);
+		return say(ctx, "Queued consolidation proposals dismissed.", "info");
+	}
 	const days = rest ? Number(rest) : REVIEW_DAYS;
-	if (!Number.isInteger(days) || days < 1) return say(ctx, "Usage: /memory review [days]", "warning");
+	if (!Number.isInteger(days) || days < 1) return say(ctx, "Usage: /memory review [days|dismiss]", "warning");
+	// The user asked: consolidate the database now, tell what happened, then list what still needs a person.
+	const outcome = await deps.consolidate?.(ctx, store);
+	if (outcome?.text) say(ctx, outcome.text, outcome.error ? "warning" : "info");
+	const queued = pendingReviews(store);
+	if (queued.length > 0)
+		say(
+			ctx,
+			[
+				"Proposed changes to pinned or global notes (not applied; edit them in /memory, or /memory review dismiss):",
+				...queued.map((entry) => `  ${entry.text} (${entry.why})`),
+			].join("\n"),
+			"info",
+		);
 	const now = Date.now();
 	const due = store.review(days, "all", LIST_LIMIT, now);
 	const title = `Memories never used or not updated in ${days} days`;

@@ -9,6 +9,7 @@ import { SettingsManager } from "../../src/core/settings-manager.ts";
 import { asSetup } from "./fake-host.ts";
 import { adoptSkillResourceSnapshot, captureSkillResourceSnapshot } from "../../src/core/skill-resource-snapshot.ts";
 import { loadSkills } from "../../src/core/skills.ts";
+import { skillSummary } from "../../src/core/skills/summary.ts";
 import { SkillCatalog } from "../../src/octocode/skill/catalog.ts";
 import { bundledSkillDirs, registerSkills } from "../../src/octocode/skills.ts";
 import { nativeFeatureSet } from "../helpers/native-features.ts";
@@ -67,6 +68,9 @@ describe("skills the application ships", () => {
 			includeDefaults: false,
 		});
 		expect(diagnostics).toEqual([]);
+		expect(
+			skills.filter((skill) => skillSummary(skill.description) !== skill.description).map((skill) => skill.name),
+		).toEqual([]);
 		expect(skills.map((skill) => skill.name).sort()).toEqual([
 			"octocode-backlog",
 			"octocode-clasify",

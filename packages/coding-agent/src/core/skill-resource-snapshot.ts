@@ -12,6 +12,7 @@ import {
 import { dirname, isAbsolute, resolve } from "node:path";
 import { Type } from "typebox";
 import { compileLazily } from "../utils/compile-lazily.ts";
+import { subagentMayUse } from "./skills/eligibility.ts";
 import { getSkillCommands } from "./skill-commands.ts";
 import { isSyntheticPath } from "./source-info.ts";
 import { explicitSkillIdentity, type ExplicitSkill, type LoadSkillsResult, type Skill } from "./skills.ts";
@@ -305,9 +306,36 @@ function selectSkills(
 			throw new Error(
 				`Skill "${name}" sets disable-model-invocation, so a model cannot pass it to a subagent. Ask the user to run /${name}, or leave it out.`,
 			);
+		// Only subagents select skills by name; a coordinator skill needs tools they lack.
+		if (matches[0].skill.audience === "coordinator")
+			throw new Error(
+				`Skill "${name}" is for the coordinator only (metadata.audience: coordinator), so a subagent cannot use it. Leave it out.`,
+			);
 		selected.add(matches[0].skill);
 	}
 	return selected;
+}
+
+/**
+ * The snapshot a subagent may hold: without the skills only the coordinator may use (`subagentMayUse`). Every route that
+ * carries skill resources into a child (start, resume, a restored or forked session's handoff file) passes through
+ * this, so a snapshot captured by the coordinator never gives the child a skill it cannot use.
+ */
+export function withoutCoordinatorSkills(snapshot: SkillResourceSnapshot): SkillResourceSnapshot {
+	const kept = new Map<number, number>();
+	const resources = snapshot.resources.filter((resource, index) => {
+		if (!subagentMayUse({ audience: resource.skill.audience })) return false;
+		kept.set(index, kept.size);
+		return true;
+	});
+	if (resources.length === snapshot.resources.length) return snapshot;
+	return {
+		...snapshot,
+		resources,
+		explicitSkills: snapshot.explicitSkills.flatMap((entry) =>
+			kept.has(entry.resource) ? [{ ...entry, resource: kept.get(entry.resource)! }] : [],
+		),
+	};
 }
 
 export function readSkillResourceSnapshot(file: string): SkillResourceSnapshot {

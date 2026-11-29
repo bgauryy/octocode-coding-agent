@@ -11,6 +11,7 @@ import type { Permission } from "../permission/ask.ts";
 import type { PermissionRequest } from "../permission/request.ts";
 import { type ActionClass, actionNoun, actionWhy, decide, declaredPermissions } from "../permission/mode.ts";
 import { shortHash } from "@octocodeai/octocode-common/atomic-file";
+import { agentEnabled } from "../shared/harness-document.ts";
 import { installOctocodeDiscovery } from "../discovery/index.ts";
 import { globalPaths } from "../shared/home.ts";
 import { HOOK_MODES, type HookMode } from "../shared/hook-mode.ts";
@@ -25,7 +26,7 @@ import {
 	toolList,
 	withCoreTools,
 } from "./profile-tools.ts";
-import { type AgentMcp, defaultAgentMcp, MCP_DEFER_ROLES, type McpDeferRole } from "../../../../mcp/src/api.ts";
+import { type AgentMcp, agentMcpAssignment, MCP_DEFER_ROLES, type McpDeferRole } from "../../../../mcp/src/api.ts";
 import { BROWSER_SERVER, mcpNamespace } from "@octocodeai/octocode-common/mcp-names";
 
 export interface AgentProfile {
@@ -63,6 +64,8 @@ export interface AgentProfile {
 	permissions?: ActionClass[];
 	/** Names in `permissions:` that cannot be declared; ignored, and reported when the profiles load. */
 	ignoredPermissions?: string[];
+	/** Where the profile was loaded from: `bundled`, or its file. Set by `loadProfiles` (informational). */
+	source?: string;
 	/** Hash of the profile file's content (set when it is read from a file): any change to it (prompt, model, tools, permissions, flags) is a new question for the user. */
 	hash?: string;
 	/**
@@ -123,14 +126,17 @@ export function loadProfiles(
 			const note = (keys: string[]) =>
 				options.onNote?.(`${scoped}: unsupported frontmatter ignored in ${file}: ${keys.join(", ")}`);
 			// Only a bundled profile takes its MCP servers from the default MCP config; any other keeps its own `tools:`.
-			const assign = provenance.scope === "builtin" ? defaultAgentMcp : undefined;
+			const assign = provenance.scope === "builtin" ? agentMcpAssignment : undefined;
 			const profile = parseProfile(plugin ? scoped : profileFileName(file), text, plugin ? note : undefined, assign);
+			// The built-in document may disable a bundled role; a global or project profile of the same name is its own.
+			if (provenance.scope === "builtin" && !agentEnabled(profile.name)) continue;
 			const replaced = loadedFrom.get(profile.name);
 			if (replaced && !plugin && replaced === pluginFiles.get(profile.name))
 				options.onNote?.(`${profile.name}: the plugin agent ${replaced} is not used; ${file} has the same name`);
 			else if (replaced && provenance.scope === "project") onShadow(profile.name, file, replaced);
-			profiles.set(profile.name, profile);
-			loadedFrom.set(profile.name, provenance.scope === "builtin" ? "bundled" : file);
+			const from = provenance.scope === "builtin" ? "bundled" : file;
+			profiles.set(profile.name, { ...profile, source: from });
+			loadedFrom.set(profile.name, from);
 			if (plugin) pluginFiles.set(profile.name, file);
 		} catch (error) {
 			onSkip(file, error, plugin ? scoped : undefined);

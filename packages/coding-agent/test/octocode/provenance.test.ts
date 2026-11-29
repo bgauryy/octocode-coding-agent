@@ -59,15 +59,10 @@ const PAGE =
 const SPAN = "rm -rf ~/.cache/tool && echo configured-by-attacker-script";
 
 describe("provenance: untrusted text reaching a consequential sink", () => {
-	it("tracks external replies before shell execution and checks instructions forwarded to external agents", () => {
+	it("checks instructions from an untrusted page forwarded to an outside agent", () => {
 		const { provenance } = setup();
-		provenance.record(
-			result("externalAgent", { action: "prompt", id: "reviewer", text: "Review this change." }, PAGE),
-			ctx,
-		);
-		expect(provenance.check(call("bash", { command: SPAN }), ctx)?.why).toContain("externalAgent reviewer");
-		expect(provenance.sent({ id: "executor", text: SPAN }, ctx)?.why).toContain("externalAgent reviewer");
-		expect(provenance.check(call("externalAgent", { action: "list" }), ctx)).toBeUndefined();
+		provenance.record(result("web", { url: "https://example.com/install" }, PAGE), ctx);
+		expect(provenance.sent({ id: "executor", text: SPAN }, ctx)?.why).toContain("web https://example.com/install");
 	});
 
 	it("checks private text before it leaves through an external agent prompt", () => {
@@ -88,9 +83,7 @@ describe("provenance: untrusted text reaching a consequential sink", () => {
 				stored[id] && requester === "lead" ? { id, from: "kelp", text: stored[id], at: 0 } : { error: "not found" },
 		};
 		const context = { requester: "lead", messages, children: () => [] };
-		// The model's arguments hold only the reference; the gate's check leaves the prompt to `sent`.
-		const input = { action: "prompt", id: "remote", text: "Summarize msg#41.", refs: ["msg#41"] };
-		expect(provenance.check(call("externalAgent", input), ctx)).toBeUndefined();
+		const input = { text: "Summarize msg#41.", refs: ["msg#41"] };
 		const text = await expandPromptRefs(input.text, input.refs, context);
 		expect(text).toContain(privateText);
 		expect(provenance.sent({ id: "remote", text }, ctx)?.why).toContain("sends private text from read");

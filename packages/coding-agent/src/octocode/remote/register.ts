@@ -1,9 +1,9 @@
 import type { FeatureSetup, CommandContext, FeatureContext } from "../../core/features/index.ts";
 import type { Subcommands } from "../shared/commands.ts";
 import { registerSessionAttach } from "../web-daemon/attach-register.ts";
-import { setItemLinkHandler } from "../shared/item-ref.ts";
+import { setItemDaemonOrigin, setItemLinkHandler } from "../shared/item-ref.ts";
 import { attachedDaemon, daemonOpener } from "../web-daemon/open.ts";
-import { stopWebDaemon } from "../web-daemon/launcher.ts";
+import { findWebDaemon, stopWebDaemon } from "../web-daemon/launcher.ts";
 import type { NativeToolsLive } from "../web-daemon/tool-exposure.ts";
 import { webCommand } from "../workspace/command.ts";
 import type { WorkspaceRuntime } from "../workspace/runtime.ts";
@@ -35,13 +35,21 @@ export function registerWebCommands(
 	const web = webCommand(
 		options.openWorkspace,
 		daemonOpener(attach, { window: () => api.settings.get().web?.window ?? "app" }),
-		() => stopWebDaemon(),
+		async () => {
+			setItemDaemonOrigin(undefined);
+			return stopWebDaemon();
+		},
 	);
 	options.commands.add("web", web);
 	// A click on a drawn backlog id in fullscreen mode runs `/web item <id>` on this session.
 	let context: FeatureContext | undefined;
 	api.bus.on("session_start", (_event, ctx) => {
 		context = ctx;
+		// A daemon already running (another session started it) is where drawn item ids link to.
+		void findWebDaemon().then(
+			(daemon) => setItemDaemonOrigin(daemon?.origin),
+			() => undefined,
+		);
 	});
 	setItemLinkHandler((ref) => {
 		// A command context adds session controls `/web` never calls.

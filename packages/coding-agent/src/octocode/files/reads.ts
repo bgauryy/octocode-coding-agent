@@ -6,7 +6,9 @@ import { partText } from "../shared/util.ts";
 import { appliedFileOutcomes } from "../shared/file-outcomes.ts";
 import { recordedLocalReads } from "../shared/local-reads.ts";
 
-export { appliedFileOutcomes };
+import { contextMessages, type MessageRef } from "../shared/context-messages.ts";
+
+export { appliedFileOutcomes, contextMessages, type MessageRef };
 import { type LineRange, mergeRanges, type ReadView, readView } from "./coverage.ts";
 import { asRecord, isRecord } from "@octocodeai/octocode-contracts/guards";
 
@@ -23,12 +25,6 @@ export const RESTORED_FILES_TYPE = "octocode-restored-files";
  * (`compaction/clearing`): `data.results` lists each result's `id` (its tool call id) and `saved`, where its whole text is.
  */
 export { CLEARED_RESULTS_TYPE };
-
-/** One message of the model's context, by the entry that owns it. */
-export interface MessageRef {
-	id: string;
-	message: unknown;
-}
 
 /** Adds the results one session entry records as cleared (`CLEARED_RESULTS_TYPE`) to `cleared`; any other entry adds none. */
 function noteCleared(cleared: Map<string, string>, entry: unknown): void {
@@ -78,13 +74,6 @@ export function sessionClearedAt(session: BranchSource): ReadonlyMap<string, num
  */
 export function sessionCleared(session: BranchSource): ReadonlyMap<string, string> {
 	return clearedIndex.read(session);
-}
-
-/** The messages of the model's current context (after the last compaction, on this branch), each with the entry that owns it. */
-export function contextMessages(ctx: Pick<FeatureContext, "sessionManager">): MessageRef[] {
-	return ctx.sessionManager
-		.buildSessionProjection()
-		.entries.flatMap((entry) => entry.messages.map((message) => ({ id: entry.sourceEntry.id, message })));
 }
 
 /** The text of a result made only of text parts, else undefined: an image is never replaced or cleared (`files/dedupe`, `compaction/clearing`). */

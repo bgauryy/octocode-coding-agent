@@ -1,6 +1,6 @@
 ---
 name: octocode-critical-thinking
-description: "Use to stress-test a costly or hard-to-reverse decision, plan, design, diagnosis or claim resting on unchecked assumptions."
+description: "Use to stress-test costly or hard-to-reverse decisions, plans, designs or unchecked claims."
 ---
 
 # Octocode Critical Thinking

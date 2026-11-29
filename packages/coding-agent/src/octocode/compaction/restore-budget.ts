@@ -1,9 +1,9 @@
-import { CHARS_PER_TOKEN, charsToTokens } from "@octocodeai/octocode-ai/utils/estimate";
+import { charsPerToken, charsToTokens } from "@octocodeai/octocode-ai/utils/estimate";
 import { estimateProjectedContextTokens } from "../../core/compaction/tokens.ts";
 import type { CompactionThinking } from "../../core/compaction/settings.ts";
 import type { FeatureContext, SetupPick } from "../../core/features/index.ts";
 import { autoCompactAt } from "../shared/tokens.ts";
-import { identityRecoveryText } from "../subagents/identity-reminder.ts";
+import { identityRecoveryText } from "../shared/identity-record.ts";
 import { limitsFor } from "./limits.ts";
 
 type RestoreContext = Pick<FeatureContext, "sessionManager"> &
@@ -19,13 +19,16 @@ export function restorationBudget(
 	if (!ctx.model || !Number.isFinite(ctx.model.contextWindow) || ctx.model.contextWindow <= 0) return cap;
 	const branch = ctx.sessionManager.getBranch();
 	const usage = ctx.getContextUsage?.();
-	const tokens = estimateProjectedContextTokens(ctx.sessionManager.buildSessionProjection(), branch).tokens;
+	// The entries own the messages; a projection that lists only entries still has its context.
+	const projection = ctx.sessionManager.buildSessionProjection();
+	const messages = projection.messages ?? projection.entries.flatMap((entry) => entry.messages);
+	const tokens = estimateProjectedContextTokens({ ...projection, messages }, branch, ctx.model).tokens;
 	const threshold =
 		usage?.compactionThreshold ?? autoCompactAt(ctx.model, thinking, limitsFor(api, ctx.model).compaction);
 	// The child identity handler follows optional restoration. Reserve its complete contract before spending on excerpts.
-	const identity = charsToTokens(identityRecoveryText(branch).length);
+	const identity = charsToTokens(identityRecoveryText(branch).length, ctx.model);
 	return Math.min(
 		cap,
-		Math.max(0, Math.floor((threshold - tokens - (usage?.pendingTokens ?? 0) - identity) * CHARS_PER_TOKEN)),
+		Math.max(0, Math.floor((threshold - tokens - (usage?.pendingTokens ?? 0) - identity) * charsPerToken(ctx.model))),
 	);
 }

@@ -1,5 +1,5 @@
 import type http from "node:http";
-import { expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { styleBacklogLines, styleBacklogSummary } from "../../src/octocode/backlog/tool-style.ts";
 import { openDoor, LaunchCodes } from "../../src/octocode/web-daemon/launch-code.ts";
 import { linkItem } from "../../src/octocode/shared/text.ts";
@@ -8,6 +8,8 @@ import {
 	openItemLink,
 	parseItemLink,
 	setItemClicksIntercepted,
+	setItemDaemonOrigin,
+	itemLinksClickable,
 	setItemLinkHandler,
 } from "../../src/octocode/shared/item-ref.ts";
 import { redactSecrets } from "@octocodeai/octocode-common/sanitize";
@@ -23,6 +25,14 @@ vi.mock("../../src/octocode/web-daemon/launcher.ts", () => ({
 	waitForSession: async () => true,
 	daemonRequest: async () => ({ status: 200, json: () => ({ code: "one-time" }) }),
 }));
+
+const ORIGIN = "http://127.0.0.1:4321";
+beforeEach(() => setItemDaemonOrigin(ORIGIN));
+afterEach(() => {
+	setItemDaemonOrigin(undefined);
+	setItemLinkHandler(undefined);
+	setItemClicksIntercepted(false);
+});
 
 const OSC8 = /\u001b\]8;;([^\u001b]*)\u001b\\/g;
 
@@ -109,7 +119,7 @@ it("gives a printed address to the terminal only: every redacted copy hides the 
 
 it("draws a backlog id as an OSC 8 link, and as plain text without hyperlink support", () => {
 	const linked = linkItem("B12", "B12", true);
-	expect([...linked.matchAll(OSC8)].map((m) => m[1]).filter(Boolean)).toEqual([itemLinkUrl("B12")]);
+	expect([...linked.matchAll(OSC8)].map((m) => m[1]).filter(Boolean)).toEqual([`${ORIGIN}/item/B12`]);
 	expect(linked.replace(OSC8, "")).toBe("B12");
 	expect(linkItem("B12", "B12", false)).toBe("B12");
 	expect(linkItem("x", "nope", true)).toBe("x");
@@ -119,7 +129,7 @@ it("links the id on a backlog result line and leaves the text unchanged", () => 
 	const theme = { fg: (_c: string, t: string) => t, bold: (t: string) => t } as never;
 	const text = "B90 [ongoing p1] Clickable ids #web\nT7 [todo] a step";
 	const on = styleBacklogLines(theme, text, true);
-	expect(on[0]).toContain(itemLinkUrl("B90"));
+	expect(on[0]).toContain(`${ORIGIN}/item/B90`);
 	expect(on.join("\n").replace(OSC8, "")).toBe(text);
 	expect(styleBacklogLines(theme, text, false).join("\n")).toBe(text);
 });
@@ -128,7 +138,7 @@ it("highlights a one-item result line: linked id, state in its colour, the whole
 	const theme = { fg: (c: string, t: string) => `<${c}>${t}</>`, bold: (t: string) => `*${t}*` } as never;
 	const title = "Audit terminal highlighting of every input and output path in the app";
 	const done = styleBacklogSummary(theme, `B289 → done · ${title}`, true)!;
-	expect(done).toContain(itemLinkUrl("B289"));
+	expect(done).toContain(`${ORIGIN}/item/B289`);
 	expect(done).toContain("*<success>done</>*");
 	expect(done).toContain(`*<text>${title}</>*`);
 	const plain = (styled: string) => styled.replace(OSC8, "").replace(/<[a-zA-Z]*>|<\/>|\*/g, "");
@@ -143,25 +153,49 @@ it("routes a clicked item link to the handler and any other URL to the fallback"
 	const handler = vi.fn();
 	const fallback = vi.fn();
 	setItemLinkHandler(handler);
-	openItemLink(itemLinkUrl("B5"), fallback);
+	openItemLink(itemLinkUrl("B5")!, fallback);
 	openItemLink("https://example.com/", fallback);
 	setItemLinkHandler(undefined);
 	expect(handler).toHaveBeenCalledWith("B5");
 	expect(fallback).toHaveBeenCalledOnce();
 	expect(fallback).toHaveBeenCalledWith("https://example.com/");
-	expect(parseItemLink("http://127.0.0.1/__octocode/item/x")).toBeUndefined();
+	expect(parseItemLink("http://127.0.0.1:1/item/x")).toBeUndefined();
 });
 
-it("draws a link only where fullscreen mode intercepts the click and a handler exists", () => {
+it("parses the daemon item address on any loopback port, and nothing else", () => {
+	expect(parseItemLink("http://127.0.0.1:4321/item/B12")).toBe("B12");
+	expect(parseItemLink("http://localhost:80/item/B1")).toBe("B1");
+	for (const bad of [
+		"http://example.com/item/B12",
+		"https://127.0.0.1:4321/item/B12",
+		"http://127.0.0.1:4321/item/B12/x",
+		"http://127.0.0.1:4321/item/b12",
+		"http://127.0.0.1:4321/open/B12",
+		"not a url",
+	])
+		expect(parseItemLink(bad), bad).toBeUndefined();
+});
+
+it("an item click with no handler goes to the fallback, which reaches the daemon route", () => {
+	const fallback = vi.fn();
+	openItemLink(itemLinkUrl("B5")!, fallback);
+	expect(fallback).toHaveBeenCalledWith(`${ORIGIN}/item/B5`);
+});
+
+it("draws a link only where a daemon address is known or fullscreen has a handler", () => {
 	const drawn = () => linkItem("B7", "B7") !== "B7";
-	setItemLinkHandler(undefined);
-	setItemClicksIntercepted(false);
-	expect(drawn(), "regular mode, no handler").toBe(false);
+	setItemDaemonOrigin(undefined);
+	expect(itemLinkUrl("B7"), "no daemon").toBeUndefined();
+	expect(drawn(), "no daemon, no handler").toBe(false);
 	setItemLinkHandler(() => undefined);
-	expect(drawn(), "regular mode: the terminal would open a dead address").toBe(false);
+	expect(drawn(), "regular mode with a handler only").toBe(false);
 	setItemClicksIntercepted(true);
-	expect(drawn(), "fullscreen with a handler").toBe(true);
-	setItemLinkHandler(undefined);
-	expect(drawn(), "fullscreen without a handler").toBe(false);
+	expect(itemLinksClickable(), "fullscreen with a handler").toBe(true);
+	// Without a daemon address the link target does not exist, so nothing is drawn.
+	expect(drawn()).toBe(false);
+	setItemDaemonOrigin(ORIGIN);
 	setItemClicksIntercepted(false);
+	setItemLinkHandler(undefined);
+	expect(drawn(), "daemon known").toBe(true);
+	expect(itemLinkUrl("B7")).toBe(`${ORIGIN}/item/B7`);
 });

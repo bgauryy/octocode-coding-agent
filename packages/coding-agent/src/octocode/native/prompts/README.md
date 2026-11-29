@@ -20,7 +20,7 @@ prompts/
   notices/           runtime messages the model reads: compaction, recovery, resume, subagents, monitor (machine alerts, stuck jobs, context bands, check-ins, child silence, idle items), mail, backlog peers (`peer/`: facts about a change to a related item), the session provider's plan quota (`models/`), permission modes, the loop guard, the run's request and spend limits (`run-budget/`)
   system/            skill-references.md preamble.md docs.md rules-bash.md rules-floor.md project-context.md environment.md harnesses.md harness.md tools-on-demand.md; claude-code-history.md (the history a `claude-code/*` model's new session gets), external-acp.md (what an ACP CLI model, Claude Code included, is told) and external-cli.md (what a headless CLI model is told; all through `cli-models/transcript.ts`)
   workflows/         planning.md plan-approved.md plan-reminder.md side-question.md summarization.md title.md optimize-prompt.md
-                     memory/ rules.md reflect.md consolidate.md   (the small-model passes that curate the MEMORY.md files: what each file holds, the lesson pass at a long session's end, the daily merge)
+                     memory/ rules.md reflect.md consolidate.md db-consolidate.md   (the small-model passes that curate the MEMORY.md files and the notes database: what each file holds, the lesson pass at a long session's end, the daily merge, the database merge/supersede/promote/decay pass)
   policy.ts lean.ts task.ts role.ts report.ts   thin TypeScript: derive the flags once, render the files
 ```
 

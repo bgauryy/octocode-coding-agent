@@ -1,5 +1,6 @@
 import type { FeatureContext } from "../../core/features/index.ts";
 import { createAppWindow, type WebWindowMode } from "../browser/app-window.ts";
+import { setItemDaemonOrigin } from "../shared/item-ref.ts";
 import { say } from "../shared/commands.ts";
 import type { DaemonOpened } from "../workspace/command.ts";
 import type { SessionAttach } from "./attach-register.ts";
@@ -23,6 +24,8 @@ export async function attachedDaemon(
 	const daemon = await ensureWebDaemon(options);
 	if (!(await waitForSession(daemon, endpoint.sessionId, options.sessionWaitMs)))
 		throw new Error("This session did not attach to the web daemon in time.");
+	// Item ids drawn from now on link to this daemon.
+	setItemDaemonOrigin(daemon.origin);
 	return { ...daemon, sessionId: endpoint.sessionId };
 }
 

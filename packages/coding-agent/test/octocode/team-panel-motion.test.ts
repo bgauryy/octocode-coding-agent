@@ -51,18 +51,15 @@ describe("panel state", () => {
 			member("rest-bbbb", { parentId: "main-aaaaaa" }),
 		];
 		const rows = widgetLines(team, "main-aaaaaa", NOW, theme, 120);
-		// The mark alone says the state: no state word on the head row, which ends at the name without a goal.
-		// The role and the elapsed time are on the open detail line, the time at the terminal's edge.
+		// The mark says the state; type and elapsed time stay on the head row without an empty detail row.
 		const edge = (left: string, right: string) =>
 			`${left}${" ".repeat(120 - visibleWidth(left) - visibleWidth(right))}${right}`;
 		// Idle rows draw ○: ⏺ means running only.
 		expect(lit).toBe("⏺");
 		const drawn = [
 			" 🦑 main-aaaaaa ○",
-			` ├ ${lit} busy-aaaa`,
-			edge(" │   general", "1m"),
-			" └ ○ rest-bbbb",
-			edge("     general", "1m"),
+			edge(` ├ ${lit} busy-aaaa [general]`, "1m"),
+			edge(" └ ○ rest-bbbb [general]", "1m"),
 		];
 		expect(rows).toEqual(drawn);
 		// The same rows at any later moment of the same second, with motion on: no frame to step.
@@ -91,14 +88,13 @@ describe("panel state", () => {
 		];
 		const done = [{ member: member("c-3333", { parentId: "main-aaaaaa" }), at: NOW - 1_000 }];
 		const lines = widgetLines(team, "main-aaaaaa", NOW, theme, 120, [], undefined, done);
+		const edge = (left: string, right: string) =>
+			`${left}${" ".repeat(120 - visibleWidth(left) - visibleWidth(right))}${right}`;
 		expect(lines).toEqual([
 			" 🦑 main-aaaaaa ○",
-			` ├ ${lit} a-1111`,
-			" │   general                                                                                                          1m",
-			` ├ ${lit} b-2222`,
-			" │   general                                                                                                          1m",
-			" └ ○ c-3333",
-			"     general                                                                                                         59s",
+			edge(` ├ ${lit} a-1111 [general]`, "1m"),
+			edge(` ├ ${lit} b-2222 [general]`, "1m"),
+			edge(" └ ○ c-3333 [general]", "59s"),
 			"     ↳ left",
 		]);
 	});

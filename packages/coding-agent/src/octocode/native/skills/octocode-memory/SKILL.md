@@ -1,6 +1,6 @@
 ---
 name: octocode-memory
-description: "Use when the user corrects you, sets a standing decision or says remember, or before changing a memory: where a fact belongs and how to word it."
+description: "Use for corrections, standing decisions, remember requests or memory edits: choose scope and wording."
 metadata:
   audience: coordinator
 ---

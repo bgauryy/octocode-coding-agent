@@ -90,8 +90,8 @@ describe("keyboard references and semantic copy", () => {
 		await handleLinksCommand(ui, "message");
 		expect(clipboard).toHaveBeenCalledWith("https://example.com/old");
 	});
-	it("keeps the backlog handler rather than sending item markers to a browser", async () => {
-		const ui = host("[B12](http://127.0.0.1/__octocode/item/B12)");
+	it("keeps the backlog handler rather than sending item links to a browser", async () => {
+		const ui = host("[B12](http://127.0.0.1:4317/item/B12)");
 		const item = vi.fn();
 		setItemLinkHandler(item);
 		try {

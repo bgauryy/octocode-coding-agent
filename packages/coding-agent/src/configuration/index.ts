@@ -1,3 +1,4 @@
+import { agentsAdapter } from "./adapters/agents.ts";
 import { mcpAdapter } from "./adapters/mcp.ts";
 import { providersAdapter } from "./adapters/providers.ts";
 import { resourcesAdapter } from "./adapters/resources.ts";
@@ -19,6 +20,7 @@ const CONFIG_ADAPTERS: readonly ConfigAdapter[] = [
 	resourcesAdapter,
 	providersAdapter,
 	sourcesAdapter,
+	agentsAdapter,
 ];
 
 /** The catalog over all adapters, bound to `ctx`. */

@@ -1,15 +1,18 @@
 import fs from "node:fs";
 import path from "node:path";
-import { setKeybindings, type TUI } from "@octocodeai/octocode-tui";
+import { GLYPH, setKeybindings, type TUI } from "@octocodeai/octocode-tui";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { closeSharedAgentDb } from "../../../db/src/api.ts";
 import { McpManagerView } from "../../../mcp/src/ui.ts";
 import { KeybindingsManager } from "../../src/core/keybindings.ts";
+import type { Member } from "@octocodeai/octocode-contracts/team";
 import type { CommandContext } from "../../src/core/features/index.ts";
 import { installMcpUiPort } from "../../src/modes/interactive/mcp-ui.ts";
 import { memoryDetailPage, memoryListPage } from "../../src/octocode/memory/page.ts";
 import type { Memory } from "../../src/octocode/memory/store.ts";
 import { Subcommands } from "../../src/octocode/shared/commands.ts";
+import { pickAgent } from "../../src/octocode/subagents/detail/page.ts";
+import type { Team } from "../../src/octocode/team/session.ts";
 import { registerTrustCommand } from "../../src/octocode/trust/command.ts";
 import { grantFolder, listFolderGrants } from "../../src/octocode/trust/grants.ts";
 import type { TrustOptions } from "../../src/octocode/trust/resolve.ts";
@@ -18,6 +21,21 @@ import { stripAnsi } from "../../src/utils/ansi.ts";
 import { tmp } from "./helpers.ts";
 
 const KEY = { enter: "\r", escape: "\x1b", down: "\x1b[B" };
+const member = (id: string, extra: Partial<Member> = {}): Member => ({
+	id,
+	role: "general",
+	pid: process.pid,
+	status: "working",
+	joinedAt: 1,
+	updatedAt: 1,
+	toolCalls: 0,
+	input: 0,
+	cacheRead: 0,
+	output: 0,
+	cost: 0,
+	unpriced: false,
+	...extra,
+});
 
 /** A `ui.custom` that shows each page, records its text at width 80 and presses the scripted keys on it. */
 function pages(scripts: string[][]) {
@@ -157,5 +175,34 @@ describe("/mcp manager page", () => {
 		view.handleInput(KEY.down);
 		view.handleInput(KEY.enter);
 		expect(await chosen).toBe("b");
+	});
+});
+
+describe("/agents page", () => {
+	it("opens the selected agent and returns to the same row before closing", async () => {
+		const members = [
+			member("main-0001", { role: "main" }),
+			member("kid-0001", { parentId: "main-0001", goal: "first task" }),
+			member("kid-0002", { parentId: "main-0001", goal: "chosen task" }),
+		];
+		const team = {
+			id: "main-0001",
+			snapshot: () => ({ members, traffic: [] }),
+			audit: { details: () => new Map(), recent: () => [] },
+		} as unknown as Team;
+		const t = pages([[KEY.down, KEY.down, KEY.enter], [KEY.escape], [KEY.escape]]);
+		const ctx = { hasUI: true, ui: t.ui } as unknown as CommandContext;
+		await pickAgent(team, ctx);
+		expect(t.screens).toHaveLength(3);
+		expect(t.screens[0]).toContain("Agents");
+		expect(t.screens[0]).toContain("enter open");
+		expect(t.screens[0]).toContain("esc/ctrl+c close");
+		expect(t.screens[1]).toContain("Agent kid-0002");
+		expect(t.screens[1]).toContain("chosen task");
+		expect(t.screens[1]).toContain("esc/ctrl+c back");
+		const returnedRow = t.screens[2].split("\n").find((line) => line.includes("kid-0002"));
+		expect(returnedRow).toContain(`${GLYPH.cursor} kid-0002`);
+		expect(t.screens[2]).toContain("enter open");
+		expect(t.screens[2]).toContain("esc/ctrl+c close");
 	});
 });

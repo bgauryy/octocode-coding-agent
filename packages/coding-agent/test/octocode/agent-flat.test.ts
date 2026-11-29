@@ -67,6 +67,20 @@ describe("the agent family in a main session", () => {
 		expect((await mainSession()).fake.tools.has("externalAgent")).toBe(false);
 	});
 
+	it("accepts forkAt as an entry id, a message number written as text, or an integer", async () => {
+		const { fake } = await mainSession();
+		const t = fake.tools.get("agent")!;
+		for (const forkAt of ["e1", "-1", 3])
+			expect(() =>
+				validateToolArguments(t, {
+					type: "toolCall",
+					id: "c",
+					name: "agent",
+					arguments: { reason: "r", task: "t", goal: "g", fork: true, forkAt },
+				}),
+			).not.toThrow();
+	});
+
 	it("runs coordinate through its own tool", async () => {
 		const { fake, ctx } = await mainSession();
 		const listed = await fake.tools
@@ -83,19 +97,34 @@ describe("the agent family in a main session", () => {
 				validateToolArguments(t, { type: "toolCall", id: "c", name: tool, arguments: { reason: "r", ...args } }),
 			);
 		};
-		refused("agent", { type: "task", task: "t", goal: "g" }).toThrow(/type/);
+		refused("agent", { type: "task", task: "t", goal: "g" }).toThrow(
+			/`type` was removed; drop it: `agent` starts a task; for messages or reservations call the `sendMessage` or `coordinate` tool/,
+		);
 		refused("agent", { task: "t", goal: "g", context: "fork" }).toThrow(/`context` is now fork/);
-		refused("agent", { task: "t", goal: "g", fork: "maybe" }).toThrow(/fork/);
-		refused("agent", { task: "t", goal: "g", isolate: true }).toThrow(/isolate/);
+		refused("agent", { task: "t", goal: "g", fork: "maybe" }).toThrow(/fork.*boolean|boolean.*fork/s);
+		refused("agent", { task: "t", goal: "g", isolate: true }).toThrow(/`isolate: true` is now `isolate: "worktree"`/);
+		const forkAtAlone = () =>
+			validateToolArguments(fake.tools.get("agent"), {
+				type: "toolCall",
+				id: "c",
+				name: "agent",
+				arguments: { reason: "r", task: "t", goal: "g", forkAt: 3, mcp: ["x"] },
+			});
+		expect(forkAtAlone).toThrow(/`mcp` is now servers/);
+		expect(forkAtAlone).toThrow(/^(?![\s\S]*`forkAt`)/);
 		refused("agent", { task: "t", goal: "g", workingCopy: true }).toThrow(/isolate: "copy"/);
 		refused("agent", { task: "t", goal: "g", mcp: ["x"] }).toThrow(/`mcp` is now servers/);
-		refused("agent", { task: "t", goal: "g", headless: true }).toThrow(/headless/);
+		refused("agent", { task: "t", goal: "g", headless: true }).toThrow(
+			/`headless` was removed; drop it: the browser profile sets it/,
+		);
 		refused("coordinate", { action: "list", withinMinutes: 5 }).toThrow(/`withinMinutes` is now since/);
 		refused("coordinate", { action: "stop", subagent: "kid" }).toThrow(/`subagent` is now id/);
 		refused("sendMessage", { to: "parent", message: "m", wake: false }).toThrow(/`wake` is now delivery/);
 		refused("sendMessage", { to: "parent", message: "m", interrupt: true }).toThrow(/delivery: interrupt/);
 		refused("sendMessage", { messages: [{ to: "a", message: "m" }] }).toThrow(/`messages` is now a `to` list/);
-		refused("coordinate", { type: "coordinate", action: "list" }).toThrow(/type/);
+		refused("coordinate", { type: "coordinate", action: "list" }).toThrow(
+			/`type` was removed; drop it: the tool itself is the type/,
+		);
 		// Claude Code's task field names are not ours either.
 		refused("agent", { prompt: "p", description: "d" }).toThrow();
 		await expect(

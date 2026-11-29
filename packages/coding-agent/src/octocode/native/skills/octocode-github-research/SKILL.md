@@ -1,6 +1,6 @@
 ---
 name: octocode-github-research
-description: "Use for code, history or packages outside this checkout: GitHub files at a ref, who changed what and why (commits, PRs, issues), which repo and ref ship a package version."
+description: "Use for outside code, history or packages: GitHub refs, commits, PRs, issues and package versions."
 ---
 
 # GitHub and package research
@@ -24,11 +24,11 @@ The research server's tool set can change: where a named tool is missing, use th
 
 ## Keep it lean
 
-Ask for `fields`, a `limit`, `matchString` or `ranges` before whole files; batch independent queries (up to 5); follow `responsePagination.next` and `next.*` cursors unchanged instead of re-querying. Read a PR's `files` list, then only the patches you need. For merged behavior read the merge commit, since a PR head can differ. A PR or commit with thousands of files can time out: read the commit (`operation: commit`, `ref`) with `sections: ["patches"]` and `include`.
+Ask for `fields`, a `limit`, `matchString` or `ranges` before whole files; batch independent queries (up to 5); follow top-level `next` and `next.*` cursors unchanged instead of re-querying. Read a PR's `files` list, then only the patches you need. For merged behavior read the merge commit, since a PR head can differ. A PR or commit with thousands of files can time out: read the commit (`operation: commit`, `ref`) with `sections: ["patches"]` and `include`.
 
 ## Many searches over one repository
 
-When you would run more than a few searches or AST queries against the same repo, bring it local: `ghStructure` `tree` with `materialize: true` (a few `include` paths at one ref) or `ghCloneRepo` (whole repo or sparse `paths`, `historyDepth` for history). Then use the local tools at the returned `location.path`, and cite its `commitSha`. Follow `next.continueMaterialize` until coverage is complete. `lspSearch` refuses fetched code unless the user set `OCTOCODE_LSP_TRUST_FETCHED_CODE`; use text and AST there. Do not clone for a one-off read.
+When you would run more than a few searches or AST queries against the same repo, bring it local: `ghStructure` `tree` with `materialize: true` (a few `include` paths at one ref) or `ghCloneRepo` (whole repo or sparse `paths`). The clone holds files, not history; use the GitHub history tools for commits. Then use the local tools at the returned `location.path`, and cite its `commitSha`. Follow `next.continueMaterialize` until coverage is complete. `lspSearch` refuses fetched code unless the user set `OCTOCODE_LSP_TRUST_FETCHED_CODE`; use text and AST there. Do not clone for a one-off read.
 
 ## Prove
 

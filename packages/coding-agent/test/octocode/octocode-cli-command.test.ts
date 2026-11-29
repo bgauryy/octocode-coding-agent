@@ -22,6 +22,14 @@ function headless() {
 }
 
 describe("/octocode without a terminal", () => {
+	it("shows help for a bare command instead of starting an MCP server with closed stdin", async () => {
+		const { ctx, notify, custom } = headless();
+		await octocodeCommand.handler("", ctx);
+		expect(custom).not.toHaveBeenCalled();
+		expect(notify).toHaveBeenCalledWith(expect.stringContaining("Octocode research tools"), "info");
+		expect(notify).not.toHaveBeenCalledWith(expect.stringContaining("initialize request"), "warning");
+	});
+
 	it("shows the real CLI's output as the result, the arguments passed as typed", async () => {
 		const { ctx, notify, custom } = headless();
 		await octocodeCommand.handler("--version", ctx);

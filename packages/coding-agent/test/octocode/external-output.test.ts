@@ -13,8 +13,6 @@ const token = `sk-ant-${"a".repeat(40)}`;
 const cleanup: Array<() => Promise<void>> = [];
 beforeEach(() => {
 	vi.stubEnv("OCTOCODE_HOME", tmp());
-	// The tool is declared only when something is discoverable; these tests exercise it, not the machine's PATH.
-	vi.spyOn(ExternalAgents.prototype, "discoverable").mockReturnValue(true);
 });
 afterEach(async () => {
 	for (const close of cleanup.splice(0)) await close();

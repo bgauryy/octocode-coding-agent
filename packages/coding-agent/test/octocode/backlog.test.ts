@@ -300,11 +300,11 @@ describe("backlog store", () => {
 		expect(store.notes(store.update(blank.ref, { plan: "first text" }, { id: "s1" }))[0].text).toBe("plan added");
 	});
 
-	it("matches a query against title and body substrings but only whole tags", () => {
+	it("matches a query by words and word prefixes, in any state, but only whole tags", () => {
 		const store = storeFor("r");
 		store.add({ ...READY, title: "build cache", tags: ["infra"], createdBy: "user" });
 		store.add({ ...READY, title: "menu", tags: ["ui"], createdBy: "user" });
-		expect(store.list({ query: "ui" }).items.map((item) => item.title)).toEqual(["menu", "build cache"]);
+		expect(store.list({ query: "ui" }).items.map((item) => item.title)).toEqual(["menu"]);
 		expect(store.list({ query: "#ui" }).items.map((item) => item.title)).toEqual(["menu"]);
 		expect(store.list({ query: "infr" }).items).toEqual([]);
 		expect(store.list({ query: "infra" }).items.map((item) => item.title)).toEqual(["build cache"]);
@@ -1228,7 +1228,9 @@ describe("backlog fields: where, why, evidence, plan", () => {
 		expect(at.every((index) => index >= 0)).toBe(true);
 		expect([...at].sort((a, b) => a - b)).toEqual(at);
 		expect(await t.text({ op: "list" })).toBe("B1 [todo p2] Path search");
-		expect(await t.text({ op: "list", query: "src/backlog/" })).toBe("B1 [todo p2] Path search");
+		expect(await t.text({ op: "list", query: "src/backlog/" })).toMatch(
+			/^B1 \[todo p2\] Path search — matched: paths: /,
+		);
 		expect(await t.text({ op: "edit", items: [{ id: "B1", paths: ["src/x.ts"], plan: "Replace it." }] })).toMatch(
 			/^Updated B1 \[todo p2\] v\d+$/,
 		);

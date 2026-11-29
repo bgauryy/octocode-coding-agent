@@ -6,6 +6,7 @@ import { activeItemGoal } from "./active-goal.ts";
 import { registerMemoryCommand } from "./command.ts";
 import { storeUnavailable } from "./errors.ts";
 import type { SmallModel } from "./file/passes.ts";
+import { consolidateDatabase } from "./db-pass/pass.ts";
 import { registerMemoryReflection } from "./file/reflect.ts";
 import { registerMemorySection } from "./file/section.ts";
 import { memorySettings } from "./file/settings.ts";
@@ -197,7 +198,28 @@ export function registerMemory(
 		files,
 		...(options.small ? { small: options.small } : {}),
 	});
-	if (!options.isSubagent) registerMemoryCommand(options.commands, { store: storeFor, autoEnv, sync: files });
+	if (!options.isSubagent)
+		registerMemoryCommand(options.commands, {
+			store: storeFor,
+			autoEnv,
+			sync: files,
+			...(options.small
+				? {
+						consolidate: (ctx, store) =>
+							consolidateDatabase(
+								ctx,
+								{
+									api,
+									store,
+									env,
+									small: settings().reflection && options.small?.label(ctx) ? options.small : undefined,
+									timeoutMs: 60_000,
+								},
+								"review",
+							),
+					}
+				: {}),
+		});
 	api.tools.register(
 		createMemoryTool(storeFor, {
 			isSubagent: options.isSubagent,

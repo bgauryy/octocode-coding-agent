@@ -16,7 +16,7 @@ import { type AllowedSource, type CheckContext, type IgnorableScope, maskIgnorab
 import { untrustedResultOrigin } from "./result-origin.ts";
 import { atoms, capBytes, decoded, normalize, RUN, shingles, tokens } from "./provenance/keys.ts";
 import { outsideShellRead } from "./provenance/shell-reads.ts";
-import { consequential, egress, leaves, str } from "./provenance/arguments.ts";
+import { EXTERNAL_SEND, consequential, egress, leaves, str } from "./provenance/arguments.ts";
 
 /** What a hit on a shell command adds: saving quoted material as data is fine, running it is the risk. */
 const SHELL_HINT = "; to save quoted material, write it as data with the `file` tool, not a shell command";
@@ -157,20 +157,17 @@ class Provenance {
 
 	/**
 	 * Why `event` should be asked about (untrusted text in a consequential argument, private text in egress), if at all.
-	 * An external prompt is skipped: its arguments lack the content its `refs` add, so `sent` checks it instead.
 	 */
 	check(event: ToolCallEvent, ctx: CheckContext, allowed?: AllowedSource): ProvenanceHit | undefined {
-		const input = event.input as Record<string, unknown>;
-		if (event.toolName === "externalAgent" && input.action === "prompt") return undefined;
-		return this.inspect(event.toolName, input, ctx, allowed);
+		return this.inspect(event.toolName, event.input, ctx, allowed);
 	}
 
 	/**
-	 * The same check for an external prompt as it is sent (`ExternalPolicy.authorize`): `text` already holds the content
-	 * its `refs` expanded to, so both checks see exactly the text that leaves.
+	 * The check for text sent to an agent outside this process (`ExternalPolicy.authorize`, `sendMessage` to another
+	 * Octocode process), as it is sent: `text` already holds the content its `refs` expanded to.
 	 */
 	sent(prompt: { id?: string; text?: string }, ctx: CheckContext, allowed?: AllowedSource): ProvenanceHit | undefined {
-		return this.inspect("externalAgent", { action: "prompt", id: prompt.id, text: prompt.text }, ctx, allowed);
+		return this.inspect(EXTERNAL_SEND, { id: prompt.id, text: prompt.text }, ctx, allowed);
 	}
 
 	clear(): void {
@@ -213,8 +210,6 @@ class Provenance {
 		const { toolName, input } = event;
 		const external = untrustedResultOrigin(toolName, input, event.details, { requireRan: false });
 		if (toolName === "web" && external !== undefined) return { kind: "untrusted", label: external };
-		if (toolName === "externalAgent" && input.action === "prompt")
-			return { kind: "untrusted", label: `externalAgent ${str(input.id) ?? ""}`.trim() };
 		// A child reads web pages and repositories of its own, and its index dies with its process: what it reports here is
 		// untrusted however it was worded, or text from a page would come back clean through a subagent.
 		// Unless that child reported, on the channel only its own harness writes to, that it read nothing untrusted.

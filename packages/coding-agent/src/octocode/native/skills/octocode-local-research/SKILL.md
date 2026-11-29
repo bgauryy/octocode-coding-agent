@@ -1,6 +1,6 @@
 ---
 name: octocode-local-research
-description: "Use to trace code across this checkout with LSP: every caller or use, blast radius, a type, or proof a symbol is unused. Not for one search or read."
+description: "Use for LSP tracing: callers, uses, blast radius, types or unused-symbol proof; not for one search/read."
 ---
 
 # Local research

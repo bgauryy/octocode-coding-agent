@@ -94,3 +94,72 @@ export const HarnessPreviewSchema = Type.Object(
 	{ additionalProperties: false },
 );
 export type HarnessPreview = Static<typeof HarnessPreviewSchema>;
+
+/** What an agent runs as: only the real main session is a `coordinator`; a child is a `specialist` or a `lean` one. */
+export const AGENT_EXECUTIONS = ["coordinator", "specialist", "lean"] as const;
+
+/**
+ * One agent's effective definition as the host resolves it today (read-only): description, where it is defined, its
+ * model route, the tools it ends up with and why, its skills and its MCP assignment.
+ */
+export const ResolvedAgentSpecSchema = Type.Object(
+	{
+		id: Type.String({ minLength: 1, maxLength: 128 }),
+		description: Type.String({ maxLength: 4096 }),
+		/** The profile file, or `built-in` for `main` and `general`. */
+		source: Type.String({ maxLength: 2048 }),
+		execution: StringEnum(AGENT_EXECUTIONS),
+		model: Type.Object(
+			{
+				/** `small`, `medium` or `large` when the route names a tier. */
+				tier: Type.Optional(Type.String({ maxLength: 64 })),
+				/** A model id or `provider/id` when the route names one. */
+				model: Type.Optional(Type.String({ maxLength: 256 })),
+				thinking: Type.Optional(Type.String({ maxLength: 32 })),
+			},
+			{ additionalProperties: false },
+		),
+		/** Effective tool names or `*` patterns, sorted, each with every list that supplies it. */
+		tools: Type.Array(
+			Type.Object(
+				{
+					name: Type.String({ maxLength: 256 }),
+					provenance: Type.Array(Type.String({ maxLength: 64 }), { maxItems: 16 }),
+				},
+				{ additionalProperties: false },
+			),
+			{ maxItems: 512 },
+		),
+		skills: Type.Object(
+			{
+				/** Skills its `skill` tool lists (the role's catalog, else every skill a child may use). */
+				listed: Type.Array(Type.String({ maxLength: 128 }), { maxItems: 1024 }),
+				/** Skills inlined in its role prompt (a subagent-eligible subset of the role's `skills:`). */
+				preload: Type.Array(Type.String({ maxLength: 128 }), { maxItems: 1024 }),
+				/** Skills left out because a subagent may not use them (`subagentMayUse`). */
+				excludedCoordinatorOnly: Type.Array(Type.String({ maxLength: 128 }), { maxItems: 1024 }),
+				/** Where `listed` comes from (`profile catalog`, `GENERAL_CATALOG`, `every eligible skill`, `session`). */
+				listedFrom: Type.String({ maxLength: 128 }),
+				/** Where `preload` comes from (`profile skills`, `none`). */
+				preloadFrom: Type.String({ maxLength: 128 }),
+			},
+			{ additionalProperties: false },
+		),
+		mcp: Type.Object(
+			{
+				servers: Type.Array(Type.String({ maxLength: 128 }), { maxItems: 256 }),
+				deferRoles: Type.Array(Type.String({ maxLength: 64 }), { maxItems: 16 }),
+				/** Where `servers` comes from (`profile mcpServers`, `MCP config agents.general`, `lean: none`, `session`). */
+				serversFrom: Type.String({ maxLength: 128 }),
+				/** Where `deferRoles` comes from (`profile mcpDefer`, `GENERAL_MCP_DEFER`, `none`). */
+				deferFrom: Type.String({ maxLength: 128 }),
+			},
+			{ additionalProperties: false },
+		),
+		readOnly: Type.Boolean(),
+		/** False when a harness document disables the agent (`agents.<id>.enabled`); absent means enabled. */
+		enabled: Type.Optional(Type.Boolean()),
+	},
+	{ additionalProperties: false },
+);
+export type ResolvedAgentSpec = Static<typeof ResolvedAgentSpecSchema>;

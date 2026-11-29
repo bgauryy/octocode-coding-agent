@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { COMPACTION_FTS_SCHEMA, TRANSCRIPT_FTS_SCHEMA } from "./schema-mirror-fts.ts";
 
 /** `PRAGMA application_id` of a transcript mirror file ("OcTX"): neither a coordination file nor any other SQLite file. */
 export const MIRROR_APPLICATION_ID = 0x4f635458;
@@ -7,7 +8,7 @@ export const MIRROR_APPLICATION_ID = 0x4f635458;
  * The transcript mirror (`transcripts.db`, its own file beside the coordination database): a derived, rebuildable index
  * of the JSONL session files, which stay the record. `session_transcripts` holds each file's header line and stamp,
  * `session_entries` its records in file order (`queries/transcripts.ts`), `compaction_summaries` the summaries of its
- * compactions with their detail-file state (`queries/compactions.ts`). Session and workspace ids name rows of the
+ * compactions with their detail-file state (`queries/compactions.ts`); `schema-mirror-fts.ts` adds their search indexes. Session and workspace ids name rows of the
  * coordination file; no foreign key can cross files, so deleting a session removes its rows here in code
  * (`sessions.erase`, `purge`, `expire`).
  */
@@ -29,8 +30,14 @@ CREATE TABLE compaction_summaries (
 CREATE INDEX compaction_summaries_workspace ON compaction_summaries(workspace_id, seq DESC);
 `;
 
-/** Creates the mirror's newest schema in an empty file. It has no full-text index. */
+/** Creates the mirror's newest schema in an empty file; `fts` is false where SQLite lacks FTS5 (searches then use substrings). */
 export function createMirrorSchema(db: DatabaseSync): { fts: boolean } {
 	db.exec(MIRROR_SCHEMA);
-	return { fts: false };
+	try {
+		db.exec(`${TRANSCRIPT_FTS_SCHEMA}\n${COMPACTION_FTS_SCHEMA}`);
+		return { fts: true };
+	} catch (error) {
+		if (!(error instanceof Error && /no such module: fts5/i.test(error.message))) throw error;
+		return { fts: false };
+	}
 }

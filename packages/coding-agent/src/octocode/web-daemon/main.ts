@@ -9,6 +9,8 @@ import { sharedClock } from "@octocodeai/octocode-common/clock";
 import { redactSecrets } from "@octocodeai/octocode-common/sanitize";
 import { acquireRegistryLock } from "../backlog/shared-web-lock.ts";
 import type { DaemonPage } from "./build.ts";
+import { createAppWindow } from "../browser/app-window.ts";
+import { openOnHost, planOpen } from "../browser/host-opener.ts";
 import { createConfigRoutes } from "./config-factory.ts";
 import { webDaemonIdleMinutes, webDaemonPaths } from "./paths.ts";
 import { removeRecord, writeDaemonRecord } from "./records.ts";
@@ -55,6 +57,9 @@ export async function startWebDaemon(
 	const stopped = new Promise<void>((resolve) => (onStopped = resolve));
 	let server: DaemonServer | undefined;
 	let nonce = "";
+	// The same opener `/web` uses, on the system's default browser: a drawn item link is a click in the user's terminal.
+	const browser = createAppWindow({ mode: () => "browser" });
+	const openPage = async (url: string) => (await openOnHost(url, browser.open, planOpen(env))) === undefined;
 	const { routes: configRoutes, signIns } = createConfigRoutes({ env, actor: () => `web:${nonce.slice(0, 8)}` });
 	const stopIdleTimer = sharedClock.subscribe(
 		() => {
@@ -83,6 +88,7 @@ export async function startWebDaemon(
 			page: options.page,
 			onActivity: () => (lastActivity = Date.now()),
 			idleMinutes,
+			openPage,
 			...configRoutes,
 			onDrain: () => {
 				if (!server || server.draining) return;

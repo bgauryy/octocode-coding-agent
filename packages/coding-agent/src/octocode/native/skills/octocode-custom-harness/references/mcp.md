@@ -12,6 +12,14 @@ If the user requests `npx @modelcontextprotocol/create-server <project-name>`, e
 
 Before approval, inspect the repository's package manager, workspace membership, install hooks and lockfile effects. In this repository Yarn owns the lockfile: plan any root workspace entry and shared lockfile changes needed for the nested server; do not assume a new package can install independently or create another lockfile. Pin dependencies, separate domain logic from transport, and register the built executable with absolute paths or an explicit supported working directory. Avoid downloading or building on every server start.
 
+## Bundled starter for a small server
+
+After approval, copy the [commented server](../assets/mcp-stdio-v2/server.mjs), [pinned manifest](../assets/mcp-stdio-v2/package.json) and [protocol smoke test](../assets/mcp-stdio-v2/server.test.mjs) into the approved new project. The source keeps instructions, a task-triggered description, bounded schemas and a harmless `measure_text` handler together. Comments explain the decisions beside the code; replace the package name, server identity, tool name and operation with the approved contract instead of retaining an unused demo tool. Keep a companion SKILL.md separate.
+
+The starter uses the split SDK server package 2.3.1, Zod 4.6.7 and test client 2.4.0 with Node 24.15 or newer. These are its tested dependency choices, not a claim about the latest releases. Inspect compatibility before changing them; do not mix legacy `@modelcontextprotocol/sdk/...` imports into this starter. After the approved dependency setup, run `node server.mjs --help` and `node --test server.test.mjs` from the copied project; the tests start disposable stdio processes and perform no registration. Runtime help and startup do not download dependencies.
+
+Keep a small pure server in one source file when that makes its contract easy to compare. Split filesystem access, subprocess management or shared domain logic when they need their own boundaries and tests; preserve the repository's file-size rules. The template's tiny synchronous operation demonstrates refusal before cancelled work, not cancellation during long-running I/O: when adding such work, pass the request signal to it and add timeout, active-cancellation and cleanup tests.
+
 ## Contract and implementation
 
 | Surface | Required decision/check |

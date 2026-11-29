@@ -45,7 +45,7 @@ function restore(branch: unknown[], kept: unknown[] = [], options: { system?: st
 		sendMessage: (message: never, sendOptions: unknown) => void sent.push({ message, options: sendOptions }),
 	});
 	const ctx = {
-		model: { contextWindow: options.window ?? 200_000 },
+		model: { id: "test", contextWindow: options.window ?? 200_000 },
 		getSystemPrompt: () => options.system ?? "",
 		sessionManager: {
 			getBranch: () => branch,
@@ -166,6 +166,20 @@ describe("skill bodies after a compaction", () => {
 		}
 		expect(content).toContain("step 1: do the thing");
 		expect(content).not.toContain("step 4000:");
+	});
+
+	it("skips an identical retained excerpt and restores another eligible skill", async () => {
+		const long = "Follow the review procedure on each finding.\n".repeat(3000);
+		const branch = [entry("a", skillResult("long", long)), compaction("c1", named("long"))];
+		const first = restore(branch);
+		expect(await first.run()).toEqual(["long"]);
+		const retained = { role: "custom", ...first.sent[0].message };
+		expect(retained.details.cut).toEqual(["long"]);
+		const next = restore(
+			[entry("b", skillResult("other")), branch[0], compaction("c2", named("long", "other"))],
+			[retained],
+		);
+		expect(await next.run()).toEqual(["other"]);
 	});
 
 	it("fits a small window and sends nothing when no carried skill has a body to show", async () => {

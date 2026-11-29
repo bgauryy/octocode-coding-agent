@@ -1,6 +1,6 @@
 ---
 name: octocode-maintenance
-description: "Use when the user asks for maintenance or a health sweep (dependencies, dead code, stale docs, lint drift, flaky tests, retention, worktrees, caches, MCP, memories, backlog); fixes or files findings. Not for one failure or edit."
+description: "Use for repository and Octocode maintenance sweeps, not one failure; fixes or files findings."
 metadata:
   audience: coordinator
 ---
@@ -13,7 +13,7 @@ Sweep first, act second. Each area below ends in a finding, then either a fix wi
 
 | Area                  | Check                                                                                                                                                             | Finding becomes                                                                  |
 | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| Dependencies          | `yarn outdated` or `yarn npm audit`; read the changelog of a major bump                                                                                           | An item per upgrade with the breaking changes; a security advisory is a fix item |
+| Dependencies          | `yarn npm audit`; compare installed versions with `yarn npm info <package> --fields version` and read the changelog of a major bump                               | An item per upgrade with the breaking changes; a security advisory is a fix item |
 | Dead code             | `yarn knip`, then confirm each candidate with a references check (LSP if the research server offers it, else `rg`) and a search for registration, config and docs | Delete the confirmed code with its tests; list the rest as candidates            |
 | Stale docs            | Compare docs' commands, flags and paths with the code (search each name); check links                                                                             | Fix the page that owns the fact                                                  |
 | Lint and format drift | `yarn run check` (rewrites nothing), `yarn oxfmt <files>` for formatting                                                                                          | Fix in the touched files; report an old failure instead of hiding it             |

@@ -29,4 +29,29 @@ describe("net compaction economics", () => {
 		};
 		expect(doneGain({ ...input, model: tiered }).estSaving).toBeCloseTo(7600);
 	});
+
+	it("charges the checkpoint rewrite at the configured history write lifetime", () => {
+		const short = doneGain({ ...input, expectedRequests: 18 });
+		const long = doneGain({
+			...input,
+			expectedRequests: 18,
+			historyWriteTier: "1h",
+		});
+		expect(short.pays).toBe(true);
+		expect(long.estCost - short.estCost).toBeCloseTo(14_000 * (2 - 1.25));
+		expect(long.pays).toBe(false);
+	});
+
+	it("uses the after-request tier to decide whether rewriting carries a separate charge", () => {
+		const tiered = {
+			...model,
+			cost: {
+				...model.cost,
+				cacheWrite: 0,
+				tiers: [{ inputTokensAbove: 20_000, input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 }],
+			},
+		};
+		const gain = doneGain({ ...input, model: tiered });
+		expect(gain.estCost).toBeCloseTo(50_000 * 0.2 + 4_000 * 10 + 14_000 * (2.5 - 0.2));
+	});
 });

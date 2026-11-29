@@ -1,4 +1,5 @@
 import type { Api, Context, Model, ModelsSimpleStreamOptions } from "@octocodeai/octocode-ai";
+import type { CacheWriteTier } from "./economics.ts";
 
 export type CacheWarmingAction = "warm" | "stop";
 
@@ -60,8 +61,8 @@ export interface ActiveRun extends CacheWarmRequest {
 	isCurrent: () => boolean;
 	/** Lifetime of the history entry, which expires first. */
 	ttlMs: number;
-	/** The tier the history entry was written at: a miss rewrites it at that tier's price. */
-	historyTier: "short" | "long";
+	/** The adapter's long write tier, independent of the configured warming schedule. */
+	historyWriteTier?: CacheWriteTier;
 	/** Estimated instruction-prefix tokens that outlive the history entry; 0 for a single lifetime. */
 	instructionTokens: number;
 	delayMs: number;

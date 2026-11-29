@@ -10,9 +10,32 @@ export interface MemoryContext {
 export type ScopeFilter = MemoryScope | "all";
 /** Narrows a list or count: only pinned memories, only one kind, and none of the `exclude` ids (those already in context). */
 export interface MemoryFilter {
+	/** Which notes a read sees (default `notes`): see `HIDDEN_TAGS`. */
+	show?: MemoryShow;
 	pinnedOnly?: boolean;
 	kind?: string;
 	exclude?: ReadonlySet<number>;
+}
+
+/**
+ * Keyword tags that take a row out of ordinary reads (no new column): a queued lesson candidate, a candidate drawn from
+ * outside text, and a note a consolidation pass retired. `getById` style reads (`visible`) still see them.
+ */
+export const CANDIDATE_TAG = "memory-candidate";
+export const QUARANTINE_TAG = "memory-quarantined";
+export const RETIRED_TAG = "memory-retired";
+const HIDDEN_TAGS = [CANDIDATE_TAG, QUARANTINE_TAG, RETIRED_TAG] as const;
+/** `notes`: saved notes only; `candidates`: queued and quarantined candidates; `retired`: archived by a pass; `all`. */
+export type MemoryShow = "notes" | "candidates" | "retired" | "all";
+
+const hasTag = (tag: string) => `instr(' ' || m.keywords || ' ', ' ${tag} ') > 0`;
+/** SQL restricting `m` to the rows `show` names (constants only, no parameters). */
+function showSql(show: MemoryShow = "notes"): string {
+	if (show === "all") return "1";
+	if (show === "retired") return hasTag(RETIRED_TAG);
+	if (show === "candidates")
+		return `(${hasTag(CANDIDATE_TAG)} OR ${hasTag(QUARANTINE_TAG)}) AND NOT ${hasTag(RETIRED_TAG)}`;
+	return HIDDEN_TAGS.map((tag) => `NOT ${hasTag(tag)}`).join(" AND ");
 }
 
 /** BM25 column weights for (title, keywords, body), in memories_fts column order. */
@@ -38,7 +61,7 @@ function filterSql(
 ): { sql: string; params: string[] } {
 	const where = scopeSql(repoKey, scope);
 	return {
-		sql: `${where.sql}${options.pinnedOnly ? " AND m.pinned = 1" : ""}${options.kind ? " AND m.kind = ?" : ""}${options.exclude?.size ? " AND m.id NOT IN (SELECT value FROM json_each(?))" : ""}`,
+		sql: `${where.sql} AND ${showSql(options.show)}${options.pinnedOnly ? " AND m.pinned = 1" : ""}${options.kind ? " AND m.kind = ?" : ""}${options.exclude?.size ? " AND m.id NOT IN (SELECT value FROM json_each(?))" : ""}`,
 		params: [
 			...where.params,
 			...(options.kind ? [options.kind] : []),
@@ -107,7 +130,7 @@ export function searchFts(
 	return db
 		.prepare(
 			`SELECT m.*, bm25(memories_fts, ${BM25_WEIGHTS}) AS bm25_score FROM memories_fts JOIN memories m ON m.id = memories_fts.rowid ` +
-				`WHERE memories_fts MATCH ? AND ${where.sql} AND m.id NOT IN (SELECT value FROM json_each(?)) ORDER BY bm25_score, m.id DESC LIMIT ? OFFSET ?`,
+				`WHERE memories_fts MATCH ? AND ${where.sql} AND ${showSql()} AND m.id NOT IN (SELECT value FROM json_each(?)) ORDER BY bm25_score, m.id DESC LIMIT ? OFFSET ?`,
 		)
 		.all(match, ...where.params, JSON.stringify([...exclude]), limit, offset);
 }
@@ -124,7 +147,7 @@ export function texts(db: DatabaseSync): Array<{ title: string; keywords: string
 export function newest(db: DatabaseSync, repoKey: MemoryContext, scope: ScopeFilter, limit: number): Row[] {
 	const where = scopeSql(repoKey, scope);
 	return db
-		.prepare(`SELECT m.* FROM memories m WHERE ${where.sql} ORDER BY m.updated_at DESC LIMIT ?`)
+		.prepare(`SELECT m.* FROM memories m WHERE ${where.sql} AND ${showSql()} ORDER BY m.updated_at DESC LIMIT ?`)
 		.all(...where.params, limit);
 }
 
@@ -142,7 +165,7 @@ export function forReview(
 	const where = scopeSql(repoKey, scope);
 	return db
 		.prepare(
-			`SELECT m.* FROM memories m WHERE ${where.sql} AND (m.use_count = 0 OR m.updated_at < ?) ORDER BY m.updated_at ASC, m.id ASC LIMIT ?`,
+			`SELECT m.* FROM memories m WHERE ${where.sql} AND ${showSql()} AND (m.use_count = 0 OR m.updated_at < ?) ORDER BY m.updated_at ASC, m.id ASC LIMIT ?`,
 		)
 		.all(...where.params, before, limit);
 }
@@ -206,6 +229,16 @@ export function remove(db: DatabaseSync, id: number): void {
 	db.prepare("DELETE FROM memories WHERE id = ?").run(id);
 }
 
+/** Sets the keywords (and body) of `id` without the save path's duplicate check: a pass tagging or untagging a note. */
+export function retag(db: DatabaseSync, id: number, change: { keywords: string; body: string; now: number }): void {
+	db.prepare("UPDATE memories SET keywords = ?, body = ?, updated_at = ? WHERE id = ?").run(
+		change.keywords,
+		change.body,
+		change.now,
+		id,
+	);
+}
+
 /** Records that each of `ids` was handed to the model. */
 export function markUsed(db: DatabaseSync, context: MemoryContext, ids: readonly number[], now: number): void {
 	const scope = scopeSql(context, "all");
@@ -229,7 +262,7 @@ export function scan(
 ): Row[] {
 	const where = scopeSql(context, scope);
 	return db
-		.prepare(`SELECT m.* FROM memories m WHERE ${where.sql} AND (m.pinned,m.updated_at,m.id) < (?,?,?)
+		.prepare(`SELECT m.* FROM memories m WHERE ${where.sql} AND ${showSql()} AND (m.pinned,m.updated_at,m.id) < (?,?,?)
 		ORDER BY m.pinned DESC,m.updated_at DESC,m.id DESC LIMIT ?`)
 		.all(...where.params, before.pinned, before.updated, before.id, limit);
 }

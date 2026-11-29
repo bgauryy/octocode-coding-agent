@@ -184,6 +184,8 @@ export function qaReviewer(env: SpawnEnv, options: { timeoutMs?: number } = {}):
 						ctx,
 						false,
 						true,
+						// The task quotes the item, its summary and a diff: `report:<name>` there is text, not a citation.
+						false,
 					);
 				} catch (error) {
 					if (outer?.aborted) throw error;

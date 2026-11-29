@@ -1,0 +1,107 @@
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { type AgentDb, openDatabase, recallVectors, sessions } from "../src/api.ts";
+import * as expire from "../src/queries/expire.ts";
+import * as purge from "../src/queries/purge.ts";
+import { tmp } from "./helpers.ts";
+
+let agent: AgentDb;
+beforeEach(() => {
+	const dir = tmp("db-vec-erase-");
+	agent = openDatabase({
+		file: path.join(dir, "agent.db"),
+		mirrorFile: path.join(dir, "transcripts.db"),
+		archiveDir: path.join(dir, "archive"),
+		privateParent: false,
+	});
+	agent.db.exec(
+		"INSERT INTO workspaces (id, name, root, binding) VALUES ('w1', 'one', '/one', '1:1'), ('w2', 'two', '/two', '2:2');",
+	);
+});
+afterEach(() => agent.close());
+
+const unit = Float32Array.from([1, 0]);
+const row = (workspace: string, store: string, key: string, session?: string): recallVectors.VectorRow => ({
+	workspace,
+	store,
+	key,
+	model: "m",
+	hash: key,
+	vector: unit,
+	payload: "{}",
+	...(session ? { session } : {}),
+});
+function seed(): void {
+	for (const [id, ws] of [
+		["s1", "w1"],
+		["s2", "w1"],
+		["s3", "w2"],
+	])
+		sessions.bind(agent.db, id, ws);
+	agent.mirror.transaction(() =>
+		recallVectors.put(agent.mirror.db, [
+			row("w1", "transcript", "t1", "s1"),
+			row("w1", "archive", "a1", "s1"),
+			row("w1", "summary", "c1", "s1"),
+			row("w1", "transcript", "t2", "s2"),
+			row("w1", "memory", "m1"),
+			row("w1", "backlog", "b1"),
+			row("w2", "transcript", "t3", "s3"),
+			row("w2", "memory", "m3"),
+		]),
+	);
+}
+const keys = (ws: string) =>
+	["transcript", "archive", "summary", "memory", "backlog"]
+		.flatMap((store) => [...recallVectors.known(agent.mirror.db, ws, store, "m").keys()])
+		.sort();
+const hits = (ws: string) =>
+	recallVectors
+		.search(agent.mirror.db, { workspace: ws, model: "m", query: unit, limit: 50 })
+		.map((hit) => hit.key)
+		.sort();
+
+describe("vectors do not outlive their source", () => {
+	it("sessions.erase deletes the transcript, passage and summary vectors of the erased sessions only", () => {
+		seed();
+		sessions.erase(agent.db, agent.mirror.db, ["s1"]);
+		expect(keys("w1")).toEqual(["b1", "m1", "t2"]);
+		expect(hits("w1")).toEqual(["b1", "m1", "t2"]);
+		expect(keys("w2")).toEqual(["m3", "t3"]);
+	});
+
+	it("purging a workspace deletes all of its vectors, memories and backlog items included, and no other's", () => {
+		seed();
+		purge.workspace(agent.db, agent.mirror.db, "w1");
+		expect(keys("w1")).toEqual([]);
+		expect(hits("w1")).toEqual([]);
+		expect(keys("w2")).toEqual(["m3", "t3"]);
+	});
+
+	it("purging a workspace keeps the vectors of a session it keeps", () => {
+		seed();
+		purge.workspace(agent.db, agent.mirror.db, "w1", { keepSessions: ["s2"] });
+		expect(keys("w1")).toEqual(["t2"]);
+	});
+
+	it("purging everything deletes every vector but those of kept sessions", () => {
+		seed();
+		purge.all(agent.db, agent.mirror.db, { keepSessions: ["s3"] });
+		expect(keys("w1")).toEqual([]);
+		expect(keys("w2")).toEqual(["t3"]);
+	});
+
+	it("retention expiry of a transcript deletes its transcript vectors, not the passages or summaries of the session", () => {
+		seed();
+		const stamp = { size: 1, mtime: "1000000", binding: "1:1" };
+		agent.mirror.transaction(() => {
+			agent.mirror.db
+				.prepare(
+					"INSERT INTO session_transcripts(session_id, file, header, byte_size, mtime, file_binding) VALUES (?, ?, '{}', 1, ?, '1:1')",
+				)
+				.run("s1", "/s1.jsonl", stamp.mtime);
+		});
+		expire.orphans(agent.db, agent.mirror.db, ["s1"], Date.now());
+		expect(keys("w1")).toEqual(["a1", "b1", "c1", "m1", "t2"]);
+	});
+});

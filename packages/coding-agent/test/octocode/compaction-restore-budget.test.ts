@@ -24,4 +24,20 @@ describe("shared recovery capacity", () => {
 		ctx.getContextUsage = () => ({ tokens: null, pendingTokens: 2000, compactionThreshold: 56_000 });
 		expect(restorationBudget(api, ctx as never, 25_000)).toBe(0);
 	});
+
+	it("budgets projected messages, assignment, and queued messages at the model's ratio", () => {
+		const ctx = {
+			model: { provider: "openai", id: "gpt-fixture", contextWindow: 64_000 },
+			getContextUsage: () => ({ tokens: null, pendingTokens: 50, compactionThreshold: 1350 }),
+			sessionManager: {
+				getBranch: () => [
+					{ type: "custom", customType: IDENTITY_ENTRY, data: { version: 1, id: "kid", text: "r".repeat(700) } },
+				],
+				buildSessionProjection: () => ({
+					entries: [{ messages: [{ role: "user", content: "x".repeat(3500) }] }],
+				}),
+			},
+		};
+		expect(restorationBudget(api, ctx as never, 1000)).toBe(350);
+	});
 });

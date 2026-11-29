@@ -74,8 +74,12 @@ describe("reservation gate: a wrapper line with no resolvable command", () => {
 		const reader = await peer.gate('for id in $(ls); do sort "$id" x; done');
 		expect(reader?.reason).toContain('(`sort`). Why: `sort` is given `"$id"`');
 		expect(reader?.reason).not.toContain("inline code");
-		// Arithmetic alone writes nothing the gate could check, so it runs; beside an unresolved wrapper, the refusal names the wrapper.
-		expect(await peer.gate("echo $(( $(cat n)-S ))")).toBeUndefined();
+		// Arithmetic on a value the line does not show is refused (bash evaluates it as an expression that can run a command);
+		// it is not called inline code.
+		const unknown = await peer.gate("echo $(( $(cat n)-S ))");
+		expect(unknown).toMatchObject({ block: true });
+		expect(unknown?.reason).toContain("names a variable whose value the line does not show");
+		expect(unknown?.reason).not.toContain("inline code");
 		const arithmetic = await peer.gate('echo $(( $(cat n)-S )); timeout "$T" make build');
 		expect(arithmetic).toMatchObject({ block: true });
 		expect(arithmetic?.reason).not.toContain("names a variable whose value the line does not show");

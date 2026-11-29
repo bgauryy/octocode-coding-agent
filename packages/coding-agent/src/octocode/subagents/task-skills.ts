@@ -5,6 +5,7 @@ import { adoptSkillResourceSnapshot, type SkillResourceSnapshot } from "../../co
 import { renderPrompt } from "../../core/prompt-template.ts";
 import type { SlashCommandInfo } from "../../core/slash-commands.ts";
 import { sha256 } from "@octocodeai/octocode-common/atomic-file";
+import { subagentMayUse } from "../../core/skills/eligibility.ts";
 import { stripFrontmatter } from "../../utils/frontmatter.ts";
 import type { Run } from "./claim.ts";
 import { type AgentProfile, profileTools } from "./profiles.ts";
@@ -36,6 +37,21 @@ export function taskSkillPlan(
 	return fromRole?.length ? { inline, roleSkills: fromRole } : { inline };
 }
 
+/** Split skill names by whether a subagent may use them (`subagentMayUse`); a name no skill holds is eligible, as the launch leaves it to the snapshot. */
+export function partitionChildSkills(
+	names: readonly string[],
+	skills: readonly { name: string; audience?: "coordinator"; disableModelInvocation?: boolean }[],
+): { eligible: string[]; excluded: string[] } {
+	const known = new Map(skills.map((skill) => [skill.name, skill]));
+	const eligible: string[] = [];
+	const excluded: string[] = [];
+	for (const name of names) {
+		const skill = known.get(name);
+		(skill && !subagentMayUse(skill) ? excluded : eligible).push(name);
+	}
+	return { eligible, excluded };
+}
+
 type SnapshotSkill = ReturnType<typeof adoptSkillResourceSnapshot>["skills"][number];
 
 /** One SKILL.md as a child reads it inlined: its body and where its references resolve. */
@@ -47,7 +63,7 @@ function inlineSkillBlock(skill: SnapshotSkill): string {
 /**
  * The profile a child starts with: its role prompt followed by the role's skills, inlined. The role section is cached and
  * the same for every child of the profile, so siblings share the text and none spends a turn loading it. A skill the
- * snapshot does not hold, or that its model may not invoke, is left out.
+ * snapshot does not hold, or that a subagent may not use (`subagentMayUse`), is left out.
  */
 export function withRoleSkills<T extends AgentProfile | undefined>(
 	profile: T,
@@ -56,8 +72,8 @@ export function withRoleSkills<T extends AgentProfile | undefined>(
 ): T {
 	if (!profile || !names?.length) return profile;
 	const skills = adoptSkillResourceSnapshot(snapshot).skills;
-	const blocks = names.flatMap((name) => {
-		const skill = skills.find((candidate) => candidate.name === name && !candidate.disableModelInvocation);
+	const blocks = partitionChildSkills(names, skills).eligible.flatMap((name) => {
+		const skill = skills.find((candidate) => candidate.name === name);
 		return skill ? [inlineSkillBlock(skill)] : [];
 	});
 	if (blocks.length === 0) return profile;
@@ -71,7 +87,7 @@ export function withRoleSkills<T extends AgentProfile | undefined>(
  */
 export function taskSkillText(snapshot: SkillResourceSnapshot, inline: boolean): string {
 	// Lean children must read the same captured file and reference root as a normal child adopting this snapshot.
-	const skills = adoptSkillResourceSnapshot(snapshot).skills.filter((skill) => !skill.disableModelInvocation);
+	const skills = adoptSkillResourceSnapshot(snapshot).skills.filter(subagentMayUse);
 	if (skills.length === 0) return "";
 	return renderPrompt("subagent/task-skills.md", {
 		names: inline ? "" : skills.map((skill) => skill.name).join(", "),

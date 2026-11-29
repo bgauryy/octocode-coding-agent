@@ -27,6 +27,7 @@ import { daemonPage, type DaemonPage } from "./build.ts";
 import { type ConfigRoutes, handleConfigRequest } from "./config-routes.ts";
 import { bearerOf, ownHost, ownOrigin, servePage } from "../workspace/page-access.ts";
 import { replier, tokenAccess, type DaemonTokens, type Reply } from "./http-util.ts";
+import { ITEM_ROUTE_PREFIX, ItemRoute } from "./item-route.ts";
 import { LAUNCH_CODE_ROUTE, LAUNCH_DOOR_PREFIX, LaunchCodes, openDoor } from "./launch-code.ts";
 import { RemotePublisher } from "./remote/publisher.ts";
 import { handleRemoteRequest } from "./remote/routes.ts";
@@ -85,6 +86,8 @@ export interface DaemonServerOptions {
 	writeTools?: ConfigRoutes["writeTools"];
 	/** Records a credential request refused before it reached `writeCredential`; see `ConfigRoutes.auditRefused`. */
 	auditRefused?: ConfigRoutes["auditRefused"];
+	/** Opens a page in the user's browser for `GET /item/<id>`; false when no browser could open. Without it that route is not served. */
+	openPage?: (url: string) => Promise<boolean>;
 	/** Asked by `POST /api/admin/drain`. */
 	onDrain: () => void;
 	/** Where `/api/web-prefs` keeps the page's preferences; the global settings file unless replaced. */
@@ -160,6 +163,11 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<D
 	let port = 0;
 	const notify = () => options.onActivity();
 	const launchCodes = new LaunchCodes();
+	const itemRoute = new ItemRoute({
+		origin: () => origin,
+		codes: launchCodes,
+		openPage: (url) => (options.openPage ? options.openPage(url) : Promise.resolve(false)),
+	});
 	const registry = new SessionRegistry(options.env, notify);
 	const catalog = new RepoCatalog(options.env, registry);
 	// The daemon serves every workspace: a workspace file's connection closes after a while unused, and reopens on demand.
@@ -217,6 +225,8 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<D
 		if (serveServiceWorker(req, url.pathname, res, WEB_PAGE_ASSETS)) return;
 		if (req.method === "GET" && url.pathname.startsWith(LAUNCH_DOOR_PREFIX))
 			return openDoor(url, launchCodes, tokens.launch, res, reply);
+		// Tokenless by design: a drawn backlog id links here, so it checks the peer and the navigation itself.
+		if (req.method === "GET" && url.pathname.startsWith(ITEM_ROUTE_PREFIX)) return itemRoute.handle(req, url, res);
 		const access = tokenAccess(bearerOf(req), tokens);
 		if (req.method === "GET" && url.pathname === DAEMON_ROUTES.health) return reply(200, access ? status() : health());
 		if (!access) return reply(401, { error: "Reopen /web to connect to the Octocode web workspace." });

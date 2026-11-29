@@ -235,3 +235,7 @@ Repository verification: format changed source; run focused discovery, native-sk
 | `yarn run check` and full e2e | Another session holds the host full-run lock. The queued check was cancelled; full e2e was not started. Both remain outstanding. |
 
 Rerun the focused discovery, native skill/harness, policy/prompt and web component tests in an environment that permits the existing test setup; then run check and full e2e when the host lock is free. The added web component regression has typechecked but has not executed in Vitest here.
+
+## Follow-up: independent review and approved creation trial
+
+The [custom harness review](REVIEW-custom-harness.md) records independent ratings, repaired instruction ambiguities, the approved workspace `harness-audit` MCP server and companion, and the bundled commented starter. The created server passed 32 focused Node tests; the copied starter passed 5. Neither server was registered or enabled in a live host. The report also files the coordinator-only child-selection inconsistency with its trigger, owning code and deciding follow-up checks. Repository-wide verification and model-driven activation remain explicitly outstanding.

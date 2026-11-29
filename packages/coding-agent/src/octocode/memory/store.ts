@@ -6,6 +6,7 @@ import {
 	type MemoryFilter,
 	type MemoryScope,
 	memories,
+	meta,
 	memorySources,
 	type ScopeFilter,
 } from "../../../../db/src/api.ts";
@@ -15,7 +16,14 @@ import { storedText } from "@octocodeai/octocode-common/sanitize";
 import { clipText, DAY_MS } from "../shared/util.ts";
 import { jaccard, memoryLabel, normalizeTitle, terms } from "./query.ts";
 import { checkRevision, MemoryError, noMemory } from "./errors.ts";
-import { isCandidate } from "./file/candidate-tags.ts";
+import {
+	CANDIDATE_TAG,
+	isCandidate,
+	isRetired,
+	RETIRED_TAG,
+	retiredNote,
+	RETIRED_NOTE,
+} from "./file/candidate-tags.ts";
 import { type Memory, type MemoryHit, type MemoryInput, refuseMemorySecrets, toMemory } from "./record.ts";
 import { canonicalSources, readableSources, sourcesLine } from "./sources.ts";
 import { searchMemories, searchMemoryPage } from "./search.ts";
@@ -242,6 +250,80 @@ export class MemoryStore {
 				((normalized !== "" && normalizeTitle(memory.title) === normalized) ||
 					jaccard(words, identityTerms(`${memory.title} ${memory.keywords} ${memory.body}`)) >= DUPLICATE_JACCARD),
 		);
+	}
+
+	/** One transaction: a throw undoes every change in `fn`. */
+	batch<T>(fn: () => T): T {
+		return this.agentDb.transaction(fn);
+	}
+
+	metaRead(key: string): string | undefined {
+		return meta.read(this.db, key);
+	}
+	metaWrite(key: string, value: string): void {
+		meta.write(this.db, key, value);
+	}
+
+	/** Archives note `id`, never deleting: tagged retired, `why` (e.g. "superseded by M12") on its body; `get` still reads it. */
+	retire(id: number, why: string, now = Date.now()): Memory {
+		const current = this.get(id);
+		if (!current) throw noMemory(id);
+		if (isRetired(current)) return current;
+		memories.retag(this.db, id, {
+			keywords: `${current.keywords} ${RETIRED_TAG}`.trim(),
+			body: `${current.body}${retiredNote(why.replace(/\s+/g, " "), now)}`,
+			now: Math.max(now, current.updatedAt + 1),
+		});
+		return this.get(id)!;
+	}
+
+	/** Undoes `retire` exactly; a live note is returned as is. */
+	restore(id: number, now = Date.now()): Memory {
+		const current = this.get(id);
+		if (!current) throw noMemory(id);
+		if (!isRetired(current)) return current;
+		memories.retag(this.db, id, {
+			keywords: current.keywords
+				.split(/\s+/)
+				.filter((tag) => tag !== RETIRED_TAG)
+				.join(" "),
+			body: current.body.replace(RETIRED_NOTE, ""),
+			now: Math.max(now, current.updatedAt + 1),
+		});
+		return this.get(id)!;
+	}
+
+	/** A queued candidate becomes a saved note: its tag goes, `evidence` joins its body. */
+	promote(id: number, evidence: string, now = Date.now()): Memory {
+		const current = this.get(id);
+		if (!current) throw noMemory(id);
+		memories.retag(this.db, id, {
+			keywords: current.keywords
+				.split(/\s+/)
+				.filter((tag) => tag !== CANDIDATE_TAG)
+				.join(" "),
+			body: `${current.body}\n\nPromoted: ${evidence}`.trim(),
+			now: Math.max(now, current.updatedAt + 1),
+		});
+		return this.get(id)!;
+	}
+
+	/** Saves a note without the duplicate check (the merge of notes a pass retires). */
+	addMerged(input: MemoryInput & { title: string; author: string }, now = Date.now()): Memory {
+		refuseMemorySecrets(input);
+		const scope = input.scope ?? "project";
+		const id = memories.insert(this.db, {
+			...this.storageScope(scope),
+			kind: input.kind ?? "fact",
+			title: storedText(input.title),
+			body: storedText(input.body),
+			keywords: storedText(input.keywords),
+			pinned: false,
+			author: input.author,
+			sourceSession: null,
+			now,
+		});
+		return this.get(id)!;
 	}
 
 	delete(id: number, expectedRevision?: number): Memory {

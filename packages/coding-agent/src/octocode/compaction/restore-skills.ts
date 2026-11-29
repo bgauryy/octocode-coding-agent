@@ -3,10 +3,11 @@ import { homeTilde } from "@octocodeai/octocode-common/home-tilde";
 import { isRecord } from "@octocodeai/octocode-contracts/guards";
 import type { FeatureContext, SetupPick } from "../../core/features/index.ts";
 import { renderPrompt } from "../../core/prompt-template.ts";
-import { contextMessages } from "../files/reads.ts";
+import { contextMessages } from "../shared/context-messages.ts";
 import { harnessSource, sourcedText } from "../events/source.ts";
 import { restorationBudget } from "./restore-budget.ts";
-import { identityRecoveryText, inactiveAssignmentSkills } from "../subagents/identity-reminder.ts";
+import { identityRecoveryText, inactiveAssignmentSkills } from "../shared/identity-record.ts";
+import { IDENTITY_REMINDER_TYPE } from "../shared/reminder-view.ts";
 import { contentText, isStaleSessionError } from "../shared/util.ts";
 import {
 	carriedLoadedSkills,
@@ -52,6 +53,7 @@ function blocksOf(message: unknown): Map<string, { location: string; block: stri
 
 /** The message text of restored skill bodies: under the skills source's header. */
 const restoredText = (content: string): string => sourcedText(content, harnessSource("skills"));
+const HEADER_CHARS = restoredText("").length;
 
 /**
  * `block` within `max` characters: whole, or its opening line and the whole lines that fit, a note saying where it was
@@ -84,6 +86,7 @@ function restoredSkills(
 	messages: readonly unknown[],
 	carried: ReadonlySet<string>,
 	shown: ReadonlySet<string>,
+	retained: ReadonlySet<string>,
 	budget: number,
 ): { content: string; skills: string[]; cut: string[] } | undefined {
 	const intro = renderPrompt("notices/compaction/restored-skills.md").trim();
@@ -106,6 +109,8 @@ function restoredSkills(
 			if (!carried.has(name) || shown.has(name) || block === undefined || skills.length >= RESTORE_SKILLS) continue;
 			const fitted = fittedBlock(block, location, Math.min(RESTORE_SKILL_TOKENS * CHARS_PER_TOKEN, left - 2));
 			if (!fitted) continue;
+			// A retained excerpt can suppress the same bytes, while a smaller excerpt cannot suppress a complete body.
+			if (fitted.cut && retained.has(restoredText(fitted.text).slice(HEADER_CHARS))) continue;
 			left -= fitted.text.length + 2;
 			picked.push(fitted.text);
 			skills.push(name);
@@ -132,7 +137,15 @@ export async function restoreLoadedSkills(
 				.filter((name) => !inactive.has(name)),
 		);
 		if (carried.size === 0) return [];
-		const shown = shownSkills(contextMessages(ctx).map((entry) => entry.message));
+		const kept = contextMessages(ctx)
+			.map((entry) => entry.message)
+			.filter((message) => !isRecord(message) || message.customType !== IDENTITY_REMINDER_TYPE);
+		const shown = shownSkills(kept);
+		const retained = new Set<string>();
+		for (const message of kept) {
+			if (!isRecord(message) || message.role !== "custom" || message.customType !== RESTORED_SKILLS_TYPE) continue;
+			for (const [block] of contentText(message.content).matchAll(SKILL_BLOCK)) retained.add(block);
+		}
 		const system = `${ctx.getSystemPrompt?.() ?? ""}\n${identityRecoveryText(branch)}`;
 		const inSystem = skillBlocksIn(system);
 		for (const name of carried) if (inSystem.has(name)) shown.add(name);
@@ -144,11 +157,13 @@ export async function restoreLoadedSkills(
 				: total;
 		const budget = restorationBudget(api, ctx, cap);
 		const messages = branch.flatMap((entry) => (entry.type === "message" ? [entry.message] : []));
-		const restored = restoredSkills(messages, carried, shown, budget - restoredText("").length);
+		const restored = restoredSkills(messages, carried, shown, retained, budget - HEADER_CHARS);
 		if (!restored) return [];
+		const content = restoredText(restored.content);
+		if (content.length > budget) return [];
 		const details = { skills: restored.skills, ...(restored.cut.length > 0 ? { cut: restored.cut } : {}) };
 		await api.session.sendMessage(
-			{ customType: RESTORED_SKILLS_TYPE, content: restoredText(restored.content), display: false, details },
+			{ customType: RESTORED_SKILLS_TYPE, content, display: false, details },
 			{ triggerTurn: false },
 		);
 		return restored.skills;

@@ -1,9 +1,9 @@
 import type { FeatureContext, FeatureSetup } from "../../core/features/index.ts";
-import { LOADED_SKILLS_DETAILS, shownSkills, skillBlocksIn } from "../compaction/loaded-skills.ts";
+import { LOADED_SKILLS_DETAILS, shownSkills, skillBlocksIn } from "../shared/skill-blocks.ts";
 import { asRecord } from "@octocodeai/octocode-contracts/guards";
 import type { SkillCatalog } from "./catalog.ts";
 import { loadSkill } from "./load.ts";
-import { contextMessages } from "../files/reads.ts";
+import { contextMessages } from "../shared/context-messages.ts";
 
 /**
  * A skill whose rules the model needs before it first uses a tool. The first successful use in a session delivers the

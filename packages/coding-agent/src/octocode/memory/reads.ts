@@ -73,7 +73,7 @@ export async function getMemory(store: MemoryStore, id: string): Promise<string>
  * Lists or searches the memories of `scope`. `keywords` rank through the store's full-text index (word overlap when it
  * has none); `query` is a case-insensitive regular expression tested against every memory of the scope, not one page:
  * rows are read in list order (pinned first, then newest) until `limit` match, the rows end or the scan budget is
- * spent, and the cursor continues after the last row read. A search counts its matches as used; a list does not.
+ * spent, and the cursor continues after the last row read. Neither counts a match as used: only `get` and injection do.
  */
 export async function readMemories(
 	store: MemoryStore,
@@ -143,11 +143,6 @@ export async function readMemories(
 		}
 	}
 	if (words.length > 0) found.sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || b.memory.id - a.memory.id);
-	if (params.op === "search")
-		await markUsedQuietly(
-			store,
-			found.map((hit) => hit.memory.id),
-		);
 	const lines = found.map((hit) => `M${hit.memory.id}\n${memoryToolLine(hit.memory, PREVIEW_CHARS)}`);
 	const cursor = more && at ? Buffer.from(JSON.stringify(at)).toString("base64url") : undefined;
 	return {

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { closeSharedAgentDb } from "../../../db/src/api.ts";
 import { MAX_COMPACTION_INSTRUCTIONS } from "../../src/core/compaction/manual-options.ts";
 import { focusBlock } from "../../src/core/compaction/summary-focus.ts";
+import { SessionManager, type SessionProjection } from "../../src/core/session-manager.ts";
 import { openBacklogWhenReady } from "../../src/octocode/backlog/context.ts";
 import { registerBacklog } from "../../src/octocode/backlog/index.ts";
 import { BACKLOG_DONE_CHANNEL, type BacklogDone } from "../../src/octocode/shared/agent-chain.ts";
@@ -12,6 +13,7 @@ import { CompactRequests, registerCompactTool, COMPACT_TOOL } from "../../src/oc
 import { registerCompactOnDone } from "../../src/octocode/compaction/on-done.ts";
 import { ThrashBreaker, THRASH_STREAK } from "../../src/octocode/compaction/pacing.ts";
 import { registerCompaction } from "../../src/octocode/compaction/register.ts";
+import { RESTORED_FILES_TYPE } from "../../src/octocode/files/reads.ts";
 import { Subcommands } from "../../src/octocode/shared/commands.ts";
 import { backlogToolName } from "./backlog-fixture.ts";
 import { fakeCtx, fakeHost } from "./fake-host.ts";
@@ -68,7 +70,7 @@ function host(
 			getSessionId: () => "s",
 			getBranch: () => [],
 			getEntries: () => [],
-			buildSessionProjection: () => ({ entries: [] }),
+			buildSessionProjection: (): Pick<SessionProjection, "entries"> => ({ entries: [] }),
 			getSessionFile: () => undefined,
 		},
 	};
@@ -230,6 +232,25 @@ const notes = (h: { fake: { entries: Array<{ customType: string; data: unknown }
 	h.fake.entries.filter((entry) => entry.customType === "octocode-compaction-note").map((entry) => entry.data);
 
 describe("the gain gate", () => {
+	it("forecasts earlier recovery only if the proposed cut removes it", async () => {
+		for (const tailTokens of [14_000, 21_000]) {
+			const h = host({}, false, { model: CACHING_MODEL });
+			const manager = SessionManager.inMemory();
+			manager.appendCustomMessageEntry(RESTORED_FILES_TYPE, "r".repeat(20_000), false);
+			manager.appendMessage({ role: "user", content: "x".repeat(tailTokens * 2.5), timestamp: 2 });
+			h.ctx.sessionManager.buildSessionProjection = () => manager.buildSessionProjection();
+			h.done({ ...DONE, remaining: 6 });
+			await h.turnEnd();
+
+			if (tailTokens === 14_000) {
+				expect(h.ctx.requestBoundaryCompaction).toHaveBeenCalledTimes(1);
+			} else {
+				expect(h.ctx.requestBoundaryCompaction).not.toHaveBeenCalled();
+				expect(notes(h)).toEqual([expect.objectContaining({ outcome: "skipped", restoredTokens: 8000 })]);
+			}
+		}
+	});
+
 	it("decides differently for a caching and a plain provider on the same tokens", async () => {
 		const cached = host({}, false, { model: CACHING_MODEL });
 		cached.done();

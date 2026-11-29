@@ -3,10 +3,11 @@ import type { TSchema } from "typebox";
 import type { FeatureSetup, ToolDefinition } from "../../../../core/features/index.ts";
 import { isRecord } from "@octocodeai/octocode-contracts/guards";
 import { envFlag, LEAN_ENV } from "@octocodeai/octocode-common/env";
-import { TASKS_FIELD, batchCallText, batchGoals, batchOf, runBatch, tasksSchema } from "./batch.ts";
+import { batchCallText, batchGoals, batchOf, runBatch, tasksSchema } from "./batch.ts";
 import { textResultDisplay } from "../../../render/display.ts";
 import { declaredFields } from "./declared.ts";
 import { FOREGROUND_ABORT_GRACE_MS } from "../../../subagents/process/outcome.ts";
+import { TASKS_FIELD } from "../../../shared/agent-task-batch.ts";
 
 /** The fields each tool declares; the rest are valid, named in the description and read with `mcp` when needed. */
 const CORE_FIELDS: Readonly<Record<string, readonly string[]>> = {
@@ -31,19 +32,26 @@ const CORE_FIELDS: Readonly<Record<string, readonly string[]>> = {
 	sendMessage: ["to", "message", "replyTo", "replyRequired", "item", "delivery", "reason"],
 };
 
-/** What an `agent` call's old fields became, so a refused call names the field to use. */
+/**
+ * What an `agent` call's old fields became, so a refused call names what to send instead: a field it was renamed to, or
+ * (`drop:`) why it has no replacement and what to do.
+ */
 const RETIRED_FIELDS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
 	agent: {
-		type: "none: `agent` starts a task; `coordinate` and `sendMessage` are tools of their own",
+		type: "drop: `agent` starts a task; for messages or reservations call the `sendMessage` or `coordinate` tool",
 		context: "fork",
-		forkAt: "fork",
 		workingCopy: 'isolate: "copy"',
 		mcp: "servers",
-		headless: "none: it is the browser profile's setting",
+		headless: "drop: the browser profile sets it; pick that profile",
 	},
-	coordinate: { type: "none: call `coordinate`", subagent: "id", joinGoal: "goal", withinMinutes: "since" },
+	coordinate: {
+		type: "drop: the tool itself is the type",
+		subagent: "id",
+		joinGoal: "goal",
+		withinMinutes: "since",
+	},
 	sendMessage: {
-		type: "none: call `sendMessage`",
+		type: "drop: the tool itself is the type",
 		wake: "delivery",
 		interrupt: "delivery: interrupt",
 		messages: "a `to` list",
@@ -57,7 +65,16 @@ const RUNNER_LINE =
 const refusedFields = (tool: string, failure: { properties: string[]; arguments?: unknown }): string | undefined => {
 	const retired = RETIRED_FIELDS[tool] ?? {};
 	const sent = isRecord(failure.arguments) ? Object.keys(failure.arguments) : [];
-	const lines = sent.filter((field) => field in retired).map((field) => `\`${field}\` is now ${retired[field]}.`);
+	const lines = sent
+		.filter((field) => field in retired)
+		.map((field) =>
+			retired[field].startsWith("drop: ")
+				? `\`${field}\` was removed; drop it: ${retired[field].slice(6)}.`
+				: `\`${field}\` is now ${retired[field]}.`,
+		);
+	// A boolean `isolate` was the earlier shape of the field that now names the kind of worktree.
+	if (tool === "agent" && isRecord(failure.arguments) && typeof failure.arguments.isolate === "boolean")
+		lines.push('`isolate: true` is now `isolate: "worktree"` (or "copy" to start from your working tree).');
 	return lines.length > 0 ? lines.join(" ") : undefined;
 };
 
@@ -81,15 +98,19 @@ export function agentSurface(api: FeatureSetup) {
 }
 
 function surfaceOf(tool: ToolDefinition): ToolDefinition {
-	const properties =
-		(tool.parameters as { properties?: Record<string, TSchema>; required?: string[] }).properties ?? {};
-	const runnerOnly =
-		tool.name === "agent" && (tool.parameters as { required?: string[] }).required?.includes("runner") === true;
+	const { properties = {}, required = [] } = tool.parameters as {
+		properties?: Record<string, TSchema>;
+		required?: string[];
+	};
+	const runnerOnly = tool.name === "agent" && required.includes("runner");
 	const batches = tool.name === "agent" && !runnerOnly;
+	// The outer call accepts a single task or a batch. Each batch entry is still validated against the single-task schema.
+	const taskOrBatch = batches && required.includes("task");
 	const full = batches
 		? ({
 				...tool.parameters,
 				properties: { ...properties, [TASKS_FIELD]: tasksSchema() },
+				required: required.filter((field) => field !== "task"),
 			} as TSchema)
 		: tool.parameters;
 	const core = CORE_FIELDS[tool.name];
@@ -101,7 +122,9 @@ function surfaceOf(tool: ToolDefinition): ToolDefinition {
 		roleVariant: true,
 		description,
 		parameters: declared.parameters,
-		validationParameters: declared.validationParameters,
+		validationParameters: taskOrBatch
+			? { ...declared.validationParameters, anyOf: [{ required: ["task"] }, { required: [TASKS_FIELD] }] }
+			: declared.validationParameters,
 		validationHint: (failure: Parameters<NonNullable<ToolDefinition["validationHint"]>>[0]) =>
 			[refusedFields(tool.name, failure), declared.hint(failure), tool.validationHint?.(failure)]
 				.filter(Boolean)

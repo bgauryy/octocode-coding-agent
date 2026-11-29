@@ -82,9 +82,21 @@ describe("prompt chunks", () => {
 		expect(unused).toEqual([]);
 	});
 
-	it("lists each chunk in one section, once", () => {
-		const listed = SYSTEM_PROMPT_SECTIONS.flatMap((section) => (section.chunks ?? []).map(({ file }) => file));
-		expect(listed.filter((file, index) => listed.indexOf(file) !== index)).toEqual([]);
+	it("lists each chunk in one section, once per policy variant", () => {
+		// `policy` and `lean` are alternative policies of one request (`octocode/turn.ts` renders one), so a chunk both
+		// variants carry (`policy/custom-harness.md`) is listed once in each.
+		const variants = Map.groupBy(
+			SYSTEM_PROMPT_SECTIONS.filter((section) => section.chunks?.length),
+			(section) => section.group,
+		);
+		expect([...variants.keys()].sort((a, b) => String(a).localeCompare(String(b)))).toEqual(["lean", "policy"]);
+		for (const [variant, sections] of variants) {
+			const listed = sections.flatMap((section) => (section.chunks ?? []).map(({ file }) => file));
+			expect(
+				listed.filter((file, index) => listed.indexOf(file) !== index),
+				variant,
+			).toEqual([]);
+		}
 	});
 
 	it("writes each sentence once across native prompts, tool text and skills", () => {

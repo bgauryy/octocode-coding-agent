@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { indexEntries } from "./transcript-search.ts";
 
 /**
  * The transcript mirror's `session_transcripts` and `session_entries` (`schema-mirror.ts`). Every function takes the
@@ -77,7 +78,7 @@ export function writeStamp(
 	if (!result.changes) throw new Error("Another transcript claimed this session ID");
 }
 
-/** Insert entries at their positions (one prepared statement for the batch). */
+/** Insert entries at their positions (one prepared statement for the batch) and file them in the search index, in the same transaction. */
 export function insertEntries(
 	db: DatabaseSync,
 	sessionId: string,
@@ -89,6 +90,11 @@ export function insertEntries(
 	);
 	for (const { position, record } of rows)
 		insert.run(sessionId, position, record.id, record.parentId ?? null, record.type, record.json);
+	indexEntries(
+		db,
+		sessionId,
+		rows.map(({ position, record }) => ({ position, json: record.json })),
+	);
 }
 
 /** Delete the stored entries from position `from` on. */

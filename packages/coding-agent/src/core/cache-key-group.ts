@@ -79,7 +79,12 @@ export function instructionPrefixHash(messages: readonly { role: string }[]): st
 	if (!initial) return sha256("");
 	const blocks = splitSystemMessageIntoBlocks(initial, findInstructionCacheBoundary(messages));
 	const base = blocks?.cached[0] ?? getSystemMessageText(initial);
-	const tools = (initial.toolsAdded ?? []).map(({ name, description, parameters }) => [name, description, parameters]);
+	const tools = (initial.toolsAdded ?? []).map(({ name, description, parameters, constrainedSampling }) => [
+		name,
+		description,
+		parameters,
+		...(constrainedSampling ? [constrainedSampling] : []),
+	]);
 	return sha256(JSON.stringify([base, tools]));
 }
 

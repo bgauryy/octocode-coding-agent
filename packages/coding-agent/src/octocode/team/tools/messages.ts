@@ -14,7 +14,7 @@ import { liveEndpoints, type LiveTeam } from "../endpoint-live.ts";
 import { mailRows, sendOutcome, sendSummary } from "./message-rows.ts";
 import { attachmentText } from "../attachment.ts";
 import { type HandItem, type SendParams, handAndSend } from "./hand.ts";
-import { runMessageBatch } from "../../native/tools/agent/message-batch.ts";
+import { runMessageBatch } from "./message-batch.ts";
 
 /** How a message reaches a recipient: read at its next step, waking an idle one (the default), or stopping its current step. */
 const DELIVERIES = ["next", "wake", "interrupt"] as const;

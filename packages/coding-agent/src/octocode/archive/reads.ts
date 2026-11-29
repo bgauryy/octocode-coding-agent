@@ -36,6 +36,8 @@ interface RecordHit {
 	/** Its index line for a listing. */
 	line: string;
 	source: DataSource;
+	/** Relevance from the summary index (higher is better): the record matched by stem, not by substring. */
+	relevance?: number;
 }
 type Cursor = Partial<Record<DataSource, Position>>;
 
@@ -156,8 +158,8 @@ function sourceRows(
 			]),
 			source,
 		}));
-	if (source === "compactions")
-		return compactions.visible(mirror, workspace, own, before, count, params.keywords, sessionIds).map((row) => {
+	if (source === "compactions") {
+		const toHit = (row: compactions.SummaryRow, relevance?: number): RecordHit => {
 			const id = `compaction:${row.sessionId}:${row.entryId}`;
 			const tldr = summarySection(splitSummary(row.summary).body, TLDR_HEADING)
 				.filter((line) => !/^topics:/i.test(line))
@@ -169,8 +171,18 @@ function sourceRows(
 				text: summaryText(row),
 				line: indexLine(id, [isoTime(row.committedAt), tldr || firstLine(row.summary)]),
 				source,
+				...(relevance === undefined ? {} : { relevance }),
 			};
-		});
+		};
+		// Keywords rank by bm25 over the summary index, every match in one batch (a cursor by recency cannot page a ranking).
+		const ranked = params.keywords?.trim()
+			? compactions.ranked(mirror, workspace, own, params.keywords, count, sessionIds)
+			: undefined;
+		if (ranked) return ranked.map((row) => toHit(row, row.score));
+		return compactions
+			.visible(mirror, workspace, own, before, count, params.keywords, sessionIds)
+			.map((row) => toHit(row));
+	}
 	if (source === "sessions")
 		return compactions.sessionIndex(mirror, workspace, own, before, count, sessionIds).map((row) => {
 			const id = `session:${row.sessionId}`;
@@ -231,7 +243,9 @@ export async function readRecords(
 			? SOURCES.filter(
 					(source) =>
 						(source !== "events" || params.diagnostics !== false) &&
-						(source !== "sessions" || !!params.query?.trim() || !!params.keywords?.trim()),
+						(source !== "sessions" || !!params.query?.trim() || !!params.keywords?.trim()) &&
+						// A keyword search over everything lists its summaries in the fused ranking instead.
+						(source !== "compactions" || !params.keywords?.trim() || !!params.query?.trim()),
 				)
 			: [params.source as DataSource];
 	const all = params.source === "all" || !params.source;
@@ -298,7 +312,8 @@ export async function readRecords(
 				if (source === "agents") after = row.id.slice("agent:".length);
 				const lower = words.length > 0 ? row.text.toLowerCase() : "";
 				const score = words.reduce((sum, word) => sum + (lower.includes(word) ? 1 : 0), 0);
-				if ((!found || found.has(index)) && (words.length === 0 || score > 0)) matches.push({ ...row, score });
+				if ((!found || found.has(index)) && (words.length === 0 || score > 0 || row.relevance !== undefined))
+					matches.push({ ...row, score });
 				if (matches.length >= limit) {
 					stopped = index < batch.length - 1 || rows.length > want;
 					break;
@@ -308,7 +323,8 @@ export async function readRecords(
 			if (ended || !filtered || matches.length >= limit) break;
 		}
 		cursor[source] = ended ? { seq: 0 } : source === "agents" && after !== undefined ? { after } : { seq: before };
-		if (words.length > 0) matches.sort((a, b) => b.score - a.score || b.seq - a.seq);
+		if (words.length > 0)
+			matches.sort((a, b) => (b.relevance ?? 0) - (a.relevance ?? 0) || b.score - a.score || b.seq - a.seq);
 		hits += matches.length;
 		const coverage = ended ? "every record" : "more remain";
 		// The index holds only sessions with a compaction; the history part counts every session with files.

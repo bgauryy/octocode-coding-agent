@@ -136,6 +136,8 @@ export const SETTINGS_DEFAULTS = {
 		subagents: "workspace" as "workspace" | "all" | "none",
 		recall: "main" as "off" | "main" | "all",
 		reflection: true,
+		embeddings: true,
+		embeddingModel: "Snowflake/snowflake-arctic-embed-s",
 		subagentPinnedKind: "preference" as "preference" | "fact" | "decision" | "gotcha" | "procedure" | "reference",
 	},
 	security: { enforce: ["hooks", "mcp", "skills"] },

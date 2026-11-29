@@ -155,7 +155,7 @@ const CASES: Record<string, Case> = {
 		},
 	},
 	// The research CLI (`cli/command.ts`): its output is the command result.
-	octocode: { args: "--version", check: says(/octocode \d+\.\d+\.\d+/) },
+	octocode: { args: "--version", check: says(/octocode-mcp \d+\.\d+\.\d+/) },
 	// `/web` opens the user-level daemon's page on this session with a one-time code, never the token.
 	web: {
 		check: (run) => {
@@ -357,13 +357,13 @@ describe("every slash command through the terminal editor", () => {
 		expect(trust.text).toMatch(/\/trust add \[path\]\s+trust a folder/);
 	});
 
-	it("passes /octocode arguments to the research CLI as typed: bare is its own no-argument output, no aliases", async () => {
+	it("passes /octocode arguments to the research CLI as typed: bare shows help headlessly, no aliases", async () => {
 		const bare = await run("octocode");
-		expect(bare.text).toMatch(/octocode\.toolCatalog/);
+		expect(bare.text).toMatch(/Octocode research tools/);
 		expect(bare.opened).toEqual([]);
 		expect(bare.requests).toBe(0);
 		const help = await run("octocode", "--help");
-		expect(help.text).toMatch(/Native Octocode research tools/);
+		expect(help.text).toMatch(/Octocode research tools/);
 		// `login` is not rewritten to `auth login`, and it is no CLI command: the whole line goes to the agent as a prompt.
 		const login = await run("octocode", "login");
 		expect(login.settled).toBe(true);

@@ -86,7 +86,7 @@ On macOS, installed `fs_usage` or Instruments File Activity can reveal file path
 
 ## Browser and GPU
 
-Route live browser capture through `octocode-chrome-devtools` and a browser agent. Record the same visible/headless setting, viewport, throttling, interaction and input. Capture a bounded Performance trace with JS stacks, rendering/layout/paint and network. Inspect long tasks and their callers, frame timing and compositor/GPU tracks where present. Trace screenshots and request bodies can contain private data.
+Route live browser capture through the browser MCP and `octocode-visual-browsing`, using a browser specialist for long interactions. Record the same visible/headless setting, viewport, throttling, interaction and input. Capture a bounded Performance trace with JS stacks, rendering/layout/paint and network. Inspect long tasks and their callers, frame timing and compositor/GPU tracks where present. Trace screenshots and request bodies can contain private data.
 
 On macOS, check `xcrun --find xctrace`, then `xcrun xctrace list templates`; choose an installed Time Profiler, Allocations, Metal or GPU template and set a time limit. On other hosts, check the installed GPU vendor profiler and its permissions. A terminal app often delegates rendering to the terminal emulator/compositor: profiling Node alone does not measure that GPU work. Missing tools/tracks mean **GPU not measured**, not zero GPU cost. Per-vendor captures: [gpu](gpu.md). Do not install Xcode or collect system-wide traces without authorization.
 

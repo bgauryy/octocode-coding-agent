@@ -57,8 +57,9 @@ export type SendPrompt = (text: string, ctx: CommandContext) => void;
 
 /**
  * `/octocode <args>`: the research CLI, run with the arguments exactly as typed (quotes group words, as in a shell); no
- * arguments is the CLI's own no-argument behavior. It knows no subcommand: on a terminal the CLI gets the real terminal
- * (`runCliInTerminal`), so interactive commands such as a device-flow sign-in work; elsewhere its output is captured.
+ * arguments keeps its own behavior on a terminal (`runCliInTerminal`), so interactive commands such as a device-flow
+ * sign-in work. Elsewhere output is captured with stdin closed, so a bare command shows help rather than starting an
+ * MCP stdio server that has no client.
  * A first word that is neither an option nor a command of the CLI (`isCliCommand`) is not meant for it: with `send`,
  * the whole line goes to the agent as a regular prompt instead.
  * The user typed it, so it runs in every mode, plan mode included, as `!cmd` does; `record` (the permission audit's
@@ -88,7 +89,8 @@ export const createOctocodeCommand = (
 				return say(ctx, text.join("\n\n"), code === 0 ? "info" : "warning");
 			}
 		}
-		await captured(ctx, cli.bin, argv, label);
+		// Bare octocode-mcp is an MCP stdio server, which cannot run with the closed stdin of a captured command.
+		await captured(ctx, cli.bin, argv.length === 0 ? ["--help"] : argv, label);
 	},
 });
 

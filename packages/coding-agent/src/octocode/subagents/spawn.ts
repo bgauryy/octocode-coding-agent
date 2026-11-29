@@ -52,7 +52,7 @@ import { type AgentUpdate, runDetails, tracker, waitingUpdate } from "./tracking
 type AgentParams = TaskParams;
 /**
  * One `agent` task call. Foreground calls past the limit wait for a slot; background calls claim detached; foreground calls
- * exceeding the foreground budget hand over to the background unless `holdTurn` is set.
+ * exceeding the foreground budget hand over to the background unless `holdTurn` is set; `cite` off: QA.
  */
 export async function spawnAgent(
 	env: SpawnEnv,
@@ -63,6 +63,7 @@ export async function spawnAgent(
 	ctx: FeatureContext,
 	mail = false,
 	holdTurn = false,
+	cite = true,
 ): Promise<AgentToolResult<RunDetails>> {
 	const { api, runs, permission, lingering } = env;
 	const team = runs.team;
@@ -127,7 +128,7 @@ export async function spawnAgent(
 	let grants: Awaited<ReturnType<typeof askSpawn>>;
 	let approvedVia: string | undefined;
 	try {
-		referenced = withItems(await taskReferences(params.task, team, ctx, artifactAccess), params, ctx);
+		referenced = withItems(await taskReferences(params.task, team, ctx, artifactAccess, cite), params, ctx);
 		// A child that starts at once still gets the results of prerequisites that ended before the call.
 		if (!chained)
 			referenced = [referenced, await chainHandoff(runs, handoff, ctx, artifactAccess)].filter(Boolean).join("\n\n");

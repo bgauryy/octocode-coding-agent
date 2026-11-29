@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { adoptSkillResourceSnapshot } from "../../../core/skill-resource-snapshot.ts";
+import { adoptSkillResourceSnapshot, withoutCoordinatorSkills } from "../../../core/skill-resource-snapshot.ts";
 import { serializeMcpSessionServers } from "../../../../../mcp/src/api.ts";
 import { outputDir, privateDir, sessionOutputDir } from "../../shared/home.ts";
 import type { Identity } from "./env.ts";
@@ -44,13 +44,14 @@ export function prepareChildResourceFiles(identity: Identity): ChildResourceFile
 			}
 		}
 		if (identity.skillResources) {
-			adoptSkillResourceSnapshot(identity.skillResources);
+			const skillResources = withoutCoordinatorSkills(identity.skillResources);
+			adoptSkillResourceSnapshot(skillResources);
 			const directory = privateDir(identity.scratch ?? reportDir(identity.id) ?? sessionOutputDir("output"));
 			const file = path.join(directory, `skills-${randomBytes(16).toString("hex")}.json`);
 			const fd = fs.openSync(file, "wx", PRIVATE_FILE_MODE);
 			files.skillSnapshotFile = file;
 			try {
-				fs.writeFileSync(fd, JSON.stringify(identity.skillResources));
+				fs.writeFileSync(fd, JSON.stringify(skillResources));
 			} finally {
 				fs.closeSync(fd);
 			}

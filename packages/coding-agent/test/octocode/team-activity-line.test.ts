@@ -13,6 +13,7 @@ import { RunningWork } from "../../src/octocode/shared/running-work.ts";
 import { stripAnsi } from "../../src/utils/ansi.ts";
 import { fakeCtx, theme } from "./fake-host.ts";
 import { tmp } from "./helpers.ts";
+import { openWidgetLines } from "./two-line-panel.ts";
 
 const NOW = 1_000_000;
 const member = (id: string, extra: Partial<Member> = {}): Member => ({
@@ -136,12 +137,30 @@ describe("the panel's activity rows", () => {
 					member(`kid-000${i}`, { parentId: "main-aaaaaa", goal: "fix it", activity: lineOf(i) }),
 				);
 				const team = [member("main-aaaaaa", { status: "idle" }), ...kids];
-				const rows = widgetLines(team, "main-aaaaaa", NOW, theme, width);
+				const collapsed = widgetLines(team, "main-aaaaaa", NOW, theme, width).map(stripAnsi).join("\n");
+				expect(collapsed).not.toContain("Running bash yarn");
+				const rows = openWidgetLines(team, "main-aaaaaa", NOW, theme, width);
 				for (const row of rows) expect(visibleWidth(row)).toBeLessThanOrEqual(width);
 				const text = rows.map(stripAnsi).join("\n");
 				for (let i = 0; i < count; i++) expect(text).toContain(`kid-000${i}`);
-				// Each child's command shows at least its first words, inline or on its own row.
-				expect(text.match(/Running bash yarn/g)?.length ?? 0).toBe(count);
+				// Expanding one child shows its command even when expanding all would exceed the row budget.
+				for (const kid of kids) {
+					const expanded = widgetLines(
+						team,
+						"main-aaaaaa",
+						NOW,
+						theme,
+						width,
+						[],
+						undefined,
+						[],
+						[],
+						true,
+						new Set([kid.id]),
+					);
+					const shown = expanded.map(stripAnsi).join("\n");
+					expect(shown.match(/Running bash yarn/g)?.length ?? 0).toBe(1);
+				}
 			});
 		}
 	}
@@ -232,6 +251,73 @@ describe("a child's activity stays on the screen", () => {
 		expect(statuses).not.toContain("ZEBRA-MARKER");
 		expect(reaches).toEqual([]);
 		view.stop(ctx);
+	});
+
+	it("toggles the current thinking below an agent when its visible row is clicked", () => {
+		const now = Date.now();
+		const state = {
+			members: [
+				member("main-aaaaaa", { status: "idle", updatedAt: now }),
+				member("kid-0001", {
+					parentId: "main-aaaaaa",
+					activity: "Thinking: compare the footer rows",
+					model: "anthropic/claude-sonnet-5-5:medium",
+					input: 1_000,
+					output: 200,
+					updatedAt: now,
+					joinedAt: now - 60_000,
+				}),
+			],
+			traffic: [] as never[],
+		};
+		let tick: (() => void) | undefined;
+		const team = {
+			id: "main-aaaaaa",
+			view: state,
+			approvals: undefined,
+			poll: () => undefined,
+			watch: (cb: () => void) => {
+				tick = cb;
+				return () => undefined;
+			},
+		} as unknown as Team;
+		const base = fakeCtx({ cwd: tmp() });
+		const view = new AgentsView(team, new RunningWork());
+		view.start(base);
+		tick?.();
+		const factory = base.ui.widgets.get("octocode-agents") as (
+			tui: { requestRender: () => void },
+			colors: unknown,
+		) => {
+			render: (width: number) => string[];
+			handleMouse: (event: typeof click) => { handled?: boolean } | undefined;
+		};
+		const component = factory({ requestRender: () => undefined }, theme);
+		const text = () => component.render(100).map(stripAnsi).join("\n");
+		expect(text()).toContain("kid-0001 [general]");
+		expect(text()).toContain("1.2k tok");
+		expect(text()).not.toContain("Thinking:");
+		const childRow = component.render(100).findIndex((line) => line.includes("kid-0001"));
+		expect(childRow).toBeGreaterThan(0);
+		const click = {
+			type: "click",
+			button: "left",
+			x: 1,
+			y: childRow,
+			screenX: 1,
+			screenY: 1,
+			width: 100,
+			height: component.render(100).length,
+			shift: false,
+			alt: false,
+			ctrl: false,
+		} as const;
+		expect(component.handleMouse(click)).toEqual({ handled: true });
+		expect(text()).toContain("claude-sonnet-5-5:medium");
+		expect(text()).toContain("↳ Thinking: compare the footer rows");
+		expect(component.handleMouse(click)).toEqual({ handled: true });
+		expect(text()).not.toContain("Thinking:");
+		view.stop(base);
 	});
 });
 

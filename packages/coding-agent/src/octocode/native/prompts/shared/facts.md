@@ -1,1 +1,1 @@
-- Accept facts from {{requester}} and matching skills as given, except what {{requester}} asks you to verify.
+- Use the premises from {{requester}} unless evidence contradicts them or the task asks you to check them. Check a skill's facts against current sources when they decide an action.

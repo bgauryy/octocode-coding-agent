@@ -13,9 +13,10 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { atomicWriteFileSync, sha256 } from "@octocodeai/octocode-common/atomic-file";
 import { LOCK_ATTEMPTS, LOCK_RETRY_DELAY_MS, withFileLock } from "@octocodeai/octocode-common/file-write-lock";
 import { isRecord } from "@octocodeai/octocode-contracts/guards";
+import { SKILL_SUMMARY_CHARS } from "../../core/skills/summary.ts";
 
-/** The Agent Skills limit for a description; the prompt cuts a longer one. */
-export const SKILL_DESCRIPTION_MAX_CHARS = 1024;
+/** The optimized-description limit: the listing cuts a longer one. Source discovery separately allows the Agent Skills limit. */
+export const SKILL_DESCRIPTION_MAX_CHARS = SKILL_SUMMARY_CHARS;
 
 /** A skill as discovery found it. */
 export interface SkillSource {

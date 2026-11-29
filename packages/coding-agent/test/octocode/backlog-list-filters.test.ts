@@ -188,7 +188,7 @@ describe("backlog list filters", () => {
 			),
 		).toEqual(["B3"]);
 		expect(await t.backlog({ op: "list", underEpic: "B1", ofType: "bug", inTitle: "index", query: "crash" })).toBe(
-			'No ongoing/todo/backlog items matching "crash" (filters: inTitle, underEpic, ofType).',
+			'No backlog/todo/ongoing/done/closed items matching "crash" (filters: inTitle, underEpic, ofType).',
 		);
 		// Empty lists filter nothing, like omitted ones.
 		expect(refs(await t.backlog({ op: "list", anyTag: [], ids: [] }))).toEqual(["B5", "B3", "B2", "B1", "B4"]);

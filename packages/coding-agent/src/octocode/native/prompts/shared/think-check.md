@@ -1,1 +1,1 @@
-- Set a goal and an outcome check. Act, verify, then keep, adjust or revert. Before you act, check current state, not memory: what it touches, who holds it, how to undo it. Scale checks to risk.
+- Identify the expected result and how to check it. Before changing state, check what the action affects, who owns it and how to recover. Scale verification to risk.

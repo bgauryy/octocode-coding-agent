@@ -13,15 +13,17 @@ import type { ResultContract } from "./result-schema.ts";
  * The `## Referenced content` section for the references (`msg#<N>`, `report:<agent-id>`) a task cites, expanded when the
  * task is built: a lean child has no tool to read them. Empty when it cites none. Throws, naming each reference that
  * cannot be resolved, so the call fails before anything is asked or started. The parent reads as the requester, and its
- * own messages keep the parent's fence note: they steer the child as the task does.
+ * own messages keep the parent's fence note: they steer the child as the task does. `cite: false` (a host-written task
+ * quoting item text and diffs, as QA's) reads `msg#<N>` and `report:<x>` as plain text.
  */
 export async function taskReferences(
 	task: string,
 	team: MessageReader & { readonly id: string | undefined },
 	ctx: { sessionManager: { getEntries(): readonly unknown[] } },
 	artifactAccess: "local" | "none" = "local",
+	cite = true,
 ): Promise<string> {
-	const refs = findReferences(task);
+	const refs = cite ? findReferences(task) : [];
 	if (refs.length === 0) return "";
 	const { resolved, errors } = await resolveReferences(refs, {
 		...referenceContext(team, ctx, PARENT_FENCE_NOTE),

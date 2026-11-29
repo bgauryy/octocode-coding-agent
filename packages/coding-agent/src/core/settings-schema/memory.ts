@@ -43,6 +43,20 @@ export const MemorySettingsProperties = {
 						default: defaults.reflection,
 					}),
 				),
+				embeddings: Type.Optional(
+					Type.Boolean({
+						description:
+							"Recall by meaning as well as words: a small local model embeds history, notes and backlog items in the background, and archive searches add the nearest ones. Downloads the model (about 34 MB) on first use; offline, or off, recall uses words only.",
+						default: defaults.embeddings,
+					}),
+				),
+				embeddingModel: Type.Optional(
+					Type.String({
+						description:
+							"The Hugging Face feature-extraction model that embeds text for recall (ONNX weights, int8 used). Vectors of another model are ignored, so a change re-embeds in the background.",
+						default: defaults.embeddingModel,
+					}),
+				),
 				subagentPinnedKind: Type.Optional(
 					Type.Union(
 						[

@@ -82,14 +82,15 @@ Settings ([below](#settings)): `memory.file`, `memory.autoUpdate`, `memory.subag
 
 Two `MEMORY.md` files, a global one in the Octocode home and one per repository (`.octocode/agent/MEMORY.md`, 40 lines; the global file holds 30), give every session your curated notes; the notes database stays the archive behind them ([memory](#memorymd-files)). Each setting works in the global or the project settings file; a project value wins.
 
-| Setting                     | Default        | Values                                                                                                                                                                                                               |
-| --------------------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `memory.file`               | `true`         | `false` stops reading and writing both files                                                                                                                                                                         |
-| `memory.autoUpdate`         | `"auto"`       | `"off"`: the files are only read; `"explicit"`: only saves made with `memory set` or `/memory`; `"auto"`: those plus the background lesson passes                                                                    |
-| `memory.subagents`          | `"workspace"`  | which files a subagent reads: `"workspace"`, `"all"` (the global one too) or `"none"`; a lean subagent reads none                                                                                                    |
-| `memory.recall`             | `"main"`       | pinned and word-matched notes from the database before each prompt: `"off"`, `"main"` (main session only) or `"all"` (subagents too)                                                                                 |
-| `memory.reflection`         | `true`         | lets the background passes call the cheaper model (`subagents.models.small`); `false` leaves consolidation to code; needs `autoUpdate` `"auto"`                                                                      |
-| `memory.subagentPinnedKind` | `"preference"` | the one kind of pinned note a subagent's recall includes (with `recall` `"all"`): `"preference"`, `"fact"`, `"decision"`, `"gotcha"`, `"procedure"` or `"reference"`; the main session always gets every pinned kind |
+| Setting                     | Default        | Values                                                                                                                                                                                                                                                                                                                      |
+| --------------------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `memory.file`               | `true`         | `false` stops reading and writing both files                                                                                                                                                                                                                                                                                |
+| `memory.autoUpdate`         | `"auto"`       | `"off"`: the files are only read; `"explicit"`: only saves made with `memory set` or `/memory`; `"auto"`: those plus the background lesson passes                                                                                                                                                                           |
+| `memory.subagents`          | `"workspace"`  | which files a subagent reads: `"workspace"`, `"all"` (the global one too) or `"none"`; a lean subagent reads none                                                                                                                                                                                                           |
+| `memory.recall`             | `"main"`       | pinned and word-matched notes from the database before each prompt: `"off"`, `"main"` (main session only) or `"all"` (subagents too)                                                                                                                                                                                        |
+| `memory.reflection`         | `true`         | lets the background passes call the cheaper model (`subagents.models.small`); `false` leaves consolidation to code; needs `autoUpdate` `"auto"`                                                                                                                                                                             |
+| `memory.subagentPinnedKind` | `"preference"` | the one kind of pinned note a subagent's recall includes (with `recall` `"all"`): `"preference"`, `"fact"`, `"decision"`, `"gotcha"`, `"procedure"` or `"reference"`; the main session always gets every pinned kind                                                                                                        |
+| `memory.embeddings`         | `true`         | recall by meaning too: a local model (`memory.embeddingModel`, default `Snowflake/snowflake-arctic-embed-s`, about 34 MB downloaded on first use into `models/` beside the database) embeds history, notes and backlog items in the background, per workspace; offline, a failed download or `false` keeps word search only |
 
 ```json
 { "memory": { "recall": "off", "subagents": "none" } }
@@ -123,19 +124,19 @@ The model sees a note in the result that saved it. When a compaction, a context 
 
 Every call includes `reason` and an `op`.
 
-| Field      | Used by           | Meaning                                                                                                                  |
-| ---------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `op`       | every call        | `search`, `get`, `list`, `set`, `delete` (a subagent has the first three)                                                |
-| `id`       | get, set, delete  | `M<n>` (or `S<n>`, a session note): the note to read, update or remove; set without it adds a note                       |
-| `keywords` | search, set       | Retrieval terms: a search ranks by them, set stores them on the note                                                     |
-| `query`    | search            | Case-insensitive regex tested against every note of the scope                                                            |
-| `scope`    | search, list, set | Reads default to `all`; a new note defaults to `workspace`, an update keeps its scope; `session` is this session's notes |
-| `title`    | set               | The rule and why in one line; required for a new note. For a workspace or global note it is the MEMORY.md line           |
-| `body`     | set               | The note itself                                                                                                          |
-| `kind`     | set               | One of the kinds above (default `fact`)                                                                                  |
-| `pinned`   | set               | Injects the note before every prompt while recall is on, and pins its MEMORY.md line                                     |
-| `limit`    | search, list      | 1 to 50 notes per call (default 10)                                                                                      |
-| `cursor`   | search, list      | Continues the same search or list after the last note read                                                               |
+| Field      | Used by           | Meaning                                                                                                                                            |
+| ---------- | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `op`       | every call        | `search`, `get`, `list`, `set`, `delete` (a subagent has the first three)                                                                          |
+| `id`       | get, set, delete  | `M<n>` (or `S<n>`, a session note): the note to read, update or remove; set without it adds a note                                                 |
+| `keywords` | search, set       | Retrieval terms: a search ranks by them, set stores them on the note                                                                               |
+| `query`    | search            | Case-insensitive regex tested against every note of the scope                                                                                      |
+| `scope`    | search, list, set | Reads default to `all`; a new note defaults to `workspace`, an update keeps its scope; `session` is this session's notes                           |
+| `title`    | set               | The rule and why in one line; required for a new note. For a workspace or global note it is the MEMORY.md line                                     |
+| `body`     | set               | The note itself                                                                                                                                    |
+| `kind`     | set               | One of the kinds above (default `fact`)                                                                                                            |
+| `pinned`   | set               | Injects the note before every prompt while recall is on, and pins its MEMORY.md line                                                               |
+| `limit`    | search, list      | 1 to 50 notes per call (default 10)                                                                                                                |
+| `cursor`   | search, list      | Continues the same search or list after the last note read                                                                                         |
 | `items`    | set, delete       | Main session only: a batch. Each entry carries the single call's fields (`id`, `scope`, `title`, `body`, ...), and each is written as its own call |
 
 ```json

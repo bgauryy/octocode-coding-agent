@@ -81,18 +81,13 @@ async function filterMatches(files: readonly HistoryFile[], filter: RegExp, sign
 	return new Map([...found].map(([index, lines]) => [index, lines.done()]));
 }
 
-/**
- * The passages of `files` that best match `keywords`, ranked by BM25, `TOP` at most, paged; `filter` (the `query` regex)
- * keeps passages with a line it matches (`filterMatches`). The head names each term's passage count, so a term found
- * nowhere is visible.
- */
-export async function rankHistory(
+/** The ranking of `files` for `keywords` (the one `rankHistory` pages), made once and kept for its next pages. */
+async function rankingOf(
 	files: readonly HistoryFile[],
 	keywords: string,
-	page = 1,
 	filter?: RegExp,
 	signal?: AbortSignal,
-): Promise<RankResult> {
+): Promise<RankPages> {
 	const query = parseKeywords(keywords);
 	if (query.terms.length === 0) throw new Error("keywords needs at least one word or identifier.");
 	// The next page of the same search over unchanged files is the ranking already made.
@@ -106,6 +101,40 @@ export async function rankHistory(
 		rankings.set(key, ranking);
 		for (const old of rankings.keys()) if (rankings.size > KEPT_RANKINGS) rankings.delete(old);
 	}
+	return ranking;
+}
+
+/** Every page of the ranking, with its hit and file counts, for a fusion with other stores that pages on its own. */
+export async function rankHistoryPages(
+	files: readonly HistoryFile[],
+	keywords: string,
+	signal?: AbortSignal,
+): Promise<{ pages: readonly string[]; hits: number; files: number; degraded?: string }> {
+	const ranking = await rankingOf(files, keywords, undefined, signal);
+	const failure = archiveIndexFallback();
+	return {
+		pages: ranking.pages,
+		hits: ranking.hits,
+		files: ranking.files,
+		...(failure
+			? { degraded: `The archive index worker could not load (${failure}); ranked on the main thread, slower.` }
+			: {}),
+	};
+}
+
+/**
+ * The passages of `files` that best match `keywords`, ranked by BM25, `TOP` at most, paged; `filter` (the `query` regex)
+ * keeps passages with a line it matches (`filterMatches`). The head names each term's passage count, so a term found
+ * nowhere is visible.
+ */
+export async function rankHistory(
+	files: readonly HistoryFile[],
+	keywords: string,
+	page = 1,
+	filter?: RegExp,
+	signal?: AbortSignal,
+): Promise<RankResult> {
+	const ranking = await rankingOf(files, keywords, filter, signal);
 	const index = Math.min(Math.max(page, 1), ranking.pages.length);
 	const failure = archiveIndexFallback();
 	return {

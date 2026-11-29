@@ -12,6 +12,7 @@ import {
 	type BacklogComment,
 	type BacklogAudit,
 } from "@octocodeai/octocode-contracts/snapshot";
+import { escapeRegExp } from "@octocodeai/octocode-common/regexp";
 import { redactData, visibleControls } from "@octocodeai/octocode-common/sanitize";
 import { type Db, backlog, itemHandoffs } from "../../../../db/src/api.ts";
 import { sessionRunningPid } from "../shared/session-liveness.ts";
@@ -20,6 +21,8 @@ import { enrichItems } from "./entities.ts";
 import { type BacklogCounts, summarizeCounts } from "./counts.ts";
 import { type Item, BacklogError, parseRef } from "./item.ts";
 import type { ListQuery } from "./inputs.ts";
+
+type TextSnippet = backlog.TextSnippet;
 
 /** One item by ref or number, with its entities; undefined when no item has that number. */
 export function getItem(db: Db, repo: string, ref: string | number): Item | undefined {
@@ -91,24 +94,86 @@ function filterOf(db: Db, repo: string, query: ListQuery): backlog.ItemFilter {
 /** The path filter of a query: its entries normalized, none when the filter is absent or names only the repository root. */
 const pathQueries = (query: ListQuery): string[] => (query.paths ?? []).map(normalizeRepoPath).filter(Boolean);
 
+/** One page of a listing: `pathMatches` says why each item touches the path filter, `snippets` where each matched the text. */
+export interface ListResult {
+	items: Item[];
+	total: number;
+	pathMatches?: Map<string, PathMatch>;
+	snippets?: Map<string, TextSnippet>;
+}
+
+/** The item as path search reads it: the files its completions name count as `output` links. */
+function withCompletionFiles(item: Item): Item {
+	const files = item.completions.flatMap((completion) => completion.files);
+	if (!files.length) return item;
+	const links = files.map((file) => ({
+		relation: "output" as const,
+		target: { resource: "files" as const, repositoryKey: file.repositoryKey ?? "", path: file.path },
+	}));
+	return { ...item, links: [...(item.links ?? []), ...links] };
+}
+
+/** Whether `text` names the repository path `query` on whole segments: `src/a` is not in `src/a.ts`, `src/ab` or `lib/src/a`. */
+function namesPath(text: string, query: string): boolean {
+	const escaped = escapeRegExp(query);
+	// A path with folders starts at the repository root; a bare file or folder name may sit under any folder.
+	const before = query.includes("/") ? String.raw`(?<![\w./-])` : String.raw`(?<![\w.-])`;
+	return new RegExp(`${before}${escaped}${String.raw`(?![\w-]|\.\w)`}`).test(text.replace(/\\/g, "/"));
+}
+
+/**
+ * A mention of a path in what the item's history says (notes, comments, completion summaries, evidence): the index
+ * finds candidates by the path's tokens, and the text confirms the path on whole segments.
+ */
+function historyMatch(
+	db: Db,
+	item: Item,
+	paths: readonly string[],
+	history: ReadonlyArray<Set<number>>,
+): PathMatch | undefined {
+	const wanted = paths.filter((_, at) => history[at].has(item.rowId));
+	if (!wanted.length) return undefined;
+	const said = [
+		...item.evidence,
+		...item.completions.flatMap((entry) => [entry.summary, entry.lesson ?? "", entry.verification.summary]),
+		...backlog.notesPage(db, item.rowId, -1, 0).map((note) => note.text),
+		...backlog.commentsOf(db, item.rowId).map((comment) => comment.text),
+	].join("\n");
+	const found = wanted.find((entry) => namesPath(said, entry));
+	return found === undefined ? undefined : { kind: "mention", depth: 0, reason: `history mentions ${found}` };
+}
+
+/** Where each of `items` matched `text`, by ref; nothing without a text or an index. */
+function snippetsOf(db: Db, items: readonly Item[], text: string | undefined): { snippets?: Map<string, TextSnippet> } {
+	if (!text || !items.length) return {};
+	const found = backlog.textSnippets(
+		db,
+		items.map((item) => item.rowId),
+		text,
+	);
+	const byRef = new Map(
+		items.flatMap((item) => (found.has(item.rowId) ? [[item.ref, found.get(item.rowId)!] as const] : [])),
+	);
+	return byRef.size ? { snippets: byRef } : {};
+}
+
 /**
  * Items matching `query` (every state when `states` is unset) in its sort order, board order by default; `total` counts
  * past the limit. With `paths`, items are ranked by how they touch a path (`matchPaths`) before that order, and
  * `pathMatches` says why each matched.
  */
-export function list(
-	db: Db,
-	repo: string,
-	query: ListQuery = {},
-): { items: Item[]; total: number; pathMatches?: Map<string, PathMatch> } {
+export function list(db: Db, repo: string, query: ListQuery = {}): ListResult {
 	const filter = filterOf(db, repo, query);
 	const paths = pathQueries(query);
+	// A text search ranks by relevance unless a sort is asked for.
+	const sort = query.sort ?? (filter.text ? "relevance" : undefined);
 	if (paths.length) {
-		// Matching reads paths, evidence and links, so it runs on the enriched items that pass the other filters.
-		const rows = backlog.listItems(db, filter, -1, 0, query.sort) as Row<State>[];
+		// Matching reads paths, evidence, links and completion files, so it runs on the enriched items that pass the other filters.
+		const rows = backlog.listItems(db, filter, -1, 0, sort) as Row<State>[];
 		const pathMatches = new Map<string, PathMatch>();
+		const history = paths.map((entry) => backlog.textMatchIds(db, repo, entry));
 		const matched = enrichItems(db, repo, rows.map(toItem)).filter((item) => {
-			const match = matchPaths(item, paths);
+			const match = matchPaths(withCompletionFiles(item), paths) ?? historyMatch(db, item, paths, history);
 			if (match) pathMatches.set(item.ref, match);
 			return match !== undefined;
 		});
@@ -119,12 +184,13 @@ export function list(
 			start,
 			query.limit === undefined ? undefined : start + Math.max(0, Math.floor(query.limit)),
 		);
-		return { items, total: matched.length, pathMatches };
+		return { items, total: matched.length, pathMatches, ...snippetsOf(db, items, filter.text) };
 	}
 	const total = backlog.countItems(db, filter);
 	const limit = query.limit === undefined ? -1 : Math.max(0, Math.floor(query.limit));
-	const rows = backlog.listItems(db, filter, limit, query.offset ?? 0, query.sort) as Row<State>[];
-	return { items: enrichItems(db, repo, rows.map(toItem)), total };
+	const rows = backlog.listItems(db, filter, limit, query.offset ?? 0, sort) as Row<State>[];
+	const items = enrichItems(db, repo, rows.map(toItem));
+	return { items, total, ...snippetsOf(db, items, filter.text) };
 }
 
 /** How many items a listing matches, by state (a closed item counts as `closed`), priority and type. */

@@ -168,8 +168,8 @@ describe("memory search over the whole scope", () => {
 		const rest = await run({ ...both, cursor: ranked.details.nextCursor });
 		expect(rest.content[0].text).toContain("memories: 1 matches");
 		expect(rest.details.nextCursor).toBeUndefined();
-		// A search counts what it returned as used; the others were only tested.
-		expect(store.list("all", 50).filter((memory) => memory.useCount > 0)).toHaveLength(11);
+		// A search counts nothing as used: only a get or an injection does.
+		expect(store.list("all", 50).filter((memory) => memory.useCount > 0)).toHaveLength(0);
 		await expect(run({ op: "search", query: "(" })).rejects.toThrow(
 			/query is a regular expression, and this one is invalid/,
 		);

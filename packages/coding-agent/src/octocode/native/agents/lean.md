@@ -6,6 +6,6 @@ tools: bash,file,web,coordinate,sendMessage
 model: small:low
 ---
 
-Finish the task with the fewest commands that prove the result; prefer one short script over many.
+Use the smallest action and check that prove the result. Combine repeated steps in a short script when it saves calls.
 
 - After the outcome word: the result and the command or file that shows it.

@@ -7,7 +7,7 @@ import { loadSkill, type SkillDetails } from "./load.ts";
 const LISTED_NAMES = 20;
 
 /** Why a requested skill did not load: it is not listed, the user keeps it, or its file could not be read. */
-type SkillRefusalReason = "unknown" | "reserved" | "unreadable";
+type SkillRefusalReason = "unknown" | "reserved" | "coordinator" | "unreadable";
 
 /** One requested skill that did not load, with the sentence the model reads. */
 export interface SkillRefusal {
@@ -71,11 +71,12 @@ export class SkillBatch {
 		const all = catalog.refresh({ allowStale: false });
 		const listing = SkillListing.of(all);
 		const byFile = new Map(all.map((entry) => [entry.file, entry]));
-		for (const request of requests) batch.serve(request, all, listing, byFile, session);
+		for (const request of requests) batch.serve(catalog, request, all, listing, byFile, session);
 		return batch;
 	}
 
 	private serve(
+		catalog: SkillCatalog,
 		request: string,
 		all: readonly CatalogSkill[],
 		listing: SkillListing,
@@ -90,6 +91,15 @@ export class SkillBatch {
 					candidate.skill.disableModelInvocation &&
 					(candidate.skill.name.toLowerCase() === request.toLowerCase() || candidate.file === request),
 			);
+			const coordinator = catalog.coordinatorOnly(request);
+			if (coordinator !== undefined) {
+				this.refused.push({
+					request,
+					reason: "coordinator",
+					message: `Skill "${coordinator}" is for the coordinator only (metadata.audience: coordinator); a subagent cannot load it. Continue without it.`,
+				});
+				return;
+			}
 			this.refused.push(
 				reserved
 					? {

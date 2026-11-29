@@ -13,6 +13,8 @@ import { SettingsManager } from "../src/core/settings-manager.ts";
 import { loadedSkillDirectories, loadSkills, type Skill } from "../src/core/skills.ts";
 import { createHarness } from "./suite/harness.ts";
 import { testFeatures } from "./helpers/features.ts";
+import type { AgentProfile } from "../src/octocode/subagents/profiles.ts";
+import { taskSkillText, withRoleSkills } from "../src/octocode/subagents/task-skills.ts";
 
 function selectSkillResourceSnapshot(
 	snapshot: Parameters<typeof adoptSkillResourceSnapshot>[0],
@@ -152,6 +154,22 @@ it("refuses to pass a user-only skill to a child, whose model could never see it
 	);
 	// Inheriting the whole catalog keeps it, hidden from the child's model as in the parent.
 	expect(captureSkillResourceSnapshot({ skills: [skill], diagnostics: [] }).resources).toHaveLength(1);
+});
+it("never delivers a coordinator-only skill to a child by name, task text or role inlining", () => {
+	const { make } = fixture();
+	const skill = make("file-items");
+	skill.audience = "coordinator";
+	const commands = [
+		{ name: "file-items", description: "fixture", source: "skill" as const, sourceInfo: skill.sourceInfo },
+	];
+	expect(() => captureSkillResourceSnapshot({ skills: [skill], diagnostics: [] }, ["file-items"], commands)).toThrow(
+		'Skill "file-items" is for the coordinator only',
+	);
+	// A snapshot holding it anyway (the parent's whole catalog) still inlines nothing.
+	const whole = captureSkillResourceSnapshot({ skills: [skill], diagnostics: [] });
+	expect(taskSkillText(whole, true)).toBe("");
+	const profile = { name: "role", description: "d", prompt: "body" } as AgentProfile;
+	expect(withRoleSkills(profile, ["file-items"], whole)).toBe(profile);
 });
 it("drops an inherited skill whose file was deleted, keeping the rest", () => {
 	const { make } = fixture();

@@ -1,4 +1,3 @@
-import type { PathMatch } from "@octocodeai/octocode-contracts/backlogs";
 import { untilAborted } from "@octocodeai/octocode-common/abort";
 import {
 	type Note,
@@ -30,6 +29,7 @@ import {
 	comments as itemComments,
 	counts as stateCounts,
 	derived as derivedItems,
+	type ListResult,
 	getItem,
 	list as listItems,
 	stat as itemStats,
@@ -147,7 +147,7 @@ export class BacklogStore {
 	}
 
 	/** Items in `states` (every state when unset), ongoing first, then by priority and most recently updated; `total` counts past the limit. */
-	list(query: ListQuery = {}): { items: Item[]; total: number; pathMatches?: Map<string, PathMatch> } {
+	list(query: ListQuery = {}): ListResult {
 		return listItems(this.db, this.repo, query);
 	}
 

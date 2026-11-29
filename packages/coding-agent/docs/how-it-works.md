@@ -75,7 +75,7 @@ The permission step classifies the call's effect (for example `read.outside`, `m
 
 ## The event loop
 
-Background work finishes while a run is going, or while you are away: a `bash` job exits, a child agent reports or ends, a timer fires, a hook reports back, a peer sends mail. Each session has one event loop (`octocode/events/loop/`) that decides *when* each of these reaches the model. Typed input goes through it too.
+Background work finishes while a run is going, or while you are away: a `bash` job exits, a child agent reports or ends, a timer fires, a hook reports back, a peer sends mail. Each session has one event loop (`octocode/events/loop/`) that decides _when_ each of these reaches the model. Typed input goes through it too.
 
 What the loop never does: pick an order by asking the model, or let a sender choose its own priority. Priority and wake policy are decided in code from what the event is (`octocode/wake/catalog.ts`, `loop-catalog.ts`).
 
@@ -83,17 +83,17 @@ What the loop never does: pick an order by asking the model, or let a sender cho
 
 The closed list of event topics (`events/topics.ts`) includes:
 
-| Topic | Source | Asks for a turn |
-| --- | --- | --- |
-| `agent.report`, `agent.ended` | A child agent finished, or ended | yes |
-| `agent.message` | Team mail | sometimes |
-| `job.exit` | A background `bash` job exited | sometimes |
-| `time.due`, `check.result`, `machine.load` | A `notify` timer, command or question check, load wait | yes |
-| `item.ready`, `item.peer`, `qa.unavailable` | Backlog changes you hold or wait on | yes, yes, sometimes |
-| `monitor.alert` | A monitor rule tripped ([monitoring](monitoring.md)) | yes |
-| `hook.feedback`, `peer.notice`, `wake.retry` | A background hook, a peer note, a retry of a failed wake run | yes |
-| `ticket.resolved`, `ticket.rejected` | A callback ticket settled | sometimes |
-| `hook.<Event>` | A hook ran (logged, never shown to the model) | sometimes |
+| Topic                                        | Source                                                       | Asks for a turn     |
+| -------------------------------------------- | ------------------------------------------------------------ | ------------------- |
+| `agent.report`, `agent.ended`                | A child agent finished, or ended                             | yes                 |
+| `agent.message`                              | Team mail                                                    | sometimes           |
+| `job.exit`                                   | A background `bash` job exited                               | sometimes           |
+| `time.due`, `check.result`, `machine.load`   | A `notify` timer, command or question check, load wait       | yes                 |
+| `item.ready`, `item.peer`, `qa.unavailable`  | Backlog changes you hold or wait on                          | yes, yes, sometimes |
+| `monitor.alert`                              | A monitor rule tripped ([monitoring](monitoring.md))         | yes                 |
+| `hook.feedback`, `peer.notice`, `wake.retry` | A background hook, a peer note, a retry of a failed wake run | yes                 |
+| `ticket.resolved`, `ticket.rejected`         | A callback ticket settled                                    | sometimes           |
+| `hook.<Event>`                               | A hook ran (logged, never shown to the model)                | sometimes           |
 
 "Sometimes" means the catalog decides per event; an event that does not ask for a turn only rides along with the next batch. Some events are also written to the session log so a restart can deliver them again: `job.exit`, `agent.report`, `agent.message`, `time.due`, `item.peer` and the ticket events are deduplicated by key (one delivery each); `agent.ended` and `check.result` are replayed without deduplication (`events/loop/cutover.ts`).
 
@@ -101,11 +101,11 @@ The closed list of event topics (`events/topics.ts`) includes:
 
 An entry waits in one of three queues until a safe point:
 
-| Queue | Holds | Delivered |
-| --- | --- | --- |
-| Q1 | Text you (or an ACP, RPC or web client) sent | At once when the session is idle; at the next step boundary during a run |
-| Q2 | Events that arrived during a run | At the next step boundary of that run |
-| Q3 | Events that arrived while idle | After the window below; if a run starts first they move to Q2 |
+| Queue | Holds                                        | Delivered                                                                |
+| ----- | -------------------------------------------- | ------------------------------------------------------------------------ |
+| Q1    | Text you (or an ACP, RPC or web client) sent | At once when the session is idle; at the next step boundary during a run |
+| Q2    | Events that arrived during a run             | At the next step boundary of that run                                    |
+| Q3    | Events that arrived while idle               | After the window below; if a run starts first they move to Q2            |
 
 Stop is not queued: it acts immediately (`EventLoop.preempt`, "Q0"), whatever the state, and it leaves every queue as it is.
 
@@ -220,19 +220,19 @@ flowchart TD
 
 The section list, tiers and writers are one table: `octocode/native/prompts/sections/index.md`; the code reads it (`core/system-prompt-spec.ts`). Empty sections are left out.
 
-| Part | Where it comes from |
-| --- | --- |
-| `preamble`, `tools`, `rules`, `docs` | Built-in text and each declared tool's snippet and guidelines. `SYSTEM.md` or `--system-prompt` replaces `preamble` and drops `docs`. |
-| `mcps` | One block per connected MCP server: name, purpose, `mcp__<server>__*` prefix and the server's own instructions. Never raw `mcp.json`, launch commands or credentials. A server reaches an agent only when its tool selection names it. |
-| `addendum` | `APPEND_SYSTEM.md` |
-| `work`, `research`, `delegation`, `safety`, `communication` | Policy chosen from the tools the agent declares and its kind (main session or subagent); `lean` replaces it for lean profiles. |
-| `project_context` | `AGENTS.md` and friends: the global file, then per ancestor folder from the outermost to `cwd` the first of `AGENTS.override.md`, `AGENTS.md`, `AGENTS.MD`, else `CLAUDE.md`. Files over 64 KiB are cut. `--no-context-files` skips all. Files below `cwd` load on the first read under their folder, appended to that result so the cached prompt stays the same. |
-| `memory` | The global and the workspace `MEMORY.md`, read at session start and again after a compaction that finds them changed ([memory](memory.md)). |
-| `hooks` | One line per configured event and matcher; never a command, URL or prompt. |
-| `role` | A subagent's profile text and skills. |
-| `harnesses` | Other agent products Octocode reads (Claude, Codex, Cursor, Pi); main session only. |
-| `children` | Main session with the `agent` tool: running children and how to read reports, from the first request so delegation never rewrites the prompt. |
-| `cwd`, `environment`, `planning`, `mcp_status`, `tools_off` | Volatile: directory; platform, shell, date, surface; plan mode; servers not ready; a tool turned off but still declared. |
+| Part                                                        | Where it comes from                                                                                                                                                                                                                                                                                                                                                |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `preamble`, `tools`, `rules`, `docs`                        | Built-in text and each declared tool's snippet and guidelines. `SYSTEM.md` or `--system-prompt` replaces `preamble` and drops `docs`.                                                                                                                                                                                                                              |
+| `mcps`                                                      | One block per connected MCP server: name, purpose, `mcp__<server>__*` prefix and the server's own instructions. Never raw `mcp.json`, launch commands or credentials. A server reaches an agent only when its tool selection names it.                                                                                                                             |
+| `addendum`                                                  | `APPEND_SYSTEM.md`                                                                                                                                                                                                                                                                                                                                                 |
+| `work`, `research`, `delegation`, `safety`, `communication` | Policy chosen from the tools the agent declares and its kind (main session or subagent); `lean` replaces it for lean profiles.                                                                                                                                                                                                                                     |
+| `project_context`                                           | `AGENTS.md` and friends: the global file, then per ancestor folder from the outermost to `cwd` the first of `AGENTS.override.md`, `AGENTS.md`, `AGENTS.MD`, else `CLAUDE.md`. Files over 64 KiB are cut. `--no-context-files` skips all. Files below `cwd` load on the first read under their folder, appended to that result so the cached prompt stays the same. |
+| `memory`                                                    | The global and the workspace `MEMORY.md`, read at session start and again after a compaction that finds them changed ([memory](memory.md)).                                                                                                                                                                                                                        |
+| `hooks`                                                     | One line per configured event and matcher; never a command, URL or prompt.                                                                                                                                                                                                                                                                                         |
+| `role`                                                      | A subagent's profile text and skills.                                                                                                                                                                                                                                                                                                                              |
+| `harnesses`                                                 | Other agent products Octocode reads (Claude, Codex, Cursor, Pi); main session only.                                                                                                                                                                                                                                                                                |
+| `children`                                                  | Main session with the `agent` tool: running children and how to read reports, from the first request so delegation never rewrites the prompt.                                                                                                                                                                                                                      |
+| `cwd`, `environment`, `planning`, `mcp_status`, `tools_off` | Volatile: directory; platform, shell, date, surface; plan mode; servers not ready; a tool turned off but still declared.                                                                                                                                                                                                                                           |
 
 Two things are not system sections:
 
@@ -245,18 +245,18 @@ Tool declarations are not all sent in full: see [Tool loadout](#tool-loadout).
 
 Why something is in an agent's context, and the switch that removes it.
 
-| Source               | Reaches the model as                                                                       | Switch                                                                                                                                           |
-| -------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Core prompt          | `preamble`, `tools`, `rules`, `docs`, the policy sections or `lean`                        | `SYSTEM.md` or `--system-prompt` replaces `preamble`; the policy follows the declared tools ([prompts](prompts.md))                    |
-| Native tools         | Tool declarations (description and schema)                                                 | The agent's profile (`tools:`), `/settings enable` or `disable` `tool:<name>` ([tools](tools.md))                       |
-| MCP servers          | The `mcps` block and one declaration per `mcp__<server>__<tool>`                           | `/settings enable` or `disable` `mcp:<name>`, the server's `defaultActive` ([MCP](mcp.md))                                                  |
-| Project instructions | `project_context` ([files and limits](../../../docs/CONTEXT.md#project-context))           | `--no-context-files`                                                                                                                             |
-| Skills               | The `skill` tool's description lists each skill's path and description; the body loads when the agent calls `skill` | `/harness` (per skill or harness); rewrite descriptions with `octocode context` ([skills](skills.md))                                            |
-| Hooks                | `hooks`: one line per event and matcher, never the command; plus hook output as context    | `/settings enable` or `disable` `hook:<id>`; `disableAllHooks` ([hooks](hooks.md))                                                          |
-| Other harnesses      | Their MCP servers, skills, hooks and Claude Code's auto memory, merged into the rows above | `/settings enable` or `disable` `harness:<name>` for `claude`, `codex`, `cursor`, `pi`, `agents`, `mcp-json` (`--local` for one repository) |
-| Memory               | The `memory` section (global and workspace `MEMORY.md`, read at start), plus a hidden notice with pinned notes and notes matching the user's prompt | `/memory`; Claude auto memory: `/harness` row `claude:memory`, off by default ([memory](memory.md))                                              |
-| Backlog digest       | A hidden notice with counts and the top open items                                         | The repository's backlog                                                                                                                         |
-| Child task           | The coordinator's brief, then `## You` and `## Report`                                     | The `agent` call                                                                                                                                 |
+| Source               | Reaches the model as                                                                                                                                | Switch                                                                                                                                      |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Core prompt          | `preamble`, `tools`, `rules`, `docs`, the policy sections or `lean`                                                                                 | `SYSTEM.md` or `--system-prompt` replaces `preamble`; the policy follows the declared tools ([prompts](prompts.md))                         |
+| Native tools         | Tool declarations (description and schema)                                                                                                          | The agent's profile (`tools:`), `/settings enable` or `disable` `tool:<name>` ([tools](tools.md))                                           |
+| MCP servers          | The `mcps` block and one declaration per `mcp__<server>__<tool>`                                                                                    | `/settings enable` or `disable` `mcp:<name>`, the server's `defaultActive` ([MCP](mcp.md))                                                  |
+| Project instructions | `project_context` ([files and limits](../../../docs/CONTEXT.md#project-context))                                                                    | `--no-context-files`                                                                                                                        |
+| Skills               | The `skill` tool's description lists each skill's path and description; the body loads when the agent calls `skill`                                 | `/harness` (per skill or harness); rewrite descriptions with `octocode context` ([skills](skills.md))                                       |
+| Hooks                | `hooks`: one line per event and matcher, never the command; plus hook output as context                                                             | `/settings enable` or `disable` `hook:<id>`; `disableAllHooks` ([hooks](hooks.md))                                                          |
+| Other harnesses      | Their MCP servers, skills, hooks and Claude Code's auto memory, merged into the rows above                                                          | `/settings enable` or `disable` `harness:<name>` for `claude`, `codex`, `cursor`, `pi`, `agents`, `mcp-json` (`--local` for one repository) |
+| Memory               | The `memory` section (global and workspace `MEMORY.md`, read at start), plus a hidden notice with pinned notes and notes matching the user's prompt | `/memory`; Claude auto memory: `/harness` row `claude:memory`, off by default ([memory](memory.md))                                         |
+| Backlog digest       | A hidden notice with counts and the top open items                                                                                                  | The repository's backlog                                                                                                                    |
+| Child task           | The coordinator's brief, then `## You` and `## Report`                                                                                              | The `agent` call                                                                                                                            |
 
 An agent sees only what its session loaded. A subagent gets its profile's tools, skills and MCP servers, not the coordinator's whole set.
 
@@ -304,12 +304,12 @@ Each saving, what it costs and the setting that controls it:
 
 ### Measuring what a request holds
 
-| Question                                            | How                                                                                                                                                                      |
-| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Question                                            | How                                                                                                                                                                              |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | The exact prompt and tools each built-in agent gets | Contributors: `yarn workspace @octocodeai/octocode-agent run generate:prompts`, then read `.octocode/agent/tmp/agent-prompts/<agent>/` (`system.md`, `tools.md`, `request.json`) |
-| Tokens per layer in a real session                  | `/context` in the terminal; an agent's `archive` call with `source: profile` and a request number                                                                        |
-| Skill description and MCP file sizes                | `octocode context list`                                                                                                                                                  |
-| Which hooks act and how long they take              | `/harness hooks`                                                                                                                                                         |
+| Tokens per layer in a real session                  | `/context` in the terminal; an agent's `archive` call with `source: profile` and a request number                                                                                |
+| Skill description and MCP file sizes                | `octocode context list`                                                                                                                                                          |
+| Which hooks act and how long they take              | `/harness hooks`                                                                                                                                                                 |
 
 The captured prompts use an empty user MCP configuration and a fixture `AGENTS.md`, so they show Octocode's own text; a real session adds your servers, skills, harnesses and project files. Measure the real session before claiming a size.
 
@@ -402,18 +402,18 @@ A tool its configuration puts on demand (`onDemand`) is left undeclared only whe
 
 `"usage"` declares every deferrable tool thin unless the counts say otherwise. Every tool stays listed by name and description; use moves only the schema: promoted tools are declared from the session's start, heavily used ones in full, idle ones not at all until their first call.
 
-| Rule                 | Value                                                                                                                                                                                                                                                       |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Counts               | Per tool and per role group (main, subagent, or `subagent:<profile>`; a profile answers for a tool once 20 of its sessions declared it, else subagent does): sessions that declared it, called it, read its description, and calls its schema refused. Kept for 7 days across all folders                                                                                  |
-| Promoted by use      | At least 10% of declaring sessions called or read it, and at least 20 sessions of that group declared it; a tool with fewer sessions keeps its configured exposure                                                                                          |
-| Promoted by refusals | Refused calls exceed one per session that used the tool                                                                                                                                                                                                     |
-| Full schema          | A promoted tool at least `toolFullMinRate` (25%) of declaring sessions used, with at most half a refusal per using session, is declared in full |
-| Demoted              | At least 20 declaring sessions over 3 retained days, below `toolDemoteMaxRate` (2%) used it and none was refused: listed by name and description only until called; it returns at 10%. Core tools, pinned tools and tools the configuration names never demote |
-| Boundaries           | The tiers change only at a session's start and at a compaction; a resumed session keeps what it declared until its next compaction |
-| Budget               | The promoted tools' thin declarations, most used first, fit `mcpPromotedBytes` (8,192 bytes per role group by default)                                                                                                                                      |
-| Snapshot             | Each group computes one per UTC day and installed version, at the first session start that needs it; the session, its resumptions and its subagents keep it                                                                                                 |
-| Native tools         | `memory` and `notify` are deferrable only under `"usage"` or a pin; `archive`, `models`, `backlogPlan` and `configuration` follow `recent` and `usage`; `archive`, `models` and `configuration` (and `memory` in a subagent) are the native on-demand tools |
-| No data              | Nothing is promoted: on-demand tools wait for their first call. Deleting the counts file has the same effect                                                                                                                                                |
+| Rule                 | Value                                                                                                                                                                                                                                                                                     |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Counts               | Per tool and per role group (main, subagent, or `subagent:<profile>`; a profile answers for a tool once 20 of its sessions declared it, else subagent does): sessions that declared it, called it, read its description, and calls its schema refused. Kept for 7 days across all folders |
+| Promoted by use      | At least 10% of declaring sessions called or read it, and at least 20 sessions of that group declared it; a tool with fewer sessions keeps its configured exposure                                                                                                                        |
+| Promoted by refusals | Refused calls exceed one per session that used the tool                                                                                                                                                                                                                                   |
+| Full schema          | A promoted tool at least `toolFullMinRate` (25%) of declaring sessions used, with at most half a refusal per using session, is declared in full                                                                                                                                           |
+| Demoted              | At least 20 declaring sessions over 3 retained days, below `toolDemoteMaxRate` (2%) used it and none was refused: listed by name and description only until called; it returns at 10%. Core tools, pinned tools and tools the configuration names never demote                            |
+| Boundaries           | The tiers change only at a session's start and at a compaction; a resumed session keeps what it declared until its next compaction                                                                                                                                                        |
+| Budget               | The promoted tools' thin declarations, most used first, fit `mcpPromotedBytes` (8,192 bytes per role group by default)                                                                                                                                                                    |
+| Snapshot             | Each group computes one per UTC day and installed version, at the first session start that needs it; the session, its resumptions and its subagents keep it                                                                                                                               |
+| Native tools         | `memory` and `notify` are deferrable only under `"usage"` or a pin; `archive`, `models`, `backlogPlan` and `configuration` follow `recent` and `usage`; `archive`, `models` and `configuration` (and `memory` in a subagent) are the native on-demand tools                               |
+| No data              | Nothing is promoted: on-demand tools wait for their first call. Deleting the counts file has the same effect                                                                                                                                                                              |
 
 `"usage"` is the default. A tool the counts do not promote sends only its thin declaration; its full schema arrives after its first call, in place where the model allows. Counts are a hint: an unreadable file reads as no data.
 
@@ -517,11 +517,11 @@ The provenance check is separate: text from untrusted sources (MCP results and r
 
 Three things can compact a session; only the first is always on.
 
-| Who | Decides by | When |
-|---|---|---|
-| Harness, automatic | Context size | The context passes the [threshold](#thresholds); runs before the next model request. No off switch. |
+| Who                        | Decides by                         | When                                                                                                                                                                                                                                                                                                         |
+| -------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Harness, automatic         | Context size                       | The context passes the [threshold](#thresholds); runs before the next model request. No off switch.                                                                                                                                                                                                          |
 | The agent (`compact` tool) | Context size **and** task boundary | Usage notices tell it how full the context is (50%, 75%, 90% of the room before automatic compaction). From 90% it may call `compact` at a task or item boundary, with a `focus` naming what to keep. Refused below 90%, within two turns of the last compaction, or when recent compactions kept refilling. |
-| Harness, at item done | Task boundary and cost | After `backlog done`, if history fills at least `backlog.compactOnDone` (default half) of the room and the work still expected would save more than the summary costs ([details](#compaction-at-item-done)). |
+| Harness, at item done      | Task boundary and cost             | After `backlog done`, if history fills at least `backlog.compactOnDone` (default half) of the room and the work still expected would save more than the summary costs ([details](#compaction-at-item-done)).                                                                                                 |
 
 ```mermaid
 flowchart TD
@@ -549,11 +549,11 @@ The working window is `contextBudget` (default 300,000 tokens), capped at 90% of
 
 Automatic compaction starts when the context passes `min(window − reserve, 90% of window, limits.compaction.trigger)` (`core/compaction/settings.ts`). `limits.compaction.trigger` can only make it earlier. Automatic compaction has no off switch.
 
-| Value | Rule | 200k window, thinking off |
-| --- | --- | --- |
-| Reserve | At least 24,576 (room to write the summary inside the cached request), raised to the thinking budget plus 12,288, capped at a sixth of the window; a window whose sixth is under 20,485 keeps an eighth, at most 16,384 | 24,576 |
-| Trigger | Context above the lowest of the three limits above | 175,424 |
-| Kept recent tail | `limits.compaction.keepRecent`, else a tenth of the window and at least 20,000 tokens, never more than a quarter of the window; the system prompt does not count | 20,000 |
+| Value            | Rule                                                                                                                                                                                                                    | 200k window, thinking off |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
+| Reserve          | At least 24,576 (room to write the summary inside the cached request), raised to the thinking budget plus 12,288, capped at a sixth of the window; a window whose sixth is under 20,485 keeps an eighth, at most 16,384 | 24,576                    |
+| Trigger          | Context above the lowest of the three limits above                                                                                                                                                                      | 175,424                   |
+| Kept recent tail | `limits.compaction.keepRecent`, else a tenth of the window and at least 20,000 tokens, never more than a quarter of the window; the system prompt does not count                                                        | 20,000                    |
 
 Where the check runs:
 
@@ -569,13 +569,13 @@ flowchart TD
     E --> Z
 ```
 
-| Situation | Action |
-| --- | --- |
-| Context overflow or output cut off near a full window, first time this run | Drop that reply, compact, retry the turn once |
-| The same again | Report that recovery failed |
-| Overflow after a reply that completed | Compact, keep the reply |
-| Threshold crossed | Compact without retrying; the run continues from the summary |
-| Switch to a model whose window the context does not fit | Compact on the previous model first |
+| Situation                                                                  | Action                                                       |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| Context overflow or output cut off near a full window, first time this run | Drop that reply, compact, retry the turn once                |
+| The same again                                                             | Report that recovery failed                                  |
+| Overflow after a reply that completed                                      | Compact, keep the reply                                      |
+| Threshold crossed                                                          | Compact without retrying; the run continues from the summary |
+| Switch to a model whose window the context does not fit                    | Compact on the previous model first                          |
 
 ### When to compact
 
@@ -636,14 +636,14 @@ One request holds at most one compaction. The event loop stops at a step boundar
 | Per request        | One per request; a compaction before a prompt leaves room for it. After one since the last reply, it runs again only if the context plus 12,288 tokens for the reply is past the window. One you cancel is not retried for that request                                                                                                        |
 | Summary cache      | Reuses the session transcript and cache preferences when the summary model is the session's and it is not an overflow. A cold cache, a physical-model switch since the last reply or an instruction or tool update sends it with `cacheRetention: "none"`                                                                                      |
 | Standalone summary | A downshift, overflow or unusable cached summary uses a standalone request. A final provider rate or usage limit ends the compaction. Standalone requests use no cache markers or routing id (OpenCode keeps its required `x-opencode-session` header)                                                                                         |
-| Old tool results   | Cleared when the cache is rewritten anyway or when re-sending them costs more than one cache rewrite, only when enough space is recovered, and only after saving a readable copy ([rule](#clearing-old-tool-results))                                                                                                        |
+| Old tool results   | Cleared when the cache is rewritten anyway or when re-sending them costs more than one cache rewrite, only when enough space is recovered, and only after saving a readable copy ([rule](#clearing-old-tool-results))                                                                                                                          |
+| Summary size       | `limits.compaction.summaryChars` (default 20,000) is the length a summary is asked to stay under and is held to: each update prunes and merges the earlier summary, and the lowest-priority sections are cut first, never the goal, rules, decisions or where work stopped                                                                     |
 | Summary output     | A standalone summary (compaction, split-turn prefix, branch summary) may write up to 32,768 tokens, or the model's own limit when lower; one that reaches it fails and saves nothing. The cache-shared summary can use up to 80% of the reserve. It keeps the cached transcript when the checkpoint prompt and its requested output target fit |
 | Summary thinking   | A standalone summary thinks at the session's level up to `low` (`off` and `minimal` stay). The cache-shared summary keeps the session's level, since changing it would discard the cached messages                                                                                                                                             |
 | Progress           | The status line shows how long the summary has been written and about how many tokens arrived, updated once a second                                                                                                                                                                                                                           |
 | Silent summary     | An attempt that receives nothing for `httpIdleTimeoutMs` (default 5 minutes; `0` disables) is cancelled and retried by the `retry` policy; a summary that keeps arriving is never cut off. The same limit ends a silent model stream as a retryable error                                                                                      |
 
 Context, output and thinking defaults follow the selected model. The session’s cache preferences are applied according to its endpoint’s capabilities. [Model defaults](models.md#model-defaults).
-
 
 ### Compaction limits and recovery
 
@@ -684,13 +684,13 @@ When the main session completes an item with `backlog done`, Octocode may compac
 
 Each request and each later compaction use only the newest checkpoint.
 
-| Layer | Keeps | Use for |
-| --- | --- | --- |
-| Recent messages | The retained tail, verbatim | Immediate reasoning, tool-call continuity |
-| Checkpoint | Goals, constraints, decisions, evidence, active work, next steps | Continuing after compaction |
-| Backlog and tasks | Work state, owners, dependencies | What remains; no duplicate work |
-| Memory | Preferences, facts, procedures | Knowledge across sessions |
-| Archive | Earlier transcripts and full checkpoints | Exact details no longer in context |
+| Layer             | Keeps                                                            | Use for                                   |
+| ----------------- | ---------------------------------------------------------------- | ----------------------------------------- |
+| Recent messages   | The retained tail, verbatim                                      | Immediate reasoning, tool-call continuity |
+| Checkpoint        | Goals, constraints, decisions, evidence, active work, next steps | Continuing after compaction               |
+| Backlog and tasks | Work state, owners, dependencies                                 | What remains; no duplicate work           |
+| Memory            | Preferences, facts, procedures                                   | Knowledge across sessions                 |
+| Archive           | Earlier transcripts and full checkpoints                         | Exact details no longer in context        |
 
 Summaries are lossy: a saved checkpoint proves persistence, not that every distinction survived. Because your messages are carried verbatim and the transcript keeps everything, a dropped correction is recoverable if the model looks. Details and limits: [Context management](../../../docs/CONTEXT.md#across-many-context-windows).
 
@@ -715,12 +715,12 @@ After a compaction, a similar `[After compaction]` note and the checkpoint's Rec
 
 ### Transcript write failures
 
-| Situation                                                           | Behavior                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| An append fails                                                     | The live session restores its previous branch and blocks writes until one can succeed; nothing is cut from the file automatically; a full disk or I/O error is not final (freeing the disk resumes). A record that fully reached the file before its flush failed is kept, not rewritten; a partial one is sealed by the next write, as in the next row                                                                                                                                                                                                                                                                                                        |
-| Lock held past 3 s                                                  | Nothing is written: a tool result or assistant message stays in memory and goes first at the next write (or at replacement or quit); any other entry fails for its caller to retry. The holder is recorded beside the lock (pid, host, start time): a lock whose holder is verifiably gone (killed, crashed: no process with its pid, or a later process that reused it) is taken at once instead of after 10 s, while a live or unknown holder is waited for. A database mirror read waits at most 250 ms and leaves the repair to a later append or open                                                                                                     |
-| Full disk, I/O error                                                | A tool result or assistant message is lost and the run fails; the next request tells the model no result was recorded and the call may have run; a resume names the unanswered calls with their whole arguments, the last request in full, and, for an unanswered `agent` call, each subagent it started and how that run ended                                                                                                                                                                                                                                                                                                                                |
-| Last record cut off (a crash, a kill, a power loss before the sync) | Loading skips it. The next write ends it with a newline under the session lock, so its bytes stay in the file as one line every reader skips, and writes right after it a `custom` record (`octocode-session-recovery`) naming its offset and length; the session goes on after it. An interactive session opened with such a tail says so once. Only bytes after the last newline that are not JSON count; a final line that is JSON but not a record, or a file with no whole line, stays refused                                                                                                                                                            |
-| Shrunk file, unplaceable record                                     | Stays refused. The error names `octocode --fork <file>`, which copies the complete records into a new session and leaves the original byte-identical; `--fork <id>` reads the transcript file when it exists, the database copy only otherwise (stale exactly when a mirror rebuild failed). A malformed line another process left is refused unless the recovery record after it names it. A session whose very first write fails keeps the transcript in memory and creates the file at the next write, unless that left a partial file                                                                                                                      |
-| Database mirror                                                     | Written after the transcript by a background database thread, so a busy database never holds the transcript lock or the screen; appends made together go as one write. A missed commit repairs itself at the next append; after a failed whole-file rebuild appends wait 5 s, then up to 5 min, before another try, while an open tries at once and every append still reaches the transcript. If the thread stops, its unconfirmed writes are rebuilt from the transcript; if it cannot start, the mirror is written on the main thread with a 100 ms wait. Quitting waits up to 1.5 s for queued mirror writes; one still queued is rebuilt at the next open |
-| Older format                                                        | Opening rewrites the file in the current format (only parsable lines survive) after copying the original to the next free `.bak` name. Otherwise loading never writes: a final record lacking only its newline loads as is and the next append adds the newline. A session whose parent links loop still loads, with the entry closing the loop as root. A fork is written whole to a temporary file and renamed, so a failed copy leaves no partial session                                                                                                                                                                                                   |
+| Situation                                                           | Behavior                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| An append fails                                                     | The live session restores its previous branch and blocks writes until one can succeed; nothing is cut from the file automatically; a full disk or I/O error is not final (freeing the disk resumes). A record that fully reached the file before its flush failed is kept, not rewritten; a partial one is sealed by the next write, as in the next row                                                                                                                                                                                                                                                                                                                     |
+| Lock held past 3 s                                                  | Nothing is written: a tool result or assistant message stays in memory and goes first at the next write (or at replacement or quit); any other entry fails for its caller to retry. The holder is recorded beside the lock (pid, host, start time): a lock whose holder is verifiably gone (killed, crashed: no process with its pid, or a later process that reused it) is taken at once instead of after 10 s, while a live or unknown holder is waited for. A database mirror read waits at most 250 ms and leaves the repair to a later append or open                                                                                                                  |
+| Full disk, I/O error                                                | A tool result or assistant message is lost and the run fails; the next request tells the model no result was recorded and the call may have run; a resume names the unanswered calls with their whole arguments, the last request in full, and, for an unanswered `agent` call, each subagent it started and how that run ended                                                                                                                                                                                                                                                                                                                                             |
+| Last record cut off (a crash, a kill, a power loss before the sync) | Loading skips it. The next write ends it with a newline under the session lock, so its bytes stay in the file as one line every reader skips, and writes right after it a `custom` record (`octocode-session-recovery`) naming its offset and length; the session goes on after it. An interactive session opened with such a tail says so once. Only bytes after the last newline that are not JSON count; a final line that is JSON but not a record, or a file with no whole line, stays refused                                                                                                                                                                         |
+| Shrunk file, unplaceable record                                     | Stays refused. The error names `octocode --fork <file>`, which copies the complete records into a new session and leaves the original byte-identical; `--fork <id>` reads the transcript file when it exists, the database copy only otherwise (stale exactly when a mirror rebuild failed). A malformed line another process left is refused unless the recovery record after it names it. A session whose very first write fails keeps the transcript in memory and creates the file at the next write, unless that left a partial file                                                                                                                                   |
+| Database mirror                                                     | Written after the transcript by a background database thread, so a busy database never holds the transcript lock or the screen; appends made together go as one write. A missed commit repairs itself at the next append; after a failed whole-file rebuild appends wait 5 s, then up to 5 min, before another try, while an open tries at once and every append still reaches the transcript. If the thread stops, its unconfirmed writes are rebuilt from the transcript; if it cannot start, the mirror is written on the main thread with a 100 ms wait. Quitting waits up to 1.5 s for queued mirror writes; one still queued is rebuilt at the next open              |
+| Older format                                                        | Opening converts the file once to the current format (only parsable lines survive): the original is copied to the next free `.bak` name, the rewritten file is read back, and a file that does not read back as converted is restored from the copy. A folder that cannot be written keeps the conversion in memory and tries again at the next open. Otherwise loading never writes: a final record lacking only its newline loads as is and the next append adds the newline. A session whose parent links loop still loads, with the entry closing the loop as root. A fork is written whole to a temporary file and renamed, so a failed copy leaves no partial session |

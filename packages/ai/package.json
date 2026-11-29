@@ -132,6 +132,10 @@
 			"types": "./dist/utils/cache-policy.d.ts",
 			"import": "./dist/utils/cache-policy.js"
 		},
+		"./utils/cache-profiles": {
+			"types": "./dist/utils/cache-profiles.d.ts",
+			"import": "./dist/utils/cache-profiles.js"
+		},
 		"./utils/error-body": {
 			"types": "./dist/utils/error-body.d.ts",
 			"import": "./dist/utils/error-body.js"

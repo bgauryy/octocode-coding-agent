@@ -1,13 +1,13 @@
 ---
 name: octocode-clasify
-description: "Use to sort many unread files, hits, history rows or logs by a yes/no, label or score needing no reasoning. Not when exact search answers it, or for a claim you must prove."
+description: "Use to label files, hits or logs with yes/no, choice or score; not for exact search or proof."
 ---
 
 # Classify instead of reading
 
 Tool names here are the research server's at writing; use the equivalent it lists. Without a classification tool, read or search instead.
 
-`clasify` (and `classification` on `localSearch`, `localFetch`, `ghSearchCode`, `ghGetFileContent`, `ghSearchHistory`, `ghGetHistoryItem`, `structureSearch`) asks a model a typed question about material you have not read. It scouts; it never proves. Each `evaluate`, `sections` and fresh inline query bills the provider; a repeated `evaluate` bills again. Without a classification key the tool and the fields are absent or answer `missingConfiguration`: that is a gap, not a setting to change.
+`clasify` asks a model a typed question about material you have not read. It scouts; it never proves. Each `evaluate`, `sections` and fresh inline query bills the provider; a repeated `evaluate` bills again. Without a classification key the tool is absent or answers `missingConfiguration`: that is a gap, not a setting to change.
 
 ## When
 
@@ -39,7 +39,6 @@ Each question stands alone: the provider sees no conversation and no sibling ans
 | Command output or a log              | save it under the workspace, then `source` on that path; `sections` for every place or event order               |
 | An image or screenshot               | `assets` with the file, and `content` naming it ("Screenshot shot is …")                                         |
 | Text or an array in hand             | `content`; an array with `perItem: true` judges each item                                                        |
-| Hits while you search                | `classification: {predicates: [...], context?}` on the search itself; add the `contextLines` the predicate needs |
 
 One of `source`, `resources` or `content` per row; a path inside `content` is just text. Narrow with a glob or `ranges` first; that is the main cost control. Other parameters (models, `longContext`, row limits): the tool's own description.
 

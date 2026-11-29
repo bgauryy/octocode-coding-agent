@@ -91,7 +91,7 @@ export async function askSmallModel(
 }
 
 /** A reply's JSON object: bare, or inside one fenced block. */
-function replyObject(text: string): unknown {
+export function replyObject(text: string): unknown {
 	const fenced = /^\s*```(?:json)?\s*\n([\s\S]*?)\n\s*```\s*$/.exec(text);
 	return JSON.parse(fenced ? fenced[1] : text.trim());
 }

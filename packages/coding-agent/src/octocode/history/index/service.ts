@@ -3,6 +3,8 @@ import type { ArchiveIndexDb } from "../../../../../db/src/api.ts";
 import type { Scored } from "../rank/score.ts";
 import type { RankFile } from "../rank/scan.ts";
 import type { LineRuns } from "../rank/line-runs.ts";
+import type { EmbedKind } from "../vectors/embedder.ts";
+import { embedLocal } from "../vectors/local-model.ts";
 import { rankIndexed } from "./query.ts";
 import { openIndex, pruneMissing, syncFiles } from "./sync.ts";
 
@@ -81,6 +83,14 @@ export class IndexService {
 			void this.run(request).catch(() => undefined);
 		}
 		return undefined;
+	}
+
+	/**
+	 * Embeds `texts` with the local model. It does not queue behind rankings and syncs: the model runs natively, so the
+	 * worker keeps serving them while it loads, downloads or infers.
+	 */
+	embed(model: string, cacheDir: string, texts: readonly string[], kind: EmbedKind): Promise<Float32Array[]> {
+		return embedLocal(model, cacheDir, texts, kind);
 	}
 
 	/** Closes the index once the requests already queued are done. */

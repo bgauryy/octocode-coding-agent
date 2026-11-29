@@ -1,0 +1,114 @@
+import type { FeatureContext, FeatureSetup } from "../../../core/features/index.ts";
+import { sharedAgentDb } from "../../../storage/database.ts";
+import { notify } from "../../shared/commands.ts";
+import { claimConsolidation } from "../file/lease.ts";
+import { askSmallModel, MEMORY_PASS_TYPE, type SmallModel } from "../file/passes.ts";
+import type { MemoryFileRef } from "../../permission/memory-files.ts";
+import type { MemoryStore } from "../store.ts";
+import { applyDbOps } from "./apply.ts";
+import { parseDbOps } from "./ops.ts";
+import { dbPassPrompt, isEmpty, select, shownOf } from "./select.ts";
+
+/**
+ * The consolidation pass over the notes database: due once a day per repository on the daily pass's lease, and on
+ * demand from `/memory review`. The `small` model proposes bounded ops (`ops.ts`), code validates them against what it
+ * showed and applies them in one transaction (`apply.ts`), so a reply that is not exactly what was asked changes nothing.
+ */
+
+const MAX_TOKENS = 2500;
+
+interface DbPassDeps {
+	api: Pick<FeatureSetup, "session" | "usage">;
+	store: MemoryStore;
+	env: NodeJS.ProcessEnv;
+	small: SmallModel | undefined;
+	timeoutMs: number;
+	signal?: AbortSignal;
+	now?: () => number;
+}
+
+export interface DbPassOutcome {
+	/** Whether the pass was due and took its lease. */
+	ran: boolean;
+	/** What the user is told; undefined when nothing was worth saying. */
+	text?: string;
+	/** Why nothing changed: a failed call, a reply refused. */
+	error?: string;
+}
+
+/** The lease's key: no file path can equal it. */
+const leaseRef = (store: MemoryStore): MemoryFileRef => ({ scope: "workspace", path: `db:${store.repoKey}`, root: "" });
+
+export async function consolidateDatabase(
+	ctx: FeatureContext,
+	deps: DbPassDeps,
+	trigger: "start" | "end" | "review",
+): Promise<DbPassOutcome> {
+	const { store } = deps;
+	const workspaceId = store.workspaceId;
+	if (!workspaceId || !deps.small)
+		return {
+			ran: false,
+			...(trigger === "review"
+				? { text: "Memory database consolidation needs a small-purpose model and memory.reflection on." }
+				: {}),
+		};
+	const now = deps.now?.() ?? Date.now();
+	const claim = claimConsolidation(sharedAgentDb(deps.env), workspaceId, leaseRef(store), now, trigger === "review");
+	if (!claim.ok)
+		return {
+			ran: false,
+			...(trigger === "review" ? { text: "Memory database consolidation is already running." } : {}),
+		};
+	let finished = false;
+	const record = (entry: Record<string, unknown>, text: string, failed: boolean) => {
+		deps.api.session.appendEntry(MEMORY_PASS_TYPE, { pass: "db-consolidation", trigger, ...entry, text });
+		if (ctx.hasUI && trigger !== "review") notify(ctx.ui, text, failed ? "warning" : "info");
+	};
+	try {
+		const selection = select(store, now);
+		if (isEmpty(selection)) {
+			finished = true;
+			return { ran: true, text: "Memory database: nothing to consolidate." };
+		}
+		const reply = await askSmallModel(deps.api, ctx, deps.small, {
+			kind: "memory_db_consolidation",
+			prompt: dbPassPrompt(selection, now),
+			maxTokens: MAX_TOKENS,
+			timeoutMs: deps.timeoutMs,
+			...(deps.signal ? { signal: deps.signal } : {}),
+		});
+		const failed = (error: string, spent: boolean): DbPassOutcome => {
+			// A reply that was paid for counts as the day's pass; a failed call is tried again at the next trigger.
+			finished = spent;
+			const text = `Memory database consolidation: ${error}; notes unchanged.`;
+			if (!deps.signal?.aborted) record({ error }, text, true);
+			return { ran: true, error, text };
+		};
+		if ("error" in reply) return failed(`the model call failed (${reply.error})`, false);
+		let ops;
+		try {
+			ops = parseDbOps(reply.text, shownOf(selection));
+		} catch (problem) {
+			return failed(`the model's reply was refused (${(problem as Error).message})`, true);
+		}
+		const result = applyDbOps(store, ops, now);
+		finished = true;
+		const parts = [
+			...result.applied,
+			...(result.queued.length > 0
+				? [`${result.queued.length} change(s) to pinned or global notes queued for /memory review`]
+				: []),
+			...(result.skipped.length > 0 ? [`${result.skipped.length} skipped`] : []),
+		];
+		const text = parts.length > 0 ? `Memory database: ${parts.join("; ")}.` : "Memory database: no changes needed.";
+		record(
+			{ model: reply.model, applied: result.applied, queued: result.queued, skipped: result.skipped },
+			text,
+			false,
+		);
+		return { ran: true, text };
+	} finally {
+		claim.release(finished);
+	}
+}

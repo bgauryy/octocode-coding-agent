@@ -6,6 +6,7 @@ import * as itemHandoffs from "./item-handoffs.ts";
 import * as openings from "./openings.ts";
 import * as pressureEpisodes from "./pressure-episodes.ts";
 import * as processSamples from "./process-samples.ts";
+import * as recallVectors from "./recall-vectors.ts";
 import { eraseMirror, eraseRows, processes } from "./sessions.ts";
 import { inTransaction } from "./transaction.ts";
 import * as transcripts from "./transcripts.ts";
@@ -146,10 +147,13 @@ export function workspace(
 	const kept = JSON.stringify(keep);
 	const ids = () => sessionsOf(db, workspaceId).filter((id) => !keep.includes(id));
 	// The mirror first (its lock is always taken before the coordination file's), then the coordination rows.
-	const counts: PurgeCounts = inTransaction(mirror, () => ({
-		...eraseMirror(mirror, ids()),
-		compaction_summaries: compactions.purgeWorkspace(mirror, workspaceId, keep),
-	}));
+	const counts: PurgeCounts = inTransaction(mirror, () => {
+		recallVectors.purgeWorkspace(mirror, workspaceId, keep);
+		return {
+			...eraseMirror(mirror, ids()),
+			compaction_summaries: compactions.purgeWorkspace(mirror, workspaceId, keep),
+		};
+	});
 	const erased = ids();
 	inTransaction(db, () => {
 		for (const [table, n] of Object.entries(eraseRows(db, erased))) counts[table] = n;
@@ -225,6 +229,7 @@ const ALL: readonly Statement[] = [
 export function all(db: DatabaseSync, mirror: DatabaseSync, options: PurgeOptions = {}): PurgeCounts {
 	const keep = keptSessions(db, options);
 	const counts: PurgeCounts = inTransaction(mirror, () => {
+		recallVectors.keepOnly(mirror, keep);
 		const removed = transcripts.keepOnly(mirror, keep);
 		return {
 			compaction_summaries: compactions.keepOnly(mirror, keep),

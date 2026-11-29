@@ -1,6 +1,6 @@
 ---
 name: resume-external-harness
-description: "Use to find, read or resume work another agent CLI left in this repository or its worktrees, dangling ones too: Claude Code, Codex, Cursor, Antigravity (agy) or an earlier Octocode session."
+description: "Use to resume Claude Code, Codex, Cursor, Antigravity or Octocode work in this repo or its worktrees."
 ---
 
 # Resume External Harness

@@ -39,7 +39,7 @@ export function agentToolSpec(runners: readonly string[] = [], desktop = false) 
 				}),
 			),
 			task: Type.String({
-				description: "Brief: goal, proof of done, files, facts it cannot find. Required, also on resume",
+				description: "Brief: goal, proof of done, files, facts it lacks. Required per child, also on resume",
 			}),
 			item: Type.Optional(
 				Type.String({
@@ -102,7 +102,7 @@ export function agentToolSpec(runners: readonly string[] = [], desktop = false) 
 			),
 			paths: Type.Optional(
 				Type.Array(Type.String(), {
-					description: "Reserved till the report",
+					description: "Reserved by a writer till its report",
 				}),
 			),
 			runner: runnerField(runners),

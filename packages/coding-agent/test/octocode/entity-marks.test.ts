@@ -83,7 +83,7 @@ describe("entity marks", () => {
 		const wide = widgetLines(team, "main-aaaaaa", NOW, theme, 120);
 		expect(wide[0].startsWith(` ${ENTITY.main} main-aaaaaa`)).toBe(true);
 		expect(wide[0]).not.toMatch(/main-aaaaaa +main\b/);
-		expect(wide[1]).toMatch(/^ └ ⏺ busy-aaaa +· /);
+		expect(wide[1]).toMatch(/^ └ ⏺ busy-aaaa \[general\] +· /);
 		for (const width of [200, 120, 119, 80, 40]) {
 			const lines = widgetLines(team, "main-aaaaaa", NOW, theme, width);
 			expect(lines[0]).toContain(ENTITY.main);
@@ -92,7 +92,7 @@ describe("entity marks", () => {
 		}
 	});
 
-	it("keeps the space before the activity when a cut goal and a cut activity share the row", () => {
+	it("never joins activity to a goal, including when the goal is cut", () => {
 		const team = [
 			member("main-aaaaaa", { role: "main", status: "idle" }),
 			member("busy-aaaa", {
@@ -104,6 +104,12 @@ describe("entity marks", () => {
 		for (let width = 60; width <= 130; width++) {
 			const row = widgetLines(team, "main-aaaaaa", NOW, theme, width)[1];
 			expect(row, `${width}`).not.toContain("…›");
+			expect(row, `${width}`).not.toContain("localSearch");
+			const expanded = widgetLines(team, "main-aaaaaa", NOW, theme, width, [], undefined, [], [], true, "all");
+			expect(
+				expanded.some((line) => line.includes("↳ localSearch registerTool")),
+				`${width}`,
+			).toBe(true);
 		}
 	});
 });

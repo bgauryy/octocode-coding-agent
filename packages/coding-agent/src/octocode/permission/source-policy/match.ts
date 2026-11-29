@@ -7,6 +7,7 @@ import { toolEffect } from "../tool-effects.ts";
 import { resolveToolPath } from "../../shared/home.ts";
 import { canonicalPath } from "@octocodeai/octocode-common/canonical-path";
 import { untilCommand } from "../../shared/until-command.ts";
+import { agentTaskBatch } from "../../shared/agent-task-batch.ts";
 import { asRecord } from "@octocodeai/octocode-contracts/guards";
 import type { BashCommand } from "../bash-types.ts";
 import { bashCandidates } from "../bash-wrappers.ts";
@@ -37,7 +38,12 @@ export function operations(invocation: ToolInvocation): Operation[] {
 			path: change.path,
 			mutation: true,
 		}));
-	if (invocation.toolName === "agent") return [{ name: "Agent", input }];
+	if (invocation.toolName === "agent") {
+		const batch = agentTaskBatch(input);
+		return batch
+			? batch.tasks.map((task) => ({ name: "Agent", input: { ...batch.defaults, ...task } }))
+			: [{ name: "Agent", input }];
+	}
 	const session = SESSION_OPERATIONS[invocation.toolName];
 	if (session) return [{ name: session, input }];
 	if (invocation.toolName === "bash") return [{ name: input.type === "powershell" ? "PowerShell" : "Bash", input }];

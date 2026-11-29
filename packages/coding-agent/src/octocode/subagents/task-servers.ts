@@ -1,6 +1,6 @@
 import type { EventBus } from "@octocodeai/octocode-agent-core";
 import {
-	defaultAgentMcp,
+	agentMcpAssignment,
 	getMcpSessionHandoff,
 	planTaskMcpServers,
 	type TaskMcpServers,
@@ -31,7 +31,7 @@ export function resolveTaskServers(
 		throw new Error(`Profile "${profile.name}" is lean and runs without MCP servers; mcp does not apply.`);
 	}
 	const names = named ? [...new Set(named)] : [];
-	const assigned = profile ? profile.mcpServers : defaultAgentMcp(GENERAL_PROFILE)?.servers;
+	const assigned = profile ? profile.mcpServers : agentMcpAssignment(GENERAL_PROFILE)?.servers;
 	const childTools = [
 		...profileTools(profile).split(","),
 		...localResearchTools(),

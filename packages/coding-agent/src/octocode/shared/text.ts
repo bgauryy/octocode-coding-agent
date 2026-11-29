@@ -74,13 +74,14 @@ export function bodyLines(text: string): string[] {
 }
 
 /**
- * `text` as an OSC 8 link to backlog item `ref` where the terminal supports hyperlinks and something handles the click
- * (fullscreen mode with a `/web item` handler); the unchanged text elsewhere, so no link opens a dead page.
+ * `text` as an OSC 8 link to backlog item `ref` where the terminal supports hyperlinks and the link has a live target (the
+ * web daemon's `/item/<id>` address); the unchanged text elsewhere, so no link opens a dead page.
  */
 export function linkItem(
 	text: string,
 	ref: string,
 	enabled: boolean = getCapabilities().hyperlinks && itemLinksClickable(),
 ): string {
-	return enabled && ITEM_REF.test(ref) ? hyperlink(text, itemLinkUrl(ref)) : text;
+	const url = enabled && ITEM_REF.test(ref) ? itemLinkUrl(ref) : undefined;
+	return url === undefined ? text : hyperlink(text, url);
 }

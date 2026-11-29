@@ -4,11 +4,11 @@ Read when placing, registering, refreshing, disabling or removing custom capabil
 
 Resolve the selected workspace and effective configuration home before proposing paths. Workspace scope is the default for repository-specific work; global scope needs the user's approval because other workspaces can consume it.
 
-| Artifact | Workspace | Global default |
-|---|---|---|
-| Server source | `<workspace>/.octocode/mcp/<server-folder>/` | `~/.octocode/mcp/<server-folder>/` |
-| Skill entry | `<workspace>/.octocode/skills/<skill-folder>/SKILL.md` | `~/.octocode/skills/<skill-folder>/SKILL.md` |
-| Server registration | `<workspace>/.octocode/mcp.json` | `~/.octocode/mcp.json` |
+| Artifact            | Workspace                                              | Global default                               |
+| ------------------- | ------------------------------------------------------ | -------------------------------------------- |
+| Server source       | `<workspace>/.octocode/mcp/<server-folder>/`           | `~/.octocode/mcp/<server-folder>/`           |
+| Skill entry         | `<workspace>/.octocode/skills/<skill-folder>/SKILL.md` | `~/.octocode/skills/<skill-folder>/SKILL.md` |
+| Server registration | `<workspace>/.octocode/mcp.json`                       | `~/.octocode/mcp.json`                       |
 
 With OCTOCODE_HOME set, use its `mcp/` and `skills/` children without appending another `.octocode`. Inspect OCTOCODE_CODING_AGENT_DIR and the host's effective configuration destinations too. Preserve legacy skills in `~/.octocode/octocodecode/skills`; report name collisions and the canonical file that wins. Do not migrate, overwrite or delete a legacy copy without approval.
 
@@ -23,4 +23,4 @@ With OCTOCODE_HOME set, use its `mcp/` and `skills/` children without appending 
 - **Future agents:** new sessions must discover the persisted resource; new children inherit the parent's refreshed skill snapshot and need explicit MCP assignment. Existing children keep their captured skill inventory. Do not force new code or instructions into running children; coordinate their completion or an approved restart.
 - **Removal:** identify running consumers, then disable/unassign and stop the owned server before unregistering or deleting approved files. Refresh and verify the advertised tools are gone and calls are rejected; check whether a lower-precedence skill now wins. Retain rollback material and user data within the agreed scope.
 
-Verify from a nested workspace directory when that matters: skill ancestor discovery and MCP configuration lookup need not use identical roots. A shell command in a separate process cannot prove the active session refreshed. If the interface cannot reload, explain the exact remaining user step and report the change as saved, not active.
+Verify from a nested workspace directory when that matters: skill ancestor discovery and MCP configuration lookup need not use identical roots. A shell command in a separate process cannot prove the active session refreshed. Report saved source/configuration, catalog availability, enabled/disabled state and any required reload separately, using the same capability id and approved scope across command and web controls. If the interface cannot reload, explain the exact remaining user step and report the change as saved, not active.

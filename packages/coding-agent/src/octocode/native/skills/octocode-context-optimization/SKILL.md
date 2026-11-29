@@ -1,6 +1,6 @@
 ---
 name: octocode-context-optimization
-description: "Use when the skills listing is large or stale, or skills were added: rewrite their descriptions concisely with `octocode context`, keeping every source point."
+description: "Use when skill listings are large, stale or changed: rewrite descriptions with `octocode context`."
 ---
 
 # Octocode Context Optimization

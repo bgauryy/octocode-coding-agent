@@ -1,6 +1,6 @@
 ---
 name: octocode-subagents
-description: "Use to plan work across several children or stages (retries, checkpoints, rollback), or to design or evaluate an agent. Your first child task delivers it unasked."
+description: "Use to plan child work with retries, checkpoints or rollback, or design and evaluate agents."
 metadata:
   audience: coordinator
 ---

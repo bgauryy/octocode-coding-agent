@@ -9,6 +9,7 @@ import { contentText } from "../../shared/util.ts";
 import { storeUnavailable } from "../errors.ts";
 import type { MemoryStore } from "../store.ts";
 import { type CandidateInput, checkpointCandidates, noticedLines, queueCandidates } from "./candidates.ts";
+import { consolidateDatabase } from "../db-pass/pass.ts";
 import { consolidateDue } from "./consolidation.ts";
 import { fixChecker } from "./defects.ts";
 import { toolFieldMap } from "./stale.ts";
@@ -157,6 +158,11 @@ export function registerMemoryReflection(api: FeatureSetup, options: MemoryRefle
 					timeoutMs,
 					...(signal ? { signal } : {}),
 				},
+				trigger,
+			);
+			await consolidateDatabase(
+				ctx,
+				{ api, store: options.store(ctx), env, small: modelFor(ctx), timeoutMs, ...(signal ? { signal } : {}) },
 				trigger,
 			);
 		} catch (error) {

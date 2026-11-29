@@ -3,6 +3,8 @@ import { agentDbPath, archiveIndexDbPath } from "../../../storage/state-paths.ts
 import { onSegmentWritten } from "../archive.ts";
 import type { Scored } from "../rank/score.ts";
 import type { Filtered, RankFile } from "../rank/scan.ts";
+import { modelCacheDir } from "../vectors/models.ts";
+import { createCoalescer } from "./coalesce.ts";
 import { IndexCancelled, type IndexRequest, IndexService } from "./service.ts";
 
 /**
@@ -22,6 +24,8 @@ interface Running {
 	inline?: IndexService;
 	ready: boolean;
 	pending: Map<number, Pending & { request: IndexRequest }>;
+	/** Embedding requests, answered with vectors (they never run on this thread). */
+	embeds?: Map<number, { resolve(vectors: Float32Array[]): void; reject(error: Error): void }>;
 }
 
 let running: Running | undefined;
@@ -42,6 +46,8 @@ const entry = () =>
 function settleAll(state: Running, error: Error): void {
 	for (const { reject } of state.pending.values()) reject(error);
 	state.pending.clear();
+	for (const { reject } of state.embeds?.values() ?? []) reject(error);
+	state.embeds?.clear();
 }
 
 function start(file: string): Running {
@@ -51,10 +57,22 @@ function start(file: string): Running {
 	state.worker = worker;
 	worker.on(
 		"message",
-		(message: { ready: true } | { id: number; ok: boolean; scored?: Scored; cancelled?: boolean; error?: string }) => {
+		(
+			message:
+				| { ready: true }
+				| { id: number; ok: boolean; scored?: Scored; vectors?: Float32Array[]; cancelled?: boolean; error?: string },
+		) => {
 			if ("ready" in message) {
 				state.ready = true;
 				loadFailure = undefined;
+				return;
+			}
+			const embed = state.embeds?.get(message.id);
+			if (embed) {
+				state.embeds!.delete(message.id);
+				if (message.ok) embed.resolve(message.vectors ?? []);
+				else embed.reject(new Error(message.error));
+				scheduleIdle();
 				return;
 			}
 			const pending = state.pending.get(message.id);
@@ -73,6 +91,8 @@ function start(file: string): Running {
 		}
 		// The worker could not load (a layout without its file): this process runs the index on its own thread.
 		loadFailure = error.message;
+		for (const { reject } of state.embeds?.values() ?? []) reject(error);
+		state.embeds?.clear();
 		const inline: Running = { file, ready: true, inline: new IndexService(file, { yields: true }), pending: new Map() };
 		running ??= inline;
 		for (const [, { request, resolve, reject }] of state.pending) void send(running, request).then(resolve, reject);
@@ -97,7 +117,7 @@ function send(state: Running, request: IndexRequest): Promise<Scored | undefined
 function scheduleIdle(): void {
 	clearTimeout(idle);
 	idle = setTimeout(() => {
-		if (running?.worker && running.pending.size === 0) void closeArchiveIndex();
+		if (running?.worker && running.pending.size === 0 && !running.embeds?.size) void closeArchiveIndex();
 	}, IDLE_MS);
 	idle.unref();
 }
@@ -152,6 +172,25 @@ export async function rankArchive(
 	return scored!;
 }
 
+/**
+ * Embeds `texts` with the local model in the worker, so neither the model nor its download touches this thread. Rejects
+ * when the worker cannot run it (a process that runs the index on its own thread embeds nothing) or the model fails.
+ */
+export function embedInWorker(
+	model: string,
+	texts: readonly string[],
+	kind: "passage" | "query",
+	env: NodeJS.ProcessEnv = process.env,
+): Promise<Float32Array[]> {
+	const state = service(env);
+	if (state.inline || !state.worker) return Promise.reject(new Error("The embedding worker is not available."));
+	const id = nextId++;
+	return new Promise((resolve, reject) => {
+		(state.embeds ??= new Map()).set(id, { resolve, reject });
+		state.worker!.postMessage({ id, embed: { model, cacheDir: modelCacheDir(env), texts: [...texts], kind } });
+	});
+}
+
 /** Indexes what changed among `paths` in the background; `prune` also drops files gone from disk. */
 export function syncArchiveIndex(
 	paths: readonly string[],
@@ -165,13 +204,23 @@ export function syncArchiveIndex(
 	).then(() => undefined);
 }
 
-// A segment written while the index is open is indexed at once; otherwise the next query or startup sync indexes it.
-onSegmentWritten((file) => {
-	if (running) void syncArchiveIndex([file]).catch(() => undefined);
-});
+/**
+ * A segment is indexed when it is written, so a search (a subagent's first included) finds it indexed; the startup sync
+ * only repairs what this missed. Writes in a burst (a compaction writes a segment, a library refresh follows) share one
+ * sync after `SEGMENT_SYNC_DELAY_MS`, so a burst costs one request to the worker, never one per file. The first sync
+ * starts the worker (one thread with its own index connection, stopped after `IDLE_MS` without requests).
+ */
+const SEGMENT_SYNC_DELAY_MS = 300;
+const segmentSyncs = createCoalescer(async (writes: Array<{ file: string; env: NodeJS.ProcessEnv }>) => {
+	const byEnv = new Map<NodeJS.ProcessEnv, string[]>();
+	for (const { file, env } of writes) byEnv.set(env, [...(byEnv.get(env) ?? []), file]);
+	for (const [env, files] of byEnv) await syncArchiveIndex(files, {}, env);
+}, SEGMENT_SYNC_DELAY_MS);
+onSegmentWritten((file, env) => segmentSyncs.add({ file, env }));
 
 /** Stops the worker (or closes the index on this thread) once its queued requests are done. */
 export async function closeArchiveIndex(): Promise<void> {
+	await segmentSyncs.flush();
 	clearTimeout(idle);
 	const state = running;
 	running = undefined;

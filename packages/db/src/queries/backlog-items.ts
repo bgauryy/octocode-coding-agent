@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { allRows, num } from "../rows.ts";
+import { matchExpression, RELEVANCE_CTE } from "./backlog-search.ts";
 
 /** A persisted item, including the joined sequence number of its origin. */
 export interface ItemRow<State extends string> {
@@ -38,10 +39,12 @@ const BOARD_ORDER = `CASE b.state WHEN 'ongoing' THEN 0 WHEN 'todo' THEN 1 WHEN 
 
 /** How a listing is ordered: `board` (state, priority, most recently updated), or newest first by update or creation. */
 export const ITEM_SORTS = ["board", "updated", "created"] as const;
-export type ItemSort = (typeof ITEM_SORTS)[number];
+/** The sorts a caller names, and `relevance` (bm25 of the filter's text, then board order), which a text search uses by default. */
+export type ItemSort = (typeof ITEM_SORTS)[number] | "relevance";
 
 const ORDERS: Record<ItemSort, string> = {
 	board: BOARD_ORDER,
+	relevance: `h.score IS NULL, h.score, ${BOARD_ORDER}`,
 	updated: "b.updated_at DESC, b.seq DESC",
 	created: "b.created_at DESC, b.seq DESC",
 };
@@ -93,7 +96,10 @@ const anyOf = (values: readonly string[], clause: string) =>
 	values.length ? `(${values.map(() => clause).join(" OR ")})` : "0";
 
 /** The `WHERE` clause (aliased `b`) and its arguments for a filter. */
-function whereOf(filter: ItemFilter): { clause: string; args: Array<string | number> } {
+function whereOf(
+	db: DatabaseSync,
+	filter: ItemFilter,
+): { clause: string; args: Array<string | number>; match?: string } {
 	// `closed` is `done` underneath with a close record, but a different state to list: `done` leaves it out.
 	const stored = [...new Set(filter.states.filter((state) => state !== "done" && state !== "closed"))];
 	const clauses = [
@@ -108,15 +114,24 @@ function whereOf(filter: ItemFilter): { clause: string; args: Array<string | num
 		args.push(...values);
 	};
 	const text = filter.text;
+	let match: string | undefined;
 	if (text) {
-		// Every text field matches any substring (so `backlog/store` finds a path); a tag matches only whole (`ui` is not found in `build`), with or without `#`.
-		const like = `%${likeEscape(text)}%`;
-		add(
-			`(${SEARCHED.map((column) => `b.${column} LIKE ? ESCAPE '\\'`).join(" OR ")} OR (' ' || b.tags || ' ') LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM backlog_completions c WHERE c.item = b.id AND c.payload LIKE ? ESCAPE '\\'))`,
-			...SEARCHED.map(() => like),
-			`% ${likeEscape(text.replace(/^#+/, ""))} %`,
-			like,
-		);
+		// Words match in any indexed field (item text, paths, notes, comments, completions); a tag matches only whole (`ui` is not found in `build`), with or without `#`.
+		const tag = `(' ' || b.tags || ' ') LIKE ? ESCAPE '\\'`;
+		const wholeTag = `% ${likeEscape(text.replace(/^#+/, ""))} %`;
+		match = matchExpression(db, text);
+		if (match) {
+			add(`(b.id IN (SELECT rowid FROM backlog_fts WHERE backlog_fts MATCH ?) OR ${tag})`, match, wholeTag);
+		} else {
+			// Without the index (no FTS5) every text field matches any substring.
+			const like = `%${likeEscape(text)}%`;
+			add(
+				`(${SEARCHED.map((column) => `b.${column} LIKE ? ESCAPE '\\'`).join(" OR ")} OR ${tag} OR EXISTS (SELECT 1 FROM backlog_completions c WHERE c.item = b.id AND c.payload LIKE ? ESCAPE '\\'))`,
+				...SEARCHED.map(() => like),
+				wholeTag,
+				like,
+			);
+		}
 	}
 	if (filter.fromItem !== undefined) add("b.from_item = ?", filter.fromItem);
 	if (filter.seqs) add(`b.seq IN (${marks(filter.seqs)})`, ...filter.seqs);
@@ -143,7 +158,7 @@ function whereOf(filter: ItemFilter): { clause: string; args: Array<string | num
 	if (filter.assignees) add(`b.assignee IN (${marks(filter.assignees)})`, ...filter.assignees);
 	if (filter.updatedSince !== undefined) add("b.updated_at >= ?", filter.updatedSince);
 	if (filter.createdSince !== undefined) add("b.created_at >= ?", filter.createdSince);
-	return { clause: where.join(" AND "), args };
+	return { clause: where.join(" AND "), args, ...(match ? { match } : {}) };
 }
 
 /** The numbers among `seqs` whose item in `repo` is done. */
@@ -206,7 +221,7 @@ export function derivedFrom(db: DatabaseSync, rowId: number): ItemRow<string>[] 
 
 /** How many items a filter matches, ignoring any limit. */
 export function countItems(db: DatabaseSync, filter: ItemFilter): number {
-	const { clause, args } = whereOf(filter);
+	const { clause, args } = whereOf(db, filter);
 	return num((db.prepare(`SELECT COUNT(*) AS n FROM backlog b WHERE ${clause}`).get(...args) as { n: number }).n);
 }
 
@@ -220,7 +235,7 @@ export interface ItemStatRow {
 
 /** How many items a filter matches per state, priority and type, in one grouped read. */
 export function statItems(db: DatabaseSync, filter: ItemFilter): ItemStatRow[] {
-	const { clause, args } = whereOf(filter);
+	const { clause, args } = whereOf(db, filter);
 	return allRows<ItemStatRow>(
 		db.prepare(
 			`SELECT CASE WHEN b.state = 'done' AND b.closed IS NOT NULL THEN 'closed' ELSE b.state END AS state, b.priority AS priority, b.type AS type, COUNT(*) AS n FROM backlog b WHERE ${clause} GROUP BY 1, 2, 3`,
@@ -237,9 +252,16 @@ export function listItems(
 	offset: number,
 	sort: ItemSort = "board",
 ): ItemRow<string>[] {
-	const { clause, args } = whereOf(filter);
+	const { clause, args, match } = whereOf(db, filter);
+	// Relevance needs the text's matches to score; without any it is board order.
+	const ranked = sort === "relevance" && match !== undefined;
 	return allRows<ItemRow<string>>(
-		db.prepare(`${SELECT} WHERE ${clause} ORDER BY ${ORDERS[sort]} LIMIT ? OFFSET ?`),
+		db.prepare(
+			ranked
+				? `${RELEVANCE_CTE} ${SELECT} LEFT JOIN h ON h.id = b.id WHERE ${clause} ORDER BY ${ORDERS.relevance} LIMIT ? OFFSET ?`
+				: `${SELECT} WHERE ${clause} ORDER BY ${ORDERS[sort === "relevance" ? "board" : sort]} LIMIT ? OFFSET ?`,
+		),
+		...(ranked ? [match] : []),
 		...args,
 		limit,
 		offset,

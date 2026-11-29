@@ -11,6 +11,9 @@ import { runsLater } from "../file-access.ts";
 import { SHELL_TOOLS } from "../shell.ts";
 import { isNetworkCommand } from "./network.ts";
 
+/** The sink name of text sent to another agent outside this process (`/agents external` prompts, `sendMessage` to another Octocode process): no tool call carries it. */
+export const EXTERNAL_SEND = "external send";
+
 /**
  * Files that run when invoked: scripts by extension, anything under a `bin/` or `scripts/` folder, files make, just and
  * direnv run, and CI workflows. Untrusted text written there is an action waiting to happen, so it stays a sink; any
@@ -45,7 +48,7 @@ export function consequential(
 	workspaceRoot: (cwd: string) => string | undefined,
 ): string[] {
 	if (SHELL_TOOLS.has(toolName)) return [str(input.command) ?? ""];
-	if (toolName === "externalAgent") return input.action === "connect" || input.action === "prompt" ? leaves(input) : [];
+	if (toolName === EXTERNAL_SEND) return leaves(input);
 	// A task is an instruction to an agent with tools of its own.
 	if (toolName === "agent") return leaves(input);
 	const declared = toolEffect(toolName);
@@ -87,7 +90,7 @@ function storesData(target: string, cwd: string, workspaceRoot: (cwd: string) =>
 /** Arguments that leave the machine: the web URL or search query, a browser navigation, a network command. */
 export function egress(toolName: string, input: Record<string, unknown>): string[] {
 	const url = str(input.url);
-	if (toolName === "externalAgent" && input.action === "prompt") return [str(input.text) ?? ""];
+	if (toolName === EXTERNAL_SEND) return [str(input.text) ?? ""];
 	if (toolName === "web") return [url, str(input.query)].filter((value): value is string => value !== undefined);
 	const opened = browserMcpUrls(toolName, input);
 	if (opened.length > 0) return opened;

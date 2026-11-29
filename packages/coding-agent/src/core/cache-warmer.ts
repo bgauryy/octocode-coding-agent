@@ -148,7 +148,7 @@ export class CacheWarmer {
 			);
 			return;
 		}
-		const { ttlMs, layered, history: historyTier } = lifetime;
+		const { ttlMs, layered, writeTier: historyWriteTier } = lifetime;
 		const delayMs = getCacheWarmingDelayMs(ttlMs);
 		if (delayMs === undefined) {
 			this.stop("cache lifetime unavailable");
@@ -159,8 +159,8 @@ export class CacheWarmer {
 			options,
 			isCurrent,
 			ttlMs,
-			historyTier,
-			instructionTokens: layered ? estimateInstructionPrefixTokens(request.context, request.model) : 0,
+			historyWriteTier,
+			instructionTokens: layered ? estimateInstructionPrefixTokens(request.context, request.model, options) : 0,
 			delayMs,
 			refreshDeadlineAt: 0,
 			startedAt: Date.now(),

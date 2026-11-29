@@ -1,5 +1,5 @@
 import { activeRates, type Api, type Model } from "@octocodeai/octocode-ai";
-import { price } from "../../core/cache-warmer/economics.ts";
+import { type CacheWriteTier, price, priceWithCacheRewrite } from "../../core/cache-warmer/economics.ts";
 
 /**
  * Whether compacting at a finished backlog item pays. A compaction frees the history beyond what it keeps; every later
@@ -38,6 +38,8 @@ export interface DoneGainInput {
 	keepTokens: number;
 	/** Whether the provider reads this session's prefix from a cache. */
 	cached: boolean;
+	/** The effective history lifetime determines the price of rewriting the suffix. */
+	historyWriteTier?: CacheWriteTier;
 	model: Model<Api>;
 	/** Estimated recovery content appended after the summary. */
 	restoredTokens?: number;
@@ -72,10 +74,7 @@ export function doneGain(input: DoneGainInput): DoneGain {
 	});
 	const rewrite = kept + summary + recovered;
 	const rewriteCost = input.cached
-		? price(model, {
-				cacheRead: input.fixedTokens,
-				...(activeRates(model.cost).cacheWrite > 0 ? { cacheWrite: rewrite } : { input: rewrite }),
-			}) - read(after)
+		? priceWithCacheRewrite(model, { cacheRead: input.fixedTokens }, rewrite, input.historyWriteTier) - read(after)
 		: 0;
 	const estCost = (summaryCost + Math.max(0, rewriteCost)) * 1e6;
 	return { historyTokens, freed, estCost, estSaving, pays: estSaving * input.expectedRequests > estCost };

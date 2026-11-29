@@ -11,11 +11,14 @@ import { archiveRead, formerMemoryOp } from "../../../shared/archive-operation.t
 import { contentText, textResult } from "../../../shared/util.ts";
 import { sharedAgentDb } from "../../../../storage/database.ts";
 import { agentEvents } from "../../../../../../db/src/api.ts";
+import { resolvePassageId } from "../../../history/passage-id.ts";
 import { historySessions, PAGE_CHARS } from "../../../history/transcripts.ts";
 import { HistoryRepair } from "../../../archive/repair.ts";
 import { repairBeforeRead } from "../../../archive/repair-stamps.ts";
 import { continueLine, nextArchiveCursor, nextPage, readArchiveCursor } from "../../../archive/cursor.ts";
 import { createHistoryTool, pattern } from "./history.ts";
+import { RECORD_DOC_SOURCES } from "./record-docs.ts";
+import { useVectorSettings } from "../../../history/vectors/settings.ts";
 import { scheduleArchiveIndexSync } from "../../../history/index/startup.ts";
 import { getRecord, MAX_RECORDS, OVERVIEW_RECORDS, readRecords } from "../../../archive/reads.ts";
 import { evidenceText, readEvidence } from "../../../archive/evidence.ts";
@@ -82,8 +85,9 @@ const DIAGNOSTIC_SOURCES = ["events", "profile", "terminal"] as const;
  */
 export function registerArchiveTool(api: FeatureSetup, options: { isSubagent?: boolean } = {}): void {
 	const subagent = options.isSubagent === true;
+	useVectorSettings(() => api.settings.get());
 	// One background index sync per main session; subagents of the same workspace share that index.
-	if (!subagent) api.bus.on("session_start", (_event, ctx) => scheduleArchiveIndexSync(ctx.cwd));
+	if (!subagent) api.bus.on("session_start", (_event, ctx) => scheduleArchiveIndexSync(ctx.cwd, RECORD_DOC_SOURCES));
 	const history = createHistoryTool();
 	const { errors: _errors, line: _line, since: _since, ...shared } = history.parameters.properties;
 	const fields = {
@@ -178,6 +182,10 @@ export function registerArchiveTool(api: FeatureSetup, options: { isSubagent?: b
 				// A search hit's anchor (`archive:…`, `transcript:…`) is a get id; record ids are `compaction:` or `session:`.
 				const anchorId = input.id && /^(archive|transcript):/.test(input.id.trim()) ? input.id.trim() : undefined;
 				const anchor = anchorId === undefined ? undefined : parseAnchor(anchorId);
+				// A passage id (a ranked passage with no message anchor) reads its file from just before its first line.
+				const passage = input.id?.trim().startsWith("passage:")
+					? resolvePassageId(input.id.trim(), historySessions(ctx.cwd))
+					: undefined;
 				if (anchorId !== undefined && !anchor)
 					throw new Error("An anchor id looks like archive:<session>/<segment>/<entry> (copy it from a search hit).");
 				// Every source reads query as a regular expression: an invalid one names the fix before any search runs.
@@ -253,7 +261,7 @@ export function registerArchiveTool(api: FeatureSetup, options: { isSubagent?: b
 						reason: input.reason,
 					});
 				}
-				if (op === "get" && input.id) {
+				if (op === "get" && input.id && !passage) {
 					const text = getRecord(ctx.cwd, input.id);
 					const pages = Math.max(1, Math.ceil(text.length / PAGE_CHARS));
 					const shown = Math.min(page, pages);
@@ -268,10 +276,10 @@ export function registerArchiveTool(api: FeatureSetup, options: { isSubagent?: b
 					);
 				}
 				// A file read or an error scan is session history only: its result, with any recovery gap ahead of it.
-				if (input.file || input.errors) {
+				if (input.file || input.errors || passage) {
 					const result = await history.execute(
 						callId,
-						historyCall({ ...input, page, scan: from.scan }),
+						historyCall({ ...input, ...(passage ? { id: undefined, ...passage } : {}), page, scan: from.scan }),
 						signal,
 						onUpdate,
 						ctx,

@@ -1,7 +1,12 @@
+import { runToolCall } from "@octocodeai/octocode-agent-core";
+import { fauxAssistantMessage } from "@octocodeai/octocode-ai";
 import { Type } from "typebox";
 import { describe, expect, it } from "vitest";
+import { wrapToolDefinition } from "../../src/core/tools/tool-definition-wrapper.ts";
 import { agentSurface } from "../../src/octocode/native/tools/agent/tool.ts";
 import { withNativePermissionOwners } from "../../src/octocode/permission/native-tools.ts";
+import { evaluateSourcePolicy } from "../../src/octocode/permission/source-policy.ts";
+import { parseSourcePolicy } from "../../src/octocode/permission/source-policy/rules.ts";
 import { fakeCtx, fakeHost, rendered, theme } from "./fake-host.ts";
 
 /** The real unified tool over a fake task mode that records when each spawn starts and ends. */
@@ -15,7 +20,7 @@ function unified() {
 		label: "task",
 		description: "task",
 		parameters: Type.Object({
-			goal: Type.String(),
+			goal: Type.Optional(Type.String()),
 			task: Type.String(),
 			background: Type.Optional(Type.Boolean()),
 			profile: Type.Optional(Type.String()),
@@ -40,12 +45,51 @@ function unified() {
 	const tool = fake.tools.get("agent")!;
 	const run = (params: Record<string, unknown>) =>
 		tool.execute("call1", { reason: "batch", ...params }, undefined, undefined, fakeCtx({ cwd: process.cwd() }));
-	return { tool, run, log };
+	const wrapped = wrapToolDefinition(tool, () => fakeCtx({ cwd: process.cwd() }) as never);
+	const call = (args: Parameters<typeof runToolCall>[0]["arguments"]) =>
+		runToolCall(
+			{ type: "toolCall", id: "call1", name: "agent", arguments: args },
+			{
+				tools: [wrapped],
+				context: { messages: [], tools: [wrapped] },
+				assistantMessage: fauxAssistantMessage("Start the tasks"),
+			},
+		);
+	return { tool, run, call, log };
 }
 
 const text = (result: { content: { text: string }[] }) => result.content.map((part) => part.text).join("\n");
 
 describe("agent task batch", () => {
+	it("admits tasks with individual briefs through the agent loop", async () => {
+		const { call, log } = unified();
+		const valid = await call({
+			tasks: [
+				{ goal: "one", task: "first" },
+				{ goal: "two", task: "second" },
+			],
+		});
+		expect(valid.isError, JSON.stringify(valid.result.content)).toBe(false);
+		expect(log.map((entry) => entry.input.task)).toEqual(["first", "second"]);
+		const missing = await call({ reason: "try", goal: "missing brief" });
+		expect(missing.isError).toBe(true);
+		expect(log).toHaveLength(2);
+	});
+
+	it("evaluates source permission rules against each task's resolved profile", () => {
+		const source = { path: "/home/test/.claude/settings.json", anchor: "/home/test/.claude" };
+		const policy = parseSourcePolicy({ permissions: { allow: ["Agent(scout)"], deny: ["Agent(coder)"] } }, source);
+		const decision = (input: Record<string, unknown>) =>
+			evaluateSourcePolicy(policy, { toolCallId: "call1", toolName: "agent", input, active: true }, "/work").decision;
+		expect(decision({ profile: "scout", tasks: [{ task: "first" }, { task: "second" }] })).toBe("allow");
+		expect(decision({ profile: "scout", tasks: [{ task: "first" }, { task: "second", profile: "reviewer" }] })).toBe(
+			"none",
+		);
+		expect(decision({ profile: "scout", tasks: [{ task: "first" }, { task: "second", profile: "coder" }] })).toBe(
+			"deny",
+		);
+	});
+
 	it("starts background entries concurrently and lists both ids", async () => {
 		const { run, log } = unified();
 		const result = await run({

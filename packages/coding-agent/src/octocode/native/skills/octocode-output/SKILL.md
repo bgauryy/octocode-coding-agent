@@ -1,13 +1,13 @@
 ---
 name: octocode-output
-description: "Use when a reply carries structured data: a comparison, measurements, a flow, a hierarchy or several parts' status. Picks its table, tree or diagram and the state marks."
+description: "Use for structured replies: choose the right table, tree or diagram and state marks."
 ---
 
 # Output shape
 
 After the reply's opening (communication policy), the shapes below carry the details that follow, only those the next decision needs. When status leads, give it in plain lines (done, running or blocked; while work runs, what runs and what will wake the agent).
 
-Form follows the data's shape, within 100 columns:
+Match the data's shape and the user's format preferences. Keep terminal output within the available width; use 100 columns when it is unknown:
 
 | Data                  | Form                                                                                            |
 | --------------------- | ----------------------------------------------------------------------------------------------- |
@@ -15,8 +15,8 @@ Form follows the data's shape, within 100 columns:
 | branches              | decision tree                                                                                   |
 | hierarchy             | tree                                                                                            |
 | comparison or numbers | table of short cells, units in headers, numbers right-aligned                                   |
-| sizes or shares       | table plus a █ bar per row                                                                      |
-| status of parts       | table with a state mark and the next step                                                       |
+| sizes or shares       | table; add bars when they help compare magnitudes                                               |
+| status of parts       | table with a plain status and the next step                                                     |
 | procedure             | numbered commands                                                                               |
 | simple answer         | a sentence                                                                                      |
 
@@ -25,8 +25,6 @@ Form follows the data's shape, within 100 columns:
 - Fence code with its language and logs as `text`; keep commands and link targets exact.
 - Name things first; add an id only when the reader needs it (stream idle timeout, B561); code spans only for text to copy or search.
 
-## Marks
+## Status and emphasis
 
-- State marks are fixed and say a fact: 🟢 done or passed, 🔴 failed, ⏳ waiting or running, ⚠️ needs the user. Never swap them for another mark.
-- 🔍 goes next to a task or finding that came from research (code, repository, GitHub, packages, docs, web, archive).
-- Tone marks set the tone of a section or row, beside the state mark and never instead of it. Write the width-safe glyphs: ≋ calm, good news, a plain note or something in motion; ▲ caution, a workaround or trade-off; ◆ a risk or problem. One per section or row; none where the tone is neutral. Write the sea emoji (🐚 calm, 🌊 in motion, 🦀 caution, 🦈 risk) only when the user asks for them or the conversation already uses them.
+Use plain status words by default: done, failed, running, waiting or needs input. Optional symbols must fit the user's preferences and renderer, and accompany the words so color or a glyph never carries the only meaning. Omit decorative marks and research badges; cite the evidence itself. Keep machine-consumed outcome words and identifiers exact.

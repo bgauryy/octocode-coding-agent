@@ -50,6 +50,8 @@ const team: Member[] = [
 const rowOf = (lines: string[], id: string) => lines.find((line) => line.includes(id))!;
 /** The detail line under an agent's row: open rows show it right below. */
 const detailOf = (lines: string[], id: string) => lines[lines.findIndex((line) => line.includes(id)) + 1];
+const edge = (width: number, left: string, right: string) =>
+	`${left}${" ".repeat(width - visibleWidth(left) - visibleWidth(right))}${right}`;
 const separators = (line: string) => {
 	const cells: number[] = [];
 	for (let at = line.indexOf(" · "); at >= 0; at = line.indexOf(" · ", at + 1))
@@ -69,60 +71,59 @@ describe("agents panel rows", () => {
 		expect(lines.join("\n")).not.toMatch(/working|idle|≈\$0\.00/);
 	});
 
-	it("shows who, goal and action on the row; role, model, spend, tokens, cache, tools and locks on the open detail line", () => {
+	it("shows who, goal, time and tokens on the head; detail and activity stay on separate rows below", () => {
 		const lines = widgetLines(team, "tidal-whale", NOW, theme, 200);
 		expect(rowOf(lines, "inky-kraken")).toBe(
-			" ├ ⏺ inky-kraken  · Checking vision routing refusal                  › localSearch vision_route",
+			edge(200, " ├ ⏺ inky-kraken [researcher]  · Checking vision routing refusal", "4m49s · 46.1k tok"),
 		);
-		expect(rowOf(lines, "plucky-otter")).toContain(
-			"Checking timeout handling in serve_client.rs ✉ 1 › localFetch serve_client.rs",
-		);
+		expect(rowOf(lines, "plucky-otter")).toContain("Checking timeout handling in serve_client.rs ✉ 1");
+		expect(rowOf(lines, "plucky-otter")).toMatch(/ {2}4m49s · 74.4k tok$/);
+		expect(rowOf(lines, "plucky-otter")).not.toContain("localFetch");
 		expect(detailOf(lines, "inky-kraken")).toBe(
-			` │   researcher · claude-sonnet-4-5${" ".repeat(110)}4m49s · ≈$0.41 · 46.1k tok · 74% cached · 14 tool calls`,
+			edge(200, " │   claude-sonnet-4-5", "≈$0.41 · 74% cached · 14 tool calls"),
 		);
 		expect(detailOf(lines, "brave-squid")).toBe(
-			`     general · claude-sonnet-4-5${" ".repeat(105)}4m49s · ≈$0.41 · 46.1k tok · 74% cached · 3 tool calls · 1 lock`,
+			edge(200, "     claude-sonnet-4-5", "≈$0.41 · 74% cached · 3 tool calls · 1 lock"),
 		);
+		const detailAt = lines.indexOf(detailOf(lines, "inky-kraken"));
+		expect(lines[detailAt + 1]).toMatch(/^ │ +↳ localSearch vision_route$/);
 		expect(lines.join("\n")).not.toContain("anthropic/");
 	});
 
 	it("starts the detail line under the name: the tree line continues beside it, blank under the last agent", () => {
 		const lines = widgetLines(team, "tidal-whale", NOW, theme, 120);
-		expect(detailOf(lines, "inky-kraken")).toMatch(/^ │ {3}researcher · claude-sonnet/);
-		expect(detailOf(lines, "brave-squid")).toMatch(/^ {5}general · claude-sonnet/);
+		expect(detailOf(lines, "inky-kraken")).toMatch(/^ │ {3}claude-sonnet/);
+		expect(detailOf(lines, "brave-squid")).toMatch(/^ {5}claude-sonnet/);
 	});
 
-	it("keeps name, goal and messages on the row from 60 to 120 columns, the role and spend on the detail line; the action moves below, then tool calls and the cached share give way", () => {
+	it("keeps head-row goals, messages, time and tokens from 60 to 120 columns while detail cells give way", () => {
 		for (const width of [60, 70, 80, 90, 120]) {
 			const lines = widgetLines(team, "tidal-whale", NOW, theme, width);
 			expect(lines.every((line) => visibleWidth(line) <= width)).toBe(true);
 			for (const id of ["inky-kraken", "plucky-otter", "brave-squid"]) {
-				expect(rowOf(lines, id)).toMatch(new RegExp(`^ [├└] [⏺○] ${id} +· (Checking|Searching) `));
-				expect(rowOf(lines, id)).not.toMatch(/researcher|general|4m49s|≈\$/);
-				// The time is the first of the spend cells to give way, then the cost; the model, tokens and locks stay whole.
-				expect(detailOf(lines, id)).toMatch(
-					width > 60
-						? /^ [│ ] {3}(researcher|general) · claude-sonnet-4-5 .*4m49s · ≈\$0\.41 · [\d.]+k tok/
-						: /^ [│ ] {3}(researcher|general) · claude-sonnet-4-5 +(≈\$0\.41 · )?[\d.]+k tok( · 1 lock)?$/,
-				);
+				expect(rowOf(lines, id)).toMatch(new RegExp(`^ [├└] [⏺○] ${id} \\[(researcher|general)\\] +· [A-Z]`));
+				expect(rowOf(lines, id)).toMatch(new RegExp(` {2}4m49s · ${id === "plucky-otter" ? "74.4k" : "46.1k"} tok$`));
+				expect(rowOf(lines, id)).not.toMatch(/≈\$|local(Search|Fetch)/);
+				expect(detailOf(lines, id)).toMatch(/^ [│ ] {3}claude-sonnet-4-5/);
+				expect(detailOf(lines, id)).not.toMatch(/4m49s|46.1k tok|74.4k tok/);
 			}
 			expect(rowOf(lines, "plucky-otter")).toContain("✉ 1");
 			expect(lines.join("\n")).toContain("localFetch serve_client.rs");
 		}
 		const at = (width: number) => widgetLines(team, "tidal-whale", NOW, theme, width);
-		expect(rowOf(at(120), "inky-kraken")).toContain("› localSearch vision_route");
-		expect(rowOf(at(80), "inky-kraken")).toContain("› localSearch vision_route");
-		// It moves to a ↳ line under the goal column, which keeps room for it.
-		expect(at(60).some((line) => /^ │ +↳ localSearch vision_route$/.test(line))).toBe(true);
-		expect(rowOf(at(60), "inky-kraken")).toBe(" ├ ⏺ inky-kraken  · Checking vision routing refusal");
-		// The detail line: tool calls leave first, then the cached share, then the time, so no cell is cut.
+		for (const width of [120, 80, 60]) {
+			expect(rowOf(at(width), "inky-kraken")).not.toContain("localSearch");
+			expect(at(width).some((line) => /^ │ +↳ localSearch vision_route$/.test(line))).toBe(true);
+		}
+		expect(rowOf(at(60), "inky-kraken")).toMatch(
+			/^ ├ ⏺ inky-kraken \[researcher\] {2}· Check.*… {2}4m49s · 46.1k tok$/,
+		);
 		expect(detailOf(at(80), "inky-kraken")).toBe(
-			" │   researcher · claude-sonnet-4-5      4m49s · ≈$0.41 · 46.1k tok · 74% cached",
+			edge(80, " │   claude-sonnet-4-5", "≈$0.41 · 74% cached · 14 tool calls"),
 		);
-		expect(detailOf(at(70), "inky-kraken")).toBe(
-			" │   researcher · claude-sonnet-4-5         4m49s · ≈$0.41 · 46.1k tok",
+		expect(detailOf(at(60), "inky-kraken")).toBe(
+			edge(60, " │   claude-sonnet-4-5", "≈$0.41 · 74% cached · 14 tool calls"),
 		);
-		expect(detailOf(at(60), "inky-kraken")).toBe(" │   researcher · claude-sonnet-4-5       ≈$0.41 · 46.1k tok");
 	});
 
 	it("lines up every column down the list", () => {
@@ -161,6 +162,8 @@ describe("token count of a row", () => {
 			200,
 		);
 		// 1M new prompt tokens + 200k output; 9M of the 10M prompt tokens were cache reads.
-		expect(detailOf(lines, "x-0001")).toContain("1.2M tok · 90% cached · ");
+		expect(rowOf(lines, "x-0001")).toMatch(/ {2}4m49s · 1.2M tok$/);
+		expect(detailOf(lines, "x-0001")).toContain("90% cached");
+		expect(detailOf(lines, "x-0001")).not.toContain("1.2M tok");
 	});
 });

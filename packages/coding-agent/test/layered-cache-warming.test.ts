@@ -1,4 +1,6 @@
 import { type AssistantMessageEventStream, type Model, normalizeContext, type Usage } from "@octocodeai/octocode-ai";
+import { charsToTokens } from "@octocodeai/octocode-ai/utils/estimate";
+import { Type } from "typebox";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CacheWarmer, getPromptCacheLifetime, getPromptCacheTtlMs } from "../src/core/cache-warmer.ts";
 import { estimateInstructionPrefixTokens } from "../src/core/cache-warmer/economics.ts";
@@ -82,12 +84,20 @@ describe("layered cache warming", () => {
 			ttlMs: 3600000,
 			layered: false,
 			history: "long",
+			writeTier: "1h",
 		});
 		expect(getPromptCacheTtlMs(model, { cacheRetention: "none", instructionCacheRetention: "long" })).toBeUndefined();
 		expect(getPromptCacheTtlMs(model, { env: { OCTOCODE_CACHE_RETENTION: "none" } })).toBeUndefined();
 		expect(getPromptCacheTtlMs(model, { cacheRetention: "short", instructionCacheRetention: "none" })).toBe(300_000);
 		// Adapters send long history behind short instructions at 5m, so that is the entry to keep.
 		expect(getPromptCacheTtlMs(model, { cacheRetention: "long", instructionCacheRetention: "short" })).toBe(300_000);
+	});
+	it("uses the adapter's one-hour write charge with a custom scheduling lifetime", () => {
+		const custom = { ...model, promptCache: { short: 300, long: 1800 } };
+		expect(getPromptCacheLifetime(custom, { cacheRetention: "long" })).toMatchObject({
+			ttlMs: 1_800_000,
+			writeTier: "1h",
+		});
 	});
 	it("prices a miss as the history alone, since the instruction prefix outlives it", () => {
 		const systemPrompt = "x".repeat(30_000);
@@ -115,5 +125,46 @@ describe("layered cache warming", () => {
 		onlyInstructions.start({ model, context, options: layered }, () => true);
 		expect(onlyInstructions.status.decision).toMatchObject({ missCost: 0, economicsAvailable: true, action: "stop" });
 		onlyInstructions.cancel();
+	});
+
+	it("prices a large volatile tail and later instruction updates as expiring history", () => {
+		vi.useFakeTimers();
+		const context = normalizeContext({
+			messages: [
+				{ role: "system", content: "x".repeat(7_500), sections: { cwd: "x".repeat(45_000) }, timestamp: 0 },
+				{ role: "user", content: "task", timestamp: 1 },
+				{ role: "system", content: "x".repeat(45_000), timestamp: 2 },
+				{ role: "user", content: "continue", timestamp: 3 },
+			],
+		});
+		const split = warmer(70_000);
+		split.start({ model, context, options: layered }, () => true);
+		expect(split.status.decision?.missCost).toBeCloseTo(((70_000 - 3_001) * (1.25 - 0.1)) / 1e6, 9);
+		split.cancel();
+	});
+
+	it("excludes the workspace block when role-variant tools and two history anchors use its slot", () => {
+		const leading = {
+			role: "system" as const,
+			content: "b".repeat(2_500),
+			sections: { work: "s".repeat(2_500), project_context: "p".repeat(50_000), cwd: "/tmp/work" },
+			toolsAdded: ["read", "agent"].map((name) => ({
+				name,
+				description: name,
+				parameters: Type.Object({}),
+			})),
+			timestamp: 0,
+		};
+		const task = { role: "user" as const, content: "task", timestamp: 1 };
+		const options = { ...layered, roleVariantTools: new Set(["agent"]) };
+		const short = estimateInstructionPrefixTokens({ messages: [leading, task] }, model, options);
+		const long = estimateInstructionPrefixTokens(
+			{ messages: [leading, task, { ...task, content: "new evidence", timestamp: 3 }] },
+			model,
+			options,
+		);
+		const toolChars = JSON.stringify(leading.toolsAdded).length;
+		expect(short).toBe(charsToTokens(toolChars + 55_006, model));
+		expect(long).toBe(charsToTokens(toolChars + 5_004, model));
 	});
 });

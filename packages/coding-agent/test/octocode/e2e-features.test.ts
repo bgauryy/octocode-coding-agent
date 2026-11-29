@@ -73,9 +73,10 @@ const calls =
 	(...toolCalls: ReturnType<typeof fauxToolCall>[]) =>
 	() =>
 		fauxAssistantMessage(toolCalls, { stopReason: "toolUse" });
-/** The flat `agent` call: `type` and that type's fields at the top level. */
-const agentCall = (type: "task" | "coordinate" | "message", fields: Parameters<typeof fauxToolCall>[1]) =>
-	nativeCall("agent", { type, ...fields });
+/** A call of the agent family: `agent` starts a task; `coordinate` and `sendMessage` are tools of their own. */
+const AGENT_TOOLS = { task: "agent", coordinate: "coordinate", message: "sendMessage" } as const;
+const agentCall = (kind: keyof typeof AGENT_TOOLS, fields: Parameters<typeof fauxToolCall>[1]) =>
+	nativeCall(AGENT_TOOLS[kind], fields);
 const say = (text: string) => () => fauxAssistantMessage(text);
 type Reply = () => ReturnType<typeof fauxAssistantMessage>;
 
@@ -264,7 +265,7 @@ describe("Native features through the SDK", () => {
 		// CLI's own output is the result, a warning when it exits with an error. No case here may sign in for real.
 		await session.prompt("/octocode --version");
 		expect(ui.notes.at(-1)).toMatchObject({
-			message: expect.stringMatching(/^octocode \d+\.\d+\.\d+(\+[0-9A-Za-z.-]+)?$/),
+			message: expect.stringMatching(/^octocode-mcp \d+\.\d+\.\d+(\+[0-9A-Za-z.-]+)?$/),
 			type: "info",
 		});
 		// An unknown option still goes to the CLI (only an unknown first word that is not an option becomes a prompt).
@@ -440,7 +441,7 @@ describe("Native features through the SDK", () => {
 		const t = await run("delegate", [
 			calls(
 				agentCall("task", { goal: "check things", task: "report facts", profile: "researcher" }),
-				agentCall("task", { goal: "check things", task: "edit in a worktree", isolate: true }),
+				agentCall("task", { goal: "check things", task: "edit in a worktree", isolate: "worktree" }),
 			),
 			say("done"),
 		]);

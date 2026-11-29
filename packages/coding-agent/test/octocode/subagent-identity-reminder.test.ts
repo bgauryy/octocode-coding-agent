@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
 	assignmentText,
-	inactiveAssignmentSkills,
 	IDENTITY_ENTRY,
 	IDENTITY_REMINDER_TYPE,
 	registerIdentityReminder,
 	SUBAGENT_ASSIGNMENT_ENV,
 } from "../../src/octocode/subagents/identity-reminder.ts";
+import { inactiveAssignmentSkills } from "../../src/octocode/shared/identity-record.ts";
 import { childTaskInput } from "../../src/octocode/subagents/task-text.ts";
 import { identityBlock, withIdentity } from "../../src/octocode/native/prompts/task.ts";
 import { AGENT_ID_ENV } from "../../src/octocode/team/store/env.ts";
@@ -17,6 +17,7 @@ type Handler = (event: unknown, ctx: unknown) => Promise<unknown>;
 /** A child session as the reminder sees it: its branch of entries, the handlers it registered and what it sent. */
 function child(env: NodeJS.ProcessEnv, sendError?: Error, rejects = false) {
 	const branch: Array<{ type: string; customType?: string; data?: unknown }> = [];
+	const kept: unknown[] = [];
 	const handlers = new Map<string, Handler>();
 	const sent: Array<{ message: Record<string, unknown>; options: unknown }> = [];
 	const api = asSetup({
@@ -33,10 +34,16 @@ function child(env: NodeJS.ProcessEnv, sendError?: Error, rejects = false) {
 	registerIdentityReminder(api, env);
 	const ctx = {
 		getSystemPrompt: () => "",
-		sessionManager: { getBranch: () => branch, buildSessionProjection: () => ({ entries: [] }) },
+		sessionManager: {
+			getBranch: () => branch,
+			buildSessionProjection: () => ({
+				entries: kept.map((message, index) => ({ sourceEntry: { id: String(index) }, messages: [message] })),
+			}),
+		},
 	};
 	return {
 		branch,
+		kept,
 		sent,
 		emit: (name: string) => handlers.get(name)?.({}, ctx),
 		add: (entry: { type: string; customType?: string; data?: unknown }) => branch.push(entry),
@@ -88,6 +95,19 @@ describe("child identity reminder after compaction", () => {
 		expect(inactiveAssignmentSkills(current.branch as never)).toEqual(new Set(["required"]));
 		await current.emit("session_compact");
 		expect(current.sent.at(-1)?.message.content).toBe("Next task");
+	});
+
+	it("deduplicates the exact required snapshot even when a different revision of the same skill is retained", async () => {
+		const old = '<skill name="review" location="/snapshot/SKILL.md">\nOld rules.\n</skill>';
+		const current = old.replace("Old rules.", "New rules.");
+		const session = child({ [AGENT_ID_ENV]: "kid", [SUBAGENT_ASSIGNMENT_ENV]: current });
+		await session.emit("session_start");
+		session.kept.push({ role: "user", content: old });
+		await session.emit("session_compact");
+		expect(session.sent.at(-1)?.message.content).toContain("New rules.");
+		session.kept.push({ role: "user", content: current });
+		await session.emit("session_compact");
+		expect(session.sent.at(-1)?.message.content).not.toContain("New rules.");
 	});
 
 	it("records each new assignment once and re-sends the latest after a compaction, hidden at the tail", async () => {

@@ -47,7 +47,7 @@ export interface CandidateInput {
 
 /** Every candidate of the repository, newest first: pending and quarantined. */
 export function listCandidates(store: Pick<MemoryStore, "list">): Memory[] {
-	return store.list("project", CANDIDATE_SCAN).filter(isCandidate);
+	return store.list("project", CANDIDATE_SCAN, { show: "candidates" }).filter(isCandidate);
 }
 
 /** The candidates a pass may use: newest first, the quarantined left out. */

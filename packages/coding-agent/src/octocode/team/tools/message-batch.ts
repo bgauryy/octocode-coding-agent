@@ -1,5 +1,5 @@
 import { errorMessage, isRecord } from "@octocodeai/octocode-contracts/guards";
-import type { ToolDefinition } from "../../../../core/features/index.ts";
+import type { ToolDefinition } from "../../../core/features/index.ts";
 
 type Result = Awaited<ReturnType<ToolDefinition["execute"]>>;
 type Fields = Record<string, unknown>;

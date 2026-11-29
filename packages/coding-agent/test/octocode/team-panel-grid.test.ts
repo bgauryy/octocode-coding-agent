@@ -97,6 +97,9 @@ const finished: Finished[] = [
 const scene = (width: number, rows?: number, expanded?: "all") =>
 	widgetLines([main, squid, mantle, ...peers], ME, NOW, theme, width, [message], rows, finished, [], true, expanded);
 
+const edge = (width: number, left: string, right: string) =>
+	`${left}${" ".repeat(width - visibleWidth(left) - visibleWidth(right))}${right}`;
+
 /** Where each ` · ` starts on a line, in terminal cells. */
 const separators = (line: string) => {
 	const cells: number[] = [];
@@ -108,77 +111,95 @@ const separators = (line: string) => {
 const heads = (lines: string[]) => lines.filter((line) => /^ (🦑|[├└│ ]*[├└] )/.test(line));
 
 const AT_80 = [
-	" 🦑 jolly-seahorse ⏺ · TUI redesign RFC            › agent: spawn researcher",
-	" ├ ⏺ snappy-mantle   · B657+B658: remove extensio…",
-	// A cut by the terminal's edge resets the style around its ellipsis.
-	" │   ↳ shell: ls .octocode/tmp/dd-myfile-with-a-long-name/output",
+	" 🦑 jolly-seahorse ⏺             · TUI redesign RFC",
+	" │                                 ↳ agent: spawn researcher",
+	" ├ ⏺ snappy-mantle [implementer] · B657+B658: remove extensio…  18m30s · 66k tok",
 	" │   ✉ #850 ↩#848 → other-peer · awaiting reply · 12s ago",
 	' │     "Do you still hold src/octocode/team/panel/rows.ts? I need to change',
 	' │      the grid helpers and the tree prefix; reply with a time or release it."',
-	" ├ ◉ brave-otter     · Count footer parts",
+	" ├ ◉ brave-otter [general]       · Count footer parts           18m20s · 66k tok",
 	" │   ↳ Footer has 14 parts; 3 duplicate token counts",
-	" └ ◐ cheeky-squid    · Panel row audit",
+	" └ ◐ cheeky-squid [researcher]   · Panel row audit                  5m · 66k tok",
 	"     ↳ waits for your approval",
 	"   peers",
-	" 🦑 other-peer ⏺     · peer session A",
-	" 🦑 second-peer ○    · peer session B",
+	" 🦑 other-peer ⏺                 · peer session A               41m02s · 66k tok",
+	" 🦑 second-peer ○                · peer session B                3m10s · 66k tok",
 ];
 const AT_120 = [
-	" 🦑 jolly-seahorse ⏺ · TUI redesign RFC                                            › agent: spawn researcher",
-	" ├ ⏺ snappy-mantle   · B657+B658: remove extension surface and llama.cpp leftovers",
-	" │                     ↳ shell: ls .octocode/tmp/dd-myfile-with-a-long-name/output",
+	" 🦑 jolly-seahorse ⏺             · TUI redesign RFC",
+	" │                                 ↳ agent: spawn researcher",
+	" ├ ⏺ snappy-mantle [implementer] · B657+B658: remove extension surface and llama.cpp leftovers          18m30s · 66k tok",
 	" │   ✉ #850 ↩#848 → other-peer · awaiting reply · 12s ago",
 	' │     "Do you still hold src/octocode/team/panel/rows.ts? I need to change the grid helpers and',
 	' │      the tree prefix; reply with a time or release it."',
-	" ├ ◉ brave-otter     · Count footer parts",
+	" ├ ◉ brave-otter [general]       · Count footer parts                                                   18m20s · 66k tok",
 	" │   ↳ Footer has 14 parts; 3 duplicate token counts",
-	" └ ◐ cheeky-squid    · Panel row audit",
+	" └ ◐ cheeky-squid [researcher]   · Panel row audit                                                          5m · 66k tok",
 	"     ↳ waits for your approval",
 	"   peers",
-	" 🦑 other-peer ⏺     · peer session A",
-	" 🦑 second-peer ○    · peer session B",
+	" 🦑 other-peer ⏺                 · peer session A                                                       41m02s · 66k tok",
+	" 🦑 second-peer ○                · peer session B                                                        3m10s · 66k tok",
 ];
-/** Each agent's detail line (role and model, then time, cost and usage at the edge), shown under its row when open. */
+/** Each agent's detail line, without the time and tokens already on its head row. */
+const detail = (width: number, left: string, cost: string) => edge(width, left, `${cost} · 94% cached · 12 tool calls`);
 const DETAILS_80 = {
-	"snappy-mantle": " │   implementer · claude-opus-4-5:high   18m30s · ≈$1.12 · 66k tok · 94% cached",
-	"brave-otter": " │   general · claude-haiku-4-5:low       18m20s · ≈$0.02 · 66k tok · 94% cached",
-	"cheeky-squid": "     researcher · claude-sonnet-4-5:medium    5m · ≈$0.31 · 66k tok · 94% cached",
+	"snappy-mantle": detail(80, " │   claude-opus-4-5:high", "≈$1.12"),
+	"brave-otter": detail(80, " │   claude-haiku-4-5:low", "≈$0.02"),
+	"cheeky-squid": detail(80, "     claude-sonnet-4-5:medium", "≈$0.31"),
 };
 const DETAILS_120 = {
-	"snappy-mantle": ` │   implementer · claude-opus-4-5:high${" ".repeat(27)}18m30s · ≈$1.12 · 66k tok · 94% cached · 12 tool calls`,
-	"brave-otter": ` │   general · claude-haiku-4-5:low${" ".repeat(31)}18m20s · ≈$0.02 · 66k tok · 94% cached · 12 tool calls`,
-	"cheeky-squid": `     researcher · claude-sonnet-4-5:medium${" ".repeat(28)}5m · ≈$0.31 · 66k tok · 94% cached · 12 tool calls`,
+	"snappy-mantle": detail(120, " │   claude-opus-4-5:high", "≈$1.12"),
+	"brave-otter": detail(120, " │   claude-haiku-4-5:low", "≈$0.02"),
+	"cheeky-squid": detail(120, "     claude-sonnet-4-5:medium", "≈$0.31"),
 };
-/** `mockup` with every agent's detail line open: each goes right under its agent's grid row. */
-const opened = (mockup: string[], details: Record<string, string>) =>
-	mockup.flatMap((line) => {
-		const id = Object.keys(details).find((each) => line.includes(` ${each} `));
-		return id ? [line, details[id]] : [line];
-	});
+/** Every agent's detail and activity goes directly under its head row when open. */
+const opened = (mockup: string[], details: Record<string, string>, activity: string) =>
+	mockup
+		// The expanded rows use the message-body budget; the waiting header and reason stay.
+		.filter((line) => !line.includes('"Do you still hold') && !line.includes("the tree prefix; reply with a time"))
+		.flatMap((line) => {
+			const id = Object.keys(details).find((each) => line.includes(` ${each} `));
+			return id ? [line, details[id], ...(id === "snappy-mantle" ? [activity] : [])] : [line];
+		});
 
 describe("agents panel grid (panel.md §4 mockups)", () => {
-	it("reproduces the 80-column mockup: an action too long for its row and the reasons on ↳ lines, role, time and cost on the open detail line", () => {
+	it("reproduces the 80-column mockup with head-row usage and expanded detail and activity", () => {
 		expect(scene(80)).toEqual(AT_80);
-		expect(scene(80, undefined, "all")).toEqual(opened(AT_80, DETAILS_80));
+		expect(scene(80, undefined, "all")).toEqual(
+			opened(AT_80, DETAILS_80, " │   ↳ shell: ls .octocode/tmp/dd-myfile-with-a-long-name/output"),
+		);
 	});
 
-	it("reproduces the 120-column mockup: an action inline when it fits whole, else under the goal column", () => {
+	it("reproduces the 120-column mockup without joining activity to the goal", () => {
 		expect(scene(120)).toEqual(AT_120);
-		expect(scene(120, undefined, "all")).toEqual(opened(AT_120, DETAILS_120));
+		expect(scene(120, undefined, "all")).toEqual(
+			opened(
+				AT_120,
+				DETAILS_120,
+				" │                                 ↳ shell: ls .octocode/tmp/dd-myfile-with-a-long-name/output",
+			),
+		);
 	});
 
-	it("reproduces the 200-column mockup: the action stays inline, time, cost, tokens and the cached share at the edge of the open detail line", () => {
+	it("reproduces the 200-column mockup with usage on the head and remaining spend below", () => {
 		const lines = scene(200);
-		expect(lines[0]).toBe(` 🦑 jolly-seahorse ⏺ · TUI redesign RFC${" ".repeat(44)}› agent: spawn researcher`);
-		expect(lines[1]).toBe(
-			" ├ ⏺ snappy-mantle   · B657+B658: remove extension surface and llama.cpp leftovers › shell: ls .octocode/tmp/dd-myfile-with-a-long-name/output",
+		expect(lines[0]).toBe(" 🦑 jolly-seahorse ⏺             · TUI redesign RFC");
+		expect(lines[1]).toBe(" │                                 ↳ agent: spawn researcher");
+		expect(lines[2]).toBe(
+			edge(
+				200,
+				" ├ ⏺ snappy-mantle [implementer] · B657+B658: remove extension surface and llama.cpp leftovers",
+				"18m30s · 66k tok",
+			),
 		);
 		expect(lines.join("\n")).not.toContain("↳ shell:");
 		const open = scene(200, undefined, "all");
 		expect(open[0]).toBe(lines[0]);
 		expect(open[1]).toBe(lines[1]);
-		expect(open[2]).toBe(
-			` │   implementer · claude-opus-4-5:high${" ".repeat(107)}18m30s · ≈$1.12 · 66k tok · 94% cached · 12 tool calls`,
+		expect(open[2]).toBe(lines[2]);
+		expect(open[3]).toBe(detail(200, " │   claude-opus-4-5:high", "≈$1.12"));
+		expect(open[4]).toBe(
+			" │                                 ↳ shell: ls .octocode/tmp/dd-myfile-with-a-long-name/output",
 		);
 	});
 
@@ -187,8 +208,9 @@ describe("agents panel grid (panel.md §4 mockups)", () => {
 			const lines = scene(width);
 			const rows = heads(lines);
 			expect(rows).toHaveLength(6);
-			// One separator a row, before the goal column.
-			expect(new Set(rows.map((line) => separators(line).join(","))).size, `width ${width}`).toBe(1);
+			// Goal and usage separators line up on every non-root agent row.
+			expect(new Set(rows.slice(1).map((line) => separators(line).join(","))).size, `width ${width}`).toBe(1);
+			expect(new Set(rows.map((line) => separators(line)[0])).size, `width ${width}`).toBe(1);
 			for (const line of lines) expect(visibleWidth(line)).toBeLessThanOrEqual(width);
 			expect(lines.join("\n")).not.toContain("🐙");
 		}
@@ -247,7 +269,7 @@ describe("agents panel row budget", () => {
 	});
 
 	it("maps continuation and message lines to their agent for a click", () => {
-		const { lines, owners } = widgetRows([main, mantle], ME, NOW, theme, 120, [message]);
+		const { lines, owners } = widgetRows([{ ...main, activity: undefined }, mantle], ME, NOW, theme, 120, [message]);
 		expect(owners[0]).toBeUndefined();
 		expect(lines.slice(1).every((_, index) => owners[index + 1] === "snappy-mantle")).toBe(true);
 	});
@@ -258,28 +280,28 @@ describe("agents panel role cell and message age", () => {
 	/** The detail line under an agent's row: open rows show it right below. */
 	const detailOf = (lines: string[], id: string) => lines[lines.findIndex((line) => line.includes(id)) + 1];
 	const open = (members: Member[]) => widgetLines(members, ME, NOW, theme, 120, [], undefined, [], [], true, "all");
-	const SPEND = "18m30s · ≈$1.12 · 66k tok · 94% cached · 12 tool calls";
+	const SPEND = "≈$1.12 · 94% cached · 12 tool calls";
+	const HEAD = "18m30s · 66k tok";
 
-	it("shows `role:?` for a runner child, whose effort its own process owns, also beside the model it reports", () => {
+	it("shows `[role:?]` on a runner child's head, whose effort its own process owns", () => {
 		const runner = member("codex-9a1b", { role: "implementer", mailbox: "pull" });
 		const lines = open([main, runner]);
-		expect(rowOf(lines, "codex-9a1b")).toBe(" └ ⏺ codex-9a1b");
-		expect(detailOf(lines, "codex-9a1b")).toBe(`     implementer:?${" ".repeat(48)}${SPEND}`);
+		expect(rowOf(lines, "codex-9a1b")).toBe(edge(120, " └ ⏺ codex-9a1b [implementer:?]", HEAD));
+		expect(detailOf(lines, "codex-9a1b")).toBe(edge(120, "     ", SPEND));
 		// The level its model carries is not the effort the runner works at: the `?` stays.
 		const reported = open([main, { ...runner, model: "openai/gpt-5:high" }]);
-		expect(detailOf(reported, "codex-9a1b")).toBe(`     implementer:? · gpt-5:high${" ".repeat(35)}${SPEND}`);
+		expect(rowOf(reported, "codex-9a1b")).toContain("[implementer:?]");
+		expect(detailOf(reported, "codex-9a1b")).toBe(edge(120, "     gpt-5:high", SPEND));
 	});
 
 	it("shows the role for an id that starts with it", () => {
 		const named = member("researcher-3fa9", { role: "researcher", model: "anthropic/claude-sonnet-4-5:medium" });
 		const bare = member("general-77aa", { role: "general" });
 		const lines = open([main, named, bare]);
-		expect(rowOf(lines, "researcher-3fa9")).toBe(" ├ ⏺ researcher-3fa9");
-		expect(detailOf(lines, "researcher-3fa9")).toBe(
-			` │   researcher · claude-sonnet-4-5:medium${" ".repeat(24)}${SPEND}`,
-		);
-		expect(rowOf(lines, "general-77aa")).toBe(" └ ⏺ general-77aa");
-		expect(detailOf(lines, "general-77aa")).toBe(`     general${" ".repeat(54)}${SPEND}`);
+		expect(rowOf(lines, "researcher-3fa9")).toBe(edge(120, " ├ ⏺ researcher-3fa9 [researcher]", HEAD));
+		expect(detailOf(lines, "researcher-3fa9")).toBe(edge(120, " │   claude-sonnet-4-5:medium", SPEND));
+		expect(rowOf(lines, "general-77aa")).toBe(edge(120, " └ ⏺ general-77aa [general]", HEAD));
+		expect(detailOf(lines, "general-77aa")).toBe(edge(120, "     ", SPEND));
 	});
 
 	it("reads a message's age from its own timestamp", () => {

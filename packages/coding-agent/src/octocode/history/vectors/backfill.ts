@@ -1,0 +1,114 @@
+import { setImmediate as yieldTurn } from "node:timers/promises";
+import { recallVectors } from "../../../../../db/src/api.ts";
+import { sharedAgentDb } from "../../../storage/database.ts";
+import { workspaceDb } from "../../../storage/workspace-database.ts";
+import type { Store } from "../fuse.ts";
+import { historyFiles, historyScope } from "../transcripts.ts";
+import { type Collected, type DocSource, hashOf, type VectorDoc } from "./doc.ts";
+import { activeEmbedder, embedderFailed, type Embedder } from "./embedder.ts";
+import { archiveDocs, summaryDocs, transcriptDocs } from "./history-docs.ts";
+import { vectorSettings } from "./settings.ts";
+import "./worker-embedder.ts";
+
+/** Passages one embedding request holds: the model's memory grows with the batch. */
+const BATCH = 16;
+
+export interface BackfillResult {
+	/** Records embedded by this pass. */
+	embedded: number;
+	/** Records still without a vector (a budget ended the pass, or the model failed). */
+	pending: number;
+}
+
+export interface BackfillOptions {
+	signal?: AbortSignal;
+	/** Embed at most this many records in this pass; the next pass continues. */
+	maxDocs?: number;
+	/** Stores beyond the history's (memories, backlog items) and how to list them. */
+	sources?: readonly DocSource[];
+}
+
+/**
+ * Embeds what this workspace's recall stores hold and has no current vector (new or changed text), newest first, in
+ * batches the archive-index worker runs, and prunes vectors of records that are gone. It never throws for an
+ * unavailable model (offline, off, download failed): it stops and leaves the vectors it has, and recall uses words.
+ * Every vector is filed under this workspace's id, so no other workspace reads it.
+ */
+export async function backfillVectors(cwd: string, options: BackfillOptions = {}): Promise<BackfillResult> {
+	const embedder = activeEmbedder(vectorSettings());
+	if (!embedder) return { embedded: 0, pending: 0 };
+	const workspace = workspaceDb(cwd).workspace.id;
+	const sessions = historyScope(cwd);
+	const stores: Array<{ store: Store; collect: () => Collected }> = [
+		...(options.sources ?? []).map(({ store, collect }) => ({ store, collect: () => collect(cwd) })),
+		{ store: "summary", collect: () => summaryDocs(workspace, sessions) },
+		{ store: "archive", collect: () => archiveDocs(historyFiles(sessions), sessions) },
+		{ store: "transcript", collect: () => transcriptDocs(sessions) },
+	];
+	const result: BackfillResult = { embedded: 0, pending: 0 };
+	let budget = options.maxDocs ?? Number.POSITIVE_INFINITY;
+	for (const { store, collect } of stores) {
+		options.signal?.throwIfAborted();
+		const collected = collect();
+		const mirror = sharedAgentDb().mirror;
+		const known = recallVectors.known(mirror.db, workspace, store, embedder.model);
+		const todo = collected.docs.filter((doc) => known.get(doc.key) !== hashOf(embedder.model, doc.text));
+		let done = 0;
+		let stopped = false;
+		for (let at = 0; at < todo.length && !stopped && budget > 0; at += BATCH) {
+			const batch = todo.slice(at, at + Math.min(BATCH, budget));
+			stopped = !(await embedBatch(embedder, workspace, batch, options.signal));
+			if (stopped) break;
+			done += batch.length;
+			result.embedded += batch.length;
+			budget -= batch.length;
+			await yieldTurn();
+		}
+		result.pending += todo.length - done;
+		if (stopped) return result;
+		if (collected.complete && done === todo.length)
+			mirror.transaction(() =>
+				recallVectors.prune(mirror.db, workspace, store, embedder.model, new Set(collected.docs.map((doc) => doc.key))),
+			);
+	}
+	return result;
+}
+
+/** Embeds and stores `batch`; false when the model failed (a failure the caller must not retry at once). */
+async function embedBatch(
+	embedder: Embedder,
+	workspace: string,
+	batch: readonly VectorDoc[],
+	signal?: AbortSignal,
+): Promise<boolean> {
+	let vectors: Float32Array[];
+	try {
+		vectors = await embedder.embed(
+			batch.map((doc) => doc.text),
+			"passage",
+			signal,
+		);
+	} catch {
+		signal?.throwIfAborted();
+		embedderFailed();
+		return false;
+	}
+	const mirror = sharedAgentDb().mirror;
+	mirror.transaction(() =>
+		recallVectors.put(
+			mirror.db,
+			batch.map((doc, at) => ({
+				workspace,
+				store: doc.store,
+				key: doc.key,
+				model: embedder.model,
+				hash: hashOf(embedder.model, doc.text),
+				vector: vectors[at],
+				payload: JSON.stringify(doc.candidate),
+				...(doc.scope ? { scope: doc.scope } : {}),
+				...(doc.session ? { session: doc.session } : {}),
+			})),
+		),
+	);
+	return true;
+}

@@ -23,20 +23,18 @@ flowchart TD
 | Permissions            | A private/local or unresolved page address asks `net.private`. Page scripts (`evaluate` steps, a flow's `trigger`), `open` with `attach` and `launch.chromePath` ask `browser.control`. All raw CDP commands (the `cdp` tool and `cdp` plan steps) ask `browser.cookies`: opaque browser programs can access cookies. No profile grants it; one answer can cover the session. Typed DOM actions, extraction, snapshots, saved-file reads and protocol/schema discovery keep their normal permissions. Page requests pass the private-address filtering proxy, which `open` starts Chrome behind (`launch.proxy`). |
 | Chrome                 | `open` takes `headless`. A visible Chrome on an explicit `port` keeps its profile under the workspace's browser state between opens, so a login persists (logins saved earlier under `browser-profile` in the Octocode home are not reused: sign in again). A headless Chrome a browser subagent leaves running stays for follow-ups and stops when the top session shuts down; a visible one stays open. Calls reach the server in the order made, and a command without a port uses the browser `open` last made ready in the workspace                                                                         |
 
-Start the specialist with `background: true` and give it the task, URL, required evidence and `headless` choice:
+Start the specialist with `background: true` and give it the task, URL and required evidence (the window mode is the profile's `headless` setting, not a task field):
 
 ```json
 {
-	"type": "task",
 	"profile": "browser",
-	"headless": false,
 	"goal": "Check the signed-in dashboard",
 	"task": "Open https://example.com/dashboard and report what is visible.",
 	"reason": "Check the dashboard as the signed-in user"
 }
 ```
 
-`headless` defaults to `true`; `false` selects visible Chrome with its persistent login profile. Both modes share role instructions, so the mode belongs in the task and the cached role text stays identical. The profile sets `linger: 900`: after a successful report it stays reachable for 15 minutes and `message` to its id resumes the same conversation (page map and decisions included). A resumed run is a new process but Chrome outlives it: when follow-ups may come, the specialist leaves the browser running and reports its port, and `open` on that port reuses the browser and tabs; Octocode records the private-address filter port beside the browser state and restores the filter (approvals of private hosts start empty). Tell the specialist to close the browser when done. Foreground runs need an explicit `task` resume; an isolated run resumes in a worktree recreated from its saved ref, while that ref exists. Replace the former `webHeadless` and `webLive` profiles with `profile: "browser"` and `headless`.
+The profile's `headless` defaults to `true`; `false` (in your own `browser` profile file) selects visible Chrome with its persistent login profile. Both modes share role instructions, so the mode belongs in the task and the cached role text stays identical. The profile sets `linger: 900`: after a successful report it stays reachable for 15 minutes and `sendMessage` to its id resumes the same conversation (page map and decisions included). A resumed run is a new process but Chrome outlives it: when follow-ups may come, the specialist leaves the browser running and reports its port, and `open` on that port reuses the browser and tabs; Octocode records the private-address filter port beside the browser state and restores the filter (approvals of private hosts start empty). Tell the specialist to close the browser when done. Foreground runs need an explicit `agent` `resume`; an isolated run resumes in a worktree recreated from its saved ref, while that ref exists. Replace the former `webHeadless` and `webLive` profiles with `profile: "browser"` and its `headless` setting.
 
 The specialist's page-awareness loop:
 
@@ -97,7 +95,6 @@ Ask for it in plain words ("open Calculator and compute 6 × 7, then show me the
 
 ```json
 {
-	"type": "task",
 	"profile": "desktop",
 	"goal": "Check the Calculator result",
 	"task": "Open Calculator, compute 6 x 7, verify the display shows 42, save a screenshot after the last action, then quit it.",

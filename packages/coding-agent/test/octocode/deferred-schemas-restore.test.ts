@@ -109,7 +109,7 @@ describe("schemas of deferred tools after a compaction", () => {
 		const context: unknown[] = [];
 		const branch = [call("models"), call("mcp__octocode__localSearch")];
 		const ctx = {
-			model: { contextWindow: 200_000 },
+			model: { id: "test", contextWindow: 200_000 },
 			sessionManager: {
 				getBranch: () => branch.map((message) => ({ type: "message", message })),
 				buildSessionProjection: () => ({
@@ -137,7 +137,10 @@ describe("schemas of deferred tools after a compaction", () => {
 		// A small window lowers the budget: a schema that no longer fits is not cut.
 		branch.splice(0, branch.length, call("models"));
 		expect(
-			await restoreDeferredSchemas(api as never, { ...(ctx as object), model: { contextWindow: 1000 } } as never),
+			await restoreDeferredSchemas(
+				api as never,
+				{ ...(ctx as object), model: { id: "test", contextWindow: 1000 } } as never,
+			),
 		).toEqual([]);
 		expect(sent).toHaveLength(1);
 	});

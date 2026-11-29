@@ -240,7 +240,7 @@ function registerCoordinateTool(
 				),
 				since: Type.Optional(Type.Integer({ description: "changes: minutes back (default 60)" })),
 				limit: Type.Optional(Type.Integer({ description: "changes: max files (default 20)" })),
-				// The unified `agent` tool passes its call `reason` here: the lock note others see.
+				// The lock note others see.
 				reason: Type.Optional(Type.String({ description: "lock: what you will change" })),
 			}),
 			async execute(_id, input, signal, _onUpdate, ctx) {

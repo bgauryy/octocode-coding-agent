@@ -8,6 +8,7 @@ import { getNativeSkillsDir } from "../../src/config.ts";
 import type { FeatureSetup } from "../../src/core/features/index.ts";
 import type { Skill } from "../../src/core/skills.ts";
 import { skillListingBudgetChars } from "../../src/core/skills/listing-budget.ts";
+import { SKILL_SUMMARY_CHARS } from "../../src/core/skills/summary.ts";
 import { runContextCommand } from "../../src/octocode/context-optimization/command.ts";
 import { registerSkillDescriptions } from "../../src/octocode/context-optimization/skills.ts";
 import {
@@ -112,11 +113,12 @@ describe("context optimization", () => {
 			});
 			const store = syncSkills(readSkillsStore(userDir), [{ name: "a", description: "A", file: "/a" }]).store;
 			expect(
-				checkSkillOverrides(store, { a: "x".repeat(1025), missing: "y", empty: " " }).map(
+				checkSkillOverrides(store, { a: "x".repeat(SKILL_SUMMARY_CHARS + 1), missing: "y", empty: " " }).map(
 					(problem) => problem.split(":")[0],
 				),
 			).toEqual(["a", "missing", "empty"]);
 			expect(checkSkillOverrides(store, { a: "One.\n\nTwo." })).toEqual(["a: write one paragraph"]);
+			expect(checkSkillOverrides(store, { a: "x".repeat(SKILL_SUMMARY_CHARS) })).toEqual([]);
 			expect(checkSkillOverrides(store, { a: "Fine." })).toEqual([]);
 		});
 	});

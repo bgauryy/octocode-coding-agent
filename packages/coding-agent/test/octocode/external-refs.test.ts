@@ -20,8 +20,6 @@ vi.mock("../../src/octocode/child-sessions/references.ts", async (importOriginal
 const managers: ExternalAgents[] = [];
 beforeEach(() => {
 	vi.stubEnv("OCTOCODE_HOME", tmp());
-	// The tool is declared only when something is discoverable; these tests exercise it, not the machine's PATH.
-	vi.spyOn(ExternalAgents.prototype, "discoverable").mockReturnValue(true);
 });
 afterEach(async () => {
 	await Promise.all(managers.splice(0).map((manager) => manager.reset()));

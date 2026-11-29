@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import * as schemaVersion from "./queries/schema-version.ts";
+import { BACKLOG_FTS_SCHEMA } from "./schema-backlog-fts.ts";
 import { FTS, SCHEMA } from "./schema-sql.ts";
 import {
 	backupBeforeUpgrade,
@@ -48,6 +49,7 @@ function createSchema(db: DatabaseSync): { fts: boolean } {
 	db.exec(SCHEMA);
 	try {
 		db.exec(FTS);
+		db.exec(BACKLOG_FTS_SCHEMA);
 		return { fts: true };
 	} catch (error) {
 		if (!(error instanceof Error && /no such module: fts5/i.test(error.message))) throw error;

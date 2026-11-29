@@ -31,11 +31,13 @@ export function claimConsolidation(
 	workspaceId: string,
 	file: MemoryFileRef,
 	now = Date.now(),
+	/** A user's own request (`/memory review`) runs the pass again today; the lease still keeps two apart. */
+	force = false,
 ): ConsolidationClaim {
 	const owner = `memory-pass:${process.pid}:${randomUUID()}`;
 	const why = agentDb.transaction((): "running" | "done today" | undefined => {
 		const last = meta.read(agentDb.db, stampKey(file));
-		if (last !== undefined && now - Number(last) < PASS_INTERVAL_MS) return "done today";
+		if (!force && last !== undefined && now - Number(last) < PASS_INTERVAL_MS) return "done today";
 		if (leases.liveOnKey(agentDb.db, leaseKey(file), now)) return "running";
 		leases.insert(
 			agentDb.db,

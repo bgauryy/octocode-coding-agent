@@ -481,7 +481,7 @@ describe("memory tool", () => {
 		expect(text(await run(tool, { op: "set", title: "Project one" }))).toMatch(/^Saved M3 \(workspace/);
 	});
 
-	it("counts a tool get and the hits of a search as use, but not a list", async () => {
+	it("counts a tool get as use, but not a search or a list", async () => {
 		const { tool } = setup();
 		const store = memoryStore(cwd);
 		const used = add(store, { title: "Rewind keeps checkpoints", body: "per session" });
@@ -489,7 +489,7 @@ describe("memory tool", () => {
 		await run(tool, { op: "list" });
 		expect(store.get(used.id)?.useCount).toBe(0);
 		await run(tool, { op: "search", query: "checkpoints" });
-		expect(store.get(used.id)?.useCount).toBe(1);
+		expect(store.get(used.id)?.useCount).toBe(0);
 		expect(store.get(unrelated.id)?.useCount).toBe(0);
 		await run(tool, { op: "get", id: "M2" });
 		expect(store.get(unrelated.id)).toMatchObject({ useCount: 1 });
@@ -497,7 +497,7 @@ describe("memory tool", () => {
 		// A search with no hit, or a get of a missing memory, marks nothing.
 		await run(tool, { op: "search", query: "zzzunmatched" });
 		await expect(run(tool, { op: "get", id: "M9" })).rejects.toThrow(/No memory M9/);
-		expect(store.get(used.id)?.useCount).toBe(1);
+		expect(store.get(used.id)?.useCount).toBe(0);
 	});
 
 	it("is read-only in a subagent", async () => {

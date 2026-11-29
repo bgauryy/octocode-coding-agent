@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createEventBus } from "@octocodeai/octocode-agent-core";
 import { registerMcpAddedServers } from "../../../mcp/src/session-servers.ts";
 import data from "../../../mcp/src/default_mcp_config.json" with { type: "json" };
-import { defaultAgentMcp, parseDefaultMcpConfig } from "../../../mcp/src/presets/default-config.ts";
+import { agentMcpAssignment, parseDefaultMcpConfig } from "../../../mcp/src/presets/default-config.ts";
 import { GENERAL_PROFILE, loadProfiles, parseProfile } from "../../src/octocode/subagents/profiles.ts";
 import { resolveTaskServers } from "../../src/octocode/subagents/task-servers.ts";
 
@@ -61,7 +61,9 @@ describe("MCP servers of bundled profiles, from the default MCP config", () => {
 		const edited = structuredClone(data) as { agents: Record<string, unknown> };
 		edited.agents.desktop = { tools: ["octocode"] };
 		const config = parseDefaultMcpConfig(edited);
-		const desktop = parseProfile("desktop", bundledText("desktop"), undefined, (name) => defaultAgentMcp(name, config));
+		const desktop = parseProfile("desktop", bundledText("desktop"), undefined, (name) =>
+			agentMcpAssignment(name, config),
+		);
 		expect(desktop.tools).not.toContain("mcp__desktop__");
 		expect(childServers(desktop)).toEqual(["octocode"]);
 	});

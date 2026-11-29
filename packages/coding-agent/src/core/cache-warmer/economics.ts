@@ -2,18 +2,26 @@ import {
 	type Api,
 	calculateCost,
 	type Context,
-	getCurrentSystemMessage,
+	getInitialSystemMessage,
 	getSystemMessageText,
 	type Model,
 	normalizeContext,
 	resolveModelCapabilities,
+	resolveTranscriptTools,
 	replaysWithReasoningUnchanged,
 	type SimpleStreamOptions,
 	type Usage,
 } from "@octocodeai/octocode-ai";
+import { getAnthropicCompat } from "@octocodeai/octocode-ai/api/anthropic-messages/compat";
+import { azureSupportsExplicitPromptCacheMode } from "@octocodeai/octocode-ai/api/azure-openai-config";
 import { createEmptyUsage } from "@octocodeai/octocode-ai/utils/assistant-message";
 import { resolveCacheRetention, resolveInstructionCacheRetention } from "@octocodeai/octocode-ai/utils/cache-policy";
+import { CACHE_PROFILES, countHistoryTurns, planCacheMarkers } from "@octocodeai/octocode-ai/utils/cache-profiles";
 import { charsToTokens } from "@octocodeai/octocode-ai/utils/estimate";
+import { splitSystemMessageIntoBlocks } from "@octocodeai/octocode-ai/utils/instruction-split";
+import { getToolLoadingMode } from "@octocodeai/octocode-ai/utils/tool-loading";
+import { instructionCacheBoundaryOption } from "../model-runtime/instruction-boundary.ts";
+import type { RuntimeSimpleStreamOptions } from "../model-runtime/requests.ts";
 import type { SessionEntry } from "../session-manager.ts";
 
 /** Streaming warming never continues past this long after the real request that started it. */
@@ -42,6 +50,8 @@ export function getCacheWarmingDelayMs(ttlMs: number): number | undefined {
 const validSeconds = (seconds: number | undefined): seconds is number =>
 	seconds !== undefined && Number.isFinite(seconds) && seconds > 0;
 
+export type CacheWriteTier = "1h" | "12h";
+
 interface PromptCacheLifetime {
 	/** Lifetime of the shortest-lived entry the request writes: the history entry. */
 	ttlMs: number;
@@ -50,8 +60,10 @@ interface PromptCacheLifetime {
 	 * expires, the instruction prefix is still read from its own entry, so only the history is rewritten.
 	 */
 	layered: boolean;
-	/** The tier the history is written at, which prices its rewrite. */
+	/** The effective history retention setting. */
 	history: "short" | "long";
+	/** Which long-write bucket the adapter requests. The configured lifetime only determines when to refresh. */
+	writeTier?: CacheWriteTier;
 }
 
 /**
@@ -72,19 +84,24 @@ export function getPromptCacheLifetime(
 	const { mechanism, lifetimes, longInstructionsOnly } = resolveModelCapabilities(model, options?.env).cache;
 	// A marker adapter also sends long history at the short lifetime where the endpoint has no long tier, and OpenAI
 	// explicit mode keeps the history on the request's short TTL (its long tier is for instruction breakpoints).
+	const azureExplicit = model.api === "azure-openai-responses" && azureSupportsExplicitPromptCacheMode(model);
 	const history =
-		(instructions === "short" && retention === "long") ||
-		(mechanism === "markers" && lifetimes.long === undefined) ||
-		longInstructionsOnly
-			? "short"
-			: retention;
+		azureExplicit && validSeconds(lifetimes.long) && (retention === "long" || instructions === "long")
+			? "long"
+			: (instructions === "short" && retention === "long") ||
+				  (mechanism === "markers" && lifetimes.long === undefined) ||
+				  longInstructionsOnly
+				? "short"
+				: retention;
 	const seconds = lifetimes[history];
 	if (!validSeconds(seconds)) return undefined;
 	// Legacy options leave the instructions to follow a long history; explicit mode then marks them at the long tier.
 	const instructionTier = instructions ?? (longInstructionsOnly ? retention : undefined);
 	const layered =
 		instructionTier === "long" && history === "short" && validSeconds(lifetimes.long) && lifetimes.long > seconds;
-	return { ttlMs: seconds * 1000, layered, history };
+	const writeTier =
+		history === "long" ? (azureExplicit ? "12h" : mechanism === "markers" ? "1h" : undefined) : undefined;
+	return { ttlMs: seconds * 1000, layered, history, ...(writeTier ? { writeTier } : {}) };
 }
 
 /** Lifetime of the history entry, the first one a request's cache loses. See {@link getPromptCacheLifetime}. */
@@ -93,17 +110,55 @@ export function getPromptCacheTtlMs(model: Model<Api>, options: SimpleStreamOpti
 }
 
 /**
- * Token estimate of the instruction prefix (current system prompt and tool declarations) that an instruction cache
- * breakpoint covers, at the dense end of the model family's measured ratio (`charsPerToken`). Over-estimating it
+ * Token estimate of the leading system blocks and tools that an instruction breakpoint can cover, at the dense end
+ * of the model family's measured ratio (`charsPerToken`). Over-estimating it
  * under-estimates the history a miss would rewrite, so layered warming errs toward not refreshing.
  */
-export function estimateInstructionPrefixTokens(context: Context, model?: Pick<Model<Api>, "id">): number {
-	const system = getCurrentSystemMessage(normalizeContext(context).messages);
+export function estimateInstructionPrefixTokens(
+	context: Context,
+	model?: Model<Api>,
+	options?: RuntimeSimpleStreamOptions,
+): number {
+	const { messages } = normalizeContext(context);
+	const system = getInitialSystemMessage(messages);
 	if (!system) return 0;
-	return charsToTokens(
-		getSystemMessageText(system).length + (system.toolsAdded?.length ? JSON.stringify(system.toolsAdded).length : 0),
-		model,
+	const boundaries = { ...options, ...instructionCacheBoundaryOption(messages, options) };
+	// Responses places no separate workspace breakpoint. Other marker adapters can split the workspace block out.
+	const responses = model?.api === "openai-responses" || model?.api === "azure-openai-responses";
+	const split = splitSystemMessageIntoBlocks(
+		system,
+		boundaries.instructionCacheBoundary,
+		boundaries.instructionVolatileBoundary,
+		responses ? undefined : boundaries.instructionWorkspaceBoundary,
 	);
+	const initialTools = system.toolsAdded ?? [];
+	const toolMode = model ? getToolLoadingMode(model) : "none";
+	// With native changes, the initial tools precede the leading instructions. Anthropic without initial
+	// declarations instead sends the current list. Addition-only transports may fold removals into the top level.
+	const tools =
+		toolMode === "changes" && (responses || initialTools.length > 0)
+			? initialTools
+			: resolveTranscriptTools(messages, toolMode === "changes" ? "none" : toolMode).requestTools;
+	let text = split ? split.cached.join("") : getSystemMessageText(system);
+	if (split?.workspace) {
+		// All three marker adapters with separate long instructions share these slots. The workspace block
+		// may lose its marker to the second history anchor, in which case it expires with the history.
+		const toolMarkers =
+			model?.api !== "anthropic-messages" ||
+			getAnthropicCompat(model as Model<"anthropic-messages">).supportsCacheControlOnTools;
+		const plan = planCacheMarkers(CACHE_PROFILES.anthropic, {
+			instructions: true,
+			history: true,
+			instructionBlocks: split.cached.length,
+			workspaceBlock: true,
+			historyTurns: countHistoryTurns(messages.filter((message) => message.role !== "system")),
+			tools: toolMarkers ? tools.length : 0,
+			toolBoundary: tools.findIndex((tool) => tool.name === boundaries.toolCacheBoundary) > 0,
+		});
+		text = split.cached.slice(0, plan.blocks.lastIndexOf(true) + 1).join("");
+	}
+	const toolChars = tools.length ? JSON.stringify(tools).length : 0;
+	return charsToTokens(text.length + toolChars, model);
 }
 
 /**
@@ -128,10 +183,26 @@ export function lastPromptTokens(entries: SessionEntry[]): { cached: number; inp
 	return { cached: 0, input: 0 };
 }
 
-export function price(
+type CostTokens = Partial<
+	Pick<Usage, "input" | "output" | "cacheRead" | "cacheWrite" | "cacheWrite1h" | "cacheWrite12h">
+>;
+
+export function price(model: Model<Api>, tokens: CostTokens): number {
+	return calculateCost(model, { ...createEmptyUsage(), ...tokens }).total;
+}
+
+/** Price a whole request that writes a prefix. With no separate write rate at that context tier, bill it as input. */
+export function priceWithCacheRewrite(
 	model: Model<Api>,
-	tokens: Partial<Pick<Usage, "input" | "output" | "cacheRead" | "cacheWrite" | "cacheWrite1h" | "cacheWrite12h">>,
+	tokens: CostTokens,
+	rewrite: number,
+	writeTier?: CacheWriteTier,
 ): number {
-	const usage: Usage = { ...createEmptyUsage(), ...tokens };
-	return calculateCost(model, usage).total;
+	if (rewrite <= 0) return price(model, tokens);
+	const cacheWrite = (tokens.cacheWrite ?? 0) + rewrite;
+	const long = writeTier === "1h" ? { cacheWrite1h: rewrite } : writeTier === "12h" ? { cacheWrite12h: rewrite } : {};
+	const cost = calculateCost(model, { ...createEmptyUsage(), ...tokens, cacheWrite, ...long });
+	return cost.cacheWrite > 0
+		? cost.total
+		: price(model, { ...tokens, input: (tokens.input ?? 0) + cacheWrite, cacheWrite: 0 });
 }

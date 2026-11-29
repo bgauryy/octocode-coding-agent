@@ -132,6 +132,18 @@ describe("cache warming economics", () => {
 		warmer.cancel();
 	});
 
+	it("recognizes pricing when only the full request reaches a paid tier", () => {
+		const model = { ...tiered, cost: { ...tiered.cost, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
+		const { warmer } = warmerFor(model, () => "metered", last);
+		start(warmer, model);
+		expect(warmer.status).toMatchObject({
+			state: "scheduled",
+			decision: { action: "warm", economicsAvailable: true },
+		});
+		expect(warmer.status.decision?.missCost).toBeCloseTo(0.5175, 9);
+		warmer.cancel();
+	});
+
 	it("subtracts the instruction prefix read from its own entry, still at the full request's tier", () => {
 		const { warmer } = warmerFor(tiered, () => "metered", last);
 		const system = "Stable instructions. ".repeat(2_000);

@@ -3,7 +3,7 @@ import { MCP_BROWSER_ENV, MCP_DESKTOP_ENV } from "@octocodeai/octocode-common/en
 import { BROWSER_BIN, DESKTOP_BIN } from "@octocodeai/octocode-common/mcp-names";
 import data from "../src/default_mcp_config.json" with { type: "json" };
 import {
-	defaultAgentMcp,
+	agentMcpAssignment,
 	defaultServerNames,
 	defaultServerPreset,
 	parseDefaultMcpConfig,
@@ -22,7 +22,7 @@ describe("default_mcp_config.json", () => {
 	it("names, for every agent, only servers the file defines", () => {
 		const known = Object.keys(data.servers);
 		for (const agent of Object.keys(data.agents)) {
-			const assigned = defaultAgentMcp(agent)!;
+			const assigned = agentMcpAssignment(agent)!;
 			const servers = assigned.servers ?? assigned.tools.map((tool) => /^mcp__([^_]+)__/.exec(tool)?.[1]);
 			for (const server of servers) expect(known, `${agent}: ${server}`).toContain(server);
 		}
@@ -55,14 +55,14 @@ describe("default_mcp_config.json", () => {
 	});
 
 	it("resolves a profile's server names to every tool of that server and keeps its tool names", () => {
-		expect(defaultAgentMcp("desktop")).toEqual({
+		expect(agentMcpAssignment("desktop")).toEqual({
 			tools: ["mcp__desktop__*", "mcp__browser__*", "mcp__octocode__*"],
 		});
-		expect(defaultAgentMcp("browser")?.tools).toContain("mcp__browser__open");
-		expect(defaultAgentMcp("browser")?.tools?.at(-1)).toBe("mcp__octocode__*");
-		expect(defaultAgentMcp("researcher")).toEqual({ servers: ["octocode"] });
-		expect(defaultAgentMcp("lean")).toEqual({ servers: [] });
-		expect(defaultAgentMcp("someone-else")).toBeUndefined();
+		expect(agentMcpAssignment("browser")?.tools).toContain("mcp__browser__open");
+		expect(agentMcpAssignment("browser")?.tools?.at(-1)).toBe("mcp__octocode__*");
+		expect(agentMcpAssignment("researcher")).toEqual({ servers: ["octocode"] });
+		expect(agentMcpAssignment("lean")).toEqual({ servers: [] });
+		expect(agentMcpAssignment("someone-else")).toBeUndefined();
 	});
 
 	it("removes a server from an agent when the file stops listing it there", () => {
@@ -70,7 +70,7 @@ describe("default_mcp_config.json", () => {
 		edited.agents.desktop = { tools: ["octocode"] };
 		edited.agents.main = { servers: ["octocode", "freellama"] };
 		const config = parseDefaultMcpConfig(edited);
-		expect(defaultAgentMcp("desktop", config)?.tools).toEqual(["mcp__octocode__*"]);
+		expect(agentMcpAssignment("desktop", config)?.tools).toEqual(["mcp__octocode__*"]);
 		expect(defaultServerPreset("browser", {}, config).config?.defaultActive).toBe(false);
 		expect(defaultServerPreset("octocode", {}, config).config?.defaultActive).toBeUndefined();
 	});

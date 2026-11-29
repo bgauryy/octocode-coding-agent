@@ -91,6 +91,8 @@ const ALLOWED: Record<string, string[]> = {
 	plugins: ["shared", "hooks", "discovery"],
 	// `/harness` folds in what plugins, hooks and discovery used to expose as their own commands.
 	// `guard`: every external row shows its review state, and Enter opens its check.
+	// The read-only resolved view of every agent (profiles, tool floors, skill eligibility); the configuration catalog lists it.
+	"harness-config": ["shared", "subagents"],
 	harness: ["shared", "plugins", "hooks", "discovery", "skill", "guard"],
 	web: ["shared", "permission", "render"],
 	// `sessions`: the summary's live state names the background work with the reader the reorient brief uses (`compaction/live-state.ts`);
@@ -146,7 +148,7 @@ const ALLOWED: Record<string, string[]> = {
 	// Each native tool's module: its schema, description and execute; the domain it serves does the work. A domain that
 	// registers its own tool (backlog, compaction, memory, subagents, timer) imports that tool's folder only.
 	"native/tools/agent": ["shared", "render", "child-sessions", "subagents", "team"],
-	"native/tools/archive": ["shared", "render", "archive", "history"],
+	"native/tools/archive": ["shared", "render", "archive", "history", "backlog", "memory"],
 	"native/tools/ask-user": ["shared", "render", "ask"],
 	"native/tools/render": ["shared", "render", "ask", "native/tools/ask-user"],
 	"native/tools/backlog": ["shared", "render", "backlog", "history"],

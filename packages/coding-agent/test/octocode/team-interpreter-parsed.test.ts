@@ -262,7 +262,14 @@ describe("inline interpreter detection by the shell parse", () => {
 	it("describes each command with its words, redirections and where stdin comes from", async () => {
 		expect(await parsedShell("cat <<'EOF' | python3 -u\nx\nEOF")).toEqual({
 			commands: [
-				{ words: ["cat"], literals: ["cat"], program: 0, redirects: ["<<'EOF'"], stdin: "heredoc" },
+				{
+					words: ["cat"],
+					literals: ["cat"],
+					program: 0,
+					redirects: ["<<'EOF'"],
+					stdin: "heredoc",
+					reads: true,
+				},
 				{ words: ["python3", "-u"], literals: ["python3", "-u"], program: 0, redirects: [], stdin: "pipe" },
 			],
 			functions: [],
@@ -285,7 +292,7 @@ describe("inline interpreter detection by the shell parse", () => {
 
 	it("folds a digit abutting a redirect into its descriptor, and a redirect's trailing words into the command", async () => {
 		expect(await parsedShell("cat 0<f")).toEqual({
-			commands: [{ words: ["cat"], literals: ["cat"], program: 0, redirects: ["0<f"], stdin: "file" }],
+			commands: [{ words: ["cat"], literals: ["cat"], program: 0, redirects: ["0<f"], stdin: "file", reads: true }],
 			functions: [],
 		});
 		expect((await parsedShell("cat 5<f"))?.commands[0]).toMatchObject({ redirects: ["5<f"] });

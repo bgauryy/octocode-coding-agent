@@ -131,6 +131,9 @@ export function defaultServerPreset(
 	return serverPreset(name, entry, env, config.agents.main.servers?.includes(name) === true);
 }
 
-/** An agent's assignment (`main`, `general` or a bundled profile's name); undefined for an agent the file does not list. */
-export const defaultAgentMcp = (agent: string, config: DefaultMcpConfig = CONFIG): AgentMcp | undefined =>
-	Object.hasOwn(config.agents, agent) ? config.agents[agent] : undefined;
+/**
+ * The one read of the `agents` mapping: an agent's MCP assignment (`main`, `general` or a bundled profile's name), or
+ * undefined for an agent the file does not list. Deferral (`mcpDefer`) is a profile field, not part of this file.
+ */
+export const agentMcpAssignment = (agentId: string, config: DefaultMcpConfig = CONFIG): AgentMcp | undefined =>
+	Object.hasOwn(config.agents, agentId) ? config.agents[agentId] : undefined;

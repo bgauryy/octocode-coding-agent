@@ -32,24 +32,24 @@ flowchart LR
 
 ## Overview
 
-| Tool            | Category        | Does                                                                      | Exposure                          |
-| --------------- | --------------- | ------------------------------------------------------------------------- | --------------------------------- |
-| `bash`          | Work            | Runs shell commands; long ones become background jobs                     | always declared                   |
-| `file`          | Work            | Edits, writes and deletes files; applies Codex patches                    | always declared                   |
-| `web`           | Work            | Searches the web or fetches one public URL                                | always declared                   |
-| `backlog`       | Track           | Reads, claims, notes and finishes the item being worked                   | always declared (child: when handed an item) |
-| `backlogPlan`   | Track           | Adds, edits, lists and counts items                                       | deferred; not declared in a child |
-| `memory`        | Remember        | Saves and recalls short notes                                             | deferred; on demand in a child    |
-| `archive`       | Remember        | Reads earlier sessions, compaction summaries and diagnostics              | deferred, on demand               |
-| `compact`       | Remember        | Queues a context summary                                                  | main session only                 |
-| `agent`         | Coordinate      | Starts children, reaches outside agents, messages and reserves files      | always declared                   |
-| `notify`        | Coordinate      | Wakes the session at a time or when an event holds                        | deferred                          |
-| `askUser`       | User            | Asks the user questions                                                   | always declared                   |
-| `render`        | User            | Shows a status or table; asks a confirm or form                           | main session only                 |
-| `models`        | Inspect         | Lists enabled models, quota, health, spend and routes                     | deferred, on demand               |
-| `configuration` | Inspect         | Reads or changes settings, tools, MCP servers and skills                  | deferred, on demand; no child     |
-| `mcp`           | Extend          | Inspects MCP and deferred native tools; manages servers                   | built in                          |
-| `skill`         | Extend          | Loads skills                                                              | declared when skills are enabled  |
+| Tool            | Category   | Does                                                                 | Exposure                                     |
+| --------------- | ---------- | -------------------------------------------------------------------- | -------------------------------------------- |
+| `bash`          | Work       | Runs shell commands; long ones become background jobs                | always declared                              |
+| `file`          | Work       | Edits, writes and deletes files; applies Codex patches               | always declared                              |
+| `web`           | Work       | Searches the web or fetches one public URL                           | always declared                              |
+| `backlog`       | Track      | Reads, claims, notes and finishes the item being worked              | always declared (child: when handed an item) |
+| `backlogPlan`   | Track      | Adds, edits, lists and counts items                                  | deferred; not declared in a child            |
+| `memory`        | Remember   | Saves and recalls short notes                                        | deferred; on demand in a child               |
+| `archive`       | Remember   | Reads earlier sessions, compaction summaries and diagnostics         | deferred, on demand                          |
+| `compact`       | Remember   | Queues a context summary                                             | main session only                            |
+| `agent`         | Coordinate | Starts children, reaches outside agents, messages and reserves files | always declared                              |
+| `notify`        | Coordinate | Wakes the session at a time or when an event holds                   | deferred                                     |
+| `askUser`       | User       | Asks the user questions                                              | always declared                              |
+| `render`        | User       | Shows a status or table; asks a confirm or form                      | main session only                            |
+| `models`        | Inspect    | Lists enabled models, quota, health, spend and routes                | deferred, on demand                          |
+| `configuration` | Inspect    | Reads or changes settings, tools, MCP servers and skills             | deferred, on demand; no child                |
+| `mcp`           | Extend     | Inspects MCP and deferred native tools; manages servers              | built in                                     |
+| `skill`         | Extend     | Loads skills                                                         | declared when skills are enabled             |
 
 "Exposure" is how the tool reaches the model. With the default `mcpExposure: "usage"`, `web` and the work tools are always declared in full. The deferred tools (`archive`, `models`, `backlogPlan`, `configuration`, `memory`, `notify`) show a thin declaration first; the full schema arrives when the tool is used. On a transport that can add tools after the cached prompt, `archive`, `models` and `configuration` are on demand instead: the prompt names them and the first call declares them. See [deferred and on-demand tools](#deferred-and-on-demand-tools).
 
@@ -70,7 +70,7 @@ Tool descriptions own each tool's arguments. Rules that span tools:
 | `reason`            | Every native tool and the built-in `mcp` tool declares a required `reason` first, but a call never fails for a missing one: it is filled from a nested `reason`, else from the call's arguments (`file src/a.ts`), else the tool name, and marked derived so permission cards never show it empty. Octocode never adds or removes `reason` on an MCP tool's input                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | Repeated text       | A reply that streams the same short sentence at least 16 times consecutively across at least 512 characters ends the run. A new prompt starts a fresh comparison.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | Repeated calls      | The same tool, arguments and result (an error counts by call alone) in a row: a note on the 3rd, a stronger note asking the model to report it is blocked on the 5th and every 3rd after, and on the 8th the next identical call is refused and the run ends (a notice, a subagent's last error, or stderr and exit 1 when headless; `/permissions log` records the refusal). Changes to spend alone in a `models` listing do not reset the count. `reason` text is ignored; blocked, invalid and unknown calls count; a different counted call or new prompt resets. An exempt call resets a successful streak but does not erase a failing one. Exempt: `agent`, `askUser`, `backlog`, `backlogPlan`, `coordinate`, nested calls, waiting commands (`sleep`, `wait`, `watch`, `tail -f`) |
-| Result budget       | One assistant message's tool results share a text budget; see [compaction](how-it-works.md#context-window-and-compaction)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| Result budget       | One assistant message's tool results share a text budget; see [compaction](how-it-works.md#context-window-and-compaction)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 
 ### Deferred and on-demand tools
 
@@ -88,31 +88,31 @@ See and pin each tool's state on the Tools panel of the web Settings page (a ses
 
 These names are not registered; drop them from `--tools`, `defaultTools` and hook matchers:
 
-| Removed                                      | Use instead                                                                               |
-| -------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `read`, `ls`, `find`, `grep`                 | Octocode MCP local tools, or `bash` when the server is off                                |
-| `edit`, `write`                              | `file`                                                                                    |
-| `powershell`                                 | `bash` with `type: "powershell"`                                                          |
-| `coordinate`, `sendMessage` | `agent` types `coordinate`, `message`                                         |
-| `agentModels`                                | `models`                                                                                  |
-| `debug`                                      | the `octocode-debugging` skill                                                            |
-| `browser`                                    | the browser MCP server ([below](browser-and-desktop.md#browser))                                 |
-| `ollama`                                     | an Ollama endpoint in `models.json` ([models](models.md#configure-a-compatible-endpoint)) |
+| Removed                      | Use instead                                                                               |
+| ---------------------------- | ----------------------------------------------------------------------------------------- |
+| `read`, `ls`, `find`, `grep` | Octocode MCP local tools, or `bash` when the server is off                                |
+| `edit`, `write`              | `file`                                                                                    |
+| `powershell`                 | `bash` with `type: "powershell"`                                                          |
+| `externalAgent`              | `agent` with `runner` (vendor CLI task); `sendMessage` (an Octocode peer)                 |
+| `agentModels`                | `models`                                                                                  |
+| `debug`                      | the `octocode-debugging` skill                                                            |
+| `browser`                    | the browser MCP server ([below](browser-and-desktop.md#browser))                          |
+| `ollama`                     | an Ollama endpoint in `models.json` ([models](models.md#configure-a-compatible-endpoint)) |
 
-Old sessions and exports still show calls of removed names. Sessions started without native features have `bash` as their only built-in tool.
+Removed spellings: the Claude-style tool-name aliases of `bash`; `notify` `delay`, `seconds`, `interval` and `filter.name` (use `after`, `every` and `filter`, as in [notify](#notify)); the `skill` field `name` (use `names`). Old sessions and exports still show calls of removed names. Sessions started without native features have `bash` as their only built-in tool.
 
 ## How calls are gated
 
 Every call passes [permissions](permissions.md) first. The class a tool falls in decides what each mode does.
 
-| Class                | Tools                                                 | Asks in `manual` / `workspace` / `full`                    |
-| -------------------- | ----------------------------------------------------- | ---------------------------------------------------------- |
-| `shell`              | `bash`                                                | asks / allows / allows (destructive commands ask outside `full`) |
-| `file.workspace`     | `file` inside the repository                          | asks / allows / allows                                     |
-| `file.outside`       | `file` outside the workspace                          | asks / asks / allows                                       |
-| `web`, `net.private` | `web` fetch (search is not gated)                     | `web`: asks / allows / allows; `net.private`: asks / asks / allows |
-| `mcp.*`              | MCP tools                                             | see [MCP tools](permissions.md#mcp-tools)                  |
-| `agent.spawn`        | `agent`                                   | asks / allows / allows                                     |
+| Class                | Tools                             | Asks in `manual` / `workspace` / `full`                            |
+| -------------------- | --------------------------------- | ------------------------------------------------------------------ |
+| `shell`              | `bash`                            | asks / allows / allows (destructive commands ask outside `full`)   |
+| `file.workspace`     | `file` inside the repository      | asks / allows / allows                                             |
+| `file.outside`       | `file` outside the workspace      | asks / asks / allows                                               |
+| `web`, `net.private` | `web` fetch (search is not gated) | `web`: asks / allows / allows; `net.private`: asks / asks / allows |
+| `mcp.*`              | MCP tools                         | see [MCP tools](permissions.md#mcp-tools)                          |
+| `agent.spawn`        | `agent`                           | asks / allows / allows                                             |
 
 The table is the mode table in [permissions](permissions.md#modes). Invariants refuse in every mode: cloud metadata addresses, Octocode's state folder, another agent's reserved paths, read-only roles. `backlog`, `compact`, `render`, `askUser`, `skill`, `models` and `archive` change nothing outside Octocode's own state and have no class of their own.
 
@@ -141,18 +141,18 @@ This is a host execution policy, not an OS sandbox.
 
 Runs a command in the configured shell. Builds, tests, git and platform CLIs go here.
 
-| Field             | Meaning                                                                                           |
-| ----------------- | ------------------------------------------------------------------------------------------------- |
-| `command`         | The command (required), in the selected syntax                                                    |
-| `type`            | `bash` or `powershell`; default the configured shell. Only selects the shell                      |
+| Field             | Meaning                                                                                                                            |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `command`         | The command (required), in the selected syntax                                                                                     |
+| `type`            | `bash` or `powershell`; default the configured shell. Only selects the shell                                                       |
 | `timeout`         | Seconds before the command stops (max 3600). A foreground call with it waits at most 600 s, then backgrounds. Unset: never stopped |
-| `maxOutputTokens` | Result budget; the full output is saved to a file                                                 |
-| `background`      | `true`: return at once with a job id, `pid` and log path                                          |
-| `fresh`           | Background: start anew although an identical job runs (otherwise the call joins it)               |
-| `wake`            | Background: `false` notes a success quietly; a failure still wakes the model                      |
-| `item`            | Background: the ongoing backlog item (`B<n>`) the job serves; defaults to the session's only ongoing item |
-| `verify`          | Records a verification receipt for the current edits; later edits make it stale                   |
-| `sandbox`         | `false`: run outside the [shell sandbox](sandbox.md) after it refused; asks the user              |
+| `maxOutputTokens` | Result budget; the full output is saved to a file                                                                                  |
+| `background`      | `true`: return at once with a job id, `pid` and log path                                                                           |
+| `fresh`           | Background: start anew although an identical job runs (otherwise the call joins it)                                                |
+| `wake`            | Background: `false` notes a success quietly; a failure still wakes the model                                                       |
+| `item`            | Background: the ongoing backlog item (`B<n>`) the job serves; defaults to the session's only ongoing item                          |
+| `verify`          | Records a verification receipt for the current edits; later edits make it stale                                                    |
+| `sandbox`         | `false`: run outside the [shell sandbox](sandbox.md) after it refused; asks the user                                               |
 
 **When the agent uses it:** to build, test, run git, inspect the machine, or start a server. It reads saved output by line ranges instead of rerunning a command. It edits source with `file`, not `sed -i`.
 
@@ -193,7 +193,7 @@ flowchart TD
 | Setting                                                                 | Detail                                                                                                                                                                                                                      |
 | ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `bashBackgroundAfterSeconds` / `OCTOCODE_BASH_BACKGROUND_AFTER_SECONDS` | The 90-second move; `0` turns it off                                                                                                                                                                                        |
-| Queued user message                                                     | Moves a running foreground command after its first second so the agent can answer; hidden notices and quiet team mail (`wake: false`, broadcasts, replies) wait for the next step                                           |
+| Queued user message                                                     | Moves a running foreground command after its first second so the agent can answer; hidden notices and quiet team mail (`delivery: next`, broadcasts, replies) wait for the next step                                        |
 | `sleep` start, user abort                                               | Stopped, not moved                                                                                                                                                                                                          |
 | Headless run                                                            | Stops its jobs when the run ends                                                                                                                                                                                            |
 | Bash command prefix setting                                             | Applies only to Bash                                                                                                                                                                                                        |
@@ -217,11 +217,11 @@ flowchart TD
   J -->|footer row: cancel| S[Stopped: recorded, starts no turn]
 ```
 
-| Call                                                                  | Past 15 s                                                                                                                       |
-| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| MCP tools (`mcp__<server>__<tool>`), `web`, `models` | `task-N`; the message carries the tool's answer or its error                                                                    |
-| `agent` task in the foreground (a vendor runner's too)                | The child's id; it is now a background child, so its report arrives as for `background: true`, and `/agents kill <id>` stops it |
-| `bash`                                                                | Its own move to a [background job](#foreground-background-and-jobs) (`bash-N`)                                                                           |
+| Call                                                   | Past 15 s                                                                                                                       |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| MCP tools (`mcp__<server>__<tool>`), `web`, `models`   | `task-N`; the message carries the tool's answer or its error                                                                    |
+| `agent` task in the foreground (a vendor runner's too) | The child's id; it is now a background child, so its report arrives as for `background: true`, and `/agents kill <id>` stops it |
+| `bash`                                                 | Its own move to a [background job](#foreground-background-and-jobs) (`bash-N`)                                                  |
 
 - The result goes only to the session that started the call. A subagent's own calls always wait, since nothing would read a report after its answer.
 - Esc ends a call that still waits. After the hand-over the job is stopped from its footer row (the cancel button) or `/agents kill`; a stop is recorded without starting a turn, and so is the end of the session.
@@ -234,18 +234,18 @@ A few tools stay exclusive on purpose: `file` (a read after an edit in the same 
 
 Creates, edits and deletes files. There is no read operation: reads go through `bash` or the Octocode MCP read tools.
 
-| Field     | Meaning                                                                                  |
-| --------- | ---------------------------------------------------------------------------------------- |
+| Field     | Meaning                                                                                    |
+| --------- | ------------------------------------------------------------------------------------------ |
 | `queries` | List of changes. Each has `type`, `path`, optional `reason`, and the operands for its type |
-| `patch`   | One Codex `apply_patch` text, instead of `queries`                                       |
+| `patch`   | One Codex `apply_patch` text, instead of `queries`                                         |
 
 A change has `type` `edit`, `write` or `delete`:
 
-| Type     | Operands                                                                                                                 |
-| -------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Type     | Operands                                                                                                                |
+| -------- | ----------------------------------------------------------------------------------------------------------------------- |
 | `edit`   | `edits`: list of `{ oldText, newText }`, matched against the original; optional `replaceAll`, `line` and `sourceSha256` |
-| `write`  | `content` (the whole file), or `fromAttachment` (a SHA-256 from received team mail)                                      |
-| `delete` | none; `/rewind` restores it                                                                                              |
+| `write`  | `content` (the whole file), or `fromAttachment` (a SHA-256 from received team mail)                                     |
+| `delete` | none; `/rewind` restores it                                                                                             |
 
 A call may also be one change itself (`{ type, path, edits }`); it is wrapped into `queries`. `oldText` must be unique unless `replaceAll` is set. `line` plus `sourceSha256` anchors an edit to a line of a file the agent read completely; stale or partial identity is refused. The result ends with the new `sourceSha256`.
 
@@ -255,10 +255,8 @@ A call may also be one change itself (`{ type, path, edits }`); it is wrapped in
 
 ```json
 {
-  "queries": [
-    { "type": "edit", "path": "src/a.ts", "edits": [{ "oldText": "let x = 1", "newText": "let x = 2" }] }
-  ],
-  "reason": "Change the default"
+	"queries": [{ "type": "edit", "path": "src/a.ts", "edits": [{ "oldText": "let x = 1", "newText": "let x = 2" }] }],
+	"reason": "Change the default"
 }
 ```
 
@@ -281,14 +279,14 @@ A complete read appends the whole-source SHA-256; an edit may anchor on a line w
 
 `file` edits, writes and deletes check the current content under a cross-process filesystem lock (symlink aliases resolved) and replace files atomically (temporary file and rename).
 
-| Guarantee        | Detail                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Read first       | Overwriting an existing file needs a complete read; a file changed on disk since needs a new read; a new path needs none. A file the agent wrote through `bash` still needs a read: a shell write does not count as one. A patch keeps a file's byte-order mark                                                                                                                                                                                                                                                                                                                                                                                                            |
-| Edits            | Each `oldText` is re-validated and applies when it still matches exactly once: exact LF-normalized match, then a whitespace/punctuation fallback; after an outside change the exact anchor must stay unique                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| Checkpoints      | Journals reject malformed paths and digests when loaded; if another writer takes a path during `/rewind`, the displaced copy is preserved and `/rewind` names its recovery path                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| Batches          | Each outcome is reported; earlier successes are not rolled back                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| Approval         | A change you approved is refused if its path resolves somewhere else by the time it is written (a folder on the way became a link): `File target identity changed after approval; no changes applied`                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| Not excluded     | Atomic replacement prevents torn files but not unrelated editors, shell commands or processes that ignore the lock                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Guarantee    | Detail                                                                                                                                                                                                                                                          |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Read first   | Overwriting an existing file needs a complete read; a file changed on disk since needs a new read; a new path needs none. A file the agent wrote through `bash` still needs a read: a shell write does not count as one. A patch keeps a file's byte-order mark |
+| Edits        | Each `oldText` is re-validated and applies when it still matches exactly once: exact LF-normalized match, then a whitespace/punctuation fallback; after an outside change the exact anchor must stay unique                                                     |
+| Checkpoints  | Journals reject malformed paths and digests when loaded; if another writer takes a path during `/rewind`, the displaced copy is preserved and `/rewind` names its recovery path                                                                                 |
+| Batches      | Each outcome is reported; earlier successes are not rolled back                                                                                                                                                                                                 |
+| Approval     | A change you approved is refused if its path resolves somewhere else by the time it is written (a folder on the way became a link): `File target identity changed after approval; no changes applied`                                                           |
+| Not excluded | Atomic replacement prevents torn files but not unrelated editors, shell commands or processes that ignore the lock                                                                                                                                              |
 
 Reservations, concurrent-edit notices and shell write checks: [path reservations](subagents.md#path-reservations).
 
@@ -310,11 +308,11 @@ File edit and write previews bound the search for a minimal line diff. A large r
 
 Searches the web or fetches one public HTTP(S) page. Text, formatted JSON, PNG/JPEG/GIF/WebP images and SVG come back; JavaScript stays off.
 
-| Field        | Meaning                                                                      |
-| ------------ | ---------------------------------------------------------------------------- |
-| `query`      | Search text                                                                  |
-| `url`        | Page to read. Give exactly one of `url` or `query`                           |
-| `maxResults` | Search results (default 8, max 20)                                           |
+| Field        | Meaning                                                                                     |
+| ------------ | ------------------------------------------------------------------------------------------- |
+| `query`      | Search text                                                                                 |
+| `url`        | Page to read. Give exactly one of `url` or `query`                                          |
+| `maxResults` | Search results (default 8, max 20)                                                          |
 | `maxChars`   | Fetch preview size (1,000 to the cap); longer text is saved to a file to read by line range |
 
 `web({ query })` or `web({ url })` (declared for every agent, the `lean` role included) does public search and retrieval. Search providers share a 30-second deadline across the fallback chain; failures name the providers tried and cancellation stops the chain. A single unambiguous `site:` restriction is checked against result URLs and out-of-scope results trigger fallback; ambiguous Boolean queries remain provider interpreted. Fetch warnings come from transport metadata, so page text that resembles an error stays ordinary content.
@@ -333,12 +331,12 @@ Answers are cached for up to 15 minutes (a page honors `Cache-Control` and reval
 
 The built-in tool for MCP and deferred native tools. It does not call server tools; those are declared as `mcp__<server>__<tool>`.
 
-| Field    | Meaning                                                                                     |
-| -------- | ------------------------------------------------------------------------------------------- |
+| Field    | Meaning                                                                                                                          |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `intent` | `list` (servers, status, errors), `tools` (tools of a server, or one tool's full schema), `resources`, `read`, `restart`, `stop` |
-| `server` | Required for server operations. Omit for `list`. `native` inspects a native tool            |
-| `tool`   | `tools`: the tool name to get its schema                                                    |
-| `uri`    | `read`: resource URI                                                                        |
+| `server` | Required for server operations. Omit for `list`. `native` inspects a native tool                                                 |
+| `tool`   | `tools`: the tool name to get its schema                                                                                         |
+| `uri`    | `read`: resource URI                                                                                                             |
 
 **When the agent uses it:** to read a deferred tool's schema before calling it, to see why a server is down, or to restart one. A subagent manages its own session's servers.
 
@@ -356,16 +354,16 @@ The `mcp` tool lets the model, and each subagent for its own session, inspect to
 
 Works the item the session holds. States are `backlog` (proposed), `todo` (accepted), `ongoing` (claimed), `done` and `closed`. Others' live claims take notes only unless delegated. Items are never deleted.
 
-| Field        | Meaning                                                                                      |
-| ------------ | -------------------------------------------------------------------------------------------- |
-| `op`         | `get`, `claim`, `note`, `step`, `done`, `close`                                              |
-| `id`         | `B12`; `get` takes several; `step` takes `T12`                                               |
-| `note`       | `note`: progress; `step`: evidence                                                           |
-| `why`, `goal`| `claim`: when the item has none yet                                                          |
-| `completion` | `done`: `{ summary, verification }` (both required), optional `files`, `lesson`, `replaces`, `operationKey`, `receipt` |
-| `close`      | `close`: `{ kind, text }`; `kind` is `obsolete`, `duplicate` or `wont_do`; `of` names the original for a duplicate |
-| `version`    | Refused if the item changed since it was read                                                |
-| `items`      | Batch: per-entry op fields                                                                   |
+| Field         | Meaning                                                                                                                |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `op`          | `get`, `claim`, `note`, `step`, `done`, `close`                                                                        |
+| `id`          | `B12`; `get` takes several; `step` takes `T12`                                                                         |
+| `note`        | `note`: progress; `step`: evidence                                                                                     |
+| `why`, `goal` | `claim`: when the item has none yet                                                                                    |
+| `completion`  | `done`: `{ summary, verification }` (both required), optional `files`, `lesson`, `replaces`, `operationKey`, `receipt` |
+| `close`       | `close`: `{ kind, text }`; `kind` is `obsolete`, `duplicate` or `wont_do`; `of` names the original for a duplicate     |
+| `version`     | Refused if the item changed since it was read                                                                          |
+| `items`       | Batch: per-entry op fields                                                                                             |
 
 **When the agent uses it:** work spanning turns, children or sessions needs an item: claim it in its own call, record state changes, finish with `done`. A subagent notes progress only on its assigned item.
 
@@ -374,17 +372,22 @@ Turning the tool off also drops the delegation rules that plan on items and the 
 **Gates:** `done` first runs Octocode's own check (it refuses while this session still holds a reservation, a running child, an isolated worktree or a job for the item) and then the `TaskCompleted` [hooks](hook-events.md). Writes run one at a time; `get` runs beside other reads. State changes add a dim line to the transcript. See [the `done` check](backlog-and-archive.md#the-done-check-and-the-state-change-line).
 
 ```json
-{ "op": "done", "id": "B12", "completion": { "summary": "Added tools.md", "verification": "passed: yarn run check" }, "reason": "Finish" }
+{
+	"op": "done",
+	"id": "B12",
+	"completion": { "summary": "Added tools.md", "verification": "passed: yarn run check" },
+	"reason": "Finish"
+}
 ```
 
 ## backlogPlan
 
 Planning and triage. `backlog` does the work; this tool adds, edits and finds items.
 
-| Field   | Meaning                                                                                       |
-| ------- | --------------------------------------------------------------------------------------------- |
+| Field   | Meaning                                                                                                   |
+| ------- | --------------------------------------------------------------------------------------------------------- |
 | `op`    | `add` (propose), `edit` (change fields), `list` (follow `Next`), `stat` (counts by state, priority, type) |
-| `items` | `add`/`edit`: one entry per item; a refused entry does not stop the rest                      |
+| `items` | `add`/`edit`: one entry per item; a refused entry does not stop the rest                                  |
 
 An entry takes `title`, `goal` (checkable Definition of Done; `add` needs it), `why` (`add` needs it), `type` (`epic`, `feature`, `bug`, `research`), `parentId`, `dependsOn`, `paths`, `evidence`, `plan`, `priority` (`p0` to `p3`), `tags`, `from`, `links`, `state` (`backlog`, `todo`, `ongoing`) and `note`. `edit` adds `id` and `version`. `list` and `stat` filter by `states`, `query`, `ids`, `inTitle`, `ofType`, `underEpic`, `dependingOn`, `touchingPaths`, `priorityAtLeast`, `anyTag`, `derivedFrom`, `blocked`, `since`, `sort`, `limit` and `offset`.
 
@@ -393,27 +396,31 @@ An entry takes `title`, `goal` (checkable Definition of Done; `add` needs it), `
 **Gates:** the store's checks on every entry. Writes run alone.
 
 ```json
-{ "op": "add", "items": [{ "title": "Fix search", "goal": "Search returns exact hits", "why": "Users miss results" }], "reason": "File the bug" }
+{
+	"op": "add",
+	"items": [{ "title": "Fix search", "goal": "Search returns exact hits", "why": "Users miss results" }],
+	"reason": "File the bug"
+}
 ```
 
 ## memory
 
 Short notes the model keeps: this session only, or for later sessions. See [memory](memory.md).
 
-| Field      | Meaning                                                                                           |
-| ---------- | ------------------------------------------------------------------------------------------------- |
-| `op`       | `search`, `get`, `list`, `set`, `delete`. A subagent has only the first three                     |
-| `scope`    | `session`, `workspace`, `project`, `global`; `search` and `list` also take `all`. `set` defaults to `workspace` |
-| `id`       | `get`, `delete`, and `set` to update                                                              |
-| `query`    | `search`: case-insensitive regex (up to 200 characters)                                           |
-| `keywords` | `search`: topic words, ranked; `set`: retrieval terms                                             |
-| `title`    | `set`: one-line rule and why. A new note needs it                                                 |
-| `body`     | `set`: short text, possibly injected every session                                                |
-| `kind`     | `set`: `preference`, `fact` (default), `decision`, `gotcha`, `procedure`, `reference`             |
-| `pinned`   | `set`: always injected; keep pins few                                                             |
-| `sources`  | `set`: up to 8 anchors                                                                            |
-| `limit`, `cursor` | Paging (1–50, default 10)                                                                  |
-| `items`    | `set`/`delete`: batch entries                                                                     |
+| Field             | Meaning                                                                                                         |
+| ----------------- | --------------------------------------------------------------------------------------------------------------- |
+| `op`              | `search`, `get`, `list`, `set`, `delete`. A subagent has only the first three                                   |
+| `scope`           | `session`, `workspace`, `project`, `global`; `search` and `list` also take `all`. `set` defaults to `workspace` |
+| `id`              | `get`, `delete`, and `set` to update                                                                            |
+| `query`           | `search`: case-insensitive regex (up to 200 characters)                                                         |
+| `keywords`        | `search`: topic words, ranked; `set`: retrieval terms                                                           |
+| `title`           | `set`: one-line rule and why. A new note needs it                                                               |
+| `body`            | `set`: short text, possibly injected every session                                                              |
+| `kind`            | `set`: `preference`, `fact` (default), `decision`, `gotcha`, `procedure`, `reference`                           |
+| `pinned`          | `set`: always injected; keep pins few                                                                           |
+| `sources`         | `set`: up to 8 anchors                                                                                          |
+| `limit`, `cursor` | Paging (1–50, default 10)                                                                                       |
+| `items`           | `set`/`delete`: batch entries                                                                                   |
 
 **When the agent uses it:** to recall preferences and decisions before guessing, and to save a lasting rule. A session-scope note survives compaction.
 
@@ -427,16 +434,16 @@ Short notes the model keeps: this session only, or for later sessions. See [memo
 
 Reads earlier sessions, compaction summaries and diagnostics. Memories have their own tool.
 
-| Field       | Meaning                                                                                  |
-| ----------- | ---------------------------------------------------------------------------------------- |
-| `op`        | `list` (newest), `search`, `get` (full record by `id`)                                   |
-| `source`    | `all` (default), `sessions`, `compactions`, `agents`, `events`, `profile`, `terminal`    |
-| `id`        | Reference from `list` or `search`; a hit's anchor is a `get` id                          |
-| `keywords`, `query` | Rank by topic; case-insensitive regex (for errors: tool name or text)         |
-| `sessionId` | A session id; `current` for history; `profile` defaults to the current session           |
-| `agentId`, `request` | `profile`: list an agent's requests, then select one request's layers           |
-| `eventType`, `until` | `events`: a transition, through an ISO time                                     |
-| `limit`, `cursor` | 1–50 (default 10), the returned cursor                                             |
+| Field                | Meaning                                                                               |
+| -------------------- | ------------------------------------------------------------------------------------- |
+| `op`                 | `list` (newest), `search`, `get` (full record by `id`)                                |
+| `source`             | `all` (default), `sessions`, `compactions`, `agents`, `events`, `profile`, `terminal` |
+| `id`                 | Reference from `list` or `search`; a hit's anchor is a `get` id                       |
+| `keywords`, `query`  | Rank by topic; case-insensitive regex (for errors: tool name or text)                 |
+| `sessionId`          | A session id; `current` for history; `profile` defaults to the current session        |
+| `agentId`, `request` | `profile`: list an agent's requests, then select one request's layers                 |
+| `eventType`, `until` | `events`: a transition, through an ISO time                                           |
+| `limit`, `cursor`    | 1–50 (default 10), the returned cursor                                                |
 
 `file` (with `line`), `since` and `errors: true` (tool errors grouped by tool, model and day) are history filters. A subagent's schema has no `errors` and no event fields, and has `file`, `line` and `since`.
 
@@ -454,9 +461,9 @@ Profile data is also read by people with `octocode profile`. `agentId` lists a r
 
 Queues a context summary that runs when the current reply ends. The task resumes from the summary, so the agent ends its reply right after the call.
 
-| Field   | Meaning                                                                    |
-| ------- | -------------------------------------------------------------------------- |
-| `focus` | What the summary should keep: next step, open questions, files in work     |
+| Field   | Meaning                                                                |
+| ------- | ---------------------------------------------------------------------- |
+| `focus` | What the summary should keep: next step, open questions, files in work |
 
 **When the agent uses it:** at a task or item boundary once a context notice says automatic compaction is near, or when the user asks.
 
@@ -468,92 +475,98 @@ Queues a context summary that runs when the current reply ends. The task resumes
 
 ## agent
 
-Three tools: `agent` starts a task, `coordinate` lists teammates and reserves files and `sendMessage` messages them (also another running Octocode); vendor CLI work goes through `agent` with `runner`. Each takes only its own fields; a field of another tool, or one an earlier release had (`type`, `context`, `forkAt`, `workingCopy`, `mcp`, `headless`, `wake`, `interrupt`, `messages`, `withinMinutes`, `subagent`, `joinGoal`), is refused with the field that replaced it. A tool declares its common fields; the description names the rest, which stay valid, and a rejected call returns their schema.
+Three tools: `agent` starts a task, `coordinate` lists teammates and reserves files and `sendMessage` messages them (also another running Octocode); vendor CLI work goes through `agent` with `runner`. Each takes only its own fields; a field of another tool, or one an earlier release had (`type`, `context`, `workingCopy`, `mcp`, `headless`, `wake`, `interrupt`, `messages`, `withinMinutes`, `subagent`, `joinGoal`, or `isolate: true`), is refused with the field that replaced it. `fork: true` copies your chat; `forkAt` (an entry id or user message number, `-1` the last) limits the copy to that point and needs `fork: true`. A tool declares its common fields; the description names the rest, which stay valid, and a rejected call returns their schema.
 
-| Tool            | Does                                                                                    | Present when                                        |
-| --------------- | --------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| `agent`         | Delegates a self-contained task to a fresh session                                      | main session; a child gets a runner-only form       |
-| `coordinate`    | Lists teammates; reserves files against others' edits and bash writes                   | always                                              |
-| `sendMessage`   | Steers, asks or reports to teammates; resumes a finished non-isolated child             | always                                              |
+| Tool          | Does                                                                        | Present when                                  |
+| ------------- | --------------------------------------------------------------------------- | --------------------------------------------- |
+| `agent`       | Delegates a self-contained task to a fresh session                          | main session; a child gets a runner-only form |
+| `coordinate`  | Lists teammates; reserves files against others' edits and bash writes       | always                                        |
+| `sendMessage` | Steers, asks or reports to teammates; resumes a finished non-isolated child | always                                        |
 
 ### Task fields
 
-| Field                         | Meaning                                                                                     |
-| ----------------------------- | ------------------------------------------------------------------------------------------- |
-| `task`                        | The brief (required, also on resume): goal, proof of done, files, facts it cannot find      |
-| `goal`                        | Panel verb phrase; required for a new child unless `item` names one                         |
-| `item`                        | Item the child updates; claimed here if unclaimed                                           |
-| `paths`                       | Reserved till the report                                                                    |
-| `background`                  | Return the id now; the report arrives later                                                 |
-| `after`                       | With `background`: start after each `B<n>`, `agent:<name>`, `job:bash-<n>` ends and `lock:full-run` is free |
-| `resume`                      | Continue a finished or stopped child                                                        |
+| Field                                   | Meaning                                                                                                                                                                                       |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `task`                                  | The brief (required, also on resume): goal, proof of done, files, facts it cannot find                                                                                                        |
+| `goal`                                  | Panel verb phrase; required for a new child unless `item` names one                                                                                                                           |
+| `item`                                  | Item the child updates; claimed here if unclaimed                                                                                                                                             |
+| `paths`                                 | Reserved till the report                                                                                                                                                                      |
+| `background`                            | Return the id now; the report arrives later                                                                                                                                                   |
+| `after`                                 | With `background`: start after each `B<n>`, `agent:<name>`, `job:bash-<n>` ends and `lock:full-run` is free                                                                                   |
+| `resume`                                | Continue a finished or stopped child                                                                                                                                                          |
 | `profile`, `model`, `skills`, `servers` | Profile (default general-purpose); `provider/id`, `id` or `small`/`medium`/`large` with optional `:off` … `:max`; skills (omit: the profile's; empty: none); MCP servers beyond the profile's |
-| `maxRequests`                 | Soft request limit, at most the profile's; stops at 1.5×                                    |
-| `resultSchema`                | JSON Schema for a structured verdict                                                        |
-| `hooks`                       | `off` (default), `decisions` or `all`: your [hooks in the child](hooks.md#hooks-in-subagents) |
-| `cache`                       | History cache tier: `short` or `long`                                                       |
-| `fork`, `forkAt`              | `fork: true` copies your chat (costly); `forkAt` (needs `fork`): an entry id or user message number (`-1` last) stops the copy at the end of that turn |
-| `isolate`                     | `worktree`: private worktree at HEAD, landed with `coordinate` `merge`; `copy`: starts from your working tree |
-| `apps`                        | Desktop profile: the only apps it may control (declared only when the desktop specialist exists) |
-| `runner`                      | A vendor CLI; declared only when `runners` names an installed one                           |
-| `tasks`                       | Several tasks in one call; top-level fields are defaults                                    |
+| `maxRequests`                           | Soft request limit, at most the profile's; stops at 1.5×                                                                                                                                      |
+| `resultSchema`                          | JSON Schema for a structured verdict                                                                                                                                                          |
+| `hooks`                                 | `off` (default), `decisions` or `all`: your [hooks in the child](hooks.md#hooks-in-subagents)                                                                                                 |
+| `cache`                                 | History cache tier: `short` or `long`                                                                                                                                                         |
+| `fork`, `forkAt`                        | `fork: true` copies your chat (costly); `forkAt` (needs `fork`): an entry id or user message number (`-1` last) stops the copy at the end of that turn                                        |
+| `isolate`                               | `worktree`: private worktree at HEAD, landed with `coordinate` `merge`; `copy`: starts from your working tree                                                                                 |
+| `apps`                                  | Desktop profile: the only apps it may control (declared only when the desktop specialist exists)                                                                                              |
+| `runner`                                | A vendor CLI; declared only when `runners` names an installed one                                                                                                                             |
+| `tasks`                                 | Several tasks in one call; top-level fields are defaults                                                                                                                                      |
 
 At most the configured number of children run at once; more queue. A browser child's window mode is its profile's `headless` setting. See [subagents](subagents.md).
 
 ### coordinate
 
-| Field          | Meaning                                                                                      |
-| -------------- | -------------------------------------------------------------------------------------------- |
-| `action`       | `list`, `lock`, `unlock`, `changes`; a session that starts children also has `join`, `leave`, `stop`, `merge`, `discard`, `grant` |
-| `paths`        | `lock`/`unlock`: files or `dir/` (unlock with none releases all); `changes`: only under these |
-| `reason`       | `lock`: what you will change                                                                 |
-| `id`           | `stop`, `merge`, `discard`, `grant`: the child id                                            |
-| `branch`       | `merge`: a linked worktree's branch                                                          |
-| `requests`     | `grant`: requests to add (positive)                                                          |
-| `goal`         | `join`: your goal                                                                            |
-| `since`, `limit` | `changes`: minutes back (default 60), max files (default 20)                               |
+| Field            | Meaning                                                                                                                           |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `action`         | `list`, `lock`, `unlock`, `changes`; a session that starts children also has `join`, `leave`, `stop`, `merge`, `discard`, `grant` |
+| `paths`          | `lock`/`unlock`: files or `dir/` (unlock with none releases all); `changes`: only under these                                     |
+| `reason`         | `lock`: what you will change                                                                                                      |
+| `id`             | `stop`, `merge`, `discard`, `grant`: the child id                                                                                 |
+| `branch`         | `merge`: a linked worktree's branch                                                                                               |
+| `requests`       | `grant`: requests to add (positive)                                                                                               |
+| `goal`           | `join`: your goal                                                                                                                 |
+| `since`, `limit` | `changes`: minutes back (default 60), max files (default 20)                                                                      |
 
 Reservations block conflicting edits and bash writes to reserved paths; scripts and other editors ignore them. `merge` and `discard` ask the user. See [reservations and the shell](permissions.md#reservations-and-the-shell) and [worktree merges](permissions.md#worktree-merges).
 
 ### sendMessage
 
-| Field           | Meaning                                                                                     |
-| --------------- | ------------------------------------------------------------------------------------------- |
-| `to`            | An agent id, a role, `parent` or `all`; a list sends the message to each in order           |
-| `message`       | The text                                                                                    |
-| `replyRequired` | `true` asks for an answer and wakes the recipient; otherwise FYI                            |
-| `replyTo`       | Message number answered; wakes the asker and closes its ask                                 |
+| Field           | Meaning                                                                                                                                                                    |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `to`            | An agent id, a role, `parent` or `all`; a list sends the message to each in order                                                                                          |
+| `message`       | The text                                                                                                                                                                   |
+| `replyRequired` | `true` asks for an answer and wakes the recipient; otherwise FYI                                                                                                           |
+| `replyTo`       | Message number answered; wakes the asker and closes its ask                                                                                                                |
 | `callback`      | A ticket resolved or rejected back to you: `on` (`reply`, `done`, `job.exit`, `agent.ended`), optional `filter` (`ref`, `state`, `job`, `agent`), `note`, `timeoutMinutes` |
-| `item`          | Backlog item for the running child `to` (claimed if unclaimed; one recipient)               |
-| `delivery`      | `wake` (default) wakes an idle named agent; `next` is read at its next step; `interrupt` stops its current step (starters only). Not `wake` with `to: all` |
+| `item`          | Backlog item for the running child `to` (claimed if unclaimed; one recipient)                                                                                              |
+| `delivery`      | `wake` (default) wakes an idle named agent; `next` is read at its next step; `interrupt` stops its current step (starters only). Not `wake` with `to: all`                 |
 
 **When the agent uses it:** to delegate work that does not need this conversation, to reserve files before editing next to a teammate, to report to a coordinator. See [communication and results](subagents.md#communication-and-results).
 
 **Gates:** `agent.spawn` for `agent`; `coordinate` `merge` and `discard` ask the user; messages from outside agents are covered by [external messages](permissions.md#external-messages). A child cannot start Octocode children, and read-only roles stay read-only ([subagent asks](permissions.md#subagent-permission-asks)).
 
 ```json
-{ "goal": "Write tools.md", "task": "Write the doc; verify every field in source.", "item": "B280", "background": true, "reason": "Parallel doc work" }
+{
+	"goal": "Write tools.md",
+	"task": "Write the doc; verify every field in source.",
+	"item": "B280",
+	"background": true,
+	"reason": "Parallel doc work"
+}
 ```
 
 ## notify
 
 Asks to be woken at a time or when an event holds. The session keeps working; the notice arrives as a message with the `note`. Up to ten requests are active at once.
 
-| Field        | Meaning                                                                                       |
-| ------------ | --------------------------------------------------------------------------------------------- |
-| `op`         | `set` (time), `on` (event), `off`, `list`                                                     |
-| `note`       | What to do on the notice                                                                      |
-| `after`      | `set`: once after N seconds                                                                   |
-| `every`      | `set`: repeat every N seconds (at least 30); `on`: check interval (at least 5)                |
-| `cron`, `tz` | `set`: five-field local cron (replaces `after`/`every`); IANA zone                            |
-| `event`      | `on`: `agent.ended`, `item.state`, `item.changed`, `peer.landed`, `path.unlocked`, `machine.load`, `check.result` |
+| Field        | Meaning                                                                                                                             |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `op`         | `set` (time), `on` (event), `off`, `list`                                                                                           |
+| `note`       | What to do on the notice                                                                                                            |
+| `after`      | `set`: once after N seconds                                                                                                         |
+| `every`      | `set`: repeat every N seconds (at least 30); `on`: check interval (at least 5)                                                      |
+| `cron`, `tz` | `set`: five-field local cron (replaces `after`/`every`); IANA zone                                                                  |
+| `event`      | `on`: `agent.ended`, `item.state`, `item.changed`, `peer.landed`, `path.unlocked`, `machine.load`, `check.result`                   |
 | `filter`     | `on`: `ref`, `state`, `path`, `agent`, `epic`, `change`, `command`, `perCoreBelow`, `perCoreAbove`, `for`; each event takes its own |
-| `check`      | `on`: a small model judges the condition (paid on every check)                                |
-| `once`       | `on`: first notice only; `false` keeps listening                                              |
-| `maxRuns`    | Stop after N notices (default 20)                                                             |
-| `deadline`   | Seconds to expiry (`on`: 3600)                                                                |
-| `id`, `all`  | `off`: one id, or `all: true` for every one; `list`: `all` adds ended ones                    |
-| `items`      | Batch entries                                                                                 |
+| `check`      | `on`: a small model judges the condition (paid on every check)                                                                      |
+| `once`       | `on`: first notice only; `false` keeps listening                                                                                    |
+| `maxRuns`    | Stop after N notices (default 20)                                                                                                   |
+| `deadline`   | Seconds to expiry (`on`: 3600)                                                                                                      |
+| `id`, `all`  | `off`: one id, or `all: true` for every one; `list`: `all` adds ended ones                                                          |
+| `items`      | Batch entries                                                                                                                       |
 
 `filter.command` polls a shell command for free and notifies at exit 0. `list` also names what notifies without asking: running children (their report) and background jobs (their exit).
 
@@ -562,7 +575,13 @@ Asks to be woken at a time or when an event holds. The session keeps working; th
 **Gates:** a `filter.command` runs unattended, so it is decided as the `bash` call it is. Behavior: below.
 
 ```json
-{ "op": "on", "event": "check.result", "filter": { "command": "test -f out/done" }, "note": "Build finished", "reason": "Wait for the build" }
+{
+	"op": "on",
+	"event": "check.result",
+	"filter": { "command": "test -f out/done" },
+	"note": "Build finished",
+	"reason": "Wait for the build"
+}
 ```
 
 ### How times and events behave
@@ -605,7 +624,7 @@ The events `on` accepts are a closed list. Any other name is refused with the ch
 | `peer.landed`   | `ref`; optional `path`, `agent`                                                                                                                                                                                           | the peer's item is `done` or `closed`, was released, its reservation on `path` was released (`path` must be reserved when the wait starts), or the peer (`agent`, else the item's holder) ended; the wake says which |
 | `path.unlocked` | `path`                                                                                                                                                                                                                    | no other agent's reservation covers the path; the path `full-run` means nobody holds the host's full-run lock, and the wake names the holder it waited on                                                            |
 | `agent.ended`   | `agent`                                                                                                                                                                                                                   | the named agent ended                                                                                                                                                                                                |
-| `machine.load` | `perCoreBelow` or `perCoreAbove`, optional `for` | the stored load per core is below or above the limit for `for` samples ([machine monitor](monitoring.md#machine-monitor)) |
+| `machine.load`  | `perCoreBelow` or `perCoreAbove`, optional `for`                                                                                                                                                                          | the stored load per core is below or above the limit for `for` samples ([machine monitor](monitoring.md#machine-monitor))                                                                                            |
 | `check.result`  | `command`                                                                                                                                                                                                                 | the shell command exits 0                                                                                                                                                                                            |
 
 A file or a port is a `command`: `test -e path` notifies when a file exists, `nc -z localhost 3000` for a listening port. `check` (beside any event) adds a question a small model judges once the event holds.
@@ -626,20 +645,31 @@ Stopping or switching sessions cancels running checks and removes their watchers
 
 Asks the user what only they can answer, including a child's question.
 
-| Field       | Meaning                                                                                      |
-| ----------- | -------------------------------------------------------------------------------------------- |
-| `questions` | Up to 4. Each has `question` (one sentence), optional `header` (tab label), `type` and `options` |
-| `type`      | `text`, `choice` or `multi` (pick several)                                                   |
+| Field       | Meaning                                                                                                                                                  |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `questions` | Up to 4. Each has `question` (one sentence), optional `header` (tab label), `type` and `options`                                                         |
+| `type`      | `text`, `choice` or `multi` (pick several)                                                                                                               |
 | `options`   | 2 to 4 of `{ label, description }`; `description` (trade-off or evidence) is required; the first label ends ` (Recommended)`. The UI adds a write-in row |
-| `timeout`   | Seconds; only routine questions may time out to the recommendation                           |
-| `forward`   | A child's message number: its question leads yours                                           |
+| `timeout`   | Seconds; only routine questions may time out to the recommendation                                                                                       |
+| `forward`   | A child's message number: its question leads yours                                                                                                       |
 
 **When the agent uses it:** for decisions, approvals and facts it cannot find. If nobody can answer (headless), the call is cancelled and says no approval was given; the agent continues within existing authorization and reports what stays blocked. A decline is not approval.
 
 **Gates:** none of its own. An answer never replaces a tool's [permission](permissions.md) check.
 
 ```json
-{ "questions": [{ "question": "Which database?", "options": [{ "label": "SQLite (Recommended)", "description": "No server; fits local use" }, { "label": "Postgres", "description": "Shared access; needs a server" }] }], "reason": "Choose storage" }
+{
+	"questions": [
+		{
+			"question": "Which database?",
+			"options": [
+				{ "label": "SQLite (Recommended)", "description": "No server; fits local use" },
+				{ "label": "Postgres", "description": "Shared access; needs a server" }
+			]
+		}
+	],
+	"reason": "Choose storage"
+}
 ```
 
 ### Questions to a person
@@ -675,14 +705,14 @@ An `askUser` call may set `timeout` (seconds) for a routine go-on question, such
 
 Draws a status or table in the transcript, or asks a confirm or form through the same dialog as `askUser`. Main session only.
 
-| Field        | Meaning                                                                                 |
-| ------------ | --------------------------------------------------------------------------------------- |
-| `type`       | `status`, `table`, `confirm`, `form`                                                    |
-| `title`      | Heading (required)                                                                      |
-| `body`       | Text                                                                                    |
-| `rows`       | `table`: rows of strings; the first row is the header                                   |
-| `fields`     | `form`: `{ id, label, options? }`                                                       |
-| `permission` | `true` waits for the user's accept                                                      |
+| Field        | Meaning                                               |
+| ------------ | ----------------------------------------------------- |
+| `type`       | `status`, `table`, `confirm`, `form`                  |
+| `title`      | Heading (required)                                    |
+| `body`       | Text                                                  |
+| `rows`       | `table`: rows of strings; the first row is the header |
+| `fields`     | `form`: `{ id, label, options? }`                     |
+| `permission` | `true` waits for the user's accept                    |
 
 A `table` takes at most 50 rows and 8 columns; a `form` asks up to six `fields`, each free text or a choice when `options` lists 2-8.
 
@@ -691,16 +721,24 @@ A `table` takes at most 50 rows and 8 columns; a `form` asks up to six `fields`,
 **Gates:** it changes nothing and has no permission check. `permission: true` adds an accept step but never skips a tool's own check. A `confirm`, or any call with `permission: true`, that is not answered `Yes` ends with a note not to proceed. Without a screen (print or headless) the call fails.
 
 ```json
-{ "type": "table", "title": "Results", "rows": [["Suite", "Status"], ["unit", "pass"]], "reason": "Show results" }
+{
+	"type": "table",
+	"title": "Results",
+	"rows": [
+		["Suite", "Status"],
+		["unit", "pass"]
+	],
+	"reason": "Show results"
+}
 ```
 
 ## skill
 
 Loads skills so the model can follow them.
 
-| Field   | Meaning                                                                                    |
-| ------- | ------------------------------------------------------------------------------------------ |
-| `names` | Skill names or paths from the listing in the tool description; several per call             |
+| Field   | Meaning                                                                         |
+| ------- | ------------------------------------------------------------------------------- |
+| `names` | Skill names or paths from the listing in the tool description; several per call |
 
 **When the agent uses it:** before starting, it loads the best match. A skill's `SKILL.md` may link `scripts/`, `references/` and `assets/`. Files it writes go under `<workspace>/.octocode/agent/`. The tool is hidden when no skill is enabled. A call that loads nothing fails and names every refusal. See [skills](skills.md).
 
@@ -722,35 +760,41 @@ The `resume-external-harness` core skill finds sessions Claude Code (`~/.claude/
 
 Reads or changes settings, enabled tools, MCP servers and skills.
 
-| Field   | Meaning                                                                    |
-| ------- | -------------------------------------------------------------------------- |
-| `op`    | `list`, `get`, `set`, `unset`, `enable`, `disable`, `add`, `remove`        |
-| `id`    | A settings key, or `kind:name`; `list`: a filter                           |
-| `value` | The new value for `set` and `add`                                          |
-| `scope` | `global` or `workspace`                                                    |
+| Field   | Meaning                                                             |
+| ------- | ------------------------------------------------------------------- |
+| `op`    | `list`, `get`, `set`, `unset`, `enable`, `disable`, `add`, `remove` |
+| `id`    | A settings key, or `kind:name`; `list`: a filter                    |
+| `value` | The new value for `set` and `add`                                   |
+| `scope` | `global` or `workspace`                                             |
 
 **When the agent uses it:** when you ask it to change a setting, switch a server or skill on or off.
 
 **Gates:** every change asks you, showing the key, scope, file and old and new value. Security-relevant keys (permissions, sandbox, hooks, MCP servers, plugins, harnesses, research paths, provider-key inheritance, retention and similar) carry a highlighted warning. The workspace scope works only in a trusted folder. Subagents do not get the tool: a child that needs a change tells its parent. This holds in every permission mode, `bypass` included; a session with no dialog (headless, print) refuses the change and tells the model to ask you to run `/settings`. A decline changes nothing and each decision is recorded in `/permissions log`. See [configuration](configuration.md#changing-configuration).
 
 ```json
-{ "op": "set", "id": "bashBackgroundAfterSeconds", "value": 60, "scope": "workspace", "reason": "Move long commands sooner" }
+{
+	"op": "set",
+	"id": "bashBackgroundAfterSeconds",
+	"value": 60,
+	"scope": "workspace",
+	"reason": "Move long commands sooner"
+}
 ```
 
 ## models
 
 Lists enabled models with size, context and output limits, cost and abilities, plus provider quota, health and spend. Use `routes` for task choices before a delegation.
 
-| Field      | Meaning                                                                                    |
-| ---------- | ------------------------------------------------------------------------------------------ |
-| `routes`   | `true` adds routes                                                                         |
-| `provider` | A provider, or an external vendor/runner id                                                |
-| `size`     | `small`, `medium`, `large`                                                                 |
-| `ability`  | One model ability                                                                          |
-| `query`    | Text in `provider/id` or a route                                                           |
-| `scope`    | `connected` (default) or `catalog` (also unconnected)                                      |
-| `check`    | `true` tests credentials (may cost)                                                        |
-| `offset`   | Continue a large inventory at this zero-based row                                          |
+| Field      | Meaning                                               |
+| ---------- | ----------------------------------------------------- |
+| `routes`   | `true` adds routes                                    |
+| `provider` | A provider, or an external vendor/runner id           |
+| `size`     | `small`, `medium`, `large`                            |
+| `ability`  | One model ability                                     |
+| `query`    | Text in `provider/id` or a route                      |
+| `scope`    | `connected` (default) or `catalog` (also unconnected) |
+| `check`    | `true` tests credentials (may cost)                   |
+| `offset`   | Continue a large inventory at this zero-based row     |
 
 **When the agent uses it:** to pick a model for a subagent, or to see quota and spend. See [models](models.md) and [smart routing](smart-routing.md).
 

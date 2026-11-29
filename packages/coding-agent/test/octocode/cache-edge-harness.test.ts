@@ -53,22 +53,48 @@ describe("children of different bundled roles", () => {
 		expect(new Set(contexts.map((context) => instructionBlocks(context).session)).size).toBe(roles.length);
 		expect(general.tools.length).toBeGreaterThan(5);
 		expect(instructionBlocks(general).base.length).toBeGreaterThan(2_000);
+		// Every role declares the MCP tools the same way (deferred until used), the implementer included, so all roles
+		// send one byte-identical tool array and share its cache, up to the `skill` tool: it lists the role's own
+		// skills, so it is declared last and only its text differs.
+		const sharedTools = (context: AgentContext) => toolsText({ ...context, tools: context.tools.slice(0, -1) });
+		for (const context of contexts) expect(context.tools.at(-1)?.name, context.role).toBe("skill");
 		for (const other of others) {
-			// Every role declares the MCP tools the same way (deferred until used), the implementer included, so all roles
-			// send one byte-identical tool array and share its cache, up to the `skill` tool: it lists the role's own
-			// skills, so it is declared last and only its text differs.
-			const sharedTools = (context: AgentContext) => toolsText({ ...context, tools: context.tools.slice(0, -1) });
-			for (const context of [general, other]) expect(context.tools.at(-1)?.name, context.role).toBe("skill");
 			expect({ role: other.role, tools: sharedTools(other) }).toEqual({
 				role: other.role,
 				tools: sharedTools(general),
 			});
-			expect(instructionBlocks(general).base).toContain("<mcps>");
-			expect({ role: other.role, base: instructionBlocks(other).base }).toEqual({
-				role: other.role,
-				base: instructionBlocks(general).base,
-			});
 		}
+		expect(instructionBlocks(general).base).toContain("<mcps>");
+		// A read-only role is not told the editing rules, so its first block differs from a writing role's: the roles of
+		// one class send it byte for byte, and the classes differ only by the editing guidelines in `<rules>`.
+		const readOnly = contexts.filter((context) => context.role === "researcher" || context.role === "reviewer");
+		const writing = contexts.filter((context) => !readOnly.includes(context));
+		expect(readOnly).toHaveLength(2);
+		expect(writing).toHaveLength(2);
+		for (const klass of [readOnly, writing]) {
+			for (const member of klass.slice(1)) {
+				expect({ role: member.role, base: instructionBlocks(member).base }).toEqual({
+					role: member.role,
+					base: instructionBlocks(klass[0]).base,
+				});
+			}
+		}
+		const rulesOf = (text: string) => /<rules>\n([\s\S]*?)\n<\/rules>/.exec(text)?.[1].split("\n") ?? [];
+		const outsideRules = (text: string) => text.replace(/<rules>[\s\S]*?<\/rules>/, "<rules/>");
+		const quiet = instructionBlocks(readOnly[0]).base;
+		const loud = instructionBlocks(writing[0]).base;
+		expect(quiet).not.toBe(loud);
+		expect(outsideRules(quiet)).toBe(outsideRules(loud));
+		// Every rule the read-only class gets, the writing class gets in the same order (a rule may continue with an editing
+		// sentence), with the editing guidelines added.
+		const writingRules = rulesOf(loud);
+		let at = 0;
+		for (const rule of rulesOf(quiet)) {
+			at = writingRules.findIndex((line, index) => index >= at && line.startsWith(rule));
+			expect(at, rule).toBeGreaterThanOrEqual(0);
+			at += 1;
+		}
+		expect(writingRules.length).toBeGreaterThan(rulesOf(quiet).length);
 	}, 120_000);
 });
 

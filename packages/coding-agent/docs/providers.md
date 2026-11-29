@@ -490,7 +490,7 @@ A 429 halves the key's capacity, down to 10%. Five consecutive successful admitt
 | Subagent   | A subagent's turns and its compaction summary                                       | 85%          | 25%                          | Waits                  |
 | Background | Cache refreshes, small helper calls, the compaction summary requested ahead of time | 50%          | 100%                         | Shed                   |
 
-A compaction summary takes the class of the agent it summarizes: if it were shed, Octocode's default summary would go out next at that class anyway, without the prompt cache.
+A compaction summary takes the class of the agent it summarizes. One that waits more than 5 s for its window is shed, not held: if it were shed, Octocode's default summary would go out next at that class anyway, without the prompt cache.
 
 `models.json` is for custom providers only. An entry whose id is an official provider (for example `amazon-bedrock`) loads only when it holds nothing but per-model tuning in `modelOverrides` or `defaults`, or a throttle (`requestsPerMinute`, `tokensPerMinute`), such as `compat.supportsLongCacheRetention: false` on a Bedrock model or a negotiated `cost` ([fields it may set](models-configuration.md#providers)). Any other field (host, `api`, key, `headers`, `auth`, `env`, `models`) refuses the whole entry, its tuning included, with a message naming the file, id and fields, and the rest of the file still loads: rename the entry (for example `bedrock-mantle`) for a custom endpoint, or set the host and key here in `/providers`. Pi's `models.json` entries with an official id are skipped with a warning; Pi's files are never modified.
 

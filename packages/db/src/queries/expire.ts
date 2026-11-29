@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { inTransaction } from "./transaction.ts";
+import * as recallVectors from "./recall-vectors.ts";
 import * as transcripts from "./transcripts.ts";
 
 export interface ExpireCounts {
@@ -35,7 +36,11 @@ export function orphans(
 	if (sessionIds.length === 0) return counts;
 	Object.assign(
 		counts,
-		inTransaction(mirror, () => transcripts.expire(mirror, sessionIds, before)),
+		inTransaction(mirror, () => {
+			const removed = transcripts.expire(mirror, sessionIds, before);
+			recallVectors.eraseExpiredTranscripts(mirror, sessionIds);
+			return removed;
+		}),
 	);
 	const json = JSON.stringify([...new Set(sessionIds)]);
 	for (const file of [db, ...workspaceFiles])

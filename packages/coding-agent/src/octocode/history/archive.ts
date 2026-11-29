@@ -261,14 +261,14 @@ export function writeSegment(
 		mode: PRIVATE_FILE_MODE,
 	});
 	refreshLibrary(folder, env);
-	for (const listener of segmentListeners) listener(file);
+	for (const listener of segmentListeners) listener(file, env);
 	return { n, file };
 }
 
-const segmentListeners = new Set<(file: string) => void>();
+const segmentListeners = new Set<(file: string, env: NodeJS.ProcessEnv) => void>();
 
-/** Calls `listener` with each segment file this process writes (the archive index indexes it); returns the undo. */
-export function onSegmentWritten(listener: (file: string) => void): () => void {
+/** Calls `listener` with each segment file this process writes and the environment it was written under (the archive index indexes it); returns the undo. */
+export function onSegmentWritten(listener: (file: string, env: NodeJS.ProcessEnv) => void): () => void {
 	segmentListeners.add(listener);
 	return () => segmentListeners.delete(listener);
 }

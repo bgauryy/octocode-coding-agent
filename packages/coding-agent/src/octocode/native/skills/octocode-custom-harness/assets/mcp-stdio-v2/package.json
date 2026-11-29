@@ -1,0 +1,21 @@
+{
+	"name": "@octocode-local/mcp-stdio-starter",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"description": "Minimal local MCP server starter with a bounded text measurement tool",
+	"scripts": {
+		"start": "node server.mjs",
+		"test": "node --test server.test.mjs"
+	},
+	"dependencies": {
+		"@modelcontextprotocol/server": "2.3.1",
+		"zod": "4.6.7"
+	},
+	"devDependencies": {
+		"@modelcontextprotocol/client": "2.4.0"
+	},
+	"engines": {
+		"node": ">=24.15.0"
+	}
+}

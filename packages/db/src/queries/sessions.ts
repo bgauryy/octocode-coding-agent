@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { ActivityTone } from "@octocodeai/octocode-contracts";
 import { allRows } from "../rows.ts";
 import * as compactions from "./compactions.ts";
+import * as recallVectors from "./recall-vectors.ts";
 import { inTransaction } from "./transaction.ts";
 import * as transcripts from "./transcripts.ts";
 
@@ -276,16 +277,16 @@ export function erase(db: DatabaseSync, mirror: DatabaseSync, ids: readonly stri
 	return { ...eraseMirror(mirror, ids), ...eraseRows(db, ids) };
 }
 
-/** The mirror's part of `erase`, in one transaction of the mirror: transcripts, their entries and compaction summaries. */
+/** The mirror's part of `erase`, in one transaction of the mirror: transcripts, their entries, compaction summaries and recall vectors. */
 export function eraseMirror(
 	mirror: DatabaseSync,
 	ids: readonly string[],
 ): Pick<EraseCounts, "transcripts" | "entries" | "compactions"> {
 	if (ids.length === 0) return { transcripts: 0, entries: 0, compactions: 0 };
-	return inTransaction(mirror, () => ({
-		...transcripts.erase(mirror, ids),
-		compactions: compactions.erase(mirror, ids),
-	}));
+	return inTransaction(mirror, () => {
+		recallVectors.eraseSessions(mirror, ids);
+		return { ...transcripts.erase(mirror, ids), compactions: compactions.erase(mirror, ids) };
+	});
 }
 
 /** The coordination file's part of `erase`, in one transaction (it joins the caller's). */

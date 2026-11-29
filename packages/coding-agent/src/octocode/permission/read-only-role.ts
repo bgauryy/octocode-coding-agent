@@ -1,7 +1,8 @@
+import { readOnlyRole } from "../shared/read-only-env.ts";
 import { memoryMutation } from "../shared/archive-operation.ts";
 import os from "node:os";
 import path from "node:path";
-import { AGENT_SCRATCH_ENV, READ_ONLY_ENV, SUBAGENT_ENV, envFlag } from "@octocodeai/octocode-common/env";
+import { AGENT_SCRATCH_ENV } from "@octocodeai/octocode-common/env";
 import { toolEffect } from "./tool-effects.ts";
 import { resolveToolPath, workspacePaths } from "../shared/home.ts";
 import { optionalString } from "../shared/util.ts";
@@ -38,9 +39,7 @@ import { mcpCallChange } from "./mcp-reads.ts";
  * Cookie access, by CDP or the `cookies` tool, is not refused: it is a `browser.cookies` ask that reaches the user.
  */
 
-/** Whether this process is a read-only subagent: the parent set the flag from the profile; a session that merely inherits it is not one. */
-export const readOnlyRole = (env: NodeJS.ProcessEnv = process.env): boolean =>
-	envFlag(env, SUBAGENT_ENV) && envFlag(env, READ_ONLY_ENV);
+export { readOnlyRole };
 
 /**
  * Whether a read-only child may write `target` (canonical): its scratch folder, `.octocode/agent/temp/`, the workspace's

@@ -1,6 +1,8 @@
-import { type Api, type Model } from "@octocodeai/octocode-ai";
+import { activeRates, type Api, type Model } from "@octocodeai/octocode-ai";
 import { asRecord } from "@octocodeai/octocode-contracts/guards";
 import { charsToTokens } from "@octocodeai/octocode-ai/utils/estimate";
+import { getPromptCacheLifetime } from "../../core/cache-warmer.ts";
+import { findProjectedCutPoint } from "../../core/compaction/cut-point.ts";
 import { estimateTokens } from "../../core/compaction/tokens.ts";
 import { RESTORED_FILES_TYPE } from "../files/reads.ts";
 import { RESTORED_SKILLS_TYPE } from "./loaded-skills.ts";
@@ -17,6 +19,7 @@ import { averageRequestsPerItem, doneGain, expectedRequests } from "./done-gain.
 import { limitsFor } from "./limits.ts";
 import { contextTokens, toolDefinitionChars } from "./pacing.ts";
 import { recordCompactionNote } from "./record.ts";
+import { sessionCachePreferences } from "./shared-summary.ts";
 
 /** The finished items this many turns back set the average requests per item. */
 const RECENT_ITEMS = 8;
@@ -100,7 +103,8 @@ export function registerCompactOnDone(
 			flush("dropped");
 			perItem = [...perItem, ...finished.map(() => Math.max(1, turns / finished.length))].slice(-RECENT_ITEMS);
 			turns = 0;
-			const floor = api.settings.get().backlog?.compactOnDone ?? SETTINGS_DEFAULTS.backlog.compactOnDone;
+			const settings = api.settings.get();
+			const floor = settings.backlog?.compactOnDone ?? SETTINGS_DEFAULTS.backlog.compactOnDone;
 			if (!(floor > 0)) return;
 			const latest = finished[finished.length - 1];
 			const open = latest.open;
@@ -108,34 +112,27 @@ export function registerCompactOnDone(
 			const refusal = requests.refusal(api, ctx, 0);
 			if (refusal) return skip(refusal, {});
 			const model = ctx.model as Model<Api> | undefined;
-			const tokens = contextTokens(ctx, toolDefinitionChars(api));
+			const toolChars = toolDefinitionChars(api);
+			const tokens = contextTokens(ctx, toolChars);
 			if (!model || tokens === undefined) return skip("the context size is unknown", {});
-			const fixedTokens = charsToTokens(ctx.getSystemPrompt().length + toolDefinitionChars(api), model);
+			const fixedTokens = charsToTokens(ctx.getSystemPrompt().length + toolChars, model);
 			const limits = limitsFor(api, model).compaction;
 			const thinking = compactionThinking(api);
 			const limit = autoCompactAt(model, thinking, limits);
 			const average = averageRequestsPerItem(perItem);
 			const expected = expectedRequests(average, latest.remaining);
-			// Previous recovery is the session's observed floor for what a new checkpoint will put back.
-			const restoredTokens = ctx.sessionManager
-				.buildSessionProjection()
-				.entries.flatMap((entry) => entry.messages)
-				.reduce(
-					(sum, message) =>
-						sum +
-						(message.role === "custom" &&
-						[RESTORED_FILES_TYPE, RESTORED_SKILLS_TYPE, RESTORED_SCHEMAS_TYPE, IDENTITY_REMINDER_TYPE].includes(
-							message.customType,
-						)
-							? estimateTokens(message, model)
-							: 0),
-					0,
-				);
+			const keepTokens = builtInCompactionSettings(model, thinking, limits).keepRecentTokens;
+			const restoredTokens = estimateRecovery(ctx, model, keepTokens);
+			const prefixIsCached = cached(ctx);
+			const cacheLifetime = prefixIsCached
+				? getPromptCacheLifetime(model, sessionCachePreferences(ctx, model, settings))
+				: undefined;
 			const gain = doneGain({
 				tokens,
 				fixedTokens,
-				keepTokens: builtInCompactionSettings(model, thinking, limits).keepRecentTokens,
-				cached: cached(ctx),
+				keepTokens,
+				cached: prefixIsCached,
+				historyWriteTier: cacheLifetime?.writeTier,
 				model,
 				restoredTokens,
 				expectedRequests: expected,
@@ -149,7 +146,8 @@ export function registerCompactOnDone(
 				estCost: Math.round(gain.estCost) / 1e6,
 				estSaving: Math.round(gain.estSaving) / 1e6,
 				// USD when the model states its input price; else millions of input-token equivalents (the fallback prices).
-				costUnit: model.cost && model.cost.input > 0 ? "usd" : "million-input-tokens",
+				costUnit: model.cost && activeRates(model.cost).input > 0 ? "usd" : "million-input-tokens",
+				...(cacheLifetime?.writeTier ? { historyCacheWriteTier: cacheLifetime.writeTier } : {}),
 				expectedRequests: expected,
 			};
 			// The floor on the history's share limits how often this runs; with nothing left to do only a nearly full context does.
@@ -192,4 +190,29 @@ export function registerCompactOnDone(
 			turns = 0;
 		},
 	};
+}
+
+const RECOVERY_TYPES = new Set([
+	RESTORED_FILES_TYPE,
+	RESTORED_SKILLS_TYPE,
+	RESTORED_SCHEMAS_TYPE,
+	IDENTITY_REMINDER_TYPE,
+]);
+
+/** Use previous recovery as a forecast for the content the cut removes; the kept tail already includes the rest. */
+function estimateRecovery(ctx: FeatureContext, model: Model<Api>, keepTokens: number): number {
+	const { entries } = ctx.sessionManager.buildSessionProjection();
+	const start = entries[0]?.sourceEntry.type === "compaction" ? 1 : 0;
+	const restored = [];
+	for (let index = start; index < entries.length; index++) {
+		for (const message of entries[index].messages) {
+			if (message.role === "custom" && RECOVERY_TYPES.has(message.customType)) restored.push({ index, message });
+		}
+	}
+	if (restored.length === 0) return 0;
+	const { firstKeptEntryIndex } = findProjectedCutPoint(entries, start, entries.length, keepTokens);
+	return restored.reduce(
+		(sum, { index, message }) => sum + (index < firstKeptEntryIndex ? estimateTokens(message, model) : 0),
+		0,
+	);
 }

@@ -8,6 +8,7 @@ import { siblingRoster } from "./siblings.ts";
 import type { ItemLink } from "./item-link.ts";
 import type { askSpawn } from "./profiles.ts";
 import type { ResultContract } from "./result-schema.ts";
+import { withoutCoordinatorSkills } from "../../core/skill-resource-snapshot.ts";
 import { type taskSkillPlan, withRoleSkills } from "./task-skills.ts";
 import type { resolveTaskServers } from "./task-servers.ts";
 
@@ -40,7 +41,7 @@ export function configureIdentity(
 		run.profile = withBacklogTool(run.profile);
 	}
 	// A lean child reads its skills inlined in the task; it loads none itself.
-	if (!skillPlan.inline) run.identity.skillResources = skillResources;
+	if (!skillPlan.inline) run.identity.skillResources = withoutCoordinatorSkills(skillResources);
 	run.profile = withRoleSkills(run.profile, skillPlan.roleSkills, skillResources);
 	// Servers the model added with `mcp` (the user confirmed each), and the ones it stopped, reach the child as a transient file.
 	const { servers: addedServers, stopped, recent } = getMcpSessionHandoff(api.channels);

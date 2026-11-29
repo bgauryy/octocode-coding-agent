@@ -88,18 +88,19 @@ describe("agents panel width", () => {
 		}
 	});
 
-	it("puts every agent's spend at the edge of its detail line from 100 columns, off its head line, and the work row's clock at the edge", () => {
+	it("puts every agent's time and tokens at its head row's edge and keeps detail metrics distinct", () => {
 		for (const width of WIDTHS.filter((each) => each >= 100)) {
 			const lines = scene(width).map(plain);
 			// This session's row has no role and no clock.
 			expect(headOf(lines, ME)).toBe(" 🦑 sneaky-tide ⏺");
 			for (const child of children) {
 				const at = lines.indexOf(headOf(lines, child.id));
-				expect(lines[at]).not.toMatch(/implementer|8m26s|≈\$|\d tok|cached/);
-				// The detail line under it: role and model on the left, the elapsed time opening the cells at the edge.
-				expect(lines[at + 1]).toMatch(
-					/^ [│ ] {3}implementer · claude-opus-5-5:high {2,}8m26s · ≈\$3\.34 · 60k tok · 100% cached · /,
-				);
+				expect(lines[at]).toMatch(/ {2}8m26s · 60k tok$/);
+				expect(lines[at]).toContain("[implementer]");
+				expect(lines[at]).not.toMatch(/≈\$|cached/);
+				// Model and remaining spend stay below without repeating the head-row type, clock or tokens.
+				expect(lines[at + 1]).toMatch(/^ [│ ] {3}claude-opus-5-5:high {2,}≈\$3\.34 · 100% cached · /);
+				expect(lines[at + 1]).not.toMatch(/8m26s|60k tok/);
 				expect(visibleWidth(lines[at + 1])).toBe(width);
 			}
 			const job = lines.find((line) => line.includes("bash-28"))!;

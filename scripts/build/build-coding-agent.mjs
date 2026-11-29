@@ -93,7 +93,8 @@ async function bundle(input, output, unresolved) {
 		cwd: repoRoot,
 		input,
 		platform: "node",
-		external: ["@silvia-odwyer/photon-node"],
+		// Native or lazily loaded: the local embedding runtime ships as an installed dependency, never inside the bundle.
+		external: ["@silvia-odwyer/photon-node", "@huggingface/transformers"],
 		// Do not apply the monorepo's source path aliases: workspace libraries must resolve the same package entries as an
 		// installed npm package. Relative imports (including the private source workspaces) need no configuration.
 		tsconfig: false,

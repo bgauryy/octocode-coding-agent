@@ -1,11 +1,11 @@
 ---
 name: octocode-debugging
-description: "Use to debug crashes, hangs, deadlocks or wrong values (breakpoints, stacks, locals), or to profile bottlenecks, leaks or slowness: CPU, memory, event loop, GC, I/O, browser, GPU."
+description: "Use for crashes, hangs, deadlocks, wrong values, or CPU, memory, GC, I/O, browser and GPU profiling."
 ---
 
 # Octocode Debugging
 
-Run the program, stop it where it goes wrong, and read the real values instead of guessing from source. Every command runs through `bash` and must finish on its own: debuggers run in batch mode with their commands on the command line and stdin closed (`</dev/null`), never as an interactive prompt. Read code and logs first; for a profiling request, establish the workload and baseline before recording.
+Run the program, stop it where it goes wrong, and read the real values instead of guessing from source. Every command runs through `bash` and must finish on its own: debuggers run non-interactively with their commands as arguments and stdin closed (`</dev/null>`), or with a fixed, finite command stream piped into them; never leave an interactive prompt open. Read code and logs first; for a profiling request, establish the workload and baseline before recording.
 
 ## Reproduce first
 
@@ -55,6 +55,6 @@ Read [profiling](references/profiling.md) before recording: name the workload, r
 ## Related skills
 
 - `octocode-local-research` (`octocode-github-research` for code outside this checkout): what the code does or who calls it, before running anything.
-- `octocode-chrome-devtools`: failures in a web page (console, network, page debugger).
+- `octocode-visual-browsing` and the browser MCP: failures in a web page (console, network, page debugger).
 
 Report per [output.md](output.md).

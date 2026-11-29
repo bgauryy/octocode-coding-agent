@@ -170,11 +170,12 @@ function givenFilters(params: ListParams, now: number): Partial<ListParams> {
 function listQuery({ actor, session, repoRoot }: Backlog, params: ListParams, now: number) {
 	const filters = givenFilters(params, now);
 	const ids = filters.id?.split(",");
-	const states = params.states?.length ? params.states : ids ? [...LIST_STATES] : DEFAULT_LIST_STATES;
+	// A text search or a named id looks in every state; a plain list shows the open work.
+	const states = params.states?.length ? params.states : ids || filters.query ? [...LIST_STATES] : DEFAULT_LIST_STATES;
 	// `since` follows the order: with sort created it bounds creation time.
 	const createdSince = filters.sort === "created" ? filters.since : undefined;
 	const updatedSince = filters.sort === "created" ? undefined : filters.since;
-	const defaultLimit = params.states?.length || ids ? DEFAULT_LIST_LIMIT : DEFAULT_OPEN_LIMIT;
+	const defaultLimit = params.states?.length || ids || filters.query ? DEFAULT_LIST_LIMIT : DEFAULT_OPEN_LIMIT;
 	const limit = Math.min(MAX_LIST_LIMIT, Math.max(1, Math.floor(params.limit ?? defaultLimit)));
 	const offset = Math.max(0, Math.floor(params.offset ?? 0));
 	// "me" is this session; a subagent never holds an item, so for it "me" is the parent session it works for.
@@ -239,12 +240,17 @@ export function runList(
 ): { content: Array<{ type: "text"; text: string }>; details: { shown: number; total: number } } {
 	const { store, actor } = backlog;
 	const { query, filters, states, ids, limit, offset } = listQuery(backlog, params, now);
-	const { items, total, pathMatches } = store.list(query);
+	const { items, total, pathMatches, snippets } = store.list(query);
 	const marks = store.marks(items, actor.id, actor.owners);
 	const lines = items.map((item) => {
 		const line = itemLine(item, actor.id, actor.owners, marks.get(item.ref));
 		const why = pathMatches?.get(item.ref)?.reason;
-		return why ? `${line} — matched: ${visibleControls(why)}` : line;
+		const found = snippets?.get(item.ref);
+		const parts = [
+			...(why ? [visibleControls(why)] : []),
+			...(found ? [`${found.field}: ${visibleControls(found.snippet)}`] : []),
+		];
+		return parts.length ? `${line} — matched: ${parts.join("; ")}` : line;
 	});
 	if (lines.length === 0) {
 		const others = Object.keys(filters)

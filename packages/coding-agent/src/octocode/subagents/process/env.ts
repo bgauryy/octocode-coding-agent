@@ -49,7 +49,7 @@ import {
 	PARENT_WAITS_ENV,
 } from "../../team/store/env.ts";
 import type { AgentProfile } from "../profiles.ts";
-import { GENERAL_CATALOG, GENERAL_MCP_DEFER } from "../general-defaults.ts";
+import { childCatalog, childMcpDefer } from "../general-defaults.ts";
 import { DEFAULT_MAX_REQUESTS } from "../budget.ts";
 import type { ResultContract } from "../result-schema.ts";
 import { CHILD_OWNED_ENV, NESTING_ENV, nestingOf } from "./child-env.ts";
@@ -200,8 +200,8 @@ export function subagentProcessEnv(
 	// User settings survive; run identity, permissions and browser mode belong to this child (trust comes from the shared trust store).
 	for (const key of [...CHILD_OWNED_ENV, PERMISSION_ENV]) delete inherited[key];
 	// A child without a role takes the general defaults; a role's own fields replace them, absent ones included.
-	const mcpDefer = profile ? profile.mcpDefer : GENERAL_MCP_DEFER;
-	const catalog = profile ? profile.catalog : GENERAL_CATALOG;
+	const mcpDefer = childMcpDefer(profile);
+	const catalog = childCatalog(profile);
 	return {
 		...inherited,
 		...(identity?.promptCacheKey ? { [PROMPT_CACHE_KEY_ENV]: identity.promptCacheKey } : {}),

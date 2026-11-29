@@ -236,6 +236,7 @@ describe("schemas of deferred natives after a compaction", () => {
 		const api = asSetup({
 			getAllTools: () => declared as never,
 			getActiveTools: () => [TOOL],
+			settings: { get: () => ({}) },
 			sendMessage: (message: unknown) => void sent.push(message),
 		});
 		const tail = {
@@ -246,7 +247,7 @@ describe("schemas of deferred natives after a compaction", () => {
 			content: [{ type: "text", text: read }],
 		};
 		const ctx = {
-			model: { contextWindow: 200_000 },
+			model: { provider: "faux", id: "model", contextWindow: 200_000 },
 			sessionManager: {
 				getBranch: () => [
 					{ type: "message", message: { role: "assistant", content: [{ type: "toolCall", id: "1", name: TOOL }] } },

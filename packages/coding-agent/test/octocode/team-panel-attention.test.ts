@@ -202,9 +202,9 @@ describe("agents panel: finished rows", () => {
 		// Each outcome draws its state's light (◉ done, ⊗ failed, ⊘ stopped, ◐ blocked, ○ left): ⏺ means running only.
 		const done = lines([], [], 120, undefined, finished("done", "## 3 gaps found; fix plan in report") as never);
 		expect(done[1]).toMatch(/◉ old-gecko/);
-		// How long it ran is on its open detail line, right-aligned to the terminal's edge.
-		expect(done[1]).not.toContain("1m39s");
-		expect(done[2]).toMatch(/^ {5}general +1m39s · 3 tool calls$/);
+		// Elapsed time stays on the head; the expanded detail keeps only its remaining counts.
+		expect(done[1]).toMatch(/◉ old-gecko \[general\].* {2}1m39s$/);
+		expect(done[2]).toMatch(/^ +3 tool calls$/);
 		expect(visibleWidth(done[2])).toBe(120);
 		expect(done[3]).toContain("↳ 3 gaps found; fix plan in report");
 		expect(done[0]).not.toContain("done");

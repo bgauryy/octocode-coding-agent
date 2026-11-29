@@ -4,9 +4,7 @@ import type { ToolDefinition } from "../../../../core/features/index.ts";
 import { errorMessage, isRecord } from "@octocodeai/octocode-contracts/guards";
 import { declaresReason } from "../../../shared/reason.ts";
 import { addUsage, emptyUsage } from "../../../shared/util.ts";
-
-/** The task type's `tasks` field: start several children in one call. */
-export const TASKS_FIELD = "tasks";
+import { TASKS_FIELD, agentTaskBatch } from "../../../shared/agent-task-batch.ts";
 
 type Execute = ToolDefinition["execute"];
 type Result = Awaited<ReturnType<Execute>>;
@@ -17,7 +15,8 @@ export function tasksSchema(): TSchema & { description: string } {
 	return {
 		type: "array",
 		items: { type: "object" },
-		description: "task: several; top-level fields: defaults",
+		minItems: 1,
+		description: "Several; each needs task, overrides top-level fields",
 	} as unknown as TSchema & { description: string };
 }
 
@@ -78,9 +77,9 @@ export async function runBatch(
 	reason: string | undefined,
 	call: { signal: AbortSignal | undefined; onUpdate: Parameters<Execute>[3]; ctx: Parameters<Execute>[4] },
 ): Promise<Result> {
-	const { [TASKS_FIELD]: tasks, ...defaults } = fields;
-	if (!Array.isArray(tasks) || tasks.length === 0 || !tasks.every(isRecord))
-		throw new Error("tasks must be a non-empty array of task objects.");
+	const batch = agentTaskBatch(fields);
+	if (!batch) throw new Error("tasks must be a non-empty array of task objects.");
+	const { tasks, defaults } = batch;
 	const allowed = new Set(
 		Object.keys(isRecord(tool.parameters) ? ((tool.parameters as { properties?: Fields }).properties ?? {}) : {}),
 	);

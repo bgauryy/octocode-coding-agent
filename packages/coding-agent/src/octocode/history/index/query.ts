@@ -14,8 +14,11 @@ import { syncFiles } from "./sync.ts";
  * average length cover every file and the scores equal a scan's.
  */
 
-/** Bytes of changed or new files a query indexes before ranking; past it they are scanned this time. */
-const QUERY_SYNC_BYTES = 4 * 1024 * 1024;
+/**
+ * Bytes of changed or new files a query indexes before ranking; past it they are scanned this time. Segments are indexed
+ * when written and the startup sync repairs the rest, so a first search (a subagent's too) indexes little.
+ */
+const QUERY_SYNC_BYTES = 512 * 1024;
 
 /** Passages found in the index, by passage id there; their byte range and context load only when read back. */
 type Unranged = Map<RankedPassage, number>;

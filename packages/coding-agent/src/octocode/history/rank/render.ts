@@ -1,4 +1,5 @@
 import fs, { constants } from "node:fs";
+import { hitAnchors } from "../archive/entries.ts";
 import { archiveRankedText, archiveRankedWindow } from "../archive/ranked.ts";
 import { type HistoryFile, paginate } from "../transcripts.ts";
 import { plural } from "../../shared/text.ts";
@@ -141,8 +142,11 @@ export function renderRanking(
 	const shown = secondPass(files, top, scored.stamps, new Set(query.terms), signal);
 	const blocks = top.map((passage, rank) => {
 		const { file, session, label: fileLabel } = files[passage.file];
+		// A passage of a segment that persisted entry ids names the message of its first hit: `archive get` opens it.
+		const hitLines = shown[rank].flatMap((line) => [Number(/^>\s*(\d+)│/.exec(line)?.[1]) - 1]).filter((n) => n >= 0);
+		const anchor = hitAnchors(file, hitLines)[0];
 		return {
-			heading: `## ${rank + 1}. score ${passage.score.toFixed(2)} · ${file} · ${session.id} (${session.relation}) · ${fileLabel} · lines ${passage.start + 1}–${passage.end + 1}`,
+			heading: `## ${rank + 1}. score ${passage.score.toFixed(2)} · ${file} · ${session.id} (${session.relation}) · ${fileLabel} · lines ${passage.start + 1}–${passage.end + 1}${anchor ? ` · ${anchor}` : ""}`,
 			lines: shown[rank],
 		};
 	});

@@ -85,7 +85,7 @@ describe("the coordination schema", () => {
 		try {
 			const tables = agent.db
 				.prepare(
-					"SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'memories_fts%' ORDER BY name",
+					"SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'memories_fts%' AND name NOT LIKE 'backlog_fts%' ORDER BY name",
 				)
 				.all() as { name: string }[];
 			const found: Record<string, string[]> = {};
