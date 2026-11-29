@@ -8,6 +8,7 @@ import {
 } from "../../src/catalog/models-dev-fields.ts";
 import type { AnthropicMessagesCompat, Api, Model, OpenAICompletionsCompat } from "../../src/types.ts";
 import { withGoogleVertexPricing } from "../../src/utils/google-vertex-pricing.ts";
+import { glmVersion, versionIs } from "../../src/utils/model-family.ts";
 import {
 	FIREWORKS_ADAPTIVE_THINKING_FALLBACK_MODELS,
 	KIMI_K3_COST,
@@ -44,7 +45,7 @@ export function processZaiModels(data: ModelsDevCatalog): Model<Api>[] {
 			const supportsImage = m.modalities?.input?.includes("image");
 
 			const thinkingLevelMap = getEffortThinkingLevelMap(m.reasoning_options ?? []);
-			const isGlm52 = modelId === "glm-5.2" || modelId === "glm-5.2-highspeed";
+			const isGlm52 = versionIs(glmVersion(modelId), 5, 2);
 			if (thinkingLevelMap && isGlm52) {
 				thinkingLevelMap.off = "none";
 			}
@@ -117,10 +118,11 @@ export function processBasetenModels(provider: ModelsDevProvider | undefined): M
 		xhigh: null,
 		max: null,
 	} as const;
+	// Baseten passes GLM-5.2 reasoning_effort none, low, high and max through as sent.
 	const glm52ThinkingLevelMap = {
 		off: "none",
 		minimal: null,
-		low: null,
+		low: "low",
 		medium: null,
 		high: "high",
 		xhigh: null,
@@ -133,7 +135,7 @@ export function processBasetenModels(provider: ModelsDevProvider | undefined): M
 
 		const reasoning = modelsDevReasoning(model);
 		const reasoningOptions = model.reasoning_options ?? [];
-		const isGlm52 = modelId === "zai-org/GLM-5.2" || modelId === "zai-org/GLM-5.2-Fast";
+		const isGlm52 = versionIs(glmVersion(modelId), 5, 2);
 		const supportsToggle = reasoningOptions.some((option) => option.type === "toggle") || isGlm52;
 		const supportsEffort = reasoningOptions.some((option) => option.type === "effort") || isGlm52;
 		const compat =
@@ -176,13 +178,7 @@ export function processGoogleModels(data: ModelsDevCatalog): Model<Api>[] {
 	if (googleModels) {
 		for (const [modelId, model] of Object.entries(googleModels)) {
 			if (!modelsDevToolCall(model)) continue;
-			const source =
-				modelId === "gemini-flash-latest"
-					? (googleModels["gemini-3.5-flash"] ?? model)
-					: modelId === "gemini-flash-lite-latest"
-						? (googleModels["gemini-3.1-flash-lite"] ?? model)
-						: model;
-			const thinkingLevelMap = getGoogleThinkingLevelMap(modelId, source.reasoning_options ?? []);
+			const thinkingLevelMap = getGoogleThinkingLevelMap(modelId, model.reasoning_options ?? []);
 
 			models.push({
 				id: modelId,
@@ -190,11 +186,11 @@ export function processGoogleModels(data: ModelsDevCatalog): Model<Api>[] {
 				api: "google-generative-ai",
 				provider: "google",
 				baseUrl: "https://generativelanguage.googleapis.com/v1beta",
-				reasoning: modelsDevReasoning(source),
+				reasoning: modelsDevReasoning(model),
 				...(thinkingLevelMap ? { thinkingLevelMap } : {}),
-				input: modelsDevInput(source.modalities),
-				cost: getModelsDevCost(source.cost),
-				...modelsDevLimits(source.limit),
+				input: modelsDevInput(model.modalities),
+				cost: getModelsDevCost(model.cost),
+				...modelsDevLimits(model.limit),
 			});
 		}
 	}
@@ -206,18 +202,12 @@ export function processGoogleModels(data: ModelsDevCatalog): Model<Api>[] {
 		for (const [modelId, model] of Object.entries(vertexModels)) {
 			if (!modelsDevToolCall(model) || !modelId.startsWith("gemini-")) continue;
 			if (modelId === "gemini-3.1-flash-lite-preview") continue;
-			const source =
-				modelId === "gemini-flash-latest"
-					? (vertexModels["gemini-3.5-flash"] ?? model)
-					: modelId === "gemini-flash-lite-latest"
-						? (vertexModels["gemini-3.1-flash-lite"] ?? model)
-						: model;
-			const thinkingLevelMap = getGoogleThinkingLevelMap(modelId, source.reasoning_options ?? []);
+			const thinkingLevelMap = getGoogleThinkingLevelMap(modelId, model.reasoning_options ?? []);
 			// models.dev reports Vertex cache_read/cache_write values for Gemini 2.5 Flash that
 			// do not match the official Gemini API standard pricing table. Usage only accounts
 			// cachedContentTokenCount as cacheRead.
-			const cacheRead = modelId === "gemini-2.5-flash" ? 0.03 : (source.cost?.cache_read ?? 0);
-			const cost = getModelsDevCost(source.cost);
+			const cacheRead = modelId === "gemini-2.5-flash" ? 0.03 : (model.cost?.cache_read ?? 0);
+			const cost = getModelsDevCost(model.cost);
 
 			models.push(
 				withGoogleVertexPricing({
@@ -226,16 +216,16 @@ export function processGoogleModels(data: ModelsDevCatalog): Model<Api>[] {
 					api: "google-vertex",
 					provider: "google-vertex",
 					baseUrl: VERTEX_BASE_URL,
-					reasoning: modelsDevReasoning(source),
+					reasoning: modelsDevReasoning(model),
 					...(thinkingLevelMap ? { thinkingLevelMap } : {}),
-					input: modelsDevInput(source.modalities),
+					input: modelsDevInput(model.modalities),
 					cost: {
 						...cost,
 						cacheRead,
 						cacheWrite: 0,
 						...(cost.tiers ? { tiers: cost.tiers.map((tier) => ({ ...tier, cacheWrite: 0 })) } : {}),
 					},
-					...modelsDevLimits(source.limit),
+					...modelsDevLimits(model.limit),
 				}),
 			);
 		}

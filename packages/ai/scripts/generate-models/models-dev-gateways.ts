@@ -20,6 +20,8 @@ import {
 	COPILOT_STATIC_HEADERS,
 	OPENCODE_OPENAI_COMPLETIONS_LONG_CACHE_RETENTION_UNSUPPORTED_MODELS,
 } from "./constants.ts";
+import { deepseekVersion, versionAtLeast } from "../../src/utils/model-family.ts";
+import { moonshotKimiReasoningCompat } from "./moonshot.ts";
 import { getOpenCodeAnthropicCacheMetadata } from "./opencode.ts";
 import { getGoogleThinkingLevelMap, recordModelsDevReasoningOptions } from "./thinking-levels.ts";
 import type { ModelsDevCatalog } from "./types.ts";
@@ -70,11 +72,9 @@ export function addModelsDevGatewayModels(data: ModelsDevCatalog, models: Model<
 				compat = { ...compat, supportsReasoningEffort: false };
 			}
 
-			if ((variant.provider === "opencode" || variant.provider === "opencode-go") && modelId === "kimi-k2.6") {
-				// OpenCode Kimi K2.6 accepts Anthropic-style thinking objects
-				// and rejects string thinking values or combined reasoning_effort.
-				compat = { ...compat, thinkingFormat: "deepseek", supportsReasoningEffort: false };
-			}
+			// OpenCode relays Kimi on Chat Completions with Moonshot's reasoning contract.
+			const kimiReasoning = api === "openai-completions" ? moonshotKimiReasoningCompat(modelId) : undefined;
+			if (kimiReasoning) compat = { ...compat, ...kimiReasoning };
 
 			// Fix known mismatches between models.dev npm data and actual
 			// OpenCode Go endpoint behaviour. models.dev reports these models
@@ -104,7 +104,7 @@ export function addModelsDevGatewayModels(data: ModelsDevCatalog, models: Model<
 			let thinkingLevelMap: NonNullable<Model<Api>["thinkingLevelMap"]> | undefined;
 			if (api === "google-generative-ai") {
 				thinkingLevelMap = getGoogleThinkingLevelMap(modelId, m.reasoning_options ?? []);
-			} else if (variant.provider === "opencode-go" && modelId === "deepseek-v4.1-flash") {
+			} else if (variant.provider === "opencode-go" && versionAtLeast(deepseekVersion(modelId), 4, 1)) {
 				thinkingLevelMap = getEffortThinkingLevelMap(m.reasoning_options ?? []);
 			}
 			models.push({

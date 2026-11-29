@@ -189,7 +189,7 @@ describe("purge", () => {
 			.run(ws);
 		const item = (agent.db.prepare("SELECT id FROM backlog WHERE workspace_id=?").get(ws) as { id: number }).id;
 		agent.db.prepare("INSERT INTO backlog_notes(item,at,author,kind,text) VALUES (?,1,'u','note','n')").run(item);
-		agent.db.prepare("INSERT INTO backlog_links(item,relation,target) VALUES (?,'r','x')").run(item);
+		agent.db.prepare("INSERT INTO backlog_links(item,relation,target) VALUES (?,'r','{\"id\":\"x\"}')").run(item);
 		// A run of one of the workspace's agents (no session: a purge of the workspace takes it too).
 		agent.db
 			.prepare("INSERT INTO agent_runs(run_id,workspace_id,agent_id,kind,started_at) VALUES (?,?,'a','child',1)")
@@ -372,7 +372,7 @@ describe("purge", () => {
 		const tables = (
 			agent.db
 				.prepare(
-					"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'memories_fts%'",
+					"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'memories_fts%' AND name NOT LIKE 'backlog_fts_%'",
 				)
 				.all() as Array<{ name: string }>
 		).map((row) => row.name);

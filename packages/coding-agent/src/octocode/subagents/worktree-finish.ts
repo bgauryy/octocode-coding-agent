@@ -8,7 +8,7 @@ import {
 	gitQuiet,
 	NO_HOOKS,
 } from "../../utils/git-run.ts";
-import { revokeWorktreeGrant } from "../trust/grants.ts";
+import { revokeWorktreeGrantWhenReady } from "../trust/grants.ts";
 import { copyIgnoredOutputs, outputsReport } from "./worktree-outputs.ts";
 import { REF_PREFIX, type Worktree, type WorktreeResult } from "./worktree-base.ts";
 import {
@@ -139,7 +139,7 @@ async function removeWorktree(worktree: Pick<Worktree, "repo" | "path">): Promis
 		await gitQuiet(worktree.repo, ["worktree", "prune"]);
 	}
 	fs.rmSync(`${worktree.path}.json`, { force: true });
-	revokeWorktreeGrant(worktree.path);
+	await revokeWorktreeGrantWhenReady(worktree.path);
 }
 
 /** The lines appended to an isolated subagent's report. */

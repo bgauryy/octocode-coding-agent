@@ -7,14 +7,14 @@ const CompactionLimits = Type.Optional(
 	Type.Object(
 		{
 			trigger: Amount(
-				"Context size at which automatic compaction starts: a share of the working window (0.1 to 1) or a token count (above 1). It can only compact earlier than the built-in point, which keeps room for the reply and the summary; a later value has no effect.",
+				"Context size at which automatic compaction starts: a share of the working window (0.1 to 1) or a token count (above 1). It can only compact earlier than the built-in point.",
 			),
 			keepRecent: Amount(
 				"The newest conversation kept word for word across a compaction: a share of the working window (up to 0.25) or a token count (above 1, at most a quarter of the window). Default: 10% of the window, at least 20,000 tokens.",
 			),
 			summaryChars: Count(
 				1000,
-				"Characters a compaction summary is asked to stay under (each update prunes and merges the earlier one) and is held to: the lowest-priority sections are cut first, never the goal, rules, decisions or where work stopped. Default 20,000.",
+				"Characters a compaction summary is asked to stay under and is held to; lowest-priority sections are cut first. Default 20,000.",
 			),
 		},
 		{ additionalProperties: false },
@@ -38,7 +38,7 @@ const RequestLimits = (description: string) =>
 	Type.Optional(Type.Object({ maxRequests: Count(0, description) }, { additionalProperties: false }));
 
 const RunLimits = RequestLimits(
-	"Model requests one run of the main session may make (from a prompt until the agent stops): a note at this count, a stop at 1.5 times it. 0 turns it off. Default: off when a user is present, 300 for a run without one. Read from the global settings file only.",
+	"Model requests one run of the main session may make (prompt to stop): a note at this count, a stop at 1.5 times it. 0 turns it off. Default: off with a user present, 300 without. Read from the global settings file only.",
 );
 
 const SubagentLimits = RequestLimits(

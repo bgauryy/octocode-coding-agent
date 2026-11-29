@@ -95,6 +95,7 @@ it("shows a header pill and a title prefix on any view, answers inline, then cle
 	await waitFor(() => expect(screen.queryByRole("button", { name: /needs you/ })).toBeNull());
 	expect(document.getElementById("needs-you-panel")).toBeNull();
 	expect(document.title).toBe(BASE_TITLE);
+	expect(document.getElementById("main")).toHaveFocus();
 });
 
 it("labels a pending question in the header and opens its answer field", async () => {

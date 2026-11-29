@@ -81,6 +81,32 @@ describe("local model template setup", () => {
 		}
 	});
 
+	test("flags a model Ollama reports without tool calling as tools: false", async () => {
+		const asked: string[] = [];
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (url: string, init: RequestInit) => {
+				const { model } = JSON.parse(init.body as string) as { model: string };
+				asked.push(`${url} ${model}`);
+				return new Response(
+					JSON.stringify({ capabilities: model === "gemma" ? ["completion"] : ["completion", "tools"] }),
+				);
+			}),
+		);
+		try {
+			const { added } = await setup(["", "gemma, qwen3:8b", "4096", "1024", "4096", "1024"]);
+			expect(added).toBe(true);
+			const stored = JSON.parse(readFileSync(join(sandbox.agentDir, "models.json"), "utf8"));
+			expect(stored.providers.ollama.models.map((m: { id: string; tools?: boolean }) => [m.id, m.tools])).toEqual([
+				["gemma", false],
+				["qwen3:8b", undefined],
+			]);
+			expect(asked).toContain("http://localhost:11434/api/show gemma");
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
 	test("retries invalid limits, permits equal context/output limits and writes only validated values", async () => {
 		const { host, added } = await setup(["", "local-model", "0", "8k", "9000", "8k"]);
 		expect(added).toBe(true);

@@ -7,6 +7,7 @@ import { agentSurface } from "../../src/octocode/native/tools/agent/tool.ts";
 import { withNativePermissionOwners } from "../../src/octocode/permission/native-tools.ts";
 import { evaluateSourcePolicy } from "../../src/octocode/permission/source-policy.ts";
 import { parseSourcePolicy } from "../../src/octocode/permission/source-policy/rules.ts";
+import { setItemTitles } from "../../src/octocode/render/item-titles.ts";
 import { fakeCtx, fakeHost, rendered, theme } from "./fake-host.ts";
 
 /** The real unified tool over a fake task mode that records when each spawn starts and ends. */
@@ -21,6 +22,7 @@ function unified() {
 		description: "task",
 		parameters: Type.Object({
 			goal: Type.Optional(Type.String()),
+			item: Type.Optional(Type.String()),
 			task: Type.String(),
 			background: Type.Optional(Type.Boolean()),
 			profile: Type.Optional(Type.String()),
@@ -181,5 +183,22 @@ describe("agent task batch", () => {
 		const { tool } = unified();
 		const row = tool.renderCall({ task: "t", tasks: [{ goal: "one" }, { goal: "two" }] }, theme, {});
 		expect(rendered(row)).toMatch(/×2\n\s+1\. one\n\s+2\. two/);
+	});
+
+	it("labels entries without a goal by their item's title, else a task excerpt", async () => {
+		setItemTitles(new Map([["B7", "Fix the parser"]]));
+		try {
+			const { tool, run } = unified();
+			const tasks = [{ item: "B7", task: "a" }, { item: "B9", task: "second brief\nmore" }, { task: "third" }, {}];
+			const row = tool.renderCall({ tasks }, theme, {});
+			expect(rendered(row)).toMatch(/×4\n\s+1\. Fix the parser\n\s+2\. second brief\n\s+3\. third\n\s+4\. \(no goal\)/);
+			const result = await run({ tasks: tasks.slice(0, 2) });
+			const out = (result.content[0] as { text: string }).text;
+			expect(out).toContain("#1 ok: Fix the parser");
+			expect(out).toContain("#2 ok: second brief");
+			expect(out).not.toContain("(no goal)");
+		} finally {
+			setItemTitles(new Map());
+		}
 	});
 });

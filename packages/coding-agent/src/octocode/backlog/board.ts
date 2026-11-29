@@ -12,6 +12,7 @@ import { itemRowLines, taskRowLines } from "./board-rows.ts";
 import { CURSOR, STATE_COLOR, STATE_GLYPH } from "./board-style.ts";
 import { BOARD_ORDER } from "./format.ts";
 import type { ItemMarks } from "./marks.ts";
+import type { LineMetrics } from "./metrics.ts";
 import type { Item } from "./store.ts";
 
 /** What the user picked on the board; the command runs it and reopens the board unless it handed work to the agent. */
@@ -37,6 +38,8 @@ interface BoardSource {
 	tasks?: { load(): BacklogTask[]; move(task: BacklogTask, state: TaskState): Moved };
 	/** What blocks or holds each of `items` (`BacklogStore.marks`); without it rows show no marks. */
 	marks?(items: Item[]): ReadonlyMap<string, ItemMarks>;
+	/** Steps, spend and age in state of each of `items` (`loadLineMetrics`); without it rows show open-task counts only. */
+	metrics?(items: Item[]): ReadonlyMap<string, LineMetrics>;
 	/** Changes whenever any process writes the database (`BacklogStore.revision`); the open board re-reads when it moves. */
 	revision?(): string;
 	/** Called after the open board re-read because another process wrote, so what else shows the backlog (the footer counts) can follow. */
@@ -64,7 +67,13 @@ export function showBoard(
 	return ctx.ui.custom<BoardChoice | undefined>((tui, theme, keybindings, done) => {
 		const read = (): BoardData => {
 			const items = source.load();
-			return { items, tasks: source.tasks?.load() ?? [], session: source.self, marks: source.marks?.(items) };
+			return {
+				items,
+				tasks: source.tasks?.load() ?? [],
+				session: source.self,
+				marks: source.marks?.(items),
+				metrics: source.metrics?.(items),
+			};
 		};
 		let data = read();
 		let seen = source.revision?.();

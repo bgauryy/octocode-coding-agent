@@ -4,6 +4,7 @@ import type { ModelRuntime } from "../../../../core/model-runtime.ts";
 import { positionLabel } from "../../../../theme/page-kit.ts";
 import { hintText, keyText } from "../../../../theme/theme-tui-helpers.ts";
 import { theme } from "../../../../theme/theme.ts";
+import { contextCapNote } from "./context-cap.ts";
 import { compactModelDetails, modelDetails, userSetPrice } from "./details.ts";
 import type { ModelItem } from "./model-items.ts";
 
@@ -65,7 +66,9 @@ export class ModelDetailPanel implements Component {
 						.split("\n")
 						.flatMap((line) => wrapTextWithAnsi(line, Math.max(1, width)))
 				: compactModelDetails(selected.model, kind, billing);
-			const count = view.details ? DETAIL_ROWS : details.length;
+			// A capped window's note belongs to the Context line it explains, so the first page grows by it.
+			const capped = view.details && contextCapNote(selected.model) !== undefined;
+			const count = view.details ? DETAIL_ROWS + (capped ? 1 : 0) : details.length;
 			this.offset = Math.max(0, Math.min(this.offset, details.length - count));
 			for (const line of details.slice(this.offset, this.offset + count))
 				lines.push(theme.fg("muted", truncateToWidth(line, width, "…")));

@@ -45,6 +45,15 @@ describe("session notices", () => {
 		});
 	});
 
+	it("toasts the most severe of several new notices in one snapshot, newest among equals", () => {
+		const toasts = new NoticeToasts();
+		toasts.next(snapshot([]));
+		const picked = toasts.next(
+			snapshot([notice("a", "bad", "error"), notice("b", "fine"), notice("c", "worse", "error"), notice("d", "late")]),
+		);
+		expect(picked).toMatchObject({ id: "c", level: "error" });
+	});
+
 	it("labels a notice line by its level in the feed", () => {
 		const card = (activity: ApplicationActivity) =>
 			activityCard({ id: 1, at: 1, type: "session.activity", text: activity.text, activity });

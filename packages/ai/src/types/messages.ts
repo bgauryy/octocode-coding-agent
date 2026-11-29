@@ -5,7 +5,14 @@ import type { AssistantMessageDiagnostic } from "../utils/diagnostics.ts";
 import type { RequestTrace } from "../utils/payload-layers.ts";
 import type { Api, ProviderId } from "./ids.ts";
 import type { IsJsonCompatible, JsonObject, JsonRepresentation, JsonValue } from "./json.ts";
-import type { ContentAnnotation, MediaContent, ResourceContent, UnsupportedContent } from "./content.ts";
+import type {
+	ContentAnnotation,
+	DocumentContent,
+	MediaContent,
+	ResourceContent,
+	UnsupportedContent,
+} from "./content.ts";
+import type { ErrorKind } from "./error-kind.ts";
 
 export interface TextSignatureV1 {
 	v: 1;
@@ -143,7 +150,7 @@ export interface SystemMessage {
 
 export interface UserMessage {
 	role: "user";
-	content: string | (TextContent | ImageContent)[];
+	content: string | (TextContent | ImageContent | DocumentContent)[];
 	timestamp: number; // Unix timestamp in milliseconds
 }
 
@@ -173,6 +180,8 @@ export interface AssistantMessage {
 	stopReason: StopReason;
 	deferred?: DeferredHandle;
 	errorMessage?: string;
+	/** What kind of failure `errorMessage` reports, set once where the provider error is normalized. Absent when unclassified. */
+	errorKind?: ErrorKind;
 	/**
 	 * Delay in milliseconds the provider asked for before the next attempt, read from `retry-after-ms`/`retry-after`
 	 * on a failed response. Set only on `stopReason: "error"` when the provider sent one.

@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { agents, backlog, workspaces } from "../../../db/src/api.ts";
+import { openAgentDb } from "../../src/storage/database.ts";
 import { INTERNAL_MESSAGE_TYPE } from "../../src/octocode/shared/messages.ts";
 import { Inbox } from "../../src/octocode/team/inbox.ts";
 import { Mail } from "../../src/octocode/team/mail.ts";
@@ -405,6 +407,104 @@ describe("team view cache", () => {
 			expect(ticker.view.traffic).toEqual([]);
 		} finally {
 			stop();
+		}
+	});
+
+	it("re-reads only when the team's own revision moves, not on any other write to the file", () => {
+		vi.useFakeTimers();
+		const file = path.join(tmp(), "team.sqlite");
+		fs.writeFileSync(file, "a");
+		let revision = "1";
+		const read = vi.fn<() => TeamView>().mockReturnValue({ members: [member("a")], traffic: [] });
+		const ticker = new TeamTicker({
+			joined: () => false,
+			beat: () => {},
+			dbFile: () => file,
+			revision: () => revision,
+			read,
+			maxAgeMs: 60_000,
+			resumed: () => {},
+		});
+		const stop = ticker.watch(() => {});
+		try {
+			expect(read).toHaveBeenCalledTimes(1);
+			fs.writeFileSync(file, "another process wrote a backlog row");
+			vi.advanceTimersByTime(3_000);
+			expect(read).toHaveBeenCalledTimes(1);
+			revision = "2";
+			vi.advanceTimersByTime(1_000);
+			expect(read).toHaveBeenCalledTimes(2);
+		} finally {
+			stop();
+		}
+	});
+
+	it("ignores a backlog write in the same database file and re-reads when an agent row changes", () => {
+		vi.useFakeTimers();
+		const agent = openAgentDb(path.join(tmp(), "team.db"));
+		try {
+			workspaces.register(agent.db, { id: "ws", name: "test", root: "/test", binding: "1:1" });
+			const read = vi.fn<() => TeamView>().mockReturnValue({ members: [member("a")], traffic: [] });
+			const ticker = new TeamTicker({
+				joined: () => false,
+				beat: () => {},
+				dbFile: () => agent.file,
+				revision: () => agents.revision(agent.db, "team"),
+				read,
+				maxAgeMs: 60_000,
+				resumed: () => {},
+			});
+			const stop = ticker.watch(() => {});
+			try {
+				expect(read).toHaveBeenCalledTimes(1);
+				backlog.insertItem(agent.db, {
+					repo: "ws",
+					seq: 1,
+					title: "unrelated",
+					goal: "g",
+					body: "",
+					paths: "",
+					why: "w",
+					evidence: "",
+					plan: "",
+					state: "todo",
+					priority: 2,
+					tags: "",
+					createdBy: "user",
+					sourceSession: null,
+					at: 1,
+					fromItem: null,
+					type: "feature",
+				});
+				vi.advanceTimersByTime(3_000);
+				expect(read).toHaveBeenCalledTimes(1);
+				agents.insert(
+					agent.db,
+					"team",
+					{ id: "ws" },
+					{
+						id: "a",
+						role: "main",
+						pid: process.pid,
+						status: "working",
+						joinedAt: 1,
+						updatedAt: 1,
+						toolCalls: 0,
+						input: 0,
+						cacheRead: 0,
+						output: 0,
+						cost: 0,
+						unpriced: false,
+					},
+					{ sessionId: "a", activationId: "a-1" },
+				);
+				vi.advanceTimersByTime(1_000);
+				expect(read).toHaveBeenCalledTimes(2);
+			} finally {
+				stop();
+			}
+		} finally {
+			agent.close();
 		}
 	});
 });

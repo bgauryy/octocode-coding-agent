@@ -21,7 +21,7 @@ export function chooseProviderModels(view: ModelsHost, id: string, name: string)
 	const { modelRuntime: runtime, settingsManager } = view.session;
 	const models = [...runtime.getModels(id)];
 	return new Promise((resolve) => {
-		view.showSelector((done) => {
+		void view.showSelector((done) => {
 			const hidden = new Set(settingsManager.getHiddenModels()[id]);
 			const ticked = models.filter((model) => !hidden.has(model.id)).map((model) => `${id}/${model.id}`);
 			const selector = new ScopedModelsSelectorComponent(

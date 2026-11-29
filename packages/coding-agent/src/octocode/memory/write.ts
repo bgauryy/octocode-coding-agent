@@ -104,7 +104,7 @@ export async function writeMemory({
 		}
 		if (id === undefined) throw new Error("delete needs id.");
 		signal?.throwIfAborted();
-		const removed = store.delete(id, current?.updatedAt);
+		const removed = await store.whenReady(() => store.delete(id, current?.updatedAt), signal);
 		const file = await syncDeletedMemory(files, {
 			store,
 			cwd: ctx.cwd,
@@ -144,21 +144,21 @@ export async function writeMemory({
 		`${current ? "changes" : "saves"} a memory every later session receives`,
 	);
 	signal?.throwIfAborted();
-	const { memory, created } = store.set(
-		{
-			...(id !== undefined ? { id } : {}),
-			...(params.scope ? { scope: params.scope } : {}),
-			...(params.kind ? { kind: params.kind } : {}),
-			...(params.title !== undefined ? { title: params.title } : {}),
-			...(params.body !== undefined ? { body: params.body } : {}),
-			...(params.keywords !== undefined ? { keywords: params.keywords } : {}),
-			...(params.pinned !== undefined ? { pinned: params.pinned } : {}),
-			author: "agent",
-			sourceSession: ctx.sessionManager.getSessionId(),
-		},
-		undefined,
-		current?.updatedAt,
-		params.sources,
+	const input = {
+		...(id !== undefined ? { id } : {}),
+		...(params.scope ? { scope: params.scope } : {}),
+		...(params.kind ? { kind: params.kind } : {}),
+		...(params.title !== undefined ? { title: params.title } : {}),
+		...(params.body !== undefined ? { body: params.body } : {}),
+		...(params.keywords !== undefined ? { keywords: params.keywords } : {}),
+		...(params.pinned !== undefined ? { pinned: params.pinned } : {}),
+		author: "agent",
+		sourceSession: ctx.sessionManager.getSessionId(),
+	};
+	const { sources } = params;
+	const { memory, created } = await store.whenReady(
+		() => store.set(input, undefined, current?.updatedAt, sources),
+		signal,
 	);
 	// A body longer than the warning length keeps its save: an injected line is cut at `NOTE_CHARS`.
 	const softMax = NOTE_WARN_CHARS;
@@ -180,7 +180,7 @@ export async function writeMemory({
 	});
 	// The file write is done (or refused with a report): the sources become final. A crash before this leaves them
 	// pending; the next open settles them against the saved note.
-	store.finalizeSources(memory);
+	await store.whenReady(() => store.finalizeSources(memory), signal);
 	return textResult(
 		`${created ? "Saved" : "Updated"} ${memoryToolLine(memory, SAVED_BODY_CHARS)}${long}${neighbours}${file ? `\n${file}` : ""}`,
 		{ ids: [memory.id], updated: [memory.updatedAt] },

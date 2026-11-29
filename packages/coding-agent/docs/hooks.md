@@ -380,7 +380,7 @@ Both expose `prompt` and ignore the matcher. Exit 2 or a JSON block prevents sub
 | `compaction_lifted`  | A compaction dropped carried rules or decisions; `message` names them (the transcript and the web view show the same line)                                                                                                         |
 | `memory_update`      | A memory pass changed a memory file; `message` is the line you are shown, such as `Memory reflection: workspace MEMORY.md +2 −1 lines, 1 merged.`                                                                                  |
 | `model_stalled`      | The model has been silent on a request for 20 seconds, once per request; `message` names the quiet time and the model                                                                                                              |
-| `spend_limit`        | `limits.cost.max` or `subagents.maxChildren` refused a new subagent, once per session for each limit and value; `message` names the limit                                                                                        |
+| `spend_limit`        | `limits.cost.max` or `subagents.maxChildren` refused a new subagent, once per session for each limit and value; `message` names the limit                                                                                          |
 | `monitor_alert`      | The machine monitor tripped a machine rule (`load`, `memory`, `swap`, `gpu`); sent only by the one process holding the sampler, with `title` `Octocode: …` and `message` the reading ([monitoring](monitoring.md#machine-monitor)) |
 
 Each fires once per occurrence, never per turn.
@@ -397,12 +397,12 @@ A subagent runs none of your hooks by default, so a `Stop` hook that runs the te
 
 Who chooses the mode, first match wins:
 
-| Where                                                       | Value                          | Effect                                                            |
-| ----------------------------------------------------------- | ------------------------------ | ----------------------------------------------------------------- |
-| Profile front matter `hooks: false` (or `off`)              | forbids hooks                  | The subagent runs none, whatever the task asks                    |
+| Where                                           | Value                          | Effect                                                            |
+| ----------------------------------------------- | ------------------------------ | ----------------------------------------------------------------- |
+| Profile front matter `hooks: false` (or `off`)  | forbids hooks                  | The subagent runs none, whatever the task asks                    |
 | The coordinator's task (`agent`, field `hooks`) | `off`, `decisions` or `all`    | Applies to that child; a resumed or messaged child keeps its mode |
-| Profile front matter `hooks`                                | `decisions`, or `true` / `all` | Applies to every child of the profile whose task names no mode    |
-| Neither                                                     |                                | `off`                                                             |
+| Profile front matter `hooks`                    | `decisions`, or `true` / `all` | Applies to every child of the profile whose task names no mode    |
+| Neither                                         |                                | `off`                                                             |
 
 The coordinator is told to choose `decisions` when your hooks deny or ask about actions and the child will take such actions (writes, shell, network), and `all` only when the child must behave like the main session. To make a deny rule cover a role's delegated work every time, set `hooks: decisions` in that role's profile.
 

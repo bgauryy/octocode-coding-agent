@@ -159,7 +159,10 @@ describe("a broker with default permissions", () => {
 		const finished = updates.findIndex(
 			(update) => update.sessionUpdate === "tool_call_update" && update.status === "completed",
 		);
-		const reply = updates.findIndex((update) => update.sessionUpdate === "agent_message_chunk");
+		// A routing notice may stream before the tool call: the reply is the first message chunk after the tool finished.
+		const reply = updates.findIndex(
+			(update, index) => index > finished && update.sessionUpdate === "agent_message_chunk",
+		);
 		expect(started).toBeGreaterThanOrEqual(0);
 		expect(finished).toBeGreaterThan(started);
 		expect(reply).toBeGreaterThan(finished);

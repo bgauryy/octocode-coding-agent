@@ -301,4 +301,6 @@ export interface TierBilling {
 	/** False for a provider whose plan forbids unattended use; asked only for a background child. */
 	unattended?: (provider: string) => boolean;
 	background?: boolean;
+	/** `runtime.smartRouting.allowPlanToMeteredEscalation`: a plan-billed child may continue on a per-token model. */
+	allowPlanToMeteredEscalation?: boolean;
 }

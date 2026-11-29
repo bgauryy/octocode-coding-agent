@@ -44,6 +44,7 @@ select { min-height: 34px; padding: 4px 28px 4px 10px; font-size: var(--fs-sm); 
 .state-backlog .status-icon, .status-icon.state-backlog { color: var(--state-backlog); }
 .state-todo .status-icon, .status-icon.state-todo { color: var(--state-todo); }
 .state-ongoing .status-icon, .status-icon.state-ongoing { color: var(--state-ongoing); }
+.state-qa .status-icon, .status-icon.state-qa { color: var(--state-qa); }
 .state-done .status-icon, .status-icon.state-done { color: var(--state-done); }
 .status-label { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-sm); }
 .priority-icon { flex-shrink: 0; color: var(--text-3); }

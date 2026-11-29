@@ -51,14 +51,14 @@ A skill without a description, or with malformed frontmatter, is not loaded. A n
 
 ### Where skills load from
 
-| Harness     | Folders                                                                              | Default   |
-| ----------- | ------------------------------------------------------------------------------------ | --------- |
+| Harness     | Folders                                                                                            | Default   |
+| ----------- | -------------------------------------------------------------------------------------------------- | --------- |
 | Octocode    | `.octocode/skills/`, `~/.octocode/octocodecode/skills/`, `~/.octocode/skills/`, the bundled skills | always on |
-| `.agents`   | `.agents/skills/` (working directory up to the repository root), `~/.agents/skills/` | on        |
-| Pi          | `.pi/skills/`, `~/.pi/agent/skills/`, `~/.pi/skills/`                                | on        |
-| Claude Code | `.claude/skills/` (trusted project), `~/.claude/skills/` (not its `synced/` subtree) | off       |
-| Codex       | `$CODEX_HOME/skills/` (default `~/.codex/skills/`)                                   | off       |
-| Cursor      | `.cursor/skills/`, `~/.cursor/skills/`                                               | off       |
+| `.agents`   | `.agents/skills/` (working directory up to the repository root), `~/.agents/skills/`               | on        |
+| Pi          | `.pi/skills/`, `~/.pi/agent/skills/`, `~/.pi/skills/`                                              | on        |
+| Claude Code | `.claude/skills/` (trusted project), `~/.claude/skills/` (not its `synced/` subtree)               | off       |
+| Codex       | `$CODEX_HOME/skills/` (default `~/.codex/skills/`)                                                 | off       |
+| Cursor      | `.cursor/skills/`, `~/.cursor/skills/`                                                             | off       |
 
 Folders are searched recursively for `SKILL.md`. In a subdirectory of a repository the root's `.octocode/skills/` also loads. `CLAUDE_CONFIG_DIR` and `CODEX_HOME` move the Claude and Codex user folders (a missing Codex home does not fall back to another). `OCTOCODE_HOME` moves the Octocode folder. Switch a harness on with `/settings enable harness:<name>` ([configuration](configuration.md#changing-configuration)). Other sources: `--skill <path>` (repeatable), the `skills` setting, and [packages](packages.md).
 
@@ -129,11 +129,11 @@ Two skills load themselves on first use, once per session, when the model has no
 | Skill                           | Use it to                                                                                                                                                                                                                                    |
 | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `octocode-backlog` *            | File, split and close backlog items with a checkable goal and evidence; groom the board like a sprint review, closing done, obsolete or duplicate items on evidence                                                                          |
-| `octocode-clasify`              | Sort many unread files, hits, history rows or logs by a yes/no, label or score that needs no reasoning; not when exact search answers it |
-| `octocode-github-research`      | Research code, history or packages outside this checkout: GitHub files at a ref, who changed what and why, which repo and ref ship a package version |
-| `octocode-local-research`       | Trace code across this checkout with LSP: every caller or use, blast radius, a type, or proof a symbol is unused |
-| `octocode-maintenance` *        | Run a health sweep (dependencies, dead code, stale docs, lint drift, flaky tests, retention, worktrees, caches, MCP, memories, backlog); fixes or files findings |
-| `octocode-visual-browsing`      | Pick the lane (browser MCP, desktop agent, no UI) and the see-solve-act-verify loop before operating a browser, web page or desktop app |
+| `octocode-clasify`              | Sort many unread files, hits, history rows or logs by a yes/no, label or score that needs no reasoning; not when exact search answers it                                                                                                     |
+| `octocode-github-research`      | Research code, history or packages outside this checkout: GitHub files at a ref, who changed what and why, which repo and ref ship a package version                                                                                         |
+| `octocode-local-research`       | Trace code across this checkout with LSP: every caller or use, blast radius, a type, or proof a symbol is unused                                                                                                                             |
+| `octocode-maintenance` *        | Run a health sweep (dependencies, dead code, stale docs, lint drift, flaky tests, retention, worktrees, caches, MCP, memories, backlog); fixes or files findings                                                                             |
+| `octocode-visual-browsing`      | Pick the lane (browser MCP, desktop agent, no UI) and the see-solve-act-verify loop before operating a browser, web page or desktop app                                                                                                      |
 | `octocode-code-review`          | Review a diff, commit, branch, uncommitted edits, a subagent's worktree before merge, or a finished implementation against its request; evidenced findings and a Ready, Changes required or Verification incomplete verdict                  |
 | `octocode-context-optimization` | Rewrite skill descriptions concisely, keeping every point ([optimized descriptions](#optimized-descriptions))                                                                                                                                |
 | `octocode-critical-thinking`    | Stress-test a consequential decision, plan or claim with the mental models that apply (tail risks, inversion, second-order effects, Bayesian updating, Goodhart's Law), scaled to the stakes; ends with conclusion, key risks and confidence |
@@ -142,7 +142,7 @@ Two skills load themselves on first use, once per session, when the model has no
 | `octocode-subagents` *          | Decide whether to delegate, pick the child kind and model, plan waves of children, brief, integrate, recover, relay and merge; run multi-step workflows; design, debug and evaluate agent systems                                            |
 | `octocode-memory` *             | Decide whether a fact belongs in memory, a session note, AGENTS.md, a backlog item or nowhere, and word it as a rule                                                                                                                         |
 | `octocode-output`               | Shape a reply by its data: tables for comparisons and numbers, trees, diagrams, status marks, findings and recommendations                                                                                                                   |
-| `resume-external-harness`       | Find, read and resume Claude Code, Codex, Cursor, Antigravity and Octocode sessions of this repository ([details](tools.md#resuming-other-tools-sessions))                                                                         |
+| `resume-external-harness`       | Find, read and resume Claude Code, Codex, Cursor, Antigravity and Octocode sessions of this repository ([details](tools.md#resuming-other-tools-sessions))                                                                                   |
 
 ## Invoke a skill
 
@@ -199,6 +199,8 @@ The overrides file is `{ "skills": { "<name>": "<description>" } }`. Ask the age
 ### Child skill inheritance
 
 A subagent inherits its coordinator's skill list and loads no others. The task's `skills` array narrows it (`[]` for none); a model-only skill or one with `disable-model-invocation` is refused, and unknown or ambiguous names fail before launch (use qualified names). A profile's `skills:` frontmatter applies when the task names none: that text goes into the child's cached role prompt, so no load turn is needed. Inheritance supplies instructions and reference folders only; it adds no tools or permissions. A resumed child keeps its original list, and a skill deleted or moved since is left out with a warning ([subagents](native-features.md)).
+
+Coordinator-only skills (`metadata.audience: coordinator`: `octocode-custom-harness`, `octocode-subagents`, `octocode-backlog`, `octocode-memory`, `octocode-maintenance`) and `disable-model-invocation` skills never reach a child, whether by the `skill` tool, a task's `skills` array or a profile's `skills:`. Configuration can narrow this but never broaden it. Allow, list and preload are separate decisions; see [skill eligibility](subagents.md#skill-eligibility) and [harness configuration](../../../docs/HARNESS_CONFIG.md#decisions).
 
 ## Validate and share a skill
 

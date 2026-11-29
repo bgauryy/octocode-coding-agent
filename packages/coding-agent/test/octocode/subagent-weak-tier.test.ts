@@ -108,11 +108,11 @@ describe("the first prompt's weak-tier notice", () => {
 		};
 	};
 
-	it("is one hidden message per session, naming the setting, levels and a fix, and leaves the prompt alone", async () => {
+	it("is one dim transcript message per session, naming the setting, levels and a fix, and leaves the prompt alone", async () => {
 		const start = session("p/flash:off");
 		const first = await start();
 		expect(first.weak).toHaveLength(1);
-		expect(first.weak[0].display).toBe(false);
+		expect(first.weak[0].display).toBe(true);
 		expect(first.weak[0].content).toContain("subagents.models.small runs p/flash at off, not medium");
 		expect(first.weak[0].content).toContain("Fix:");
 		expect((await start()).weak).toHaveLength(0);

@@ -9,7 +9,13 @@ import { badge, RATINGS, type Review, type ReviewWord } from "./types.ts";
  */
 
 /** What each kind is called in user text. */
-export const KIND_WORDS = { hook: "hook", mcp: "MCP server", skill: "skill", agent: "external model" } as const;
+export const KIND_WORDS = {
+	hook: "hook",
+	mcp: "MCP server",
+	skill: "skill",
+	agent: "external model",
+	"provider-key": "provider key",
+} as const;
 
 /** The report of one item: what it is, its state and rating, the findings worst first, and what approval grants. */
 export function renderReport(review: Review): string {

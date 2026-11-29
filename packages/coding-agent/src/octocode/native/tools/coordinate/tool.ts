@@ -209,6 +209,7 @@ function registerCoordinateTool(
 		timedTool({
 			name: "coordinate",
 			label: "Coordinate",
+			promptSnippet: renderPrompt("tools/coordinate/snippet.md"),
 			description:
 				"List teammates and reserve files. Reservations block conflicting edits and bash writes to reserved paths; scripts and other editors ignore them. Agents in every git worktree are one team (marked `· worktree <folder>`); reservations, `changes` and scratch are per worktree.",
 			promptGuidelines: renderPrompt("tools/coordinate/guidelines.md", { readOnly: readOnlyRole() })

@@ -1,5 +1,6 @@
 import { StringEnum } from "@octocodeai/octocode-ai";
 import { Type } from "typebox";
+import { renderPrompt } from "../../../../core/prompt-template.ts";
 import { HOOK_MODES } from "../../../shared/hook-mode.ts";
 import { CACHE_CHOICES } from "../../../subagents/process/env.ts";
 import { reasonSchema } from "../../../shared/reason.ts";
@@ -19,6 +20,7 @@ export function agentToolSpec(runners: readonly string[] = [], desktop = false) 
 		name: "agent",
 		roleVariant: true,
 		label: "Agent",
+		promptSnippet: renderPrompt("tools/agent/snippet.md"),
 		description:
 			"Delegate a self-contained task. The session is fresh by default; fork copies this conversation. " +
 			`Foreground returns its report; background its id, the report later. At most ${maxSubagents(process.env)} at once; more queue.`,

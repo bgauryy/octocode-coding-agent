@@ -3,6 +3,7 @@ import {
 	ANTHROPIC_ALLOWED_FALLBACK_MODELS,
 	EAGER_TOOL_INPUT_STREAMING_UNSUPPORTED_ANTHROPIC_MODELS,
 } from "./constants.ts";
+import { claudeModel } from "../../src/utils/model-family.ts";
 import { mergeThinkingLevelMap } from "./thinking-levels.ts";
 
 /** Anthropic Messages compat: effort, thinking and fallback metadata by model and provider. */
@@ -85,8 +86,26 @@ export function mergeAnthropicMessagesCompat(model: Model<Api>, compat: Anthropi
 	model.compat = { ...(model.compat as AnthropicMessagesCompat | undefined), ...compat };
 }
 
+/**
+ * Claude 5.5 models: Sonnet 5.5 rejects `thinking: disabled` and takes `between_tools` in its place, and each
+ * documents the effort it applies by default.
+ * https://platform.claude.com/docs/en/build-with-claude/thinking-troubleshooting
+ */
+function applyClaude55ThinkingMetadata(model: Model<"anthropic-messages">): void {
+	const claude = claudeModel(model.id);
+	if (!claude || claude.major !== 5 || claude.minor !== 5) return;
+	if (claude.tier === "sonnet") {
+		// Only Anthropic's own API is documented to take it; gateways may not forward it.
+		if (model.provider === "anthropic") mergeAnthropicMessagesCompat(model, { offThinkingType: "between_tools" });
+		model.defaultEffort = "high";
+	} else if (claude.tier === "opus" || claude.tier === "haiku") {
+		model.defaultEffort = "medium";
+	}
+}
+
 export function applyAnthropicMessagesCompatMetadata(model: Model<Api>): void {
 	if (model.api !== "anthropic-messages") return;
+	applyClaude55ThinkingMetadata(model as Model<"anthropic-messages">);
 	const compat = getAnthropicMessagesCompat(model.provider, model.id);
 	if (compat) {
 		mergeAnthropicMessagesCompat(model, compat);

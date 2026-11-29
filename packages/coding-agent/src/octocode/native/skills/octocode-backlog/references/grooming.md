@@ -1,8 +1,6 @@
 # Groom the backlog
 
-Only the orchestrator (main session) runs this pass and applies its writes. Children may check delegated batches read-only and report verdicts; they never groom or write the board themselves.
-
-Bring the requested scope up to date with the code, live sessions and the user's decisions: every `backlog` item for proposed-item triage, every open item for a full groom. Use only `backlog` and `backlogPlan` for board reads and writes. Ids are per repository; never query the shared database directly.
+Bring the requested scope up to date with the code, live sessions and the user's decisions: every `backlog` item for proposed-item triage, every open item for a full groom. Never query the shared database directly.
 
 ## 1. Snapshot
 

@@ -1,11 +1,13 @@
+import { MONITOR_DEFAULTS } from "../../core/settings-schema/monitor.ts";
+
 /**
  * Stalled work: an ongoing item a running child serves whose progress (a note, step or claim on the item, a file the
- * child changed, a job for it) stopped for `STALL_MINUTES`. Code only: no model judges it. Each stall is told once; a
- * second stall of the same item asks for a re-plan; after that the item raises nothing.
+ * child changed, a job for it) stopped for `monitor.stalledItemMinutes`. Code only: no model judges it. Each stall is
+ * told once; a second stall of the same item asks for a re-plan; after that the item raises nothing.
  */
 
-/** Minutes without progress before running work counts as stalled (owner decision, RFC Q2). */
-export const STALL_MINUTES = 20;
+/** The default minutes without progress before running work counts as stalled (`monitor.stalledItemMinutes`). */
+export const STALL_MINUTES = MONITOR_DEFAULTS.stalledItemMinutes;
 
 /** One delegated item and when its work last moved. */
 export interface StallSubject {
@@ -27,10 +29,11 @@ export interface StallAlert {
 /** Remembers per item which silence was told and how many stalls it had. */
 export class StallTracker {
 	private readonly told = new Map<string, { at: number; count: number }>();
-	private readonly minutes: number;
+	private readonly minutes: () => number;
 
-	constructor(minutes = STALL_MINUTES) {
-		this.minutes = minutes;
+	/** `minutes` is read at each check, so a settings change applies to the next one; 0 turns the check off. */
+	constructor(minutes: number | (() => number) = STALL_MINUTES) {
+		this.minutes = typeof minutes === "number" ? () => minutes : minutes;
 	}
 
 	/**
@@ -41,9 +44,11 @@ export class StallTracker {
 		const current = new Set(subjects.map((subject) => subject.ref));
 		for (const ref of this.told.keys()) if (!current.has(ref)) this.told.delete(ref);
 		const alerts: StallAlert[] = [];
+		const limit = this.minutes();
+		if (limit <= 0) return alerts;
 		for (const { ref, agent, lastProgressAt } of subjects) {
 			const silent = now - lastProgressAt;
-			if (silent < this.minutes * 60_000) continue;
+			if (silent < limit * 60_000) continue;
 			const entry = this.told.get(ref);
 			if (entry?.at === lastProgressAt) continue;
 			const count = (entry?.count ?? 0) + 1;

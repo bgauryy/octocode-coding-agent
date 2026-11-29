@@ -37,16 +37,11 @@ export const listFields = {
 	states: Type.Optional(Type.Array(StringEnum(LIST_STATES), { description: "default ongoing/todo/backlog" })),
 	query: Type.Optional(Type.String({ description: "text in any field, or a whole tag" })),
 	ids: Type.Optional(Type.Array(Type.String())),
-	inTitle: Type.Optional(Type.String()),
 	ofType: Type.Optional(StringEnum(ITEM_TYPES)),
 	underEpic: Type.Optional(Type.String()),
-	dependingOn: Type.Optional(Type.Array(Type.String())),
 	touchingPaths: Type.Optional(Type.Array(Type.String())),
-	priorityAtLeast: Type.Optional(StringEnum(PRIORITIES)),
-	anyTag: Type.Optional(Type.Array(Type.String())),
-	derivedFrom: Type.Optional(Type.String()),
+	// The ready filter: `false` lists the items with no open prerequisite, the next ones a session can claim.
 	blocked: Type.Optional(Type.Boolean()),
-	since: Type.Optional(Type.String({ description: "updated (sort created: created) since ISO time or age (2h, 7d)" })),
 	sort: Type.Optional(StringEnum(queries.ITEM_SORTS)),
 	limit: Type.Optional(Type.Integer({ description: `≤${MAX_LIST_LIMIT}, default 15` })),
 	offset: Type.Optional(Type.Integer()),
@@ -95,9 +90,18 @@ export function listParams(args: ListArguments): ListParams {
 	return out;
 }
 
-/** A list filter the declaration does not show, still accepted: `assignee` ("me" or a session id). */
+/**
+ * The list filters the declaration does not show, still accepted with the same checks: `assignee` ("me" or a session
+ * id) and the filters calls rarely use, kept off every request's declaration.
+ */
 export const undeclaredListFields = {
 	assignee: Type.Optional(Type.String()),
+	inTitle: Type.Optional(Type.String()),
+	dependingOn: Type.Optional(Type.Array(Type.String())),
+	priorityAtLeast: Type.Optional(StringEnum(PRIORITIES)),
+	anyTag: Type.Optional(Type.Array(Type.String())),
+	derivedFrom: Type.Optional(Type.String()),
+	since: Type.Optional(Type.String()),
 };
 
 /** A list call under the item's field names (`listParams` maps the tool's filters onto it). */

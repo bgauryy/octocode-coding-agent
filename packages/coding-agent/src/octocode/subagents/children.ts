@@ -6,7 +6,7 @@ import { homeTilde } from "@octocodeai/octocode-common/home-tilde";
 import { type ChildFiles, type SessionChild, sessionChildren } from "../child-sessions/session-children.ts";
 import { type ChildSession, childSessionFile } from "./process/session.ts";
 import { REF_PREFIX, repoRoot, worktreesDir } from "./worktree-base.ts";
-import { gitSync } from "../../utils/git-run.ts";
+import { gitQuiet } from "../../utils/git-run.ts";
 import { GENERAL_PROFILE } from "./profiles.ts";
 import { liveProcess } from "../shared/process.ts";
 import type { AgentEnd } from "../team/panel/state.ts";
@@ -25,18 +25,16 @@ export interface ResumeOptions {
 }
 
 /** `ResumeOptions` for an isolated child of the checkout at `cwd`: its refs and worktree folder, read only when asked. */
-export function isolatedCheckout(cwd: string): Pick<ResumeOptions, "refExists" | "worktreePath"> {
+export function isolatedCheckout(cwd: string): {
+	refExists: (ref: string) => Promise<boolean>;
+	worktreePath: (id: string) => string;
+} {
 	return {
-		refExists: (ref) => {
-			const repo = repoRoot(cwd);
-			try {
-				gitSync(repo, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], { timeoutMs: 10_000 });
-				return true;
-			} catch {
-				// `--verify --quiet` exits non-zero for a missing ref.
-				return false;
-			}
-		},
+		// `--verify --quiet` exits non-zero for a missing ref.
+		refExists: async (ref) =>
+			(await gitQuiet(repoRoot(cwd), ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], {
+				timeoutMs: 10_000,
+			})) !== undefined,
 		worktreePath: (id) => path.join(worktreesDir(repoRoot(cwd)), id),
 	};
 }
@@ -52,15 +50,23 @@ export function resumeRefusal(profile: string): string | undefined {
 		: undefined;
 }
 
-/** `resumableChild` for an `agent` call in `ctx`: not a child running now or still exiting, its worktree from this checkout. */
-export function resumeChild(
+/**
+ * `resumableChild` for an `agent` call in `ctx`: not a child running now or still exiting, its worktree from this
+ * checkout. The saved ref of an isolated child is looked up without blocking the UI thread.
+ */
+export async function resumeChild(
 	ctx: { cwd: string; sessionManager: { getEntries(): readonly unknown[] } },
 	id: string,
 	runs: { running: ReadonlyMap<string, unknown>; team: { members(): Member[]; id?: string | undefined } },
-): ReturnType<typeof resumableChild> {
-	const found = resumableChild(ctx.sessionManager.getEntries(), id, new Set(runs.running.keys()), {
+): Promise<ReturnType<typeof resumableChild>> {
+	const entries = ctx.sessionManager.getEntries();
+	const checkout = isolatedCheckout(ctx.cwd);
+	const isolated = sessionChildren(entries).find((candidate) => candidate.id === id)?.isolated;
+	const refExists = isolated ? await checkout.refExists(`${REF_PREFIX}${id}`).catch(() => false) : false;
+	const found = resumableChild(entries, id, new Set(runs.running.keys()), {
 		stillExiting: exitingChildren(runs.team.members(), runs.team.id),
-		...isolatedCheckout(ctx.cwd),
+		refExists: () => refExists,
+		worktreePath: checkout.worktreePath,
 	});
 	const refusal = found && resumeRefusal(found.child.profile);
 	if (refusal) throw new Error(refusal);

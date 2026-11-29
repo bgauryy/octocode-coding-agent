@@ -22,16 +22,16 @@ Keep a small pure server in one source file when that makes its contract easy to
 
 ## Contract and implementation
 
-| Surface | Required decision/check |
-|---|---|
-| Server instructions | Explain purpose, workflow, scope, prerequisites and constraints; keep task-specific data out of stable instructions. |
-| Tool descriptions | State the task trigger, meaningful effects and returned evidence; distinguish overlapping tools and make failures actionable. |
-| Input schemas | Describe fields, units, defaults, enums and bounds; validate at runtime; handle empty/oversized inputs and unknown keys deliberately. |
-| Output schemas | Define structured results and pagination; match declared schemas, distinguish partial/error results, and bound bytes. |
-| Permissions | Enforce path/network/credential boundaries in code and the host; annotations describe behavior and never authorize it. |
-| Execution | Support cancellation, deadlines and cleanup; bound concurrency and caches; define retries and idempotency for mutations. |
-| Transport | Reserve stdout for stdio protocol traffic; use stderr for logs, avoid secrets, and close children/listeners on exit. |
-| Compatibility | Check current SDK and host support, stable names, namespaced collisions, versioning and migrations for changed contracts. |
+| Surface             | Required decision/check                                                                                                               |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Server instructions | Explain purpose, workflow, scope, prerequisites and constraints; keep task-specific data out of stable instructions.                  |
+| Tool descriptions   | State the task trigger, meaningful effects and returned evidence; distinguish overlapping tools and make failures actionable.         |
+| Input schemas       | Describe fields, units, defaults, enums and bounds; validate at runtime; handle empty/oversized inputs and unknown keys deliberately. |
+| Output schemas      | Define structured results and pagination; match declared schemas, distinguish partial/error results, and bound bytes.                 |
+| Permissions         | Enforce path/network/credential boundaries in code and the host; annotations describe behavior and never authorize it.                |
+| Execution           | Support cancellation, deadlines and cleanup; bound concurrency and caches; define retries and idempotency for mutations.              |
+| Transport           | Reserve stdout for stdio protocol traffic; use stderr for logs, avoid secrets, and close children/listeners on exit.                  |
+| Compatibility       | Check current SDK and host support, stable names, namespaced collisions, versioning and migrations for changed contracts.             |
 
 Reuse Octocode's MCP configuration, client, registry and lifecycle. Application integration goes through the MCP package's public API; a generated server is its own project, not a second host connection manager. Own local server text can be refined with approval; do not rewrite another server's declarations inside the host.
 

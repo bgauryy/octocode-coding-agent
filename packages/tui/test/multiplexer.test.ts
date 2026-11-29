@@ -6,6 +6,7 @@ import {
 	detectMultiplexer,
 	hasTmuxSession,
 	paneTarget,
+	primeTmuxCaches,
 	resetMultiplexerCache,
 	tmuxClientTermFeatures,
 	tmuxClientTerminalNames,
@@ -59,24 +60,72 @@ describe("wrapTmuxPassthrough", () => {
 	});
 });
 
+const settle = (env: NodeJS.ProcessEnv = TMUX_ENV) => primeTmuxCaches(env);
+
 describe("tmux queries through a fake tmux", () => {
-	it("reads the client terminal names, best first", () => {
-		withFake({ clientTermtype: "kitty(0.35.2)", clientTermname: "xterm-kitty" });
+	it("never blocks: a cold read answers the fallback and asks tmux in the background", async () => {
+		withFake({
+			clientTermtype: "kitty(0.35.2)",
+			clientTermname: "xterm-kitty",
+			allowPassthrough: "on",
+			termfeatures: "RGB",
+		});
+		assert.deepEqual(tmuxClientTerminalNames(TMUX_ENV), []);
+		assert.equal(tmuxPaneAllowsPassthrough(TMUX_ENV), false);
+		assert.deepEqual(tmuxClientTermFeatures(TMUX_ENV), []);
+		await settle();
 		assert.deepEqual(tmuxClientTerminalNames(TMUX_ENV), ["kitty", "xterm-kitty"]);
-		assert.deepEqual(tmuxClientTerminalNames(TMUX_ENV), ["kitty", "xterm-kitty"]);
-		assert.equal(fake?.calls().length, 1, "the answer is cached");
+		assert.equal(tmuxPaneAllowsPassthrough(TMUX_ENV), true);
+		assert.deepEqual(tmuxClientTermFeatures(TMUX_ENV), ["RGB"]);
 	});
 
-	it("believes an answer with no client attached for half a minute, then asks again", () => {
+	it("drops an answer whose query was in flight when the cache was reset", async () => {
+		withFake({
+			allowPassthrough: "on",
+			clientTermtype: "kitty(1)",
+			clientTermname: "xterm-kitty",
+			termfeatures: "RGB",
+		});
+		tmuxPaneAllowsPassthrough(TMUX_ENV);
+		tmuxClientTerminalNames(TMUX_ENV);
+		tmuxClientTermFeatures(TMUX_ENV);
+		resetMultiplexerCache();
+		await new Promise((resolve) => setTimeout(resolve, 400));
+		assert.equal(fake?.calls().length, 3, "the three queries ran");
+		assert.equal(tmuxPaneAllowsPassthrough(TMUX_ENV), false, "the stale answer was not cached");
+		assert.deepEqual(tmuxClientTerminalNames(TMUX_ENV), []);
+		assert.deepEqual(tmuxClientTermFeatures(TMUX_ENV), []);
+	});
+
+	it("does not spawn tmux synchronously", () => {
+		withFake({ clientTermtype: "kitty(0.35.2)", clientTermname: "xterm-kitty" });
+		tmuxClientTerminalNames(TMUX_ENV);
+		assert.equal(fake?.calls().length, 0, "the query has not run by the time the call returns");
+	});
+
+	it("reads the client terminal names, best first", async () => {
+		withFake({ clientTermtype: "kitty(0.35.2)", clientTermname: "xterm-kitty" });
+		await settle();
+		assert.deepEqual(tmuxClientTerminalNames(TMUX_ENV), ["kitty", "xterm-kitty"]);
+		assert.deepEqual(tmuxClientTerminalNames(TMUX_ENV), ["kitty", "xterm-kitty"]);
+		assert.equal(
+			fake?.calls().filter((call) => call.startsWith("display-message")).length,
+			2,
+			"names and features, once each",
+		);
+	});
+
+	it("believes an answer with no client attached for half a minute, then asks again", async () => {
 		const now = Date.now;
 		let at = now();
 		Date.now = () => at;
 		try {
 			const detached = installFakeTmux({ clientTermtype: "", clientTermname: "" });
 			try {
+				await settle();
 				assert.deepEqual(tmuxClientTerminalNames(TMUX_ENV), []);
 				assert.deepEqual(tmuxClientTerminalNames(TMUX_ENV), []);
-				assert.equal(detached.calls().length, 1, "a detached session does not ask for every notification");
+				assert.equal(detached.calls().length, 3, "a detached session does not ask for every notification");
 			} finally {
 				detached.restore();
 			}
@@ -85,25 +134,30 @@ describe("tmux queries through a fake tmux", () => {
 			assert.deepEqual(tmuxClientTerminalNames(TMUX_ENV), []);
 			// A terminal that attached meanwhile is found once the answer is old.
 			at += 2_000;
+			assert.deepEqual(tmuxClientTerminalNames(TMUX_ENV), []);
+			await settle();
 			assert.deepEqual(tmuxClientTerminalNames(TMUX_ENV), ["ghostty", "xterm-ghostty"]);
 		} finally {
 			Date.now = now;
 		}
 	});
 
-	it("handles XTVERSION names with a space and a missing name", () => {
+	it("handles XTVERSION names with a space and a missing name", async () => {
 		withFake({ clientTermtype: "WezTerm 20240203", clientTermname: "" });
+		await settle();
 		assert.deepEqual(tmuxClientTerminalNames(TMUX_ENV), ["wezterm"]);
 	});
 
-	it("returns an empty list when tmux fails or is absent", () => {
+	it("returns an empty list when tmux fails or is absent", async () => {
 		withFake({ fail: ["client", "features"] });
+		await settle();
 		assert.deepEqual(tmuxClientTerminalNames(TMUX_ENV), []);
 		assert.deepEqual(tmuxClientTermFeatures(TMUX_ENV), []);
 		const original = process.env.PATH;
 		process.env.PATH = "/nonexistent";
 		try {
 			resetMultiplexerCache();
+			await settle();
 			assert.deepEqual(tmuxClientTermFeatures(TMUX_ENV), []);
 			assert.equal(tmuxPaneAllowsPassthrough(TMUX_ENV), false);
 		} finally {
@@ -111,12 +165,13 @@ describe("tmux queries through a fake tmux", () => {
 		}
 	});
 
-	it("splits the client term features on commas", () => {
+	it("splits the client term features on commas", async () => {
 		withFake({ termfeatures: "256,hyperlinks, RGB" });
+		await settle();
 		assert.deepEqual(tmuxClientTermFeatures(TMUX_ENV), ["256", "hyperlinks", "RGB"]);
 	});
 
-	it("allows passthrough for on and all, and when tmux has no such option", () => {
+	it("allows passthrough for on and all, and when tmux has no such option", async () => {
 		for (const [value, allowed] of [
 			["on", true],
 			["all", true],
@@ -126,20 +181,22 @@ describe("tmux queries through a fake tmux", () => {
 			resetMultiplexerCache();
 			const f = installFakeTmux({ allowPassthrough: value });
 			try {
+				await settle();
 				assert.equal(tmuxPaneAllowsPassthrough(TMUX_ENV), allowed, `allow-passthrough ${value}`);
-				assert.match(f.calls()[0] ?? "", /show-options .*-t %3 allow-passthrough/);
+				assert.ok(f.calls().some((call) => /show-options .*-t %3 allow-passthrough/.test(call)));
 			} finally {
 				f.restore();
 			}
 		}
 	});
 
-	it("treats a failing show-options as not allowed", () => {
+	it("treats a failing show-options as not allowed", async () => {
 		withFake({ fail: ["passthrough"] });
+		await settle();
 		assert.equal(tmuxPaneAllowsPassthrough(TMUX_ENV), false);
 	});
 
-	it("names the pane from TMUX_PANE alone, and leaves the command untargeted without one", () => {
+	it("names the pane from TMUX_PANE alone, and leaves the command untargeted without one", async () => {
 		assert.equal(paneTarget(TMUX_ENV), "%3");
 		assert.equal(paneTarget({ TMUX: TMUX_ENV.TMUX }), undefined);
 		assert.equal(paneTarget({ ...TMUX_ENV, TMUX_PANE: "" }), undefined);
@@ -147,20 +204,21 @@ describe("tmux queries through a fake tmux", () => {
 			resetMultiplexerCache();
 			const f = installFakeTmux({ allowPassthrough: "on" });
 			try {
-				tmuxPaneAllowsPassthrough(env);
-				assert.doesNotMatch(f.calls()[0] ?? "", /-t /);
+				await settle(env);
+				const show = f.calls().find((call) => call.startsWith("show-options")) ?? "";
+				assert.doesNotMatch(show, /-t /);
 			} finally {
 				f.restore();
 			}
 		}
 	});
 
-	it("caches per TMUX and TMUX_PANE", () => {
+	it("caches per TMUX and TMUX_PANE", async () => {
 		withFake({ allowPassthrough: "on" });
+		await settle();
 		tmuxPaneAllowsPassthrough(TMUX_ENV);
-		tmuxPaneAllowsPassthrough(TMUX_ENV);
-		tmuxPaneAllowsPassthrough({ ...TMUX_ENV, TMUX_PANE: "%4" });
-		assert.equal(fake?.calls().length, 2);
+		await settle({ ...TMUX_ENV, TMUX_PANE: "%4" });
+		assert.equal(fake?.calls().filter((call) => call.startsWith("show-options")).length, 2);
 	});
 });
 
@@ -216,14 +274,16 @@ describe("real tmux", { skip: !hasTmux && "tmux is not installed" }, () => {
 
 	afterEach(() => killPrivateTmuxServer(socket));
 
-	it("reports the pane allow-passthrough option", () => {
+	it("reports the pane allow-passthrough option", async () => {
 		const started = tmux("new-session", "-d", "-s", "t", "-P", "-F", "#{pane_id} #{socket_path} #{pid}", "sleep 30");
 		assert.equal(started.status, 0, started.stderr);
 		const [pane, socketPath, pid] = started.stdout.trim().split(" ");
 		const env = { TMUX: `${socketPath},${pid},0`, TMUX_PANE: pane };
+		await primeTmuxCaches(env);
 		assert.equal(tmuxPaneAllowsPassthrough(env), false, "off by default");
 		tmux("set-option", "-p", "-t", pane, "allow-passthrough", "on");
 		resetMultiplexerCache();
+		await primeTmuxCaches(env);
 		assert.equal(tmuxPaneAllowsPassthrough(env), true);
 	});
 });

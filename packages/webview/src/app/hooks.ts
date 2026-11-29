@@ -255,3 +255,45 @@ export function useStickToBottom<T extends HTMLElement>(content: unknown) {
 	}, [element]);
 	return { ref, atBottom, jump };
 }
+
+const pageGap = () => document.documentElement.scrollHeight - window.scrollY - window.innerHeight;
+const toPageEnd = (behavior: ScrollBehavior) =>
+	window.scrollTo({ top: document.documentElement.scrollHeight, behavior });
+
+/**
+ * Follow the newest entry of a feed that grows at the end of the page: while the reader is at the page bottom, new
+ * content keeps the end in view; scrolled up, the count of entries that arrived since is reported for a jump chip.
+ * `content` changes whenever the feed does, `latest` names its newest entry (it changes only for a new entry) and
+ * `count` is the number of entries, so a batch counts as several.
+ */
+export function useFollowLatest(content: unknown, latest: string | undefined, count: number, enabled = true) {
+	const pinned = useRef(true);
+	const [unseen, setUnseen] = useState(0);
+	const last = useRef({ latest, count });
+	useEffect(() => {
+		if (!enabled) return;
+		const onScroll = () => {
+			pinned.current = pageGap() <= BOTTOM_SLACK;
+			if (pinned.current) setUnseen(0);
+		};
+		onScroll();
+		window.addEventListener("scroll", onScroll, { passive: true });
+		return () => window.removeEventListener("scroll", onScroll);
+	}, [enabled]);
+	useLayoutEffect(() => {
+		const before = last.current;
+		last.current = { latest, count };
+		if (!enabled) return;
+		if (pinned.current) {
+			toPageEnd("auto");
+			return;
+		}
+		if (latest !== undefined && latest !== before.latest) setUnseen((n) => n + Math.max(1, count - before.count));
+	}, [enabled, content, latest, count]);
+	const jump = useCallback(() => {
+		pinned.current = true;
+		setUnseen(0);
+		toPageEnd("smooth");
+	}, []);
+	return { unseen, jump };
+}

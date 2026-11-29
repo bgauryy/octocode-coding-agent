@@ -12,7 +12,7 @@ export function showPage(
 	closesOn?: { test(data: string): boolean; onClosed(data: string): void },
 ): Promise<PageChoice | undefined> {
 	return new Promise((resolve) => {
-		host.showSelector((done) => {
+		void host.showSelector((done) => {
 			const finish = (choice: PageChoice | undefined) => {
 				done();
 				resolve(choice);

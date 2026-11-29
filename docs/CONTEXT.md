@@ -115,7 +115,7 @@ The window is `contextBudget` (default 300,000 tokens) capped at 90% of the mode
 | ----------- | ------------------------------------------------------------------------------------------------------------------------ | ------------------------- |
 | Reserve     | At least 24,576, raised for thinking plus answer room, at most window/6 (`min(16,384, window/8)` when window/6 < 20,485) | 24,576                    |
 | Trigger     | Context > window − reserve                                                                                               | > 175,424                 |
-| Kept recent | A tenth of the window (at least 20,000, at most window/4) newest tokens, verbatim, excluding the system prompt                                             | 20,000                    |
+| Kept recent | A tenth of the window (at least 20,000, at most window/4) newest tokens, verbatim, excluding the system prompt           | 20,000                    |
 
 Automatic compaction pauses after three consecutive failures for a session and model, or after the context refilled within 3 turns of compacting 3 times in a row. `/compact` resets both; otherwise retries back off 1, 5, 15, then 60 minutes until one succeeds.
 

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { answerNote, canAnswer, NEEDS_YOU_PANEL_ID, type NeedsYou, needsYouOf } from "../model/needs-you.ts";
@@ -34,6 +34,23 @@ export function NeedsYouAnswer({ needs, onClose }: { needs: NeedsYou; onClose: (
 	useEffect(() => {
 		panel.current?.querySelector<HTMLElement>("button:not(:disabled), input:not(:disabled)")?.focus();
 	}, [dialogId]);
+	// When the dialog is answered (here or in the terminal) the panel unmounts: focus that was inside it, or dropped to
+	// the page when its control was disabled, moves to the main region instead of the top of the document.
+	useLayoutEffect(() => {
+		const element = panel.current;
+		if (!element) return;
+		let hadFocus = false;
+		const onFocusIn = () => {
+			hadFocus = true;
+		};
+		element.addEventListener("focusin", onFocusIn);
+		return () => {
+			element.removeEventListener("focusin", onFocusIn);
+			const active = document.activeElement;
+			if (hadFocus && (!active || active === document.body || element.contains(active)))
+				document.getElementById("main")?.focus({ preventScroll: true });
+		};
+	}, []);
 	// Escape closes the panel when focus is inside it, without a modal's focus trap.
 	useEffect(() => {
 		const onKeyDown = (event: KeyboardEvent) => {

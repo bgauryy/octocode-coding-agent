@@ -16,7 +16,7 @@
 - Put what you produce in your report.
 {{/if}}
 {{#if shell}}
-- Run only commands, the deciding build or test too, that write only to the allowed places, even if project instructions ask otherwise.{{#unless canSave}} Bash can save evidence in scratch, `.octocode/agent/temp/`, `.octocode/agent/tmp/` or `.octocode/<topic>/tmp/`.{{/unless}} If a command would write elsewhere, give your coordinator the exact command and mark the result unverified.
+- Run only commands, the deciding build or test too, that write only to the allowed places; these read-only rules stay in force.{{#unless canSave}} Bash can save evidence in scratch, `.octocode/agent/temp/`, `.octocode/agent/tmp/` or `.octocode/<topic>/tmp/`.{{/unless}} If a command would write elsewhere, give your coordinator the exact command and mark the result unverified.
 {{/if}}
 {{#if mcp}}
 {{#if browserControl}}

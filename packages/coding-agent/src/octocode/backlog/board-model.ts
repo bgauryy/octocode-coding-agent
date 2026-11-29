@@ -3,6 +3,7 @@ import { type State, deriveEpicState } from "@octocodeai/octocode-contracts/snap
 import { type BacklogCounts, openEpics, summarizeCounts } from "./counts.ts";
 import { BOARD_ORDER, STATE_TITLE } from "./format.ts";
 import type { ItemMarks } from "./marks.ts";
+import type { LineMetrics } from "./metrics.ts";
 import type { Item } from "./store.ts";
 
 /** What the board shows, read once when it opens or refreshes: every item and the open tasks (todo, ongoing) of the repository. */
@@ -13,11 +14,13 @@ export interface BoardData {
 	session: string;
 	/** What each item waits on or whose claim ended, by ref (`BacklogStore.marks`); items without an entry have none. */
 	marks?: ReadonlyMap<string, ItemMarks>;
+	/** Steps, spend and age in state by ref (`loadLineMetrics`); items without an entry show none. */
+	metrics?: ReadonlyMap<string, LineMetrics> | undefined;
 }
 
 /** A line the user can select: an epic or item (`B12`) or a task (`T7`). */
 export type BoardRow =
-	| { kind: "item"; key: string; item: Item; shown: State; tasks: number; marks: ItemMarks }
+	| { kind: "item"; key: string; item: Item; shown: State; tasks: number; marks: ItemMarks; metrics?: LineMetrics }
 	| { kind: "task"; key: string; task: BacklogTask };
 
 type BoardEntry =
@@ -74,7 +77,7 @@ function expandedItem(row: BoardRow | undefined): string | undefined {
  * session's own tasks. Pure and in memory: the board calls it when the selection or the data changes, not per frame.
  */
 export function boardLayout(data: BoardData, selectedKey?: string): BoardLayout {
-	const { items, tasks, session, marks } = data;
+	const { items, tasks, session, marks, metrics } = data;
 	const byItem = new Map<string, BacklogTask[]>();
 	for (const task of tasks)
 		if (task.owner.kind === "item") byItem.set(task.owner.ref, [...(byItem.get(task.owner.ref) ?? []), task]);
@@ -96,6 +99,7 @@ export function boardLayout(data: BoardData, selectedKey?: string): BoardLayout 
 		shown: shownState(item, items),
 		tasks: byItem.get(item.ref)?.length ?? 0,
 		marks: marks?.get(item.ref) ?? {},
+		...(metrics?.has(item.ref) ? { metrics: metrics.get(item.ref) } : {}),
 	});
 	const taskRow = (task: BacklogTask): BoardRow => ({ kind: "task", key: task.ref, task });
 

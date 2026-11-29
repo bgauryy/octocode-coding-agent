@@ -15,9 +15,18 @@ import { type IndexedEntry, indexedEntry } from "./transcript-index.ts";
 
 const RECOVERABLE = /no such module: fts5|readonly|read-only|locked|busy/i;
 
-/** Whether the index exists on `db` (a read of the schema each time, so a dropped index reads as pending; nothing is made). */
+/**
+ * Whether the whole index exists on `db`: the entry table, its key table and the meta table (a file made by an older
+ * shape may lack one, which reads as no index until `repair` makes it). A read of the schema each time, so a dropped
+ * index reads as pending; nothing is made.
+ */
 export function hasIndex(db: DatabaseSync): boolean {
-	return Boolean(db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'transcript_fts'").get());
+	const found = db
+		.prepare(
+			"SELECT count(*) AS n FROM sqlite_schema WHERE type = 'table' AND name IN ('transcript_fts', 'transcript_fts_keys', 'transcript_fts_meta')",
+		)
+		.get();
+	return num(found?.n) === 3;
 }
 
 /** Makes the index on `db` when the file has none (cheap: no entry is filed); false where it cannot be made. */

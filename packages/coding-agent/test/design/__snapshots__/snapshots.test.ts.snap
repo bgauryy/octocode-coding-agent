@@ -1,0 +1,514 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`design stories: Manage page > Detail page > renders at 40×30 1`] = `
+"────────────────────────────────────────
+ Rule — bash
+
+ Scope  this workspace
+ State  ask before running
+ Changed  2 days ago
+
+ Actions
+ › Allow always    
+   Deny            
+   Reset to default
+ enter run · esc/ctrl+c close
+────────────────────────────────────────"
+`;
+
+exports[`design stories: Manage page > Detail page > renders at 60×20 1`] = `
+"────────────────────────────────────────────────────────────
+ Rule — bash
+
+ Scope  this workspace
+ State  ask before running
+ Changed  2 days ago
+
+ Actions
+ › Allow always    
+   Deny            
+   Reset to default
+ enter run · esc/ctrl+c close
+────────────────────────────────────────────────────────────"
+`;
+
+exports[`design stories: Manage page > Detail page > renders at 80×24 1`] = `
+"────────────────────────────────────────────────────────────────────────────────
+ Rule — bash
+
+ Scope  this workspace
+ State  ask before running
+ Changed  2 days ago
+
+ Actions
+ › Allow always    
+   Deny            
+   Reset to default
+ enter run · esc/ctrl+c close
+────────────────────────────────────────────────────────────────────────────────"
+`;
+
+exports[`design stories: Manage page > Detail page > renders at 120×40 1`] = `
+"────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Rule — bash
+
+ Scope  this workspace
+ State  ask before running
+ Changed  2 days ago
+
+ Actions
+ › Allow always    
+   Deny            
+   Reset to default
+ enter run · esc/ctrl+c close
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
+`;
+
+exports[`design stories: Manage page > Detail page > renders at 160×24 1`] = `
+"────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Rule — bash
+
+ Scope  this workspace
+ State  ask before running
+ Changed  2 days ago
+
+ Actions
+ › Allow always    
+   Deny            
+   Reset to default
+ enter run · esc/ctrl+c close
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
+`;
+
+exports[`design stories: Manage page > Empty state > renders at 40×30 1`] = `
+"────────────────────────────────────────
+ Memories
+
+ Saved
+   Nothing saved yet.
+ esc/ctrl+c close
+────────────────────────────────────────"
+`;
+
+exports[`design stories: Manage page > Empty state > renders at 60×20 1`] = `
+"────────────────────────────────────────────────────────────
+ Memories
+
+ Saved
+   Nothing saved yet.
+ esc/ctrl+c close
+────────────────────────────────────────────────────────────"
+`;
+
+exports[`design stories: Manage page > Empty state > renders at 80×24 1`] = `
+"────────────────────────────────────────────────────────────────────────────────
+ Memories
+
+ Saved
+   Nothing saved yet.
+ esc/ctrl+c close
+────────────────────────────────────────────────────────────────────────────────"
+`;
+
+exports[`design stories: Manage page > Empty state > renders at 120×40 1`] = `
+"────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Memories
+
+ Saved
+   Nothing saved yet.
+ esc/ctrl+c close
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
+`;
+
+exports[`design stories: Manage page > Empty state > renders at 160×24 1`] = `
+"────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Memories
+
+ Saved
+   Nothing saved yet.
+ esc/ctrl+c close
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
+`;
+
+exports[`design stories: Manage page > Error state > renders at 40×30 1`] = `
+"────────────────────────────────────────
+ Servers
+
+ Servers
+   No servers loaded.
+ Could not read servers.json: unexpected
+ token at line 3.
+ Server \`docs\` exited with code 1.
+ Fix the file, then reopen this page.
+ esc/ctrl+c close
+────────────────────────────────────────"
+`;
+
+exports[`design stories: Manage page > Error state > renders at 60×20 1`] = `
+"────────────────────────────────────────────────────────────
+ Servers
+
+ Servers
+   No servers loaded.
+ Could not read servers.json: unexpected token at line 3.
+ Server \`docs\` exited with code 1.
+ Fix the file, then reopen this page.
+ esc/ctrl+c close
+────────────────────────────────────────────────────────────"
+`;
+
+exports[`design stories: Manage page > Error state > renders at 80×24 1`] = `
+"────────────────────────────────────────────────────────────────────────────────
+ Servers
+
+ Servers
+   No servers loaded.
+ Could not read servers.json: unexpected token at line 3.
+ Server \`docs\` exited with code 1.
+ Fix the file, then reopen this page.
+ esc/ctrl+c close
+────────────────────────────────────────────────────────────────────────────────"
+`;
+
+exports[`design stories: Manage page > Error state > renders at 120×40 1`] = `
+"────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Servers
+
+ Servers
+   No servers loaded.
+ Could not read servers.json: unexpected token at line 3.
+ Server \`docs\` exited with code 1.
+ Fix the file, then reopen this page.
+ esc/ctrl+c close
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
+`;
+
+exports[`design stories: Manage page > Error state > renders at 160×24 1`] = `
+"────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Servers
+
+ Servers
+   No servers loaded.
+ Could not read servers.json: unexpected token at line 3.
+ Server \`docs\` exited with code 1.
+ Fix the file, then reopen this page.
+ esc/ctrl+c close
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
+`;
+
+exports[`design stories: Manage page > List page > renders at 40×30 1`] = `
+"────────────────────────────────────────
+ Security — 4 rules
+
+ Permissions
+ › bash                              ask
+   ask before running
+   edit                               on
+ Network
+   web                               off
+   mcp                            failed
+ enter open · esc/ctrl+c close
+────────────────────────────────────────"
+`;
+
+exports[`design stories: Manage page > List page > renders at 60×20 1`] = `
+"────────────────────────────────────────────────────────────
+ Security — 4 rules
+
+ Permissions
+ › bash                                                  ask
+   ask before running
+   edit                                                   on
+ Network
+   web                                                   off
+   mcp                                                failed
+ enter open · esc/ctrl+c close
+────────────────────────────────────────────────────────────"
+`;
+
+exports[`design stories: Manage page > List page > renders at 80×24 1`] = `
+"────────────────────────────────────────────────────────────────────────────────
+ Security — 4 rules
+
+ Permissions
+ › bash  ask before running                                                  ask
+   edit  inside the workspace                                                 on
+ Network
+   web   public pages only                                                   off
+   mcp   server unreachable                                               failed
+ enter open · esc/ctrl+c close
+────────────────────────────────────────────────────────────────────────────────"
+`;
+
+exports[`design stories: Manage page > List page > renders at 120×40 1`] = `
+"────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Security — 4 rules
+
+ Permissions
+ › bash  ask before running                                                                                          ask
+   edit  inside the workspace                                                                                         on
+ Network
+   web   public pages only                                                                                           off
+   mcp   server unreachable                                                                                       failed
+ enter open · esc/ctrl+c close
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
+`;
+
+exports[`design stories: Manage page > List page > renders at 160×24 1`] = `
+"────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Security — 4 rules
+
+ Permissions
+ › bash  ask before running                                                                                                                                  ask
+   edit  inside the workspace                                                                                                                                 on
+ Network
+   web   public pages only                                                                                                                                   off
+   mcp   server unreachable                                                                                                                               failed
+ enter open · esc/ctrl+c close
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
+`;
+
+exports[`design stories: Manage page > Loading state > renders at 40×30 1`] = `
+"────────────────────────────────────────
+ Models
+
+ Available
+ Loading...
+ esc/ctrl+c close
+────────────────────────────────────────"
+`;
+
+exports[`design stories: Manage page > Loading state > renders at 60×20 1`] = `
+"────────────────────────────────────────────────────────────
+ Models
+
+ Available
+ Loading...
+ esc/ctrl+c close
+────────────────────────────────────────────────────────────"
+`;
+
+exports[`design stories: Manage page > Loading state > renders at 80×24 1`] = `
+"────────────────────────────────────────────────────────────────────────────────
+ Models
+
+ Available
+ Loading...
+ esc/ctrl+c close
+────────────────────────────────────────────────────────────────────────────────"
+`;
+
+exports[`design stories: Manage page > Loading state > renders at 120×40 1`] = `
+"────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Models
+
+ Available
+ Loading...
+ esc/ctrl+c close
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
+`;
+
+exports[`design stories: Manage page > Loading state > renders at 160×24 1`] = `
+"────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Models
+
+ Available
+ Loading...
+ esc/ctrl+c close
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
+`;
+
+exports[`design stories: Shared patterns > Badge tones > renders at 40×30 1`] = `
+"────────────────────────────────────────
+ Badge tones
+
+ Tones
+ › Success                            ok
+   worked
+   Warning                          warn
+   Error                          failed
+   Muted                             off
+ enter open · esc/ctrl+c close
+────────────────────────────────────────"
+`;
+
+exports[`design stories: Shared patterns > Badge tones > renders at 60×20 1`] = `
+"────────────────────────────────────────────────────────────
+ Badge tones
+
+ Tones
+ › Success                                                ok
+   worked
+   Warning                                              warn
+   Error                                              failed
+   Muted                                                 off
+ enter open · esc/ctrl+c close
+────────────────────────────────────────────────────────────"
+`;
+
+exports[`design stories: Shared patterns > Badge tones > renders at 80×24 1`] = `
+"────────────────────────────────────────────────────────────────────────────────
+ Badge tones
+
+ Tones
+ › Success  worked                                                            ok
+   Warning  needs a look                                                    warn
+   Error    did not work                                                  failed
+   Muted    inactive                                                         off
+ enter open · esc/ctrl+c close
+────────────────────────────────────────────────────────────────────────────────"
+`;
+
+exports[`design stories: Shared patterns > Badge tones > renders at 120×40 1`] = `
+"────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Badge tones
+
+ Tones
+ › Success  worked                                                                                                    ok
+   Warning  needs a look                                                                                            warn
+   Error    did not work                                                                                          failed
+   Muted    inactive                                                                                                 off
+ enter open · esc/ctrl+c close
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
+`;
+
+exports[`design stories: Shared patterns > Badge tones > renders at 160×24 1`] = `
+"────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Badge tones
+
+ Tones
+ › Success  worked                                                                                                                                            ok
+   Warning  needs a look                                                                                                                                    warn
+   Error    did not work                                                                                                                                  failed
+   Muted    inactive                                                                                                                                         off
+ enter open · esc/ctrl+c close
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
+`;
+
+exports[`design stories: Shared patterns > Narrow layout > renders at 40×30 1`] = `
+"────────────────────────────────────────
+ Narrow layout
+
+ Rows
+ › long-named-row                     on
+   A long description that has to wrap
+   at narrow widths so the continuation
+   lines keep the detail indent and
+   never overflow.
+ enter open · esc/ctrl+c close
+────────────────────────────────────────"
+`;
+
+exports[`design stories: Shared patterns > Narrow layout > renders at 60×20 1`] = `
+"────────────────────────────────────────────────────────────
+ Narrow layout
+
+ Rows
+ › long-named-row                                         on
+   A long description that has to wrap at narrow widths so
+   the continuation lines keep the detail indent and never
+   overflow.
+ enter open · esc/ctrl+c close
+────────────────────────────────────────────────────────────"
+`;
+
+exports[`design stories: Shared patterns > Narrow layout > renders at 80×24 1`] = `
+"────────────────────────────────────────────────────────────────────────────────
+ Narrow layout
+
+ Rows
+ › long-named-row                                                             on
+   A long description that has to wrap at narrow widths so the continuation
+   lines keep the detail indent and never overflow.
+ enter open · esc/ctrl+c close
+────────────────────────────────────────────────────────────────────────────────"
+`;
+
+exports[`design stories: Shared patterns > Narrow layout > renders at 120×40 1`] = `
+"────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Narrow layout
+
+ Rows
+ › long-named-row                                                                                                     on
+   A long description that has to wrap at narrow widths so the continuation lines keep the detail indent and never
+   overflow.
+ enter open · esc/ctrl+c close
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
+`;
+
+exports[`design stories: Shared patterns > Narrow layout > renders at 160×24 1`] = `
+"────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Narrow layout
+
+ Rows
+ › long-named-row  A long description that has to wrap at narrow widths so the continuation lines keep the detail indent and never overflow.                  on
+ enter open · esc/ctrl+c close
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
+`;
+
+exports[`design stories: Shared patterns > Notes / flow > renders at 40×30 1`] = `
+"────────────────────────────────────────
+ Flow notes
+
+ Steps
+ › Success                            ok
+   worked
+   Warning                          warn
+ Step 1 of 3: pick a row.
+ Enter opens it; Escape returns here.
+ enter open · esc/ctrl+c close
+────────────────────────────────────────"
+`;
+
+exports[`design stories: Shared patterns > Notes / flow > renders at 60×20 1`] = `
+"────────────────────────────────────────────────────────────
+ Flow notes
+
+ Steps
+ › Success                                                ok
+   worked
+   Warning                                              warn
+ Step 1 of 3: pick a row.
+ Enter opens it; Escape returns here.
+ enter open · esc/ctrl+c close
+────────────────────────────────────────────────────────────"
+`;
+
+exports[`design stories: Shared patterns > Notes / flow > renders at 80×24 1`] = `
+"────────────────────────────────────────────────────────────────────────────────
+ Flow notes
+
+ Steps
+ › Success  worked                                                            ok
+   Warning  needs a look                                                    warn
+ Step 1 of 3: pick a row.
+ Enter opens it; Escape returns here.
+ enter open · esc/ctrl+c close
+────────────────────────────────────────────────────────────────────────────────"
+`;
+
+exports[`design stories: Shared patterns > Notes / flow > renders at 120×40 1`] = `
+"────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Flow notes
+
+ Steps
+ › Success  worked                                                                                                    ok
+   Warning  needs a look                                                                                            warn
+ Step 1 of 3: pick a row.
+ Enter opens it; Escape returns here.
+ enter open · esc/ctrl+c close
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
+`;
+
+exports[`design stories: Shared patterns > Notes / flow > renders at 160×24 1`] = `
+"────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Flow notes
+
+ Steps
+ › Success  worked                                                                                                                                            ok
+   Warning  needs a look                                                                                                                                    warn
+ Step 1 of 3: pick a row.
+ Enter opens it; Escape returns here.
+ enter open · esc/ctrl+c close
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
+`;

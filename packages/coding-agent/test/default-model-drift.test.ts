@@ -32,7 +32,12 @@ function defaultModelDrift(
 		}
 		const listed = listings(provider);
 		const own = listed?.[id];
-		if (!listed || !own) continue;
+		// A provider models.dev does not list at all (a gateway Octocode builds itself) has nothing to compare with.
+		if (!listed) continue;
+		if (!own) {
+			problems.push(`${provider}: default ${id} is not listed on models.dev`);
+			continue;
+		}
 		if (own.status === "deprecated") problems.push(`${provider}: default ${id} is deprecated on models.dev`);
 		if (!own.family) continue;
 		const region = id.includes(".") ? id.slice(0, id.indexOf(".") + 1) : "";
@@ -54,6 +59,16 @@ function defaultModelDrift(
 		if (newer) notes.push(`${provider}: ${newer} is newer than the default ${id} (family ${own.family})`);
 	}
 	return { problems, notes };
+}
+
+/**
+ * The models.dev listing a bundled provider is built from. The gateway's bundled ids are Workers AI's listing ids
+ * behind a `workers-ai/` prefix (the generator rewrites them), so its listing is that one re-keyed.
+ */
+function listingOf(provider: string): Readonly<Record<string, Listing>> | undefined {
+	if (provider !== "cloudflare-ai-gateway") return snapshotProviders[provider]?.models;
+	const workers = snapshotProviders["cloudflare-workers-ai"]?.models;
+	return workers && Object.fromEntries(Object.entries(workers).map(([id, listing]) => [`workers-ai/${id}`, listing]));
 }
 
 describe("default model drift", () => {
@@ -82,6 +97,15 @@ describe("default model drift", () => {
 		}
 	});
 
+	it("fails a default its provider's listing does not contain", () => {
+		bundled.lab.push("model-7");
+		try {
+			expect(check({ lab: "model-7" }).problems).toEqual(["lab: default model-7 is not listed on models.dev"]);
+		} finally {
+			bundled.lab.pop();
+		}
+	});
+
 	it("notes a newer model of the default's family without failing", () => {
 		expect(check({ lab: "model-2" })).toEqual({
 			problems: [],
@@ -97,16 +121,14 @@ describe("default model drift", () => {
 				getBuiltinProviders().includes(provider as never)
 					? getBuiltinModels(provider as never).map((model) => model.id)
 					: [],
-			(provider) => snapshotProviders[provider]?.models,
+			listingOf,
 		);
 		if (notes.length > 0) console.info(`Newer default candidates:\n${notes.join("\n")}`);
-		// Drift found when the check landed (2026-11-23, @opencode-ai/models 0.0.143). The defaults owner updates these
-		// defaults; remove each line with its fix. Any other problem fails here.
+		// Drift found against @opencode-ai/models 0.0.149. The defaults owner updates these defaults; remove each line
+		// with its fix. Any other problem fails here.
 		const knownDrift = [
-			"cloudflare-workers-ai: default @cf/moonshotai/kimi-k2.6 is deprecated on models.dev",
 			"minimax: default MiniMax-M2.7 is deprecated on models.dev",
 			"minimax-cn: default MiniMax-M2.7 is deprecated on models.dev",
-			"mistral: default devstral-medium-latest is deprecated on models.dev",
 		];
 		expect(problems.toSorted()).toEqual(knownDrift.toSorted());
 	});

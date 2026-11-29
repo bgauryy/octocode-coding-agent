@@ -41,7 +41,7 @@ import type { Runners } from "./runner-port.ts";
 import { FORK_NOTE_TYPE, forkNote, resumedChildren } from "./children.ts";
 import { discardByAgent, type MergeResult, mergeChild } from "./merge-child.ts";
 import type { Handoff } from "../team/tools/hand.ts";
-import { type ChildContext, contextOf, handItem } from "./hand-item.ts";
+import { type ChildContext, contextOf, handItemWhenReady } from "./hand-item.ts";
 import { HandedItems, servedItems } from "./handed-items.ts";
 import { Isolation } from "./isolation.ts";
 import { createChildFinish } from "./run-finish.ts";
@@ -70,7 +70,7 @@ export interface AgentControl {
 	background(): number;
 	running(): string[];
 	serving(): Iterable<readonly [string, string]>;
-	handItem(child: string, ref: string, ctx: FeatureContext): Handoff;
+	handItem(child: string, ref: string, ctx: FeatureContext): Promise<Handoff>;
 	context(id: string): ChildContext | undefined;
 	stopAll(reason?: string): Promise<void>;
 	parked: typeof Lingering.parkedChildren;
@@ -391,7 +391,7 @@ export function registerAgentTool(api: FeatureSetup, options: AgentToolOptions):
 		background: () => background.size,
 		running: () => [...runs.foreground.keys(), ...background.keys()],
 		serving: () => [...servedItems(runs)],
-		handItem: (child, ref, ctx) => handItem(runs, lingering, child, ref, ctx),
+		handItem: (child, ref, ctx) => handItemWhenReady(runs, lingering, child, ref, ctx),
 		context: (id) => contextOf(runs, id),
 		stopAll,
 		parked: Lingering.parkedChildren,

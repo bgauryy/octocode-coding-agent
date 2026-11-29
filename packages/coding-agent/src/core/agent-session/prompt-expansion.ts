@@ -7,7 +7,7 @@ import { featureOfCommand, getBuiltinCommand, parseSlashCommand } from "../slash
 
 import { readFileSync, realpathSync } from "node:fs";
 import { dirname } from "node:path";
-import type { ImageContent, Model, TextContent } from "@octocodeai/octocode-ai/compat";
+import type { Model, TextContent, PromptAttachment } from "@octocodeai/octocode-ai/compat";
 import { repoKey } from "../../utils/git-repository.ts";
 import { stripFrontmatter } from "../../utils/frontmatter.ts";
 import { processImage } from "../../utils/image-process.ts";
@@ -114,10 +114,10 @@ export function throwIfFeatureCommand(runner: FeatureHost, text: string): void {
 export async function runInputHandlers(
 	runner: FeatureHost,
 	text: string,
-	images: ImageContent[] | undefined,
+	images: PromptAttachment[] | undefined,
 	source: InputSource,
 	streamingBehavior?: "steer" | "followUp",
-): Promise<{ text: string; images: ImageContent[] | undefined } | undefined> {
+): Promise<{ text: string; images: PromptAttachment[] | undefined } | undefined> {
 	if (!runner.hasHandlers("input")) {
 		return { text, images };
 	}
@@ -135,8 +135,8 @@ export async function runInputHandlers(
 export async function normalizePromptImages(
 	settingsManager: SettingsManager,
 	limitsModel: Model<any> | undefined,
-	images: ImageContent[] | undefined,
-): Promise<{ images: ImageContent[]; hints: string[] }> {
+	images: PromptAttachment[] | undefined,
+): Promise<{ images: PromptAttachment[]; hints: string[] }> {
 	if (!images) return { images: [], hints: [] };
 
 	const options = {
@@ -144,12 +144,17 @@ export async function normalizePromptImages(
 		resizeOptions: limitsModel?.inputLimits?.images?.resize,
 	};
 	// Each image resizes in its own worker thread, so independent images overlap; results keep prompt order.
-	const results = await mapConcurrent(images, IMAGE_PREPARATION_CONCURRENCY, (image) =>
-		processImage(Buffer.from(image.data, "base64"), image.mimeType, options),
+	// Documents are sent as attached; only images are resized.
+	const results = await mapConcurrent(images, IMAGE_PREPARATION_CONCURRENCY, async (image) =>
+		image.type === "image" ? processImage(Buffer.from(image.data, "base64"), image.mimeType, options) : image,
 	);
-	const normalizedImages: ImageContent[] = [];
+	const normalizedImages: PromptAttachment[] = [];
 	const hints: string[] = [];
 	for (const processed of results) {
+		if ("type" in processed) {
+			normalizedImages.push(processed);
+			continue;
+		}
 		if (!processed.ok) {
 			hints.push(processed.message);
 			continue;

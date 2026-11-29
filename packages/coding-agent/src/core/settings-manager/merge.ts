@@ -58,12 +58,21 @@ export function parseTimeoutSetting(value: unknown, settingName: string): number
 	return undefined;
 }
 
+/** A project file without the keys only the global file sets: fallback models and chains (spend) and the request limit (pacing). */
+function withoutGlobalOnlyRetry(project: Settings): Settings {
+	const { requestsPerMinute: _limit, retry, ...rest } = project;
+	if (!retry) return rest;
+	const { fallbackModels: _models, fallbackChains: _chains, ...keptRetry } = retry;
+	return { ...rest, retry: keptRetry };
+}
+
 /**
  * Global settings overlaid by trusted project settings; project `toggles` keys keep their scope (see `mergeToggles`).
  * `remote.autoStart` publishes this machine to another device, so a project file may only turn it off: the global
  * value stands unless the project says "off". `security` and the request and spend groups of `limits` are global only.
  */
-export function mergeScopedSettings(global: Settings, project: Settings): Settings {
+export function mergeScopedSettings(global: Settings, projectFile: Settings): Settings {
+	const project = withoutGlobalOnlyRetry(projectFile);
 	// A repository cannot raise its own request or spend bound: those `limits` groups are global only.
 	const limits = projectLimits(project.limits) as Settings["limits"];
 	const merged = deepMergeSettings(global, project.limits === undefined ? project : { ...project, limits });

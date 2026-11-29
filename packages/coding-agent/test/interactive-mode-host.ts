@@ -8,6 +8,7 @@ import type { InteractiveModeHost } from "../src/modes/interactive/interactive-m
 import { createInteractiveModeControllers } from "../src/modes/interactive/interactive-mode/host-controllers.ts";
 import { interactiveModeMethodImplementations } from "../src/modes/interactive/interactive-mode/host-methods.ts";
 import type { CompactionQueuedMessage } from "../src/modes/interactive/interactive-mode/types.ts";
+import { getEditorSlot } from "../src/modes/interactive/interactive-mode/dialog-slot.ts";
 import { createUiStore } from "../src/modes/interactive/state/store.ts";
 
 export { bindQueueState, renderPendingMessages } from "../src/modes/interactive/state/bind-queue.ts";
@@ -57,4 +58,11 @@ export function createFakeHost<T extends object>(fake: T): T & InteractiveModeHo
 		methods.controllers = createInteractiveModeControllers(fake as unknown as InteractiveModeHost);
 	}
 	return fake as T & InteractiveModeHost;
+}
+
+/** The editor slot of a minimal host that owns `editorContainer`, `editor` and `ui`, for tests of one slot user. */
+export function editorSlotFor(parts: { editorContainer: object; editor: object; ui: object }) {
+	return getEditorSlot(
+		createFakeHost({ ...parts, activeSelectorDispose: undefined, programStatus: undefined, session: {} }),
+	);
 }

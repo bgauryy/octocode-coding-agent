@@ -1,5 +1,5 @@
 import { type TSchema, Type } from "typebox";
-import { validateToolArguments } from "@octocodeai/octocode-ai";
+import { StringEnum, validateToolArguments } from "@octocodeai/octocode-ai";
 import { CloseInputSchema, type EntityInput } from "@octocodeai/octocode-contracts/backlogs";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { BacklogError, parseRef } from "./item.ts";
@@ -84,6 +84,20 @@ const AcceptedLinkField = Type.Unsafe<LinkArgument[]>({
 });
 
 /**
+ * What a child declares on `backlog`: only what it may do on its coordinator's item (read it, note progress, finish a
+ * step). The tool still accepts the rest, so the store's refusal names the coordinator instead of a schema error.
+ */
+export const childBacklogParameters = (ops: string) =>
+	Type.Object(
+		{
+			op: StringEnum(["get", "note", "step"], { description: ops }),
+			id: Type.Optional(Type.String({ description: "B12; step: T12" })),
+			note: Type.Optional(Type.String({ description: "step: evidence" })),
+		},
+		{ additionalProperties: false },
+	);
+
+/**
  * What a call may carry beyond the declaration: `links` in either form, `version` as an integer, and `completion` in either shape,
  * which `completionInput` checks so a missing key is named in plain words instead of a schema path.
  */
@@ -93,7 +107,11 @@ export const undeclaredEntityFields = {
 	completion: Type.Optional(Type.Unsafe<Record<string, unknown>>({ type: "object" })),
 };
 
-/** The completion as the model writes it: one sentence of verification and a list of paths (`completionInput` maps it to the stored shape). */
+/**
+ * The completion as the model writes it: one sentence of verification and a list of paths (`completionInput` maps it to
+ * the stored shape). `lesson`, `replaces` and `operationKey` are rare: accepted (`undeclaredEntityFields.completion`),
+ * not declared.
+ */
 export function completionField(description: string) {
 	return Type.Optional(
 		Type.Unsafe<Record<string, unknown>>({
@@ -106,9 +124,6 @@ export function completionField(description: string) {
 					description: "passed or n/a, then the check",
 				},
 				files: { type: "array", items: { type: "string" } },
-				lesson: { type: "string" },
-				replaces: { type: "integer", description: "Id to correct" },
-				operationKey: { type: "string", description: "Retry key" },
 				receipt: {
 					type: "string",
 					description: "id, latest or none: <why>",

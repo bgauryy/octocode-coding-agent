@@ -84,7 +84,7 @@ export const SettingsSchema = Type.Object(
 		requestsPerMinute: Type.Optional(
 			Type.Integer({
 				description:
-					"Most model requests one session sends to one provider per minute (a sliding 60-second window; retries, compaction and cache warming count). A request over the limit waits for a slot. 0 turns the limit off. A `requestsPerMinute` on a provider or model in models.json wins.",
+					"Most model requests this machine sends to one provider, model and credential per minute, shared by a session and all its subagents. Requests are spaced evenly after a small burst; retries, compaction and cache warming count. A request over the pace waits. A limit the provider reports in its response headers replaces the default but not a value you set. 0 turns the limit off. A `requestsPerMinute` on a provider or model in models.json wins. Global settings file only: a project value warns once and is ignored.",
 				minimum: 0,
 				default: SETTINGS_DEFAULTS.requestsPerMinute,
 			}),

@@ -33,6 +33,37 @@ describe("workspace WebSocket handlers without network I/O", () => {
 		expect(holder).toHaveBeenLastCalledWith("other", true);
 	});
 
+	it("sends a new tab its own snapshot without resending the board to tabs already open", async () => {
+		const first = app.upgrade().client!;
+		first.hello({ token: app.token, protocolVersion: 1 });
+		const snapshots = (socket: typeof first) => socket.packets.filter((packet) => packet.type === "snapshot").length;
+		expect(snapshots(first)).toBe(1);
+		const received = first.packets.length;
+		const second = app.upgrade().client!;
+		second.hello({ token: app.token, protocolVersion: 1 });
+		expect(snapshots(second)).toBe(1);
+		// Nothing at all reaches the tab that was already open: no snapshot, workspace or application packet.
+		expect(first.packets).toHaveLength(received);
+	});
+
+	it("rebuilds the board only when backlog rows change, not on another table's write", async () => {
+		const socket = app.upgrade().client!;
+		socket.hello({ token: app.token, protocolVersion: 1 });
+		const snapshots = () => socket.packets.filter((packet) => packet.type === "snapshot").length;
+		const list = vi.spyOn(app.store, "list");
+		// Each server tick reads the backlog revision first, so a read after the write proves a tick has run.
+		const ticks = vi.spyOn(app.store, "backlogRevision", "get");
+		list.mockClear();
+		ticks.mockClear();
+		const before = snapshots();
+		app.db.transaction(() => app.db.db.exec("CREATE TABLE IF NOT EXISTS unrelated_write(x)"));
+		await vi.waitFor(() => expect(ticks).toHaveBeenCalled(), { timeout: 30_000 });
+		expect(list).not.toHaveBeenCalled();
+		expect(snapshots()).toBe(before);
+		app.store.add({ title: "Visible", goal: "g", why: "w", createdBy: "other" }, { id: "other" });
+		await vi.waitFor(() => expect(snapshots()).toBeGreaterThan(before), { timeout: 30_000 });
+	});
+
 	it("rejects invalid upgrades and handshakes without exposing state", () => {
 		for (const headers of [{ host: "example.test" }, { origin: "https://example.test" }]) {
 			const denied = app.upgrade(headers);

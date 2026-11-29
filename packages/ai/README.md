@@ -16,12 +16,12 @@ flowchart LR
 
 | Page                                                           | Covers                                                                                        |
 | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| [Providers and models](docs/providers-and-models.md)           | Factories, model queries, static catalog, dynamic providers, the compat entrypoint             |
+| [Providers and models](docs/providers-and-models.md)           | Factories, model queries, static catalog, dynamic providers, the compat entrypoint            |
 | [Auth](docs/auth.md)                                           | Auth resolution, header transforms, credential store, environment variables, OAuth, Vertex AI |
 | [Tools](docs/tools.md)                                         | Defining tools, constrained sampling, partial JSON, validation, event reference               |
 | [Images](docs/images.md)                                       | Image input and generation                                                                    |
-| [Model operations](docs/model-operations.md)                     | Embeddings, reranking, audio, realtime, video, files and batches                              |
-| [Gateway routing](docs/gateway-routing.md)                       | OpenRouter accounting and routing, Vercel routing, and OpenResponses                          |
+| [Model operations](docs/model-operations.md)                   | Embeddings, reranking, audio, realtime, video, files and batches                              |
+| [Gateway routing](docs/gateway-routing.md)                     | OpenRouter accounting and routing, Vercel routing, and OpenResponses                          |
 | [Classification](docs/classification.md)                       | Classifier models, OpenAI Decisions, llama.cpp                                                |
 | [Thinking and stop reasons](docs/thinking-and-stop-reasons.md) | Reasoning options, thinking events, stop reasons                                              |
 | [Errors and observability](docs/errors-and-observability.md)   | Telemetry, errors, aborts, payload and stream-event debugging                                 |
@@ -35,7 +35,7 @@ flowchart LR
 | Group                       | Providers                                                                                                                                                                                                              |
 | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Frontier                    | OpenAI (including Decisions), Anthropic, Google, Vertex AI, Azure OpenAI (Responses), Amazon Bedrock, Mistral, xAI, Meta (Responses-compatible), DeepSeek                                                              |
-| Subscriptions (OAuth)       | OpenAI (ChatGPT Plus/Pro), GitHub Copilot: see [OAuth](docs/auth.md#oauth)                                                                                                                               |
+| Subscriptions (OAuth)       | OpenAI (ChatGPT Plus/Pro), GitHub Copilot: see [OAuth](docs/auth.md#oauth)                                                                                                                                             |
 | Gateways and hosts          | OpenRouter, Vercel AI Gateway, Cloudflare AI Gateway and Workers AI, Groq, Cerebras, Together AI, Baseten, Hugging Face, NVIDIA NIM, Fireworks (OpenAI- and Anthropic-compatible), OpenCode Zen and Go                 |
 | Regional and plan providers | Ant Ling, ZAI Coding Plan, MiniMax, Moonshot AI and Kimi For Coding, Qwen Token Plan, Xiaomi MiMo (each with its China or region variants where listed in [environment variables](docs/auth.md#environment-variables)) |
 | Classifiers                 | TypeSafe (System One)                                                                                                                                                                                                  |

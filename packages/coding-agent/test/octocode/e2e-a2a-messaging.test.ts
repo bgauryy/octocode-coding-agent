@@ -45,7 +45,7 @@ afterEach(async (context) => {
 const sleep = (seconds: number): Step => ({ tool: "bash", args: { command: `sleep ${seconds}` } });
 const background = (goal: string, task: string): Step => ({
 	tool: "agent",
-	args: { type: "task", background: true, goal, task },
+	args: { background: true, goal, task },
 });
 
 /** A sandbox whose sessions share a team database the test can read. */

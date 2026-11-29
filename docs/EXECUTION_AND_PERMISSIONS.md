@@ -35,6 +35,8 @@ File review, network targets, uploads and child profiles need facts only the too
 
 Modes and grants: [permissions](../packages/coding-agent/docs/permissions.md). `full` is the default and permissive, but role guards, source policy and filesystem invariants still apply. Shell parsing, MCP annotations and provenance inform policy; they are **not OS confinement**. Hooks and plugins run with your privileges.
 
+**Prompt compliance is not enforcement.** Approval protocols for custom skills and MCP servers (the `octocode-custom-harness` skill's `approval.md`) are prose plus the controls above, not a host gate over every shell write; tool annotations describe effects and authorize nothing. A host-enforced transaction that binds approval to exact content, paths and operations is planned; until it ships, never describe the protocol as that guarantee.
+
 ## Editing and verifying
 
 ```mermaid

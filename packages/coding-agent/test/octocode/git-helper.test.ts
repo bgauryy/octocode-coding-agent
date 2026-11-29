@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { git, GitError, gitQuiet, gitSync } from "../../src/utils/git-run.ts";
+import { git, GitError, gitQuiet } from "../../src/utils/git-run.ts";
 import { tmp } from "./helpers.ts";
 
 function repo(): string {
@@ -17,7 +17,6 @@ describe("shared git helper", () => {
 		const dir = repo();
 		expect(await git(dir, ["rev-parse", "--is-inside-work-tree"])).toBe("true");
 		expect(await git(dir, ["rev-parse", "--is-inside-work-tree"], { raw: true })).toBe("true\n");
-		expect(gitSync(dir, ["rev-parse", "--is-inside-work-tree"], { timeoutMs: 5000 })).toBe("true\n");
 	});
 
 	it("rejects with a GitError that carries git's stderr and the exit code", async () => {
@@ -29,7 +28,6 @@ describe("shared git helper", () => {
 		expect(failure.timedOut).toBe(false);
 		expect(failure.overflow).toBe(false);
 		expect(await gitQuiet(dir, ["rev-parse", "--verify", "-q", "HEAD"])).toBeUndefined();
-		expect(() => gitSync(dir, ["rev-parse", "--verify", "-q", "HEAD"], { timeoutMs: 5000 })).toThrow();
 	});
 
 	it("reports a non-repository through the stderr message", async () => {

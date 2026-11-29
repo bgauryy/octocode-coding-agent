@@ -1,11 +1,11 @@
 import { Type } from "typebox";
 
-/** The machine-wide request limit: off unless set (`model-runtime/shared-request-rate.ts`). */
+/** The machine-wide request limit: off unless set (`model-runtime/request-rate.ts`). */
 export const RequestRateSettingsProperties = {
 	requestsPerMinuteShared: Type.Optional(
 		Type.Integer({
 			description:
-				"Most model requests all sessions and processes on this machine send to one provider together per minute (one sliding 60-second window). Off unless set; 0 is off too. The per-session `requestsPerMinute` still applies. A `requestsPerMinuteShared` on a provider or model in models.json wins.",
+				"Most model requests all sessions and processes on this machine send to one provider, model and credential together per minute. Takes the place of `requestsPerMinute` when set; 0 is off. A `requestsPerMinuteShared` on a provider or model in models.json wins.",
 			minimum: 0,
 		}),
 	),

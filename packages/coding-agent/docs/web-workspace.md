@@ -69,13 +69,15 @@ The Harness panel writes the same settings and MCP files as `/settings enable|di
 
 The Security panel lists what `/security` lists and records decisions through the same guard, so a decision made here holds in the terminal and the reverse. Approving or denying asks for a confirmation of the content shown. Like the Harness panel, only the page opened from the terminal sees it.
 
-The Tools panel has one table for the native tools and one per enabled MCP server. Each row shows the tool's state, what decided it, and its pin ([what the states mean](configuration.md#tool-exposure)).
+The Tools panel has one table for the native tools (every tool registered in the session, including the `mcp` tool) and one per enabled MCP server. Each row shows the tool's state, what decided it, and its pin ([what the states mean](configuration.md#tool-exposure)).
 
 - **State.** On a session's page the state is what that running session declared, and core native tools are listed as always direct; the daemon asks the session for it. On the daemon's own Settings tab no session answers: native tools show what a new session would declare, and a server lists only its pinned tools. A session from an older Octocode cannot answer either, so its page shows the same.
 - **Pin.** Choose `Direct`, `Deferred` or, for an MCP tool, `Hidden`; `No pin` removes it. An MCP pin is saved as that tool's `toolExposure` entry in `mcp.json`, a native pin under `nativeToolExposure` in `settings.json`, in the global files or the trusted workspace's. Another tool's file (Claude Code, Codex, Cursor) is never changed: the pin is saved as an override in Octocode's own file.
 - **When it applies.** A pin applies from the next session. A running session keeps what it declared, because the declared tools are part of its cached prompt; the row then shows both, for example `Direct` with `Deferred from the next session`.
 
 Like the Harness panel, only the page opened from the terminal reads or changes the Tools panel.
+
+The Research tools panel lists every setting of the bundled research tools (`octocode-mcp`) with its value, its default and where the value comes from: the environment, your Octocode `.env`, a project `.env` or `.octocoderc`, or the default. The panel asks the research CLI and changes settings through it, so it matches `octocode-mcp config list`. Save writes your Octocode `.env`; Unset removes the key from that file only, so a value from the environment or a project file stays and is shown as such. API keys are never shown: a key row says only whether one is set and where, with a write-only field to add or replace it. Changes apply to new sessions. Only the page opened from the terminal reads or changes this panel, and a change needs the page's own origin.
 
 ## Activity
 
@@ -125,7 +127,7 @@ No browser is needed to diagnose a run. Use `octocode profile --insights` or `oc
 
 ## Backlog board
 
-Columns: Backlog, To do, In progress, Done, each with a count. A card shows the title, a priority dot, tag chips, a task tally (`3/5`), dependency warnings and the assignee. Item rules and commands: [commands](commands.md) (`/backlog`) and the [entity model](https://github.com/bgauryy/octocodecode/blob/main/docs/ENTITIES.md).
+Columns: Backlog, To do, In progress, QA, Done, each with a count. QA holds in-progress items while their review runs and shows the round (`QA round 2/3`) and the last verdict. A card shows the title, a priority dot, tag chips, a task tally (`3/5`) with a bar, time in its state, tokens and cost (`12.3k tok · $0.42`), a `quick` badge for small items, dependency warnings and the assignee. The item detail adds time per state, spend per task and session, spend shared with other items as an upper bound (`+ up to $0.40 shared`), and its agent runs with duration and cost. Item rules and commands: [commands](commands.md) (`/backlog`) and the [entity model](https://github.com/bgauryy/octocodecode/blob/main/docs/ENTITIES.md).
 
 An item's **Work flow** shows its current stage, owner and blocking dependencies. Research and root-cause notes should name the trigger, mechanism, evidence and verification; unverified causes stay labelled hypotheses. Use evidence links for saved research and RFCs so the item opens the supporting report. Closing an unneeded item is distinct from completing it with verification.
 

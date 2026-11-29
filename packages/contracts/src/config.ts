@@ -12,6 +12,7 @@ export * from "./provider-test.ts";
 export * from "./config-settings.ts";
 export * from "./agent-route.ts";
 export * from "./config-commands.ts";
+export * from "./research-config.ts";
 
 /** Version of the configuration read model; bump when a field changes meaning. */
 export const CONFIG_PROTOCOL_VERSION = 1 as const;

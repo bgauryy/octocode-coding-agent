@@ -8,7 +8,7 @@ import { type Collected, type DocSource, embedText, newest, type VectorDoc } fro
 const STATES = ["backlog", "todo", "ongoing", "done", "closed"] as const;
 
 /** The memories visible in `cwd`'s workspace (its own, its repository's and global ones), each with its scope. */
-export function memoryDocs(cwd: string): Collected {
+function memoryDocs(cwd: string): Collected {
 	const docs = memoryStore(cwd)
 		.list("all", 10_000)
 		.map((memory): VectorDoc => {
@@ -35,7 +35,7 @@ export function memoryDocs(cwd: string): Collected {
 }
 
 /** The backlog items of `cwd`'s workspace, every state. */
-export function backlogDocs(cwd: string): Collected {
+function backlogDocs(cwd: string): Collected {
 	const { agent, workspace } = workspaceDb(cwd);
 	const docs = list(agent.db, workspace.id, { states: STATES, limit: 10_000 }).items.map((item): VectorDoc => {
 		const text = embedText(`${item.title}. ${item.goal}`);

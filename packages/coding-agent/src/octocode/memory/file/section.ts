@@ -52,7 +52,7 @@ async function loadMemoryFile(ref: MemoryFileRef, env: NodeJS.ProcessEnv = proce
 			...parsed.problems.map((problem) => ({ text: problem.text.slice(0, 80), reason: problem.reason })),
 			...loadable.skipped,
 		],
-		tracked: trackedByGit(ref),
+		tracked: await trackedByGit(ref),
 	};
 }
 

@@ -10,14 +10,13 @@ import type { Model, OpenAICompletionsCompat } from "../../src/types.ts";
 import { assertExactModelIds } from "../model-data.ts";
 import {
 	KIMI_K3_COST,
-	KIMI_K3_OPENAI_COMPAT,
-	KIMI_OPENAI_COMPAT,
 	MINIMAX_HIDDEN_MODEL_IDS,
 	QWEN_TOKEN_PLAN_EXCLUDED_MODEL_IDS,
 	QWEN_TOKEN_PLAN_FALLBACK_THINKING_LEVEL_MAP,
 	QWEN_TOKEN_PLAN_INDIVIDUAL_MODEL_IDS,
 	QWEN_TOKEN_PLAN_REASONING_EFFORT_FALLBACK_MODEL_IDS,
 } from "./constants.ts";
+import { isKimiEffortGeneration, moonshotKimiCompat } from "./moonshot.ts";
 import { refreshesProvider } from "./options.ts";
 import { createKimiCodingModels } from "./processors.ts";
 import { recordModelsDevReasoningOptions } from "./thinking-levels.ts";
@@ -80,15 +79,16 @@ export function addModelsDevPlanModels(data: ModelsDevCatalog, models: Model<any
 		for (const [modelId, m] of Object.entries(moonshotModels[key])) {
 			if (!modelsDevToolCall(m)) continue;
 
+			const takesEffort = isKimiEffortGeneration(modelId);
 			const isKimiK3 = modelId === "kimi-k3";
-			const compat = { ...(isKimiK3 ? KIMI_K3_OPENAI_COMPAT : KIMI_OPENAI_COMPAT) };
+			const compat = moonshotKimiCompat(modelId);
 			models.push({
 				id: modelId,
 				name: m.name || modelId,
 				api: "openai-completions",
 				provider,
 				baseUrl,
-				reasoning: isKimiK3 || modelsDevReasoning(m),
+				reasoning: takesEffort || modelsDevReasoning(m),
 				input: modelsDevInput(m.modalities),
 				// Moonshot does not bill cache writes; models.dev lists the input rate as cache_write for Kimi K3.
 				cost: isKimiK3

@@ -49,6 +49,10 @@ export interface Injection {
 	ids: number[];
 	/** Each injected memory's `updatedAt`, in `ids` order: an edit after this makes it new again. */
 	updated: number[];
+	/** Each injected memory's title, in `ids` order, for the recall notice. */
+	titles: string[];
+	/** Each injected memory's scope, in `ids` order, for the recall notice. */
+	scopes: string[];
 	/** The session notes the message carries (`lead`). */
 	sessionNotes?: Array<{ id: number; version: number }>;
 }
@@ -228,6 +232,8 @@ export function selectInjection(
 	const lines: string[] = [];
 	const ids: number[] = [];
 	const updated: number[] = [];
+	const titles: string[] = [];
+	const scopes: string[] = [];
 	const pinnedMax = pinnedBudget(options.contextWindow);
 	const totalMax = totalBudget(options.contextWindow);
 	const lineMax = NOTE_CHARS;
@@ -243,6 +249,8 @@ export function selectInjection(
 		lines.push(line);
 		ids.push(memory.id);
 		updated.push(memory.updatedAt);
+		titles.push(memory.title);
+		scopes.push(memory.scope);
 		used += line.length + 1;
 		if (pinned) pinnedUsed += line.length + 1;
 		return true;
@@ -282,6 +290,8 @@ export function selectInjection(
 		content: [header, ...lead.lines, ...lines, ...note].join("\n"),
 		ids,
 		updated,
+		titles,
+		scopes,
 		...(options.lead ? { sessionNotes: lead.notes } : {}),
 	};
 }

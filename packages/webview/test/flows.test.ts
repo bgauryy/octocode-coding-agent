@@ -262,7 +262,7 @@ it("renders an offline export without opening a socket or making a request", asy
 	);
 	pages.push(dom);
 	await vi.waitFor(() => expect(dom.window.document.querySelector("h1")?.textContent).toBe("offline-repo"));
-	expect(dom.window.document.querySelectorAll(".column")).toHaveLength(4);
+	expect(dom.window.document.querySelectorAll(".column")).toHaveLength(5);
 	expect(network).not.toHaveBeenCalled();
 });
 
@@ -475,7 +475,7 @@ it("shows the board loading until the live page receives its first backlog snaps
 		idleMs: 1000,
 		items: [],
 	});
-	await vi.waitFor(() => expect(document.querySelectorAll(".column")).toHaveLength(4));
+	await vi.waitFor(() => expect(document.querySelectorAll(".column")).toHaveLength(5));
 	expect(document.querySelector('[aria-label="Loading board"]')).toBeNull();
 });
 

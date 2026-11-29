@@ -3,6 +3,7 @@ import { textResult } from "../shared/util.ts";
 import type { Backlog } from "./context.ts";
 import { AUDIT_SHOWN, auditText } from "./audit-text.ts";
 import { itemDetail } from "./format.ts";
+import { detailMetrics } from "./metrics.ts";
 import { MAX_LIST_LIMIT } from "./tool-list.ts";
 import type { BacklogAudit } from "@octocodeai/octocode-contracts/snapshot";
 
@@ -46,7 +47,7 @@ export function getResult(backlog: Backlog, params: GetParams, audits?: BacklogA
 		children,
 		marks: store.marks([item, ...(origin ? [origin] : []), ...derived, ...children], actor.id, actor.owners),
 		tasks: store.tasks.list({ item: item.ref }),
-		runs: store.runs(item),
+		...detailMetrics(store, item),
 		epicState: store.epicState(item),
 	});
 	const shown = offset + notes.length;

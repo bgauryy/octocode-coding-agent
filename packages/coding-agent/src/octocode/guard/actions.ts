@@ -20,6 +20,8 @@ const KIND_NAMES: Partial<Record<string, ReviewKind>> = {
 	skill: "skill",
 	agents: "agent",
 	agent: "agent",
+	"provider-key": "provider-key",
+	keys: "provider-key",
 };
 
 export class SecurityCommandError extends Error {}

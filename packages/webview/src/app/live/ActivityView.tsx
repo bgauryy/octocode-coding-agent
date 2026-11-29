@@ -1,15 +1,24 @@
 import { memo, useMemo } from "react";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
+import { useFollowLatest } from "../hooks.ts";
 import { type ActivityFilter, selectEvents } from "../../state.ts";
 import type { ViewProps } from "../extension.ts";
 import { plural } from "../model/format.ts";
 import { SegmentedControl } from "../ui/fields.tsx";
-import { AlertIcon, FeedIcon, PauseIcon, PlayIcon, PulseIcon, TerminalIcon } from "../ui/icons.tsx";
+import { AlertIcon, ArrowDownIcon, FeedIcon, PauseIcon, PlayIcon, PulseIcon, TerminalIcon } from "../ui/icons.tsx";
 import { Button, cx, EmptyState } from "../ui/primitives.tsx";
 import { StateMark } from "../ui/StateMark.tsx";
 import type { UiState } from "@octocodeai/octocode-contracts";
-import { type ConnectionTone, EVENT_LIMIT, type FeedEntry, groupFeed, runPhase, terminalEntries } from "./model.ts";
+import {
+	type ConnectionTone,
+	EVENT_LIMIT,
+	type FeedEntry,
+	groupFeed,
+	modelChanges,
+	runPhase,
+	terminalEntries,
+} from "./model.ts";
 import { RunIndicator } from "./RunIndicator.tsx";
 import { HistoryPanel } from "./HistoryPanel.tsx";
 import { ResultCard } from "./ResultCard.tsx";
@@ -41,6 +50,14 @@ export function ActivityView({ index, params, setParams }: ViewProps) {
 	const layout = params.mode === "terminal" ? "terminal" : "feed";
 	const events = useMemo(() => selectEvents({ filter, displayedEvents }), [filter, displayedEvents]);
 	const feed = useMemo(() => groupFeed(events, filter === "tools"), [events, filter]);
+	const modelShown = useMemo(() => modelChanges(events), [events]);
+	const newest = feed.at(-1);
+	const { unseen, jump } = useFollowLatest(
+		feed,
+		newest && (newest.kind === "tools" ? `tools:${newest.id}` : String(newest.event.id)),
+		events.length,
+		available && layout === "feed",
+	);
 	const commands = useMemo(
 		() => (layout === "terminal" ? terminalEntries(displayedEvents) : []),
 		[layout, displayedEvents],
@@ -104,7 +121,11 @@ export function ActivityView({ index, params, setParams }: ViewProps) {
 						<ol className="activity-feed" role="log" aria-label="Activity feed" aria-live="off">
 							{feed.map((entry) => (
 								<li key={entry.kind === "tools" ? `tools:${entry.id}` : entry.event.id}>
-									{entry.kind === "tools" ? <ToolGroup entry={entry} /> : <ResultCard event={entry.event} />}
+									{entry.kind === "tools" ? (
+										<ToolGroup entry={entry} />
+									) : (
+										<ResultCard event={entry.event} showModel={modelShown.has(entry.event.id)} />
+									)}
 								</li>
 							))}
 						</ol>
@@ -115,6 +136,11 @@ export function ActivityView({ index, params, setParams }: ViewProps) {
 						>
 							{filter === "all" ? "Agent results will appear here." : "Choose “All activity” to see everything."}
 						</EmptyState>
+					)}
+					{unseen > 0 && (
+						<Button size="sm" variant="primary" className="feed-jump" icon={<ArrowDownIcon />} onClick={jump}>
+							{unseen} new
+						</Button>
 					)}
 				</>
 			)}

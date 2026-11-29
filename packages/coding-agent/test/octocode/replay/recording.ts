@@ -1,6 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { AssistantMessage, ImageContent, TextContent, ToolResultMessage } from "@octocodeai/octocode-ai";
+import type {
+	AssistantMessage,
+	DocumentContent,
+	ImageContent,
+	TextContent,
+	ToolResultMessage,
+} from "@octocodeai/octocode-ai";
 import { SessionManager } from "../../../src/core/session-manager.ts";
 import type { CustomMessageEntry } from "../../../src/core/session-manager/types.ts";
 
@@ -61,7 +67,7 @@ export interface Recording {
 	};
 }
 
-const textOf = (content: string | (TextContent | ImageContent)[]): string =>
+const textOf = (content: string | (TextContent | ImageContent | DocumentContent)[]): string =>
 	typeof content === "string"
 		? content
 		: content
@@ -69,7 +75,7 @@ const textOf = (content: string | (TextContent | ImageContent)[]): string =>
 				.map((part) => part.text)
 				.join("\n");
 
-const imagesOf = (content: string | (TextContent | ImageContent)[]): ImageContent[] =>
+const imagesOf = (content: string | (TextContent | ImageContent | DocumentContent)[]): ImageContent[] =>
 	typeof content === "string" ? [] : content.filter((part): part is ImageContent => part.type === "image");
 
 /** Copies `source` into `into` and returns the copy's path; the source is only read. */

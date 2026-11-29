@@ -86,6 +86,22 @@ Each schema migration declares `breaking`. A step that only adds tables, columns
 
 Moving rows between files is not a schema step. The split of the machine file (`workspaces.db`) into workspace files (`packages/db/src/schema-split.ts`) runs at open only when the host names the workspace folder, after a copy to `workspaces.db.pre-split.bak`, and raises `min_reader` itself once the rows are gone, so an older build refuses the file instead of showing empty boards.
 
+### Reproduce source-level behavior
+
+To exercise a module without building, run Node with the source resolver: `node --import ./packages/coding-agent/scripts/source-resolver.ts --input-type=module -e '<script>'` (or pass a script file instead of `--input-type` and `-e`). For example, this prints whether a coordinator-only skill may reach a child (`false`):
+
+```sh
+node --import ./packages/coding-agent/scripts/source-resolver.ts --input-type=module -e '
+const { subagentMayUse } = await import("./packages/coding-agent/src/core/skills/eligibility.ts");
+console.log(subagentMayUse({ audience: "coordinator" }));'
+```
+
+No provider or MCP server starts. For whole flows, such as skill delivery to children, prefer the focused tests (`packages/coding-agent/test/skill-resource-snapshot.test.ts`).
+
+### Custom-server templates
+
+A new custom-server template is accepted when a copied standalone bundle with its pinned dependencies serves and validates a real tool, refuses invalid input, checks cancellation preconditions and shuts down cleanly, with no imports from the author checkout, downloads, registration or host mutation. The Node 24.15 minimum and a clean registry install stay separate checks. Server code declares its dependencies in its own package, never the host's.
+
 ## Release
 
 `@octocodeai/octocode-agent` is published with every other workspace compiled into its one bundle, except the agentic

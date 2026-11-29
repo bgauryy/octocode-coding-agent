@@ -77,4 +77,20 @@ describe("CustomMessageComponent", () => {
 		// Bold wraps the word already in the message color: the bold opener, then color codes, then the word.
 		expect(row).toMatch(/\x1b\[1m(?:\x1b\[[0-9;]*m)*retry/);
 	});
+
+	test("labels an internal id as words instead of the raw type", () => {
+		initTheme("dark");
+		const rows = (customType: string) =>
+			new CustomMessageComponent(
+				{ role: "custom", customType, content: "done", display: true, timestamp: Date.now() },
+				undefined,
+				undefined,
+				1,
+			)
+				.render(80)
+				.map((line) => stripAnsi(line).trimEnd())
+				.filter(Boolean);
+		expect(rows("octocode-rewind")).toEqual([" [rewind] done"]);
+		expect(rows("octocode-merge-notice")).toEqual([" [merge notice] done"]);
+	});
 });

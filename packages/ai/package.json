@@ -72,6 +72,10 @@
 			"types": "./dist/catalog/models-dev-fields.d.ts",
 			"import": "./dist/catalog/models-dev-fields.js"
 		},
+		"./catalog/models-dev-providers": {
+			"types": "./dist/catalog/models-dev-providers.d.ts",
+			"import": "./dist/catalog/models-dev-providers.js"
+		},
 		"./providers/all": {
 			"types": "./dist/providers/all.d.ts",
 			"import": "./dist/providers/all.js"
@@ -136,6 +140,10 @@
 			"types": "./dist/utils/cache-profiles.d.ts",
 			"import": "./dist/utils/cache-profiles.js"
 		},
+		"./utils/document-input": {
+			"types": "./dist/utils/document-input.d.ts",
+			"import": "./dist/utils/document-input.js"
+		},
 		"./utils/error-body": {
 			"types": "./dist/utils/error-body.d.ts",
 			"import": "./dist/utils/error-body.js"
@@ -151,6 +159,10 @@
 		"./utils/image-input": {
 			"types": "./dist/utils/image-input.d.ts",
 			"import": "./dist/utils/image-input.js"
+		},
+		"./utils/tool-support": {
+			"types": "./dist/utils/tool-support.d.ts",
+			"import": "./dist/utils/tool-support.js"
 		},
 		"./utils/instruction-split": {
 			"types": "./dist/utils/instruction-split.d.ts",
@@ -288,7 +300,7 @@
 		"node": ">=22.19.0"
 	},
 	"devDependencies": {
-		"@opencode-ai/models": "~0.0.143",
+		"@opencode-ai/models": "0.0.149",
 		"@types/node": "^24.19.2",
 		"shx": "^0.4.0",
 		"typescript": "^7.0.2",

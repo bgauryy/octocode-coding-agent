@@ -84,6 +84,36 @@ describe("the browser tools of the desktop server reach beyond the desktop", () 
 		});
 	});
 
+	it("refuses launch_app urls for a Chromium browser, which would replace a tab in a running one", async () => {
+		const url = "https://example.com/";
+		for (const target of [
+			{ bundle_id: "com.google.Chrome" },
+			{ name: "Google Chrome" },
+			{ name: "Microsoft Edge.app" },
+			{ bundle_id: "com.brave.Browser" },
+		])
+			expect(
+				await desktopRefusal(
+					"mcp__desktop__launch_app",
+					{ ...target, creates_new_application_instance: true, urls: [url] },
+					lookup,
+				),
+				JSON.stringify(target),
+			).toMatch(/--new-window/);
+		expect(
+			await desktopRefusal(
+				"mcp__desktop__launch_app",
+				{
+					bundle_id: "com.google.Chrome",
+					creates_new_application_instance: true,
+					additional_arguments: ["--new-window", url],
+				},
+				lookup,
+			),
+		).toBeUndefined();
+		expect(await desktopRefusal("mcp__desktop__launch_app", { name: "Calculator", urls: [] }, lookup)).toBeUndefined();
+	});
+
 	it("refuses a cloud metadata address and a browser launched with debugging or profile flags, in every mode", async () => {
 		expect(await desktopRefusal("mcp__desktop__browser_navigate", { url: "http://169.254.169.254/latest" })).toMatch(
 			/metadata/i,

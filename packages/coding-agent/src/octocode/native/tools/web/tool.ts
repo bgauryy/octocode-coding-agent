@@ -191,7 +191,7 @@ export function registerWebTool(api: FeatureSetup, permission: Permission): void
 				label: "Web",
 				promptSnippet: renderPrompt("tools/web/snippet.md"),
 				description:
-					"Search by query or fetch one public HTTP(S) URL. Returns static text and metadata, formatted JSON, PNG/JPEG/GIF/WebP images or SVG XML. Large images include the saved original's path. Cross-host redirects return the next URL. JavaScript stays off.",
+					"Give exactly one of url (fetch a public HTTP(S) page) or query (search); not for repository files. Returns text with metadata, JSON, PNG/JPEG/GIF/WebP images or SVG XML. Large images include the saved original's path. Cross-host redirects return the next URL. JavaScript stays off.",
 				// The snippet sends GitHub and package source to the declared search and read tools; without them the research policy
 				// routes those lookups here. These lines own only how to use a result (guidelines are static, so they cannot depend
 				// on the selected tools).

@@ -23,7 +23,7 @@ const GOOGLE_BUDGETS_BY_FAMILY = {
 	pro: { minimal: 128, low: 2048, medium: 8192, high: 32768 },
 	"flash-lite": { minimal: 512, low: 2048, medium: 8192, high: 24576 },
 	flash: { minimal: 128, low: 2048, medium: 8192, high: 24576 },
-} as const satisfies Record<string, Record<ResolvedGoogleThinkingLevel, number>>;
+} as const satisfies Record<string, Record<Exclude<ResolvedGoogleThinkingLevel, "xhigh">, number>>;
 
 export function getGemini25Family(modelId: string): keyof typeof GOOGLE_BUDGETS_BY_FAMILY | undefined {
 	const family = /2\.5-(pro|flash(?:-lite)?)(?![a-z])/.exec(modelId)?.[1];
@@ -35,9 +35,11 @@ function getGoogleBudget<T extends GoogleApiType>(
 	level: ResolvedGoogleThinkingLevel,
 	customBudgets?: ThinkingBudgets,
 ): number {
-	if (customBudgets?.[level] !== undefined) return customBudgets[level];
+	// Budget models (Gemini 2.5) top out at high; xhigh exists only on thinking-level models.
+	const budgetLevel = level === "xhigh" ? "high" : level;
+	if (customBudgets?.[budgetLevel] !== undefined) return customBudgets[budgetLevel];
 	const family = getGemini25Family(model.id);
-	return family ? GOOGLE_BUDGETS_BY_FAMILY[family][level] : -1;
+	return family ? GOOGLE_BUDGETS_BY_FAMILY[family][budgetLevel] : -1;
 }
 
 export function resolveGoogleSimpleThinking<T extends GoogleApiType>(

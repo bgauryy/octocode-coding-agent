@@ -92,7 +92,8 @@ const ALLOWED: Record<string, string[]> = {
 	// `/harness` folds in what plugins, hooks and discovery used to expose as their own commands.
 	// `guard`: every external row shows its review state, and Enter opens its check.
 	// The read-only resolved view of every agent (profiles, tool floors, skill eligibility); the configuration catalog lists it.
-	"harness-config": ["shared", "subagents"],
+	"harness-config": ["shared"],
+	"harness-agents": ["shared", "subagents", "harness-config"],
 	harness: ["shared", "plugins", "hooks", "discovery", "skill", "guard"],
 	web: ["shared", "permission", "render"],
 	// `sessions`: the summary's live state names the background work with the reader the reorient brief uses (`compaction/live-state.ts`);
@@ -115,8 +116,21 @@ const ALLOWED: Record<string, string[]> = {
 	archive: ["shared", "permission", "profiler", "history", "render"],
 	// The phase feed reads the ongoing items this session holds, as a settled run leaves them open; the editor's skill-word
 	// highlight stems words the way history ranking does.
-	ui: ["activity", "shared", "permission", "render", "child-sessions", "tool-input", "wake", "backlog", "history"],
+	// `events`: delivery recognizes a message's source header.
+	ui: [
+		"activity",
+		"shared",
+		"permission",
+		"render",
+		"child-sessions",
+		"tool-input",
+		"wake",
+		"backlog",
+		"history",
+		"events",
+	],
 	subagents: [
+		"harness-config",
 		"activity",
 		"shared",
 		"events",
@@ -188,10 +202,13 @@ const ALLOWED: Record<string, string[]> = {
 	// The extension guard: review items, the scanner and the review records. A leaf: loaders hand it plain data.
 	// `trust`: the commands that record a decision refuse inside a session's shell.
 	guard: ["shared", "trust"],
+	// `/design`: the component gallery previews ManagePageComponent stories at different terminal sizes.
+	design: ["shared"],
 	// Rebuilds a stored session's profiler source from the team's message model; entry names from `shared`.
 	profiler: ["shared", "team"],
 	// `/usage` and its recorder: spend by day, provider and model from the agent database; formats and spend from `shared`.
-	usage: ["shared"],
+	// `backlog`: the recorder attributes each request's spend to the item it served (`attribution.ts`).
+	usage: ["shared", "backlog"],
 	// `archive`: the evidence route reads a source anchor through the archive's scoped resolver.
 	workspace: ["shared", "backlog", "team", "subagents", "profiler", "browser", "worktree-paths", "archive"],
 	// The harness page previews a scan through the harness domain's renderer.
@@ -212,6 +229,8 @@ const ALLOWED: Record<string, string[]> = {
 		"subagents",
 		// The attach server answers an evidence read with the archive's scoped resolver.
 		"archive",
+		// The Research tools panel runs the bundled research CLI that `cli/` resolves.
+		"cli",
 	],
 	remote: ["shared", "web-daemon", "workspace"],
 	// `history`: a `query` is tested in the regex worker that bounds a search (`history/search.ts`).

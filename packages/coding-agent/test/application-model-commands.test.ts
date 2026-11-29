@@ -156,6 +156,25 @@ it("marks a failed reply whose credential was refused, so a client can point at 
 	expect(application.normalizeMessage(failed("Overloaded, try again"))).not.toHaveProperty("errorKind");
 });
 
+it("carries the adapter's error kind to clients, with auth named credential, whatever the text says", async () => {
+	const { application } = await setup();
+	const failed = (errorMessage: string, errorKind: string) => ({
+		role: "assistant",
+		content: [],
+		provider: "faux",
+		model: "one",
+		stopReason: "error",
+		errorMessage,
+		errorKind,
+		timestamp: 1,
+	});
+	for (const kind of ["rate_limit", "quota", "overloaded", "invalid_request", "context_overflow"])
+		expect(application.normalizeMessage(failed("Vendor reworded this", kind))).toMatchObject({ errorKind: kind });
+	expect(application.normalizeMessage(failed("Vendor reworded this", "auth"))).toMatchObject({
+		errorKind: "credential",
+	});
+});
+
 it("publishes the quota windows of the session's providers when a reply ends, read once per reply, not per chunk", async () => {
 	const { harness, application, events } = await setup();
 	const reading = (provider: string, usedFraction: number) => ({

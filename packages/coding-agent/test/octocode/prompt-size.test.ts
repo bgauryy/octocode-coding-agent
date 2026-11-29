@@ -156,7 +156,9 @@ const BACKLOG_ENTITIES_CEILING = 1_750;
  * the rare fields left out of the declaration (the three cost 4_559, from 6_172).
  */
 // Custom capability proposals add 613 policy characters to main sessions; keep the previous headroom unchanged.
-const MAIN_CEILING = 34_213;
+// Raised to 36_500 (measured 35_879) for the closing summary, one-line assumption, `askUser` question and think-critically
+// rules, and the look-it-up and secrets rules, after compressing the policy wording and tool snippets.
+const MAIN_CEILING = 36_500;
 /**
  * A specialist with the shared file and communication tools, excluding entity fields. It declares
  * `backlog` alone (five work operations), never `backlogPlan`. Raised from 21_050 for the rules that make every specialist
@@ -170,7 +172,8 @@ const MAIN_CEILING = 34_213;
  * defers to the escalation rule (-136). Lowered to 22_200 (measured 21_951) after the concise rewording of every native
  * tool's text. Lowered to 20_850 (measured 20_707) with the agent split: a child's `coordinate` and `sendMessage` cost 2_229, from 2_968.
  */
-const SPECIALIST_CEILING = 20_850;
+// Raised to 21_500 (measured 20_993) for the look-it-up, structured-data and secrets rules, after compressing the wording.
+const SPECIALIST_CEILING = 21_500;
 
 /**
  * Octocode-owned bytes per layer of each agent's first request with no usage data (`measureLayers`), and `loads`: how many
@@ -178,11 +181,13 @@ const SPECIALIST_CEILING = 20_850;
  */
 const FIRST_REQUEST_CEILINGS: Record<string, OwnCeilings> = {
 	main: {
-		// Custom harness routing adds 613 system bytes and 128 listing bytes. Measured system 14,195, own 34,061.
-		system: 14_313,
+		// Raised for the rules the user asked for (think critically, the closing summary and one-line assumption, long
+		// deliverables to a file, `askUser` for blocking questions, secrets never printed, look-it-up-when-unsure) after the
+		// wording of the policy, tool snippets and delegation was compressed. Measured system 15,940, nativeTools 16,224.
+		system: 16_500,
 		skills: 8_300,
-		nativeTools: 16_100,
-		own: 34_191,
+		nativeTools: 16_350,
+		own: 36_600,
 		// 6 measured.
 		loads: 7,
 	},
@@ -190,21 +195,22 @@ const FIRST_REQUEST_CEILINGS: Record<string, OwnCeilings> = {
 		system: 11_650,
 		skills: 2_800,
 		nativeTools: 8_100,
-		own: 18_850,
+		// Look-it-up-when-unsure and the structured-data and secrets rules, less the compression: measured 18,992.
+		own: 19_450,
 		loads: 4,
 	},
 	researcher: {
 		system: 9_050,
 		skills: 1_550,
 		nativeTools: 8_100,
-		own: 16_600,
+		own: 17_250,
 		loads: 4,
 	},
 	implementer: {
 		system: 12_000,
 		skills: 2_800,
 		nativeTools: 8_100,
-		own: 19_350,
+		own: 19_900,
 		loads: 4,
 	},
 	reviewer: {
@@ -218,11 +224,11 @@ const FIRST_REQUEST_CEILINGS: Record<string, OwnCeilings> = {
 		system: 9_950,
 		skills: 300,
 		nativeTools: 7_750,
-		own: 16_700,
+		own: 17_450,
 		loads: 4,
 	},
-	// Declares web since the lean role names it: nativeTools measured 5,847, loads 0.
-	lean: { system: 4_050, skills: 0, nativeTools: 5_950, own: 9_900, loads: 1 },
+	// Declares web since the lean role names it: nativeTools measured 5,842, system 4,234, loads 0.
+	lean: { system: 4_350, skills: 0, nativeTools: 5_950, own: 10_400, loads: 1 },
 };
 
 /**
@@ -231,11 +237,11 @@ const FIRST_REQUEST_CEILINGS: Record<string, OwnCeilings> = {
  * skills. MCP tools and instructions are the servers' text and are not capped.
  */
 const LEAN_MAIN_CEILINGS: OwnCeilings = {
-	// The same approved main-only routing adds 613 bytes; measured system 5,260, own 20,882.
-	system: 5_363,
+	// Measured system 5,715, own 21,530: the unsure, summary and assumption rules, after compression.
+	system: 5_950,
 	skills: 0,
-	nativeTools: 15_700,
-	own: 20_963,
+	nativeTools: 16_000,
+	own: 22_000,
 	loads: 7,
 };
 
@@ -289,8 +295,8 @@ describe("prompt size", () => {
 		expect(size.perTool.file).toBeGreaterThan(0);
 		expect(size.perTool.coordinate).toBeGreaterThan(0);
 		expect(size.perTool.sendMessage).toBeGreaterThan(0);
-		expect(size.backlogEntities).toBeGreaterThan(0);
-		expect(size.backlogEntities).toBeLessThan(BACKLOG_ENTITIES_CEILING);
+		// A child declares only get, note and step on backlog: no completion, so no entity fields.
+		expect(size.backlogEntities).toBe(0);
 		expect(
 			size.total - size.backlogEntities,
 			`specialist without new entity fields measured ${size.total - size.backlogEntities} (policy ${size.prompt})`,
@@ -429,7 +435,7 @@ describe("first request with no usage data", () => {
 		expect(declared("file")).toContain("re-read after any edit");
 		expect(declared("mcp")).toContain("only one listed as loaded on demand");
 		expect(backlogPrompt(true).promptGuidelines.join("\n")).toContain(
-			"`done` only on your item; give the result in your report",
+			"on your item (`note`, `step`); your coordinator marks it done",
 		);
 		expect(systemText(implementer)).toContain("`reason` is one sentence of why");
 	});

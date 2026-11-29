@@ -1,10 +1,10 @@
-import type { AssistantMessage } from "../types.ts";
+import type { AssistantMessage, ErrorKind } from "../types.ts";
 import { isModelAccessError } from "./credential-errors.ts";
 
 /** Also survives text-only run outcomes used by background recovery. */
 export const PROVIDER_RETRY_VETO = "The provider disabled automatic retries for this request (x-should-retry: false).";
 
-function buildProviderErrorPattern(patterns: readonly string[]): RegExp {
+export function buildProviderErrorPattern(patterns: readonly string[]): RegExp {
 	return new RegExp(patterns.join("|"), "i");
 }
 
@@ -12,7 +12,7 @@ function buildProviderErrorPattern(patterns: readonly string[]): RegExp {
  * HTTP status codes standing alone: not digits inside a larger number ("max_tokens: 150000"), an index ("1500") or an
  * id ("toolu_01Ab429xYz"), so a permanent request error that quotes one does not read as a transient failure.
  */
-function statusCodes(codes: string): string {
+export function statusCodes(codes: string): string {
 	return `(?<![A-Za-z0-9.])(?:${codes})(?![A-Za-z0-9]|\\.\\d)`;
 }
 
@@ -152,7 +152,7 @@ export function isNetworkFailureText(text: string): boolean {
  */
 const REJECTED_REQUEST_PATTERN = /^\s*4(?!08\b|09\b|29\b)\d\d\b[\s\S]*invalid[_ ]?request/i;
 
-function isRejectedRequestText(errorText: string): boolean {
+export function isRejectedRequestText(errorText: string): boolean {
 	return REJECTED_REQUEST_PATTERN.test(errorText);
 }
 
@@ -311,6 +311,12 @@ export function clearsWithWaiting(text: string): boolean {
  */
 export function isRetryableAssistantError(message: AssistantMessage): boolean {
 	if (message.stopReason !== "error" || !message.errorMessage) return false;
+	// The kind decides when the adapter set one; a veto in the text still wins.
+	const { errorKind } = message;
+	if (errorKind && !message.errorMessage.includes(PROVIDER_RETRY_VETO)) {
+		if (FINAL_KINDS.has(errorKind)) return false;
+		return true;
+	}
 	return isRetryableErrorText(message.errorMessage);
 }
 
@@ -320,3 +326,6 @@ export function isRetryableErrorText(errorMessage: string): boolean {
 	if (isRejectedRequestText(errorMessage) || isModelAccessError(errorMessage)) return false;
 	return RETRYABLE_PROVIDER_ERROR_PATTERN.test(errorMessage) || isRateLimitedText(errorMessage);
 }
+
+/** Final kinds: resending the request unchanged cannot succeed, whatever the text reads like. */
+const FINAL_KINDS: ReadonlySet<ErrorKind> = new Set(["auth", "quota", "invalid_request", "context_overflow"]);

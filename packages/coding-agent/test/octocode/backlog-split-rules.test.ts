@@ -127,7 +127,7 @@ describe("G1: reads run shared, writes exclusive", () => {
 	});
 });
 
-describe("G2: a verification that names no result is not recorded as passed", () => {
+describe("G2: a verification that names no result is not recorded as passed; a doubt is a risk", () => {
 	it.each([
 		["Passed: yarn vitest run backlog", "passed"],
 		["yarn vitest run backlog: 37 files passed", "passed"],
@@ -136,25 +136,31 @@ describe("G2: a verification that names no result is not recorded as passed", ()
 		["Failed: 2 tests red", "failed"],
 		["Not run: no test covers it", "not_run"],
 		["ran the check", "not_stated"],
-		["37 passed, 2 failed", "not_stated"],
-		["the tests did not pass", "not_stated"],
+		["37 passed, 2 failed", "failed"],
+		["the tests did not pass", "failed"],
+		["tests passed, e2e skipped", "not_run"],
 		["looked at the output", "not_stated"],
 	])("%j is %s", (verification, status) => {
 		expect(completionInput({ summary: "Done", verification }).verification).toEqual({ status, summary: verification });
 	});
 
-	it.each(["ran the check", "37 passed, 2 failed"])(
-		"refuses an agent's done whose verification %j names no result, keeping the item ongoing",
-		async (verification) => {
-			const { call, store } = await setup();
-			await call({ op: "claim", id: "B1" });
-			await expect(call({ op: "done", id: "B1", completion: { summary: "Done", verification } })).rejects.toThrow(
-				/names no result: start it with passed or not applicable/,
-			);
-			expect(store().get("B1")!.state).toBe("ongoing");
-			expect(store().get("B1")!.completions).toEqual([]);
-		},
-	);
+	it("records a done whose verification names a check without a result as stated, never as passed", async () => {
+		const { call, store } = await setup();
+		await call({ op: "claim", id: "B1" });
+		await call({ op: "done", id: "B1", completion: { summary: "Done", verification: "ran the check" } });
+		expect(store().get("B1")!.state).toBe("done");
+		expect(store().get("B1")!.completions.at(-1)!.verification.status).toBe("not_stated");
+	});
+
+	it("refuses an agent's done whose verification reports a failure, keeping the item ongoing", async () => {
+		const { call, store } = await setup();
+		await call({ op: "claim", id: "B1" });
+		await expect(
+			call({ op: "done", id: "B1", completion: { summary: "Done", verification: "37 passed, 2 failed" } }),
+		).rejects.toThrow(/not failed/);
+		expect(store().get("B1")!.state).toBe("ongoing");
+		expect(store().get("B1")!.completions).toEqual([]);
+	});
 
 	it("says nothing extra when the result is stated, and takes the declared retry key", async () => {
 		const { call, store } = await setup();
@@ -197,13 +203,13 @@ describe("G4: refusals say what to do next", () => {
 		);
 		const fields = "title, goal, why, type, parentId, dependsOn, paths, evidence, plan, priority, tags, from, links";
 		await expect(call({ op: "add", items: [{ ...READY, title: "t", bogus: 1 }] })).rejects.toThrow(
-			`Unknown items fields: bogus. An entry takes ${fields}, state, note.`,
+			`Unknown items fields: bogus. An entry takes ${fields}, state, note, size, steps.`,
 		);
 		await expect(call({ op: "edit", items: [{ id: "B1", bogus: 1 }] })).rejects.toThrow(
-			`Unknown items fields: bogus. An entry takes id, version, ${fields}, state, note.`,
+			`Unknown items fields: bogus. An entry takes id, version, ${fields}, state, note, size, steps.`,
 		);
 		await expect(call({ op: "add", bogus: 1 })).rejects.toThrow(
-			`Unknown backlogPlan fields: bogus. add takes items, one entry per item: ${fields}, state, note.`,
+			`Unknown backlogPlan fields: bogus. add takes items, one entry per item: ${fields}, state, note, size, steps.`,
 		);
 	});
 });

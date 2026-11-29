@@ -11,14 +11,10 @@ import { WorkspaceCommands } from "./commands.ts";
 import type { FeatureSetup, FeatureContext } from "../../core/features/index.ts";
 import { doItPrompt, delegatePrompt } from "../backlog/actions.ts";
 import type { Backlog } from "../backlog/context.ts";
-import type { Team } from "../team/session.ts";
+import type { TeamOperations } from "./team-view.ts";
 import { involvedHistory, readHistory } from "./team-history.ts";
 import { teamScope } from "../team/store/workspace.ts";
 import { departedLookup } from "../team/feed-read.ts";
-import { HEARTBEAT_MS } from "../team/session/activity.ts";
-import { memberWorktree } from "../worktree-paths/member-worktree.ts";
-import { descendants } from "../team/panel/roster.ts";
-import type { Member, Traffic } from "@octocodeai/octocode-contracts/team";
 import type { WorkspaceEvent, WorkspaceReceipt } from "@octocodeai/octocode-contracts/workspace";
 import { AGENT_RESULT_TYPE } from "../shared/messages.ts";
 import { redactData, redactSecrets } from "@octocodeai/octocode-common/sanitize";
@@ -29,55 +25,11 @@ import { agentBase, createProfiler, endedRuns, memberTranscript, sessionTranscri
 import { storedSilences } from "../profiler/silences.ts";
 import { asRecord, errorMessage, isRecord } from "@octocodeai/octocode-contracts/guards";
 
-interface Operations {
+interface Operations extends TeamOperations {
 	application?: (ctx: FeatureContext) => ApplicationService | undefined;
 	database?: () => AgentDb;
-	members(): Member[];
-	/** The coordinator's own team row (the session's agent, which `members()` leaves out). */
-	self?(): Member | undefined;
-	traffic(): Traffic[];
-	/** Whether a message involves this session or its agents; the team's history is shared by every session. */
-	involves?(): (message: Traffic) => boolean;
 	tell(to: string, text: string, signal?: AbortSignal): Promise<unknown>;
 	stop(to: string): string | undefined;
-	/**
-	 * Changes whenever time alone can change `members()` or `traffic()` (liveness and recent traffic expire without a
-	 * database write). Without it the snapshot cannot be stamped and the server compares serialized snapshots.
-	 */
-	expiry?(): string;
-}
-
-/**
- * The team inputs of a workspace snapshot, with the expiry stamp the team's own view uses (it re-reads each heartbeat).
- * The team database is shared by every session in the workspace, so, like the terminal panel, the web view lists only
- * this session's descendants (`descendants`) and the messages that involve this session or them.
- */
-export function teamView(
-	team: Team,
-	withSelf = false,
-): Pick<Operations, "members" | "traffic" | "involves" | "expiry" | "self"> {
-	const involves = () => {
-		const mine = new Set(descendants(team.snapshot().members, team.id).map((member) => member.id));
-		if (team.id) mine.add(team.id);
-		return (message: Traffic) => mine.has(message.from) || message.to.some((id) => mine.has(id));
-	};
-	return {
-		...(withSelf ? { self: () => team.members().find((member) => member.id === team.id) } : {}),
-		members: () => {
-			const all = team.members();
-			const home = all.find((member) => member.id === team.id)?.checkout;
-			return descendants(all, team.id).map((member) => {
-				const worktree = memberWorktree(member, home);
-				return worktree ? { ...member, worktree } : member;
-			});
-		},
-		traffic: () => {
-			const { traffic } = team.snapshot();
-			return traffic.filter(involves());
-		},
-		involves,
-		expiry: () => String(Math.trunc(Date.now() / HEARTBEAT_MS)),
-	};
 }
 
 /** Adapts the running session to interfaces; execution and permissions remain owned by the agent runtime. */
@@ -342,23 +294,32 @@ export class WorkspaceRuntime {
 					let message: string;
 					if (command.action === "work" || command.action === "delegate") {
 						if (!item) throw new Error("Choose a backlog item first.");
-						backlog.store.dispatch(item.ref, item.version, { ...backlog.actor, kind: "human" }, (claimed) => {
-							const prompt =
-								command.action === "delegate"
-									? delegatePrompt(claimed, backlog.store)
-									: doItPrompt(claimed, backlog.store);
-							withInputOrigin("web", () => {
-								if (application)
-									this.observeDelivery(
-										application.invoke("sendUserMessage", prompt, { deliverAs: "followUp" }),
-										commands,
-										existing.receipt,
-										sessionId,
-										signal,
-									);
-								else this.api.session.sendUserMessage(prompt, { deliverAs: "followUp" });
-							});
-						});
+						const claimable = item;
+						// The claim waits for another process's write lock on a timer, never on this thread.
+						await backlog.store.transactionWhenReady(() =>
+							backlog.store.dispatch(
+								claimable.ref,
+								claimable.version,
+								{ ...backlog.actor, kind: "human" },
+								(claimed) => {
+									const prompt =
+										command.action === "delegate"
+											? delegatePrompt(claimed, backlog.store)
+											: doItPrompt(claimed, backlog.store);
+									withInputOrigin("web", () => {
+										if (application)
+											this.observeDelivery(
+												application.invoke("sendUserMessage", prompt, { deliverAs: "followUp" }),
+												commands,
+												existing.receipt,
+												sessionId,
+												signal,
+											);
+										else this.api.session.sendUserMessage(prompt, { deliverAs: "followUp" });
+									});
+								},
+							),
+						);
 						message =
 							command.action === "delegate"
 								? "Delegation requested from the current agent. Launch permissions still apply; watch activity for the new agent."

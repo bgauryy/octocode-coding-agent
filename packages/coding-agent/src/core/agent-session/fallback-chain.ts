@@ -5,6 +5,8 @@
 
 import { minimatch } from "minimatch";
 import { tryParseModelReference } from "../model-reference.ts";
+import { escalatesPlanToMetered } from "../smart-router/filters.ts";
+import type { Billing } from "../smart-router/types.ts";
 import type { SettingsManager } from "../settings-manager.ts";
 
 const sameModel = (selector: string, provider: string, id: string): boolean => {
@@ -12,8 +14,27 @@ const sameModel = (selector: string, provider: string, id: string): boolean => {
 	return reference?.provider === provider && reference.id === id;
 };
 
-/** The selectors to try, in order, after `provider/id` failed. */
+/**
+ * The selectors to try, in order, after `provider/id` failed. With `billingOf`, a plan-billed failing model leaves out
+ * per-token selectors unless `allowPlanToMeteredEscalation` is on, as the smart router does.
+ */
 export function fallbackSelectors(
+	settings: Pick<SettingsManager, "getRetryFallbackChains" | "getRetryFallbackModels" | "getSmartRouterSettings">,
+	provider: string,
+	id: string,
+	billingOf?: (provider: string) => Billing,
+): string[] {
+	const list = chainFor(settings, provider, id);
+	if (!billingOf) return list;
+	const usedPlan = billingOf(provider) === "plan";
+	const allowed = settings.getSmartRouterSettings().allowPlanToMeteredEscalation;
+	return list.filter((selector) => {
+		const to = tryParseModelReference(selector.trim())?.provider;
+		return to === undefined || !escalatesPlanToMetered(usedPlan, billingOf(to), allowed);
+	});
+}
+
+function chainFor(
 	settings: Pick<SettingsManager, "getRetryFallbackChains" | "getRetryFallbackModels">,
 	provider: string,
 	id: string,

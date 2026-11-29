@@ -82,15 +82,16 @@ Settings ([below](#settings)): `memory.file`, `memory.autoUpdate`, `memory.subag
 
 Two `MEMORY.md` files, a global one in the Octocode home and one per repository (`.octocode/agent/MEMORY.md`, 40 lines; the global file holds 30), give every session your curated notes; the notes database stays the archive behind them ([memory](#memorymd-files)). Each setting works in the global or the project settings file; a project value wins.
 
-| Setting                     | Default        | Values                                                                                                                                                                                                                                                                                                                      |
-| --------------------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `memory.file`               | `true`         | `false` stops reading and writing both files                                                                                                                                                                                                                                                                                |
-| `memory.autoUpdate`         | `"auto"`       | `"off"`: the files are only read; `"explicit"`: only saves made with `memory set` or `/memory`; `"auto"`: those plus the background lesson passes                                                                                                                                                                           |
-| `memory.subagents`          | `"workspace"`  | which files a subagent reads: `"workspace"`, `"all"` (the global one too) or `"none"`; a lean subagent reads none                                                                                                                                                                                                           |
-| `memory.recall`             | `"main"`       | pinned and word-matched notes from the database before each prompt: `"off"`, `"main"` (main session only) or `"all"` (subagents too)                                                                                                                                                                                        |
-| `memory.reflection`         | `true`         | lets the background passes call the cheaper model (`subagents.models.small`); `false` leaves consolidation to code; needs `autoUpdate` `"auto"`                                                                                                                                                                             |
-| `memory.subagentPinnedKind` | `"preference"` | the one kind of pinned note a subagent's recall includes (with `recall` `"all"`): `"preference"`, `"fact"`, `"decision"`, `"gotcha"`, `"procedure"` or `"reference"`; the main session always gets every pinned kind                                                                                                        |
-| `memory.embeddings`         | `true`         | recall by meaning too: a local model (`memory.embeddingModel`, default `Snowflake/snowflake-arctic-embed-s`, about 34 MB downloaded on first use into `models/` beside the database) embeds history, notes and backlog items in the background, per workspace; offline, a failed download or `false` keeps word search only |
+| Setting                     | Default                                | Values                                                                                                                                                                                                               |
+| --------------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `memory.file`               | `true`                                 | `false` stops reading and writing both files                                                                                                                                                                         |
+| `memory.autoUpdate`         | `"auto"`                               | `"off"`: the files are only read; `"explicit"`: only saves made with `memory set` or `/memory`; `"auto"`: those plus the background lesson passes                                                                    |
+| `memory.subagents`          | `"workspace"`                          | which files a subagent reads: `"workspace"`, `"all"` (the global one too) or `"none"`; a lean subagent reads none                                                                                                    |
+| `memory.recall`             | `"main"`                               | pinned and word-matched notes from the database before each prompt: `"off"`, `"main"` (main session only) or `"all"` (subagents too)                                                                                 |
+| `memory.reflection`         | `true`                                 | lets the background passes call the cheaper model (`subagents.models.small`); `false` leaves consolidation to code; needs `autoUpdate` `"auto"`                                                                      |
+| `memory.subagentPinnedKind` | `"preference"`                         | the one kind of pinned note a subagent's recall includes (with `recall` `"all"`): `"preference"`, `"fact"`, `"decision"`, `"gotcha"`, `"procedure"` or `"reference"`; the main session always gets every pinned kind |
+| `memory.embeddings`         | `true`                                 | recall by meaning as well as words ([Semantic recall](#semantic-recall-embeddings)); `false` keeps word search only and shows no embedding notices                                                                   |
+| `memory.embeddingModel`     | `"Snowflake/snowflake-arctic-embed-s"` | the Hugging Face model that embeds text; changing it re-embeds in the background                                                                                                                                     |
 
 ```json
 { "memory": { "recall": "off", "subagents": "none" } }
@@ -99,6 +100,47 @@ Two `MEMORY.md` files, a global one in the Octocode home and one per repository 
 Background spend with `autoUpdate` `"auto"` and `reflection` on, in a session with a screen (terminal or RPC; print and JSON runs never spend): at most one small-model call when a main session of 5 or more user turns ends after a correction, a recovered check, a refused or reverted call or a repeated error, and at most one consolidation call a day per file while lesson candidates are pending. Quitting waits up to about 25 seconds for them. Without a cheaper model than the session's, neither call is made ([memory](#how-the-files-learn)).
 
 `OCTOCODE_MEMORY_AUTO=0` still turns recall off for one process. `/memory auto` says whether recall is on here. `memory.recall` replaces the database-wide switch that `/memory auto on|off` set.
+
+## Semantic recall (embeddings)
+
+Word search (BM25) finds a record when it shares a word with the query. Embeddings add recall by meaning: "login flow" finds a note about "the OAuth callback redirect". A small model turns each archive passage, transcript message, compaction summary, memory and backlog item into a 384-number vector, and a search embeds only its query and adds the nearest vectors as one more ranked list, merged with the word results by reciprocal rank fusion. A record found both ways ranks higher.
+
+- **Local and private.** The runtime (`@huggingface/transformers` on `onnxruntime-node`) ships with Octocode. The model (34 MB) downloads once from Hugging Face on first use, in the background, with a one-line notice: `Downloading embedding model (34 MB)…`, then `Embedding model ready: recall now also matches by meaning.` Text is embedded on this machine and never sent anywhere; only the model file is downloaded. It is cached in `models/` beside the database, shared by every workspace.
+- **Per workspace.** Vectors are stored in the transcript database with their workspace (and a memory's scope) and a search scores only its own workspace's vectors. Erasing a session or purging removes its vectors. A deleted note or item stops appearing at once and its vector is removed by the next background pass.
+- **Background only.** New passages and summaries are embedded shortly after a segment is written, transcript messages after a finished turn (at most every two minutes; turns that end inside that window are embedded when it closes, or at the next session start if Octocode exits first), and the rest by a pass after session start. Nothing embeds on the query path except the query text.
+- **Fallback.** Until vectors exist, when the model cannot load (offline, a failed download, a platform without the runtime) or when `memory.embeddings` is `false`, recall is word search alone and fully works. When it falls back for a failure Octocode says so once per session (`Semantic recall is off for now: <reason>. …`); with the setting off it says nothing. A failed model is retried after five minutes.
+- **Status.** `/memory embeddings` shows whether it is on, the runtime, the model and whether it is downloaded, the vectors in this workspace, the backfill progress and the last failure.
+- **Turn off or remove.** `/settings set memory.embeddings false`; delete the `models/` folder beside the database to free the 34 MB (it downloads again if you turn embeddings back on).
+
+### Platforms
+
+The embedding runtime ships builds for macOS (Apple silicon), Linux (x64 and arm64) and Windows (x64 and arm64). Installing Octocode adds about 470 MB for it. On Intel Macs and musl-based Linux such as Alpine, the runtime has no build: Octocode installs and runs as usual, `/memory embeddings` shows `Runtime: unsupported on <platform>-<arch>`, one notice says so, and recall uses word search.
+
+### Which embedder and why
+
+**Model:** `Snowflake/snowflake-arctic-embed-s`, the int8-quantized ONNX file (`onnx/model_quantized.onnx`, 34 MB), 384-dimensional vectors, 33M parameters, Apache-2.0. It runs through `@huggingface/transformers` 4.3.2 on `onnxruntime-node` 1.30.0 (MIT), with CLS pooling and normalized vectors.
+
+**Why**
+
+- Among the best retrieval models of its size.
+- Fast on an ordinary CPU: indexing runs in the background and a query embeds in milliseconds.
+- Permissive licences, and a model small enough to download on first use.
+- Small vectors keep the search cheap without a vector database extension.
+- Combined with word search, it finds records that share no words with the query.
+
+**Alternatives**
+
+| Model                                      | Why not the default                                 |
+| ------------------------------------------ | --------------------------------------------------- |
+| `BAAI/bge-small-en-v1.5`                   | About equal quality; a good alternative             |
+| `Snowflake/snowflake-arctic-embed-xs`      | Smaller and a little weaker; suits low-end machines |
+| `sentence-transformers/all-MiniLM-L6-v2`   | Weaker retrieval                                    |
+| `nomic-ai/nomic-embed-text-v1.5`           | Handles long text, but larger and slower            |
+| Multilingual models (for example `bge-m3`) | Too large for a default download                    |
+
+There is no reranker: it would slow every search for little gain.
+
+**Limits:** the default is English-focused (other languages match by words only); a different `memory.embeddingModel` must be an ONNX feature-extraction model on Hugging Face, and changing it re-embeds everything in the background while the old vectors stay unused.
 
 ## Notes
 
@@ -185,7 +227,7 @@ Every call includes `reason`. `op` is `list | search | get`; `source` is `all | 
 
 User commands add no permission dialogs. A note you add, edit, pin, move or delete updates its MEMORY.md line the same way, marked as yours.
 
-Automatic recall is the `memory.recall` setting: `main` (the default) recalls in the main session only, `all` in subagents too, `off` never; change it with `/settings set memory.recall <value>` (`--local` for this project). Before each run it considers pinned and relevant notes: at least 1,200 characters for pins and 2,400 for the whole injected message (its header and the held-back count included). Both grow with the model's context window above 200,000 tokens, up to five times; each line is cut at 600 characters. Up to five relevant hits go to a main agent and three to a child. Relevant notes are searched by the user's prompt, or by a child's goal. A run that a notice starts (an agent's result, a bash job, the resume after a compaction, a digest, an idle item or a timer) searches nothing: it gets only pinned notes not yet injected. With `memory.recall` set to `all`, a child's pins are the pinned notes of kind `preference`, under the same budget; pinned facts, decisions and other kinds are not injected into a child, which reads them with `memory` when it needs them. A lean child gets no automatic notes at all. A note already injected on the branch and unchanged is skipped; editing or compaction can make it eligible again. Committed injections and get/search hits count as use; listing does not. `OCTOCODE_MEMORY_AUTO=0` disables recall in the process. A database that is missing, unreadable or busy warns once without blocking the prompt. Notes are never deleted by age.
+Automatic recall is the `memory.recall` setting: `main` (the default) recalls in the main session only, `all` in subagents too, `off` never; change it with `/settings set memory.recall <value>` (`--local` for this project). Before each run it considers pinned and relevant notes: at least 1,200 characters for pins and 2,400 for the whole injected message (its header and the held-back count included). Both grow with the model's context window above 200,000 tokens, up to five times; each line is cut at 600 characters. Up to five relevant hits go to a main agent and three to a child. Relevant notes are searched by the user's prompt, or by a child's goal. A run that a notice starts (an agent's result, a bash job, the resume after a compaction, a digest, an idle item or a timer) searches nothing: it gets only pinned notes not yet injected. With `memory.recall` set to `all`, a child's pins are the pinned notes of kind `preference`, under the same budget; pinned facts, decisions and other kinds are not injected into a child, which reads them with `memory` when it needs them. A lean child gets no automatic notes at all. A note already injected on the branch and unchanged is skipped; editing or compaction can make it eligible again. Committed injections and get/search hits count as use; listing does not. `OCTOCODE_MEMORY_AUTO=0` disables recall in the process. When a main session recalls notes, a notice names them with their scope and title, e.g. `Recalled M3 (workspace) · Deploy checklist`. With several it shows the count and each id, scope and title, cut to the terminal width and with secrets redacted; when the titles would not fit, it names the ids only, with `+N more`. The notice does not expand to show note bodies: `/memory last` shows the full injection. A database that is missing, unreadable or busy warns once without blocking the prompt. Notes are never deleted by age.
 
 Claude Code's auto memory is a separate, read-only source, off by default: [project context](../../../docs/CONTEXT.md#project-context).
 

@@ -103,6 +103,8 @@ describe("write rules live in the store", () => {
 
 	it("enforces completion and declares its schema and activation", async () => {
 		expect(COMPLETION_GUIDANCE).toMatch(/needs completion/);
+		// The schema requires summary and verification; files only when code changed.
+		expect(COMPLETION_GUIDANCE).toBe("Done needs completion: summary and verification (files when code changed).");
 		const store = storeFor("r");
 		store.add({ ...READY, title: "task", state: "todo", createdBy: "user" });
 		expect(() => store.update("B1", { state: "done" }, { id: "s" })).toThrow(COMPLETION_GUIDANCE);

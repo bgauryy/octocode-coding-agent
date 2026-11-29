@@ -26,6 +26,7 @@ const ITEM_FIELDS = new Set([
 	"sourceSession",
 	"force",
 	"close",
+	"size",
 ]);
 
 export function entityInput(input: EntityInput): EntityInput {

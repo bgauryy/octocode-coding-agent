@@ -7,18 +7,18 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 
 import * as path from "node:path";
-import type { Container, EditorComponent, TUI } from "@octocodeai/octocode-tui";
+import type { TUI } from "@octocodeai/octocode-tui";
 import { getShareViewerUrl } from "../../config.ts";
 import type { AgentSession } from "../../core/agent-session.ts";
 import { BorderedLoader } from "./components/bordered-loader.ts";
 import { theme } from "../../theme/theme.ts";
+import type { EditorSlot } from "./interactive-mode/dialog-slot.ts";
 import type { StatusText } from "./interactive-mode/types.ts";
 
 interface SessionShareContext {
 	session: AgentSession;
 	ui: TUI;
-	editorContainer: Container;
-	editor: EditorComponent;
+	editorSlot: Pick<EditorSlot, "acquire">;
 	showStatus: (message: StatusText) => void;
 	showError: (message: string) => void;
 }
@@ -112,15 +112,20 @@ export async function shareSession(context: SessionShareContext): Promise<void> 
 
 async function shareViaGist(tmpFile: string, context: SessionShareContext): Promise<void> {
 	const loader = new BorderedLoader(context.ui, theme, `Creating gist${ELLIPSIS}`);
-	context.editorContainer.clear();
-	context.editorContainer.addChild(loader);
-	context.ui.setFocus(loader);
-	context.ui.requestRender();
-
 	let proc: ChildProcess | undefined;
+	let displaced = false;
+	// A dialog that opens while the upload runs takes the slot; the upload is abandoned, not the dialog.
+	const lease = context.editorSlot.acquire({
+		cancel: () => {
+			displaced = true;
+			proc?.kill();
+		},
+	});
+	lease.mount(loader, loader, () => loader.dispose());
+
 	loader.onAbort = () => {
 		proc?.kill();
-		restoreEditor(loader, context);
+		lease.release();
 		context.showStatus("Share cancelled");
 	};
 
@@ -129,8 +134,8 @@ async function shareViaGist(tmpFile: string, context: SessionShareContext): Prom
 			proc = child;
 		});
 
-		if (loader.signal.aborted) return;
-		restoreEditor(loader, context);
+		if (loader.signal.aborted || displaced) return;
+		lease.release();
 
 		if (result.code !== 0) {
 			context.showError(`Failed to create gist: ${result.stderr?.trim() || "Unknown error"}`);
@@ -153,16 +158,9 @@ async function shareViaGist(tmpFile: string, context: SessionShareContext): Prom
 			`\nAnyone with the link can read it; delete it with: gh gist delete ${gistId}`,
 		]);
 	} catch (error: unknown) {
-		if (!loader.signal.aborted) {
-			restoreEditor(loader, context);
+		if (!loader.signal.aborted && !displaced) {
+			lease.release();
 			context.showError(`Failed to create gist: ${errorMessage(error)}`);
 		}
 	}
-}
-
-function restoreEditor(loader: BorderedLoader, context: SessionShareContext): void {
-	loader.dispose();
-	context.editorContainer.clear();
-	context.editorContainer.addChild(context.editor);
-	context.ui.setFocus(context.editor);
 }

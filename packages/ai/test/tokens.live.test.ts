@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { stream } from "../src/compat.ts";
 import { getBuiltinModel, getBuiltinModels } from "../src/providers/all.ts";
+import { providerModel } from "./provider-models.ts";
 import type { Api, Context, Model, StreamOptions } from "../src/types.ts";
 
 type StreamOptionsWithExtras = StreamOptions & Record<string, unknown>;
@@ -158,7 +159,7 @@ describe("Token Statistics on Abort", () => {
 	});
 
 	describe.skipIf(!hasCloudflareWorkersAICredentials())("Cloudflare Workers AI Provider", () => {
-		const llm = getBuiltinModel("cloudflare-workers-ai", "@cf/moonshotai/kimi-k2.6");
+		const llm = providerModel("cloudflare-workers-ai");
 
 		it("should include token stats when aborted mid-stream", { retry: 3, timeout: 30000 }, async () => {
 			await testTokensOnAbort(llm);
@@ -166,7 +167,7 @@ describe("Token Statistics on Abort", () => {
 	});
 
 	describe.skipIf(!hasCloudflareAiGatewayCredentials())("Cloudflare AI Gateway Provider", () => {
-		const llm = getBuiltinModel("cloudflare-ai-gateway", "workers-ai/@cf/moonshotai/kimi-k2.6");
+		const llm = providerModel("cloudflare-ai-gateway", { prefix: "workers-ai/" });
 
 		it("should include token stats when aborted mid-stream", { retry: 3, timeout: 30000 }, async () => {
 			await testTokensOnAbort(llm);
@@ -206,7 +207,7 @@ describe("Token Statistics on Abort", () => {
 	});
 
 	describe.skipIf(!process.env.MISTRAL_API_KEY)("Mistral Provider", () => {
-		const llm = getBuiltinModel("mistral", "devstral-medium-latest");
+		const llm = providerModel("mistral");
 
 		it("should include token stats when aborted mid-stream", { retry: 3, timeout: 30000 }, async () => {
 			await testTokensOnAbort(llm);

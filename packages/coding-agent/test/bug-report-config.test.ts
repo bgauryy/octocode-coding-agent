@@ -15,6 +15,7 @@ import { KeybindingsManager } from "../src/core/keybindings.ts";
 import { reportBug } from "../src/modes/interactive/bug-report.ts";
 import { DialogEditorComponent } from "../src/modes/interactive/components/dialog-editor.ts";
 import { DialogSelectorComponent } from "../src/modes/interactive/components/dialog-selector.ts";
+import { editorSlotFor } from "./interactive-mode-host.ts";
 import { getEditorTheme, initTheme } from "../src/theme/theme.ts";
 
 beforeAll(() => initTheme("dark"));
@@ -53,7 +54,14 @@ describe("bug report upload configuration", () => {
 			} as unknown as AgentSession;
 			const showStatus = vi.fn();
 			const showError = vi.fn();
-			const report = reportBug({ session, ui, editorContainer, editor, keybindings, showStatus, showError });
+			const report = reportBug({
+				session,
+				ui,
+				editorSlot: editorSlotFor({ editorContainer, editor, ui }),
+				keybindings,
+				showStatus,
+				showError,
+			});
 
 			const descriptionEditor = editorContainer.children[0];
 			if (!(descriptionEditor instanceof DialogEditorComponent)) throw new Error("Missing description editor");

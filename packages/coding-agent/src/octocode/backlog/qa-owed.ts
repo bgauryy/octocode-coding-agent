@@ -3,6 +3,7 @@ import type { FeatureContext } from "../../core/features/index.ts";
 import { harnessSource } from "../events/source.ts";
 import type { Backlog } from "./context.ts";
 import type { Item } from "./item.ts";
+import { qaItemContext } from "./qa-context.ts";
 import { linkedPullRequest, qaNote, type QaReviewer } from "./qa-gate.ts";
 import { sendBackOf } from "./qa-send-back.ts";
 import { qaVerification } from "./receipts.ts";
@@ -76,6 +77,7 @@ export async function reviewOwed(
 				...(completion.receipt ? { receipt: completion.receipt } : {}),
 				files: completion.files.map((file) => file.path),
 				pullRequest: linkedPullRequest(item.links),
+				context: qaItemContext(backlog.store, item),
 			},
 			ctx,
 			signal,

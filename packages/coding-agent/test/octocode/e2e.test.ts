@@ -997,7 +997,9 @@ describe("a subagent session with MCP enabled", () => {
 		expect(turn.tools).toContain(RESEARCH.reader);
 		expect(turn.tools).not.toContain("browser");
 		expect(turn.tools.filter((name) => name.includes("cua"))).toEqual([]);
-		expect(turn.tools).toContain("agent");
+		// A child cannot start children, but it reaches its team through `coordinate` and `sendMessage`.
+		expect(turn.tools).not.toContain("agent");
+		for (const name of ["coordinate", "sendMessage"]) expect(turn.tools).toContain(name);
 		expect(turn.tools).not.toContain("askUser");
 		// A child reads memories and history; saving, deleting and the diagnostics are the main session's. `memory` is
 		// deferred in a fresh folder (the default `mcpExposure`): a call it rejects returns the child's own ops.
@@ -1025,13 +1027,14 @@ describe("a subagent session with MCP enabled", () => {
 		expect(schema).toContain('"enum":["list","search","get"]');
 		expect(schema).toContain('"enum":["all","sessions","compactions","agents","profile"]');
 		expect(turn.toolContracts.find((tool) => tool.name === "backlog")?.parameters).toMatchObject({
-			properties: { op: { enum: ["get", "claim", "note", "done", "close", "step"] } },
+			// A child notes and steps its item; its coordinator claims, finishes and closes it.
+			properties: { op: { enum: ["get", "note", "step"] } },
 		});
-		for (const name of ["agent", "backlog", "archive", "memory"]) expect(turn.tools).toContain(name);
+		for (const name of ["backlog", "archive", "memory"]) expect(turn.tools).toContain(name);
 		// Planning stays with the coordinator: a child works the item its task names.
 		expect(turn.tools).not.toContain("backlogPlan");
 		expect(turn.tools).not.toContain("steps");
-		expect(turn.toolContracts.find((tool) => tool.name === "agent")?.parameters).toBeDefined();
+		expect(turn.toolContracts.find((tool) => tool.name === "coordinate")?.parameters).toBeDefined();
 		const appPath = path.join(s.cwd, "app.ts");
 		const turns = await s.run("read", [
 			calls(fauxToolCall(RESEARCH.reader, { queries: [{ path: appPath }] })),

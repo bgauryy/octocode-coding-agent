@@ -1,19 +1,27 @@
-import type { SnapshotItem, State } from "@octocodeai/octocode-contracts/snapshot";
-import { STATE_TITLES } from "../model/backlog.ts";
-import { shownState } from "../model/hierarchy.ts";
+import { type SnapshotItem, STATES } from "@octocodeai/octocode-contracts/snapshot";
+import { boardColumns, COLUMN_TITLES } from "../model/backlog.ts";
+import { span } from "../model/format.ts";
+import { boardColumnOf, columnTimes } from "../model/metrics.ts";
 
-const STAGES: State[] = ["backlog", "todo", "ongoing", "done"];
+const STAGES = boardColumns(STATES);
 
-/** Current state from the snapshot, not a claim that every preceding stage was visited. */
-export function ItemFlow({ item }: { item: SnapshotItem }) {
-	const state = shownState(item);
+/**
+ * Current stage from the snapshot, not a claim that every preceding stage was visited; under each stage the time the item
+ * spent in it, when recorded.
+ */
+export function ItemFlow({ item, now = item.updatedAt }: { item: SnapshotItem; now?: number }) {
+	const state = boardColumnOf(item, now);
+	const times = columnTimes(item, now);
 	return (
 		<section className="item-flow" aria-label="Work flow">
 			<ol>
 				{STAGES.map((stage, index) => (
 					<li key={stage} aria-current={!item.closed && stage === state ? "step" : undefined}>
 						<span aria-hidden="true">{index + 1}</span>
-						{STATE_TITLES[stage]}
+						{COLUMN_TITLES[stage]}
+						{times.has(stage) && stage !== "done" && (
+							<small className="item-flow-time">{span(times.get(stage)!)}</small>
+						)}
 					</li>
 				))}
 			</ol>
@@ -21,7 +29,7 @@ export function ItemFlow({ item }: { item: SnapshotItem }) {
 				<p>Closed: {item.closed.text}</p>
 			) : (
 				<p>
-					Current: {STATE_TITLES[state]}.{" "}
+					Current: {COLUMN_TITLES[state]}.{" "}
 					{item.blockedBy?.length
 						? `Waiting for ${item.blockedBy.join(", ")}.`
 						: item.assignee

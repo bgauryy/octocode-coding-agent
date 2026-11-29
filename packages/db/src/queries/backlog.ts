@@ -190,12 +190,14 @@ export interface NewItem {
 	fromItem: number | null;
 	/** The item type; a database made before the rename defaults the column to `task`, so it is always written. */
 	type: string;
+	/** `quick`, or null for a standard item. */
+	size?: string | null;
 }
 
 export function insertItem(db: DatabaseSync, item: NewItem): void {
 	db.prepare(
-		`INSERT INTO backlog (workspace_id, seq, title, goal, body, paths, why, evidence, plan, state, priority, tags, assignee, created_by, source_session, created_at, updated_at, started_at, done_at, from_item, type)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO backlog (workspace_id, seq, title, goal, body, paths, why, evidence, plan, state, priority, tags, assignee, created_by, source_session, created_at, updated_at, started_at, done_at, from_item, type, size)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 	).run(
 		item.repo,
 		item.seq,
@@ -217,6 +219,7 @@ export function insertItem(db: DatabaseSync, item: NewItem): void {
 		null,
 		item.fromItem,
 		item.type,
+		item.size ?? null,
 	);
 }
 
@@ -239,12 +242,20 @@ export interface ItemChanges extends EntityColumns {
 	fromItem: number | null;
 	/** The JSON of a closed item (it is `done` underneath), else null: reopening clears it. */
 	closed: string | null;
+	/** `quick`, or null for a standard item; undefined keeps the stored size. */
+	size?: string | null;
 }
 
+/**
+ * Rewrites an item and raises its version. A new claim (another `started_at`) starts the QA rounds over: the rounds and
+ * the last verdict belong to one claim.
+ */
 export function saveItem(db: DatabaseSync, rowId: number, c: ItemChanges): void {
 	db.prepare(
-		"UPDATE backlog SET title = ?, goal = ?, body = ?, paths = ?, why = ?, evidence = ?, plan = ?, state = ?, priority = ?, tags = ?, assignee = ?, updated_at = ?, started_at = ?, done_at = ?, from_item = ?, closed = ?, parent_id = CASE WHEN ? THEN ? ELSE parent_id END, type = COALESCE(?, type), version = version + 1 WHERE id = ?",
+		`UPDATE backlog SET qa_round = CASE WHEN started_at IS ?1 THEN qa_round END, qa_verdict = CASE WHEN started_at IS ?1 THEN qa_verdict END,
+			title = ?2, goal = ?3, body = ?4, paths = ?5, why = ?6, evidence = ?7, plan = ?8, state = ?9, priority = ?10, tags = ?11, assignee = ?12, updated_at = ?13, started_at = ?1, done_at = ?14, from_item = ?15, closed = ?16, parent_id = CASE WHEN ?17 THEN ?18 ELSE parent_id END, type = COALESCE(?19, type), size = CASE WHEN ?20 THEN ?21 ELSE size END, version = version + 1 WHERE id = ?22`,
 	).run(
+		c.startedAt,
 		c.title,
 		c.goal,
 		c.body,
@@ -257,13 +268,35 @@ export function saveItem(db: DatabaseSync, rowId: number, c: ItemChanges): void 
 		c.tags,
 		c.assignee,
 		c.at,
-		c.startedAt,
 		c.doneAt,
 		c.fromItem,
 		c.closed,
 		c.parent ? 1 : 0,
 		c.parent?.rowId ?? null,
 		c.type ?? null,
+		c.size === undefined ? 0 : 1,
+		c.size ?? null,
+		rowId,
+	);
+}
+
+/**
+ * Marks the start of a QA review of one item and returns its round in the current claim. Neither its version nor
+ * `updated_at` moves: the holder's copy stays current and the review is not an edit. The audit passes over it.
+ */
+export function startReview(db: DatabaseSync, rowId: number, at: number): number {
+	const row = db
+		.prepare(
+			"UPDATE backlog SET qa_started_at = ?, qa_round = COALESCE(qa_round, 0) + 1 WHERE id = ? RETURNING qa_round",
+		)
+		.get(at, rowId) as { qa_round: number } | undefined;
+	return row?.qa_round ?? 0;
+}
+
+/** Ends the review marker of one item; `verdict` records the answer, null (no verdict: skipped, unavailable, aborted) keeps the last. */
+export function endReview(db: DatabaseSync, rowId: number, verdict: string | null): void {
+	db.prepare("UPDATE backlog SET qa_started_at = NULL, qa_verdict = COALESCE(?, qa_verdict) WHERE id = ?").run(
+		verdict,
 		rowId,
 	);
 }

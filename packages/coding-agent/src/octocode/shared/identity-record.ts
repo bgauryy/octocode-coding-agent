@@ -1,9 +1,16 @@
-import type { SessionEntry } from "../../core/session-manager.ts";
 import { isRecord } from "@octocodeai/octocode-contracts/guards";
 import { skillBlocksIn, skillsOf } from "./skill-blocks.ts";
 
 /** The session entry that records a child's latest assignment text (`subagents/identity-reminder.ts` writes it; compaction reads it to reserve room). */
 export const IDENTITY_ENTRY = "octocode-subagent-identity";
+
+/** The fields of a session entry this module reads; a session entry satisfies it. */
+export interface BranchEntry {
+	type: string;
+	customType?: string;
+	data?: unknown;
+	message?: { role: string };
+}
 
 export interface IdentityRecord {
 	version: 1;
@@ -19,7 +26,7 @@ function identityRecord(data: unknown, id: string): IdentityRecord | undefined {
 }
 
 /** The latest valid identity record on `branch` for child `id`. */
-export function latestIdentity(branch: readonly SessionEntry[], id: string): IdentityRecord | undefined {
+export function latestIdentity(branch: readonly BranchEntry[], id: string): IdentityRecord | undefined {
 	for (let at = branch.length - 1; at >= 0; at--) {
 		const entry = branch[at];
 		if (entry.type !== "custom" || entry.customType !== IDENTITY_ENTRY) continue;
@@ -30,7 +37,7 @@ export function latestIdentity(branch: readonly SessionEntry[], id: string): Ide
 }
 
 /** Space reserved before optional recovery: the latest assignment will follow it, including required skill snapshots. */
-export function identityRecoveryText(branch: readonly SessionEntry[]): string {
+export function identityRecoveryText(branch: readonly BranchEntry[]): string {
 	for (let at = branch.length - 1; at >= 0; at--) {
 		const entry = branch[at];
 		if (entry.type !== "custom" || entry.customType !== IDENTITY_ENTRY || !isRecord(entry.data)) continue;
@@ -41,7 +48,7 @@ export function identityRecoveryText(branch: readonly SessionEntry[]): string {
 }
 
 /** Required workflows from superseded assignments, unless explicitly loaded again after the replacement. */
-export function inactiveAssignmentSkills(branch: readonly SessionEntry[]): Set<string> {
+export function inactiveAssignmentSkills(branch: readonly BranchEntry[]): Set<string> {
 	const inactive = new Set<string>();
 	let current = new Set<string>();
 	for (const entry of branch) {
@@ -54,7 +61,7 @@ export function inactiveAssignmentSkills(branch: readonly SessionEntry[]): Set<s
 			for (const name of current) inactive.add(name);
 			current = skillBlocksIn(entry.data.text);
 			for (const name of current) inactive.delete(name);
-		} else if (entry.type === "message" && entry.message.role !== "custom") {
+		} else if (entry.type === "message" && entry.message?.role !== "custom") {
 			for (const { name } of skillsOf(entry.message)) inactive.delete(name);
 		}
 	}

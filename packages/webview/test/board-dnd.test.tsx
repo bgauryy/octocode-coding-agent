@@ -137,6 +137,16 @@ describe("dragging a card between columns", () => {
 		expect(column("done")).toBeInTheDocument();
 	});
 
+	it("refuses a drop on QA with the reason, since only the holder's done starts a review", async () => {
+		const { column, drag } = board();
+		expect(column("qa")).toHaveTextContent("Waiting for an independent review");
+		drag("B2", column("qa"));
+		expect(await screen.findByRole("alert")).toHaveTextContent(
+			"QA starts when the holder marks it done: B2 cannot be moved there.",
+		);
+		expect(posted()).toHaveLength(0);
+	});
+
 	it("asks for a note when a done card reopens, then sends it with item.state", async () => {
 		const user = userEvent.setup();
 		const { column, drag } = board();
@@ -223,7 +233,7 @@ describe("keyboard", () => {
 		await user.keyboard(" ");
 		expect(live).toHaveTextContent("Picked up B2 from To do");
 		await user.keyboard("{ArrowLeft}");
-		expect(live).toHaveTextContent("Backlog, column 1 of 5");
+		expect(live).toHaveTextContent("Backlog, column 1 of 6");
 		expect(container.querySelector("section.column.state-backlog")).toHaveClass("is-drop-target");
 		await user.keyboard("{Enter}");
 		await waitFor(() => expect(posted()).toHaveLength(1));

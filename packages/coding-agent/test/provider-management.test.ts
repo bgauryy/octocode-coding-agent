@@ -105,6 +105,8 @@ function manager() {
 		showApiKeyLoginDialog: vi.fn(),
 		showAmbientAuthDialog: vi.fn(),
 		showModelSelector: vi.fn(),
+		showModelsSelector: vi.fn(),
+		handleThinkingCommand: vi.fn(),
 		showStatus: vi.fn(),
 		showError: vi.fn(),
 		updateAvailableProviderCount: vi.fn(),
@@ -958,5 +960,62 @@ describe("provider setup flow", () => {
 		expect(value.session.model).toEqual({ provider: "openai", id: "one" });
 		expect(value.showModelSelector).not.toHaveBeenCalled();
 		expect(value.showStatus).toHaveBeenCalledWith(expect.stringContaining("/reload"));
+	});
+});
+
+describe("/providers as the home of models and defaults", () => {
+	beforeAll(() => initTheme("dark"));
+	beforeEach(() => {
+		setKeybindings(new KeybindingsManager());
+		home = mkdtempSync(join(tmpdir(), "providers-home-"));
+		mkdirSync(join(home, "bin"));
+		vi.stubEnv("PATH", join(home, "bin"));
+	});
+	afterEach(() => {
+		vi.unstubAllEnvs();
+		rmSync(home, { recursive: true, force: true });
+	});
+
+	it("lists the model and effort parts on the home page", async () => {
+		const { host, value } = manager();
+		const run = showProviderManager(host, "", { sourceEnvironment: sourceEnvironment() });
+		const page = await pageAt(value, 0);
+		const text = textOf(page);
+		expect(text).toContain("Models and defaults");
+		for (const label of ["Switch model", "Model shortcuts", "Default effort"]) expect(text).toContain(label);
+		choose(page, "Default effort");
+		await vi.waitFor(() => expect(value.handleThinkingCommand).toHaveBeenCalledTimes(1));
+		(await pageAt(value, 1)).handleInput(ESC);
+		await run;
+	});
+
+	it("opens the part a command names, then lands on the home page", async () => {
+		const { host, value } = manager();
+		const run = showProviderManager(host, "", { sourceEnvironment: sourceEnvironment(), part: "effort" });
+		await vi.waitFor(() => expect(value.handleThinkingCommand).toHaveBeenCalledTimes(1));
+		const home = await pageAt(value, 0);
+		expect(textOf(home)).toContain("AI providers");
+		home.handleInput(ESC);
+		await run;
+	});
+
+	it("shows the 272K cap on an OpenAI provider's page", async () => {
+		const { host, value, runtime } = manager();
+		runtime.getModels = () =>
+			[
+				{
+					id: "gpt-5.5",
+					name: "GPT-5.5",
+					provider: "openai",
+					contextWindow: 272000,
+					cost: { tiers: [{ inputTokensAbove: 272000 }] },
+				},
+			] as never;
+		const run = showProviderManager(host, "openai", { sourceEnvironment: sourceEnvironment() });
+		const detail = await pageAt(value, 0);
+		expect(textOf(detail)).toMatch(/gpt-5\.5.*capped at 272K for the price tier.*1\.05M/s);
+		detail.handleInput(ESC);
+		await closeList(value, 1);
+		await run;
 	});
 });

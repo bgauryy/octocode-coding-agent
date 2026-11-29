@@ -61,6 +61,7 @@
 			"command": "cua-driver",
 			"args": ["mcp"],
 			"inheritEnv": true,
+			"defaultActive": false,
 			"instructionsOnDemand": true,
 			"toolExposure": {
 				"list_apps": "onDemand",
@@ -114,29 +115,5 @@
 				"page": "hidden"
 			}
 		}
-	},
-	"agents": {
-		"main": { "servers": ["octocode", "freellama", "browser"] },
-		"general": { "servers": ["octocode"] },
-		"researcher": { "servers": ["octocode"] },
-		"reviewer": { "servers": ["octocode"] },
-		"implementer": { "servers": ["octocode"] },
-		"lean": { "servers": [] },
-		"browser": {
-			"tools": [
-				"mcp__browser__open",
-				"mcp__browser__group",
-				"mcp__browser__cleanup",
-				"mcp__browser__targets",
-				"mcp__browser__run",
-				"mcp__browser__cdp",
-				"mcp__browser__protocol",
-				"mcp__browser__schema",
-				"mcp__browser__query",
-				"mcp__browser__skill",
-				"octocode"
-			]
-		},
-		"desktop": { "tools": ["desktop", "browser", "octocode"] }
 	}
 }

@@ -1,6 +1,7 @@
 import type { AgentDb } from "./db.ts";
 import * as agentEvents from "./queries/agent-events.ts";
 import * as agentRuns from "./queries/agent-runs.ts";
+import * as itemMetrics from "./queries/item-metrics.ts";
 import * as eventSubscriptions from "./queries/event-subscriptions.ts";
 import * as tickets from "./queries/tickets.ts";
 import * as events from "./queries/events.ts";
@@ -93,9 +94,14 @@ export function archiveHistory(
 					if (rows.length < BATCH) break;
 				}
 			}
-			// Agent runs are the audit of who ran what: they stay for the keep window and are not archived.
+			// Agent runs are the audit of who ran what: they stay for the keep window and are not archived. A run started for
+			// an item leaves its spend on the item (`itemMetrics.foldRuns`), in the transaction that deletes it.
 			assertActive();
-			if (Number.isFinite(keepMs)) result.deleted += agentDb.transaction(() => agentRuns.purgeBefore(db, now - keepMs));
+			if (Number.isFinite(keepMs))
+				result.deleted += agentDb.transaction(() => {
+					itemMetrics.foldRuns(db, now - keepMs);
+					return agentRuns.purgeBefore(db, now - keepMs);
+				});
 			// The agent event log: rows past the window go in batches; each workspace's newest event stays (see `agentEvents.purgeBefore`).
 			if (Number.isFinite(keepMs))
 				for (;;) {

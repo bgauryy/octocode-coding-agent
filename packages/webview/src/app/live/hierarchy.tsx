@@ -254,7 +254,7 @@ function ItemTasks({ item }: { item: SnapshotItem }) {
 	return (
 		<Section title="Tasks" count={tasks.length}>
 			{tasks.length ? (
-				<TaskList tasks={tasks} TaskTools={TaskTools} label={`Tasks of ${item.ref}`} />
+				<TaskList tasks={tasks} TaskTools={TaskTools} label={`Tasks of ${item.ref}`} spend={item.metrics?.byTask} />
 			) : (
 				<p className="muted">No tasks yet.</p>
 			)}

@@ -1,5 +1,7 @@
 # Providers
 
+Signing in, credentials and per-provider setup. Fields of `models.json`: [models.json fields](models-configuration.md); custom endpoints and model choice: [models](models.md).
+
 ## Connect what you have
 
 `/providers` is where you sign in: `/providers <provider>` opens one provider, and **+ Provider** lists every sign-in (type `chatgpt`, `copilot` or `subscription` to search). `/login` was renamed `/providers`; typing it points there.
@@ -138,7 +140,9 @@ For instruction and conversation retention, see [Prompt caching](prompt-caching.
 
 An interactive start with no usable model opens this page by itself, titled `AI providers · no usable model yet — add a provider to start`, with the cursor on **+ Provider**. Typing `/` there closes it and starts a command in the editor, so `/status` or `/help` typed at start runs. Print and JSON runs exit with command-line guidance instead, and RPC reports no model.
 
-`/models` opens a page with every enabled provider as a heading and its models beneath: Enter turns a model on or off (off models leave `/model`, `Ctrl+P` and subagent routing) and `d` makes it the default for new chats. `/model` stays the quick picker.
+`/providers` is the one home for setup: its **Models and defaults** section opens **Switch model**, **Models**, **Model shortcuts**, **Default effort**, **Model catalog** and **Credential check**, and each provider's page adds sign-in, default provider, model choice, limits and a test. `/models`, `/effort` and `/modelsettings` open the matching part directly; closing it lands on the `/providers` page, and `/model` stays the quick picker.
+
+The **Models** part opens a page with every enabled provider as a heading and its models beneath: Enter turns a model on or off (off models leave `/model`, `Ctrl+P` and subagent routing) and `d` makes it the default for new chats. `/model` stays the quick picker.
 
 Keys: Enter opens a row, `e` enables or disables the selected provider, external CLI or source, Esc goes back, and PgUp/PgDn scroll long details. Narrow screens wrap the selected row's details and complete facts, including plan terms.
 
@@ -324,7 +328,7 @@ Octocode runs the command when the key is first needed and caches its standard o
 
 ### A key command, variable names or a keychain entry in models.json
 
-A `models.json` provider can take its key from a program run without a shell, from the first of several environment variables, or from the system keychain, beside Pi's `apiKey` forms (a literal, `$VAR`, `!command`), which work unchanged:
+Besides Pi's `apiKey` forms (a literal, `$VAR`, `!command`), a `models.json` provider can take its key from a program run without a shell, the first of several environment variables, or the system keychain (field list: [models.json fields](models-configuration.md#providers)):
 
 ```jsonc
 {
@@ -492,7 +496,7 @@ A 429 halves the key's capacity, down to 10%. Five consecutive successful admitt
 
 A compaction summary takes the class of the agent it summarizes. One that waits more than 5 s for its window is shed, not held: if it were shed, Octocode's default summary would go out next at that class anyway, without the prompt cache.
 
-`models.json` is for custom providers only. An entry whose id is an official provider (for example `amazon-bedrock`) loads only when it holds nothing but per-model tuning in `modelOverrides` or `defaults`, or a throttle (`requestsPerMinute`, `tokensPerMinute`), such as `compat.supportsLongCacheRetention: false` on a Bedrock model or a negotiated `cost` ([fields it may set](models-configuration.md#providers)). Any other field (host, `api`, key, `headers`, `auth`, `env`, `models`) refuses the whole entry, its tuning included, with a message naming the file, id and fields, and the rest of the file still loads: rename the entry (for example `bedrock-mantle`) for a custom endpoint, or set the host and key here in `/providers`. Pi's `models.json` entries with an official id are skipped with a warning; Pi's files are never modified.
+`models.json` entries with an official provider id such as `amazon-bedrock` may only tune models (for example `compat.supportsLongCacheRetention: false`) or throttle them; see [what an official id may set](models-configuration.md#providers). To use a custom endpoint, rename the entry (for example `bedrock-mantle`); set the host and key here in `/providers`.
 
 ### Cloudflare AI Gateway
 
@@ -542,3 +546,7 @@ gcloud auth application-default login
 ```
 
 To use a service-account key file instead, set `GOOGLE_APPLICATION_CREDENTIALS` along with the project and location.
+
+## OpenAI context cap
+
+Direct OpenAI models that list a 1.05M window (such as `gpt-5.5`) run at 272K by default, so requests stay in the cheaper price tier below 272K input tokens. `/model` details and the provider's page in `/providers` say "capped at 272K for the price tier". To raise it, set `contextWindow` to `1050000` for the model under `modelOverrides` for the `openai` provider in `models.json` ([overrides](models-configuration.md#model-overrides)); input above 272K is then billed at the higher tier price.

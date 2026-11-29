@@ -69,7 +69,8 @@ export async function cycleModel(host: ModelControlsHost, direction: "forward" |
 	}
 }
 
-export function handleThinkingCommand(host: ModelControlsHost, searchTerm?: string): void {
+/** Opens the effort picker without a level; resolves when it closes. */
+export async function handleThinkingCommand(host: ModelControlsHost, searchTerm?: string): Promise<void> {
 	const { session } = host;
 	const availableLevels = session.getAvailableThinkingLevels();
 	if (availableLevels.length === 0) {
@@ -80,8 +81,7 @@ export function handleThinkingCommand(host: ModelControlsHost, searchTerm?: stri
 		const saved = host.settingsManager.getDefaultThinkingLevel();
 		if (saved && saved !== session.thinkingLevel)
 			host.showStatus(`Saved default thinking level: ${saved}; this session runs at ${session.thinkingLevel}`);
-		showThinkingSelector(host);
-		return;
+		return showThinkingSelector(host);
 	}
 
 	const normalized = searchTerm.trim().toLowerCase();
@@ -113,8 +113,8 @@ function selectThinkingLevel(host: ModelControlsHost, level: ThinkingLevel, pers
 	}
 }
 
-function showThinkingSelector(host: ModelControlsHost): void {
-	host.showSelector((done) => {
+function showThinkingSelector(host: ModelControlsHost): Promise<void> {
+	return host.showSelector((done) => {
 		const selectLevel = (level: ThinkingLevel, persist: boolean) => {
 			selectThinkingLevel(host, level, persist);
 			done();
@@ -136,7 +136,7 @@ function showThinkingSelector(host: ModelControlsHost): void {
 
 export async function handleModelCommand(host: ModelControlsHost, searchTerm?: string): Promise<void> {
 	if (!searchTerm) {
-		host.showModelSelector();
+		void host.showModelSelector();
 		return;
 	}
 
@@ -178,7 +178,7 @@ export async function handleModelCommand(host: ModelControlsHost, searchTerm?: s
 	}
 
 	// With `--set-default` and no exact match, search only the model term so the flag never matches a model.
-	host.showModelSelector(setDefault ? modelTerm : searchTerm);
+	void host.showModelSelector(setDefault ? modelTerm : searchTerm);
 }
 
 export async function findExactModelMatch(
@@ -244,7 +244,7 @@ export async function maybeWarnAboutAnthropicSubscriptionAuth(
 	host.showWarning(refusal);
 }
 
-export function showModelsSelector(host: ModelControlsHost): void {
+export function showModelsSelector(host: ModelControlsHost): Promise<void> {
 	let availableModels = [...host.session.modelRuntime.getAvailableSnapshot()];
 	let availableModelIds = new Set(availableModels.map((model) => `${model.provider}/${model.id}`));
 	const configuredPatterns = host.settingsManager.getEnabledModels();
@@ -286,7 +286,7 @@ export function showModelsSelector(host: ModelControlsHost): void {
 		host.ui.requestRender();
 	};
 
-	host.showSelector((done) => {
+	return host.showSelector((done) => {
 		let disposed = false;
 		let timedOut = false;
 		const controller = new AbortController();

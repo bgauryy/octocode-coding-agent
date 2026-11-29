@@ -5,6 +5,7 @@ import { stream as bedrockStream } from "../src/api/bedrock-converse-stream.ts";
 import { stream as completionsStream } from "../src/api/openai-completions.ts";
 import { resolveModelCapabilities } from "../src/models/capabilities.ts";
 import { getBuiltinModel, getBuiltinModels, getBuiltinProviders } from "../src/providers/all.ts";
+import { providerModel } from "./provider-models.ts";
 import type { Api, AssistantMessage, Message, Model, StreamOptions } from "../src/types.ts";
 import { normalizeContext } from "../src/utils/transcript.ts";
 import {
@@ -199,7 +200,12 @@ describe("Bedrock one-hour cache points per model", () => {
 	});
 
 	it("keeps Nova Premier, which AWS does not list for explicit caching, on implicit caching", async () => {
-		const model = getBuiltinModel("amazon-bedrock", "us.amazon.nova-premier-v1:0");
+		// The rule keys on the id, so a listed Nova model stands in under Premier's id and name.
+		const model = {
+			...providerModel("amazon-bedrock", { api: "bedrock-converse-stream", family: "amazon.nova-pro" }),
+			id: "us.amazon.nova-premier-v1:0",
+			name: "Nova Premier",
+		};
 		expect(await bedrockPoints(model)).toEqual([]);
 		expect(resolveModelCapabilities(model, {}).cache.mechanism).toBe("implicit");
 	});

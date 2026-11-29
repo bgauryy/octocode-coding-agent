@@ -1,7 +1,7 @@
-import type { Model as ModelsDevModel } from "@opencode-ai/models";
 import {
 	getModelsDevCost,
 	isModelsDevChat,
+	type ModelsDevSdkModel as ModelsDevModel,
 	modelsDevTextOutput,
 } from "@octocodeai/octocode-ai/catalog/models-dev-fields";
 import { asRecord, isRecord } from "@octocodeai/octocode-contracts/guards";

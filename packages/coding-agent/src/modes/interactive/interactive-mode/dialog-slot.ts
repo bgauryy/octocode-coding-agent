@@ -169,6 +169,14 @@ export class EditorSlot {
 	}
 
 	private releaseEntry(entry: SlotEntry): boolean {
+		if (this.suspended === entry) {
+			// A parent that finished under its child is discarded, not restored when the child closes.
+			this.suspended = undefined;
+			const dispose = entry.dispose;
+			entry.dispose = undefined;
+			dispose?.();
+			return true;
+		}
 		if (this.active !== entry) return false;
 		this.active = undefined;
 		const dispose = entry.dispose;

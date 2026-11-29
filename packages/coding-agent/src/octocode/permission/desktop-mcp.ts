@@ -12,7 +12,7 @@ import {
 } from "@octocodeai/octocode-common/web-guard";
 import { workspaceRoot } from "../../utils/git-repository.ts";
 import type { ActionClass } from "./action-classes.ts";
-import { deniedAppRefusal, outsideAppsRefusal, psApp } from "./desktop-apps.ts";
+import { deniedAppRefusal, isChromiumBrowser, outsideAppsRefusal, psApp } from "./desktop-apps.ts";
 import { mcpCallChange } from "./mcp-reads.ts";
 import { mayWrite } from "./read-only-role.ts";
 import type { PermissionRequest } from "./request.ts";
@@ -75,6 +75,13 @@ export async function desktopRefusal(
 		const app = await resolveApp(input.pid);
 		const denied = app === undefined ? undefined : (deniedAppRefusal(app) ?? outsideAppsRefusal(app));
 		if (denied) return denied;
+	}
+	if (tool === "launch_app" && strings(input.urls).length > 0) {
+		const browser = ["name", "bundle_id"].find(
+			(key) => typeof input[key] === "string" && isChromiumBrowser(input[key]),
+		);
+		if (browser)
+			return `Launching ${String(input[browser])} with urls opens them in its frontmost existing window and replaces that tab, even with creates_new_application_instance. Pass additional_arguments ["--new-window", url] instead, with creates_new_application_instance true.`;
 	}
 	const flag = strings(input.additional_arguments).find((argument) => BROWSER_PROFILE_FLAG.test(argument));
 	if (flag)

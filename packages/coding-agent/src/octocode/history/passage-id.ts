@@ -8,7 +8,7 @@ import type { HistorySession } from "./transcripts.ts";
  */
 
 /** Lines of context a read of a passage starts before its first line. */
-export const PASSAGE_CONTEXT_LINES = 2;
+const PASSAGE_CONTEXT_LINES = 2;
 
 export interface PassageId {
 	sessionId: string;
@@ -22,7 +22,7 @@ export const formatPassageId = ({ sessionId, name, line }: PassageId): string =>
 	`passage:${encodeURIComponent(sessionId)}/${encodeURIComponent(name)}/${line}`;
 
 /** The passage `id` names, or undefined when it is not a well-formed passage id. */
-export function parsePassageId(id: string): PassageId | undefined {
+function parsePassageId(id: string): PassageId | undefined {
 	if (!id.startsWith("passage:")) return undefined;
 	try {
 		const [sessionId, name, line, ...rest] = id.slice(8).split("/").map(decodeURIComponent);

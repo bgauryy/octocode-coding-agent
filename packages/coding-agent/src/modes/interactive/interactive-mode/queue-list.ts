@@ -49,7 +49,7 @@ export function showQueueManager(host: QueueListHost, focus: "first" | "last" = 
 		host.showStatus(`No queued messages · ${keyText("app.message.followUp")} queues one while the agent works`);
 		return false;
 	}
-	host.showSelector((done) => {
+	void host.showSelector((done) => {
 		let held: HeldQueueItem | undefined;
 		let closed = false;
 		const list = new QueueListComponent(

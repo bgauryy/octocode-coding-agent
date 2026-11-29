@@ -38,11 +38,14 @@ describe("restored files and the session's compaction trigger", () => {
 
 	it("surfaces a malformed projection instead of skipping the restore", async () => {
 		const api = asSetup({ sendMessage: () => undefined, getSettings: () => ({}) });
+		const dir = tmp();
+		const file = path.join(dir, "x.ts");
+		fs.writeFileSync(file, "export const x = 1;\n");
 		const ctx = {
-			cwd: tmp(),
+			cwd: dir,
 			model,
-			sessionManager: { getBranch: () => [], buildSessionProjection: () => ({ entries: [], messages: null }) },
+			sessionManager: { getBranch: () => [], buildSessionProjection: () => ({ entries: null }) },
 		};
-		await expect(deliverRestoredFiles(api, [{ file: "x" }], ctx as never, RESTORE_TOTAL_CHARS)).rejects.toThrow();
+		await expect(deliverRestoredFiles(api, [{ file }], ctx as never, RESTORE_TOTAL_CHARS)).rejects.toThrow();
 	});
 });

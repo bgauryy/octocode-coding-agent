@@ -152,3 +152,29 @@ describe("the QA reviewer child", () => {
 		expect("unavailable" in long && long.unavailable.length).toBeLessThan(500);
 	});
 });
+
+describe("the item context in the reviewer's prompt", () => {
+	const context = {
+		plan: "Step one: add the gate. Step two: wire it.",
+		evidence: "- src/a.ts:3 — shows the gap",
+		links: "- related: B326",
+		paths: "src/a.ts",
+		notes: "- agent: tried the first approach",
+		cited: "- B326 (Other): the cited plan text",
+	};
+
+	it("renders plan, evidence, links, cited plans and notes", async () => {
+		spawn.reply = valid({ verdict: "Ready", summary: "fine", findings: [] });
+		await qaReviewer({} as never)({ ...request, context }, ctx);
+		const task = (spawn.calls[0] as [unknown, string, { task: string }])[2].task;
+		for (const text of Object.values(context)) expect(task).toContain(text);
+	});
+
+	it("renders no context sections when the request carries none", async () => {
+		spawn.reply = valid({ verdict: "Ready", summary: "fine", findings: [] });
+		await review();
+		const task = (spawn.calls[0] as [unknown, string, { task: string }])[2].task;
+		expect(task).not.toContain("The item's plan");
+		expect(task).not.toContain("latest notes");
+	});
+});

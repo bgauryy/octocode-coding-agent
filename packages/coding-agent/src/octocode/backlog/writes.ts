@@ -25,10 +25,13 @@ import { getItem, handedTo, liveHolder, origin } from "./reads.ts";
 import { closeRecord } from "./close.ts";
 
 /** What closing an item takes; the tool guideline, the hand-over prompts and the refusal all say it with these words. */
-export const COMPLETION_GUIDANCE = "Done needs completion: summary, files, verification.";
+export const COMPLETION_GUIDANCE = "Done needs completion: summary and verification (files when code changed).";
 
-/** The fields a subagent proposal cannot set: hierarchy and dependencies belong to the parent. */
-const SUBAGENT_REFUSED_ADD = ["parentId", "dependsOn"] as const;
+/** The fields a subagent proposal cannot set: hierarchy, dependencies and size belong to the parent. */
+const SUBAGENT_REFUSED_ADD = ["parentId", "dependsOn", "size"] as const;
+
+/** The stored form of a size: `quick`, or null for a standard item. */
+const storedSize = (size: AddInput["size"]): string | null => (size === "quick" ? "quick" : null);
 
 /** The fields an update may change (a note is not a change); the live holder's are refused and a subagent's limited. */
 const CHANGED_FIELDS = [
@@ -48,6 +51,7 @@ const CHANGED_FIELDS = [
 	"links",
 	"completion",
 	"close",
+	"size",
 ] as const;
 
 /** The fields a subagent may not change on its coordinator's items; state, completion and close have their own refusals. */
@@ -87,6 +91,7 @@ function changeText(before: Item, after: Item): string {
 	if (after.evidence.join("\n") !== before.evidence.join("\n"))
 		parts.push(replaced("evidence", before.evidence.join("\n")));
 	if (after.plan !== before.plan) parts.push(replaced("plan", before.plan));
+	if (after.size !== before.size) parts.push(`size ${before.size ?? "standard"} → ${after.size ?? "standard"}`);
 	return parts.join(" · ");
 }
 
@@ -155,7 +160,8 @@ export function addItem(agentDb: AgentDb, repo: string, now: () => number, reque
 				goal: storedText(input.goal),
 				body: "",
 				paths: cleanList(input.paths ?? []).join("\n"),
-				why: storedText(input.why),
+				// A quick item needs no separate reason: its title says it.
+				why: storedText(input.why) || (input.size === "quick" ? title : ""),
 				evidence: evidence.text.join("\n"),
 				plan: storedText(input.plan),
 				state,
@@ -166,6 +172,7 @@ export function addItem(agentDb: AgentDb, repo: string, now: () => number, reque
 				at,
 				fromItem: from,
 				type: DEFAULT_ITEM_TYPE,
+				size: storedSize(input.size),
 			});
 			const item = getItem(agentDb.db, repo, seq)!;
 			const columns = entityColumns(agentDb.db, repo, item, input);
@@ -262,6 +269,16 @@ export function updateItem(
 				throw new BacklogError(
 					`A subagent leaves the state to its coordinator; ask it to move the item to ${input.state}.`,
 				);
+			// Size is decided when work is planned: marking a claimed item quick just before its done would only skip its review.
+			if (
+				input.size !== undefined &&
+				storedSize(input.size) !== (item.size ?? null) &&
+				item.state === "ongoing" &&
+				auditActor(actor).kind !== "human"
+			)
+				throw new BacklogError(
+					`${item.ref} is ongoing: its size is set before the claim. Release it to todo first, or ask the user.`,
+				);
 			const state = input.state ?? item.state;
 			if (!STATES.includes(state))
 				throw new BacklogError(`Unknown backlog state ${visibleControls(state)}: use ${STATES.join(", ")}.`);
@@ -350,6 +367,7 @@ export function updateItem(
 				startedAt,
 				doneAt,
 				fromItem,
+				...(input.size === undefined ? {} : { size: storedSize(input.size) }),
 			});
 			applyEntities(agentDb.db, repo, item, input, actor, at);
 			const updated = getItem(agentDb.db, repo, item.seq)!;

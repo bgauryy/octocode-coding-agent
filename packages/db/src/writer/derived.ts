@@ -4,6 +4,7 @@ import * as providerCooldowns from "../queries/provider-cooldowns.ts";
 import * as providerQuota from "../queries/provider-quota.ts";
 import * as sessions from "../queries/sessions.ts";
 import * as usageDaily from "../queries/usage-daily.ts";
+import * as itemMetrics from "../queries/item-metrics.ts";
 import { withBusyTimeout } from "../sqlite.ts";
 import { runTranscriptCommand, type TranscriptCommand, type TranscriptResult } from "./transcript-mirror.ts";
 import type { SaveSteps } from "./transcript-save.ts";
@@ -38,7 +39,9 @@ export type DerivedCommand =
 	/** A provider's latest quota readings, one per window, which every process's quota views read. */
 	| { kind: "provider-quota"; readings: providerQuota.ProviderQuota[] }
 	/** A turn's model spend, added to its day's rows (`/usage`). */
-	| { kind: "usage-daily"; rows: usageDaily.UsageDailyRow[] };
+	| { kind: "usage-daily"; rows: usageDaily.UsageDailyRow[] }
+	/** A turn's model spend booked to backlog items, added to their rows in the board's file (`itemMetrics`). */
+	| { kind: "item-usage"; rows: itemMetrics.ItemUsageRow[] };
 
 /** Every command a database writer runs: the session mirror's and the bookkeeping ones. */
 export type DbWriterCommand =
@@ -60,6 +63,7 @@ const DERIVED = new Set<DerivedCommand["kind"]>([
 	"provider-cooldown",
 	"provider-quota",
 	"usage-daily",
+	"item-usage",
 ]);
 
 const isDerived = (command: DbWriterCommand): command is DerivedCommand =>
@@ -123,5 +127,7 @@ function runDerived(agent: AgentDb, command: DerivedCommand): void {
 			return;
 		case "usage-daily":
 			return usageDaily.add(db, command.rows);
+		case "item-usage":
+			return itemMetrics.add(db, command.rows);
 	}
 }

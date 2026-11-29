@@ -12,6 +12,7 @@ import { loadSkills } from "../../src/core/skills.ts";
 import { skillSummary } from "../../src/core/skills/summary.ts";
 import { SkillCatalog } from "../../src/octocode/skill/catalog.ts";
 import { bundledSkillDirs, registerSkills } from "../../src/octocode/skills.ts";
+import { partitionChildSkills } from "../../src/octocode/subagents/task-skills.ts";
 import { nativeFeatureSet } from "../helpers/native-features.ts";
 
 describe("skills the application ships", () => {
@@ -101,7 +102,13 @@ describe("skills the application ships", () => {
 			"octocode-maintenance",
 			"octocode-memory",
 			"octocode-subagents",
+			"octocode-visual-browsing",
 		]);
+		// A child's catalog leaves out the coordinator-only skills, among them the one that briefs delegated agents.
+		expect(partitionChildSkills(["octocode-visual-browsing", "octocode-debugging"], skills)).toEqual({
+			eligible: ["octocode-debugging"],
+			excluded: ["octocode-visual-browsing"],
+		});
 		const dir = path.join(getNativeSkillsDir(), "octocode-context-optimization");
 		// Every file the skill links exists.
 		const body = fs.readFileSync(path.join(dir, "SKILL.md"), "utf8");

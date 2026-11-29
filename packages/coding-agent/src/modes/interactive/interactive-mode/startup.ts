@@ -4,7 +4,8 @@
  */
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import * as path from "node:path";
-import { SEPARATOR, Spacer, Text, createChatViewport } from "@octocodeai/octocode-tui";
+import { SEPARATOR, Spacer, Text, createChatViewport, primeTmuxCaches } from "@octocodeai/octocode-tui";
+import { primeRepository } from "../../../utils/git-repository.ts";
 import { APP_NAME, APP_TITLE } from "../../../config.ts";
 import { setMirrorNoticeHandler } from "../../../core/session-manager/mirror.ts";
 import { deferSettingsWrites } from "../../../core/settings-manager/storage-deferred.ts";
@@ -105,6 +106,8 @@ export async function init(host: StartupHost): Promise<void> {
 		holdCompileCacheFlush();
 
 		host.registerSignalHandlers();
+		// The tmux answers that notifications, hyperlinks and images read are cached; ask once, off the input path.
+		await Promise.all([primeTmuxCaches(), primeRepository(host.sessionManager.getCwd())]);
 
 		// Load changelog (only show new entries, skip for resumed sessions)
 		host.uiStore.getState().setChangelog(host.getChangelogForDisplay());

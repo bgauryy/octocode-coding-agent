@@ -3,9 +3,9 @@
  */
 
 import { access, readFile, stat } from "node:fs/promises";
-import type { ImageContent } from "@octocodeai/octocode-ai";
+import type { PromptAttachment } from "@octocodeai/octocode-ai";
 import { cliStyle } from "../utils/cli-style.ts";
-import { openImageFile, resolveUserFilePath } from "../core/image-files.ts";
+import { MAX_DOCUMENT_BYTES, openDocumentFile, openImageFile, resolveUserFilePath } from "../core/image-files.ts";
 import { processImage } from "../utils/image-process.ts";
 import { stripBom } from "@octocodeai/octocode-common/text";
 import { mapConcurrent } from "@octocodeai/octocode-common/map-concurrent";
@@ -13,7 +13,7 @@ import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 interface ProcessedFiles {
 	text: string;
-	images: ImageContent[];
+	images: PromptAttachment[];
 }
 
 interface ProcessFileOptions {
@@ -32,7 +32,7 @@ type FileOutcome =
 	| { kind: "unreadable"; path: string; message: string }
 	| { kind: "thrown"; error: unknown }
 	| { kind: "empty" }
-	| { kind: "text"; text: string; image?: ImageContent };
+	| { kind: "text"; text: string; attachment?: PromptAttachment };
 
 /** At most `limit` calls of `run` in flight; the rest wait in call order. */
 function slots(limit: number): <T>(run: () => Promise<T>) => Promise<T> {
@@ -66,6 +66,22 @@ async function processFileArgument(
 		const stats = await stat(absolutePath);
 		if (stats.size === 0) return { kind: "empty" };
 
+		const document = await openDocumentFile(absolutePath);
+		if (document) {
+			if (document.size > MAX_DOCUMENT_BYTES)
+				return { kind: "text", text: `<file name="${absolutePath}">PDF not attached: it is over 20 MB.</file>\n` };
+			return {
+				kind: "text",
+				text: `<file name="${absolutePath}"></file>\n`,
+				attachment: {
+					type: "document",
+					mimeType: document.mimeType,
+					name: document.name,
+					data: (await document.read()).toString("base64"),
+				},
+			};
+		}
+
 		const image = await openImageFile(absolutePath);
 		if (image) {
 			const processed = await imageSlot(async () =>
@@ -75,7 +91,7 @@ async function processFileArgument(
 			return {
 				kind: "text",
 				text: `<file name="${absolutePath}">${processed.hints.join("\n")}</file>\n`,
-				image: { type: "image", mimeType: processed.mimeType, data: processed.data },
+				attachment: { type: "image", mimeType: processed.mimeType, data: processed.data },
 			};
 		}
 	} catch (error) {
@@ -101,7 +117,7 @@ export async function processFileArguments(fileArgs: string[], options?: Process
 	);
 
 	let text = "";
-	const images: ImageContent[] = [];
+	const images: PromptAttachment[] = [];
 	for (const outcome of outcomes) {
 		switch (outcome.kind) {
 			case "missing":
@@ -118,7 +134,7 @@ export async function processFileArguments(fileArgs: string[], options?: Process
 				break;
 			case "text":
 				text += outcome.text;
-				if (outcome.image) images.push(outcome.image);
+				if (outcome.attachment) images.push(outcome.attachment);
 		}
 	}
 	return { text, images };

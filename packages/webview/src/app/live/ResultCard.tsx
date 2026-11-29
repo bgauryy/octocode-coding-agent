@@ -1,6 +1,6 @@
 import { parseApplicationMessage, type ApplicationMessage } from "@octocodeai/octocode-contracts";
 import { memo, useCallback } from "react";
-import { stamp } from "../model/format.ts";
+import { clock, stamp } from "../model/format.ts";
 import { ErrorBoundary } from "../ui/ErrorBoundary.tsx";
 import { LongText } from "../ui/LongText.tsx";
 import { Badge, type BadgeTone, cx } from "../ui/primitives.tsx";
@@ -11,7 +11,7 @@ import { MAIL_MESSAGE_TYPE, mailViews } from "@octocodeai/octocode-contracts/tea
 import { MailMessages } from "./MailMessages.tsx";
 import { useItemTitles } from "./item-titles.ts";
 import { JsonDetails } from "./ToolRawData.tsx";
-import { activityCard, type FeedEvent, type Tone } from "./model.ts";
+import { activityCard, type FeedEvent, modelLabel, type Tone } from "./model.ts";
 import { Elapsed, ThoughtFor } from "./RunIndicator.tsx";
 import { useLive } from "./session.tsx";
 import { SessionActivityContent } from "./SessionActivityContent.tsx";
@@ -28,7 +28,15 @@ const BADGE_TONES: Record<Tone, BadgeTone> = {
 };
 
 /** Memoized on the event object; the interner keeps unchanged events identical, so only changed rows render. */
-const ResultCardContent = memo(function ResultCardContent({ event, compact }: { event: FeedEvent; compact?: boolean }) {
+const ResultCardContent = memo(function ResultCardContent({
+	event,
+	compact,
+	showModel = true,
+}: {
+	event: FeedEvent;
+	compact?: boolean;
+	showModel?: boolean;
+}) {
 	const { api } = useLive();
 	const withTitles = useItemTitles();
 	const loadAsset = useCallback(
@@ -73,7 +81,9 @@ const ResultCardContent = memo(function ResultCardContent({ event, compact }: { 
 					card.status && <span className={cx("muted", streaming && "streaming-label")}>{card.status}</span>
 				)}
 				{card.thoughtMs !== undefined && <ThoughtFor ms={card.thoughtMs} />}
-				<time dateTime={new Date(event.at).toISOString()}>{stamp(event.at)}</time>
+				<time dateTime={new Date(event.at).toISOString()} title={stamp(event.at)}>
+					{clock(event.at)}
+				</time>
 			</div>
 			<h3>{card.title}</h3>
 			{card.goal && <p className="muted">{card.goal}</p>}
@@ -115,9 +125,9 @@ const ResultCardContent = memo(function ResultCardContent({ event, compact }: { 
 			)}
 			{message && (
 				<div className="message-metadata">
-					{message.model && <span>{[message.provider, message.model].filter(Boolean).join(" / ")}</span>}
+					{showModel && message.model && <span>{modelLabel(message)}</span>}
 					{message.durationMs !== undefined && <span>{Math.round(message.durationMs)} ms</span>}
-					{message.stopReason && <span>Finish: {message.stopReason}</span>}
+					{message.stopReason && message.stopReason !== "stop" && <span>Finish: {message.stopReason}</span>}
 					{usage && <span>Usage: {usage}</span>}
 				</div>
 			)}
@@ -145,10 +155,19 @@ const ResultCardContent = memo(function ResultCardContent({ event, compact }: { 
 });
 
 /** Each card renders inside its own error boundary, so one row that cannot render does not take down the feed. */
-export const ResultCard = memo(function ResultCard({ event, compact }: { event: FeedEvent; compact?: boolean }) {
+export const ResultCard = memo(function ResultCard({
+	event,
+	compact,
+	showModel,
+}: {
+	event: FeedEvent;
+	compact?: boolean;
+	/** False when the previous message in the feed came from the same model. Defaults to true. */
+	showModel?: boolean;
+}) {
 	return (
 		<ErrorBoundary label="This result">
-			<ResultCardContent event={event} compact={compact} />
+			<ResultCardContent event={event} compact={compact} showModel={showModel} />
 		</ErrorBoundary>
 	);
 });

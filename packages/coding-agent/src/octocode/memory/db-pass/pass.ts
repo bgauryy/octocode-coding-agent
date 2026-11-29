@@ -1,7 +1,7 @@
 import type { FeatureContext, FeatureSetup } from "../../../core/features/index.ts";
 import { sharedAgentDb } from "../../../storage/database.ts";
 import { notify } from "../../shared/commands.ts";
-import { claimConsolidation } from "../file/lease.ts";
+import { claimConsolidationWhenReady } from "../file/lease.ts";
 import { askSmallModel, MEMORY_PASS_TYPE, type SmallModel } from "../file/passes.ts";
 import type { MemoryFileRef } from "../../permission/memory-files.ts";
 import type { MemoryStore } from "../store.ts";
@@ -54,7 +54,13 @@ export async function consolidateDatabase(
 				: {}),
 		};
 	const now = deps.now?.() ?? Date.now();
-	const claim = claimConsolidation(sharedAgentDb(deps.env), workspaceId, leaseRef(store), now, trigger === "review");
+	const claim = await claimConsolidationWhenReady(
+		sharedAgentDb(deps.env),
+		workspaceId,
+		leaseRef(store),
+		now,
+		trigger === "review",
+	);
 	if (!claim.ok)
 		return {
 			ran: false,
@@ -109,6 +115,6 @@ export async function consolidateDatabase(
 		);
 		return { ran: true, text };
 	} finally {
-		claim.release(finished);
+		await claim.releaseWhenReady(finished);
 	}
 }

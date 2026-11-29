@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from "node:crypto";
 import {
 	type Api,
 	createAssistantMessageEventStream,
@@ -11,11 +12,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	configuredRequestsPerMinute,
 	configuredTokensPerMinute,
-	REQUEST_RATE_WINDOW_MS,
+	configuredRateGroup,
 	requestRateStep,
-	RequestRateWindows,
 	type RequestRateWait,
 } from "../src/core/model-runtime/request-rate.ts";
+import { memoryPacingStore, RequestPacer } from "../src/core/model-runtime/request-pacer.ts";
 import { type ModelRequestHost, streamSimpleChatModel } from "../src/core/model-runtime/requests.ts";
 import { ModelCatalog } from "../src/core/model-runtime/catalog.ts";
 import { SETTINGS_DEFAULTS } from "../src/core/settings-defaults.ts";
@@ -36,196 +37,6 @@ const model = (provider: string, id = "m") => ({ provider, id }) as unknown as M
 /** Settles pending timers and promises up to `ms` of fake time. */
 const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 
-describe("the request-rate window", () => {
-	it("lets the limit pass at once and holds the next send until the oldest leaves the window", async () => {
-		const windows = new RequestRateWindows();
-		const start = Date.now();
-		for (let i = 0; i < 12; i++) await windows.admit("p", 12);
-		expect(Date.now()).toBe(start);
-		let admitted = false;
-		const waits: (RequestRateWait | undefined)[] = [];
-		const thirteenth = windows.admit("p", 12, { onCooldownWait: (wait) => waits.push(wait) }).then((waited) => {
-			admitted = true;
-			return waited;
-		});
-		await advance(REQUEST_RATE_WINDOW_MS - 1);
-		expect(admitted).toBe(false);
-		await advance(1);
-		expect(await thirteenth).toBe(REQUEST_RATE_WINDOW_MS);
-		expect(Date.now()).toBe(start + REQUEST_RATE_WINDOW_MS);
-		expect(waits).toEqual([{ provider: "p", until: start + REQUEST_RATE_WINDOW_MS }, undefined]);
-	});
-
-	it("is off for a limit of 0", async () => {
-		const windows = new RequestRateWindows();
-		for (let i = 0; i < 100; i++) expect(await windows.admit("p", 0)).toBe(0);
-	});
-
-	it("does not share a window between providers", async () => {
-		const windows = new RequestRateWindows();
-		for (let i = 0; i < 2; i++) await windows.admit("a", 2);
-		expect(await windows.admit("b", 2)).toBe(0);
-	});
-
-	it("gives each session its own window for a provider", async () => {
-		const windows = new RequestRateWindows();
-		for (let i = 0; i < 2; i++) await windows.admit("a", 2, { sessionId: "one" });
-		expect(await windows.admit("a", 2, { sessionId: "two" })).toBe(0);
-		let third = false;
-		const held = windows.admit("a", 2, { sessionId: "one" }).then(() => (third = true));
-		await vi.advanceTimersByTimeAsync(REQUEST_RATE_WINDOW_MS - 1);
-		expect(third).toBe(false);
-		await vi.advanceTimersByTimeAsync(1);
-		await held;
-	});
-
-	it("sheds a background refresh instead of waiting, and keeps the last slot for the user's request", async () => {
-		const windows = new RequestRateWindows();
-		const background = { requestPriority: "background" as const };
-		expect(await windows.admit("a", 3, background)).toBe(0);
-		expect(await windows.admit("a", 3, background)).toBe(0);
-		await expect(windows.admit("a", 3, background)).rejects.toMatchObject({ name: "ThroughputShedError" });
-		expect(await windows.admit("a", 3)).toBe(0);
-	});
-
-	it("forgets windows whose sends all left, once many are kept", async () => {
-		const windows = new RequestRateWindows();
-		for (let i = 0; i < 70; i++) await windows.admit("a", 1, { sessionId: `s${i}` });
-		await vi.advanceTimersByTimeAsync(REQUEST_RATE_WINDOW_MS);
-		await windows.admit("a", 1, { sessionId: "s0" });
-		expect(await windows.admit("a", 1, { sessionId: "s1" })).toBe(0);
-		expect((windows as unknown as { sends: Map<string, number[]> }).sends.size).toBe(2);
-	});
-
-	it("ends a wait with the abort error and leaves no slot taken", async () => {
-		const windows = new RequestRateWindows();
-		await windows.admit("p", 1);
-		const controller = new AbortController();
-		const waits: (RequestRateWait | undefined)[] = [];
-		const held = windows.admit("p", 1, { signal: controller.signal, onCooldownWait: (wait) => waits.push(wait) });
-		const outcome = expect(held).rejects.toMatchObject({ name: "AbortError" });
-		await advance(1_000);
-		controller.abort();
-		await outcome;
-		expect(waits.at(-1)).toBeUndefined();
-		// The aborted request took no slot: the next one waits only for the first send.
-		const next = windows.admit("p", 1);
-		await advance(REQUEST_RATE_WINDOW_MS - 1_000);
-		expect(await next).toBe(REQUEST_RATE_WINDOW_MS - 1_000);
-	});
-
-	it("waits for enough sends to leave when the limit was lowered", async () => {
-		const windows = new RequestRateWindows();
-		for (let i = 0; i < 3; i++) {
-			await windows.admit("p", 3);
-			await advance(1_000);
-		}
-		const start = Date.now();
-		const next = windows.admit("p", 1);
-		// Sends at t-3s, t-2s and t-1s: it needs the newest of them to leave.
-		await advance(REQUEST_RATE_WINDOW_MS - 1_001);
-		let done = false;
-		void next.then(() => (done = true));
-		await advance(0);
-		expect(done).toBe(false);
-		await advance(1);
-		await next;
-		expect(Date.now()).toBe(start + REQUEST_RATE_WINDOW_MS - 1_000);
-	});
-});
-
-describe("the window's edges", () => {
-	it("frees a slot exactly 60 s after its send, not a millisecond before", async () => {
-		const windows = new RequestRateWindows();
-		await windows.admit("p", 1);
-		let second = false;
-		const held = windows.admit("p", 1).then(() => (second = true));
-		await advance(REQUEST_RATE_WINDOW_MS - 1);
-		expect(second).toBe(false);
-		await advance(1);
-		await held;
-		expect(second).toBe(true);
-	});
-
-	it("never lets concurrent sends past the limit in any 60 s span", async () => {
-		const windows = new RequestRateWindows();
-		const sentAt: number[] = [];
-		const all = Array.from({ length: 10 }, () => windows.admit("p", 3).then(() => sentAt.push(Date.now())));
-		await advance(REQUEST_RATE_WINDOW_MS * 4);
-		await Promise.all(all);
-		expect(sentAt).toHaveLength(10);
-		for (const at of sentAt) {
-			expect(sentAt.filter((other) => other >= at && other < at + REQUEST_RATE_WINDOW_MS).length).toBeLessThanOrEqual(
-				3,
-			);
-		}
-	});
-
-	it("never lets a background send take the last slot, also with a limit of 1", async () => {
-		const windows = new RequestRateWindows();
-		const background = { requestPriority: "background" as const };
-		await expect(windows.admit("one", 1, background)).rejects.toMatchObject({ name: "ThroughputShedError" });
-		// A shed send takes nothing: the user's request still goes at once.
-		expect(await windows.admit("one", 1)).toBe(0);
-	});
-
-	it("counts a compaction summary like any send, and never sheds it", async () => {
-		const windows = new RequestRateWindows();
-		const compaction = { requestPriority: "compaction" as const };
-		expect(await windows.admit("c", 2, compaction)).toBe(0);
-		expect(await windows.admit("c", 2, compaction)).toBe(0);
-		let third = false;
-		const held = windows.admit("c", 2, compaction).then(() => (third = true));
-		await advance(REQUEST_RATE_WINDOW_MS - 1);
-		expect(third).toBe(false);
-		await advance(1);
-		await held;
-	});
-
-	it("keeps a process's windows to itself, as a subagent's separate process has its own", async () => {
-		const parent = new RequestRateWindows();
-		const subagent = new RequestRateWindows();
-		await parent.admit("p", 1);
-		expect(await subagent.admit("p", 1)).toBe(0);
-	});
-
-	it("gives back a slot that was taken, so a send that never went out costs none", async () => {
-		const windows = new RequestRateWindows();
-		const slot = await windows.take("p", 1);
-		slot.release();
-		slot.release();
-		expect(await windows.admit("p", 1)).toBe(0);
-	});
-});
-
-describe("a slot taken for a send that is stopped before it goes out", () => {
-	it("is given back when a later step of the first send throws, as the throughput gate's abort does", async () => {
-		const windows = new RequestRateWindows();
-		const step = requestRateStep(model("leak"), undefined, { session: 1 }, windows);
-		const stopped = step.wrap<SimpleStreamOptions>({
-			onPayload: async () => {
-				throw new Error("aborted in the throughput wait");
-			},
-		});
-		await expect(stopped.onPayload?.({}, model("leak"))).rejects.toThrow("aborted");
-		expect(await windows.admit("leak", 1)).toBe(0);
-	});
-
-	it("is given back when a later step of a transport retry throws", async () => {
-		const windows = new RequestRateWindows();
-		const step = requestRateStep(model("leak-retry"), undefined, { session: 2 }, windows);
-		const hooks = step.wrap<SimpleStreamOptions>({
-			onTransportRetry: async () => {
-				throw new Error("aborted");
-			},
-		});
-		await hooks.onPayload?.({}, model("leak-retry"));
-		await expect(hooks.onTransportRetry?.()).rejects.toThrow("aborted");
-		expect(await windows.admit("leak-retry", 2)).toBe(0);
-		await expect(windows.admit("leak-retry", 2, { requestPriority: "background" })).rejects.toBeDefined();
-	});
-});
-
 describe("the limit a model gets", () => {
 	const provider: ModelsJsonProvider = {
 		requestsPerMinute: 5,
@@ -244,8 +55,10 @@ describe("the limit a model gets", () => {
 		const settings = SettingsManager.inMemory({});
 		settings.applyOverrides({ requestsPerMinute: -1 });
 		expect(settings.getRequestsPerMinute()).toBe(20);
+		expect(settings.hasRequestsPerMinute()).toBe(false);
 		settings.applyOverrides({ requestsPerMinute: 7 });
 		expect(settings.getRequestsPerMinute()).toBe(7);
+		expect(settings.hasRequestsPerMinute()).toBe(true);
 		settings.applyOverrides({ requestsPerMinute: 0 });
 		expect(settings.getRequestsPerMinute()).toBe(0);
 		// The runtime reads the setting for each request: model > modelOverrides > provider > setting.
@@ -285,7 +98,32 @@ describe("the limit a model gets", () => {
 			configuredRequestsPerMinute({ requestsPerMinute: 5, models: [{ id: "x", requestsPerMinute: 0 }] }, "x"),
 		).toBe(0);
 	});
+
+	it("reads a rate group from the model, its override or its provider, in that order", () => {
+		const grouped: ModelsJsonProvider = {
+			rateGroup: "all",
+			models: [{ id: "own", rateGroup: "mine" }],
+			modelOverrides: { builtin: { rateGroup: "builtins" } },
+		};
+		expect(configuredRateGroup(grouped, "own")).toBe("mine");
+		expect(configuredRateGroup(grouped, "builtin")).toBe("builtins");
+		expect(configuredRateGroup(grouped, "other")).toBe("all");
+		expect(configuredRateGroup(undefined, "x")).toBeUndefined();
+	});
 });
+
+const HASH_K = createHash("sha256").update("k").digest("hex").slice(0, 12);
+/** The path tests share the agent database, so each run paces its own providers. */
+const RUN = randomUUID();
+const OK = { stopReason: "stop" } as const;
+const pacerOf = (store = memoryPacingStore()) =>
+	new RequestPacer(
+		() => store,
+		Date.now,
+		() => 0,
+	);
+const send = (step: ReturnType<typeof requestRateStep>, credential?: string, upstream: SimpleStreamOptions = {}) =>
+	step.wrap<SimpleStreamOptions>(upstream, credential).onPayload?.({}, model("p"));
 
 describe("the physical request path", () => {
 	function setup(
@@ -348,79 +186,64 @@ describe("the physical request path", () => {
 		return { send, sent };
 	}
 
-	it("passes 12 requests, holds the 13th for the window and adds the wait to the trace", async () => {
-		const { send, sent } = setup(() => 12);
-		const provider = `rate-path-${process.pid}-a`;
+	it("passes the burst, holds the next send for its pace and adds the wait to the trace", async () => {
+		const { send, sent } = setup(() => 20);
+		const provider = `rate-path-${RUN}-a`;
 		const start = Date.now();
-		for (let i = 0; i < 12; i++) await send(provider);
-		expect(sent).toHaveLength(12);
+		for (let i = 0; i < 2; i++) await send(provider);
+		expect(sent).toHaveLength(2);
 		const waits: (RequestRateWait | undefined)[] = [];
-		const thirteenth = send(provider, { onCooldownWait: (wait) => waits.push(wait) });
-		await advance(REQUEST_RATE_WINDOW_MS - 1);
-		expect(sent).toHaveLength(12);
+		const third = send(provider, { onCooldownWait: (wait) => waits.push(wait) });
+		await advance(2_999);
+		expect(sent).toHaveLength(2);
 		await advance(1);
-		const result = await thirteenth;
-		expect(sent).toHaveLength(13);
-		expect(Date.now()).toBe(start + REQUEST_RATE_WINDOW_MS);
-		expect(result.requestTrace?.throughput?.gateWaitMs).toBe(REQUEST_RATE_WINDOW_MS);
-		expect(waits).toEqual([{ provider, until: start + REQUEST_RATE_WINDOW_MS }, undefined]);
+		const result = await third;
+		expect(sent).toHaveLength(3);
+		expect(Date.now()).toBe(start + 3_000);
+		expect(result.requestTrace?.throughput?.gateWaitMs).toBe(3_000);
+		expect(waits).toEqual([{ provider, until: start + 3_000 }, undefined]);
 	});
 
 	it("counts transport retries as sends", async () => {
-		const { send, sent } = setup(() => 4, 1);
-		const provider = `rate-path-${process.pid}-b`;
+		const { send, sent } = setup(() => 20, 1);
+		const provider = `rate-path-${RUN}-b`;
 		await send(provider);
-		await send(provider);
-		expect(sent).toHaveLength(4);
-		const third = send(provider);
+		expect(sent).toHaveLength(2);
+		const second = send(provider);
 		await advance(0);
+		expect(sent).toHaveLength(2);
+		await advance(6_000);
+		await second;
 		expect(sent).toHaveLength(4);
-		await advance(REQUEST_RATE_WINDOW_MS);
-		await third;
-		expect(sent).toHaveLength(6);
 	});
 
 	it("counts a retry once when the transport builds the payload again for it", async () => {
-		const { send, sent } = setup(() => 4, 1, true);
-		const provider = `rate-path-${process.pid}-c`;
+		const { send, sent } = setup(() => 20, 1, true);
+		const provider = `rate-path-${RUN}-c`;
 		await send(provider);
-		await send(provider);
+		expect(sent).toHaveLength(2);
+		const second = send(provider);
+		await advance(6_000);
+		await second;
 		expect(sent).toHaveLength(4);
-		const third = send(provider);
-		await advance(0);
-		expect(sent).toHaveLength(4);
-		await advance(REQUEST_RATE_WINDOW_MS);
-		await third;
-		expect(sent).toHaveLength(6);
 	});
 
 	it("does not limit with 0 or with no limit known, and keeps providers apart", async () => {
-		const off = setup(() => 0);
-		for (let i = 0; i < 30; i++) await off.send(`rate-path-${process.pid}-c`);
-		expect(off.sent).toHaveLength(30);
-		const none = setup(() => undefined);
-		for (let i = 0; i < 30; i++) await none.send(`rate-path-${process.pid}-d`);
-		expect(none.sent).toHaveLength(30);
-		const two = setup(() => 1);
-		await two.send(`rate-path-${process.pid}-e`);
-		await two.send(`rate-path-${process.pid}-f`);
-		expect(two.sent).toHaveLength(2);
-	});
-
-	it("picks up a changed limit on the next request", async () => {
-		let limit = 1;
-		const { send, sent } = setup(() => limit);
-		const provider = `rate-path-${process.pid}-h`;
-		await send(provider);
-		limit = 3;
-		await send(provider);
-		await send(provider);
-		expect(sent).toHaveLength(3);
+		const { send, sent } = setup((model) =>
+			model.provider.endsWith("-off") ? 0 : model.provider.endsWith("-none") ? undefined : 1,
+		);
+		for (let i = 0; i < 30; i++) {
+			await send(`rate-path-${RUN}-off`);
+			await send(`rate-path-${RUN}-none`);
+		}
+		expect(sent).toHaveLength(60);
+		await send(`rate-path-${RUN}-x`);
+		expect(sent).toHaveLength(61);
 	});
 
 	it("sheds a background request when only the last slot is left, and counts a compaction summary", async () => {
-		const { send, sent } = setup(() => 2);
-		const provider = `rate-path-${process.pid}-i`;
+		const { send, sent } = setup(() => 20);
+		const provider = `rate-path-${RUN}-i`;
 		await send(provider, { requestPriority: "compaction" } as never);
 		const shed = await send(provider, { requestPriority: "background" } as never);
 		expect(shed.stopReason).not.toBe("stop");
@@ -430,8 +253,9 @@ describe("the physical request path", () => {
 	});
 
 	it("rejects a request aborted while it waits", async () => {
-		const { send, sent } = setup(() => 1);
-		const provider = `rate-path-${process.pid}-g`;
+		const { send, sent } = setup(() => 20);
+		const provider = `rate-path-${RUN}-g`;
+		await send(provider);
 		await send(provider);
 		const controller = new AbortController();
 		const held = send(provider, { signal: controller.signal });
@@ -439,29 +263,167 @@ describe("the physical request path", () => {
 		controller.abort();
 		const result = await held;
 		expect(result.stopReason).toBe("aborted");
-		expect(sent).toHaveLength(1);
+		expect(sent).toHaveLength(2);
 	});
 });
 
 describe("the step", () => {
 	it("takes a slot for each wrapped send, so a rerun with a renewed key counts", async () => {
-		const windows = new RequestRateWindows();
-		const step = requestRateStep(model("renew"), undefined, { session: 1 }, windows);
-		const send = () => step.wrap<SimpleStreamOptions>({}).onPayload?.({}, model("renew"));
-		await send();
-		let second = false;
-		const rerun = Promise.resolve(send()).then(() => (second = true));
-		await advance(REQUEST_RATE_WINDOW_MS - 1);
-		expect(second).toBe(false);
+		const step = requestRateStep(model("p"), undefined, { rpm: 20 }, pacerOf());
+		await send(step);
+		await send(step);
+		let third = false;
+		const rerun = Promise.resolve(send(step)).then(() => (third = true));
+		await advance(2_999);
+		expect(third).toBe(false);
 		await advance(1);
 		await rerun;
-		expect(second).toBe(true);
+	});
+
+	it("gives the slot back when a later step of the send throws", async () => {
+		const pacer = pacerOf();
+		const step = requestRateStep(model("p"), undefined, { rpm: 5 }, pacer);
+		const stopped = step.wrap<SimpleStreamOptions>({
+			onPayload: async () => {
+				throw new Error("aborted in the throughput wait");
+			},
+		});
+		await expect(stopped.onPayload?.({}, model("p"))).rejects.toThrow("aborted");
+		const next = requestRateStep(model("p"), undefined, { rpm: 5 }, pacer);
+		const start = Date.now();
+		await send(next);
+		expect(Date.now()).toBe(start);
+	});
+
+	it("gives the slot back when a later step of a transport retry throws", async () => {
+		const pacer = pacerOf();
+		const step = requestRateStep(model("p"), undefined, { rpm: 60 }, pacer);
+		const hooks = step.wrap<SimpleStreamOptions>({
+			onTransportRetry: async () => {
+				throw new Error("aborted");
+			},
+		});
+		await hooks.onPayload?.({}, model("p"));
+		await expect(hooks.onTransportRetry?.()).rejects.toThrow("aborted");
+		// The burst of 5 holds the first send and four more: the failed retry's slot was given back.
+		const start = Date.now();
+		for (let i = 0; i < 4; i++) await send(requestRateStep(model("p"), undefined, { rpm: 60 }, pacer));
+		expect(Date.now()).toBe(start);
+	});
+
+	it("keys by provider, model and a hash of the credential, never the credential", async () => {
+		const store = memoryPacingStore();
+		const pacer = pacerOf(store);
+		const step = (id: string, group?: string) => requestRateStep(model("p", id), undefined, { rpm: 1, group }, pacer);
+		const on = (s: ReturnType<typeof step>, credential: string, id = "m") =>
+			s.wrap<SimpleStreamOptions>({}, credential).onPayload?.({}, model("p", id));
+		await on(step("a"), "sk-secret-1", "a");
+		// A different model and a different credential are separate budgets: neither waits.
+		const start = Date.now();
+		await on(step("b"), "sk-secret-1", "b");
+		await on(step("a"), "sk-secret-2", "a");
+		expect(Date.now()).toBe(start);
+		const same = on(step("a"), "sk-secret-1", "a");
+		await advance(0);
+		expect(Date.now()).toBe(start);
+		await advance(60_000);
+		await same;
+		expect(JSON.stringify([...store.keys()])).not.toContain("secret");
+	});
+
+	it("shares one budget across the models of a rate group", async () => {
+		const pacer = pacerOf();
+		const grouped = (id: string) => requestRateStep(model("p", id), undefined, { rpm: 1, group: "g" }, pacer);
+		await send(grouped("a"), "k");
+		let second = false;
+		const held = Promise.resolve(send(grouped("b"), "k")).then(() => (second = true));
+		await advance(59_999);
+		expect(second).toBe(false);
+		await advance(1);
+		await held;
+	});
+
+	it("halves the pace once per attempt on a rate limit, and recovers with successes", async () => {
+		const pacer = pacerOf();
+		const step = requestRateStep(model("p"), undefined, { rpm: 20 }, pacer);
+		const hooks = step.wrap<SimpleStreamOptions>({}, "k");
+		await hooks.onPayload?.({}, model("p"));
+		await hooks.onRateLimit?.(undefined);
+		await hooks.onRateLimit?.(undefined);
+		expect(pacer.scale("p/m/" + HASH_K)).toBe(0.5);
+		for (let i = 0; i < 5; i++) step.observer.onResult?.({ ...OK } as never);
+		expect(pacer.scale("p/m/" + HASH_K)).toBe(0.6);
+	});
+
+	it("treats a usage-limit or spend-cap 429 as final: no throttle", async () => {
+		const pacer = pacerOf();
+		const step = requestRateStep(model("p"), undefined, { rpm: 20 }, pacer);
+		step.wrap<SimpleStreamOptions>({}, "k");
+		step.observer.onResult?.({
+			stopReason: "error",
+			errorMessage: "429 You exceeded your current quota, check your plan and billing details",
+		} as never);
+		expect(pacer.scale("p/m/" + HASH_K)).toBe(1);
+		step.observer.onResult?.({
+			stopReason: "error",
+			errorMessage: "429 Too Many Requests: rate limit exceeded",
+		} as never);
+		expect(pacer.scale("p/m/" + HASH_K)).toBe(0.5);
+	});
+
+	it("blocks on a response with no requests remaining until its reset, and honors Retry-After", async () => {
+		const pacer = pacerOf();
+		const step = requestRateStep(model("p"), undefined, { rpm: 600 }, pacer);
+		const hooks = step.wrap<SimpleStreamOptions>({}, "k");
+		await hooks.onResponse?.(
+			{
+				status: 200,
+				headers: { "x-ratelimit-remaining-requests": "0", "x-ratelimit-reset-requests": "20s", "retry-after": "30" },
+			},
+			model("p"),
+		);
+		let sent = false;
+		const held = Promise.resolve(hooks.onPayload?.({}, model("p"))).then(() => (sent = true));
+		await advance(29_999);
+		expect(sent).toBe(false);
+		await advance(1);
+		await held;
+	});
+
+	it("ignores the rate-limit headers of a spend-cap 429, and keeps those of a rate-limit 429", async () => {
+		const spendCap = {
+			status: 429,
+			headers: { "x-ratelimit-remaining-requests": "0", "x-ratelimit-reset-requests": "20s", "retry-after": "30" },
+		};
+		for (const [errorMessage, blocked] of [
+			["429 You exceeded your current quota, check your plan and billing details", false],
+			["429 Too Many Requests: rate limit exceeded", true],
+		] as const) {
+			const step = requestRateStep(model("p", errorMessage), undefined, { rpm: 600 }, pacerOf());
+			const hooks = step.wrap<SimpleStreamOptions>({}, "k");
+			await hooks.onResponse?.(spendCap, model("p"));
+			step.observer.onResult?.({ stopReason: "error", errorMessage } as never);
+			const start = Date.now();
+			let sent = false;
+			const held = Promise.resolve(hooks.onPayload?.({}, model("p"))).then(() => (sent = true));
+			await advance(0);
+			expect(sent).toBe(!blocked);
+			expect(Date.now()).toBe(start);
+			if (blocked) {
+				await advance(30_000);
+				await held;
+			}
+		}
 	});
 
 	it("leaves hooks that were not set to the upstream", async () => {
-		const step = requestRateStep(model("p"), undefined, { session: 0 }, new RequestRateWindows());
+		const step = requestRateStep(model("p"), undefined, { rpm: 0 }, pacerOf());
 		const onResponse = vi.fn();
-		const hooks = step.wrap({ onResponse } as never) as { onResponse: unknown };
-		expect(hooks.onResponse).toBe(onResponse);
+		const hooks = step.wrap({ onResponse } as never);
+		await (hooks as { onResponse: (r: unknown, m: unknown) => Promise<void> }).onResponse(
+			{ status: 200, headers: {} },
+			model("p"),
+		);
+		expect(onResponse).toHaveBeenCalledOnce();
 	});
 });

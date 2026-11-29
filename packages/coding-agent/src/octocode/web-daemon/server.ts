@@ -76,6 +76,10 @@ export interface DaemonServerOptions {
 	security?: ConfigRoutes["security"];
 	/** Applies a validated `POST /api/admin/config/security` approve, deny or forget. */
 	writeSecurity?: ConfigRoutes["writeSecurity"];
+	/** Lists the research settings (`GET /api/admin/config/research`). */
+	research?: ConfigRoutes["research"];
+	/** Applies a validated `POST /api/admin/config/research` set or unset. */
+	writeResearch?: ConfigRoutes["writeResearch"];
 	/** Lists the External agents panel's runners (`GET /api/admin/config/runners`). */
 	runners?: ConfigRoutes["runners"];
 	/** Applies a validated `POST /api/admin/config/runners` command. */

@@ -3,6 +3,8 @@ import {
 	type BacklogRef,
 	type Closed,
 	type Completion,
+	type ItemReview,
+	type ItemSize,
 	PRIORITIES,
 	type WorkLink,
 } from "@octocodeai/octocode-contracts/backlogs";
@@ -56,6 +58,10 @@ export interface Item {
 	/** The item this one came from, by number (`B<from>`). */
 	from?: number;
 	version: number;
+	/** `quick`: small work its coordinator marked; absent for a standard item. */
+	size?: ItemSize;
+	/** The QA review of the current claim: running since `startedAt`, its rounds and last verdict; absent before any. */
+	review?: ItemReview;
 }
 
 /** Who is acting: the id written as assignee and note author, and for a subagent the sessions of its parent. */

@@ -95,5 +95,3 @@ export async function git(cwd: string, args: readonly string[], options: GitOpti
 /** `git` that resolves to undefined instead of rejecting: for probes whose failure is an answer. */
 export const gitQuiet = (cwd: string, args: readonly string[], options?: GitOptions): Promise<string | undefined> =>
 	git(cwd, args, options).catch(() => undefined);
-
-export { gitSync } from "./git-command.ts";

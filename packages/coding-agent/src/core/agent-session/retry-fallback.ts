@@ -127,7 +127,9 @@ export class SessionFallback {
 		if (reason !== "model")
 			exhausted.set(reason === "credential" ? keyOf(message.provider, "*") : failedKey, Date.now());
 		const candidate = await this.pick(
-			fallbackSelectors(session.settingsManager, message.provider, message.model),
+			fallbackSelectors(session.settingsManager, message.provider, message.model, (provider) =>
+				session.modelRuntime.getProviderBilling(provider),
+			),
 			reason === "model" ? failedKey : undefined,
 			session.settingsManager.getRetryFallbackCooldownMs(),
 		);

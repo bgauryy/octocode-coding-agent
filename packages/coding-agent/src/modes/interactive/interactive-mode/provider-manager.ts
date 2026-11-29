@@ -1,6 +1,5 @@
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { describeProviderSources } from "../../../core/provider-sources/index.ts";
-import type { ProviderSourceEnvironment } from "../../../core/provider-sources/types.ts";
 import { buildProviderSnapshot, type ProviderSnapshot } from "../../../core/provider-view/snapshot.ts";
 import type { PageSection } from "../../../theme/manage-page.ts";
 import { type BadgeState } from "../../../theme/page-kit.ts";
@@ -22,8 +21,10 @@ import { type PageContext, showSignIn } from "./provider-signin.ts";
 import { isRunnerActive } from "../../../octocode/external/runner-selection.ts";
 import { showProviderTemplates } from "./provider-template.ts";
 import { loadModelFiles, modelFileRows, showSourcesPage } from "./provider-sources-page.ts";
+import type { ProviderManagerOptions, ProviderPart } from "./provider-options.ts";
 import { providerRows } from "./provider-rows.ts";
 import { showPage } from "./provider-ui.ts";
+import { partOfRow, partsSection, runProviderPart } from "./provider-parts.ts";
 
 const SIGN_IN_ROW = "signin";
 const TEMPLATE_ROW = "template";
@@ -31,16 +32,7 @@ const EXTERNAL_ROW = "external";
 const ADVANCED_ROW = "advanced";
 const TEST_ALL_ROW = "test-all";
 
-export interface ProviderManagerOptions {
-	/** Where to look for sources and detected tools; tests point it at a temporary home. */
-	sourceEnvironment?: ProviderSourceEnvironment;
-	/** Close after the named provider's page instead of continuing to the list; the caller shows its own list. */
-	detailOnly?: boolean;
-	/** Why the page opened by itself (no usable model at start): shown in the title, with `+ Provider` focused. */
-	intro?: string;
-	/** Keys that close the page that opened by itself, each handed on (a `/` typed at start goes to the editor); `note` says so on the page. */
-	introClosesOn?: { test(data: string): boolean; onClosed(data: string): void; note: string };
-}
+export type { ProviderManagerOptions } from "./provider-options.ts";
 
 /** Opens `/providers` from outside a command (a reopen, the start with no model): a failure is shown, and the session stays usable. */
 export function openProviderManager(
@@ -62,6 +54,12 @@ export async function showProviderManager(
 	query = "",
 	options: ProviderManagerOptions = {},
 ): Promise<void> {
+	// A command that names a part (/models, /effort) opens it first; closing it lands on the home page.
+	if (options.part) {
+		const { part, ...later } = options;
+		await runProviderPart(host, part, later);
+		return showProviderManager(host, query, later);
+	}
 	const wanted = query.trim().toLowerCase();
 	const ctx: PageContext = {
 		host,
@@ -147,6 +145,7 @@ export async function showProviderManager(
 					},
 				],
 			},
+			partsSection(options.runNative !== undefined),
 			...(rows.available.length ? [{ heading: "Available", rows: rows.available }] : []),
 			...(rows.off.length ? [{ heading: "Off", rows: rows.off }] : []),
 			runnerSection(runners, settingsManager.getExternalAgents(), settingsManager.getEnabledExternalAgents()),
@@ -216,6 +215,8 @@ export async function showProviderManager(
 				const entry = picked ? entries[labels.indexOf(picked)] : undefined;
 				if (entry) result = await openRunner(entry.id);
 				else if (picked === OWN_AGENT_LABEL) await addExternalModel(host);
+			} else if (partOfRow(choice.id)) {
+				await runProviderPart(host, partOfRow(choice.id) as ProviderPart, options);
 			} else if (choice.id === TEST_ALL_ROW) {
 				await testAllProviders(host);
 			} else if (choice.id === ADVANCED_ROW)

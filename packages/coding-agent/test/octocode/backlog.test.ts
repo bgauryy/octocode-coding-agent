@@ -424,7 +424,7 @@ describe("backlog tool", () => {
 				note: "fixed; yarn test passes",
 			}),
 		).toMatch(
-			/^Updated B1 \[done p2\] v\d+\nSummary: Implemented\nVerification: passed: Focused check passed\nQA: not run\nReceipt: none attached; no fresh passing check ran with verify: true in this session\.$/,
+			/^Updated B1 \[done p2\] v\d+\nSummary: Implemented\nVerification: passed: Focused check passed\nQA: no reviewer in this session\nReceipt: none attached; no fresh passing check ran with verify: true in this session\.$/,
 		);
 		expect(t.tool.executionMode).toBeUndefined();
 		expect(t.tool.parameters.properties.op.enum).toEqual(["get", "claim", "note", "done", "close", "step"]);
@@ -516,10 +516,10 @@ describe("backlog tool", () => {
 		});
 		workspaceStore(parent.cwd).update("B1", { state: "ongoing" }, { id: "parent-session" });
 		const sub = setup({ isSubagent: true, agentId: "general-1", parentSession: "parent-session" });
-		// A child gets the work operations only: it never declares `backlogPlan` (its coordinator files follow-ups).
-		expect(sub.tool.parameters.properties.op.enum).toEqual(["get", "claim", "note", "done", "close", "step"]);
-		expect(sub.tool.parameters).toEqual(parent.tool.parameters);
-		expect(sub.tool.parameters.properties).not.toHaveProperty("state");
+		// A child declares only get, note and step: it never declares `backlogPlan` (its coordinator files follow-ups) and
+		// its other ops are still accepted, so the store's refusal names the coordinator.
+		expect(sub.tool.parameters.properties.op.enum).toEqual(["get", "note", "step"]);
+		expect(Object.keys(sub.tool.parameters.properties)).toEqual(["op", "id", "note"]);
 		expect(sub.plan.defaultActive).toBe(false);
 		expect(parent.plan.defaultActive).toBe(true);
 		// The description is the same for every role (it leads the cached prefix); the limits are in the refusals below.
@@ -554,7 +554,8 @@ describe("backlog tool", () => {
 		await expect(sub.call({ op: "edit", items: [{ id: "B1", dependsOn: ["B2"] }] })).rejects.toThrow(
 			/only the state and notes/,
 		);
-		expect(sub.tool.parameters.properties).toHaveProperty("completion");
+		// A child does not declare a completion: its coordinator finishes the item.
+		expect(sub.tool.parameters.properties).not.toHaveProperty("completion");
 		// Links are a `backlogPlan` entry's field, never a top-level one of `backlog`.
 		expect(sub.tool.parameters.properties).not.toHaveProperty("links");
 		await expect(

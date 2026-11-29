@@ -6,7 +6,7 @@
  * - `octocode --mode json "prompt"` - JSON event stream
  */
 
-import type { AssistantMessage, ImageContent } from "@octocodeai/octocode-ai";
+import type { AssistantMessage, PromptAttachment } from "@octocodeai/octocode-ai";
 import type { AgentSessionEvent, RunOutcome } from "../core/agent-session.ts";
 import type { AgentSessionRuntime } from "../core/agent-session-runtime.ts";
 import { offlineRetryText } from "../core/agent-session/model-wait.ts";
@@ -30,7 +30,7 @@ export interface PrintModeOptions {
 	/** First message to send (may contain @file content) */
 	initialMessage?: string;
 	/** Images to attach to the initial message */
-	initialImages?: ImageContent[];
+	initialImages?: PromptAttachment[];
 }
 
 /**

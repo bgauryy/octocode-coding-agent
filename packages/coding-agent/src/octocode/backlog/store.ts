@@ -99,6 +99,14 @@ export class BacklogStore {
 		return dbStamp(this.agentDb().file);
 	}
 
+	/**
+	 * Moves only when this workspace's backlog rows change (every write to them appends an audit row), not on a heartbeat or
+	 * another table's write: a viewer re-reads the board when it differs.
+	 */
+	get backlogRevision(): string {
+		return String(backlog.cursor(this.db, this.repo));
+	}
+
 	/** The database holding this board: its workspace's file. */
 	get agent(): AgentDb {
 		return this.agentDb();
@@ -269,6 +277,19 @@ export class BacklogStore {
 			}
 		}
 		return released;
+	}
+
+	/**
+	 * Marks a QA review of `item` as running and returns its round in the current claim. The item keeps its state and
+	 * version: releasers read the marker (`isUnderReview`), and the holder's copy stays current.
+	 */
+	startReview(item: Pick<Item, "rowId">, signal?: AbortSignal): Promise<number> {
+		return this.transactionWhenReady(() => backlog.startReview(this.db, item.rowId, this.now()), signal);
+	}
+
+	/** Ends the review marker of `item`, recording `verdict` when the reviewer gave one. */
+	endReview(item: Pick<Item, "rowId">, verdict?: string): Promise<void> {
+		return this.transactionWhenReady(() => backlog.endReview(this.db, item.rowId, verdict ?? null));
 	}
 
 	/** `assignee` when it is a session whose process still runs, else undefined (a finished session's claim can be taken over). */

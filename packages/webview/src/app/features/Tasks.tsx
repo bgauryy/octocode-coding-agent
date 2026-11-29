@@ -1,4 +1,6 @@
 import type { BacklogTask } from "@octocodeai/octocode-contracts/backlogs";
+import type { ItemSpend } from "@octocodeai/octocode-contracts/snapshot";
+import { taskSpendText } from "./ItemMetrics.tsx";
 import type { ReactNode } from "react";
 import type { HierarchyControls } from "../extension.ts";
 import type { BacklogIndex } from "../model/backlog.ts";
@@ -6,7 +8,7 @@ import { rollup, rollupText, TASK_STATE_TITLES, sessionGroups, taskTallyText } f
 import { cx, Section } from "../ui/primitives.tsx";
 
 /** One task: its state mark, reference, goal and reason; `children` holds the edit controls on a live page. */
-function TaskRow({ task, children }: { task: BacklogTask; children?: ReactNode }) {
+function TaskRow({ task, spend, children }: { task: BacklogTask; spend?: ItemSpend; children?: ReactNode }) {
 	return (
 		<span className={cx("task-line", `task-${task.state}`)}>
 			<span className="task-state" title={TASK_STATE_TITLES[task.state]}>
@@ -18,6 +20,7 @@ function TaskRow({ task, children }: { task: BacklogTask; children?: ReactNode }
 			{task.reason && <span className="muted task-reason"> — {task.reason}</span>}
 			{task.result && <span className="muted task-result">Result: {task.result}</span>}
 			{task.assignee && task.state === "ongoing" && <span className="muted"> · {task.assignee}</span>}
+			{spend && <span className="muted task-spend">{taskSpendText(spend)}</span>}
 			{children}
 		</span>
 	);
@@ -28,16 +31,21 @@ export function TaskList({
 	tasks,
 	TaskTools,
 	label,
+	spend,
 }: {
 	tasks: readonly BacklogTask[];
 	TaskTools?: HierarchyControls["TaskTools"];
 	label: string;
+	/** Spend booked to each task, by task ref. */
+	spend?: Readonly<Record<string, ItemSpend>>;
 }) {
 	return (
 		<ul className="task-list" aria-label={label}>
 			{tasks.map((task) => (
 				<li key={task.ref}>
-					<TaskRow task={task}>{TaskTools ? <TaskTools task={task} siblings={tasks} /> : null}</TaskRow>
+					<TaskRow task={task} spend={spend?.[task.ref]}>
+						{TaskTools ? <TaskTools task={task} siblings={tasks} /> : null}
+					</TaskRow>
 				</li>
 			))}
 		</ul>

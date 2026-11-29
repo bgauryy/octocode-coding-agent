@@ -83,7 +83,7 @@ describe("/trust page", () => {
 		const other = path.join(root, "other");
 		fs.mkdirSync(other);
 		grantFolder(other, "folder", { source: "command", surface: "cli" }, options);
-		const t = pages([[KEY.enter], [KEY.enter], [KEY.escape]]);
+		const t = pages([[KEY.down, KEY.down, KEY.enter], [KEY.enter], [KEY.escape]]);
 		t.answers.push("Remove");
 		const ctx = {
 			cwd: app,
@@ -128,7 +128,7 @@ const memory = (id: number, title: string, extra: Partial<Memory> = {}): Memory 
 
 describe("/memory pages", () => {
 	it("groups memories by section with an Add row and opens one on Enter", async () => {
-		const t = pages([[KEY.enter]]);
+		const t = pages([[KEY.down, KEY.enter]]);
 		const ctx = { ui: t.ui } as unknown as CommandContext;
 		const id = await memoryListPage(
 			ctx,
@@ -136,7 +136,7 @@ describe("/memory pages", () => {
 			"Memories (auto on)",
 		);
 		expect(id).toBe("1");
-		expect(t.screens[0]).toMatch(/Pinned[\s\S]*M1 +Pinned one[\s\S]*Workspace[\s\S]*M2 +Second[\s\S]*\+ Add a memory/);
+		expect(t.screens[0]).toMatch(/\+ Add a memory[\s\S]*Pinned[\s\S]*M1 +Pinned one[\s\S]*Workspace[\s\S]*M2 +Second/);
 		expect(t.screens[0]).toMatch(/enter open · \S+ close/);
 	});
 

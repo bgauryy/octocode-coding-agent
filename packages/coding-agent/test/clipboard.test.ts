@@ -21,13 +21,13 @@ const mocks = vi.hoisted(() => ({
 			) => Promise<Buffer | undefined>
 		>(),
 	platform: vi.fn<() => NodeJS.Platform>(),
-	passthrough: vi.fn<() => boolean>(),
+	passthrough: vi.fn<() => Promise<boolean>>(),
 }));
 vi.mock("@octocodeai/octocode-tui", () => ({ getNativeClipboard: mocks.getNativeClipboard }));
 vi.mock("../src/utils/clipboard-command.ts", () => ({ runClipboardCommand: mocks.command }));
 vi.mock("@octocodeai/octocode-tui/multiplexer", async () => ({
 	...(await vi.importActual<typeof Multiplexer>("@octocodeai/octocode-tui/multiplexer")),
-	tmuxPaneAllowsPassthrough: mocks.passthrough,
+	tmuxPaneAllowsPassthroughAsync: mocks.passthrough,
 }));
 vi.mock("node:os", async () => ({
 	...(await vi.importActual<typeof OsModule>("node:os")),
@@ -341,9 +341,9 @@ describe("copyToClipboard", () => {
 		mocks.clipboard.setText.mockRejectedValue(new Error("native failed"));
 		mocks.command.mockResolvedValue(undefined);
 		const encoded = Buffer.from("hello").toString("base64");
-		mocks.passthrough.mockReturnValue(true);
+		mocks.passthrough.mockResolvedValue(true);
 		await copyToClipboard("hello");
-		mocks.passthrough.mockReturnValue(false);
+		mocks.passthrough.mockResolvedValue(false);
 		await copyToClipboard("hello");
 		expect(osc52Writes).toEqual([`\x1bPtmux;\x1b\x1b]52;c;${encoded}\x07\x1b\\`, `\x1b]52;c;${encoded}\x07`]);
 	});

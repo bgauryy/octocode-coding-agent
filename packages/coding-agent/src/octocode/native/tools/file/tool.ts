@@ -88,7 +88,7 @@ export function registerFileTool(
 					label: "File",
 					promptSnippet: renderPrompt("tools/file/snippet.md"),
 					description:
-						"Send queries or one Codex patch. Group a file's replacements in edits: [{oldText,newText}], matched against the original. Write creates or replaces a whole file. Read existing files before write or delete. Queries continue after execution errors. A patch checks all changes first and stops on failure. /rewind restores changes.",
+						"Give exactly one of `queries` or `patch`. Group a file's replacements in edits: [{oldText,newText}], matched against the original. Write creates or replaces a whole file. Queries continue after execution errors. A patch checks all changes first and stops on failure. /rewind restores changes.",
 					promptGuidelines: renderPrompt("tools/file/guidelines.md", { readOnly: readOnlyRole() })
 						.split("\n")
 						.filter(Boolean),

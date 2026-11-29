@@ -133,7 +133,7 @@ describe("browser MCP server in a subagent", () => {
 		expect(desktop?.prompt).toMatch(/report `blocked`/);
 		expect(desktop?.linger).toBeGreaterThan(0);
 		// One small image is read inline (an extra request costs more).
-		expect(desktop?.prompt).toMatch(/attach one small screenshot \(`include_screenshot: true`\)/);
+		expect(desktop?.prompt).toMatch(/attach one small screenshot with `include_screenshot: true`/);
 		// Every specialist but lean gets the research server.
 		expect(desktop?.tools).toMatch(/mcp__octocode__\*/);
 		// The two cheap habits the live runs lacked: the menu quit's argument shape, and a quit confirmed by the pid's windows.

@@ -3,6 +3,7 @@ import { ownerAlive } from "../shared/job-standing.ts";
 import { type Item, parseRef } from "./item.ts";
 import { getItem, list, liveHolder } from "./reads.ts";
 import { taskCounts } from "./tasks/reads.ts";
+import { stepProgress } from "./step-progress.ts";
 
 /**
  * What a line about an item says beyond its own row: the prerequisites still open, its open steps, the children working
@@ -11,7 +12,8 @@ import { taskCounts } from "./tasks/reads.ts";
  */
 export interface ItemMarks {
 	blockedBy?: string[];
-	openSteps?: number;
+	/** Its steps done of those not dropped, while any is open. */
+	steps?: { done: number; total: number };
 	stale?: boolean;
 	openBelow?: string[];
 	/** The children of a live session that work on the item now (`agent` `item`), newest first. */
@@ -64,7 +66,8 @@ export function itemMarks(
 		const blockedBy = [...item.dependsOn.map((ref) => ref.id).filter(open), ...(running.get(item.ref) ?? [])];
 		if (blockedBy.length) mark.blockedBy = blockedBy;
 		const tally = steps[item.ref];
-		if (tally && tally.todo + tally.ongoing > 0) mark.openSteps = tally.todo + tally.ongoing;
+		const progress = stepProgress(tally);
+		if (progress && progress.done < progress.total) mark.steps = progress;
 		if (
 			item.state === "ongoing" &&
 			item.assignee &&

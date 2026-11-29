@@ -34,4 +34,8 @@ Paths are under `packages/`; ✗ marks forbidden imports or responsibilities.
 - One full suite or `check` per machine: respect the host lock. Run builds and full suites in the background with output in `.octocode/agent/tmp/`.
 - Fix tool errors and wrong turns in their owner, or file a backlog item with trigger and evidence.
 
+## Documentation
+
+Docs are for users: they state current behavior, how to use it and why it works that way. Never put backlog ids (`B12`), item or agent names, test counts, eval scores, benchmarks, measurements, proof or change history in docs; those belong in backlog items, reports and commit messages. Planned work is described as planned, without an id.
+
 References: [development and verification](DEVELOPMENT.md), [glossary](packages/coding-agent/docs/GLOSSARY.md), [documentation](packages/coding-agent/docs/index.md), [designs](docs/FEATURES.md), [scripts](scripts/README.md).

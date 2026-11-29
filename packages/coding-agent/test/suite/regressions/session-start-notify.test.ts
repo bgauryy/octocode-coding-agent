@@ -5,6 +5,7 @@ import type { AgentSessionEvent } from "../../../src/core/agent-session.ts";
 import { showLoadedResources } from "../../../src/modes/interactive/interactive-mode/loaded-resources.ts";
 import { rebindCurrentSession } from "../../../src/modes/interactive/interactive-mode/session-binding.ts";
 import { handleReloadCommand } from "../../../src/modes/interactive/interactive-mode/session-commands.ts";
+import { getEditorSlot } from "../../../src/modes/interactive/interactive-mode/dialog-slot.ts";
 import { createFakeHost } from "../../interactive-mode-host.ts";
 import { createUiStore, type UiStore } from "../../../src/modes/interactive/state/store.ts";
 import { initTheme } from "../../../src/theme/theme.ts";
@@ -486,5 +487,45 @@ describe("session_start transient UI", () => {
 		await reloadPromise;
 
 		expect(focused).toBe(editor);
+	});
+	it("leaves a dialog that opened during the reload in place when the reload finishes", async () => {
+		initTheme("dark", false);
+		const editor = {};
+		let focused: unknown;
+		let markWaiting!: () => void;
+		let finishReload!: () => void;
+		const waiting = new Promise<void>((resolve) => {
+			markWaiting = resolve;
+		});
+		const finished = new Promise<void>((resolve) => {
+			finishReload = resolve;
+		});
+		const context = createReloadCommandContext({
+			editor,
+			session: {
+				reload: async (options) => {
+					await options?.beforeSessionStart?.();
+					markWaiting();
+					await finished;
+				},
+			},
+			ui: {
+				setFocus: (component) => {
+					focused = component;
+				},
+			},
+		});
+		const host = createFakeHost(context);
+
+		const reloading = handleReloadCommand(host);
+		await waiting;
+		const dialog = new Container();
+		const lease = getEditorSlot(host).acquire({ cancel: () => {} });
+		lease.mount(dialog);
+		finishReload();
+		await reloading;
+
+		expect(focused).toBe(dialog);
+		expect(lease.isCurrent()).toBe(true);
 	});
 });

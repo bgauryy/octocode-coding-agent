@@ -191,14 +191,14 @@ describe("swarm resume: children of a coordinator that restarted", () => {
 		git(repo, "update-ref", "refs/octocode/general-iso", saved);
 		git(repo, "checkout", "-q", "main");
 		git(repo, "branch", "-q", "-D", "child");
-		const at = { ref: "refs/octocode/general-iso", path: isolatedCheckout(repo).worktreePath!("general-iso") };
+		const at = { ref: "refs/octocode/general-iso", path: isolatedCheckout(repo).worktreePath("general-iso") };
 
 		const worktree = await reopenWorktree(repo, "general-iso", at, undefined, async () => true);
 		expect(worktree.path).toBe(at.path);
 		expect(fs.readFileSync(path.join(at.path, "a.txt"), "utf8")).toBe("child\n");
 		expect(JSON.parse(fs.readFileSync(`${at.path}.json`, "utf8"))).toMatchObject({ owners: [{ pid: process.pid }] });
 		// The worktree's HEAD holds the commit while it runs; the ref comes back when it finishes.
-		expect(isolatedCheckout(repo).refExists!(at.ref)).toBe(false);
+		expect(await isolatedCheckout(repo).refExists(at.ref)).toBe(false);
 
 		fs.writeFileSync(path.join(at.path, "b.txt"), "more\n");
 		const result = await finishWorktree(worktree);

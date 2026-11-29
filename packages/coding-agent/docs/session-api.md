@@ -83,7 +83,7 @@ The model sees a one-line external-message header: the transport (socket: a prog
 
 ### What the sender gets
 
-| Receiving session | `send` without `--wait`                                                                                     | `send --wait`                                          | `sendMessage`                                       |
+| Receiving session | `send` without `--wait`                                                                                     | `send --wait`                                          | `sendMessage`                                                |
 | ----------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------ |
 | Takes it          | `queued`: `turn`, `steer` or `followUp`                                                                     | The run's result                                       | "Sent to `<name>`"                                           |
 | Asks its user     | At once `queued: "waiting-for-user"` and a `key`; repeat the send with that `--key` to wait for the outcome | Waits within `--timeout`, which also closes the dialog | At once "Waiting for `<name>`'s user"; told later if refused |

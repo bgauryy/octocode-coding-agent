@@ -1,6 +1,6 @@
 import { cliStyle } from "../utils/cli-style.ts";
 import { SettingsManager } from "../core/settings-manager.ts";
-import { grantFolder } from "../octocode/trust/grants.ts";
+import { grantFolderWhenReady } from "../octocode/trust/grants.ts";
 import { resolveFolderTrust } from "../octocode/trust/resolve.ts";
 
 export function reportSettingsErrors(settingsManager: SettingsManager, context: string): void {
@@ -36,16 +36,16 @@ export const FOLDER_NOT_TRUSTED_HINT =
  * database decides, as at session start). `--trust` records the grant first, like `octocode --trust`; the command never
  * asks, and an untrusted folder simply has no project scope.
  */
-export function createCommandSettingsManager(options: {
+export async function createCommandSettingsManager(options: {
 	cwd: string;
 	agentDir: string;
 	trust?: boolean;
-}): CommandSettingsResult {
+}): Promise<CommandSettingsResult> {
 	const projectTrustWarnings: string[] = [];
 	let trusted = resolveFolderTrust(options.cwd).state === "trusted";
 	if (!trusted && options.trust) {
 		try {
-			grantFolder(options.cwd, "folder", { source: "flag", surface: "print" });
+			await grantFolderWhenReady(options.cwd, "folder", { source: "flag", surface: "print" });
 			trusted = resolveFolderTrust(options.cwd).state === "trusted";
 		} catch (error) {
 			projectTrustWarnings.push(

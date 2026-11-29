@@ -265,7 +265,6 @@ function settingRows(manager: SettingsManager): ConfigSetting[] {
 	return CONFIG_SETTING_KEYS.map((key) => {
 		if (key === "requestsPerMinute") {
 			const fallback = { value: manager.getRequestsPerMinute(), default: SETTINGS_DEFAULTS.requestsPerMinute };
-			if (validLimit(project[key])) return { key, ...fallback, source: "workspace" };
 			return { key, ...fallback, source: validLimit(global[key]) ? "global" : "default" };
 		}
 		if (project[key] !== undefined) return { key, value: project[key], source: "workspace" };

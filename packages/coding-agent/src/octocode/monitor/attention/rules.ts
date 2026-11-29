@@ -42,8 +42,13 @@ export const ATTENTION_RULES = [
 		settings: ["monitor.idleAgentMinutes"],
 	},
 	{ id: "compaction-prewarm", trigger: "compaction cycle", delivery: "ledger", settings: [] },
-	{ id: "idle-items", trigger: "main session settles", delivery: "wake", settings: [] },
-	{ id: "stalled-item", trigger: "once a minute while children run", delivery: "wake", settings: [] },
+	{ id: "idle-items", trigger: "main session settles", delivery: "wake", settings: ["monitor.idleItemGraceMinutes"] },
+	{
+		id: "stalled-item",
+		trigger: "once a minute while children run",
+		delivery: "wake",
+		settings: ["monitor.stalledItemMinutes"],
+	},
 	{
 		id: "recurring-errors",
 		trigger: "main session settles, at most every 6 hours",

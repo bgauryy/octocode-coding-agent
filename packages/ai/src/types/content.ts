@@ -26,3 +26,11 @@ export interface UnsupportedContent {
 	providerType: string;
 	text: string;
 }
+
+/** A user-attached document, sent natively where the model supports it. */
+export interface DocumentContent {
+	type: "document";
+	data: string; // base64 encoded document bytes
+	mimeType: string; // e.g., "application/pdf"
+	name?: string; // file name shown to the model, e.g. "spec.pdf"
+}

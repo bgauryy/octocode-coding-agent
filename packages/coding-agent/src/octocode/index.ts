@@ -67,6 +67,7 @@ import { envFlag, LEAN_ENV, READ_ONLY_ENV, SUBAGENT_ENV } from "@octocodeai/octo
 import { setCurrentSession } from "./shared/home.ts";
 import { registerTrustCommand } from "./trust/command.ts";
 import { registerSecurityCommand } from "./guard/command.ts";
+import { registerDesignCommand } from "./design/command.ts";
 import "./guard/install.ts";
 import { registerSkills } from "./skills.ts";
 import { registerPromptOptimization } from "./prompt-optimization/register.ts";
@@ -91,6 +92,7 @@ import { connectGuard } from "./compose-guard.ts";
 import { registerCollab } from "./native/tools/coordinate/tool.ts";
 import { registerToolGates } from "./tool-gates.ts";
 import { registerTurnSetup } from "./turn.ts";
+import { registerContextRows } from "./ui/context-row.ts";
 import { registerStallRecorder } from "./profiler/stalls.ts";
 import { registerActivity } from "./ui/activity.ts";
 import { packageVersion, registerUi } from "./ui/chrome.ts";
@@ -182,6 +184,7 @@ export default function octocode(host: FeatureSetup): void {
 		]);
 	});
 	planning.readOnlyShell = planReadOnly;
+	registerContextRows(api);
 	registerLeaveConfirmation(api, { isSubagent, jobs, agents: () => agents, external: () => external });
 	registerCheckpoints(api, checkpoints, (file) => guard.forget(file), commands);
 	registerTeamSessions(api, team, checkpoints, { commands, isSubagent, serving: () => agents?.serving() ?? [] });
@@ -242,6 +245,7 @@ export default function octocode(host: FeatureSetup): void {
 		registerEditor(api, permission);
 		registerTrustCommand(commands);
 		registerSecurityCommand(commands);
+		registerDesignCommand(commands);
 		registerOctocodeCli(api, commands, permission.typed.bind(permission));
 		registerWorktrees(
 			api,
@@ -343,7 +347,7 @@ export default function octocode(host: FeatureSetup): void {
 	// After `registerProcesses`, which titles the process: an alert wakes the session whose title owns its cause.
 	registerMonitor(api, { isSubagent, jobs: () => [...jobs.jobs.values()], notify: hooks.notification });
 	registerMonitorRoom(commands, api);
-	registerUsage(api, commands); // spend by day (every session, children too) and `/usage`
+	registerUsage(api, commands, { isSubagent, agentId: () => team.id }); // spend by day and by backlog item (every session, children too) and `/usage`
 	const externalApi = isSubagent
 		? undefined
 		: registerExternalApi(api, commands, { team, messaging, permission, planning, external: () => external });

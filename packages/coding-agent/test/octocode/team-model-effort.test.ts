@@ -128,9 +128,9 @@ describe("the /agents panel row keeps the effort", () => {
 			theme,
 			150,
 		);
-		// The root row is its name and light: its model and effort are the footer's. A child's role and full route, level
-		// included, are on its detail line, its time at the terminal's edge.
-		expect(lines).toEqual([" 🦑 salty-squid ○", " └ ○ inky-kraken", `${"     main · gpt-5.5:low".padEnd(148)}1m`]);
+		// The root row is its name and light: its model and effort are the footer's. A child's role tag is on its head
+		// row, its time at the terminal's edge; its model and level are on the detail line.
+		expect(lines).toEqual([" 🦑 salty-squid ○", `${" └ ○ inky-kraken [main]".padEnd(148)}1m`, "     gpt-5.5:low"]);
 		expect(lines.join("\n")).not.toMatch(/anthropic\/|openai\//);
 	});
 
@@ -156,14 +156,15 @@ describe("the /agents panel row keeps the effort", () => {
 			theme,
 			150,
 		);
-		// The head row names the agent alone; the line under it says who it is.
-		const head = (id: string) => text.find((line) => line.includes(id))!;
+		// The head row tags the role (and `?` for a runner's own effort); the line under it holds the model and level.
+		const head = (id: string) => text.find((line) => line.includes(id))!.replace(/ +/g, " ");
 		const detail = (id: string) => text[text.findIndex((line) => line.includes(id)) + 1].replace(/ +/g, " ");
-		expect(head("inky-kraken")).toBe(" ├ ○ inky-kraken");
-		expect(detail("inky-kraken")).toBe(" │ implementer · gpt-5.5:low 1m");
-		expect(detail("held-otter")).toBe(" │ implementer 1m");
-		expect(detail("pull-crab")).toBe(" │ implementer:? 1m");
-		expect(detail("codex-heron")).toContain(" implementer:? ");
+		expect(head("inky-kraken")).toBe(" ├ ○ inky-kraken [implementer] 1m");
+		expect(detail("inky-kraken")).toBe(" │ gpt-5.5:low");
+		expect(head("held-otter")).toBe(" ├ ○ held-otter [implementer] 1m");
+		expect(head("pull-crab")).toBe(" ├ ○ pull-crab [implementer:?] 1m");
+		expect(head("codex-heron")).toBe(" └ ○ codex-heron [implementer:?] 1m");
+		expect(detail("codex-heron")).toBe(" gpt-5:high");
 	});
 
 	it("cuts a long model id, never its level", () => {

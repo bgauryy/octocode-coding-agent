@@ -57,7 +57,7 @@ class TaskEvents {
 	private lastStamp: string | undefined;
 	/**
 	 * The board last opened, while what chose it is unchanged: opening registers the workspace (a git probe and a write)
-	 * and ran after every tool result. Changes on the board are still found by `store.revision`.
+	 * and ran after every tool result. Changes on the board are still found by `store.backlogRevision`.
 	 */
 	private opened: { key: string; agent: AgentDb; backlog: Backlog } | undefined;
 
@@ -79,7 +79,7 @@ class TaskEvents {
 		this.opened = undefined;
 		const b = this.open(ctx);
 		if (!b) return;
-		this.lastStamp = b.store.revision;
+		this.lastStamp = b.store.backlogRevision;
 		const snap = backlogQueries.snapshot(b.store.agent.db, b.store.repo);
 		this.cursor = snap.cursor;
 		this.lastLine = taskLine(snap, b.session, [], b.actor.item);
@@ -98,7 +98,7 @@ class TaskEvents {
 		);
 		// Steered into the run (or appended when idle): it starts no turn, so it settles at once.
 		await this.api.session.sendMessage(
-			{ customType: BACKLOG_EVENTS_TYPE, content, display: false },
+			{ customType: BACKLOG_EVENTS_TYPE, content, display: true },
 			{ deliverAs: "steer" },
 		);
 	}
@@ -151,7 +151,7 @@ class TaskEvents {
 		if (this.cursor === undefined) return undefined;
 		const b = this.open(ctx);
 		if (!b) return undefined;
-		const stamp = b.store.revision;
+		const stamp = b.store.backlogRevision;
 		if (stamp === this.lastStamp) return b;
 		this.lastStamp = stamp;
 		for (;;) {
@@ -232,7 +232,7 @@ export function registerTaskEvents(
 					message: {
 						customType: BACKLOG_EVENTS_TYPE,
 						content: sourcedText(content, harnessSource("backlog")),
-						display: false,
+						display: true,
 					},
 				}
 			: undefined;

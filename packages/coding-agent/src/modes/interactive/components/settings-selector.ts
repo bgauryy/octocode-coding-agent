@@ -87,7 +87,7 @@ export class SettingsSelectorComponent extends Container {
 			{
 				id: "requests-per-minute",
 				label: "Requests per minute",
-				description: `Most requests one session sends to one provider per minute (default ${SETTINGS_DEFAULTS.requestsPerMinute}; off removes the limit). A models.json limit wins. Saved where the current value comes from: the workspace if it sets one, else global settings.`,
+				description: `Most requests one session sends to one provider per minute (default ${SETTINGS_DEFAULTS.requestsPerMinute}; off removes the limit). A models.json limit wins. Saved to the global settings; a workspace file cannot set it.`,
 				currentValue: requestsLabel(config.requestsPerMinute),
 				values: requestsChoices(config.requestsPerMinute),
 			},

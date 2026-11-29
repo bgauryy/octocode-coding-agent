@@ -54,12 +54,12 @@ repo/packages/api/AGENTS.md appended when the agent first reads under packages/a
 
 The prompt is built from named sections in a fixed order; [`sections/index.md`](../src/octocode/native/prompts/sections/index.md) is the map (name, cache tier, whether a custom prompt keeps it, and what writes it) and [prompts](prompts.md) explains the files. Prompt text is Markdown under `src/octocode/native/prompts/`; contributors change it there, never in TypeScript.
 
-| You want to                      | Do this                                                                                                             | Effect                                                                                                                                                         |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Add rules to every session       | `APPEND_SYSTEM.md` in the agent directory or the trusted project's `.octocode/`, or `--append-system-prompt <text or file>` (repeatable) | Fills the `addendum` section, ahead of the policy. A flag replaces the discovered file                                                                          |
-| Replace the opening of the prompt | `SYSTEM.md` in the same places, or `--system-prompt <text or file>`                                                | Replaces `preamble`, drops `docs` and the default conciseness and bash-search rule lines; tools, rules, MCP blocks, policy, project context, memory and `environment` stay |
-| Add project rules                | `AGENTS.md` (above)                                                                                                 | `project_context` section                                                                                                                                      |
-| Change a subagent role           | A profile `.md` with front matter in `agents/` of the Octocode home or the trusted project's `.octocode/agents/`     | The `role` section of that child ([subagents](native-features.md))                                                                                             |
+| You want to                       | Do this                                                                                                                                  | Effect                                                                                                                                                                     |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Add rules to every session        | `APPEND_SYSTEM.md` in the agent directory or the trusted project's `.octocode/`, or `--append-system-prompt <text or file>` (repeatable) | Fills the `addendum` section, ahead of the policy. A flag replaces the discovered file                                                                                     |
+| Replace the opening of the prompt | `SYSTEM.md` in the same places, or `--system-prompt <text or file>`                                                                      | Replaces `preamble`, drops `docs` and the default conciseness and bash-search rule lines; tools, rules, MCP blocks, policy, project context, memory and `environment` stay |
+| Add project rules                 | `AGENTS.md` (above)                                                                                                                      | `project_context` section                                                                                                                                                  |
+| Change a subagent role            | A profile `.md` with front matter in `agents/` of the Octocode home or the trusted project's `.octocode/agents/`                         | The `role` section of that child ([subagents](native-features.md))                                                                                                         |
 
 Which `SYSTEM.md` or `APPEND_SYSTEM.md` is used: one file, the highest ranked. Octocode's project file (trusted folders only), then Octocode's global file, then Pi's project and global files (`.pi/`, `~/.pi/agent/`). They are never merged.
 
@@ -69,12 +69,12 @@ Which `SYSTEM.md` or `APPEND_SYSTEM.md` is used: one file, the highest ranked. O
 
 Notes the agent saved or you wrote, kept apart from instructions. Full reference: [memory](memory.md).
 
-| Scope       | Lives in                                                           | Seen by                                                       |
-| ----------- | ------------------------------------------------------------------ | ------------------------------------------------------------- |
-| `session`   | The session itself (`S<n>`)                                        | This session only; re-sent after a compaction                 |
+| Scope       | Lives in                                                           | Seen by                                                                                                   |
+| ----------- | ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| `session`   | The session itself (`S<n>`)                                        | This session only; re-sent after a compaction                                                             |
 | `workspace` | Notes database; title mirrored in `.octocode/agent/MEMORY.md`      | This workspace (each git worktree has its own notes; the `MEMORY.md` file is the main checkout's, shared) |
-| `project`   | Notes database                                                     | Every worktree of the repository                              |
-| `global`    | Notes database; title mirrored in `MEMORY.md` of the Octocode home | Every repository                                              |
+| `project`   | Notes database                                                     | Every worktree of the repository                                                                          |
+| `global`    | Notes database; title mirrored in `MEMORY.md` of the Octocode home | Every repository                                                                                          |
 
 Both `MEMORY.md` files (global, then workspace) enter the `memory` section at session start: 30 lines (global) and 40 (workspace), 200 characters per line, 4 KB each. A leading `!` pins a line. Subagents read the workspace file only (`memory.subagents`); a lean subagent reads none. Edit with `/memory`, or ask the agent to remember something; the agent's `file` tool never edits these files, and a global or pinned save asks you first. Turn it off with `memory.file`, `memory.recall` and `memory.autoUpdate` (`/settings set memory.recall off`).
 
@@ -90,26 +90,26 @@ A Markdown file in `~/.octocode/octocodecode/prompts/` or the trusted project's 
 
 `/harness` lists and switches the sources Octocode reads besides its own. Switch one with `/settings enable|disable harness:<id> [--local]` ([configuration](configuration.md#harnesses)).
 
-| Harness    | Skills, MCP, hooks and more from              | Default   |
-| ---------- | --------------------------------------------- | --------- |
-| Octocode   | `.octocode/` and the Octocode home            | always on |
-| `agents`   | `.agents/skills`, `.agents/mcp.json`          | on        |
-| `mcp-json` | root `.mcp.json`                              | on        |
-| `pi`       | Pi skills, prompts, themes, MCP               | on        |
-| `claude`   | Claude Code skills, MCP, hooks, plugins       | off       |
-| `codex`    | Codex skills, MCP, hooks, plugins             | off       |
-| `cursor`   | Cursor skills, MCP                            | off       |
+| Harness    | Skills, MCP, hooks and more from        | Default   |
+| ---------- | --------------------------------------- | --------- |
+| Octocode   | `.octocode/` and the Octocode home      | always on |
+| `agents`   | `.agents/skills`, `.agents/mcp.json`    | on        |
+| `mcp-json` | root `.mcp.json`                        | on        |
+| `pi`       | Pi skills, prompts, themes, MCP         | on        |
+| `claude`   | Claude Code skills, MCP, hooks, plugins | off       |
+| `codex`    | Codex skills, MCP, hooks, plugins       | off       |
+| `cursor`   | Cursor skills, MCP                      | off       |
 
 When the same name exists in several harnesses, the earlier one wins: Octocode, `.agents`, `mcp-json`, Pi, Claude Code, Codex, Cursor (`VENDORS`, `core/discovery/vendors/registry.ts`). For single-valued files (global `AGENTS.md`, `SYSTEM.md`, `APPEND_SYSTEM.md`) the product decides first, then scope: Octocode project, Octocode global, Pi project, Pi global (`core/discovery/precedence.ts`). A switched-off harness contributes nothing, except that `CLAUDE.md` project instructions load regardless. The main session's prompt lists the harnesses that supply something (`harnesses` section), so the agent can tell you `/harness` changes them.
 
 ## Quick recipes
 
-| Goal                                         | Do                                                                    |
-| -------------------------------------------- | --------------------------------------------------------------------- |
-| Standing project rule                        | One line in the repository's `AGENTS.md`                              |
-| A rule for one package                       | `AGENTS.md` in that folder                                            |
-| Temporary local override you do not commit   | `AGENTS.override.md` (ignore it in git)                               |
-| Personal rule for every project              | `AGENTS.md` in `~/.octocode/octocodecode/`, or a global memory line   |
-| Reusable prompt                              | A template in `prompts/`                                              |
-| Reusable procedure with files                | A skill                                                               |
-| Check what loaded                            | `/harness config`, `/status`, `/harness list skills`                  |
+| Goal                                       | Do                                                                  |
+| ------------------------------------------ | ------------------------------------------------------------------- |
+| Standing project rule                      | One line in the repository's `AGENTS.md`                            |
+| A rule for one package                     | `AGENTS.md` in that folder                                          |
+| Temporary local override you do not commit | `AGENTS.override.md` (ignore it in git)                             |
+| Personal rule for every project            | `AGENTS.md` in `~/.octocode/octocodecode/`, or a global memory line |
+| Reusable prompt                            | A template in `prompts/`                                            |
+| Reusable procedure with files              | A skill                                                             |
+| Check what loaded                          | `/harness config`, `/status`, `/harness list skills`                |

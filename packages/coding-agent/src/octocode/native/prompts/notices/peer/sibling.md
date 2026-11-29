@@ -1,1 +1,1 @@
-{{ref}} {{kind}} by {{by}}; it shares an epic with {{other}}, which you hold. No action unless it changes your plan.
+{{ref}} {{kind}} by {{by}} (epic sibling of {{other}}, which you hold). Check if it unblocks your next step.

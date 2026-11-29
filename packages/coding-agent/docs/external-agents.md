@@ -4,12 +4,12 @@ Octocode can run as a headless coding and research worker. A parent agent, scrip
 
 ## Choose an interface
 
-| Need | Interface | Completion signal |
-| --- | --- | --- |
-| One task, final answer as text | `octocode -p "task"` | Process exit and stdout |
-| One task, streamed progress and tool results | `octocode --mode json "task"` | JSON Lines events and process exit |
-| A persistent session with prompts, steering and cancellation | `octocode --mode rpc` | Correlated responses and `agent_settled` events |
-| An editor or agent host that speaks ACP | `octocode --mode acp` | [ACP protocol](acp.md) |
+| Need                                                         | Interface                     | Completion signal                               |
+| ------------------------------------------------------------ | ----------------------------- | ----------------------------------------------- |
+| One task, final answer as text                               | `octocode -p "task"`          | Process exit and stdout                         |
+| One task, streamed progress and tool results                 | `octocode --mode json "task"` | JSON Lines events and process exit              |
+| A persistent session with prompts, steering and cancellation | `octocode --mode rpc`         | Correlated responses and `agent_settled` events |
+| An editor or agent host that speaks ACP                      | `octocode --mode acp`         | [ACP protocol](acp.md)                          |
 
 Start with text mode for simple delegation. Use JSON for progress tracking, or RPC when the caller needs to control a running session. To reach an already-running session instead of spawning one, see the [session API](session-api.md).
 
@@ -52,26 +52,22 @@ import { execFileSync } from "node:child_process";
 
 const [cwd, model, task] = process.argv.slice(2);
 if (!cwd || !model || !task) {
-  throw new Error('Usage: node delegate.mjs <project> <provider/model> "task"');
+	throw new Error('Usage: node delegate.mjs <project> <provider/model> "task"');
 }
 
 try {
-  const answer = execFileSync(
-    "octocode",
-    ["-p", "--no-session", "--permission-mode", "workspace", "--model", model],
-    {
-      cwd,
-      input: task,
-      encoding: "utf8",
-      stdio: ["pipe", "pipe", "inherit"],
-      timeout: 120_000,
-      maxBuffer: 8 * 1024 * 1024,
-    },
-  );
-  process.stdout.write(answer);
+	const answer = execFileSync("octocode", ["-p", "--no-session", "--permission-mode", "workspace", "--model", model], {
+		cwd,
+		input: task,
+		encoding: "utf8",
+		stdio: ["pipe", "pipe", "inherit"],
+		timeout: 120_000,
+		maxBuffer: 8 * 1024 * 1024,
+	});
+	process.stdout.write(answer);
 } catch (error) {
-  console.error(error.message);
-  process.exitCode = 1;
+	console.error(error.message);
+	process.exitCode = 1;
 }
 ```
 
@@ -105,7 +101,12 @@ This is a process for a driver to control, not a one-shot command to feed with `
 3. For a completed-task response rather than an acceptance acknowledgement, send:
 
    ```json
-   {"id":"task-1","type":"prompt","message":"Investigate the failing test; do not edit files.","waitForCompletion":true}
+   {
+   	"id": "task-1",
+   	"type": "prompt",
+   	"message": "Investigate the failing test; do not edit files.",
+   	"waitForCompletion": true
+   }
    ```
 
 4. Continue reading responses and events. Match the response by `id`, check `success`, then check `data.outcome.status`. `success: true` means the command succeeded; the run itself can still have failed. Retrieve final text with `get_last_assistant_text` if needed.
@@ -116,24 +117,24 @@ This is a process for a driver to control, not a one-shot command to feed with `
 
 ## Delegate effectively
 
-| Caller decision | What to provide or check |
-| --- | --- |
-| Task scope | Objective, relevant files or evidence, constraints, expected output and a command that proves completion |
-| Authority | Whether edits, network requests, subagents or destructive actions are allowed; enforce restrictions through tools and permissions, not task wording alone |
-| Context | Let Octocode read the project; send the specific failure or diff instead of duplicating an entire repository or conversation |
-| Tools | Use [tool selection](tools.md#tool-selection-and-exposure) to limit capabilities; `--tools` alone does not restrict a subagent's profile tools |
-| Parallel work | Separate sessions; separate worktrees for overlapping edits; never assume independent processes coordinate writes automatically |
-| Recovery | Preserve the session for follow-up; inspect changes and the last outcome before retrying a timed-out or interrupted task |
-| Acceptance | Validate the returned data, review the diff and run the agreed checks; the parent remains responsible for the result |
+| Caller decision | What to provide or check                                                                                                                                  |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Task scope      | Objective, relevant files or evidence, constraints, expected output and a command that proves completion                                                  |
+| Authority       | Whether edits, network requests, subagents or destructive actions are allowed; enforce restrictions through tools and permissions, not task wording alone |
+| Context         | Let Octocode read the project; send the specific failure or diff instead of duplicating an entire repository or conversation                              |
+| Tools           | Use [tool selection](tools.md#tool-selection-and-exposure) to limit capabilities; `--tools` alone does not restrict a subagent's profile tools            |
+| Parallel work   | Separate sessions; separate worktrees for overlapping edits; never assume independent processes coordinate writes automatically                           |
+| Recovery        | Preserve the session for follow-up; inspect changes and the last outcome before retrying a timed-out or interrupted task                                  |
+| Acceptance      | Validate the returned data, review the diff and run the agreed checks; the parent remains responsible for the result                                      |
 
 ## Troubleshooting
 
-| Symptom | Check |
-| --- | --- |
-| Waiting before any model activity | Parent left stdin open: close it after input, or use `--no-stdin` for text/JSON |
-| Startup refuses the project | Grant trust explicitly after reviewing it; headless mode cannot ask |
-| Missing credentials or model | Check the worker's environment and global configuration; it may differ from your terminal |
-| Permission-denied tool result | The mode or a rule requires approval; use an approval-capable RPC driver or narrow the task, not blanket bypass |
-| JSON parsing fails | Parse JSONL by complete lines; do not combine stderr with stdout |
-| RPC exits without a result | Wait for completion before closing stdin; check the run outcome, not only exit status |
-| Follow-up cannot find the session | Remove `--no-session` when recoverability is required and keep a stable session id |
+| Symptom                           | Check                                                                                                           |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Waiting before any model activity | Parent left stdin open: close it after input, or use `--no-stdin` for text/JSON                                 |
+| Startup refuses the project       | Grant trust explicitly after reviewing it; headless mode cannot ask                                             |
+| Missing credentials or model      | Check the worker's environment and global configuration; it may differ from your terminal                       |
+| Permission-denied tool result     | The mode or a rule requires approval; use an approval-capable RPC driver or narrow the task, not blanket bypass |
+| JSON parsing fails                | Parse JSONL by complete lines; do not combine stderr with stdout                                                |
+| RPC exits without a result        | Wait for completion before closing stdin; check the run outcome, not only exit status                           |
+| Follow-up cannot find the session | Remove `--no-session` when recoverability is required and keep a stable session id                              |

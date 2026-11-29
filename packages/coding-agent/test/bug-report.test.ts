@@ -14,6 +14,7 @@ import { KeybindingsManager } from "../src/core/keybindings.ts";
 import { reportBug } from "../src/modes/interactive/bug-report.ts";
 import { DialogEditorComponent } from "../src/modes/interactive/components/dialog-editor.ts";
 import { DialogSelectorComponent } from "../src/modes/interactive/components/dialog-selector.ts";
+import { editorSlotFor } from "./interactive-mode-host.ts";
 import { getEditorTheme, initTheme } from "../src/theme/theme.ts";
 
 beforeAll(() => initTheme("dark"));
@@ -36,8 +37,7 @@ describe("bug report prompt", () => {
 			const report = reportBug({
 				session,
 				ui,
-				editorContainer,
-				editor,
+				editorSlot: editorSlotFor({ editorContainer, editor, ui }),
 				keybindings,
 				showStatus,
 				showError: vi.fn(),

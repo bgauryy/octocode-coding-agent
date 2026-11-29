@@ -33,6 +33,9 @@ export type {
 	ThinkingLevel,
 	ThinkingLevelMap,
 } from "./providers/model-schema.ts";
+export type { DocumentContent } from "./types/content.ts";
+export type { ErrorKind } from "./types/error-kind.ts";
+export type { PromptAttachment } from "./types/attachments.ts";
 export type { AssistantMessageEventStream } from "./utils/event-stream.ts";
 export type {
 	Api,

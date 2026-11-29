@@ -86,6 +86,8 @@ const CASES: Record<string, Case> = {
 	agents: { check: says(/\(you\) · main[\s\S]*Recent runs[^\n]*\n[^\n]*\(main\) idle · /) },
 	// The page opens on the team feed (empty here) with internal notices hidden and the toggle key shown.
 	messages: { check: asks(/Messages[\s\S]*no messages yet[\s\S]*Internal notices hidden · i shows them/) },
+	// The gallery opens on its first story with its key bar; the sweep dismisses it.
+	design: { check: asks(/tab focus · esc close/) },
 	plan: {
 		check: async (run, t) => {
 			expect(run.text).toMatch(/Planning active; revision 0/);
@@ -177,7 +179,8 @@ const CASES: Record<string, Case> = {
 	},
 	model: { check: asks(/Choose a model for this chat/) },
 	effort: { check: asks(/Thinking level/) },
-	modelsettings: { check: asks(/Model settings/) },
+	// Bare, it opens the provider and model manager.
+	modelsettings: { check: asks(/Ready[\s\S]*\+ Provider/) },
 	// The one /trust: a menu in the terminal, and `list` prints where this folder stands and the stored decisions.
 	trust: {
 		check: async (run, t) => {

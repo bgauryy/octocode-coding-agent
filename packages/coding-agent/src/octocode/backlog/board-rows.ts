@@ -15,6 +15,9 @@ import {
 	type BoardTheme,
 } from "./board-style.ts";
 import { refText } from "./row.ts";
+import { qaStartedAt } from "./metrics.ts";
+import { bar, tallyTotal } from "./progress-bar.ts";
+import { formatSpan } from "../shared/format.ts";
 import { type Item, priorityName } from "./store.ts";
 
 type ItemRow = Extract<BoardRow, { kind: "item" }>;
@@ -22,7 +25,8 @@ type TaskRow = Extract<BoardRow, { kind: "task" }>;
 
 /**
  * Item rows, left to right: state, ref, priority, title (the flexible cell), what blocks or holds it, progress or open
- * tasks, who holds it, tags, where it came from. The higher the priority the longer the column stays as the line narrows.
+ * tasks, time in its state (and the QA marker), who holds it, spend, tags, where it came from. The higher the priority
+ * the longer the column stays as the line narrows.
  */
 const ITEM_COLUMNS: readonly RowColumn[] = [
 	{ priority: 100 },
@@ -31,7 +35,9 @@ const ITEM_COLUMNS: readonly RowColumn[] = [
 	{ priority: 95, flex: true },
 	{ priority: 85, max: 30 },
 	{ priority: 80, max: 16 },
+	{ priority: 60, max: 14 },
 	{ priority: 70, max: 20 },
+	{ priority: 35, max: 10 },
 	{ priority: 40, max: 26 },
 	{ priority: 30, max: 14 },
 ];
@@ -69,7 +75,26 @@ function progress(row: ItemRow, items: readonly Item[], theme: BoardTheme): stri
 			`${row.shown} ${children.length ? `${done}/${children.length}` : "no items"}`,
 		);
 	}
+	const tally = row.metrics?.tally;
+	const total = tally ? tallyTotal(tally) : 0;
+	if (tally && total) return theme.fg("muted", `${bar(tally.done + tally.dropped, total)} ${tally.done}/${total}`);
 	return row.tasks > 0 ? theme.fg("muted", `${row.tasks} task${row.tasks === 1 ? "" : "s"}`) : "";
+}
+
+/** How long the item has been in its state (`2h`), and `◆ qa 6m` while a QA review runs; empty for done items. */
+function age(row: ItemRow, theme: BoardTheme, now: number): string {
+	const qa = qaStartedAt(row.item);
+	if (qa !== undefined) return theme.fg("warning", `◆ qa ${formatSpan(now - qa)}`);
+	const since = row.metrics?.since;
+	return since === undefined || row.shown === "done" ? "" : theme.fg("dim", formatSpan(now - since));
+}
+
+/** The exact spend booked to the item, `$1.2`; `+` when part came from an unpriced model. Shared spend is in the detail. */
+function spend(row: ItemRow, theme: BoardTheme): string {
+	const cost = row.metrics?.cost;
+	if (cost === undefined) return "";
+	const text = cost < 0.01 ? "<$0.01" : `$${cost < 10 ? cost.toFixed(cost < 1 ? 2 : 1) : Math.round(cost)}`;
+	return theme.fg("dim", `${text}${row.metrics?.unpriced ? "+" : ""}`);
 }
 
 function holder(item: Item, self: string, theme: BoardTheme): string {
@@ -79,7 +104,7 @@ function holder(item: Item, self: string, theme: BoardTheme): string {
 		: theme.fg("muted", `@${sanitizeTerminalText(item.assignee)}`);
 }
 
-function itemCells(row: ItemRow, items: readonly Item[], self: string, theme: BoardTheme): string[] {
+function itemCells(row: ItemRow, items: readonly Item[], self: string, theme: BoardTheme, now: number): string[] {
 	const { item } = row;
 	const done = row.shown === "done";
 	const glyph = item.type === "epic" ? EPIC_GLYPH : STATE_GLYPH[row.shown];
@@ -97,7 +122,9 @@ function itemCells(row: ItemRow, items: readonly Item[], self: string, theme: Bo
 		done ? theme.fg("dim", title) : title,
 		flag(row, theme),
 		progress(row, items, theme),
+		age(row, theme, now),
 		holder(item, self, theme),
+		spend(row, theme),
 		item.tags.length ? theme.fg("dim", item.tags.map((tag) => `#${sanitizeTerminalText(tag)}`).join(" ")) : "",
 		links ? theme.fg("dim", links) : "",
 	];
@@ -124,9 +151,10 @@ export function itemRowLines(
 	self: string,
 	theme: BoardTheme,
 	width: number,
+	now = Date.now(),
 ): Map<string, string> {
 	const { lines } = fitRows(
-		rows.map((row) => itemCells(row, items, self, theme)),
+		rows.map((row) => itemCells(row, items, self, theme, now)),
 		ITEM_COLUMNS,
 		width,
 		// The title keeps about a third of the line before a lower-priority column drops, so a wide terminal does not

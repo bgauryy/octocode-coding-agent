@@ -17,6 +17,8 @@ import { createPendingAssistantMessage } from "../../utils/assistant-message.ts"
 import { formatProviderError, normalizeProviderError } from "../../utils/error-body.ts";
 import { AssistantMessageEventStream } from "../../utils/event-stream.ts";
 import { providerHeadersToRecord } from "../../utils/headers.ts";
+import { providerErrorEvidence } from "../../utils/error-evidence.ts";
+import { classifyErrorKind } from "../../utils/error-kind.ts";
 import { PROVIDER_RETRY_VETO } from "../../utils/retry-classes.ts";
 import { providerVetoedRetry, retryAfterMsFromError } from "../../utils/provider-retry.ts";
 import { getUserAgent } from "../../utils/user-agent.ts";
@@ -258,6 +260,8 @@ export function streamSdk(
 			const retryAfterMs =
 				retryAfterMsFromError(error) ?? retryAfterMsFromError(new Error(normalizeProviderError(error).body ?? ""));
 			if (retryAfterMs !== undefined) output.retryAfterMs = retryAfterMs;
+			const errorKind = classifyErrorKind(output, providerErrorEvidence(error));
+			if (errorKind) output.errorKind = errorKind;
 			stream.push({ type: "error", reason: output.stopReason, error: output });
 		} finally {
 			release.abort();

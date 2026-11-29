@@ -27,7 +27,7 @@ Octocode starts with a bundled catalog; cached catalog data works offline. `OCTO
 | Action           | How                                                                                                                                                                     |
 | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Pick a model     | `/model` (grouped by provider; `/model openai/` limits it to one provider; `Ctrl+S` saves the default for new sessions). Catalog presence does not prove account access |
-| Cycle models     | `Ctrl+P`; `/modelsettings` → **Model shortcuts** controls the cycle, or set model patterns in `settings.json`                                                           |
+| Cycle models     | `Ctrl+P`; `/providers` → **Models and defaults** → **Model shortcuts** controls the cycle, or set model patterns in `settings.json`                                     |
 | Start on a model | `octocode --model <provider>/<id>`                                                                                                                                      |
 | Thinking level   | `/effort` (`Ctrl+S` saves the startup level); only levels the model supports are offered                                                                                |
 | Context budget   | `/context` shows usage; `/context size` or `/context 32k` sets a budget; `/context reset` restores catalog capacity                                                     |

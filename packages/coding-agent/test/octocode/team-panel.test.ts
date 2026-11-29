@@ -55,7 +55,7 @@ describe("agents panel", () => {
 		expect(shownWorking(member("peer-1a2b", { joinedAt: NOW - 1_000 }), NOW)).toBe(false);
 		const rows = widgetLines([member("me-0001"), fresh], "me-0001", NOW, theme, 120);
 		// The running light says it works; the mark is the only state shown, never a word.
-		expect(rows[1]).toBe(edge(120, " └ ⏺ general-1a2b [general]", "1s"));
+		expect(rows[1]).toBe(edge(120, " └ ⏺ general-1a2b", "1s"));
 		expect(rows).toHaveLength(2);
 		expect(rows.join("\n")).not.toMatch(/working|idle/);
 	});
@@ -225,7 +225,7 @@ describe("agents panel", () => {
 		expect(squash(lines[2])).toBe(" │ claude-opus-4-5 ≈$0.04 · 12 tool calls");
 		expect(squash(lines[3])).toContain("↳ localSearch registerTool");
 		// A grandchild sits under its parent with the tree line beside it.
-		expect(squash(lines[4])).toBe(" │ └ ⏺ general-77aa [general] 5s");
+		expect(squash(lines[4])).toBe(" │ └ ⏺ general-77aa 5s");
 		expect(squash(lines[5])).toBe(" │ claude-haiku-4-5 1 tool call");
 		expect(squash(lines[6])).toContain("↳ bash yarn test");
 		// The waiting messages close the goal cell; the locks are on the detail line.
@@ -373,7 +373,7 @@ describe("agents panel", () => {
 			" 🦑 main-aaaaaa ○",
 			" ├ ○ researcher-3fa9 [researcher] 1m · 107k tok",
 			" │ ≈$2.28 · 94% cached · 2 tool calls",
-			" └ ○ general-77aa [general] 1m · 4.5k tok",
+			" └ ○ general-77aa 1m · 4.5k tok",
 			" cost n/a · 1 tool call",
 		]);
 	});

@@ -64,9 +64,14 @@ const PASS_WORD = /\b(pass(ed|es|ing)?|green|succeed(ed|s)?|success(ful(ly)?)?)\
 const NO_FAILURE = /\b(no|0|zero|without)\s+(\w+\s+)?(fail\w*|errors?)\b/g;
 const DOUBT = /\b(fail\w*|errors?|not|never|skipp\w*)\b|n't/;
 
+/** A skipped check: it did not run. */
+const SKIPPED = /\bskipp\w*/;
+
 /**
  * The status a one-sentence verification states: in its first words, else a pass it names after what ran ("yarn test:
- * 12 passed") with nothing that puts it in doubt. A sentence that names no status is `not_stated`, never passed.
+ * 12 passed") with nothing that puts it in doubt. A doubt is a risk: a skip is `not_run`, a failure or negation
+ * ("37 passed, 2 failed", "did not pass") `failed`. A sentence that names a check without a result ("ran yarn test") is
+ * `not_stated`: a stated check, never recorded as passed.
  */
 function statusOf(text: string): Status {
 	const lead = text.trim().toLowerCase();
@@ -75,7 +80,8 @@ function statusOf(text: string): Status {
 	if (/^(not run|not verified|unverified)/.test(lead)) return "not_run";
 	if (/^(pass(ed|es)?|ok|green|verified|success|succeeded)\b/.test(lead)) return "passed";
 	const rest = lead.replace(NO_FAILURE, "");
-	return PASS_WORD.test(rest) && !DOUBT.test(rest) ? "passed" : "not_stated";
+	if (!DOUBT.test(rest)) return PASS_WORD.test(rest) ? "passed" : "not_stated";
+	return SKIPPED.test(rest) ? "not_run" : "failed";
 }
 
 const text = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";

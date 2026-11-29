@@ -83,6 +83,7 @@ export async function messagesPage(options: MessagesPage): Promise<void> {
 					? `Internal notices shown (check-ins, lease and dead-letter notices, API mail) · ${TOGGLE_KEY} hides them`
 					: `Internal notices hidden · ${TOGGLE_KEY} shows them`,
 				`${loaded.entries.length} loaded${loaded.next ? " · older ones below" : ""}`,
+				"Read-only: messages have no unread state, so there is nothing to mark. Enter opens one; closing changes nothing.",
 			],
 			...(initialId ? { initialId } : {}),
 		});

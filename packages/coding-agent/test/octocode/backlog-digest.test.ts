@@ -91,7 +91,7 @@ describe("backlog session-start digest", () => {
 		t.abandoned(50, "Left behind");
 		await t.start("startup");
 		const result = await t.prompt();
-		expect(result?.message).toMatchObject({ customType: BACKLOG_DIGEST_TYPE, display: false });
+		expect(result?.message).toMatchObject({ customType: BACKLOG_DIGEST_TYPE, display: true });
 		const text = result!.message.content;
 		expect(text).toContain("2 to do, 2 proposed");
 		expect(text).toContain('Ongoing: B1 "Mine" (yours); B50 "Left behind" (stale: holder ended)');

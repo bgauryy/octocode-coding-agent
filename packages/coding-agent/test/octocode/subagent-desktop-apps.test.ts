@@ -82,6 +82,16 @@ describe("a desktop task's apps list", () => {
 			expect(await call("launch_app", { bundle_id: "com.notgoogle.Chrome" })).toMatch(/outside the apps/);
 		});
 
+		it("matches a browser by name or bundle id whichever the allowlist and the launch use", async () => {
+			process.env[DESKTOP_APPS_ENV] = "Microsoft Edge,Arc";
+			expect(await call("launch_app", { bundle_id: "com.microsoft.edgemac" })).toBeUndefined();
+			expect(await call("launch_app", { bundle_id: "company.thebrowser.Browser" })).toBeUndefined();
+			process.env[DESKTOP_APPS_ENV] = "com.google.Chrome,com.microsoft.edgemac";
+			expect(await call("launch_app", { name: "Google Chrome" })).toBeUndefined();
+			expect(await call("launch_app", { name: "Microsoft Edge" })).toBeUndefined();
+			expect(await call("launch_app", { name: "Safari" })).toMatch(/outside the apps/);
+		});
+
 		it("does not refuse a pid it cannot resolve", async () => {
 			process.env[DESKTOP_APPS_ENV] = "Calculator";
 			expect(await call("click", { pid: 7 }, undefined)).toBeUndefined();

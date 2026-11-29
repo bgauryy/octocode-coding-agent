@@ -13,6 +13,7 @@ import {
 	type QaReviewer,
 	type QaVerdictWord,
 } from "../../src/octocode/backlog/qa-gate.ts";
+import { QA_ROUND_CAP, isUnderReview } from "../../src/octocode/backlog/review-marker.ts";
 import { BacklogStore } from "../../src/octocode/backlog/store.ts";
 import { Subcommands } from "../../src/octocode/shared/commands.ts";
 import { backlogToolName } from "./backlog-fixture.ts";
@@ -320,5 +321,107 @@ describe("the backlog.qa setting", () => {
 		await t.open({ priority: "p3" });
 		await t.call({ op: "done", id: "B1", completion: DONE });
 		expect(t.requests).toHaveLength(0);
+	});
+});
+
+describe("the review marker and QA rounds", () => {
+	it("marks the item under review while the reviewer runs, then clears it and keeps the verdict", async () => {
+		const seen: unknown[] = [];
+		const t: ReturnType<typeof setup> = setup({
+			reviewer: async () => {
+				const item = t.store().get("B1")!;
+				seen.push({ state: item.state, review: item.review, under: isUnderReview(item, Date.now()) });
+				return verdict("Ready");
+			},
+		});
+		await t.open();
+		await t.call({ op: "done", id: "B1", completion: DONE });
+		expect(seen).toEqual([{ state: "ongoing", review: { startedAt: expect.any(Number), round: 1 }, under: true }]);
+		expect(t.store().get("B1")!.review).toEqual({ round: 1, verdict: "Ready" });
+	});
+
+	it("gives the next review the earlier findings to recheck", async () => {
+		const t = setup();
+		await t.open();
+		t.queue(verdict("Changes required", ["src/a.ts:4 drops the error"]), verdict("Ready"));
+		await expect(t.call({ op: "done", id: "B1", completion: DONE })).rejects.toThrow(/round 1 of 3/);
+		await t.call({ op: "done", id: "B1", completion: DONE });
+		expect(t.requests[0].previous).toBeUndefined();
+		expect(t.requests[1].previous).toEqual(["src/a.ts:4 drops the error"]);
+	});
+
+	it(`stops after ${QA_ROUND_CAP} send-backs in one claim: no further review, the holder hands it to the user`, async () => {
+		const t = setup();
+		await t.open();
+		t.answer(verdict("Changes required", ["still wrong"]));
+		for (let round = 1; round <= QA_ROUND_CAP; round++)
+			await expect(t.call({ op: "done", id: "B1", completion: DONE })).rejects.toThrow(/not completed/);
+		await expect(t.call({ op: "done", id: "B1", completion: DONE })).rejects.toThrow(
+			/QA sent B1 back 3 times.*ask the user[^]*still wrong/s,
+		);
+		expect(t.requests).toHaveLength(QA_ROUND_CAP);
+		expect(t.store().get("B1")!.state).toBe("ongoing");
+	});
+});
+
+describe("QA triggers on risk, and the reply says why none ran", () => {
+	it("takes a verification that names the check it ran as stated: no review, no refusal", async () => {
+		const t = setup();
+		await t.open({ priority: "p3" });
+		const text = await t.call({ op: "done", id: "B1", completion: { ...DONE, verification: "Ran yarn test" } });
+		expect(t.requests).toHaveLength(0);
+		expect(t.store().get("B1")!.state).toBe("done");
+		expect(text).toMatch(/^QA: not required \(p3 feature, check stated\)$/m);
+	});
+
+	it.each([
+		["a p2 feature with a passing check", {}, { priority: "p2" }, "QA: not required (p2 feature, check passed)"],
+		["any item with QA off", { qa: "off" as const }, {}, "QA: off (backlog.qa)"],
+		["a session without a reviewer", { reviewer: undefined }, {}, "QA: no reviewer in this session"],
+	])("names the reason for %s", async (_name, options, item, line) => {
+		const t = setup(options);
+		await t.open(item);
+		const text = await t.call({ op: "done", id: "B1", completion: DONE });
+		expect(text.split("\n")).toContain(line);
+		expect(text).not.toContain("QA: not run");
+	});
+});
+
+describe("a quick item", () => {
+	it("is done from todo in one call, without a claim", async () => {
+		const t = setup();
+		await t.call({
+			op: "add",
+			items: [{ title: "Fix typo", ...READY, state: "todo", priority: "p3", size: "quick" }],
+		});
+		expect(t.store().get("B1")!.size).toBe("quick");
+		const text = await t.call({ op: "done", id: "B1", completion: { ...DONE, files: ["docs/a.md"] } });
+		expect(t.store().get("B1")!.state).toBe("done");
+		expect(text).toMatch(/^QA: not required \(quick, no code changed\)$/m);
+	});
+
+	it("skips QA on a p0 bug that touched only docs, and is reviewed once it touches code", async () => {
+		const t = setup();
+		await t.call({
+			op: "add",
+			items: [
+				{ title: "Docs", ...READY, state: "todo", priority: "p0", type: "bug", size: "quick" },
+				{ title: "Code", ...READY, state: "todo", priority: "p3", type: "feature", size: "quick" },
+			],
+		});
+		await t.call({ op: "done", id: "B1", completion: { ...DONE, files: ["docs/a.md"] } });
+		expect(t.requests).toHaveLength(0);
+		await t.call({ op: "done", id: "B2", completion: { ...DONE, files: ["src/a.ts"] } });
+		expect(t.requests.map((request) => request.ref)).toEqual(["B2"]);
+	});
+
+	it("still gets QA when the summary admits a gap", async () => {
+		const t = setup();
+		await t.call({ op: "add", items: [{ title: "Docs", ...READY, state: "todo", size: "quick" }] });
+		t.answer(verdict("Changes required", ["goal not met"]));
+		await expect(
+			t.call({ op: "done", id: "B1", completion: { ...DONE, summary: "goal not met yet", files: ["a.md"] } }),
+		).rejects.toThrow(/not completed/);
+		expect(t.requests).toHaveLength(1);
 	});
 });

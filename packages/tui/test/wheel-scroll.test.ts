@@ -16,6 +16,22 @@ describe("WheelScrollAccelerator", () => {
 		assert.strictEqual(accelerator.next(1, 2000), 1);
 	});
 
+	it("moves a reversed notch as far back only when the notch before it was isolated", () => {
+		for (const accelerate of [false, true]) {
+			const accelerator = new WheelScrollAccelerator("auto", accelerate);
+			assert.strictEqual(accelerator.next(1, 0), 3);
+			// Isolated: the notch 150 ms later in the other direction moves the same three lines.
+			assert.strictEqual(accelerator.next(-1, 150), 3, `accelerate ${accelerate}`);
+		}
+		// A notch 60 ms after one in the same direction belongs to a spin: it moves more (accelerate) or fewer lines.
+		const plain = new WheelScrollAccelerator("auto", true);
+		plain.next(1, 0);
+		assert.ok(plain.next(1, 60) > 3);
+		const native = new WheelScrollAccelerator("auto", false);
+		native.next(1, 0);
+		assert.ok(native.next(1, 60) < 3);
+	});
+
 	it("moves three lines per isolated notch on every terminal (Terminal.app sends one event per slow notch)", () => {
 		for (const accelerate of [false, true]) {
 			const accelerator = new WheelScrollAccelerator("auto", accelerate);

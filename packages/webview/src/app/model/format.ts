@@ -8,6 +8,11 @@ export function stamp(t: number): string {
 	return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+/** Local wall-clock `HH:mm`, for a row whose full date is in its title. */
+export function clock(t: number): string {
+	return stamp(t).slice(11);
+}
+
 /** A compact duration: `45s`, `12m`, `3h20m`, `2d4h`. */
 export function span(ms: number): string {
 	const s = Math.floor(Math.max(0, ms) / 1000);

@@ -24,6 +24,8 @@ export interface DefaultCompactionHost {
 		model: Model<any>,
 		signal?: AbortSignal,
 	): Promise<RequestAuth & { thinkingLevel: ThinkingLevel }>;
+	/** Hears when a summary request starts waiting out its provider's rate limit, and `undefined` once that wait is over. */
+	cooldownWait?(wait: { provider: string; until: number } | undefined): void;
 	summarizationRetryCallbacks(source: { source: "compaction"; reason: CompactionReason }): RetryCallbacks;
 }
 
@@ -61,7 +63,10 @@ export async function runDefaultCompaction(
 		signal,
 		request.thinkingLevel,
 		async (model, context, options) => {
-			const stream = await streamFn(model, context, options);
+			// The session's stream function forwards the wait hook to the model runtime, which `SimpleStreamOptions` does not name.
+			const withWait: NonNullable<typeof options> & { onCooldownWait?: DefaultCompactionHost["cooldownWait"] } =
+				host.cooldownWait ? { ...options, onCooldownWait: (wait) => host.cooldownWait?.(wait) } : (options ?? {});
+			const stream = await streamFn(model, context, withWait);
 			const result = stream.result.bind(stream);
 			stream.result = async () => {
 				const message = await result();

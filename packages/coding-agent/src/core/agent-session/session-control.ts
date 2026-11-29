@@ -5,7 +5,7 @@
  * which needs the planning constraint from the `octocode/` feature layer that `core/agent-session/` may not import.
  */
 
-import type { ImageContent, TextContent } from "@octocodeai/octocode-ai/compat";
+import type { ImageContent, TextContent, PromptAttachment } from "@octocodeai/octocode-ai/compat";
 import type { BashResult } from "../bash-executor.ts";
 import type { CompactionResult } from "../compaction/index.ts";
 import type { ManualCompactionOptions } from "../compaction/manual-options.ts";
@@ -39,10 +39,18 @@ export abstract class AgentSessionControl extends AgentSessionState {
 			if (!this._c.runLoop.retiring) releaseQueuedInput(this._c.prompting);
 		}
 	}
-	async steer(text: string, images?: ImageContent[], options?: QueuedInputOptions): Promise<QueuedInputDisposition> {
+	async steer(
+		text: string,
+		images?: PromptAttachment[],
+		options?: QueuedInputOptions,
+	): Promise<QueuedInputDisposition> {
 		return queueUserInput(this._c.prompting, text, images, "steer", options);
 	}
-	async followUp(text: string, images?: ImageContent[], options?: QueuedInputOptions): Promise<QueuedInputDisposition> {
+	async followUp(
+		text: string,
+		images?: PromptAttachment[],
+		options?: QueuedInputOptions,
+	): Promise<QueuedInputDisposition> {
 		return queueUserInput(this._c.prompting, text, images, "followUp", options);
 	}
 	async sendCustomMessage<T = unknown>(

@@ -1,4 +1,6 @@
 import { storedSecret } from "@octocodeai/octocode-common/sanitize";
+import { type AgentRun, type ItemUsageFigures, itemMetrics } from "../../../../db/src/api.ts";
+import { itemRuns } from "./metrics.ts";
 import { refuseExportSecrets } from "./export-secrets.ts";
 import { IDLE_MS } from "./release.ts";
 import { queuedItems } from "../shared/queued-items.ts";
@@ -6,8 +8,74 @@ import { refText } from "./row.ts";
 import { BacklogError, type BacklogStore, type Item, priorityName } from "./store.ts";
 
 import { type BacklogTask, isOpenTask } from "@octocodeai/octocode-contracts/backlogs";
-import type { Snapshot, SnapshotItem } from "@octocodeai/octocode-contracts/snapshot";
+import type {
+	ItemRun,
+	ItemSpend,
+	Snapshot,
+	SnapshotItem,
+	SnapshotItemMetrics,
+} from "@octocodeai/octocode-contracts/snapshot";
 import { STATES } from "@octocodeai/octocode-contracts/snapshot";
+
+const spendOf = (figures: ItemUsageFigures): ItemSpend => ({
+	requests: figures.requests,
+	fresh: figures.input + figures.output + figures.cacheWrite,
+	cached: figures.cacheRead,
+	cost: figures.cost,
+	unpriced: figures.unpriced > 0,
+	activeMs: figures.activeMs,
+});
+
+const runOf = (run: AgentRun): ItemRun => ({
+	agentId: run.agentId,
+	...(run.profile ? { profile: run.profile } : {}),
+	startedAt: run.startedAt,
+	...(run.endedAt === undefined ? {} : { endedAt: run.endedAt }),
+	...(run.endReason ? { endReason: run.endReason } : {}),
+	...(run.outcome ? { outcome: run.outcome } : {}),
+	fresh: run.input + run.output + run.cacheWrite,
+	cost: run.cost,
+	unpriced: run.unpriced,
+	...(run.live ? { live: true as const } : {}),
+});
+
+const byKey = <K>(figures: ReadonlyMap<K, ItemUsageFigures>, key: (from: K) => string) =>
+	figures.size ? Object.fromEntries([...figures].map(([from, value]) => [key(from), spendOf(value)])) : undefined;
+
+/** Every item's time and spend: totals in one statement for all, spans, splits and runs per item. */
+function loadSnapshotMetrics(store: BacklogStore, items: readonly Item[]): Map<string, SnapshotItemMetrics> {
+	const { db } = store.agent;
+	const seqs = items.map((item) => item.seq);
+	const totals = itemMetrics.totals(db, store.repo, seqs);
+	const shared = itemMetrics.shared(db, store.repo, seqs);
+	const since = itemMetrics.currentSince(
+		db,
+		items.map((item) => item.rowId),
+	);
+	const result = new Map<string, SnapshotItemMetrics>();
+	for (const item of items) {
+		const spend = totals.get(item.seq);
+		const bySession = spend ? itemMetrics.bySession(db, store.repo, item.seq) : new Map<string, ItemUsageFigures>();
+		const byTask = spend ? byKey(itemMetrics.byTask(db, store.repo, item.seq), (seq) => `T${seq}`) : undefined;
+		const runs = itemRuns(store, item, { bySession }).map(runOf);
+		const metrics: SnapshotItemMetrics = {
+			...(spend ? { spend: spendOf(spend) } : {}),
+			...(shared.has(item.seq) ? { shared: shared.get(item.seq) } : {}),
+			...(since.has(item.rowId) ? { since: since.get(item.rowId) } : {}),
+			spans: itemMetrics.spans(db, item.rowId).map((span) => ({
+				state: span.state,
+				...(span.assignee ? { assignee: span.assignee } : {}),
+				fromAt: span.fromAt,
+				...(span.toAt === undefined ? {} : { toAt: span.toAt }),
+			})),
+			...(byTask ? { byTask } : {}),
+			...(bySession.size ? { bySession: byKey(bySession, (id) => id) } : {}),
+			...(runs.length ? { runs } : {}),
+		};
+		if (metrics.spend || metrics.shared || metrics.spans.length || metrics.runs) result.set(item.ref, metrics);
+	}
+	return result;
+}
 
 function snapshotItem(
 	store: BacklogStore,
@@ -15,10 +83,18 @@ function snapshotItem(
 	self: string | undefined,
 	tasks: readonly BacklogTask[],
 	workers: readonly string[] | undefined,
+	metrics: SnapshotItemMetrics | undefined,
 ): SnapshotItem {
+	const steps = tasks.filter((task) => task.state !== "dropped");
 	return {
 		...(workers?.length ? { workers: [...workers] } : {}),
+		...(metrics ? { metrics } : {}),
 		tasks: [...tasks],
+		...(steps.length
+			? { progress: { done: steps.filter((task) => task.state === "done").length, total: steps.length } }
+			: {}),
+		...(item.size ? { size: item.size } : {}),
+		...(item.review ? { review: item.review } : {}),
 		...(item.type === "epic" ? { epicState: store.epicState(item) } : {}),
 		ref: item.ref,
 		comments: store.comments(item.ref),
@@ -94,13 +170,14 @@ export function backlogSnapshot(store: BacklogStore, repo: string, now: number, 
 	);
 	const items = store.list().items;
 	const marks = store.marks(items, self);
+	const metrics = loadSnapshotMetrics(store, items);
 	const snapshot: Snapshot = {
 		repo,
 		generatedAt: now,
 		states: STATES,
 		idleMs: IDLE_MS,
 		items: items.map((item) =>
-			snapshotItem(store, item, self, byItem.get(item.ref) ?? [], marks.get(item.ref)?.workers),
+			snapshotItem(store, item, self, byItem.get(item.ref) ?? [], marks.get(item.ref)?.workers, metrics.get(item.ref)),
 		),
 		sessionTasks: session.filter((task) => isOpenTask(task.state) || recentClosed.has(task)),
 	};

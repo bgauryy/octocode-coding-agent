@@ -14,7 +14,7 @@ flowchart TD
 
 | Way to choose | Example                                                                                       |
 | ------------- | --------------------------------------------------------------------------------------------- |
-| Picker        | `/settings` → **Interface and session** → **Theme**                                      |
+| Picker        | `/settings` → **Interface and session** → **Theme**                                           |
 | Setting       | `{ "theme": "octocode-dark" }` or `{ "theme": "octocode-light/octocode-dark" }` (light first) |
 | One run       | `octocode --use-theme octocode-light` (`--no-themes` skips theme discovery)                   |
 

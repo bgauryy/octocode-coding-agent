@@ -123,7 +123,7 @@ export async function showSignIn(
 	for (const entry of external) providers.push({ ...entry, authType: "api_key" });
 	const externalIds = new Set(external.map((entry) => entry.id));
 	const id = await new Promise<string | undefined>((resolve) => {
-		host.showSelector((done) => {
+		void host.showSelector((done) => {
 			const selector = new OAuthSelectorComponent(
 				"sign-in",
 				providers,

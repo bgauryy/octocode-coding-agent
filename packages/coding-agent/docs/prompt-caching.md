@@ -100,7 +100,7 @@ A subagent's instruction blocks use the session's tier (long by default). Its hi
 | Who decides                                                                                              | History tier                                                                                                          |
 | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | A retention you set (settings, provider or model entry, `modelOverrides`, or `OCTOCODE_CACHE_RETENTION`) | Yours, for both layers as configured. It wins over the task and the default                                           |
-| The coordinator's task (`agent`, field `cache`)                                              | `short`: the provider's short tier (5 minutes on Anthropic). `long`: the session's longest tier (1 hour on Anthropic) |
+| The coordinator's task (`agent`, field `cache`)                                                          | `short`: the provider's short tier (5 minutes on Anthropic). `long`: the session's longest tier (1 hour on Anthropic) |
 | Neither                                                                                                  | The task's shape: see below                                                                                           |
 
 Without a choice, the default follows whether the child is expected to sit idle past the short window and then read its history again:
@@ -239,14 +239,14 @@ A forced prompt (an extension's `before_agent_start`) has no sections and is nev
 
 How each provider is asked to cache decides what a change costs.
 
-| Provider               | What Octocode sends                                                                                        | Routing                                                  |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| Anthropic              | Up to four explicit cache markers: tools, instruction blocks, the last message and the previous tail       | Session-affinity header on gateways that take one        |
+| Provider               | What Octocode sends                                                                                        | Routing                                                                                                                                |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Anthropic              | Up to four explicit cache markers: tools, instruction blocks, the last message and the previous tail       | Session-affinity header on gateways that take one                                                                                      |
 | OpenAI Responses       | A cache key; 24-hour retention or explicit mode on models that support them                                | `session_id` and `x-client-request-id` carry the session id (`sessionAffinityFormat: "openai"`; `openai-nosession` omits `session_id`) |
-| Codex                  | A cache key                                                                                                | As OpenAI Responses                                      |
-| OpenRouter and similar | A cache key where the model allows it; Anthropic-style markers on models that need them                    | `x-session-id` carries the session id                    |
-| xAI                    | The Responses cache key                                                                                    | `x-grok-conv-id` and `x-client-request-id` carry the session id |
-| Google and Vertex      | Nothing: the provider caches a stable prefix implicitly, so keeping the prefix identical is the only lever | None                                                     |
+| Codex                  | A cache key                                                                                                | As OpenAI Responses                                                                                                                    |
+| OpenRouter and similar | A cache key where the model allows it; Anthropic-style markers on models that need them                    | `x-session-id` carries the session id                                                                                                  |
+| xAI                    | The Responses cache key                                                                                    | `x-grok-conv-id` and `x-client-request-id` carry the session id                                                                        |
+| Google and Vertex      | Nothing: the provider caches a stable prefix implicitly, so keeping the prefix identical is the only lever | None                                                                                                                                   |
 
 "Kept" below means the request opens with the previous one, so the cached part is read again; "rewritten once" means the history is billed again once and the next request appends.
 

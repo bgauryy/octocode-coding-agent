@@ -135,7 +135,7 @@ export async function updateMemoryFile(
 		if (options.dryRun || !update.changed) return update;
 		if (protectedFromTests(file, env))
 			throw new Error(`A test tried to write ${file.path}, inside the real home; use a temporary checkout.`);
-		if (trackedByGit(file)) throw new MemoryFileTrackedError(file, update.diff);
+		if (await trackedByGit(file)) throw new MemoryFileTrackedError(file, update.diff);
 		await options.beforeWrite?.(update);
 		ensureMemoryDir(file);
 		try {

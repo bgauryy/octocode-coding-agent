@@ -14,7 +14,12 @@ import { isRecord } from "@octocodeai/octocode-contracts/guards";
 /** The model fields an official provider's `defaults` and `modelOverrides` may set, nested fields included. */
 const OFFICIAL_TUNING_FIELDS: readonly string[] = ["compat", "contextWindow", "maxTokens", "inputLimits", "cost"];
 /** The throttle fields an official provider may set at provider level and in `modelOverrides`. */
-const OFFICIAL_RATE_FIELDS: readonly string[] = ["requestsPerMinute", "requestsPerMinuteShared", "tokensPerMinute"];
+const OFFICIAL_RATE_FIELDS: readonly string[] = [
+	"requestsPerMinute",
+	"requestsPerMinuteShared",
+	"rateGroup",
+	"tokensPerMinute",
+];
 /** The provider-level fields an official entry may carry. */
 const OFFICIAL_PROVIDER_FIELDS: readonly string[] = ["modelOverrides", "defaults", "profile", ...OFFICIAL_RATE_FIELDS];
 /** A `modelOverrides` entry's allowed fields: tuning and throttle. */

@@ -1,0 +1,1 @@
+- Unsure of a fact, an API, a dependency's behavior or whether it is already built? Look it up before you act or claim it (local code, GitHub, the web, a skill that fits); prefer an existing dependency or implementation to new code; name what stays unverified.

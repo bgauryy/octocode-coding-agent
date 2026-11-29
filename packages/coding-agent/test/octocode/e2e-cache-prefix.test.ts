@@ -516,8 +516,8 @@ describe("agents of different roles", () => {
 			}),
 		);
 		// The breakpoint sits on the same tool, the last before the first role-specific one (`backlog` in the main
-		// session, `agent` in a child: its `memory` and `archive` stay deferred), in every role.
-		expect(sent.map((request) => request.boundary)).toEqual(["backlog", "agent", "agent", "agent"]);
+		// session, `coordinate` in a child: its `memory` and `archive` stay deferred), in every role.
+		expect(sent.map((request) => request.boundary)).toEqual(["backlog", "coordinate", "coordinate", "coordinate"]);
 		expect(sent.every((request) => request.marked === sent[0].marked && request.marked > 0)).toBe(true);
 		expect(new Set(sent.map((request) => request.prefix)).size).toBe(1);
 		// One instruction marker on the tools, one on the prompt: two stay for the history.

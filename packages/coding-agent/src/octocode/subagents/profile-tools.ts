@@ -1,15 +1,7 @@
 // Tool-list selection for profiles: selector validation and matching, the lean tool list and the specialist floor.
 import { parseArgs } from "../../cli/args.ts";
 import type { AgentMcp } from "../../../../mcp/src/api.ts";
-import {
-	CORE_TOOLS,
-	DEFAULT_CHILD_TOOLS,
-	LEAN_FLOOR,
-	localResearchTools,
-	MCP_ACCESS_TOOLS,
-	mcpFloor,
-	SHELL_TOOLS,
-} from "./core-tools.ts";
+import { localResearchTools, mcpFloor, toolSets } from "./core-tools.ts";
 
 /** A lean profile's tools when its front matter names none. */
 const LEAN_DEFAULT_TOOLS = "bash,coordinate,sendMessage,file";
@@ -60,7 +52,7 @@ export const matchesTool = (patterns: readonly string[], name: string): boolean 
 export const isRelative = (selected: readonly string[] | undefined): boolean =>
 	selected?.some((name) => /^[+-]/.test(name)) === true;
 
-/** A lean profile's tool list: explicit names only, since a relative selector would inherit the full default set; `LEAN_FLOOR` is added. */
+/** A lean profile's tool list: explicit names only, since a relative selector would inherit the full default set; the `leanFloor` tool set is added. */
 export function leanTools(profile: string, tools: string | undefined): string {
 	const list = tools ?? LEAN_DEFAULT_TOOLS;
 	if (isRelative(selectedTools(list)))
@@ -68,7 +60,7 @@ export function leanTools(profile: string, tools: string | undefined): string {
 			`Profile "${profile}" is lean: give it an explicit tool list such as ${LEAN_DEFAULT_TOOLS}, without + or - entries.`,
 		);
 	const selected = selectedTools(list);
-	return [...toolList(list), ...LEAN_FLOOR.filter((name) => !matchesTool(selected ?? [], name))].join(",");
+	return [...toolList(list), ...toolSets().leanFloor.filter((name) => !matchesTool(selected ?? [], name))].join(",");
 }
 
 /**
@@ -91,7 +83,8 @@ export function withBacklogTool<T extends { name: string; lean?: true; tools?: s
 export function withCoreTools(tools: string, selected: readonly string[] | undefined): string {
 	if (isRelative(selected)) return tools;
 	// An allowlist without MCP entries implicitly keeps all MCP servers. Preserve that reach when adding local tools.
-	const required = [...SHELL_TOOLS, ...CORE_TOOLS, ...DEFAULT_CHILD_TOOLS, ...MCP_ACCESS_TOOLS, ...mcpFloor(selected)];
+	const { shell, core, defaultChild, mcpAccess } = toolSets();
+	const required = [...shell, ...core, ...defaultChild, ...mcpAccess, ...mcpFloor(selected)];
 	return [...toolList(tools), ...required.filter((name) => !matchesTool(selected ?? [], name))].join(",");
 }
 
@@ -103,7 +96,7 @@ export function refuseCoreRemoval(
 ): void {
 	const excluded = toolList(excludeTools);
 	const removed = (selected ?? []).filter((entry) => entry.startsWith("-")).map((entry) => entry.slice(1));
-	const named = [...CORE_TOOLS, ...MCP_ACCESS_TOOLS, ...localResearchTools()].filter(
+	const named = [...toolSets().core, ...toolSets().mcpAccess, ...localResearchTools()].filter(
 		(name) => matchesTool(excluded, name) || removed.includes(name),
 	);
 	if (named.length === 0) return;

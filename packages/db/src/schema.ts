@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import * as schemaVersion from "./queries/schema-version.ts";
 import { BACKLOG_FTS_SCHEMA } from "./schema-backlog-fts.ts";
 import { FTS, SCHEMA } from "./schema-sql.ts";
+import { type AddedColumn, addColumn, BACKLOG_ADDED_COLUMNS, missingColumns } from "./schema-columns.ts";
 import {
 	backupBeforeUpgrade,
 	COORDINATION_MIGRATIONS,
@@ -37,6 +38,11 @@ export interface FileKind {
 	 * not take the step refuses a file at `version` with `refusal(file)`.
 	 */
 	optionalStep?: { from: number; refusal(file: string): string };
+	/**
+	 * Nullable columns added after `version` shipped, outside the version chain: a current file that lacks one gets it
+	 * at open. Readers that predate them still use the file, so neither the version nor `minReader` moves.
+	 */
+	addedColumns?: readonly AddedColumn[];
 	/** Creates the newest schema in an empty file; returns whether FTS5 was available. */
 	create(db: DatabaseSync): { fts: boolean };
 }
@@ -69,6 +75,7 @@ export const COORDINATION_FILE: FileKind = {
 	version: 13,
 	minReader: 10,
 	migrations: COORDINATION_MIGRATIONS,
+	addedColumns: BACKLOG_ADDED_COLUMNS,
 	optionalStep: {
 		from: 12,
 		refusal: (file) =>
@@ -87,6 +94,7 @@ export const WORKSPACE_FILE: FileKind = {
 	name: "Octocode workspace database",
 	version: 1,
 	minReader: 1,
+	addedColumns: BACKLOG_ADDED_COLUMNS,
 	create: createSchema,
 };
 
@@ -153,6 +161,12 @@ export const baseVersion = (kind: FileKind): number => kind.optionalStep?.from ?
  * before anything in it changes. An empty or older file is checked again under the write lock, since another process
  * may have created or upgraded it meanwhile.
  */
+/** Adds the file kind's `addedColumns` a file lacks, at the end of their tables. */
+function addMissingColumns(db: DatabaseSync, kind: FileKind): void {
+	for (const { table, column, definition } of missingColumns(db, kind.addedColumns ?? []))
+		addColumn(db, table, column, definition);
+}
+
 export function prepareSchema(
 	db: DatabaseSync,
 	file: string,
@@ -163,6 +177,8 @@ export function prepareSchema(
 	for (;;) {
 		const state = schemaState(db, file, kind, takesStep);
 		if (state.status === "current") {
+			if (state.stamped && kind.addedColumns && missingColumns(db, kind.addedColumns).length)
+				transaction(() => addMissingColumns(db, kind));
 			if (state.stamped) return { fts: state.fts };
 			// A current file written before stamps existed gets the stamp once, additively.
 			transaction(() => {
@@ -185,6 +201,7 @@ export function prepareSchema(
 		const created = transaction(() => {
 			if (schemaState(db, file, kind, takesStep).status !== "empty") return undefined;
 			const made = kind.create(db);
+			addMissingColumns(db, kind);
 			db.exec(`PRAGMA application_id=${kind.applicationId}`);
 			schemaVersion.setMinReader(db, kind.minReader);
 			schemaVersion.set(db, baseVersion(kind));

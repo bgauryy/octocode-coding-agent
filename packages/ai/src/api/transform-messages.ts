@@ -1,6 +1,7 @@
 import type {
 	Api,
 	AssistantMessage,
+	DocumentContent,
 	ImageContent,
 	Message,
 	Model,
@@ -8,6 +9,11 @@ import type {
 	ToolCall,
 	ToolResultMessage,
 } from "../types.ts";
+import {
+	assertPendingDocumentInputSupported,
+	supportsDocumentInput,
+	UNSUPPORTED_DOCUMENT_PLACEHOLDER,
+} from "../utils/document-input.ts";
 import { assertImageRequestContext } from "../utils/image-input.ts";
 
 /** What replaces a user image for a model without vision. */
@@ -48,21 +54,38 @@ export function splitErrorToolResultImages(msg: ToolResultMessage): SplitErrorTo
 	};
 }
 
-function replaceImagesWithPlaceholder(content: (TextContent | ImageContent)[], placeholder: string): TextContent[] {
-	const result: TextContent[] = [];
+function replaceDocumentsWithPlaceholder(messages: Message[], model: Model<Api>): Message[] {
+	if (supportsDocumentInput(model)) return messages;
+	return messages.map((msg) =>
+		msg.role === "user" && Array.isArray(msg.content)
+			? {
+					...msg,
+					content: msg.content.map((block) =>
+						block.type === "document" ? { type: "text" as const, text: UNSUPPORTED_DOCUMENT_PLACEHOLDER } : block,
+					),
+				}
+			: msg,
+	);
+}
+
+function replaceImagesWithPlaceholder<T extends TextContent | ImageContent | DocumentContent>(
+	content: T[],
+	placeholder: string,
+): Exclude<T, ImageContent>[] {
+	const result: Exclude<T, ImageContent>[] = [];
 	let previousWasPlaceholder = false;
 
 	for (const block of content) {
 		if (block.type === "image") {
 			if (!previousWasPlaceholder) {
-				result.push({ type: "text", text: placeholder });
+				result.push({ type: "text", text: placeholder } as Exclude<T, ImageContent>);
 			}
 			previousWasPlaceholder = true;
 			continue;
 		}
 
-		result.push(block);
-		previousWasPlaceholder = block.text === placeholder;
+		result.push(block as Exclude<T, ImageContent>);
+		previousWasPlaceholder = block.type === "text" && block.text === placeholder;
 	}
 
 	return result;
@@ -108,7 +131,11 @@ export function transformMessages<TApi extends Api>(
 	// histories, old session files) so downstream code can rely on the type contract.
 	const normalizedMessages = messages.map((msg) => (msg.content == null ? { ...msg, content: [] } : msg));
 	assertImageRequestContext(model, normalizedMessages);
-	const imageAwareMessages = downgradeUnsupportedImages(normalizedMessages, model);
+	assertPendingDocumentInputSupported(model, normalizedMessages);
+	const imageAwareMessages = downgradeUnsupportedImages(
+		replaceDocumentsWithPlaceholder(normalizedMessages, model),
+		model,
+	);
 
 	// First pass: transform messages (unsupported image downgrade, thinking blocks, tool call ID normalization)
 	const transformed = imageAwareMessages.map((msg) => {

@@ -28,9 +28,9 @@ flowchart TD
 | Step     | Tool call                                                                   | Detail                                                                                                                                                                                     |
 | -------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Find     | `backlogPlan` `list` (filters, `blocked`, `touchingPaths`), `backlog` `get` | [versus `backlogPlan`](#backlog-versus-backlogplan)                                                                                                                                        |
-| Claim    | `backlog` `claim`                                                           | Claim in its own call; others' live claims take notes only. [Claims and stale claims](#claims-and-stale-claims)                                                                            |
+| Claim    | `backlog` `claim`                                                           | Claim before delegating or long work; `done` needs no claim; others' live claims take notes only. [Claims and stale claims](#claims-and-stale-claims)                                       |
 | Progress | `backlog` `step`, `note`                                                    | [Steps](#steps-tasks)                                                                                                                                                                      |
-| Delegate | `agent` with `item`, or `message` with `item`                        | The child updates only its item. [Children and the board](#children-notifications-and-the-board) and [handing an item to a running child](subagents.md#handing-an-item-to-a-running-child) |
+| Delegate | `agent` with `item`, or `message` with `item`                               | The child updates only its item. [Children and the board](#children-notifications-and-the-board) and [handing an item to a running child](subagents.md#handing-an-item-to-a-running-child) |
 | Finish   | `backlog` `done` or `close`                                                 | [Completion](#completion-and-receipts) and [the `done` check](#the-done-check-and-the-state-change-line)                                                                                   |
 | Release  | session end, `/new`, resume, fork                                           | [States and lifecycle](#states-and-lifecycle)                                                                                                                                              |
 
@@ -188,7 +188,7 @@ Retention: items, notes, comments and completions are never deleted by age. Audi
 
 ### The board and commands
 
-`/backlog` (or `/web backlogs`) opens the board: columns Backlog, To do, In progress and Done, plus Backlog (queue), Table, Tree (epic → item → step) and Attention views, search and filters, drag-and-drop, item sheets, audit, comments, **Implement** and exports. All of it is documented in [web workspace](web-workspace.md#backlog-board). A drop on **In progress** checks goal and why and claims as you; **Done** opens the completion editor; reopening needs a note; an epic does not move.
+`/backlog` (or `/web backlogs`) opens the board: columns Backlog, To do, In progress, QA (items whose done is under review) and Done, plus Backlog (queue), Table, Tree (epic → item → step) and Attention views, search and filters, drag-and-drop, item sheets, audit, comments, **Implement** and exports. All of it is documented in [web workspace](web-workspace.md#backlog-board). A drop on **In progress** checks goal and why and claims as you; **Done** opens the completion editor; reopening needs a note; an epic does not move.
 
 Commands: `/backlog tui` (terminal board), `/backlog add <title>`, `/backlog <id> <backlog|todo|ongoing|done>`, `/backlog <id> close`, `/backlog do <id>`, `/backlog export` (`.octocode/agent/backlog.md`), `/backlog html` (`.octocode/agent/backlog.html`). See [commands](commands.md). From a shell, `octocode backlog get|list|export|groom|graph` reads without changing anything; this is how a subagent without a board tool reads items.
 
@@ -212,7 +212,7 @@ An agent hears of backlog changes to items related to the ones it holds or waits
 
 ### Grooming
 
-`octocode backlog groom` prints the checks that need no model and only what they flag: claims to release, claims whose holder ended, epics whose items are all finished, items whose every path is gone, likely duplicate titles (title word overlap of at least 60%), blocked items and idle ones (untouched `backlog` 14 days, `todo` 21, `ongoing` 3). A model then judges only those rows: reassign, close with a kind, reprioritize. Guidance for agents: groom other people's items only as a small-model task. The core `octocode-backlog` skill carries the full procedure ([skills](skills.md)).
+`octocode backlog groom` prints the checks that need no model and only what they flag: claims to release, claims whose holder ended, epics whose items are all finished, items whose every path is gone, likely duplicate titles (title word overlap of at least 60%), blocked items and idle ones (untouched `backlog` 14 days, `todo` 21, `ongoing` 3). A model then judges only those rows: reassign, close with a kind, reprioritize. Only the main session grooms and writes the changes; a subagent checks a delegated batch read-only. The core `octocode-backlog` skill carries the full procedure ([skills](skills.md)).
 
 ## Archive
 

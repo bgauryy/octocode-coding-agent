@@ -1,4 +1,5 @@
 import { agentsAdapter } from "./adapters/agents.ts";
+import { harnessConfigAdapter } from "./adapters/harness-config.ts";
 import { mcpAdapter } from "./adapters/mcp.ts";
 import { providersAdapter } from "./adapters/providers.ts";
 import { resourcesAdapter } from "./adapters/resources.ts";
@@ -21,6 +22,7 @@ const CONFIG_ADAPTERS: readonly ConfigAdapter[] = [
 	providersAdapter,
 	sourcesAdapter,
 	agentsAdapter,
+	harnessConfigAdapter,
 ];
 
 /** The catalog over all adapters, bound to `ctx`. */

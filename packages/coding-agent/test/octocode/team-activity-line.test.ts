@@ -294,7 +294,7 @@ describe("a child's activity stays on the screen", () => {
 		};
 		const component = factory({ requestRender: () => undefined }, theme);
 		const text = () => component.render(100).map(stripAnsi).join("\n");
-		expect(text()).toContain("kid-0001 [general]");
+		expect(text()).toContain("kid-0001");
 		expect(text()).toContain("1.2k tok");
 		expect(text()).not.toContain("Thinking:");
 		const childRow = component.render(100).findIndex((line) => line.includes("kid-0001"));

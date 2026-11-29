@@ -1,6 +1,6 @@
 import { approveFixtureSkillFiles } from "./guard-helpers.ts";
 import { openSandboxDb } from "./e2e-helpers/seed-trust.ts";
-import { GENERAL_CATALOG } from "../../src/octocode/subagents/general-defaults.ts";
+import { generalCatalog } from "../../src/octocode/subagents/general-defaults.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -175,7 +175,7 @@ describe("harness context in the first model request", () => {
 		// A role's catalog narrows only the bundled skills: the project's own `agents-demo` stays listed.
 		expect(skillNames(kid!)).toEqual(
 			skillNames(parent!).filter(
-				(name) => !COORDINATOR_ONLY.includes(name) && (GENERAL_CATALOG.includes(name) || name === "agents-demo"),
+				(name) => !COORDINATOR_ONLY.includes(name) && (generalCatalog().includes(name) || name === "agents-demo"),
 			),
 		);
 		expect(skillList(kid!)).toContain("agents-demo");

@@ -51,11 +51,11 @@ const waitFor = (marker: string): Step => ({
 	args: { command: `for i in $(seq 1 1200); do [ -f ${JSON.stringify(marker)} ] && break; sleep 0.1; done` },
 });
 const ask = (message: string): Step => ({
-	tool: "agent",
-	args: { type: "message", to: "parent", wake: true, message },
+	tool: "sendMessage",
+	args: { to: ["parent"], message },
 });
 const grant = (requests: unknown): Step => ({
-	tool: "agent",
+	tool: "coordinate",
 	args: { action: "grant", id: "{{CHILD}}", requests },
 });
 

@@ -28,8 +28,12 @@ import { catalogUpdateOf } from "../model-catalog/provider.ts";
 import { allowsUnattended, isSubscriptionBilled } from "../subscription.ts";
 import type { ModelAvailability } from "./availability.ts";
 import type { ProviderLayers } from "./provider-layers.ts";
-import { configuredRequestsPerMinute, configuredTokensPerMinute } from "./request-rate.ts";
-import { configuredSharedRequestsPerMinute } from "./shared-request-rate.ts";
+import {
+	configuredRateGroup,
+	configuredRequestsPerMinute,
+	configuredSharedRequestsPerMinute,
+	configuredTokensPerMinute,
+} from "./request-rate.ts";
 
 /** How a provider is signed in: a stored account login, a subscription (login or token), or a key. */
 export type CredentialKind = "account" | "subscription" | "key";
@@ -138,6 +142,25 @@ export abstract class ModelCatalog {
 			configuredRequestsPerMinute(this.layers.config.getProvider(model.provider), model.id) ??
 			this.defaultRequestsPerMinute()
 		);
+	}
+
+	/** Whether the user set a requests-per-minute limit in settings (the product default does not count). */
+	requestsPerMinuteSet: () => boolean = () => false;
+
+	/** Whether the user set the model's limit: in models.json (also shared) or in settings. */
+	requestsPerMinuteExplicit(model: Model<Api>): boolean {
+		const provider = this.layers.config.getProvider(model.provider);
+		return (
+			configuredRequestsPerMinute(provider, model.id) !== undefined ||
+			configuredSharedRequestsPerMinute(provider, model.id) !== undefined ||
+			this.defaultSharedRequestsPerMinute() !== undefined ||
+			this.requestsPerMinuteSet()
+		);
+	}
+
+	/** The models.json `rateGroup` of the model: models naming one share a request budget. */
+	rateGroup(model: Model<Api>): string | undefined {
+		return configuredRateGroup(this.layers.config.getProvider(model.provider), model.id);
 	}
 
 	/** Where a model's shared provider limit falls back to when models.json sets none: the `requestsPerMinuteShared` setting. */
@@ -333,9 +356,15 @@ export abstract class ModelCatalog {
 		return catalogUpdateOf(this.layers.builtins.get(model.provider), model.id);
 	}
 
-	/** True when models.dev lists the built-in model as deprecated (`getCatalogUpdate`): skip it in fallback and choice. */
+	/**
+	 * True when the built-in catalog marks the model deprecated (its `status`) or the models.dev update does
+	 * (`getCatalogUpdate`): skip it in fallback and choice.
+	 */
 	isModelDeprecated(model: { provider: string; id: string }): boolean {
-		return this.getCatalogUpdate(model)?.deprecated === true;
+		return (
+			this.getCatalogUpdate(model)?.deprecated === true ||
+			this.getModel(model.provider, model.id)?.status === "deprecated"
+		);
 	}
 
 	/** True when the user unticked the model on its provider's page. */

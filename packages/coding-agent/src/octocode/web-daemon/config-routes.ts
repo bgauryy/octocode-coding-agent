@@ -10,6 +10,8 @@ import {
 	ConfigProviderCommandSchema,
 	ConfigSettingCommandSchema,
 	HarnessIdSchema,
+	ResearchConfigCommandSchema,
+	type ResearchConfigCommand,
 	HarnessSwitchCommandSchema,
 	RunnerCommandSchema,
 	SecurityActionCommandSchema,
@@ -31,6 +33,7 @@ import {
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { DAEMON_ROUTES } from "@octocodeai/octocode-contracts/protocol";
 import { redactSecrets } from "@octocodeai/octocode-common/sanitize";
+import { type AdminPanel, canWrite, handlePanel } from "./admin-panel.ts";
 import { ConfigWriteError } from "./config-write.ts";
 import { readJsonBody } from "../shared/json-body.ts";
 import type { Reply, TokenAccess } from "./http-util.ts";
@@ -58,13 +61,17 @@ export interface ConfigRoutes {
 	/** Lists the Harness panel's switches for the workspace; the caller validates its shape. */
 	harness?: (repo: Repo) => Promise<unknown>;
 	/** Scans what switching harness row `id` on would bring; the caller validates its shape. Throws when the scan fails. */
-	previewHarness?: (id: string, repo: Repo) => Promise<unknown>;
+	previewHarness?: (id: string, repo: Repo, change?: Pick<HarnessSwitchCommand, "on" | "scope">) => Promise<unknown>;
 	/** Switches one Harness row and returns the fresh list; throws `ConfigWriteError` for a refusal. */
 	writeHarness?: (command: HarnessSwitchCommand, repo: Repo) => Promise<unknown>;
 	/** Lists the Security panel's reviewed items for the workspace; the caller validates its shape. */
 	security?: (repo: Repo) => Promise<unknown>;
 	/** Approves, denies or forgets one reviewed item and returns the fresh list; throws `ConfigWriteError` for a refusal. */
 	writeSecurity?: (command: SecurityActionCommand, repo: Repo) => Promise<unknown>;
+	/** Lists the octocode-mcp research settings for the workspace, read from the research CLI; the caller validates its shape. */
+	research?: (repo: Repo) => Promise<unknown>;
+	/** Sets or unsets one research setting through the CLI and returns the fresh list; throws `ConfigWriteError` for a refusal. */
+	writeResearch?: (command: ResearchConfigCommand, repo: Repo) => Promise<unknown>;
 	/** Lists the External agents panel's runners; the caller validates its shape. */
 	runners?: () => Promise<unknown>;
 	/** Checks, enables, disables or pauses external agents and returns the fresh list; throws `ConfigWriteError` for a refusal. */
@@ -83,9 +90,6 @@ export interface ConfigRoutes {
 	 */
 	auditRefused?: (code: "invalid" | "forbidden") => void;
 }
-
-/** The page may change settings only with the launch capability; a published link reads them. */
-const canWrite = (access: TokenAccess) => access === "launch";
 
 async function snapshot(routes: ConfigRoutes, repo: Repo, access: TokenAccess, reply: Reply): Promise<void> {
 	try {
@@ -174,15 +178,6 @@ async function handleSignIn(req: http.IncomingMessage, routes: ConfigRoutes, rep
 	}
 }
 
-/** One launch-only panel: `GET` lists its rows for a workspace, `POST` applies one validated change and answers with the fresh list. */
-interface AdminPanel<Command extends { repoId?: string }> {
-	list?: (repo: Repo) => Promise<unknown>;
-	write?: (command: Command, repo: Repo) => Promise<unknown>;
-	isCommand: (body: unknown) => body is Command;
-	/** Fixed words for the replies: what cannot be listed or changed, an invalid body, a failed save. */
-	words: { list: string; write: string; invalid: string; failed: string };
-}
-
 const HARNESS_PANEL = (routes: ConfigRoutes): AdminPanel<HarnessSwitchCommand> => ({
 	list: routes.harness,
 	write: routes.writeHarness,
@@ -204,6 +199,19 @@ const TOOLS_PANEL = (routes: ConfigRoutes): AdminPanel<ToolPinCommand> => ({
 		write: "This daemon cannot pin tools.",
 		invalid: "Invalid tool pin",
 		failed: "The pin could not be saved.",
+	},
+});
+
+const RESEARCH_PANEL = (routes: ConfigRoutes): AdminPanel<ResearchConfigCommand> => ({
+	list: routes.research,
+	write: routes.writeResearch,
+	isCommand: (body): body is ResearchConfigCommand => Value.Check(ResearchConfigCommandSchema, body),
+	requireOrigin: true,
+	words: {
+		list: "This daemon cannot list research settings.",
+		write: "This daemon cannot change research settings.",
+		invalid: "Invalid research setting change",
+		failed: "The research setting could not be saved.",
 	},
 });
 
@@ -231,48 +239,7 @@ const SECURITY_PANEL = (routes: ConfigRoutes): AdminPanel<SecurityActionCommand>
 	},
 });
 
-/**
- * `GET` and `POST` of `/api/admin/config/harness`, `/api/admin/config/security` and `/api/admin/config/tools`: rows carry ids with file paths or the
- * names of configured servers, so both methods are launch-capability only.
- */
-async function handlePanel<Command extends { repoId?: string }>(
-	req: http.IncomingMessage,
-	url: URL,
-	access: TokenAccess,
-	catalog: ConfigRoutes["catalog"],
-	panel: AdminPanel<Command>,
-	reply: Reply,
-): Promise<void> {
-	// The admin prefix already refused other tokens; this keeps it true if the prefix gate moves.
-	if (!canWrite(access))
-		return reply(403, { error: "This link cannot change settings. Use the page opened from the Octocode terminal." });
-	if (req.method === "GET") {
-		if (!panel.list) return reply(501, { error: panel.words.list });
-		const repoParam = url.searchParams.get("repoId");
-		const repo = repoParam ? catalog.resolve(repoParam) : undefined;
-		if (repoParam && !repo) return reply(404, { error: "Unknown repository" });
-		try {
-			return reply(200, await panel.list(repo));
-		} catch (error) {
-			return reply(500, { error: redactSecrets(errorMessage(error)).slice(0, 500) });
-		}
-	}
-	if (req.method !== "POST") return reply(405, { error: "Method not allowed" });
-	if (!panel.write) return reply(501, { error: panel.words.write });
-	const body = await readJsonBody(req, reply);
-	if (body === undefined) return;
-	if (!panel.isCommand(body)) return reply(400, { error: panel.words.invalid });
-	const repo = body.repoId ? catalog.resolve(body.repoId) : undefined;
-	if (body.repoId && !repo) return reply(404, { error: "Unknown repository" });
-	try {
-		reply(200, await panel.write(body, repo));
-	} catch (error) {
-		if (error instanceof ConfigWriteError) return reply(error.status, { error: error.message });
-		reply(500, { error: panel.words.failed });
-	}
-}
-
-/** `GET /api/admin/config/harness/preview?id=&repoId=`: the scan of switching one harness on; launch capability only, writes nothing. */
+/** `GET /api/admin/config/harness/preview?id=&repoId=[&on=&scope=]`: the scan of switching one harness on, or the edit of switching an agent; launch capability only, writes nothing. */
 async function handleHarnessPreview(
 	req: http.IncomingMessage,
 	url: URL,
@@ -289,9 +256,13 @@ async function handleHarnessPreview(
 	const repoParam = url.searchParams.get("repoId");
 	const repo = repoParam ? routes.catalog.resolve(repoParam) : undefined;
 	if (repoParam && !repo) return reply(404, { error: "Unknown repository" });
+	const on = url.searchParams.get("on");
+	const scope = url.searchParams.get("scope") === "workspace" ? "workspace" : "global";
+	const change = on === null ? undefined : ({ on: on === "true", scope } as const);
 	try {
-		reply(200, await routes.previewHarness(id, repo));
+		reply(200, await routes.previewHarness(id, repo, change));
 	} catch (error) {
+		if (error instanceof ConfigWriteError) return reply(error.status, { error: error.message });
 		reply(500, { error: `The scan failed: ${redactSecrets(errorMessage(error)).slice(0, 400)}` });
 	}
 }
@@ -333,6 +304,10 @@ export async function handleConfigRequest(
 	}
 	if (url.pathname === DAEMON_ROUTES.configRunners) {
 		await handlePanel(req, url, access, routes.catalog, RUNNERS_PANEL(routes), reply);
+		return true;
+	}
+	if (url.pathname === DAEMON_ROUTES.configResearch) {
+		await handlePanel(req, url, access, routes.catalog, RESEARCH_PANEL(routes), reply);
 		return true;
 	}
 	if (url.pathname === DAEMON_ROUTES.configTools) {

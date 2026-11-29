@@ -203,7 +203,7 @@ describe("agents panel: finished rows", () => {
 		const done = lines([], [], 120, undefined, finished("done", "## 3 gaps found; fix plan in report") as never);
 		expect(done[1]).toMatch(/◉ old-gecko/);
 		// Elapsed time stays on the head; the expanded detail keeps only its remaining counts.
-		expect(done[1]).toMatch(/◉ old-gecko \[general\].* {2}1m39s$/);
+		expect(done[1]).toMatch(/◉ old-gecko .* {2}1m39s$/);
 		expect(done[2]).toMatch(/^ +3 tool calls$/);
 		expect(visibleWidth(done[2])).toBe(120);
 		expect(done[3]).toContain("↳ 3 gaps found; fix plan in report");

@@ -12,6 +12,7 @@ import type {
 	ModelInputModality,
 	ModelPromptCache,
 	ModelThinkingLevel,
+	ThinkingLevel,
 	ThinkingLevelMap,
 } from "../providers/model-schema.ts";
 import type { Api, ClassifierApi, ImageApi, ProviderId } from "./ids.ts";
@@ -43,11 +44,22 @@ export interface Model<TApi extends Api> extends BaseModel<TApi> {
 	 */
 	type?: "chat";
 	reasoning: boolean;
+	/** `deprecated` when the vendor has retired the model or announced its shutdown; absent for a current model. */
+	status?: "deprecated";
+	/**
+	 * `false` when the model has no tool calling (a local or custom model whose server rejects tool definitions):
+	 * agent turns refuse it with an explanation. Unset: tools are assumed to work.
+	 */
+	tools?: boolean;
+	/** The model reads PDF documents natively. Absent when unknown or unsupported. */
+	pdfInput?: boolean;
 	/**
 	 * Maps Octocode thinking levels to provider/model-specific values.
 	 * Missing keys use provider defaults. null marks a level as unsupported.
 	 */
 	thinkingLevelMap?: ThinkingLevelMap;
+	/** The effort the vendor applies when a request names none. Absent when the vendor documents no default. */
+	defaultEffort?: ThinkingLevel;
 	/** Prompt cache lifetimes per retention tier. Unset when the provider's cache behavior is unknown. */
 	promptCache?: ModelPromptCache;
 	contextWindow: number;

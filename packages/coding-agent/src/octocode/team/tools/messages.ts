@@ -229,6 +229,7 @@ export function registerSendMessageTool(
 		timedTool({
 			name: "sendMessage",
 			label: "Send message",
+			promptSnippet: renderPrompt("tools/send-message/snippet.md"),
 			// A session that starts no children is told only what it can do: reach its parent and teammates.
 			description: canInterrupt
 				? "Queue steering, questions or evidence to teammates; unread departures are reported. A message resumes your finished non-isolated child (not a runner's) or a lingering one (yours, or siblings via your coordinator)."

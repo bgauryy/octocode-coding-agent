@@ -1,4 +1,5 @@
 import { createRequire } from "node:module";
+import { isMainThread } from "node:worker_threads";
 import type * as Sqlite from "node:sqlite";
 import { num, type Row } from "./rows.ts";
 
@@ -34,6 +35,13 @@ const nap = new Int32Array(new SharedArrayBuffer(4));
 /** How long a contended `BEGIN IMMEDIATE` sleeps between tries: shorter than a peer's short write transaction. */
 export const RETRY_MS = 1;
 
+/**
+ * The longest a synchronous `BEGIN IMMEDIATE` blocks the main thread, which also draws the screen. A lock held longer
+ * raises the busy error at once; waiting longer is `transactionWhenReady`'s job (it sleeps on a timer). Workers and child
+ * processes keep the connection's whole `busy_timeout`.
+ */
+export const MAIN_THREAD_WAIT_MS = 250;
+
 /** This connection's `busy_timeout`: how long a statement may wait for another connection's lock. */
 export const busyTimeout = (db: Sqlite.DatabaseSync): number =>
 	num((db.prepare("PRAGMA busy_timeout").get() as Row | undefined)?.timeout);
@@ -42,11 +50,12 @@ export const busyTimeout = (db: Sqlite.DatabaseSync): number =>
  * `BEGIN IMMEDIATE` within the connection's own `busy_timeout`, retried every millisecond instead of through SQLite's
  * busy handler. That handler sleeps 1, 2, 5, 10 … 100 ms between tries, so a thread that meets a peer's short
  * transactions sleeps past the gaps between them. The budget is the connection's `busy_timeout` at the call (0 tries
- * once); when it runs out the last SQLITE_BUSY error is thrown, as SQLite's handler would. Only the BEGIN waits this way:
+ * once), at most `MAIN_THREAD_WAIT_MS` on the main thread; when it runs out the last SQLITE_BUSY error is thrown, as SQLite's handler would. Only the BEGIN waits this way:
  * the statements inside the transaction keep the connection's timeout, which is restored before this returns.
  */
 export function beginImmediate(db: Sqlite.DatabaseSync): void {
-	const budget = busyTimeout(db);
+	const configured = busyTimeout(db);
+	const budget = isMainThread ? Math.min(configured, MAIN_THREAD_WAIT_MS) : configured;
 	if (budget <= 0) {
 		db.exec("BEGIN IMMEDIATE");
 		return;
@@ -66,7 +75,7 @@ export function beginImmediate(db: Sqlite.DatabaseSync): void {
 		}
 	}
 	try {
-		db.exec(`PRAGMA busy_timeout=${budget}`);
+		db.exec(`PRAGMA busy_timeout=${configured}`);
 	} catch (error) {
 		// The caller only rolls back a transaction it knows it holds.
 		if (began) db.exec("ROLLBACK");

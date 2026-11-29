@@ -270,6 +270,24 @@ export function inTeam(db: DatabaseSync, team: string): Row[] {
 		.all(team);
 }
 
+/**
+ * A fingerprint of what a team view shows: the team's agent rows (a heartbeat raises `seen_at`), its newest message and the
+ * delivery states of its latest messages. It moves when one of them is written and not for any other table.
+ */
+export function revision(db: DatabaseSync, team: string): string {
+	const row = db
+		.prepare(
+			`SELECT
+			   (SELECT count(*) || ':' || total(seen_at) || ':' || total(tool_calls) || ':' || total(input + output + cache_read + cache_write)
+			      || ':' || total(length(status) + length(coalesce(activity, '')) + length(coalesce(task, ''))) FROM agents WHERE team = ?1) AS agents,
+			   (SELECT coalesce(max(id), 0) FROM messages WHERE team = ?1) AS messages,
+			   (SELECT count(*) || ':' || total(coalesce(delivered_at, 0) + coalesce(completed_at, 0) + coalesce(dead_at, 0))
+			      FROM deliveries WHERE message IN (SELECT id FROM messages WHERE team = ?1 ORDER BY id DESC LIMIT 100)) AS deliveries`,
+		)
+		.get(team) as Row;
+	return `${String(row.agents)}|${String(row.messages)}|${String(row.deliveries)}`;
+}
+
 /** Agents of `team` that heartbeat at or after `floor` get `seen_at` raised to at least `now`. */
 export function touchSeenSince(db: DatabaseSync, team: string, floor: number, now: number): void {
 	db.prepare("UPDATE agents SET seen_at = MAX(seen_at, ?) WHERE team = ? AND seen_at >= ?").run(now, team, floor);

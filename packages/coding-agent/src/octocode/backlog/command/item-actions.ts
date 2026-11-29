@@ -9,6 +9,7 @@ import { delegatePrompt, doItPrompt } from "../actions.ts";
 import { type Backlog, type BacklogOptions, userActor } from "../context.ts";
 import { CLOSE_KINDS, type CloseKind } from "@octocodeai/octocode-contracts/backlogs";
 import { isState, itemDetail, itemLine } from "../format.ts";
+import { detailMetrics } from "../metrics.ts";
 import { refText } from "../row.ts";
 import { type BacklogStore, type Item, PRIORITIES, priorityName, type UpdateInput } from "../store.ts";
 import { createTaskActions } from "./task-actions.ts";
@@ -38,6 +39,7 @@ export function detail(backlog: Backlog, item: Item, notes = 10): string {
 		version: true,
 		...(origin ? { origin } : {}),
 		derived: backlog.store.derived(item),
+		...detailMetrics(backlog.store, item),
 	};
 	return itemDetail(item, backlog.store.notes(item, notes), backlog.store.noteCount(item), Date.now(), options);
 }

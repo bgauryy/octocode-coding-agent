@@ -22,7 +22,7 @@ export const BASE_CSS = `
 	color-scheme: light dark;${LIGHT_TOKENS}
 	/* One state system: pending (backlog) is neutral, running (ongoing) is the accent, waiting is the warning, stopped is neutral and darker than pending. */
 	--state-pending: var(--text-3); --state-running: var(--accent); --state-waiting: var(--warning); --state-done: var(--success); --state-failed: var(--danger); --state-stopped: var(--text-2);
-	--state-backlog: var(--state-pending); --state-todo: var(--text-2); --state-ongoing: var(--state-running);
+	--state-backlog: var(--state-pending); --state-todo: var(--text-2); --state-ongoing: var(--state-running); --state-qa: var(--state-waiting);
 	--radius-sm: 6px; --radius: 8px; --radius-lg: 12px;
 	/* The one type scale: nothing is smaller than 12px. Rules use these tokens, never a literal size. */
 	--fs-xs: 12px; --fs-sm: 13px; --fs-md: 14px; --fs-lg: 16px; --fs-xl: 18px; --fs-2xl: 22px;

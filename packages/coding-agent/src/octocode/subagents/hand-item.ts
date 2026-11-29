@@ -95,3 +95,19 @@ export function handItem(
 		undo: () => handed.end(child, held.ref),
 	};
 }
+
+/**
+ * `handItem` once the database's write lock is free: the claim and the hand-over are one transaction entered on a timer,
+ * so another process's write never blocks this thread and the user's action is not dropped for it.
+ */
+export function handItemWhenReady(
+	runs: HandRuns,
+	lingering: Pick<Lingering, "onItem">,
+	child: string,
+	ref: string,
+	ctx: Parameters<typeof openBacklog>[0],
+): Promise<Handoff> {
+	return openBacklog(ctx, { isSubagent: false }).store.transactionWhenReady(() =>
+		handItem(runs, lingering, child, ref, ctx),
+	);
+}

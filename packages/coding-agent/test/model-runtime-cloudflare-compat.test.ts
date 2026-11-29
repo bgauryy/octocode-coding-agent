@@ -44,12 +44,25 @@ async function createCloudflareRuntime(): Promise<{ modelRuntime: ModelRuntime; 
 	return { modelRuntime, modelRegistry: new ModelRegistry(modelRuntime) };
 }
 
+/** Any Workers AI route on the gateway: the test exercises the gateway transport, not a model. */
+const workersAiRoute = (models: { provider: string; id: string }[]): string => {
+	const id = models
+		.filter((model) => model.provider === "cloudflare-ai-gateway" && model.id.startsWith("workers-ai/"))
+		.map((model) => model.id)
+		.sort()[0];
+	if (!id) throw new Error("cloudflare-ai-gateway lists no workers-ai/ route");
+	return id;
+};
+
 const CLOUDFLARE_COMPAT_URL = "https://gateway.ai.cloudflare.com/v1/test-account/test-gateway/compat/chat/completions";
 
 describe("ModelRegistry Cloudflare compat streaming", () => {
 	it("materializes the Cloudflare endpoint through ModelRuntime streaming", async () => {
 		const { modelRuntime } = await createCloudflareRuntime();
-		const model = modelRuntime.getModel("cloudflare-ai-gateway", "workers-ai/@cf/moonshotai/kimi-k2.6");
+		const model = modelRuntime.getModel(
+			"cloudflare-ai-gateway",
+			workersAiRoute(new ModelRegistry(modelRuntime).getAll()),
+		);
 		expect(model).toBeDefined();
 
 		resetApiProviders();
@@ -64,7 +77,7 @@ describe("ModelRegistry Cloudflare compat streaming", () => {
 
 	it("materializes the Cloudflare endpoint after extension-style auth resolution", async () => {
 		const { modelRegistry } = await createCloudflareRuntime();
-		const model = modelRegistry.find("cloudflare-ai-gateway", "workers-ai/@cf/moonshotai/kimi-k2.6");
+		const model = modelRegistry.find("cloudflare-ai-gateway", workersAiRoute(modelRegistry.getAll()));
 		expect(model).toBeDefined();
 
 		resetApiProviders();

@@ -93,7 +93,9 @@ export const streamSimple: StreamFunction<"anthropic-messages", SimpleStreamOpti
 	} satisfies AnthropicOptions;
 	if (!options?.reasoning) {
 		const lowest =
-			model.reasoning && model.thinkingLevelMap?.off === null ? clampThinkingLevel(model, "minimal") : "off";
+			model.reasoning && model.thinkingLevelMap?.off === null && model.compat?.offThinkingType !== "between_tools"
+				? clampThinkingLevel(model, "minimal")
+				: "off";
 		const least = lowest === "off" ? undefined : mapThinkingLevelToEffort(model, lowest);
 		return stream(model, context, { ...base, thinkingEnabled: false, ...(least ? { effort: least } : {}) });
 	}

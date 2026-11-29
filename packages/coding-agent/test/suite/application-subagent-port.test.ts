@@ -32,7 +32,8 @@ const shown = (harness: Harness) => {
 	return {
 		messages: snapshot.messages.map(({ role, text, complete }) => ({ role, text, complete })),
 		model: snapshot.model?.id,
-		usage: snapshot.usage,
+		// A child declares a narrower tool set than a root, so its share of the context window differs by a few tokens.
+		usage: snapshot.usage && { ...snapshot.usage, contextPercent: undefined },
 		streaming: snapshot.streaming,
 	};
 };

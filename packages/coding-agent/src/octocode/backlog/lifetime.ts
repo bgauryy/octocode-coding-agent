@@ -1,3 +1,4 @@
+import { isUnderReview } from "./review-marker.ts";
 import { BacklogError, type Actor, type BacklogStore, type Item } from "./store.ts";
 
 /** The note a graceful exit leaves on each item it returns; the same text is how a resume recognises it. */
@@ -8,14 +9,15 @@ const RESTORE_SCAN = 200;
 
 /**
  * A session that ends gracefully (not a reload, which continues) returns its own ongoing items to todo, except those a
- * child run works on (`marks.workers`, a lingering child included). Returns the refs released.
+ * child run works on (`marks.workers`, a lingering child included) and those a QA review runs on (`isUnderReview`).
+ * Returns the refs released.
  */
-export function releaseOwn(store: BacklogStore, actor: Actor): string[] {
+export function releaseOwn(store: BacklogStore, actor: Actor, now: number = Date.now()): string[] {
 	const items = store.list({ states: ["ongoing"], assignees: [actor.id] }).items;
 	const marks = store.marks(items, actor.id);
 	const released: string[] = [];
 	for (const item of items) {
-		if (marks.get(item.ref)?.workers?.length) continue;
+		if (marks.get(item.ref)?.workers?.length || isUnderReview(item, now)) continue;
 		try {
 			store.update(item.ref, { state: "todo", note: exitNote(actor.id), version: item.version }, actor);
 			released.push(item.ref);

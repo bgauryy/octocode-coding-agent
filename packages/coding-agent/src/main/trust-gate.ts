@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { TrustChoice, TrustPromptInput } from "../cli/trust-prompt.ts";
-import { FolderGrantRefusedError, grantFolder, refuseFolder } from "../octocode/trust/grants.ts";
+import { FolderGrantRefusedError, grantFolderWhenReady, refuseFolderWhenReady } from "../octocode/trust/grants.ts";
 import { homeFolder, refusedRoot } from "../octocode/trust/identity.ts";
 import { homeFolderMessage, notTrustedExitLine, refusedFolderMessage, shown } from "../octocode/trust/messages.ts";
 import { insideSessionShell, sessionShellRefusal } from "../octocode/trust/session-shell.ts";
@@ -87,15 +87,15 @@ function unreadable(state: Extract<FolderTrust, { state: "untrusted" }>, folder:
 	return `Error: Cannot read Octocode's trust records${state.detail ? ` (${state.detail})` : ""}.\nOctocode did not start, so project files were not read. Fix the file or set OCTOCODE_AGENT_DB.`;
 }
 
-function record(
+async function record(
 	cwd: string,
 	which: "folder" | "parent" | "grandparent",
 	source: GrantSource,
 	surface: TrustSurface,
 	options?: TrustOptions,
-): TrustGateResult | undefined {
+): Promise<TrustGateResult | undefined> {
 	try {
-		grantFolder(cwd, which, { source, surface }, options);
+		await grantFolderWhenReady(cwd, which, { source, surface }, options);
 		return undefined;
 	} catch (error) {
 		if (error instanceof FolderGrantRefusedError) return fail(`Error: ${homeFolderMessage(error.path, error.reason)}`);
@@ -132,7 +132,7 @@ export async function enforceFolderTrust(input: TrustGateInput): Promise<TrustGa
 			state.state === "refused"
 				? `Note: ${shown(state.root)} was marked "do not trust"; --trust replaced that decision with a grant for ${shown(folder)}. To undo it, run: octocode trust remove ${shown(folder)}`
 				: undefined;
-		const failed = record(input.cwd, "folder", "flag", surface, options);
+		const failed = await record(input.cwd, "folder", "flag", surface, options);
 		if (failed) return failed;
 		state = resolveFolderTrust(input.cwd, options);
 		return state.state === "trusted"
@@ -158,14 +158,14 @@ export async function enforceFolderTrust(input: TrustGateInput): Promise<TrustGa
 	if (choice === "not-now" || choice === "refuse") {
 		if (choice === "refuse") {
 			try {
-				refuseFolder(input.cwd, { source: "prompt", surface }, options);
+				await refuseFolderWhenReady(input.cwd, { source: "prompt", surface }, options);
 			} catch (error) {
 				return fail(`Error: Could not record the decision: ${error instanceof Error ? error.message : String(error)}`);
 			}
 		}
 		return { ok: false, exitCode: 0, message: notTrustedExitLine(folder, choice) };
 	}
-	const failed = record(input.cwd, choice, "prompt", surface, options);
+	const failed = await record(input.cwd, choice, "prompt", surface, options);
 	if (failed) return failed;
 	state = resolveFolderTrust(input.cwd, options);
 	return state.state === "trusted" ? { ok: true, root: state.root } : fail(notTrustedMessage(folder, surface));

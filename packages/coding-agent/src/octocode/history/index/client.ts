@@ -3,6 +3,7 @@ import { agentDbPath, archiveIndexDbPath } from "../../../storage/state-paths.ts
 import { onSegmentWritten } from "../archive.ts";
 import type { Scored } from "../rank/score.ts";
 import type { Filtered, RankFile } from "../rank/scan.ts";
+import { abortable } from "../vectors/embedder.ts";
 import { modelCacheDir } from "../vectors/models.ts";
 import { createCoalescer } from "./coalesce.ts";
 import { IndexCancelled, type IndexRequest, IndexService } from "./service.ts";
@@ -174,20 +175,29 @@ export async function rankArchive(
 
 /**
  * Embeds `texts` with the local model in the worker, so neither the model nor its download touches this thread. Rejects
- * when the worker cannot run it (a process that runs the index on its own thread embeds nothing) or the model fails.
+ * when the worker cannot run it (a process that runs the index on its own thread embeds nothing), the model fails, or
+ * `signal` aborts (the wait ends at once; the model's native inference cannot be interrupted, so its result is dropped).
  */
 export function embedInWorker(
 	model: string,
 	texts: readonly string[],
 	kind: "passage" | "query",
-	env: NodeJS.ProcessEnv = process.env,
+	options: { signal?: AbortSignal; env?: NodeJS.ProcessEnv } = {},
 ): Promise<Float32Array[]> {
+	const { signal, env = process.env } = options;
+	if (signal?.aborted) return Promise.reject(signal.reason);
 	const state = service(env);
 	if (state.inline || !state.worker) return Promise.reject(new Error("The embedding worker is not available."));
 	const id = nextId++;
-	return new Promise((resolve, reject) => {
-		(state.embeds ??= new Map()).set(id, { resolve, reject });
-		state.worker!.postMessage({ id, embed: { model, cacheDir: modelCacheDir(env), texts: [...texts], kind } });
+	return abortable(
+		new Promise<Float32Array[]>((resolve, reject) => {
+			(state.embeds ??= new Map()).set(id, { resolve, reject });
+			state.worker!.postMessage({ id, embed: { model, cacheDir: modelCacheDir(env), texts: [...texts], kind } });
+		}),
+		signal,
+	).catch((error: unknown) => {
+		state.embeds?.delete(id);
+		throw error;
 	});
 }
 

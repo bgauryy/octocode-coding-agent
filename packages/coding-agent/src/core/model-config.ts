@@ -21,26 +21,28 @@ import { jsonErrorLocation, stripJsonComments } from "@octocodeai/octocode-commo
 import { normalizePath } from "@octocodeai/octocode-common/paths";
 import { stripBom } from "@octocodeai/octocode-common/text";
 import { CachePreferenceProperties } from "./cache-preferences-schema.ts";
+import { ModelFlagProperties } from "./model-config/model-flags.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { modelsJsonWarnings, type ModelsJsonFieldNames } from "./model-config/warnings.ts";
 import { ProviderCredentialProperties } from "./model-config/credentials.ts";
 import { baseUrlCredentialErrors, deepFreeze, usesSecretCommand } from "./model-config/provider-checks.ts";
 import { officialEntryProblem } from "./model-config/builtin-guard.ts";
 import { ModelsDiagnostics, type ModelsProject, untrustedProjectModelsWarning } from "./model-config/project.ts";
-
 import {
 	HeadersSchema,
 	ModelFieldDescriptions,
+	RateGroupSchema,
 	RequestsPerMinuteSchema,
 	RequestsPerMinuteSharedSchema,
 	SamplingParamsByThinkingLevelSchema,
 	SamplingParamsFieldSchema,
 	TokensPerMinuteSchema,
 } from "./model-config/schema-parts.ts";
+import { applyEnvKeyConsent } from "./model-config/env-key-consent.ts";
 import { mergeProviderScopes, type ScopedDefinition } from "./model-config/scope-merge.ts";
 
 const ModelDefinitionSchema = Type.Object({
-	...CachePreferenceProperties,
+	...ModelFlagProperties,
 	id: Type.String({ minLength: 1, description: "Model ID sent to the API." }),
 	name: Type.Optional(Type.String({ minLength: 1, description: ModelFieldDescriptions.name })),
 	api: Type.Optional(Type.String({ minLength: 1, description: "Overrides the provider api." })),
@@ -65,11 +67,12 @@ const ModelDefinitionSchema = Type.Object({
 	compat: Type.Optional(ProviderCompatSchema),
 	requestsPerMinute: Type.Optional(RequestsPerMinuteSchema),
 	requestsPerMinuteShared: Type.Optional(RequestsPerMinuteSharedSchema),
+	rateGroup: Type.Optional(RateGroupSchema),
 	tokensPerMinute: Type.Optional(TokensPerMinuteSchema),
 });
 
 const ModelOverrideSchema = Type.Object({
-	...CachePreferenceProperties,
+	...ModelFlagProperties,
 	name: Type.Optional(Type.String({ minLength: 1, description: ModelFieldDescriptions.name })),
 	reasoning: Type.Optional(Type.Boolean({ description: ModelFieldDescriptions.reasoning })),
 	thinkingLevelMap: Type.Optional(ThinkingLevelMapSchema),
@@ -85,6 +88,7 @@ const ModelOverrideSchema = Type.Object({
 	compat: Type.Optional(ProviderCompatSchema),
 	requestsPerMinute: Type.Optional(RequestsPerMinuteSchema),
 	requestsPerMinuteShared: Type.Optional(RequestsPerMinuteSharedSchema),
+	rateGroup: Type.Optional(RateGroupSchema),
 	tokensPerMinute: Type.Optional(TokensPerMinuteSchema),
 });
 
@@ -136,6 +140,7 @@ const ProviderConfigSchema = Type.Object({
 	compat: Type.Optional(ProviderCompatSchema),
 	requestsPerMinute: Type.Optional(RequestsPerMinuteSchema),
 	requestsPerMinuteShared: Type.Optional(RequestsPerMinuteSharedSchema),
+	rateGroup: Type.Optional(RateGroupSchema),
 	tokensPerMinute: Type.Optional(TokensPerMinuteSchema),
 	profile: Type.Optional(ProviderProfileSchema),
 	defaults: Type.Optional(ProviderDefaultsSchema),
@@ -206,10 +211,10 @@ export class ModelConfig {
 
 	/**
 	 * Octocode's own models.json merged with the project's and Pi's, field by field (`scope-merge.ts`): the narrower
-	 * definition of a provider wins each field it names, in the order discovery ranks the files: Octocode's project
-	 * file, Pi's project file, Octocode's global file, Pi's global files. A project file may add models and tune
-	 * defaults but not change `baseUrl`, `api`, `headers` or `apiKey` of a provider a global file defines, and
-	 * Octocode's file outranks Pi's at each scope. A project file of a folder that is not trusted is not read;
+	 * definition of a provider wins each field it names, in the order discovery ranks the files (product first, then
+	 * scope): Octocode's project file, Octocode's global file, Pi's project file, Pi's global files. A project file may
+	 * add models and tune defaults but not change `baseUrl`, `api`, `headers` or `apiKey` of a provider a global file
+	 * defines; a provider only a project defines may not send a user environment variable to its host unapproved. A project file of a folder that is not trusted is not read;
 	 * a warning says so.
 	 */
 	static async load(modelsJsonPath: string | undefined, project?: ModelsProject): Promise<ModelConfig> {
@@ -286,6 +291,7 @@ export class ModelConfig {
 				);
 			}
 		}
+		warnings.push(...applyEnvKeyConsent(definitions, providers, project?.cwd ?? process.cwd()));
 		return new ModelConfig(
 			providers,
 			errors.length ? errors.join("\n\n") : undefined,

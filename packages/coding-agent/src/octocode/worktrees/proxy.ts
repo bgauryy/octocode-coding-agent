@@ -33,7 +33,7 @@ export function refuseFromLinkedWorktree(
 	if (repo.checkout === repo.main) return;
 	throw new Error(
 		`Refused: ${what} from a linked worktree. ${repo.checkout} is a proxy of its orchestrator, ${orchestratorLabel(repo.checkout, repo.main, scope)}, which alone creates worktrees. ` +
-			`Work in this tree, start non-isolated subagents here, and ask the orchestrator (\`agent\` message to "coordinator") for another worktree.`,
+			`Work in this tree, start non-isolated subagents here, and ask the orchestrator (\`sendMessage\` to "coordinator") for another worktree.`,
 	);
 }
 

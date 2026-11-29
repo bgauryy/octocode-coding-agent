@@ -4,7 +4,7 @@
  * those absolute paths (one shell-quoted token each); the prompt attaches them as images at submit, like a Ctrl+V image.
  */
 
-import { statSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { extname } from "node:path";
 import { resolveCandidate, splitPathWords } from "../../../core/agent-session/prompt-image-paths.ts";
 import { quoteIfNeeded } from "./helpers.ts";
@@ -14,37 +14,54 @@ const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp"]);
 /** A pasted path is short; anything longer is prose or a log. */
 const MAX_PASTE_LENGTH = 4096;
 
-function existingImage(word: string, cwd: string): string | undefined {
-	let path: string | undefined;
+/** The absolute image path a word names, by name alone: no file system access. */
+function imageCandidate(word: string, cwd: string): string | undefined {
 	try {
-		path = resolveCandidate(word, cwd);
-	} catch {
-		return undefined;
-	}
-	if (!path || !IMAGE_EXTENSIONS.has(extname(path).toLowerCase())) return undefined;
-	try {
-		return statSync(path).isFile() ? path : undefined;
+		const path = resolveCandidate(word, cwd);
+		return path && IMAGE_EXTENSIONS.has(extname(path).toLowerCase()) ? path : undefined;
 	} catch {
 		return undefined;
 	}
 }
 
-/** The existing image files a paste names, or undefined when any part of it is not one. */
-function pastedImagePaths(text: string, cwd: string): string[] | undefined {
+async function isFile(path: string): Promise<boolean> {
+	try {
+		return (await stat(path)).isFile();
+	} catch {
+		return false;
+	}
+}
+
+/** The image paths a paste names by name, or undefined when any part of it cannot be one. */
+function pastedImageCandidates(text: string, cwd: string): { whole?: string; words: string[] } | undefined {
 	const trimmed = text.trim();
 	if (!trimmed || trimmed.length > MAX_PASTE_LENGTH || /\p{Cc}/u.test(trimmed.replace(/\s/g, ""))) return undefined;
 	// An unquoted path with raw spaces is one file; otherwise the words are separate paths.
-	const whole = existingImage(trimmed, cwd);
-	if (whole) return [whole];
-	const words = splitPathWords(trimmed);
-	if (!words || words.length === 0) return undefined;
-	const paths: string[] = [];
-	for (const word of words) {
-		const path = existingImage(word, cwd);
-		if (!path) return undefined;
-		paths.push(path);
+	const whole = imageCandidate(trimmed, cwd);
+	const words: string[] = [];
+	for (const word of splitPathWords(trimmed) ?? []) {
+		const path = imageCandidate(word, cwd);
+		if (!path) {
+			if (whole) {
+				words.length = 0;
+				break;
+			}
+			return undefined;
+		}
+		words.push(path);
 	}
-	return paths;
+	if (!whole && words.length === 0) return undefined;
+	return { ...(whole ? { whole } : {}), words };
+}
+
+/** The existing image files a paste names, or undefined when any part of it is not one. */
+async function pastedImagePaths(text: string, cwd: string): Promise<string[] | undefined> {
+	const candidates = pastedImageCandidates(text, cwd);
+	if (!candidates) return undefined;
+	if (candidates.whole && (await isFile(candidates.whole))) return [candidates.whole];
+	if (candidates.words.length === 0) return undefined;
+	const exist = await Promise.all(candidates.words.map(isFile));
+	return exist.every(Boolean) ? candidates.words : undefined;
 }
 
 type PasteHost = Pick<InteractiveModeHost, "session" | "showWarning" | "showStatus">;
@@ -53,8 +70,14 @@ type PasteHost = Pick<InteractiveModeHost, "session" | "showWarning" | "showStat
  * The text to insert for a paste, or undefined to leave the paste as it is. With a model that takes no images the
  * paste stays text and one hint says why.
  */
-export function rewritePastedImagePaths(host: PasteHost, text: string): string | undefined {
-	const paths = pastedImagePaths(text, host.session.sessionManager.getCwd());
+export function rewritePastedImagePaths(host: PasteHost, text: string): Promise<string | undefined> | undefined {
+	const cwd = host.session.sessionManager.getCwd();
+	// Most pastes are prose: decided by name, with no file system access and no delay.
+	if (!pastedImageCandidates(text, cwd)) return undefined;
+	return pastedImagePaths(text, cwd).then((paths) => insertion(host, paths));
+}
+
+function insertion(host: PasteHost, paths: string[] | undefined): string | undefined {
 	if (!paths) return undefined;
 	if (!host.session.model?.input.includes("image")) {
 		host.showWarning("This model cannot take images: the pasted path stays text.");

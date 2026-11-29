@@ -5,6 +5,7 @@ import { captureCompletionsMessages } from "./capture-completions-payload.ts";
 import { getCompat } from "../src/api/openai-completions/compat.ts";
 import { normalizeContext, stream, streamSimple } from "../src/compat.ts";
 import { getBuiltinModel } from "../src/providers/all.ts";
+import { providerModel } from "./provider-models.ts";
 import type { AssistantMessage, Model, SimpleStreamOptions, Tool, ToolResultMessage } from "../src/types.ts";
 
 const mockState = vi.hoisted(() => ({
@@ -1381,8 +1382,8 @@ describe("openai-completions tool_choice", () => {
 		expect(messages[0]).not.toHaveProperty("reasoning");
 	});
 
-	it("sends thinking disabled for OpenCode Kimi K2.6 when thinking is off", async () => {
-		const model = getBuiltinModel("opencode", "kimi-k2.6");
+	it("sends no thinking object for OpenCode Kimi K2 when thinking is off (always-thinking)", async () => {
+		const model = providerModel("opencode", { family: "kimi-k2", api: "openai-completions" });
 		let payload: unknown;
 
 		await streamSimple(
@@ -1399,12 +1400,12 @@ describe("openai-completions tool_choice", () => {
 		).result();
 
 		const params = (payload ?? mockState.lastParams) as { thinking?: unknown; reasoning_effort?: string };
-		expect(params.thinking).toEqual({ type: "disabled" });
+		expect(params.thinking).toBeUndefined();
 		expect(params.reasoning_effort).toBeUndefined();
 	});
 
-	it("sends thinking enabled for OpenCode Kimi K2.6 when thinking is enabled", async () => {
-		const model = getBuiltinModel("opencode", "kimi-k2.6");
+	it("sends the Kimi K2 thinking object, not reasoning_effort, on OpenCode when thinking is enabled", async () => {
+		const model = providerModel("opencode", { family: "kimi-k2", api: "openai-completions" });
 		let payload: unknown;
 
 		await streamSimple(
@@ -1475,7 +1476,10 @@ describe("openai-completions tool_choice", () => {
 	});
 
 	it("sends max_tokens for OpenCode completions models", async () => {
-		const cases = [getBuiltinModel("opencode-go", "kimi-k3"), getBuiltinModel("opencode", "kimi-k2.6")] as const;
+		const cases = [
+			providerModel("opencode-go", { api: "openai-completions" }),
+			providerModel("opencode", { api: "openai-completions" }),
+		] as const;
 
 		for (const model of cases) {
 			let payload: unknown;

@@ -1,6 +1,8 @@
 ---
 name: octocode-visual-browsing
 description: "Use before browser, web-page or desktop work: choose browser, dual desktop+Chrome or no-UI lane."
+metadata:
+  audience: coordinator
 ---
 
 # Operate a browser or the desktop

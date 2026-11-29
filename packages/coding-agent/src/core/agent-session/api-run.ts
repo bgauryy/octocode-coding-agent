@@ -1,7 +1,7 @@
 import type { ManualCompactionOptions } from "../compaction/manual-options.ts";
 /** Public `AgentSession` members that start, queue, interrupt and compact agent runs, and run bash. */
 
-import type { ImageContent, TextContent } from "@octocodeai/octocode-ai/compat";
+import type { ImageContent, TextContent, PromptAttachment } from "@octocodeai/octocode-ai/compat";
 import type { BashResult } from "../bash-executor.ts";
 import type { UserBashOptions } from "./user-bash.ts";
 import type { CompactionResult } from "../compaction/index.ts";
@@ -36,7 +36,7 @@ export interface AgentSessionPromptingApi {
 	 * @param options Input source (defaults to interactive) and whether to attach image paths the text names
 	 * @throws Error if text is a feature command
 	 */
-	steer(text: string, images?: ImageContent[], options?: QueuedInputOptions): Promise<QueuedInputDisposition>;
+	steer(text: string, images?: PromptAttachment[], options?: QueuedInputOptions): Promise<QueuedInputDisposition>;
 
 	/**
 	 * Queue a follow-up message to be processed after the agent finishes.
@@ -46,7 +46,7 @@ export interface AgentSessionPromptingApi {
 	 * @param options Input source (defaults to interactive) and whether to attach image paths the text names
 	 * @throws Error if text is a feature command
 	 */
-	followUp(text: string, images?: ImageContent[], options?: QueuedInputOptions): Promise<QueuedInputDisposition>;
+	followUp(text: string, images?: PromptAttachment[], options?: QueuedInputOptions): Promise<QueuedInputDisposition>;
 
 	/**
 	 * Send a custom message to the session. Creates a CustomMessageEntry.

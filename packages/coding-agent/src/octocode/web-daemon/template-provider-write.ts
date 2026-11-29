@@ -11,7 +11,8 @@ import { builtinProviders } from "@octocodeai/octocode-ai/providers/all";
 import { DEFAULT_CONTEXT_WINDOW, type ConfigProviderCommand } from "@octocodeai/octocode-contracts/config";
 import { detectKeychain, type KeychainBackend } from "../../core/auth-storage/keychain.ts";
 import type { ModelsJsonModel } from "../../core/model-config.ts";
-import { addTemplateProvider, templateProviderEntry } from "../../core/provider-templates/apply.ts";
+import { addTemplateProvider, templateBaseUrl, templateProviderEntry } from "../../core/provider-templates/apply.ts";
+import { probeTemplateToolSupport } from "../../core/provider-templates/tool-support.ts";
 import { removeTemplateKey, saveTemplateKey } from "../../core/provider-templates/key-store.ts";
 import { removeModelsProvider } from "../../core/provider-templates/models-file.ts";
 import { templateModelEntries } from "../../core/provider-templates/models.ts";
@@ -69,7 +70,7 @@ export async function createProviderFromTemplate(
 	if (!template) throw new ConfigWriteError(404, "Unknown provider template.", "unknown");
 	const id = command.provider;
 	await refuseTakenId(id, options);
-	const models = modelEntries(template, command);
+	let models = modelEntries(template, command);
 	const { key } = command;
 	const keychain: KeychainBackend | undefined =
 		options.keychain === undefined ? detectKeychain(process.platform) : (options.keychain ?? undefined);
@@ -99,6 +100,8 @@ export async function createProviderFromTemplate(
 		}
 	};
 	plan("!stand-in");
+	// The host is valid here. A local server that reports a model without tool calling gets it flagged.
+	models = await probeTemplateToolSupport(template, templateBaseUrl(template, command.host), models);
 	const file = join(options.agentDir, "models.json");
 	let stored = false;
 	try {

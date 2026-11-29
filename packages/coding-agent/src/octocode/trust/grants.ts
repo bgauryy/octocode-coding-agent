@@ -1,5 +1,5 @@
 import path from "node:path";
-import { type FolderDecision, type FolderGrantRow, trust } from "../../../../db/src/api.ts";
+import { type FolderDecision, type FolderGrantRow, transactionWhenReady, trust } from "../../../../db/src/api.ts";
 import { FolderGrantRefusedError } from "./errors.ts";
 import {
 	currentUser,
@@ -64,6 +64,31 @@ function target(cwd: string, which: GrantTarget, options: TrustOptions): { entry
 	return { entry: folderEntry(folder), scope };
 }
 
+type TrustDb = ReturnType<typeof trustDb>;
+
+function decide(
+	agent: TrustDb,
+	entry: FolderEntry,
+	scope: GrantScope,
+	decision: FolderDecision,
+	meta: GrantMeta,
+): GrantResult {
+	const { id } = trust.decide(
+		agent.db,
+		{
+			...entry,
+			decision,
+			scope,
+			source: meta.source,
+			surface: meta.surface,
+			decidedBy: meta.by ?? currentUser(),
+			...(meta.fromPath ? { fromPath: meta.fromPath } : {}),
+		},
+		Date.now(),
+	);
+	return { id, path: entry.path, scope };
+}
+
 function record(
 	cwd: string,
 	which: GrantTarget,
@@ -73,34 +98,35 @@ function record(
 ): GrantResult {
 	const { entry, scope } = target(cwd, which, options);
 	const agent = trustDb(options);
-	const { id } = agent.transaction(() =>
-		trust.decide(
-			agent.db,
-			{
-				...entry,
-				decision,
-				scope,
-				source: meta.source,
-				surface: meta.surface,
-				decidedBy: meta.by ?? currentUser(),
-				...(meta.fromPath ? { fromPath: meta.fromPath } : {}),
-			},
-			Date.now(),
-		),
-	);
-	return { id, path: entry.path, scope };
+	return agent.transaction(() => decide(agent, entry, scope, decision, meta));
 }
 
 /**
  * Trusts the opened folder (`folder`: that folder only) or its parent or grandparent (the whole subtree). Replaces a
  * refusal recorded on the same folder; the same grant twice keeps one row. Throws `FolderGrantRefusedError` for the home
  * folder or a filesystem root, and an `AgentDbError` or SQLite error when the records cannot be written.
+ * Source code uses `grantFolderWhenReady`; this form is for setup that runs before any contention.
  */
 export function grantFolder(cwd: string, which: GrantTarget, meta: GrantMeta, options: TrustOptions = {}): GrantResult {
 	return record(cwd, which, "trusted", meta, options);
 }
 
-/** Records "Do not trust" for the opened folder (that folder only). The next open exits quietly with a hint. */
+/** `grantFolder` that waits for another process's write lock on a timer, never on the calling thread. */
+export function grantFolderWhenReady(
+	cwd: string,
+	which: GrantTarget,
+	meta: GrantMeta,
+	options: TrustOptions = {},
+): Promise<GrantResult> {
+	const { entry, scope } = target(cwd, which, options);
+	const agent = trustDb(options);
+	return transactionWhenReady(agent, () => decide(agent, entry, scope, "trusted", meta));
+}
+
+/**
+ * Records "Do not trust" for the opened folder (that folder only). The next open exits quietly with a hint.
+ * Source code uses `refuseFolderWhenReady`; this form is for setup that runs before any contention.
+ */
 export function refuseFolder(
 	cwd: string,
 	meta: GrantMeta & { source: "prompt" | "command" },
@@ -109,17 +135,57 @@ export function refuseFolder(
 	return record(cwd, "folder", "refused", meta, options);
 }
 
-/** Revokes a live decision (a grant or a refusal) by id, keeping it as history. False when it was not live. */
+/** `refuseFolder` that waits for another process's write lock on a timer, never on the calling thread. */
+export function refuseFolderWhenReady(
+	cwd: string,
+	meta: GrantMeta & { source: "prompt" | "command" },
+	options: TrustOptions = {},
+): Promise<GrantResult> {
+	const { entry, scope } = target(cwd, "folder", options);
+	const agent = trustDb(options);
+	return transactionWhenReady(agent, () => decide(agent, entry, scope, "refused", meta));
+}
+
+/**
+ * Revokes a live decision (a grant or a refusal) by id, keeping it as history. False when it was not live.
+ * Source code uses `revokeFolderWhenReady`; this form is for setup that runs before any contention.
+ */
 export function revokeFolder(id: number, by: string = currentUser(), options: TrustOptions = {}): boolean {
 	const agent = trustDb(options);
 	return agent.transaction(() => trust.revoke(agent.db, id, Date.now(), by));
 }
 
+/** `revokeFolder` that waits for another process's write lock on a timer, never on the calling thread. */
+export function revokeFolderWhenReady(
+	id: number,
+	by: string = currentUser(),
+	options: TrustOptions = {},
+): Promise<boolean> {
+	const agent = trustDb(options);
+	return transactionWhenReady(agent, () => trust.revoke(agent.db, id, Date.now(), by));
+}
+
 /**
  * Revokes the worktree grants for a removed worktree, found by its identity while it still exists and by the path it was
  * last seen at after it is gone. Returns how many grants it revoked.
+ * Source code uses `revokeWorktreeGrantWhenReady`; this form is for setup that runs before any contention.
  */
 export function revokeWorktreeGrant(folder: string, by: string = currentUser(), options: TrustOptions = {}): number {
+	const agent = trustDb(options);
+	return agent.transaction(() => revokeWorktree(agent, folder, by));
+}
+
+/** `revokeWorktreeGrant` that waits for another process's write lock on a timer, never on the calling thread. */
+export function revokeWorktreeGrantWhenReady(
+	folder: string,
+	by: string = currentUser(),
+	options: TrustOptions = {},
+): Promise<number> {
+	const agent = trustDb(options);
+	return transactionWhenReady(agent, () => revokeWorktree(agent, folder, by));
+}
+
+function revokeWorktree(agent: TrustDb, folder: string, by: string): number {
 	let identity: FolderEntry | undefined;
 	try {
 		const real = realFolder(folder);
@@ -127,15 +193,12 @@ export function revokeWorktreeGrant(folder: string, by: string = currentUser(), 
 	} catch {
 		// The folder is already gone: match by path.
 	}
-	const agent = trustDb(options);
-	return agent.transaction(() =>
-		trust.revokeBySource(
-			agent.db,
-			"worktree",
-			{ path: identity?.path ?? path.resolve(folder), ...(identity ? { identity } : {}) },
-			Date.now(),
-			by,
-		),
+	return trust.revokeBySource(
+		agent.db,
+		"worktree",
+		{ path: identity?.path ?? path.resolve(folder), ...(identity ? { identity } : {}) },
+		Date.now(),
+		by,
 	);
 }
 

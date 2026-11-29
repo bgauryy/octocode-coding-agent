@@ -8,6 +8,19 @@ import { canonicalIn, pathKey } from "./workspace.ts";
 
 /** The lease rows behind `TeamStore` (`store.ts`); each is described on the `TeamStore` method that runs it. */
 
+/** `kind:key` of each of `owner`'s leases in `leases`, the paths read in `root` (`TeamStore.owned`). */
+export function ownedKeys(root: string, leases: readonly Lease[], owner: string): Set<string> {
+	return new Set(
+		leases.filter((lease) => lease.owner === owner).map((lease) => `${lease.kind}:${pathKey(root, lease.path)}`),
+	);
+}
+
+/** Drops the leases of `owner` that lapsed and extends the rest (`TeamStore.renew`, inside its transaction). */
+export function renewLeases(db: Db, owner: string, now: number): void {
+	leases.dropLapsed(db, owner, now);
+	leases.extendOwner(db, owner, now + LEASE_MS);
+}
+
 export function liveLeases(db: Db, workspace: string, now: number): Lease[] {
 	return leases.live(db, workspace, now).map(toLease);
 }

@@ -8,7 +8,8 @@ export default mergeConfig(
 	defineConfig({
 		test: {
 			globals: true,
-			exclude: ["test/octocode/**", "**/node_modules/**"],
+			// Skill assets are standalone templates with their own package.json (their dependencies install where they are copied); `dist/` is build output.
+			exclude: ["test/octocode/**", "**/node_modules/**", "dist/**", "src/octocode/native/skills/*/assets/**"],
 			environment: "node",
 			setupFiles: ["test/setup-env.ts"],
 			// Absolute: the common and mcp configs inherit this config from their own roots.

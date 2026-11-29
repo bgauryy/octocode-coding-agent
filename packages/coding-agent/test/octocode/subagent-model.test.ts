@@ -51,6 +51,7 @@ describe("routeModel", () => {
 		// Profile preferences retain their existing fallback selection contract.
 		expect(routeModel({ preferred: "shared", available: shared, parent: available[0] })).toEqual({
 			model: "paid/shared",
+			ambiguous: "shared matches paid/shared, subscription/shared; chose paid/shared",
 		});
 	});
 
@@ -72,7 +73,11 @@ describe("routeModel", () => {
 		// The parent's provider lacks it: the first available provider with that id.
 		expect(
 			routeModel({ preferred: "claude-sonnet-5-5", available, parent: { provider: "openai", id: "parent-model" } }),
-		).toEqual({ model: "anthropic/claude-sonnet-5-5" });
+		).toEqual({
+			model: "anthropic/claude-sonnet-5-5",
+			ambiguous:
+				"claude-sonnet-5-5 matches anthropic/claude-sonnet-5-5, openrouter/claude-sonnet-5-5; chose anthropic/claude-sonnet-5-5",
+		});
 		expect(routeModel({ preferred: "gpt-5", available })).toEqual({ model: "openai/gpt-5" });
 	});
 

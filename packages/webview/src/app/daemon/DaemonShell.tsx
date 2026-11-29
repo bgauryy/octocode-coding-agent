@@ -144,6 +144,7 @@ export function DaemonShell({ access }: { access: string }) {
 	const securityApi = useMemo(() => ({ list: api.security, act: api.decideSecurity }), [api]);
 	const runnersApi = useMemo(() => ({ list: api.runners, act: api.actRunners }), [api]);
 	const toolsApi = useMemo(() => ({ list: api.tools, pin: api.pinTool }), [api]);
+	const researchApi = useMemo(() => ({ list: api.research, change: api.changeResearch }), [api]);
 	const route = useHashRoute();
 	const current = TABS.find((entry) => entry.name === route.name) ?? TABS[0];
 	const tab = current.name;
@@ -235,6 +236,7 @@ export function DaemonShell({ access }: { access: string }) {
 						security={securityApi}
 						runners={runnersApi}
 						tools={toolsApi}
+						research={researchApi}
 						repos={repos.status === "ready" ? repos.value.repos : undefined}
 					/>
 				)}

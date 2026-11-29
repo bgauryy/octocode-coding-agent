@@ -33,7 +33,6 @@ import {
 	type ModelsRequestTransforms,
 	type ModelsSimpleStreamOptions,
 	type ModelThinkingLevel,
-	type LazyStreamObserver,
 	type MutableModels,
 	normalizeContext,
 	type Provider,
@@ -44,7 +43,7 @@ import {
 import { withCacheEndpoint } from "@octocodeai/octocode-ai/utils/cache-capabilities";
 import { mergeHeaders } from "@octocodeai/octocode-ai/utils/headers";
 import { withCredentialRenewal } from "@octocodeai/octocode-ai/models/credential-renewal";
-import { assertImageRequestContext } from "@octocodeai/octocode-ai/utils/image-input";
+import { assertRequestContext } from "./request-context.ts";
 import {
 	assertChatModel,
 	assertClassifierInputSupported,
@@ -61,6 +60,7 @@ import { type CooldownRequestOptions, cooldownStep } from "./cooldown-request.ts
 import { instructionCacheBoundaryOption } from "./instruction-boundary.ts";
 import type { ProviderLayers } from "./provider-layers.ts";
 import { quotaStep } from "./quota-request.ts";
+import { requestObserver } from "./request-observer.ts";
 import { type RequestRateHost, requestLimits, requestRateStep } from "./request-rate.ts";
 import { throughputStep } from "./throughput-request.ts";
 import type { ModelRuntimeAuthOverrides } from "./types.ts";
@@ -159,6 +159,8 @@ async function prepareModelRequest<
 	options: Omit<TOptions, "transformHeaders"> & ProviderRequestOptions<TModel>;
 	/** Drops a cached command or keychain key; absent for a caller's own `apiKey` and for other credentials. */
 	renew?: () => void;
+	/** How the credential was resolved (`AuthResult.source`): names the pacing account, which an OAuth refresh keeps. */
+	source?: string;
 }> {
 	const provider = host.getProvider(model.provider);
 	if (!provider) throw new ModelsError("provider", `Unknown provider: ${model.provider}`);
@@ -194,17 +196,7 @@ async function prepareModelRequest<
 			env,
 		},
 		renew: options?.apiKey === undefined ? resolution.renew : undefined,
-	};
-}
-
-function requestObserver(...observers: LazyStreamObserver[]): LazyStreamObserver {
-	return {
-		onEvent: (event) => {
-			for (const observer of observers) observer.onEvent?.(event);
-		},
-		onResult: (result) => {
-			for (const observer of observers) observer.onResult?.(result);
-		},
+		source: options?.apiKey === undefined ? resolution.source : undefined,
 	};
 }
 
@@ -226,8 +218,8 @@ export function streamChatModel<TApi extends Api>(
 		model,
 		{
 			signal: options?.signal,
-			sessionId: options?.sessionId,
 			requestPriority: hints?.requestPriority,
+			maxRetryDelayMs: options?.maxRetryDelayMs,
 			onCooldownWait: hints?.onCooldownWait,
 		},
 		requestLimits(host, model),
@@ -237,7 +229,7 @@ export function streamChatModel<TApi extends Api>(
 		model,
 		async () => {
 			assertChatModel(model);
-			assertImageRequestContext(model, transcript.messages);
+			assertRequestContext(model, transcript.messages);
 			// A refused cached key is dropped and the request goes out once more with a freshly resolved one.
 			return withCredentialRenewal(async () => {
 				const prepared = await prepareModelRequest(host, model, {
@@ -250,6 +242,8 @@ export function streamChatModel<TApi extends Api>(
 				if (refused) return { events: refused };
 				const hooks = rate.wrap(
 					throughput.hooks(prepared.options, prepared.model, prepared.options.env ?? process.env),
+					prepared.options.apiKey,
+					prepared.source,
 				);
 				const events = prepared.provider.stream(prepared.model, transcript, {
 					...prepared.options,
@@ -309,7 +303,7 @@ export function streamSimpleChatModel(
 		model,
 		async () => {
 			assertChatModel(model);
-			assertImageRequestContext(model, transcript.messages);
+			assertRequestContext(model, transcript.messages);
 			return withCredentialRenewal(async () => {
 				const prepared = await prepareModelRequest(host, model, {
 					...requestOptions,
@@ -321,6 +315,8 @@ export function streamSimpleChatModel(
 				if (refused) return { events: refused };
 				const hooks = rate.wrap(
 					throughput.hooks(prepared.options, prepared.model, prepared.options.env ?? process.env),
+					prepared.options.apiKey,
+					prepared.source,
 				);
 				const events = prepared.provider.streamSimple(prepared.model, transcript, { ...prepared.options, ...hooks });
 				return { events, renew: prepared.renew };

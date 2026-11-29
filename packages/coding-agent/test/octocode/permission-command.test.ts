@@ -75,6 +75,7 @@ describe("/permissions and editor shortcut", () => {
 			page.show.mock.calls[0] as unknown as [unknown, { sections: Array<{ rows: Array<{ id: string }> }> }]
 		)[1];
 		expect(options.sections.flatMap((section) => section.rows.map((row) => row.id))).toEqual([
+			"reset",
 			"mode:manual",
 			"mode:workspace",
 			"mode:full",
@@ -93,6 +94,13 @@ describe("/permissions and editor shortcut", () => {
 		page.show.mockResolvedValueOnce({ id: "open:grants" });
 		await run("");
 		expect(ctx.ui.notes.at(-1)!.message).toBe("Session grants: none");
+	});
+
+	it("reset returns the default mode (full)", async () => {
+		const { permission, run } = setup();
+		page.show.mockResolvedValueOnce({ id: "reset" });
+		await run("");
+		expect(permission.mode).toBe("full");
 	});
 
 	it("starts in full; the editor shortcut cycles full → workspace → manual → full", async () => {

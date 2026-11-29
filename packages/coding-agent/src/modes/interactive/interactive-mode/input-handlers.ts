@@ -101,7 +101,9 @@ export function setupKeyHandlers(host: InputHandlersHost): void {
 
 	// Global debug handler on TUI (works regardless of focus)
 	host.ui.onDebug = () => host.handleDebugCommand();
-	host.defaultEditor.onAction("app.model.select", () => host.showModelSelector());
+	host.defaultEditor.onAction("app.model.select", () => {
+		void host.showModelSelector();
+	});
 	host.defaultEditor.onAction("app.tools.expand", () => host.toggleToolOutputExpansion());
 	host.defaultEditor.onAction("app.thinking.toggle", () => host.toggleThinkingBlockVisibility());
 	host.defaultEditor.onAction("app.editor.external", () => void handleOpenExternalEditor(host));
@@ -182,7 +184,7 @@ export async function handleClipboardPaste(host: InputHandlersHost): Promise<voi
 			const ext = extensionForImageMimeType(image.mimeType) ?? "png";
 			const fileName = `octocode-clipboard-${crypto.randomUUID()}.${ext}`;
 			const filePath = path.join(tmpDir, fileName);
-			fs.writeFileSync(filePath, Buffer.from(image.bytes), { mode: 0o600, flag: "wx" });
+			await fs.promises.writeFile(filePath, Buffer.from(image.bytes), { mode: 0o600, flag: "wx" });
 
 			host.editor.insertTextAtCursor?.(filePath);
 			host.ui.requestRender();

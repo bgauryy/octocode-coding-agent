@@ -1,3 +1,5 @@
+import type { ProviderPart } from "./provider-options.ts";
+import { CATALOG_NEEDS_NATIVE } from "./provider-parts.ts";
 import { handleWorkflowCommand } from "./workflow-commands.ts";
 /**
  * What happens when the editor is submitted: startup input, bash and slash commands, native and built-in commands,
@@ -51,7 +53,6 @@ type CommandDispatchHost = ConfigurationHost &
 		| "handleHotkeysCommand"
 		| "handleImportCommand"
 		| "handleProvidersCommand"
-		| "handleModelsCommand"
 		| "handleModelCommand"
 		| "handleNameCommand"
 		| "handleReloadCommand"
@@ -67,13 +68,13 @@ type CommandDispatchHost = ConfigurationHost &
 		| "session"
 		| "showConfirmDialog"
 		| "showError"
-		| "showSelectorDialog"
 		| "showCustomDialog"
-		| "showModelsSelector"
 		| "updateAvailableProviderCount"
 		| "showOAuthSelector"
 		| "showQueueManager"
 		| "showSelector"
+		| "showSelectorDialog"
+		| "showModelsSelector"
 		| "showSessionSelector"
 		| "showStatus"
 		| "showWorkingStatusIndicator"
@@ -150,7 +151,7 @@ async function showCommandPicker(host: CommandDispatchHost, query = ""): Promise
 	const named = findCommand(all, query);
 	if (named) return showCommandUsage(host, named);
 	const commands = menuCommands(all);
-	host.showSelector((done) => {
+	void host.showSelector((done) => {
 		const selector = new CommandSelectorComponent(
 			"Commands",
 			commands,
@@ -166,20 +167,13 @@ async function showCommandPicker(host: CommandDispatchHost, query = ""): Promise
 	});
 }
 
-const CREDENTIAL_CHECK = "Credential check — one tiny request per provider, then the catalog";
-
-async function showModelsMenu(host: CommandDispatchHost): Promise<void> {
-	const choices = [
-		"Model shortcuts — choose models for keyboard cycling",
-		...(getNativeCommand(host, "modelsettings")
-			? ["Model catalog — prices, capabilities and agent routing", CREDENTIAL_CHECK]
-			: []),
-	];
-	const choice = await host.showSelectorDialog("Model settings — /model switches this chat's model", choices);
-	if (choice === choices[0]) host.showModelsSelector();
-	else if (choice === "Model catalog — prices, capabilities and agent routing")
-		await runNativeCommand(host, "modelsettings");
-	else if (choice === CREDENTIAL_CHECK) await runNativeCommand(host, "modelsettings", "check");
+/** Opens `/providers`, on a part when a command names one. The native catalog is reachable only when its command exists. */
+function openProviders(host: CommandDispatchHost, ref?: string, part?: ProviderPart): Promise<void> {
+	const native = getNativeCommand(host, "modelsettings") !== undefined;
+	return host.handleProvidersCommand(ref, {
+		part,
+		runNative: native ? (name, args) => runNativeCommand(host, name, args) : undefined,
+	});
 }
 
 export async function runBuiltinCommand(host: CommandDispatchHost, name: string, args: string): Promise<void> {
@@ -197,18 +191,19 @@ export async function runBuiltinCommand(host: CommandDispatchHost, name: string,
 			await handleConfigurationCommand(host, args);
 			return;
 		case "modelsettings":
-			if (args.trim() === "check" && (await runNativeCommand(host, "modelsettings", "check"))) return;
 			if (args.trim() && args.trim() !== "check") return host.showWarning("Usage: /modelsettings [check]");
-			await showModelsMenu(host);
+			if (!getNativeCommand(host, "modelsettings")) return host.showWarning(CATALOG_NEEDS_NATIVE);
+			await openProviders(host, undefined, args.trim() === "check" ? "check" : "catalog");
 			return;
 		case "model":
 			await host.handleModelCommand(args || undefined);
 			return;
 		case "models":
-			await host.handleModelsCommand();
+			await openProviders(host, undefined, "models");
 			return;
 		case "effort":
-			host.handleThinkingCommand(args || undefined);
+			if (args) await host.handleThinkingCommand(args);
+			else await openProviders(host, undefined, "effort");
 			return;
 		case "export":
 			await host.handleExportCommand(`/export${args ? ` ${args}` : ""}`);
@@ -260,7 +255,7 @@ export async function runBuiltinCommand(host: CommandDispatchHost, name: string,
 			host.showQueueManager();
 			return;
 		case "providers":
-			await host.handleProvidersCommand(args || undefined);
+			await openProviders(host, args || undefined);
 			return;
 		case "logout":
 			await host.showOAuthSelector("logout", args.trim() || undefined);

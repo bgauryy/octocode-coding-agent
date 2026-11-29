@@ -1,7 +1,7 @@
 /** Model, user bash and input events. */
 
 import type { ThinkingLevel } from "@octocodeai/octocode-agent-core";
-import type { ImageContent, Model } from "@octocodeai/octocode-ai";
+import type { Model, PromptAttachment } from "@octocodeai/octocode-ai";
 
 // Model Events
 // ============================================================================
@@ -51,7 +51,7 @@ export interface InputEvent {
 	/** The input text */
 	text: string;
 	/** Attached images, if any */
-	images?: ImageContent[];
+	images?: PromptAttachment[];
 	/** Where the input came from */
 	source: InputSource;
 	/** How the input will be delivered during streaming, or undefined when idle */
@@ -69,5 +69,5 @@ export interface UserInputEventResult {
 
 export type InputEventResult =
 	| { action: "continue" }
-	| { action: "transform"; text: string; images?: ImageContent[] }
+	| { action: "transform"; text: string; images?: PromptAttachment[] }
 	| { action: "handled" };

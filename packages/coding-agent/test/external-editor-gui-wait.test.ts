@@ -2,7 +2,10 @@ import { EventEmitter } from "node:events";
 import { beforeEach, expect, it, vi } from "vitest";
 
 const { spawn } = vi.hoisted(() => ({ spawn: vi.fn() }));
-vi.mock("node:child_process", () => ({ spawn }));
+vi.mock(import("node:child_process"), async (importOriginal) => ({
+	...(await importOriginal()),
+	spawn,
+}));
 
 import { editInExternalEditor } from "../src/modes/interactive/external-editor.ts";
 

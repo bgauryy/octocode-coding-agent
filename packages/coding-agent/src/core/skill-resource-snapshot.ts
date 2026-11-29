@@ -322,6 +322,8 @@ function selectSkills(
  * this, so a snapshot captured by the coordinator never gives the child a skill it cannot use.
  */
 export function withoutCoordinatorSkills(snapshot: SkillResourceSnapshot): SkillResourceSnapshot {
+	// A run with no captured skills carries an empty snapshot.
+	if (!snapshot.resources) return snapshot;
 	const kept = new Map<number, number>();
 	const resources = snapshot.resources.filter((resource, index) => {
 		if (!subagentMayUse({ audience: resource.skill.audience })) return false;

@@ -1,3 +1,5 @@
+import { Container, Text } from "@octocodeai/octocode-tui";
+import type * as ChildProcess from "node:child_process";
 import { EventEmitter } from "node:events";
 import { readFileSync, writeFileSync } from "node:fs";
 import { PassThrough } from "node:stream";
@@ -7,10 +9,14 @@ const childProcessMocks = vi.hoisted(() => ({
 	spawn: vi.fn(),
 }));
 
-vi.mock("node:child_process", () => childProcessMocks);
+vi.mock("node:child_process", async (importOriginal) => ({
+	...(await importOriginal<typeof ChildProcess>()),
+	...childProcessMocks,
+}));
 
 import { shareSession } from "../src/modes/interactive/session-share.ts";
 import type { StatusText } from "../src/modes/interactive/interactive-mode/types.ts";
+import { editorSlotFor } from "./interactive-mode-host.ts";
 import { initTheme } from "../src/theme/theme.ts";
 
 function deferred(): { promise: Promise<void>; resolve: () => void } {
@@ -53,6 +59,10 @@ function fakeGh(gist: (args: string[]) => FakeChild, auth: () => FakeChild = () 
 	);
 }
 
+function slotFor(editorContainer: object = { clear() {}, addChild() {} }, editor: object = {}) {
+	return editorSlotFor({ editorContainer, editor, ui: { setFocus() {}, requestRender() {} } });
+}
+
 function shareContext(errors: string[], statuses: StatusText[] = []) {
 	return {
 		session: {
@@ -61,8 +71,7 @@ function shareContext(errors: string[], statuses: StatusText[] = []) {
 			exportToHtml: async (filePath: string) => writeFileSync(filePath, "html"),
 		},
 		ui: { setFocus() {}, requestRender() {} },
-		editorContainer: { clear() {}, addChild() {} },
-		editor: {},
+		editorSlot: slotFor(),
 		showStatus: (message: StatusText) => statuses.push(message),
 		showError: (message: string) => errors.push(message),
 	};
@@ -103,8 +112,7 @@ describe("shareSession", () => {
 				},
 			},
 			ui: { setFocus() {}, requestRender() {} },
-			editorContainer: { clear() {}, addChild() {} },
-			editor: {},
+			editorSlot: slotFor(),
 			showStatus() {},
 			showError(message: string) {
 				errors.push(message);
@@ -144,6 +152,41 @@ describe("shareSession", () => {
 		// Links go to the status helper as parts it validates and draws, never as caller-built escape sequences.
 		expect(statuses[0]).toContainEqual({ url: "https://gist.github.com/forced-gist" });
 		expect(statuses[0]).toContainEqual({ url: "https://gist.github.com/test/forced-gist" });
+	});
+
+	it("leaves a dialog that opened during the upload mounted and focused when the upload finishes", async () => {
+		const gist = fakeChild();
+		fakeGh(() => gist);
+		const editor = new Text("editor", 0, 0);
+		const editorContainer = new Container();
+		editorContainer.addChild(editor);
+		const focused: unknown[] = [];
+		const ui = { setFocus: (component: unknown) => focused.push(component), requestRender() {} };
+		const slot = editorSlotFor({ editorContainer, editor, ui });
+		const errors: string[] = [];
+		const context = { ...shareContext(errors), ui, editorSlot: slot };
+
+		const sharing = shareSession(context as never);
+		await vi.waitFor(() =>
+			expect(childProcessMocks.spawn).toHaveBeenCalledWith("gh", expect.arrayContaining(["gist"])),
+		);
+		expect(editorContainer.peekChildren()[0]).not.toBe(editor);
+
+		const dialog = new Text("approval", 0, 0);
+		const dialogCancel = vi.fn();
+		const lease = slot.acquire({ cancel: dialogCancel });
+		lease.mount(dialog);
+
+		gist.stdout.end("https://gist.github.com/test/late\n");
+		gist.stderr.end();
+		gist.emit("close", 0);
+		await sharing;
+
+		expect(editorContainer.peekChildren()).toEqual([dialog]);
+		expect(focused.at(-1)).toBe(dialog);
+		expect(lease.isCurrent()).toBe(true);
+		expect(dialogCancel).not.toHaveBeenCalled();
+		expect(gist.kill).toHaveBeenCalled();
 	});
 
 	it("shows the text of a non-Error export failure instead of a generic line", async () => {

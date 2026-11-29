@@ -4,6 +4,7 @@ import { Type } from "typebox";
 import { describe, expect, it } from "vitest";
 import type { Api, Context, Model, Tool, ToolResultMessage } from "../src/compat.ts";
 import { getBuiltinModel } from "../src/providers/all.ts";
+import { providerModel } from "./provider-models.ts";
 import { complete } from "../src/compat.ts";
 import type { StreamOptions } from "../src/types.ts";
 
@@ -284,7 +285,7 @@ describe("Tool Results with Images", () => {
 	});
 
 	describe.skipIf(!process.env.MISTRAL_API_KEY)("Mistral Provider (pixtral-12b)", () => {
-		const llm = getBuiltinModel("mistral", "pixtral-12b");
+		const llm = providerModel("mistral", { image: true });
 
 		it("should handle tool result with only image", { retry: 5, timeout: 30000 }, async () => {
 			await handleToolWithImageResult(llm);

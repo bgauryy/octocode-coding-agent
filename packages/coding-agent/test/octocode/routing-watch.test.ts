@@ -234,7 +234,7 @@ describe("coordinator prompt routing", () => {
 	beforeEach(() => vi.stubEnv("OCTOCODE_CODING_AGENT_DIR", tmp()));
 	afterEach(() => vi.unstubAllEnvs());
 
-	it("states routes in the prompt once per session and sends a hidden notice when a command changes them", async () => {
+	it("states routes in the prompt once per session and sends a dim notice when a command changes them", async () => {
 		const fake = fakeHost();
 		for (const name of ["bash", "file", "agent"]) fake.tools.set(name, { name });
 		fake.api.tools.setActive(["bash", "file", "agent"]);
@@ -271,7 +271,7 @@ describe("coordinator prompt routing", () => {
 		available = [opus, sonnet, haiku];
 		const second = await start();
 		expect(second.prompt).toBe(first.prompt);
-		expect(second.message).toMatchObject({ customType: ROUTING_NOTICE_ID, display: false });
+		expect(second.message).toMatchObject({ customType: ROUTING_NOTICE_ID, display: true });
 		expect(second.message?.content).toContain("(no longer available: `q`)");
 		expect((await start()).message).toBeUndefined();
 
@@ -279,7 +279,7 @@ describe("coordinator prompt routing", () => {
 		available = [opus, sonnet, haiku, other];
 		await fake.emit("turn_end", {}, ctx);
 		expect(fake.sent.at(-1)).toMatchObject({
-			message: { customType: ROUTING_NOTICE_ID, display: false },
+			message: { customType: ROUTING_NOTICE_ID, display: true },
 			options: { triggerTurn: false },
 		});
 		expect(fake.sent.at(-1)?.message.content).toContain("(added `q`)");

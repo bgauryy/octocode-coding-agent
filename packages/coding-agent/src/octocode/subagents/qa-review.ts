@@ -139,6 +139,12 @@ export function qaReviewer(env: SpawnEnv, options: { timeoutMs?: number } = {}):
 			summary: request.summary,
 			verification: request.verification,
 			files: request.files.join(", ") || "none",
+			plan: request.context?.plan,
+			evidence: request.context?.evidence,
+			links: request.context?.links,
+			paths: request.context?.paths,
+			notes: request.context?.notes,
+			cited: request.context?.cited,
 			diff,
 			diffNote: note,
 			scope: sinceClaim
@@ -147,6 +153,7 @@ export function qaReviewer(env: SpawnEnv, options: { timeoutMs?: number } = {}):
 			unreported,
 			skill,
 			pullRequest: request.pullRequest ? ` and its pull request ${request.pullRequest}` : "",
+			previous: request.previous?.map((finding) => `- ${finding}`).join("\n") ?? "",
 		});
 		const model = `${small}:${QA_THINKING}`;
 		// The limit stops the child (the signal reaches `spawnAgent`) and ends the review without a retry.

@@ -39,6 +39,7 @@ export * from "./session-resources.ts";
 export * from "./types.ts";
 export type { ApiOptionsMap, ApiStreamOptions } from "./types/options.ts";
 export { parseQuotaHeaders } from "./usage/quota-headers.ts";
+export { parseRateLimitHint, type RateLimitHint } from "./usage/rate-limit-hint.ts";
 export * from "./usage/quota-reading.ts";
 export { UsageLimitError, usageLimitResetAt } from "./utils/usage-limit-reset.ts";
 export * from "./utils/diagnostics.ts";

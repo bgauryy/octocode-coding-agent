@@ -20,6 +20,7 @@ describe("interactive startup cleanup", () => {
 		const failure = new Error("Startup failed before mounting the terminal");
 		const host = createFakeHost({
 			uiStore: createUiStore(),
+			sessionManager: { getCwd: () => process.cwd() },
 			signalCleanupHandlers: [] as Array<() => void>,
 			getChangelogForDisplay: () => {
 				throw failure;
@@ -42,6 +43,7 @@ describe("interactive startup cleanup", () => {
 			const failure = new Error(`Startup attempt ${attempt}`);
 			const host = createFakeHost({
 				uiStore: createUiStore(),
+				sessionManager: { getCwd: () => process.cwd() },
 				signalCleanupHandlers: [] as Array<() => void>,
 				getChangelogForDisplay: () => {
 					throw failure;
@@ -64,6 +66,7 @@ describe("interactive startup cleanup", () => {
 		const report = vi.spyOn(fs, "writeSync").mockReturnValue(0);
 		const host = createFakeHost({
 			uiStore: createUiStore(),
+			sessionManager: { getCwd: () => process.cwd() },
 			signalCleanupHandlers: [] as Array<() => void>,
 			getChangelogForDisplay: () => {
 				throw failure;
@@ -90,6 +93,7 @@ describe("interactive startup cleanup", () => {
 		});
 		const host = createFakeHost({
 			uiStore: createUiStore(),
+			sessionManager: { getCwd: () => process.cwd() },
 			signalCleanupHandlers: [] as Array<() => void>,
 			getChangelogForDisplay: () => {
 				throw failure;

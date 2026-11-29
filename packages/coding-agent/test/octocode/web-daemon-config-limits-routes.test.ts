@@ -52,12 +52,13 @@ describe("requestsPerMinute on the web", () => {
 		expect(limit(await snapshotOf())).toMatchObject({ value: 20, source: "default" });
 	});
 
-	it("lets a trusted workspace value win and names it as the source", async () => {
+	it("refuses a workspace write: the limit is global only", async () => {
 		trustFolder(cwd);
 		fs.writeFileSync(globalFile(), JSON.stringify({ requestsPerMinute: 30 }));
-		await writeConfigSetting({ key: "requestsPerMinute", scope: "workspace", value: 5 }, { agentDir, cwd });
-		expect(limit(await snapshotOf(true))).toMatchObject({ value: 5, source: "workspace" });
-		expect(limit(await snapshotOf(false))).toMatchObject({ value: 30, source: "global" });
+		await expect(
+			writeConfigSetting({ key: "requestsPerMinute", scope: "workspace", value: 5 }, { agentDir, cwd }),
+		).rejects.toMatchObject({ status: 400 });
+		expect(limit(await snapshotOf(true))).toMatchObject({ value: 30, source: "global" });
 	});
 
 	it("accepts only an integer of 0 or more", () => {

@@ -172,12 +172,15 @@ export class AskDialog {
 
 	private submitTyped(value: string): void {
 		const text = value.trim();
-		this.typing = false;
 		this.editor.setText("");
 		if (!text) {
+			// A free-text question has no rows to fall back to: stay in the editor so the next keys are typed.
+			if (this.questions[this.tab]?.type === "text") this.warning = "Type an answer, then press Enter";
+			else this.typing = false;
 			this.refresh();
 			return;
 		}
+		this.typing = false;
 		this.drafts.set(this.tab, text);
 		this.answer(this.tab, [...(this.toggled.get(this.tab) ?? [])], text);
 	}
@@ -202,7 +205,10 @@ export class AskDialog {
 				this.drafts.set(this.tab, this.editor.getExpandedText());
 				this.typing = false;
 				this.editor.setText("");
-			} else this.editor.handleInput(data);
+			} else {
+				this.warning = "";
+				this.editor.handleInput(data);
+			}
 			this.refresh();
 			return;
 		}

@@ -60,7 +60,7 @@ export const SETTINGS_DEFAULTS = {
 	/** How file references open: `auto` picks the IDE or GUI editor, `editor` the prompt editor, else a command. */
 	referenceOpener: "auto",
 	bashBackgroundAfterSeconds: 90,
-	/** Sends per minute to one provider from one process; 0 turns the window off (`model-runtime/request-rate.ts`). */
+	/** Sends per minute to one provider, model and credential from this machine, shared by its processes; 0 turns pacing off (`model-runtime/request-rate.ts`). */
 	requestsPerMinute: 20,
 	bashOutputMaxBytes: BASH_RESULT_DEFAULT_BYTES,
 	bash: {

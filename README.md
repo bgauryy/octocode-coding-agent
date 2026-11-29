@@ -50,19 +50,19 @@ Each session runs one event loop. Messages from you, subagents and other session
 
 ## Features
 
-| Area | What you get | Read |
-| --- | --- | --- |
-| Research | Local code search with LSP, GitHub and package lookups, web pages | [Native features](packages/coding-agent/docs/native-features.md) |
-| Editing | Guarded `file` edits, patches, checkpoints and `/rewind` | [File mutation](packages/coding-agent/docs/native-features.md#file-mutation-guarantees) |
-| Safety | Permission modes and rules, folder trust, OS sandbox for the shell, security review of hooks, MCP servers and skills | [Permissions](packages/coding-agent/docs/permissions.md), [sandbox](packages/coding-agent/docs/sandbox.md) |
-| Subagents and teams | Profiles (researcher, implementer, reviewer, browser, desktop, lean), team mail, path reservations, isolated worktrees, request budgets | [Agent communication](docs/AGENT_COMMUNICATION.md) |
-| Work tracking | Backlog with epics, dependencies and steps; scheduled tasks and notifications | [Native features](packages/coding-agent/docs/native-features.md) |
-| Memory | Notes later sessions reuse; searchable archive of past sessions | [Memory](packages/coding-agent/docs/memory.md) |
-| Browser and desktop | Drive Chrome for pages; control native apps with per-start approval | [Browser](packages/coding-agent/docs/native-features.md#browser-and-web-access), [desktop](packages/coding-agent/docs/native-features.md#desktop-control) |
-| Models | Any provider, local models, vendor CLIs, smart routing, rate limits, prompt caching | [Providers](packages/coding-agent/docs/providers.md), [models](packages/coding-agent/docs/models.md) |
-| Extend | MCP servers, skills, hooks, Claude and Codex plugins, prompt templates, themes | [MCP](packages/coding-agent/docs/mcp.md), [skills](packages/coding-agent/docs/skills.md), [hooks](packages/coding-agent/docs/hooks.md) |
-| Interfaces | Terminal UI, `/web` workspace with board and profiler, `/remote`, tmux, editors over ACP | [Web workspace](packages/coding-agent/docs/web-workspace.md), [ACP](packages/coding-agent/docs/acp.md) |
-| Compatibility | Reads Pi, Claude Code and Codex configuration; switch sources with `/harness` | [Configuration](packages/coding-agent/docs/configuration.md#harnesses) |
+| Area                | What you get                                                                                                                            | Read                                                                                                                                                      |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Research            | Local code search with LSP, GitHub and package lookups, web pages                                                                       | [Native features](packages/coding-agent/docs/native-features.md)                                                                                          |
+| Editing             | Guarded `file` edits, patches, checkpoints and `/rewind`                                                                                | [File mutation](packages/coding-agent/docs/native-features.md#file-mutation-guarantees)                                                                   |
+| Safety              | Permission modes and rules, folder trust, OS sandbox for the shell, security review of hooks, MCP servers and skills                    | [Permissions](packages/coding-agent/docs/permissions.md), [sandbox](packages/coding-agent/docs/sandbox.md)                                                |
+| Subagents and teams | Profiles (researcher, implementer, reviewer, browser, desktop, lean), team mail, path reservations, isolated worktrees, request budgets | [Agent communication](docs/AGENT_COMMUNICATION.md)                                                                                                        |
+| Work tracking       | Backlog with epics, dependencies and steps; scheduled tasks and notifications                                                           | [Native features](packages/coding-agent/docs/native-features.md)                                                                                          |
+| Memory              | Notes later sessions reuse; searchable archive of past sessions                                                                         | [Memory](packages/coding-agent/docs/memory.md)                                                                                                            |
+| Browser and desktop | Drive Chrome for pages; control native apps with per-start approval                                                                     | [Browser](packages/coding-agent/docs/native-features.md#browser-and-web-access), [desktop](packages/coding-agent/docs/native-features.md#desktop-control) |
+| Models              | Any provider, local models, vendor CLIs, smart routing, rate limits, prompt caching                                                     | [Providers](packages/coding-agent/docs/providers.md), [models](packages/coding-agent/docs/models.md)                                                      |
+| Extend              | MCP servers, skills, hooks, Claude and Codex plugins, prompt templates, themes                                                          | [MCP](packages/coding-agent/docs/mcp.md), [skills](packages/coding-agent/docs/skills.md), [hooks](packages/coding-agent/docs/hooks.md)                    |
+| Interfaces          | Terminal UI, `/web` workspace with board and profiler, `/remote`, tmux, editors over ACP                                                | [Web workspace](packages/coding-agent/docs/web-workspace.md), [ACP](packages/coding-agent/docs/acp.md)                                                    |
+| Compatibility       | Reads Pi, Claude Code and Codex configuration; switch sources with `/harness`                                                           | [Configuration](packages/coding-agent/docs/configuration.md#harnesses)                                                                                    |
 
 Every feature with its page: [features](docs/FEATURES.md).
 
@@ -84,13 +84,13 @@ Run `/providers` and pick one: a subscription (such as ChatGPT or Copilot), an A
 
 ### 2. Pick a model
 
-| Do | How |
-|---|---|
-| Switch this chat's model | `/model` (Enter); `Ctrl+S` also saves it as the default |
-| Cycle models | `Ctrl+P` / `Shift+Ctrl+P` |
-| Choose which models agents may use | `/models` (Enter toggles, `d` sets the default) |
-| Thinking level | `/effort` |
-| Start on one model | `octocode --model <provider>/<id>` |
+| Do                                 | How                                                     |
+| ---------------------------------- | ------------------------------------------------------- |
+| Switch this chat's model           | `/model` (Enter); `Ctrl+S` also saves it as the default |
+| Cycle models                       | `Ctrl+P` / `Shift+Ctrl+P`                               |
+| Choose which models agents may use | `/models` (Enter toggles, `d` sets the default)         |
+| Thinking level                     | `/effort`                                               |
+| Start on one model                 | `octocode --model <provider>/<id>`                      |
 
 See [models](packages/coding-agent/docs/models.md) and [smart routing](packages/coding-agent/docs/smart-routing.md).
 
@@ -100,14 +100,14 @@ Custom providers and models live in `models.json`, the **same format as Pi's**. 
 
 ```json
 {
-  "providers": {
-    "my-gateway": {
-      "baseUrl": "https://llm.example.com/v1",
-      "api": "openai-completions",
-      "apiKey": "$MY_GATEWAY_KEY",
-      "models": [{ "id": "qwen-coder", "contextWindow": 128000 }]
-    }
-  }
+	"providers": {
+		"my-gateway": {
+			"baseUrl": "https://llm.example.com/v1",
+			"api": "openai-completions",
+			"apiKey": "$MY_GATEWAY_KEY",
+			"models": [{ "id": "qwen-coder", "contextWindow": 128000 }]
+		}
+	}
 }
 ```
 
@@ -117,19 +117,19 @@ Run `/reload` after editing; `octocode --list-models` shows each model's source 
 
 Type `/` for the full list ([commands](packages/coding-agent/docs/commands.md)).
 
-| Command | Does |
-|---|---|
-| `/new`, `/resume`, `/fork` | Start, reopen or branch a session |
-| `/rewind` | Undo the agent's file edits to a checkpoint |
-| `/compact [focus]`, `/context` | Summarize history; show what fills the context |
-| `/permissions` | Choose a permission mode (`manual`, `workspace`, `full`, `bypass`) |
-| `/plan` | Plan before editing |
-| `/agents`, `/jobs`, `/backlog` | Watch subagents, background jobs and work items |
+| Command                        | Does                                                                                   |
+| ------------------------------ | -------------------------------------------------------------------------------------- |
+| `/new`, `/resume`, `/fork`     | Start, reopen or branch a session                                                      |
+| `/rewind`                      | Undo the agent's file edits to a checkpoint                                            |
+| `/compact [focus]`, `/context` | Summarize history; show what fills the context                                         |
+| `/permissions`                 | Choose a permission mode (`manual`, `workspace`, `full`, `bypass`)                     |
+| `/plan`                        | Plan before editing                                                                    |
+| `/agents`, `/jobs`, `/backlog` | Watch subagents, background jobs and work items                                        |
 | `/mcp`, `/harness`, `/plugins` | Manage MCP servers, imported harnesses (Pi, Claude, Codex, Cursor, `.agents`), plugins |
-| `/memory` | Keep notes later sessions reuse |
-| `/settings` | Read and change any setting |
-| `/web`, `/remote` | Browser workspace; reach the session from another device |
-| `/usage`, `/status` | Cost and session status |
+| `/memory`                      | Keep notes later sessions reuse                                                        |
+| `/settings`                    | Read and change any setting                                                            |
+| `/web`, `/remote`              | Browser workspace; reach the session from another device                               |
+| `/usage`, `/status`            | Cost and session status                                                                |
 
 ### 5. Steer it
 

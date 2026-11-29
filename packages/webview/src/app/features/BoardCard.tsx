@@ -2,12 +2,14 @@ import { DEFAULT_ITEM_TYPE } from "@octocodeai/octocode-contracts/backlogs";
 import type { SnapshotItem } from "@octocodeai/octocode-contracts/snapshot";
 import { type ComponentType, type DragEvent, type KeyboardEvent, memo, useLayoutEffect, useRef } from "react";
 import { PRIORITY_TITLES } from "../model/backlog.ts";
-import { isEpic, shownState } from "../model/hierarchy.ts";
+import { isEpic } from "../model/hierarchy.ts";
 import { CommentIcon, LinkIcon } from "../ui/icons.tsx";
 import { Avatar, Badge, cx } from "../ui/primitives.tsx";
 import { useBoardFlow } from "./board-flow.tsx";
-import { tagSlot, taskChip } from "./board-dnd.ts";
+import { tagSlot } from "./board-dnd.ts";
 import { CardMenu } from "./CardMenu.tsx";
+import { CardFigures, ItemBadges } from "./ItemMetrics.tsx";
+import { boardColumnOf, stepProgress } from "../model/metrics.ts";
 import { StaleBadge } from "./shared.tsx";
 
 const SHOWN_TAGS = 2;
@@ -17,13 +19,19 @@ export function CardMeta({
 	item: it,
 	childrenDone,
 	showRef = true,
+	showSteps = true,
+	now,
 }: {
 	item: SnapshotItem;
 	childrenDone: number;
 	showRef?: boolean;
+	/** False where the steps show as a bar elsewhere (the board card's footer). */
+	showSteps?: boolean;
+	/** The snapshot time: with it, an item whose review runs shows its QA round. */
+	now?: number;
 }) {
 	const comments = it.comments?.length ?? it.notes.filter((note) => note.kind === "note").length;
-	const tasks = taskChip(it);
+	const steps = showSteps ? stepProgress(it) : undefined;
 	const priority = PRIORITY_TITLES[it.priority] ?? it.priority;
 	const hiddenTags = it.tags.length - SHOWN_TAGS;
 	return (
@@ -50,10 +58,11 @@ export function CardMeta({
 					)}
 				</ul>
 			)}
-			{tasks && (
-				<span className="chip" title="Tasks done">
-					<span className="visually-hidden">Tasks: </span>
-					{tasks}
+			<ItemBadges item={it} now={now ?? Date.now()} />
+			{steps && (
+				<span className="chip" title="Steps done">
+					<span className="visually-hidden">Steps: </span>
+					{steps.done}/{steps.total}
 				</span>
 			)}
 			{isEpic(it) && (it.children?.length ?? 0) > 0 && (
@@ -103,10 +112,13 @@ export const BoardCard = memo(function BoardCard({
 	item: it,
 	childrenDone,
 	ItemAction,
+	now,
 }: {
 	item: SnapshotItem;
 	childrenDone: number;
 	ItemAction?: ComponentType<{ item: SnapshotItem }>;
+	/** The snapshot time the card's ages are measured against. */
+	now: number;
 }) {
 	const flow = useBoardFlow();
 	const movable = Boolean(flow.actions) && !isEpic(it);
@@ -152,7 +164,7 @@ export const BoardCard = memo(function BoardCard({
 		<article
 			className={cx(
 				"card",
-				`state-${shownState(it)}`,
+				`state-${boardColumnOf(it, now)}`,
 				flow.dragging === it.ref && "is-dragging",
 				lifted && "is-lifted",
 			)}
@@ -180,7 +192,8 @@ export const BoardCard = memo(function BoardCard({
 				</h3>
 				<CardMenu item={it} ItemAction={ItemAction} />
 			</div>
-			<CardMeta item={it} childrenDone={childrenDone} />
+			<CardMeta item={it} childrenDone={childrenDone} showSteps={false} now={now} />
+			<CardFigures item={it} now={now} />
 			{it.closed && (
 				<p className="card-closed" title={it.closed.text}>
 					Closed · {it.closed.text}

@@ -43,7 +43,9 @@ export interface DialogController {
 	showCustomDialog: SessionUI["custom"];
 	showEditorDialog(title: string, prefill?: string, opts?: DialogOptions): Promise<string | undefined>;
 	showInputDialog(title: string, placeholder?: string, opts?: DialogOptions): Promise<string | undefined>;
-	showSelector(create: (done: () => void) => { component: Component; focus: Component; dispose?: () => void }): void;
+	showSelector(
+		create: (done: () => void) => { component: Component; focus: Component; dispose?: () => void },
+	): Promise<void>;
 	showSelectorDialog(
 		title: string,
 		options: string[],

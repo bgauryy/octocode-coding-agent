@@ -11,8 +11,11 @@ export interface StoredFile {
 	omitted?: true;
 }
 
-/** `agent`: a project's `externalModels` entry (an external CLI or ACP agent offered as a model). */
-export const REVIEW_KINDS = ["hook", "mcp", "skill", "agent"] as const;
+/**
+ * `agent`: a project's `externalModels` entry (an external CLI or ACP agent offered as a model). `provider-key`: a
+ * project provider that would send one of the user's environment variables to its host.
+ */
+export const REVIEW_KINDS = ["hook", "mcp", "skill", "agent", "provider-key"] as const;
 export type ReviewKind = (typeof REVIEW_KINDS)[number];
 
 export const RATINGS = ["LOW", "MEDIUM", "HIGH", "CRITICAL"] as const;

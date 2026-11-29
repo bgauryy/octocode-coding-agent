@@ -1,5 +1,5 @@
 import type { ModelsDevProviderSource, ModelsDevSources } from "../../src/catalog/models-dev-sources.ts";
-import type { KnownProvider } from "../../src/types/ids.ts";
+import { KNOWN_PROVIDER_IDS, type KnownProvider } from "../../src/types/ids.ts";
 import {
 	BEDROCK_END_OF_LIFE_MODEL_IDS,
 	BEDROCK_INFERENCE_PROFILE_ONLY_MODEL_IDS,
@@ -112,4 +112,12 @@ export function mergeModelsDevSources(
 		...Object.fromEntries(Object.entries(previous ?? {}).filter(([provider]) => !replaced.has(provider))),
 		...next,
 	};
+}
+
+/** The Octocode provider whose bundled models are built from this models.dev listing, when there is one. */
+export function builtinProviderForListing(listing: string): KnownProvider | undefined {
+	for (const [provider, entry] of Object.entries(LISTINGS)) {
+		if ([entry.listing].flat().includes(listing)) return provider as KnownProvider;
+	}
+	return (KNOWN_PROVIDER_IDS as readonly string[]).includes(listing) ? (listing as KnownProvider) : undefined;
 }

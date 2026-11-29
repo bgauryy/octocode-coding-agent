@@ -1,11 +1,11 @@
 import {
 	createInitialSystemMessage,
 	getCurrentSystemPrompt,
-	type ImageContent,
 	type Message,
 	type Model,
 	type TextContent,
 	toToolDeclaration,
+	type PromptAttachment,
 } from "@octocodeai/octocode-ai";
 import type { AgentContext, AgentEvent, AgentMessage, AgentState, AgentTool, QueueMode } from "../types.ts";
 
@@ -160,7 +160,7 @@ export class PendingMessageQueue {
 /** Turn `prompt()` input into the messages that start a run. */
 export function normalizePromptInput(
 	input: string | AgentMessage | AgentMessage[],
-	images?: ImageContent[],
+	images?: PromptAttachment[],
 ): AgentMessage[] {
 	if (Array.isArray(input)) {
 		return input;
@@ -170,7 +170,7 @@ export function normalizePromptInput(
 		return [input];
 	}
 
-	const content: Array<TextContent | ImageContent> = [{ type: "text", text: input }];
+	const content: Array<TextContent | PromptAttachment> = [{ type: "text", text: input }];
 	if (images && images.length > 0) {
 		content.push(...images);
 	}

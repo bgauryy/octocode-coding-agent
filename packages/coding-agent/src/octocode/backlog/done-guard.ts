@@ -74,7 +74,7 @@ export function doneRefusal(
 		if (row.kind === "bash" && servesItem(row.item, item.seq))
 			holds.push(`bash job ${row.id} runs for ${item.ref}: let it end or stop it`);
 		if (row.kind === "timer" && row.items?.some((ref) => servesItem(ref, item.seq)))
-			holds.push(`timer ${row.id} was set for ${item.ref}: cancel it (\`wait\` op off)`);
+			holds.push(`timer ${row.id} was set for ${item.ref}: cancel it (\`notify\` op off)`);
 	}
 	for (const lock of overlapping(holdings.locks(), item.paths))
 		holds.push(`reservation ${lock} covers the item's paths: release it (\`coordinate\` action unlock)`);

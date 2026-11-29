@@ -119,7 +119,7 @@ describe("ensureWorktree", () => {
 	it("refuses to create from a linked worktree, naming the orchestrator, but reuses an existing one", async () => {
 		const first = await ensureWorktree(repo.root, "auth");
 		await expect(ensureWorktree(first.path, "billing")).rejects.toThrow(
-			/Refused: .*linked worktree.*proxy of its orchestrator.*main-checkout session of/s,
+			/Refused: .*linked worktree.*proxy of its orchestrator.*main-checkout session of.*sendMessage/s,
 		);
 		expect(existsSync(path.join(repo.root, ".octocode", "agent", "worktrees", "billing"))).toBe(false);
 		expect((await ensureWorktree(first.path, "auth")).created).toBe(false);

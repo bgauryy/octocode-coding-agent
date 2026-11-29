@@ -54,6 +54,12 @@ export const AnthropicMessagesCompatSchema = Type.Object(
 				default: false,
 			}),
 		),
+		offThinkingType: Type.Optional(
+			Type.Literal("between_tools", {
+				description:
+					"The thinking.type sent when thinking is off, for a model that rejects disabled. between_tools keeps thinking between tool calls and drops the up-front thinking; it needs effort high or below. Unset: disabled.",
+			}),
+		),
 		allowEmptySignature: Type.Optional(
 			Type.Boolean({
 				description: "Whether to replay empty thinking signatures instead of converting thinking to text.",

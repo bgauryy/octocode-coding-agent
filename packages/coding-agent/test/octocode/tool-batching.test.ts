@@ -50,7 +50,7 @@ function setup() {
 const ready = { goal: "Result can be checked", why: "Users need it" };
 
 describe("declarations", () => {
-	it("declares items entries with a typed schema on backlogPlan only, and no steps array", () => {
+	it("declares items entries with a typed schema on backlogPlan only, with size and steps", () => {
 		const schema = (isSubagent: boolean, name: string) => {
 			const fake = fakeHost();
 			registerBacklog(fake.api, { commands: new Subcommands(), isSubagent });
@@ -63,7 +63,18 @@ describe("declarations", () => {
 		expect(entry).toMatchObject({ type: "object", additionalProperties: false });
 		const fields = planEntryFields(plan);
 		const single = ["title", "goal", "why", "type", "parentId", "dependsOn", "paths", "evidence", "plan", "priority"];
-		expect(Object.keys(fields)).toEqual(["id", "version", ...single, "tags", "from", "links", "state", "note"]);
+		expect(Object.keys(fields)).toEqual([
+			"id",
+			"version",
+			...single,
+			"tags",
+			"from",
+			"links",
+			"state",
+			"note",
+			"size",
+			"steps",
+		]);
 		for (const [name, field] of Object.entries(fields)) {
 			expect(field.type ?? field.anyOf, name).toBeDefined();
 			// `tags` is named for what it holds; every other field says how to fill it.
@@ -78,8 +89,9 @@ describe("declarations", () => {
 		const properties = (name: string, isSubagent = false) =>
 			(schema(isSubagent, name).parameters as { properties: Record<string, unknown> }).properties;
 		// backlog batches writes as short plain entries; each is validated in code against the single write's fields.
-		for (const isSubagent of [false, true])
-			expect(properties("backlog", isSubagent).items).toMatchObject({ type: "array", items: { type: "object" } });
+		expect(properties("backlog").items).toMatchObject({ type: "array", items: { type: "object" } });
+		// A child declares only get, note and step on its coordinator's item: no batch.
+		expect(properties("backlog", true).items).toBeUndefined();
 	});
 });
 

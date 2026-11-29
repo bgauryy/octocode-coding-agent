@@ -9,6 +9,7 @@ import { fitToolCallId } from "../tool-call-id.ts";
 import { getAnthropicCompat } from "../anthropic-messages/compat.ts";
 import { isAnthropicEffort, type AnthropicOptions } from "../anthropic-messages/types.ts";
 import { anthropicToolSchema } from "./anthropic-map.ts";
+import { documentPart } from "./document-part.ts";
 
 export function anthropicSdkMessages(
 	model: Model<"anthropic-messages">,
@@ -72,7 +73,9 @@ export function anthropicSdkMessages(
 					: message.content.map((block) =>
 							block.type === "text"
 								? { type: "text" as const, text: sanitizeSurrogates(block.text) }
-								: { type: "image" as const, image: block.data, mediaType: block.mimeType },
+								: block.type === "document"
+									? documentPart(block)
+									: { type: "image" as const, image: block.data, mediaType: block.mimeType },
 						);
 			const nonempty = content.filter((part) => part.type !== "text" || part.text.trim());
 			if (nonempty.length) messages.push({ role: "user", content: nonempty });

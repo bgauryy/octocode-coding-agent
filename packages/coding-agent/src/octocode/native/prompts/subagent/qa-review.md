@@ -6,7 +6,23 @@ The holder's completion summary: {{summary}}
 
 The holder's verification: {{verification}}
 
-Files it reports: {{files}}
+{{#if plan}}The item's plan: {{plan}}
+
+{{/if}}{{#if evidence}}The item's evidence:
+{{evidence}}
+
+{{/if}}{{#if links}}The item's links:
+{{links}}
+
+{{/if}}{{#if cited}}Plans of the items it links or depends on (you cannot read the backlog, so this is what they say):
+{{cited}}
+
+{{/if}}{{#if paths}}Paths the item names: {{paths}}
+
+{{/if}}{{#if notes}}The item's latest notes, oldest first:
+{{notes}}
+
+{{/if}}Files it reports: {{files}}
 
 The diff of those files {{scope}}{{diffNote}}:
 
@@ -14,7 +30,10 @@ The diff of those files {{scope}}{{diffNote}}:
 {{diff}}
 ```
 
-{{#if unreported}}Other files changed in the tree since the claim and are not this item's report: {{unreported}}. They are other agents' work.
+{{#if previous}}An earlier review of this claim sent the item back with these findings. Recheck each first and say which remain; raise a new finding only for a defect in the item's own changes:
+{{previous}}
+
+{{/if}}{{#if unreported}}Other files changed in the tree since the claim and are not this item's report: {{unreported}}. They are other agents' work.
 
 {{/if}}Judge only the item's own changes. Edits by others, and failures their work caused or that predate the item, go in `context`: name them there, and never let them decide the verdict. If the summary says the goal is not met or only partly met, answer `Changes required`.
 

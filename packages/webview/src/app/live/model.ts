@@ -176,6 +176,24 @@ interface ToolSummary {
 	done: number;
 	notRun: number;
 }
+/** The provider / model label a message carries. */
+export function modelLabel(message: FeedEvent["message"]): string | undefined {
+	return message?.model ? [message.provider, message.model].filter(Boolean).join(" / ") : undefined;
+}
+
+/** Ids of the events whose model differs from the previous model-bearing event, so a card shows it only on change. */
+export function modelChanges(events: readonly FeedEvent[]): ReadonlySet<FeedEvent["id"]> {
+	const changed = new Set<FeedEvent["id"]>();
+	let current: string | undefined;
+	for (const event of events) {
+		const label = modelLabel(event.message);
+		if (label === undefined || label === current) continue;
+		current = label;
+		changed.add(event.id);
+	}
+	return changed;
+}
+
 const isTool = (event: WorkspaceEvent) => event.type.startsWith("tool.");
 
 /** Runs of two or more consecutive tool events collapse into one group, keyed by its first event. */

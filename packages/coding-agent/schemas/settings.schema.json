@@ -195,13 +195,13 @@
         "fallbackCooldownMs": {
           "type": "number",
           "minimum": 0,
-          "description": "Milliseconds a model that failed on a usage limit or a refused credential is skipped as a fallback or router target (limits usually reset after hours; `/model` can still pick it). 0 retries it at once.",
+          "description": "Milliseconds a model that failed on a usage limit or refused credential is skipped as a fallback or router target. 0 retries it at once.",
           "default": 900000
         },
         "maxUsageWaitMs": {
           "type": "number",
           "minimum": 0,
-          "description": "Unattended runs (print mode, RPC and ACP hosts, subagents): how long to wait, in milliseconds, for a usage limit with a known reset time when no `fallbackModels` entry is left, then resume. A later reset, or 0, fails the run with an error that names the reset time. Interactive sessions (the terminal and /web) ask instead: wait and resume at the reset, switch to a connected model (optionally saved to `fallbackModels`), pick one, or stop.",
+          "description": "Unattended runs: milliseconds to wait for a usage limit with a known reset when no fallback is left; a later reset, or 0, fails the run. Interactive sessions ask instead.",
           "default": 0
         },
         "fallbackModels": {
@@ -209,7 +209,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Models to continue on when the current one fails on a usage limit (quota, billing or plan limit), a refused credential (401; an invalid, expired or revoked key or token; a 403 naming a key, token or authentication), a model unavailable for the account, or an outage that outlasts the retries, tried in order, each as `provider/id` with an optional `:thinking` level, for example `[\"openrouter/some-model\", \"openai/other-model:high\"]`. A rate limit never switches the model: it is retried on the same one. After a refused credential, entries of the same provider are skipped; entries models.dev lists as deprecated are skipped too. The first one with credentials becomes the session model with a notice, which names a change between plan and per-token billing, and stays selected; `/model` switches back. Empty: such a failure ends the turn.",
+          "description": "Models to continue on when the current one fails (see `fallbackOn`), tried in order, each as `provider/id` with an optional `:thinking` level, for example `[\"openrouter/some-model\", \"openai/other-model:high\"]`. The first one with credentials becomes the session model. Global settings file only: a project file's value warns once and is ignored. Empty: such a failure ends the turn.",
           "default": []
         },
         "fallbackChains": {
@@ -223,7 +223,7 @@
               "description": "Models to continue on, in order, each as `provider/id` with an optional `:thinking` level."
             }
           },
-          "description": "Ordered fallback models per model that fails, instead of `fallbackModels` for that model: the key is the failing model as `provider/id` (glob characters `*`, `?`, `[` match several), the value its list, for example `{\"anthropic/claude-sonnet-4-5\": [\"openai/gpt-5\", \"openrouter/some-model:high\"]}`. A listed model that fails in turn continues down its own chain, skipping models that failed within `fallbackCooldownMs`. Each model gets a fresh retry budget. A model with no chain uses `fallbackModels`. Which failures switch is `fallbackOn`."
+          "description": "Fallback models per failing model, instead of `fallbackModels`: the key is the failing model as `provider/id` (globs allowed), the value its ordered list, for example `{\"anthropic/claude-sonnet-4-5\": [\"openai/gpt-5\"]}`. A model with no chain uses `fallbackModels`. Global settings file only."
         },
         "fallbackOn": {
           "type": "array",
@@ -251,7 +251,7 @@
               }
             ]
           },
-          "description": "Failure classes that move the turn to the next fallback model: `usage` (quota, plan or billing limit), `credential` (refused key or sign-in), `model` (unavailable for the account or endpoint), `outage` (a transient failure that outlasted its retries), `rate-limit` (a rate limit that outlasted its retries; normally only waited out). Default: `[\"usage\", \"credential\", \"model\", \"outage\"]`. A usage limit with no fallback still asks you (or waits) as usual.",
+          "description": "Failure classes that move the turn to the next fallback model: `usage` (quota, plan or billing limit), `credential` (refused key or sign-in), `model` (unavailable for the account), `outage` (outlasted its retries), `rate-limit` (outlasted its retries; normally only waited out).",
           "default": [
             "usage",
             "credential",
@@ -263,13 +263,13 @@
     },
     "requestsPerMinute": {
       "type": "integer",
-      "description": "Most model requests one session sends to one provider per minute (a sliding 60-second window; retries, compaction and cache warming count). A request over the limit waits for a slot. 0 turns the limit off. A `requestsPerMinute` on a provider or model in models.json wins.",
+      "description": "Most model requests this machine sends to one provider, model and credential per minute, shared by a session and all its subagents. Requests are spaced evenly after a small burst; retries, compaction and cache warming count. A request over the pace waits. A limit the provider reports in its response headers replaces the default but not a value you set. 0 turns the limit off. A `requestsPerMinute` on a provider or model in models.json wins. Global settings file only: a project value warns once and is ignored.",
       "minimum": 0,
       "default": 20
     },
     "requestsPerMinuteShared": {
       "type": "integer",
-      "description": "Most model requests all sessions and processes on this machine send to one provider together per minute (one sliding 60-second window). Off unless set; 0 is off too. The per-session `requestsPerMinute` still applies. A `requestsPerMinuteShared` on a provider or model in models.json wins.",
+      "description": "Most model requests all sessions and processes on this machine send to one provider, model and credential together per minute. Takes the place of `requestsPerMinute` when set; 0 is off. A `requestsPerMinuteShared` on a provider or model in models.json wins.",
       "minimum": 0
     },
     "toolExecution": {
@@ -1491,6 +1491,18 @@
           "default": 5,
           "minimum": 0
         },
+        "stalledItemMinutes": {
+          "type": "number",
+          "description": "Minutes an ongoing item a running subagent works on may make no progress (no note, step or claim on it, no file the subagent changed, no background job for it) before its coordinator is woken, once per stall. 0 turns it off.",
+          "default": 20,
+          "minimum": 0
+        },
+        "idleItemGraceMinutes": {
+          "type": "number",
+          "description": "Minutes after a claim before an ongoing item the main session holds, and nothing works on, is named when it settles while other work runs. An item whose latest note names a blocker is never named.",
+          "default": 10,
+          "minimum": 0
+        },
         "pressures": {
           "type": "object",
           "properties": {
@@ -1688,6 +1700,16 @@
           "description": "Let a long main session end with one call to the cheaper model (subagents.models.small) that proposes lessons for MEMORY.md. Needs autoUpdate \"auto\".",
           "default": true
         },
+        "embeddings": {
+          "type": "boolean",
+          "description": "Recall by meaning as well as words: a small local model embeds history, notes and backlog items in the background, and archive searches add the nearest ones. The runtime ships with Octocode and the model (34 MB) downloads once in the background; offline, unsupported or off, recall uses words only.",
+          "default": true
+        },
+        "embeddingModel": {
+          "type": "string",
+          "description": "The Hugging Face feature-extraction model that embeds text for recall (ONNX weights, int8 used). Vectors of another model are ignored, so a change re-embeds in the background.",
+          "default": "Snowflake/snowflake-arctic-embed-s"
+        },
         "subagentPinnedKind": {
           "anyOf": [
             {
@@ -1845,7 +1867,7 @@
             "trigger": {
               "type": "number",
               "exclusiveMinimum": 0,
-              "description": "Context size at which automatic compaction starts: a share of the working window (0.1 to 1) or a token count (above 1). It can only compact earlier than the built-in point, which keeps room for the reply and the summary; a later value has no effect."
+              "description": "Context size at which automatic compaction starts: a share of the working window (0.1 to 1) or a token count (above 1). It can only compact earlier than the built-in point."
             },
             "keepRecent": {
               "type": "number",
@@ -1855,7 +1877,7 @@
             "summaryChars": {
               "type": "integer",
               "minimum": 1000,
-              "description": "Characters a compaction summary is asked to stay under (each update prunes and merges the earlier one) and is held to: the lowest-priority sections are cut first, never the goal, rules, decisions or where work stopped. Default 20,000."
+              "description": "Characters a compaction summary is asked to stay under and is held to; lowest-priority sections are cut first. Default 20,000."
             }
           },
           "additionalProperties": false
@@ -1882,7 +1904,7 @@
             "maxRequests": {
               "type": "integer",
               "minimum": 0,
-              "description": "Model requests one run of the main session may make (from a prompt until the agent stops): a note at this count, a stop at 1.5 times it. 0 turns it off. Default: off when a user is present, 300 for a run without one. Read from the global settings file only."
+              "description": "Model requests one run of the main session may make (prompt to stop): a note at this count, a stop at 1.5 times it. 0 turns it off. Default: off with a user present, 300 without. Read from the global settings file only."
             }
           },
           "additionalProperties": false
@@ -1948,7 +1970,7 @@
                     "trigger": {
                       "type": "number",
                       "exclusiveMinimum": 0,
-                      "description": "Context size at which automatic compaction starts: a share of the working window (0.1 to 1) or a token count (above 1). It can only compact earlier than the built-in point, which keeps room for the reply and the summary; a later value has no effect."
+                      "description": "Context size at which automatic compaction starts: a share of the working window (0.1 to 1) or a token count (above 1). It can only compact earlier than the built-in point."
                     },
                     "keepRecent": {
                       "type": "number",
@@ -1958,7 +1980,7 @@
                     "summaryChars": {
                       "type": "integer",
                       "minimum": 1000,
-                      "description": "Characters a compaction summary is asked to stay under (each update prunes and merges the earlier one) and is held to: the lowest-priority sections are cut first, never the goal, rules, decisions or where work stopped. Default 20,000."
+                      "description": "Characters a compaction summary is asked to stay under and is held to; lowest-priority sections are cut first. Default 20,000."
                     }
                   },
                   "additionalProperties": false
@@ -1985,7 +2007,7 @@
                     "maxRequests": {
                       "type": "integer",
                       "minimum": 0,
-                      "description": "Model requests one run of the main session may make (from a prompt until the agent stops): a note at this count, a stop at 1.5 times it. 0 turns it off. Default: off when a user is present, 300 for a run without one. Read from the global settings file only."
+                      "description": "Model requests one run of the main session may make (prompt to stop): a note at this count, a stop at 1.5 times it. 0 turns it off. Default: off with a user present, 300 without. Read from the global settings file only."
                     }
                   },
                   "additionalProperties": false

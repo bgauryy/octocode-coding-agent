@@ -233,16 +233,16 @@ describe("settings and trust", () => {
 				source: "default",
 			});
 		});
-		it("shows a valid trusted workspace value with source workspace", async () => {
+		it("ignores a workspace value: the limit is global only", async () => {
 			const cwd = workspace();
 			fs.writeFileSync(path.join(agentDir, "settings.json"), JSON.stringify({ requestsPerMinute: 30 }));
 			fs.writeFileSync(path.join(cwd, ".octocode", "settings.json"), JSON.stringify({ requestsPerMinute: 7 }));
 			trustFolder(cwd);
 			expect(row(await buildConfigSnapshot({ agentDir, cwd, keychain: null }))).toEqual({
 				key: "requestsPerMinute",
-				value: 7,
+				value: 30,
 				default: 20,
-				source: "workspace",
+				source: "global",
 			});
 		});
 		it("falls back to the global value, with source global, when the workspace value is invalid", async () => {

@@ -151,6 +151,17 @@ export class TeamDatabase {
 		return this.host.ctx() && (this.db || fs.existsSync(file)) ? file : undefined;
 	}
 
+	/** The team's own revision for the ticker; undefined while the database is not open or is locked (the file stamp stands in). */
+	revision(): string | undefined {
+		if (!this.db) return undefined;
+		try {
+			return this.db.quick(() => this.db!.revision());
+		} catch (error) {
+			if (isBusy(error)) return undefined;
+			throw error;
+		}
+	}
+
 	/** The ticker's read: a snapshot that never waits long for another process's lock. */
 	read(): TeamView {
 		// Reads never write, but share the connection's busy wait: never wait long for another process's lock.

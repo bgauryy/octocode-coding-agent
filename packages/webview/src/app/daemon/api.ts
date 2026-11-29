@@ -17,6 +17,8 @@ import type {
 	SignInState,
 	RunnerCommand,
 	RunnerList,
+	ResearchConfigCommand,
+	ResearchConfigList,
 	ToolExposureList,
 	ToolPinCommand,
 } from "@octocodeai/octocode-contracts/config";
@@ -63,6 +65,11 @@ function toolList(value: unknown): ToolExposureList {
 	if (!isRecord(value) || !Array.isArray(value.groups) || typeof value.setting !== "string")
 		throw new Error("Invalid tools response");
 	return value as unknown as ToolExposureList;
+}
+
+function researchList(value: unknown): ResearchConfigList {
+	if (!isRecord(value) || !Array.isArray(value.settings)) throw new Error("Invalid research settings response");
+	return value as ResearchConfigList;
 }
 
 /** The route with `?repoId=` when the call names a workspace. */
@@ -168,9 +175,13 @@ export function createDaemonApi(access: string, route: (path: string) => string 
 				"Could not load the harness switches",
 			).then(harnessList),
 		/** What switching one harness on would bring, scanned by the host; writes nothing. */
-		previewHarness: (id: string, repoId?: string): Promise<HarnessPreview> =>
+		previewHarness: (
+			id: string,
+			repoId?: string,
+			change?: Pick<HarnessSwitchCommand, "on" | "scope">,
+		): Promise<HarnessPreview> =>
 			requestJson(
-				`${route(DAEMON_ROUTES.configHarnessPreview)}?id=${encodeURIComponent(id)}${repoId ? `&repoId=${encodeURIComponent(repoId)}` : ""}`,
+				`${route(DAEMON_ROUTES.configHarnessPreview)}?id=${encodeURIComponent(id)}${repoId ? `&repoId=${encodeURIComponent(repoId)}` : ""}${change ? `&on=${change.on}&scope=${change.scope}` : ""}`,
 				{ headers },
 				"Could not scan the harness",
 			).then(harnessPreview),
@@ -203,6 +214,16 @@ export function createDaemonApi(access: string, route: (path: string) => string 
 		/** Pins or unpins one tool; the host answers with the fresh list or refuses with its reason. */
 		pinTool: (command: ToolPinCommand): Promise<ToolExposureList> =>
 			post(route(DAEMON_ROUTES.configTools), command, "Could not pin the tool").then(toolList),
+		/** The octocode-mcp research settings with their sources (launch capability only); credential values are never sent. */
+		research: (repoId?: string): Promise<ResearchConfigList> =>
+			requestJson(
+				withRepo(route(DAEMON_ROUTES.configResearch), repoId),
+				{ headers },
+				"Could not load the research settings",
+			).then(researchList),
+		/** Sets or unsets one research setting; the host answers with the fresh list or refuses with its reason. */
+		changeResearch: (command: ResearchConfigCommand): Promise<ResearchConfigList> =>
+			post(route(DAEMON_ROUTES.configResearch), command, "Could not save the research setting").then(researchList),
 		/** Changes one setting; the host answers with the fresh snapshot or refuses with its reason. */
 		saveSetting: (command: ConfigSettingCommand): Promise<ConfigSnapshot> =>
 			post(route(DAEMON_ROUTES.configSettings), command, "Could not save the setting").then(configSnapshot),

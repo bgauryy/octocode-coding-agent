@@ -8,20 +8,20 @@ import { createTestSession } from "../helpers/session.ts";
 import { SessionManager } from "../../src/core/session-manager.ts";
 import { SettingsManager } from "../../src/core/settings-manager.ts";
 import { buildAgentArgs } from "../../src/octocode/subagents/process/session.ts";
-import {
-	CORE_TOOLS,
-	DEFAULT_CHILD_TOOLS,
-	MCP_ACCESS_TOOLS,
-	SHELL_TOOLS,
-	loadProfiles,
-	parseProfile,
-} from "../../src/octocode/subagents/profiles.ts";
-import { localResearchTools } from "../../src/octocode/subagents/core-tools.ts";
+import { loadProfiles, parseProfile } from "../../src/octocode/subagents/profiles.ts";
+import { localResearchTools, toolSets } from "../../src/octocode/subagents/core-tools.ts";
 import { useResearchRoles } from "./fake-research-roles.ts";
 import { tmp } from "./helpers.ts";
 import { nativeFeatureSet } from "../helpers/native-features.ts";
 
 useResearchRoles();
+
+const {
+	core: CORE_TOOLS,
+	shell: SHELL_TOOLS,
+	defaultChild: DEFAULT_CHILD_TOOLS,
+	mcpAccess: MCP_ACCESS_TOOLS,
+} = toolSets();
 
 const SESSION = { dir: "/tmp/session", id: "core-test" };
 const profile = (frontmatter: string) => parseProfile("core", `---\n${frontmatter}\n---\nTask`);

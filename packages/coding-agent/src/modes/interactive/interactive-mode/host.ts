@@ -7,6 +7,7 @@
 import type { Model } from "@octocodeai/octocode-ai/compat";
 import type { Component, MarkdownTheme, TuiAltScreen, TuiMainScreen } from "@octocodeai/octocode-tui";
 import type { CommandContext, MarkdownTransformer, ToolRenderers } from "../../../core/features/index.ts";
+import type { ProviderManagerOptions } from "./provider-options.ts";
 import type { ResourceDiagnostic } from "../../../core/resource-loader.ts";
 import type { FullscreenExitOutput, TuiMode } from "../../../core/settings-manager.ts";
 import type { SourceInfo } from "../../../core/source-info.ts";
@@ -86,8 +87,7 @@ export interface InteractiveModeMethods
 	handleFollowUp(): Promise<void>;
 	handleHotkeysCommand(): void;
 	handleImportCommand(text: string): Promise<void>;
-	handleProvidersCommand(providerRef?: string): Promise<void>;
-	handleModelsCommand(): Promise<void>;
+	handleProvidersCommand(providerRef?: string, options?: ProviderManagerOptions): Promise<void>;
 	handleModelCommand(searchTerm?: string): Promise<void>;
 	handleNameCommand(text: string): void;
 	handleReloadCommand(): Promise<void>;
@@ -98,7 +98,7 @@ export interface InteractiveModeMethods
 	handleSessionCommand(): void;
 	handleShareCommand(): Promise<void>;
 	handleStartupSubmit(text: string): void;
-	handleThinkingCommand(searchTerm?: string): void;
+	handleThinkingCommand(searchTerm?: string): Promise<void>;
 	init(): Promise<void>;
 	isFeatureCommand(text: string): boolean;
 	maybeShowInstallChangeWarning(): boolean;
@@ -123,8 +123,8 @@ export interface InteractiveModeMethods
 	}): void;
 	showLoginDialog(providerId: string, providerName: string, onBack?: () => void): Promise<void>;
 	showSecretDialog(title: string, message: string): Promise<string | undefined>;
-	showModelSelector(initialSearchInput?: string): void;
-	showModelsSelector(): void;
+	showModelSelector(initialSearchInput?: string): Promise<void>;
+	showModelsSelector(): Promise<void>;
 	showNewVersionNotification(release: LatestOctocodeRelease): void;
 	/** `/logout`: the picker of saved credentials, its search prefilled with `query`. */
 	showOAuthSelector(mode: "logout", query?: string): Promise<void>;

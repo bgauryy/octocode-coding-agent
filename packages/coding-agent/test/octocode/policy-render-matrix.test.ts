@@ -92,8 +92,8 @@ describe("policy section templates", () => {
 			"browser",
 			"approves",
 			"`apps`",
-			"`message`",
-			"`blocked`",
+			"`sendMessage`",
+			"only the user can take",
 			"screenshot",
 			"AppleScript",
 		])

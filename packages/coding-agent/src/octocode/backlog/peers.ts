@@ -26,6 +26,7 @@ export function boardView(
 		item: (ref) => store.get(ref),
 		dependents: (ref) => store.list({ dependsOn: [ref], states: [...OPEN] }).items,
 		children: (parent) => store.list({ parentId: parent, states: [...OPEN] }).items,
+		childrenAll: (parent) => store.list({ parentId: parent }).items,
 		ongoing: () => store.list({ states: ["ongoing"] }).items,
 		watchers: (refs, notifiedState) => backlogQueries.itemWatchers(db, store.repo, refs, notifiedState),
 		reservations: () => reservations?.() ?? [],

@@ -8,7 +8,10 @@ const shell = vi.hoisted(() => ({
 	untrack: vi.fn(),
 	spawn: vi.fn(),
 }));
-vi.mock("node:child_process", () => ({ spawn: shell.spawn }));
+vi.mock(import("node:child_process"), async (importOriginal) => ({
+	...(await importOriginal()),
+	spawn: shell.spawn,
+}));
 vi.mock("../src/utils/shell.ts", () => ({
 	leadsProcessGroup: () => shell.group,
 	trackDetachedChildPid: shell.track,

@@ -16,6 +16,7 @@ import {
 import { moveKeyToKeychain } from "./provider-move-key.ts";
 import { chooseProviderModels } from "./provider-models-page.ts";
 import { unsupportedPiSignIn } from "./provider-pi.ts";
+import { contextCapNote } from "../components/model-selector/context-cap.ts";
 import { providerBadge } from "./provider-rows.ts";
 import { type PageContext, signInActions } from "./provider-signin.ts";
 import { testProviderCredential } from "./provider-test.ts";
@@ -215,6 +216,10 @@ export async function showProviderDetail(
 			},
 			...(baseUrl ? [{ label: "Base URL", value: `${baseUrl.url} (${baseUrl.source})` }] : []),
 			...planFacts,
+			...models.flatMap((model) => {
+				const note = contextCapNote(model);
+				return note ? [{ label: `Context · ${model.id}`, value: note }] : [];
+			}),
 			{
 				label: "Definition",
 				value: definition

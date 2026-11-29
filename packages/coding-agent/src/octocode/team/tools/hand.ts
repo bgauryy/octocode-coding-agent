@@ -25,7 +25,7 @@ export interface Handoff {
 }
 
 /** Hands backlog item `ref` to running child `child` (wired by `index.ts` from the subagents domain). */
-export type HandItem = (child: string, ref: string, ctx: FeatureContext) => Handoff;
+export type HandItem = (child: string, ref: string, ctx: FeatureContext) => Handoff | Promise<Handoff>;
 
 /**
  * `sendMessage` with `item`: hands the item to the one running child `to` names, then sends the message with the
@@ -44,7 +44,7 @@ export async function handAndSend(
 	if (!child || child === "all" || child === "parent")
 		throw new Error("item goes to one running subagent you started: name it in to. Nothing was sent.");
 	if (params.forward !== undefined) throw new Error("item goes with a new message, not a forward. Nothing was sent.");
-	const handoff = hand(child, ref.trim(), ctx);
+	const handoff = await hand(child, ref.trim(), ctx);
 	let result: SendResult;
 	try {
 		const message = params.message ? `${handoff.notice}\n\n${params.message}` : handoff.notice;

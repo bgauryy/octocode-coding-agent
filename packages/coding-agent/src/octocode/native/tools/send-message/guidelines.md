@@ -1,1 +1,1 @@
-Send only self-contained blockers, decisions or evidence that change the next step. Reports arrive automatically: send no acknowledgements, status or completion pings.
+Send only self-contained blockers, decisions or evidence that change the next step; reports arrive on their own, so send no acknowledgements or status pings.

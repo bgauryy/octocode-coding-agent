@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { streamSimple } from "../src/compat.ts";
 import { getBuiltinModels } from "../src/providers/all.ts";
 import { findEnvKeys } from "../src/env-api-keys.ts";
+import { deepseekVersion, glmVersion } from "../src/utils/model-family.ts";
 
 mockCompletionsFetch((_params: unknown) => {
 	const stream = {
@@ -21,25 +22,6 @@ mockCompletionsFetch((_params: unknown) => {
 	return completionsResponse(stream);
 });
 
-const TEXT_MODELS = [
-	"MiniMax-M2.5",
-	"deepseek-v3.2",
-	"deepseek-v4-flash",
-	"deepseek-v4-pro",
-	"glm-5",
-	"glm-5.1",
-	"glm-5.2",
-	"kimi-k2.5",
-	"kimi-k2.6",
-	"kimi-k2.7-code",
-	"qwen3.6-flash",
-	"qwen3.6-plus",
-	"qwen3.7-max",
-	"qwen3.7-plus",
-	"qwen3.8-flash",
-	"qwen3.8-max",
-];
-
 const INDIVIDUAL_TEXT_MODELS = [
 	"deepseek-v4-flash-0731",
 	"deepseek-v4-pro",
@@ -54,46 +36,31 @@ const INDIVIDUAL_TEXT_MODELS = [
 
 const IMAGE_MODELS = ["qwen-image-2.0", "qwen-image-2.0-pro", "wan2.7-image", "wan2.7-image-pro"];
 
-const QWEN_THINKING_MODELS = [
-	"deepseek-v3.2",
-	"deepseek-v4-flash",
-	"deepseek-v4-pro",
-	"glm-5",
-	"glm-5.1",
-	"glm-5.2",
-	"kimi-k2.5",
-	"kimi-k2.6",
-	"kimi-k2.7-code",
-	"qwen3.6-flash",
-	"qwen3.6-plus",
-	"qwen3.7-max",
-	"qwen3.7-plus",
-	"qwen3.8-flash",
-	"qwen3.8-max",
-] as const;
-
 type QwenTokenPlanProvider = "qwen-token-plan" | "qwen-token-plan-cn" | "qwen-token-plan-individual";
 type QwenTokenPlanModelCase = { provider: QwenTokenPlanProvider; modelId: string };
 
-const QWEN_THINKING_MODEL_CASES: QwenTokenPlanModelCase[] = [
-	...(["qwen-token-plan", "qwen-token-plan-cn"] as const).flatMap((provider) =>
-		QWEN_THINKING_MODELS.map((modelId) => ({ provider, modelId })),
-	),
-	...INDIVIDUAL_TEXT_MODELS.map((modelId) => ({ provider: "qwen-token-plan-individual" as const, modelId })),
-];
+const PLANS = ["qwen-token-plan", "qwen-token-plan-cn", "qwen-token-plan-individual"] as const;
 
-const QWEN_REASONING_EFFORT_MODELS = ["deepseek-v4-flash", "deepseek-v4-pro", "glm-5", "glm-5.1", "glm-5.2"] as const;
+/** Every plan model the predicate picks, so cases follow the catalog instead of a list of ids. */
+function planCases(pick: (modelId: string) => boolean): QwenTokenPlanModelCase[] {
+	return PLANS.flatMap((provider) =>
+		getBuiltinModels(provider)
+			.filter((model) => pick(model.id))
+			.map((model) => ({ provider, modelId: model.id })),
+	);
+}
+
+// Qwen and the families the plan relays (DeepSeek, GLM, Kimi) take Qwen's thinking fields.
+const QWEN_THINKING_MODEL_CASES = planCases((id) => /^(deepseek|glm|kimi)-|^qwen3/.test(id));
+
+// DeepSeek V4.0 and GLM 5.0-5.2 take Qwen reasoning_effort with only high and max; later generations follow models.dev.
+const isEffortGeneration = (id: string): boolean => {
+	const deepseek = deepseekVersion(id);
+	const glm = glmVersion(id);
+	return (deepseek?.major === 4 && deepseek.minor === 0) || (glm?.major === 5 && glm.minor <= 2);
+};
+const QWEN_REASONING_EFFORT_MODEL_CASES = planCases(isEffortGeneration);
 const QWEN38_MODELS = ["qwen3.8-flash", "qwen3.8-max"] as const;
-
-const QWEN_REASONING_EFFORT_MODEL_CASES: QwenTokenPlanModelCase[] = [
-	...(["qwen-token-plan", "qwen-token-plan-cn"] as const).flatMap((provider) =>
-		QWEN_REASONING_EFFORT_MODELS.map((modelId) => ({ provider, modelId })),
-	),
-	...["deepseek-v4-flash-0731", "deepseek-v4-pro", "deepseek-v4-pro-0813", "glm-5.2"].map((modelId) => ({
-		provider: "qwen-token-plan-individual" as const,
-		modelId,
-	})),
-];
 
 const QWEN38_MODEL_CASES: QwenTokenPlanModelCase[] = (
 	["qwen-token-plan", "qwen-token-plan-cn", "qwen-token-plan-individual"] as const
@@ -115,11 +82,16 @@ describe("Qwen Token Plan models", () => {
 		]);
 	});
 
-	it.each(["qwen-token-plan", "qwen-token-plan-cn"] as const)("exposes all text models on %s", (provider) => {
-		const modelIds = getBuiltinModels(provider).map((model) => model.id);
-		for (const expected of TEXT_MODELS) {
-			expect(modelIds, `${provider} should include ${expected}`).toContain(expected);
+	it.each(["qwen-token-plan", "qwen-token-plan-cn"] as const)("exposes every vendor family on %s", (provider) => {
+		const modelIds = getBuiltinModels(provider).map((model) => model.id.toLowerCase());
+		for (const family of ["minimax", "deepseek-v4", "glm-5", "kimi-k2", "qwen3"]) {
+			expect(
+				modelIds.some((id) => id.startsWith(family)),
+				`${provider} should list a ${family} model`,
+			).toBe(true);
 		}
+		expect(QWEN_THINKING_MODEL_CASES.length).toBeGreaterThan(0);
+		expect(QWEN_REASONING_EFFORT_MODEL_CASES.length).toBeGreaterThan(0);
 	});
 
 	it.each(["qwen-token-plan", "qwen-token-plan-cn"] as const)("omits image models from %s", (provider) => {

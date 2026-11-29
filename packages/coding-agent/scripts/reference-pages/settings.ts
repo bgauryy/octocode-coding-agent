@@ -6,19 +6,14 @@ import { SETTINGS_DEFAULTS } from "../../src/core/settings-defaults.ts";
  */
 
 export const settingsIntro = [
-	"`settings.json` holds global defaults in the agent directory (see [Configuration](configuration.md#agent-directory)) and project overrides in `.octocode/settings.json`. A trusted project's values override global ones: objects merge recursively and arrays replace. Edit the file and run `/reload`, or use `/settings set <key> <value>` and `unset <key>` (`--local` for the project file); `octocode --set <key>=<value>` sets one for a single run. All locations and precedence: [Configuration](configuration.md).",
-	"For editor validation and completion, point `$schema` at `schemas/settings.schema.json` in the installed Octocode package.",
-	"Loading is permissive: a key this page does not list is kept in the file but has no effect. That covers root keys and keys inside a listed object setting with named fields (reported as a dotted path such as `thinkingBudgets.xhigh`). Startup reports them once per load, one line per file: `~/.octocode/octocodecode/settings.json: 2 ignored keys (thinkingBudgets.xhigh unknown, compaction removed): /settings unset thinkingBudgets.xhigh compaction`. Running that command removes exactly the listed keys; add `--local` for a project file.",
-	"Nested fields are listed as `parent.child`. Defaults shown are the values Octocode uses when a field is absent; an empty Default cell means no fixed value.",
+	"`settings.json` holds global defaults and project overrides in `.octocode/settings.json`. Locations, precedence, `/settings set`, `unset` and `--set`: [Configuration](configuration.md#precedence) and [Changing configuration](configuration.md#changing-configuration). Edit the file and run `/reload`, or use those commands. For editor validation and completion, point `$schema` at `schemas/settings.schema.json` in the installed Octocode package.",
+	"A key this page does not list is kept in the file but has no effect, including keys inside a listed object setting (reported as a dotted path such as `thinkingBudgets.xhigh`). Startup reports them once per load, one line per file: `~/.octocode/octocodecode/settings.json: 2 ignored keys (thinkingBudgets.xhigh unknown, compaction removed): /settings unset thinkingBudgets.xhigh compaction`. Running that command removes exactly the listed keys; add `--local` for a project file.",
+	"Nested fields are listed as `parent.child`. Defaults are the values used when a field is absent; an empty Default cell means no fixed value.",
 ].join("\n\n");
 
 export const settingsPrivacyNote = [
-	"`enableInstallTelemetry` (default `true`) controls two things:",
-	[
-		"- An anonymous version ping, sent when an interactive session without earlier messages starts on a first run or after an update, and only if `OCTOCODE_INSTALL_TELEMETRY_URL` names an endpoint (there is no default endpoint). `OCTOCODE_OFFLINE` also suppresses it.",
-		"- Attribution headers on requests to OpenRouter, NVIDIA NIM and Cloudflare models.",
-	].join("\n"),
-	"`OCTOCODE_TELEMETRY` overrides the setting: `1`, `true` or `yes` enables both; any other value disables them. `enableAnalytics` (default `false`) and `trackingId` are stored preferences; nothing in this repository reads them to send data. See [environment variables](environment-variables.md#octocode-process-configuration).",
+	"`enableInstallTelemetry` (default `true`) controls an anonymous version ping and attribution headers on OpenRouter, NVIDIA NIM and Cloudflare requests. The ping goes out when an interactive session without earlier messages starts on a first run or after an update, and only if `OCTOCODE_INSTALL_TELEMETRY_URL` names an endpoint (there is no default); `OCTOCODE_OFFLINE` also suppresses it.",
+	"`OCTOCODE_TELEMETRY` overrides the setting: `1`, `true` or `yes` enables both; any other value disables them. `enableAnalytics` (default `false`) and `trackingId` are stored preferences that nothing here reads to send data. See [environment variables](environment-variables.md#octocode-process-configuration).",
 ].join("\n\n");
 
 export interface SettingsGroup {
@@ -153,7 +148,7 @@ export const settingDescriptions: Readonly<Record<string, string>> = {
 	"retry.provider": "Retries inside the provider SDK, separate from the session retries above.",
 	"retry.enabled": "`false` turns off all retries.",
 	"retry.maxRetries":
-		"Retry attempts after a transient failure. Rate limits and capacity or transport failures have their own minimum.",
+		"Retry attempts after a transient failure; rate limits and capacity or transport failures have a higher minimum ([Retries](configuration.md#retries)).",
 	"retry.maxAgentDelayMs": "Longest wait before one retry, in milliseconds.",
 	branchSummary: "Summaries of abandoned branches when navigating the session tree.",
 	terminal:

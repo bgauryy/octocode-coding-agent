@@ -1,7 +1,7 @@
 import type { Fused } from "./fuse.ts";
 
 /** Hits a page of a fused ranking shows. */
-export const FUSED_PAGE = 20;
+const FUSED_PAGE = 20;
 
 const PENDING =
 	"Older transcript entries are still being indexed in the background; search again later for their hits.";

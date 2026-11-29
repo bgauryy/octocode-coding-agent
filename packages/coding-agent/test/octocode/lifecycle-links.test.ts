@@ -82,7 +82,7 @@ describe("a backlog item written from two workspaces", () => {
 			itemDetail(store.get("B1")!, [], 0, Date.now(), { runs: store.runs(store.get("B1")!) });
 		expect(detail(alpha)).toMatch(/Runs \(1\):\n- alpha-fox \(implementer\) completed .* · done · \$0\.000/);
 		expect(detail(alpha)).not.toContain("beta-owl");
-		expect(detail(beta)).toMatch(/Runs \(1\):\n- beta-owl \(researcher\) running · \$0\.000/);
+		expect(detail(beta)).toMatch(/Runs \(1\):\n- beta-owl \(researcher\) running \d+\w+ · \$0\.000/);
 		expect(detail(beta)).not.toContain("alpha-fox");
 	});
 });

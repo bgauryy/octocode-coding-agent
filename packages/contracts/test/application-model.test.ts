@@ -131,6 +131,10 @@ describe("model snapshot fields", () => {
 		expect(parseApplicationFrame(event({ type: "session.models", models: [] }))).toBeDefined();
 		const message = { id: "m", role: "assistant", text: "", complete: true, errorKind: "credential" };
 		expect(parseApplicationFrame(event({ type: "message.completed", message }))).toBeDefined();
+		for (const errorKind of ["rate_limit", "quota", "overloaded", "invalid_request", "context_overflow"])
+			expect(
+				parseApplicationFrame(event({ type: "message.completed", message: { ...message, errorKind } })),
+			).toBeDefined();
 		expect(
 			parseApplicationFrame(event({ type: "message.completed", message: { ...message, errorKind: "billing" } })),
 		).toBeUndefined();

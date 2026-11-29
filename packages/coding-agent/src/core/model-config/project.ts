@@ -22,7 +22,8 @@ export function untrustedProjectModelsWarning(path: string, cwd: string): string
 	return `Project models.json not loaded because the folder is not trusted: ${path}. It can define providers and their hosts, so it loads only for a trusted folder: run \`octocode trust add ${cwd}\`, then start a new session (trust is fixed for a running session).`;
 }
 
-function hostOf(baseUrl: string | undefined): string {
+/** The host a base URL names, as the user reads it. */
+export function hostOf(baseUrl: string | undefined): string {
 	if (!baseUrl) return "the built-in host";
 	try {
 		return new URL(baseUrl).host || "an unparseable host";

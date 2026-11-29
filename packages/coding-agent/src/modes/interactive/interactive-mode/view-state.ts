@@ -170,30 +170,38 @@ export function disposeActiveSelector(host: ViewStateHost): void {
 }
 
 /**
- * Shows a selector component in place of the editor via the shared `EditorSlot` state machine.
+ * Shows a selector component in place of the editor via the shared `EditorSlot` state machine. The promise settles when the selector closes or another view replaces it.
  * @param create Factory that receives a `done` callback and returns the component and focus target
  */
 export function showSelector(
 	host: ViewStateHost,
 	create: (done: () => void) => { component: Component; focus: Component; dispose?: () => void },
-): void {
+): Promise<void> {
 	let closed = false;
+	let settle = () => {};
+	const settled = new Promise<void>((resolve) => {
+		settle = resolve;
+	});
 	const lease = getEditorSlot(host).acquire({
 		cancel: () => {
 			closed = true;
+			settle();
 		},
 	});
 	const done = () => {
 		if (closed) return;
 		closed = true;
 		lease.release();
+		settle();
 	};
 	const created = create(done);
 	if (closed || !lease.isCurrent()) {
 		created.dispose?.();
-		return;
+		settle();
+		return settled;
 	}
 	lease.mount(created.component, created.focus, created.dispose);
+	return settled;
 }
 
 /** Update the footer's available provider count from the current snapshot without refreshing catalogs. */

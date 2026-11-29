@@ -718,7 +718,7 @@ describe("/archive", () => {
 		expect(lines[0]).toMatch(/^Archive search "work"/);
 		expect(lines.length).toBeGreaterThan(1);
 		expect(lines.length).toBeLessThanOrEqual(1 + 2 * 5);
-		expect(lines[1]).toMatch(/^\d+\. segment \d+ · lines \d+–\d+ · .*\.md$/);
+		expect(lines[1]).toMatch(/^\d+\. segment \d+ · archive:\S+ · .*\.md$/);
 		expect(lines[2]).toMatch(/^ {3}>/);
 		expect((await run("search zzzunmatched"))[0].message).toMatch(/^No passage matches "zzzunmatched"/);
 		expect((await run("search"))[0]).toMatchObject({

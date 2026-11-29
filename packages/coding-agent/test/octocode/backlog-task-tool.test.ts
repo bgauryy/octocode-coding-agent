@@ -99,16 +99,16 @@ describe("backlog tools over stored steps", () => {
 		t.step("Draft", "B3");
 		const all = await t.backlog({ op: "list", states: ["backlog", "todo", "ongoing", "done"] });
 		expect(all).toContain("B2 [ongoing p2 bug] Prereq ⊂B1 (@gone-session) (stale: holder ended)");
-		expect(all).toContain("B3 [todo p2] Waits ⊂B1 (blocked by B2) (1 open step)");
+		expect(all).toContain("B3 [todo p2] Waits ⊂B1 (blocked by B2) (steps 0/1)");
 		expect(all).toContain("B1 [backlog p2 epic] Group");
 		// An item the reader holds carries no stale mark.
 		expect(all).toContain("B4 [ongoing p2] Mine (you)");
 		const epic = await t.backlog({ op: "get", id: "B1" });
 		expect(epic).toContain("Items (0/2 done):");
 		expect(epic).toContain("- B2 [ongoing p2 bug] Prereq (@gone-session) (stale: holder ended)");
-		expect(epic).toContain("- B3 [todo p2] Waits (blocked by B2) (1 open step)");
+		expect(epic).toContain("- B3 [todo p2] Waits (blocked by B2) (steps 0/1)");
 		expect(await t.backlog({ op: "get", id: "B3" })).toMatch(
-			/^B3 \[todo p2\] Waits ⊂B1 \(blocked by B2\) \(1 open step\)/,
+			/^B3 \[todo p2\] Waits ⊂B1 \(blocked by B2\) \(steps 0\/1\)/,
 		);
 		expect(await t.backlog({ op: "get", id: "B4" })).not.toContain("Items (");
 	});

@@ -31,10 +31,17 @@ import { checkedEntry, type LinkArgument, linkInput } from "../../../backlog/too
 import { oneWrite } from "../../../backlog/tool-support.ts";
 import { BatchAbortedError } from "../../../shared/batch.ts";
 import { backlogPlanPrompt } from "../../../backlog/tool-text.ts";
+import { addSteps, stepGoals } from "../../../backlog/plan-steps.ts";
+import { itemHead } from "../../../backlog/format.ts";
+import { textResult } from "../../../shared/util.ts";
 
 type Write = "add" | "edit";
 /** One `items` entry: the fields of a single add or edit. */
-type Entry = Omit<RunParams, "op" | "links" | "limit" | "offset" | "changes"> & { links?: LinkArgument[] };
+type Entry = Omit<RunParams, "op" | "links" | "limit" | "offset" | "changes"> & {
+	links?: LinkArgument[];
+	steps?: unknown;
+	version?: number;
+};
 type Params = ListArguments & { op: (typeof PLAN_OPS)[number]; items?: Array<Record<string, unknown>> };
 
 const LIST_FILTERS = Object.keys(listFields);
@@ -181,15 +188,34 @@ export function registerBacklogPlanTool(
 			throw new Error("backlogPlan does not finish an item: use backlog with op done and its completion.");
 		if (entry.type !== undefined && !isItemType(entry.type))
 			throw new Error(`Unknown item type ${visibleControls(entry.type)}: use ${ITEM_TYPES.join(", ")}.`);
-		const { links, ...fields } = entry;
-		return runBacklog(
-			backlog,
-			{
-				...fields,
-				...(links !== undefined ? { links: linkInput(links, backlog.store.repo) } : {}),
-				op: op === "add" ? "add" : "update",
-			},
-			{ subagent, word: op },
-		);
+		const { links, steps, ...fields } = entry;
+		const goals = steps === undefined ? [] : stepGoals(steps);
+		// An edit that only adds steps changes no item field: the steps are its whole write.
+		const stepsOnly =
+			op === "edit" && goals.length > 0 && Object.keys(fields).every((key) => key === "id" || key === "version");
+		const result = stepsOnly
+			? stepsTarget(backlog, fields.id, fields.version)
+			: runBacklog(
+					backlog,
+					{
+						...fields,
+						...(links !== undefined ? { links: linkInput(links, backlog.store.repo) } : {}),
+						op: op === "add" ? "add" : "update",
+					},
+					{ subagent, word: op },
+				);
+		const ref = (result.details as { item?: { ref: string } }).item?.ref;
+		if (!goals.length || !ref) return result;
+		const line = addSteps(backlog, ref, goals);
+		return { ...result, content: [{ type: "text" as const, text: `${result.content[0]?.text ?? ""}\n${line}` }] };
+	}
+
+	/** The item an edit adds steps to, checked like any edit: it exists and `version`, when given, is current. */
+	function stepsTarget(backlog: Backlog, id: string | undefined, version: number | undefined) {
+		const item = id ? backlog.store.get(id) : undefined;
+		if (!item) throw new Error(id ? `No backlog item ${id}.` : 'edit needs an id, e.g. "B12".');
+		if (version !== undefined && version !== item.version)
+			throw new Error(`${item.ref} changed elsewhere (now version ${item.version}): get it, then retry.`);
+		return textResult(`Updated ${itemHead(item)} v${item.version}`, { item });
 	}
 }

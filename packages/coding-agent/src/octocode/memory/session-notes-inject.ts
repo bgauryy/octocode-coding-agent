@@ -44,5 +44,12 @@ export function sessionNoteLead(
 /** The message for session notes alone (memory recall is off, found nothing, or its store failed): the caveat, then the notes. */
 export function noteOnlyInjection(lead: ReturnType<typeof sessionNoteLead>, headerInContext: boolean): Injection {
 	const header = headerInContext ? MEMORY_HEADER_AGAIN : MEMORY_HEADER;
-	return { content: [header, ...lead.lines].join("\n"), ids: [], updated: [], sessionNotes: lead.notes };
+	return {
+		content: [header, ...lead.lines].join("\n"),
+		ids: [],
+		updated: [],
+		titles: [],
+		scopes: [],
+		sessionNotes: lead.notes,
+	};
 }

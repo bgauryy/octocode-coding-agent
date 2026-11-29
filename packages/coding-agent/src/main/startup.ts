@@ -1,4 +1,4 @@
-import { type ImageContent } from "@octocodeai/octocode-ai";
+import type { PromptAttachment } from "@octocodeai/octocode-ai";
 import { cliStyle } from "../utils/cli-style.ts";
 import type { Args, Mode } from "../cli/args.ts";
 import { processFileArguments } from "../cli/file-processor.ts";
@@ -103,7 +103,7 @@ export async function prepareInitialMessage(
 	stdinContent?: string,
 ): Promise<{
 	initialMessage?: string;
-	initialImages?: ImageContent[];
+	initialImages?: PromptAttachment[];
 }> {
 	if (parsed.fileArgs.length === 0) {
 		return buildInitialMessage({ parsed, stdinContent });

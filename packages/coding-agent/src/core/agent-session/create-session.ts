@@ -120,6 +120,7 @@ export async function createSessionFromServices(
 	const { sessionManager } = options;
 	// Every request of this runtime (turns, compaction, cache warming) reads the live setting for providers models.json leaves unset.
 	modelRuntime.defaultRequestsPerMinute = () => settingsManager.getRequestsPerMinute();
+	modelRuntime.requestsPerMinuteSet = () => settingsManager.hasRequestsPerMinute();
 	modelRuntime.defaultSharedRequestsPerMinute = () => settingsManager.getRequestsPerMinuteShared();
 
 	// Check if session has existing data to restore

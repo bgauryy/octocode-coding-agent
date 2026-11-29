@@ -1,4 +1,6 @@
 import { formatAgo, formatSpan } from "../shared/format.ts";
+import { type ItemMetrics, qaStartedAt } from "./metrics.ts";
+import { metricsLines, runLine } from "./metrics-format.ts";
 import { visibleControls } from "@octocodeai/octocode-common/sanitize";
 import { refText } from "./row.ts";
 import { type BacklogStore, type Item, priorityName } from "./store.ts";
@@ -30,18 +32,19 @@ function holder(item: Item, self?: string, parents?: ReadonlySet<string>): strin
 /** ` (from B12)` when the item came from another one. */
 const fromText = (item: Item): string => (item.from === undefined ? "" : ` (from ${refText(item.from)})`);
 
-/** What the item waits on, or for a done item what needs a second look: ` (blocked by B5)`, ` (needs review: B5 open)`, ` (2 open steps)`. */
+/** What the item waits on, or for a done item what needs a second look: ` (blocked by B5)`, ` (needs review: B5 open)`, ` (steps 1/3)`. */
 function waitText(item: Item, marks: ItemMarks): string {
 	const open = item.state === "done" ? [...(marks.blockedBy ?? []), ...(marks.openBelow ?? [])] : [];
 	const waiting = item.state === "done" ? "" : marks.blockedBy ? ` (blocked by ${marks.blockedBy.join(", ")})` : "";
 	const review = open.length ? ` (needs review: ${open.join(", ")} open)` : "";
-	const steps = marks.openSteps ? ` (${marks.openSteps} open step${marks.openSteps === 1 ? "" : "s"})` : "";
+	const steps = marks.steps ? ` (steps ${marks.steps.done}/${marks.steps.total})` : "";
 	return `${waiting}${review}${steps}`;
 }
 
 /**
- * `B14 [ongoing p1 bug] Title #tag ⊂B3 (from B12) (blocked by B5) (2 open steps) (you)`: the type shows unless it is feature, the
- * parent as `⊂B3`; `marks` (from `BacklogStore.marks`) add what the database says: open prerequisites, open steps, the
+ * `B14 [ongoing p1 bug quick] Title #tag ⊂B3 (from B12) (blocked by B5) (steps 1/3) (you)`: the type shows unless it is feature,
+ * `quick` for a quick item, the parent as `⊂B3`; `marks` (from `BacklogStore.marks`) add what the database says: open
+ * prerequisites, steps done of all while any is open, the
  * children working on it (`(worked on by kid-1)`), a stale claim.
  */
 export function itemLine(item: Item, self?: string, parents?: ReadonlySet<string>, marks: ItemMarks = {}): string {
@@ -55,7 +58,8 @@ export function itemLine(item: Item, self?: string, parents?: ReadonlySet<string
 /** `B14 [ongoing p1 bug]`: the ref, state, priority and type (unless feature) every item line opens with. */
 export function itemHead(item: Item): string {
 	const type = item.type === "feature" ? "" : ` ${item.type}`;
-	return `${item.ref} [${item.closed ? "closed" : item.state} ${priorityName(item.priority)}${type}]`;
+	const size = item.size === "quick" ? " quick" : "";
+	return `${item.ref} [${item.closed ? "closed" : item.state} ${priorityName(item.priority)}${type}${size}]`;
 }
 
 const ago = (at: number, now: number) => formatAgo(now - at);
@@ -156,8 +160,10 @@ interface DetailOptions {
 	epicState?: State;
 	/** An epic's child items (any depth), listed with their state and a done count. */
 	children?: readonly Item[];
-	/** The agent runs started for the item: shown as a `Runs` block (agent, how it ended, outcome, cost). */
+	/** The agent runs that worked on the item (`itemRuns`): shown as a `Runs` block (agent, duration, outcome, cost). */
 	runs?: readonly AgentRun[];
+	/** Time per state, spend and steps (`loadItemMetrics`): shown under the timeline; each run's share of its spend. */
+	metrics?: ItemMetrics;
 	/** Marks by item ref for the item and the items listed with it. */
 	marks?: ReadonlyMap<string, ItemMarks>;
 }
@@ -167,15 +173,12 @@ const CHILD_LINES = 40;
 
 const RUN_LINES = 10;
 
-/** The runs of agents started for the item, newest first: who, how it ended, what it reported and what it cost. */
-function runsBlock(runs: readonly AgentRun[], now: number): string[] {
+/** The runs of agents that worked on the item, newest first: who, how long, what it reported and what it cost. */
+function runsBlock(runs: readonly AgentRun[], now: number, metrics?: ItemMetrics): string[] {
 	if (runs.length === 0) return [];
-	const lines = runs.slice(0, RUN_LINES).map((run) => {
-		const ended = run.endedAt === undefined ? "running" : `${run.endReason ?? "ended"} ${formatAgo(now - run.endedAt)}`;
-		const outcome = run.outcome ? ` · ${run.outcome}` : "";
-		const cost = `$${run.cost.toFixed(run.cost < 1 ? 3 : 2)}${run.unpriced ? "+" : ""}`;
-		return `- ${run.agentId} (${run.profile ?? run.kind}) ${ended}${outcome} · ${cost}`;
-	});
+	const lines = runs
+		.slice(0, RUN_LINES)
+		.map((run) => runLine(run, now, run.sessionId ? metrics?.bySession.get(run.sessionId) : undefined));
 	if (runs.length > RUN_LINES) lines.push(`- … and ${runs.length - RUN_LINES} more`);
 	return ["", `Runs (${runs.length}):`, ...lines];
 }
@@ -195,6 +198,7 @@ export function itemDetail(
 	const line = (shown: Item, hideParent = false) =>
 		itemLine(shown, self, parents, { ...options.marks?.get(shown.ref), ...(hideParent ? { hideParent } : {}) });
 	const lines = [line(item), ...itemFields(item), meta.join(" · ")];
+	if (options.metrics) lines.push(...metricsLines(options.metrics, now, qaStartedAt(item)));
 	if (item.type === "epic" && options.epicState && options.epicState !== item.state)
 		lines.splice(1, 0, `State from its items: ${options.epicState}`);
 	if (options.origin) lines.push(`From: ${line(options.origin)}`);
@@ -213,7 +217,7 @@ export function itemDetail(
 	if (options.derived?.length)
 		lines.push("", `Derived items (${options.derived.length}):`, ...options.derived.map((child) => `- ${line(child)}`));
 	lines.push(...taskBlock(options.tasks ?? []));
-	lines.push(...runsBlock(options.runs ?? [], now));
+	lines.push(...runsBlock(options.runs ?? [], now, options.metrics));
 	if (notes.length > 0) {
 		const offset = options.noteOffset ?? 0;
 		const heading = options.notesOnly ? "Notes" : "Notes and changes";

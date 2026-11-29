@@ -82,6 +82,25 @@ describe("EditorSlot state machine", () => {
 		expect(setBlocked).toHaveBeenLastCalledWith("feature-dialog", undefined);
 	});
 
+	it("discards a parent that finished while suspended instead of restoring it under the child's close", () => {
+		const { host, editor, editorContainer, setFocus } = makeSlotHost();
+		const slot = getEditorSlot(host);
+		const parentComp = new Text("parent", 0, 0);
+		const parentDispose = vi.fn();
+		const parentLease = slot.acquire({ cancel: vi.fn() });
+		parentLease.mount(parentComp, parentComp, parentDispose);
+		const childLease = slot.acquire({ cancel: vi.fn(), stack: true });
+		childLease.mount(new Text("child", 0, 0));
+
+		expect(parentLease.release()).toBe(true);
+		expect(parentDispose).toHaveBeenCalledOnce();
+		expect(editorContainer.peekChildren()).not.toContain(parentComp);
+
+		expect(childLease.release()).toBe(true);
+		expect(editorContainer.peekChildren()).toEqual([editor]);
+		expect(setFocus).toHaveBeenLastCalledWith(editor);
+	});
+
 	it("disposes both stacked child and suspended parent on disposeAll()", () => {
 		const { host } = makeSlotHost();
 		const slot = getEditorSlot(host);

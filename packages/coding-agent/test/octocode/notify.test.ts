@@ -1,4 +1,4 @@
-import { resetMultiplexerCache } from "@octocodeai/octocode-tui";
+import { primeTmuxCaches, resetMultiplexerCache } from "@octocodeai/octocode-tui";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type FakeTmux, installFakeTmux } from "../../../tui/test/helpers/fake-tmux.ts";
 import { titledDialog } from "../../src/octocode/shared/locks.ts";
@@ -108,24 +108,27 @@ describe("notify settings", () => {
 
 	const TMUX = { TMUX: "/tmp/tmux-1/default,1,0", TMUX_PANE: "%1" };
 
-	it("wraps an OSC in tmux passthrough and appends a bell fallback in the same write", () => {
+	it("wraps an OSC in tmux passthrough and appends a bell fallback in the same write", async () => {
 		fakeTmux = installFakeTmux({ allowPassthrough: "on" });
+		await primeTmuxCaches(TMUX);
 		expect(notificationSequence("osc9", "Octocode", "b", TMUX)).toBe("\x1bPtmux;\x1b\x1b]9;Octocode: b\x07\x1b\\\x07");
 		expect(notificationSequence("bel", "t", "b", TMUX)).toBe("\x07");
 	});
 
-	it("wraps the notification for allow-passthrough all, the setting that also passes hidden windows", () => {
+	it("wraps the notification for allow-passthrough all, the setting that also passes hidden windows", async () => {
 		fakeTmux = installFakeTmux({ allowPassthrough: "all" });
+		await primeTmuxCaches(TMUX);
 		expect(notificationSequence("osc777", "Octocode", "b", TMUX)).toBe(
 			"\x1bPtmux;\x1b\x1b]777;notify;Octocode;b\x07\x1b\\\x07",
 		);
 	});
 
-	it("finds the terminal of a client that attaches after the session started detached", () => {
+	it("finds the terminal of a client that attaches after the session started detached", async () => {
 		const env = { ...TMUX, TERM_PROGRAM: "tmux" };
 		fakeTmux = installFakeTmux({ clientTermtype: "", clientTermname: "", allowPassthrough: "on" });
 		const start = Date.now();
 		const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+		await primeTmuxCaches(env);
 		expect(notifyMethod(env)).toBe("bel");
 		fakeTmux.restore();
 		// No cache reset between the two answers. "No client" is believed for 30 s, so a detached session does not run
@@ -138,21 +141,26 @@ describe("notify settings", () => {
 		clock.mockReturnValue(start + 29_000);
 		expect(notifyMethod(env)).toBe("bel");
 		clock.mockReturnValue(start + 31_000);
+		// The first read after the answer went old asks in the background; the next one has it.
+		notifyMethod(env);
+		await primeTmuxCaches(env);
 		expect(notifyMethod(env)).toBe("osc777");
 		clock.mockRestore();
 		expect(notificationSequence(notifyMethod(env), "Octocode", "b", env).startsWith("\x1bPtmux;")).toBe(true);
 	});
 
-	it("sends only the bell inside tmux when the pane blocks passthrough or tmux cannot be asked", () => {
+	it("sends only the bell inside tmux when the pane blocks passthrough or tmux cannot be asked", async () => {
 		fakeTmux = installFakeTmux({ allowPassthrough: "off" });
+		await primeTmuxCaches(TMUX);
 		expect(notificationSequence("osc777", "Octocode", "b", TMUX)).toBe("\x07");
 		fakeTmux.restore();
 		resetMultiplexerCache();
 		fakeTmux = installFakeTmux({ fail: ["passthrough"] });
+		await primeTmuxCaches(TMUX);
 		expect(notificationSequence("osc99", "Octocode", "b", TMUX)).toBe("\x07");
 	});
 
-	it("picks the method from the attached tmux client instead of TERM_PROGRAM=tmux", () => {
+	it("picks the method from the attached tmux client instead of TERM_PROGRAM=tmux", async () => {
 		const cases: [string, string, string][] = [
 			["kitty(0.35.2)", "xterm-kitty", "osc99"],
 			["iTerm2 3.5.0", "xterm-256color", "osc9"],
@@ -165,6 +173,7 @@ describe("notify settings", () => {
 			resetMultiplexerCache();
 			const fake = installFakeTmux({ clientTermtype: termtype, clientTermname: termname });
 			try {
+				await primeTmuxCaches(TMUX);
 				expect(notifyMethod({ ...TMUX, TERM_PROGRAM: "tmux" })).toBe(method);
 			} finally {
 				fake.restore();
@@ -172,12 +181,14 @@ describe("notify settings", () => {
 		}
 	});
 
-	it("keeps the override and falls back to the environment when tmux cannot name the client", () => {
+	it("keeps the override and falls back to the environment when tmux cannot name the client", async () => {
 		fakeTmux = installFakeTmux({ clientTermtype: "kitty(1)", clientTermname: "xterm-kitty" });
+		await primeTmuxCaches(TMUX);
 		expect(notifyMethod({ ...TMUX, OCTOCODE_NOTIFY_METHOD: "bel" })).toBe("bel");
 		fakeTmux.restore();
 		resetMultiplexerCache();
 		fakeTmux = installFakeTmux({ fail: ["client"] });
+		await primeTmuxCaches(TMUX);
 		expect(notifyMethod({ ...TMUX, TERM_PROGRAM: "ghostty" })).toBe("osc777");
 		expect(notifyMethod({ ...TMUX, TERM_PROGRAM: "tmux" })).toBe("bel");
 	});

@@ -107,7 +107,7 @@ describe("a provider another process disables", () => {
 		const next = await turn();
 		// The cached prompt keeps its line; the notice carries the change.
 		expect(next.prompt).toBe(first.prompt);
-		expect(next.message).toMatchObject({ customType: ROUTING_NOTICE_ID, display: false });
+		expect(next.message).toMatchObject({ customType: ROUTING_NOTICE_ID, display: true });
 		expect(next.message?.content).toContain("(no longer available: `cerebras`)");
 		expect(next.message?.content).toMatch(/Providers \(models that can run a task\): `groq` \(\d+\)/);
 		expect(next.message?.content).not.toMatch(/Providers[^.]*`cerebras` \(/);

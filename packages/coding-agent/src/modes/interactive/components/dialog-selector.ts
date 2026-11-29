@@ -5,10 +5,12 @@
  */
 
 import {
+	CURSOR_MARKER,
 	Container,
 	CountdownTimer,
 	getKeybindings,
 	ListView,
+	renderFakeCursor,
 	Spacer,
 	type TUI,
 	Text,
@@ -179,7 +181,7 @@ export class DialogSelectorComponent extends Container {
 			this.writing === undefined
 				? undefined
 				: [
-						`${theme.fg("dim", `${(ask.writeIn || undefined)?.title ?? "Write"}: `)}${theme.fg("text", this.writing)}${theme.fg("accent", "▏")}`,
+						`${theme.fg("dim", `${(ask.writeIn || undefined)?.title ?? "Write"}: `)}${theme.fg("text", this.writing)}${this.caret()}`,
 					];
 		const lines = renderAskCard(
 			ask,
@@ -280,10 +282,26 @@ export class DialogSelectorComponent extends Container {
 		}
 	}
 
+	private _focused = false;
+	get focused(): boolean {
+		return this._focused;
+	}
+	/** Set by the TUI; while focused the typing caret is the terminal's cursor, so IME windows open at it. */
+	set focused(value: boolean) {
+		if (this._focused === value) return;
+		this._focused = value;
+		if (this.draft) this.updateDraft();
+	}
+
+	private caret(): string {
+		const fake = renderFakeCursor(theme.fg("accent", "▏"));
+		return this._focused ? `${CURSOR_MARKER}${fake}` : fake;
+	}
+
 	private updateDraft(): void {
 		this.draftText?.setText(
 			this.draft
-				? `${theme.fg("dim", "Message: ")}${theme.fg("text", this.draft)}${theme.fg("accent", "▏")}`
+				? `${theme.fg("dim", "Message: ")}${theme.fg("text", this.draft)}${this.caret()}`
 				: theme.fg("dim", "Type to message the agent; Enter sends it and does not select."),
 		);
 	}

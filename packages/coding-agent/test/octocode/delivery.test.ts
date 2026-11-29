@@ -110,6 +110,27 @@ describe("Delivery", () => {
 		expect(t.delivery.pending).toBe(0);
 	});
 
+	it("lists each queued message by kind and first line, and clears the list once none waits", async () => {
+		const t = setup();
+		await t.emit("session_start", {}, t.ctx);
+		await t.emit("agent_start", {}, t.ctx);
+		t.api.session.sendMessage(
+			{
+				...report("a"),
+				customType: "octocode-agent-report",
+				content: "[src child:x ✓proven via db] t1\nbuild finished",
+			},
+			{ deliverAs: "steer" },
+		);
+		t.api.session.sendMessage(report("b"), { deliverAs: "steer" });
+		expect(t.ctx.ui.widgets.get("octocode-queued")).toEqual([
+			"· agent report: build finished",
+			"· agent report: report b",
+		]);
+		for (const entry of t.sent) await t.emit("message_start", { message: { role: "custom", ...entry.message } }, t.ctx);
+		expect(t.ctx.ui.widgets.has("octocode-queued")).toBe(false);
+	});
+
 	it("passes every message through and tracks only those a run queues", async () => {
 		const t = setup();
 		await t.emit("session_start", {}, t.ctx);

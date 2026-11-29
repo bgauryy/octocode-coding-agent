@@ -91,17 +91,17 @@ export async function startWorkspaceWeb(
 		}
 	};
 	const authorized = (value: string) => sameSecret(token, value);
-	let revision = backlog.store.revision;
+	let revision = backlog.store.backlogRevision;
 	const projection = new BacklogProjection(
 		(now) => backlogSnapshot(backlog.store, backlog.repoName, now, backlog.session),
 		(id) => backlog.store.liveHolder(id, true) !== undefined,
 		backlog.session,
 	);
 	const snapshot = () => projection.read();
-	const sendSnapshot = (socket: WebSocket, data: Snapshot) => {
+	const snapshotText = (data: Snapshot) => JSON.stringify({ type: "snapshot", data } satisfies WorkspaceServerEvent);
+	const sendSnapshot = (socket: WebSocket, text: string) => {
 		if (readerStalled(socket)) return socket.terminate();
-		if (socket.readyState === WebSocket.OPEN)
-			socket.send(JSON.stringify({ type: "snapshot", data } satisfies WorkspaceServerEvent));
+		if (socket.readyState === WebSocket.OPEN) socket.send(text);
 	};
 	const sendWorkspace = (socket: WebSocket) => {
 		if (!workspace || socket.readyState !== WebSocket.OPEN) return;
@@ -110,11 +110,11 @@ export async function startWorkspaceWeb(
 	};
 	const broadcast = (data?: Snapshot) => {
 		if (!authenticated.size) return;
-		if (!data) revision = backlog.store.revision;
-		const value = data ?? snapshot();
+		if (!data) revision = backlog.store.backlogRevision;
+		const text = snapshotText(data ?? snapshot());
 		for (const socket of authenticated) {
 			try {
-				sendSnapshot(socket, value);
+				sendSnapshot(socket, text);
 			} catch {
 				socket.terminate();
 			}
@@ -303,7 +303,8 @@ export async function startWorkspaceWeb(
 				authenticated.add(client);
 				profilerLive();
 				try {
-					broadcast();
+					revision = backlog.store.backlogRevision;
+					sendSnapshot(client, snapshotText(snapshot()));
 					sendWorkspace(client);
 					void streamApplication(client, cursor).catch(() => client.terminate());
 				} catch {
@@ -318,7 +319,7 @@ export async function startWorkspaceWeb(
 			if (!authenticated.size) return;
 			try {
 				workspaceUpdates();
-				const next = backlog.store.revision;
+				const next = backlog.store.backlogRevision;
 				if (next !== revision) {
 					revision = next;
 					broadcast();

@@ -47,7 +47,7 @@ const allText = (request: { messages: Array<{ text: string }> }) =>
 
 const background = (goal: string, task: string, extra: Record<string, unknown> = {}): Step => ({
 	tool: "agent",
-	args: { type: "task", background: true, goal, task, ...extra },
+	args: { background: true, goal, task, ...extra },
 });
 /**
  * Every process below `root` by parent pid. A subagent retitles itself (`octocode-agent-<role>-<id>`), so its command line no

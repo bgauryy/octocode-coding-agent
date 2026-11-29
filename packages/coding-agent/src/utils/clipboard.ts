@@ -1,10 +1,10 @@
 import { runtimeTempDir } from "../storage/runtime-paths.ts";
 import { randomUUID } from "node:crypto";
-import { unlinkSync, writeFileSync } from "node:fs";
+import { unlink, writeFile } from "node:fs/promises";
 import { platform } from "node:os";
 import { join } from "node:path";
 import { getNativeClipboard } from "@octocodeai/octocode-tui";
-import { tmuxPaneAllowsPassthrough, wrapTmuxPassthrough } from "@octocodeai/octocode-tui/multiplexer";
+import { tmuxPaneAllowsPassthroughAsync, wrapTmuxPassthrough } from "@octocodeai/octocode-tui/multiplexer";
 import { runClipboardCommand } from "./clipboard-command.ts";
 import { isWSL } from "./wsl.ts";
 
@@ -29,11 +29,12 @@ function screenOsc52(encoded: string): string {
  * Write OSC 52 so it reaches the terminal outside a multiplexer: tmux passes it on in DCS passthrough when the pane
  * allows it (otherwise only with `set-clipboard on`, so it goes as is), GNU screen in its own DCS pieces.
  */
-function emitOsc52(text: string, env: NodeJS.ProcessEnv): boolean {
+async function emitOsc52(text: string, env: NodeJS.ProcessEnv): Promise<boolean> {
 	if (Math.ceil(Buffer.byteLength(text) / 3) * 4 > MAX_OSC52_ENCODED_LENGTH) return false;
 	const encoded = Buffer.from(text).toString("base64");
 	const sequence = `\x1b]52;c;${encoded}\x07`;
-	if (env.TMUX) process.stdout.write(tmuxPaneAllowsPassthrough(env) ? wrapTmuxPassthrough(sequence) : sequence);
+	if (env.TMUX)
+		process.stdout.write((await tmuxPaneAllowsPassthroughAsync(env)) ? wrapTmuxPassthrough(sequence) : sequence);
 	else process.stdout.write(env.STY ? screenOsc52(encoded) : sequence);
 	return true;
 }
@@ -57,7 +58,7 @@ async function copyViaTmux(text: string): Promise<boolean> {
 async function copyViaWindowsClipboard(text: string): Promise<boolean> {
 	const tmpFile = join(runtimeTempDir(), `octocode-wsl-clip-${randomUUID()}.txt`);
 	try {
-		writeFileSync(tmpFile, text, { encoding: "utf8", mode: 0o600 });
+		await writeFile(tmpFile, text, { encoding: "utf8", mode: 0o600 });
 		const winPath = (await runClipboardCommand("wslpath", ["-w", tmpFile], { timeoutMs: 1000 }))
 			?.toString("utf8")
 			.trim();
@@ -71,7 +72,7 @@ async function copyViaWindowsClipboard(text: string): Promise<boolean> {
 		return false;
 	} finally {
 		try {
-			unlinkSync(tmpFile);
+			await unlink(tmpFile);
 		} catch {
 			// The file may not have been created.
 		}
@@ -143,7 +144,7 @@ export async function copyToClipboard(text: string): Promise<void> {
 	let osc52Emitted = false;
 	if (!copied && p === "linux" && isWSL(env)) {
 		// Windows Terminal supports OSC 52; prefer it over the slower PowerShell round trip.
-		if (env.WT_SESSION) osc52Emitted = emitOsc52(text, env);
+		if (env.WT_SESSION) osc52Emitted = await emitOsc52(text, env);
 		copied = osc52Emitted || (await copyViaWindowsClipboard(text));
 	}
 	// OSC 52 cannot be verified, so a desktop session with a display reports the failure
@@ -153,7 +154,7 @@ export async function copyToClipboard(text: string): Promise<void> {
 	let oversized = false;
 	if (!osc52Emitted && (isRemoteSession(env) || (!copied && headless))) {
 		if (env.TMUX && (await copyViaTmux(text))) copied = true;
-		else if (emitOsc52(text, env)) copied = true;
+		else if (await emitOsc52(text, env)) copied = true;
 		else oversized = true;
 	}
 	if (copied) return;

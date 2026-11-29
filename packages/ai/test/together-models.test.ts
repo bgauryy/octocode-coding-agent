@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { getTogetherCompat, getTogetherThinkingLevelMap } from "../scripts/generate-models/thinking-levels.ts";
 import { getBuiltinModel } from "../src/providers/all.ts";
+import { providerModel } from "./provider-models.ts";
 import { findEnvKeys, getEnvApiKey } from "../src/env-api-keys.ts";
 
 const originalTogetherApiKey = process.env.TOGETHER_API_KEY;
@@ -42,35 +44,28 @@ describe("Together models", () => {
 	});
 
 	it("models Together reasoning controls from the Together API surface", () => {
-		const gptOss = getBuiltinModel("together", "openai/gpt-oss-120b");
-		expect(gptOss.thinkingLevelMap).toEqual({
-			off: null,
-			minimal: null,
-			low: "low",
-			medium: "medium",
-			high: "high",
-			max: null,
-			xhigh: null,
-		});
-		expect(gptOss.compat).toMatchObject({
+		// Effort and toggle-with-effort models are named in the generator's Together tables; test its rules directly.
+		// Effort models block off and minimal; models.dev's effort values fill in the levels they take.
+		expect(getTogetherThinkingLevelMap("openai/gpt-oss-120b", true)).toEqual({ off: null, minimal: null });
+		expect(getTogetherCompat("openai/gpt-oss-120b", true)).toMatchObject({
 			supportsReasoningEffort: true,
 			thinkingFormat: "openai",
 		});
 
-		const deepSeekV4 = getBuiltinModel("together", "deepseek-ai/DeepSeek-V4-Pro-0813");
-		expect(deepSeekV4.thinkingLevelMap).toEqual({
+		expect(getTogetherThinkingLevelMap("deepseek-ai/DeepSeek-V4-Pro-0813", true)).toEqual({
 			minimal: null,
 			low: null,
 			medium: null,
 			high: "high",
 			xhigh: null,
 		});
-		expect(deepSeekV4.compat).toMatchObject({
+		expect(getTogetherCompat("deepseek-ai/DeepSeek-V4-Pro-0813", true)).toMatchObject({
 			supportsReasoningEffort: true,
 			thinkingFormat: "together",
 		});
 
-		const minimax = getBuiltinModel("together", "MiniMaxAI/MiniMax-M3");
+		// Any other reasoning model toggles thinking without an effort.
+		const minimax = providerModel("together", { api: "openai-completions", family: "minimax", reasoning: true });
 		expect(minimax.thinkingLevelMap).toEqual({ minimal: null, low: null, medium: null });
 		expect(minimax.compat?.thinkingFormat).toBe("together");
 		expect(minimax.compat?.supportsReasoningEffort).toBe(false);

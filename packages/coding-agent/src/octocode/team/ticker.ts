@@ -25,6 +25,11 @@ interface TickerSource {
 	beat(): void;
 	/** The database file, or undefined when nobody created it yet (nothing to read). */
 	dbFile(): string | undefined;
+	/**
+	 * Moves only when the team's own rows (agents, messages, deliveries) change, so another table's write (the backlog, a job,
+	 * a sample) does not cost a re-read. Undefined: unavailable now (a locked database), or not provided; the whole-file stamp stands in.
+	 */
+	revision?(): string | undefined;
 	/** One fresh read. */
 	read(): TeamView;
 	/** How long an unchanged snapshot may be reused; liveness is time-based, so re-read at this interval anyway. */
@@ -85,7 +90,7 @@ export class TeamTicker {
 		if (this.watchers.size === 0 || now - this.polledAt < POLL_MS) return;
 		this.polledAt = now;
 		const file = this.source.dbFile();
-		if (!file || dbStamp(file) === this.stamp) return;
+		if (!file || this.marker(file) === this.stamp) return;
 		this.refresh();
 		for (const listener of this.watchers) listener();
 	}
@@ -144,13 +149,18 @@ export class TeamTicker {
 		);
 	}
 
+	/** What a read would answer to: the team's own revision, else the file's stamp. */
+	private marker(file: string): string {
+		return this.source.revision?.() ?? dbStamp(file);
+	}
+
 	private refresh(force = false): void {
 		const file = this.source.dbFile();
 		if (!file) {
 			this.cached = this.source.read();
 			return;
 		}
-		const stamp = dbStamp(file);
+		const stamp = this.marker(file);
 		const now = Date.now();
 		// Retry failed reads; liveness and recent traffic also expire even without a database write.
 		if (

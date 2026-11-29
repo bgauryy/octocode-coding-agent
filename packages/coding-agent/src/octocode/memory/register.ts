@@ -19,7 +19,7 @@ import {
 	sessionInjections,
 	unchangedIds,
 } from "./inject.ts";
-import { memoryLabel } from "./query.ts";
+import { recalledMemories, recallNotice } from "./recall-notice.ts";
 import { noteOnlyInjection, sessionNoteLead } from "./session-notes-inject.ts";
 import { sessionNotes } from "./session-notes.ts";
 import { memoryStore } from "./store.ts";
@@ -100,6 +100,8 @@ export function registerMemory(
 				details: {
 					ids: injection.ids,
 					updated: injection.updated,
+					titles: injection.titles,
+					scopes: injection.scopes,
 					...(injection.sessionNotes ? { sessionNotes: injection.sessionNotes } : {}),
 				},
 			},
@@ -176,11 +178,20 @@ export function registerMemory(
 	api.bus.on("message_end", async (event, ctx) => {
 		const { message } = event;
 		if (message.role !== "custom" || message.customType !== MEMORY_MESSAGE_TYPE) return;
-		const ids = (message.details as { ids?: unknown } | undefined)?.ids;
+		const details = message.details as { ids?: unknown; titles?: unknown; scopes?: unknown } | undefined;
+		const ids = details?.ids;
 		if (!Array.isArray(ids)) return;
 		const used = ids.filter((id): id is number => typeof id === "number");
 		if (ctx.hasUI && !options.isSubagent && used.length > 0)
-			notify(ctx.ui, `Recalled ${used.map(memoryLabel).join(", ")} (/memory last shows them)`, "info");
+			notify(
+				ctx.ui,
+				recallNotice(
+					used,
+					recalledMemories({ ids: used, titles: details?.titles, scopes: details?.scopes }),
+					process.stdout.columns,
+				),
+				"info",
+			);
 		try {
 			// Through the database writer: another process holding the write lock never stalls this thread.
 			await storeFor(ctx).markUsed(used);

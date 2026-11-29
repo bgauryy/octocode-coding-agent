@@ -23,7 +23,7 @@ import { findLastAssistantMessage } from "./messages.ts";
 import type { SessionModelControl } from "./model-control.ts";
 import { normalizePromptImages } from "./prompt-expansion.ts";
 import { startQueuedInput } from "./queued-start.ts";
-import { assertImageInputSupported } from "@octocodeai/octocode-ai/utils/image-input";
+import { assertAttachmentsSupported } from "@octocodeai/octocode-ai/utils/document-input";
 import type { SessionRetry } from "./retry.ts";
 import { SessionFallback } from "./retry-fallback.ts";
 import { createRunOutcome, recordRunFailure, recordRunWarning, settledRunOutcome } from "./run-outcome.ts";
@@ -244,7 +244,7 @@ export class SessionRunLoop {
 		} else {
 			// Normalize images after before_agent_start so feature-driven model selection
 			// determines the resize profile used for the request and history.
-			assertImageInputSupported(session.model, trigger.images ?? []);
+			assertAttachmentsSupported(session.model, trigger.images ?? []);
 			const normalized = await normalizePromptImages(
 				session.settingsManager,
 				this.host.models.limitsModel(),

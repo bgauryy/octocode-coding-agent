@@ -2,112 +2,12 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentRoute } from "@octocodeai/octocode-contracts/config";
 import { num, type Row } from "../rows.ts";
-import { parseRoute } from "./agent-run-route.ts";
+import { type AgentRun, decode, decodeLive, LIVE_RUNS } from "./agent-run-row.ts";
 
-/**
- * The audit of one run of an agent (`agent_runs`): who it was, where it worked, what it was for, how it
- * ended and what it cost. The parent writes the start (`begin`) and the outcome (`finish`); the agent's own join links
- * its registration (`opened`), and whoever retires its `agents` row writes the end (`ended`), the parent's `finish`
- * only when no row is left to retire. One open run (no `endedAt`) exists per agent name: a new one closes the old.
- */
-export interface AgentRun {
-	runId: string;
-	/** The `create` event's registration id; absent until the agent joined (a run that never started has none). */
-	registrationId: string | undefined;
-	workspaceId: string;
-	agentId: string;
-	kind: "main" | "child";
-	parentAgentId: string | undefined;
-	parentSessionId: string | undefined;
-	sessionId: string | undefined;
-	startedBy: string | undefined;
-	profile: string | undefined;
-	model: string | undefined;
-	route: AgentRoute | undefined;
-	goal: string | undefined;
-	backlog: { workspaceId: string; seq: number } | undefined;
-	cwd: string | undefined;
-	branch: string | undefined;
-	processTitle: string | undefined;
-	pid: number | undefined;
-	startedAt: number;
-	endedAt: number | undefined;
-	endReason: string | undefined;
-	endDetail: string | undefined;
-	toolCalls: number;
-	input: number;
-	cacheRead: number;
-	cacheWrite: number;
-	output: number;
-	cost: number;
-	unpriced: boolean;
-	outcome: string | undefined;
-	outcomeSource: string | undefined;
-	reportPath: string | undefined;
-	/** The files the agent changed during the run: the count and the first `FILES_LISTED` paths. */
-	filesChanged: { count: number; paths: string[] } | undefined;
-}
+export type { AgentRun } from "./agent-run-row.ts";
 
 /** How many changed paths a run keeps (the count stays exact). */
 export const FILES_LISTED = 50;
-
-const text = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
-const number = (value: unknown): number | undefined => (typeof value === "number" ? value : undefined);
-
-function filesOf(value: unknown): AgentRun["filesChanged"] {
-	if (typeof value !== "string") return undefined;
-	try {
-		const parsed = JSON.parse(value) as { count?: unknown; paths?: unknown };
-		return typeof parsed.count === "number" && Array.isArray(parsed.paths)
-			? { count: parsed.count, paths: parsed.paths.filter((path): path is string => typeof path === "string") }
-			: undefined;
-	} catch {
-		return undefined;
-	}
-}
-
-/** A stored row as the run it records. */
-function decode(row: Row): AgentRun {
-	const backlogSeq = number(row.backlog_seq);
-	return {
-		runId: String(row.run_id),
-		registrationId: text(row.registration_id),
-		workspaceId: String(row.workspace_id),
-		agentId: String(row.agent_id),
-		kind: row.kind === "main" ? "main" : "child",
-		parentAgentId: text(row.parent_agent_id),
-		parentSessionId: text(row.parent_session_id),
-		sessionId: text(row.session_id),
-		startedBy: text(row.started_by),
-		profile: text(row.profile),
-		model: text(row.model),
-		route: parseRoute(row.route),
-		goal: text(row.goal),
-		backlog:
-			backlogSeq !== undefined && typeof row.backlog_workspace === "string"
-				? { workspaceId: row.backlog_workspace, seq: backlogSeq }
-				: undefined,
-		cwd: text(row.cwd),
-		branch: text(row.branch),
-		processTitle: text(row.process_title),
-		pid: number(row.pid),
-		startedAt: num(row.started_at),
-		endedAt: number(row.ended_at),
-		endReason: text(row.end_reason),
-		endDetail: text(row.end_detail),
-		toolCalls: num(row.tool_calls),
-		input: num(row.input),
-		cacheRead: num(row.cache_read),
-		cacheWrite: num(row.cache_write),
-		output: num(row.output),
-		cost: num(row.cost),
-		unpriced: row.unpriced === 1,
-		outcome: text(row.outcome),
-		outcomeSource: text(row.outcome_source),
-		reportPath: text(row.report_path),
-		filesChanged: filesOf(row.files_changed),
-	};
-}
 
 /** What the parent knows when it starts a child. */
 export interface RunStart {
@@ -354,15 +254,27 @@ export function inSessionTree(db: DatabaseSync, sessionId: string): AgentRun[] {
 	).map(decode);
 }
 
-/** The runs started for backlog item `seq` of `workspaceId`, newest first. */
+/** The runs started for backlog item `seq` of `workspaceId`, newest first; an open run carries its live usage. */
 export function forItem(db: DatabaseSync, workspaceId: string, seq: number): AgentRun[] {
 	return (
 		db
 			.prepare(
-				"SELECT * FROM agent_runs WHERE backlog_workspace = ? AND backlog_seq = ? ORDER BY started_at DESC, rowid DESC",
+				`${LIVE_RUNS} WHERE r.backlog_workspace = ? AND r.backlog_seq = ? ORDER BY r.started_at DESC, r.rowid DESC`,
 			)
 			.all(workspaceId, seq) as Row[]
-	).map(decode);
+	).map(decodeLive);
+}
+
+/** The runs of `workspaceId` whose session is one of `sessionIds` (a child that worked on an item it was not started for), newest first, live usage included. */
+export function forSessions(db: DatabaseSync, workspaceId: string, sessionIds: readonly string[]): AgentRun[] {
+	if (sessionIds.length === 0) return [];
+	return (
+		db
+			.prepare(
+				`${LIVE_RUNS} WHERE r.workspace_id = ? AND r.session_id IN (SELECT value FROM json_each(?)) ORDER BY r.started_at DESC, r.rowid DESC`,
+			)
+			.all(workspaceId, JSON.stringify(sessionIds)) as Row[]
+	).map(decodeLive);
 }
 
 /**
@@ -387,13 +299,15 @@ export function openForItems(
 	return rows.map((row) => ({ seq: num(row.backlog_seq), agentId: String(row.agent_id) }));
 }
 
+/**
+ * The runs `purgeBefore` deletes, as a WHERE clause on `agent_runs` named `table` binding the cutoff once: ended or
+ * orphaned runs older than it. `itemMetrics.foldRuns` books the same runs onto their items first.
+ */
+export const PURGEABLE_RUNS = (table: string): string => `COALESCE(${table}.ended_at, ${table}.started_at) < ? AND
+	(${table}.ended_at IS NOT NULL OR NOT EXISTS (SELECT 1 FROM agents
+	WHERE agents.id = ${table}.agent_id AND agents.registration_id = ${table}.registration_id))`;
+
 /** Deletes ended or orphaned old runs; a matching registered agent keeps its active run regardless of age. */
 export function purgeBefore(db: DatabaseSync, cutoff: number): number {
-	return Number(
-		db
-			.prepare(`DELETE FROM agent_runs WHERE COALESCE(ended_at, started_at) < ? AND
-			(ended_at IS NOT NULL OR NOT EXISTS (SELECT 1 FROM agents
-			WHERE agents.id = agent_runs.agent_id AND agents.registration_id = agent_runs.registration_id))`)
-			.run(cutoff).changes,
-	);
+	return Number(db.prepare(`DELETE FROM agent_runs WHERE ${PURGEABLE_RUNS("agent_runs")}`).run(cutoff).changes);
 }

@@ -9,11 +9,12 @@ import {
 	meta,
 	memorySources,
 	type ScopeFilter,
+	transactionWhenReady,
 } from "../../../../db/src/api.ts";
 import { agentDbWriter, sharedAgentDb, sharedAgentDbWriter } from "../../storage/database.ts";
 export type { MemoryFilter, ScopeFilter };
 import { storedText } from "@octocodeai/octocode-common/sanitize";
-import { clipText, DAY_MS } from "../shared/util.ts";
+import { DAY_MS } from "../shared/util.ts";
 import { jaccard, memoryLabel, normalizeTitle, terms } from "./query.ts";
 import { checkRevision, MemoryError, noMemory } from "./errors.ts";
 import {
@@ -25,9 +26,10 @@ import {
 	RETIRED_NOTE,
 } from "./file/candidate-tags.ts";
 import { type Memory, type MemoryHit, type MemoryInput, refuseMemorySecrets, toMemory } from "./record.ts";
-import { canonicalSources, readableSources, sourcesLine } from "./sources.ts";
+import { canonicalSources, readableSources } from "./sources.ts";
 import { searchMemories, searchMemoryPage } from "./search.ts";
 export { MemoryError, noMemory } from "./errors.ts";
+export { describeMemory, memoryAge, memoryGetCall, memoryLine, memoryTags, memoryToolLine } from "./format.ts";
 export {
 	isMemoryKind,
 	type Memory,
@@ -148,6 +150,11 @@ export class MemoryStore {
 			if (anchors.length > 0) memorySources.addPending(this.db, saved.memory.id, saved.memory.updatedAt, anchors, now);
 			return saved;
 		});
+	}
+
+	/** Runs a synchronous write (`set`, `delete`, `finalizeSources`) once the database's write lock is free, waiting on a timer, never on this thread. */
+	whenReady<T>(write: () => T, signal?: AbortSignal): Promise<T> {
+		return transactionWhenReady(this.agentDb, write, signal);
 	}
 
 	/** After the note's MEMORY.md write: its pending sources become final. */
@@ -343,38 +350,6 @@ export class MemoryStore {
 	}
 }
 
-/** `12d`: whole days since the memory was last updated, the staleness signal on every line the model reads. */
-export const memoryAge = (memory: Pick<Memory, "updatedAt">, now = Date.now()): string =>
-	`${Math.max(0, Math.floor((now - memory.updatedAt) / DAY_MS))}d`;
-
-/** `project, decision, pinned`: where a memory lives, what it is, whether it is pinned, and with `now` its age (`12d`). */
-export const memoryTags = (memory: Memory, now?: number): string =>
-	[
-		memory.scope,
-		memory.kind,
-		...(memory.pinned ? ["pinned"] : []),
-		...(now === undefined ? [] : [memoryAge(memory, now)]),
-	].join(", ");
-
-/** The call that reads memory `id` whole: where every model-facing line with a cut body ends. */
-export const memoryGetCall = (id: number): string => `memory op=get id=${memoryLabel(id)}`;
-
-/**
- * `M3 (project, decision, pinned) Title — body`, one line; the body whole unless `bodyChars` clips it (a one-line view for
- * a person). With `now` the tags end with the memory's age.
- */
-export function memoryLine(memory: Memory, bodyChars = Number.POSITIVE_INFINITY, now?: number): string {
-	const body = memory.body.replace(/\s+/g, " ").trim();
-	const clipped = clipText(body, bodyChars);
-	return `${memoryLabel(memory.id)} (${memoryTags(memory, now)}) ${memory.title.replace(/\s+/g, " ")}${clipped ? ` — ${clipped}` : ""}`;
-}
-
-/** `memoryLine` for the model, with the age: a body clipped to `bodyChars` ends the line with the call that reads it whole. */
-export function memoryToolLine(memory: Memory, bodyChars: number, now = Date.now()): string {
-	const cut = memory.body.replace(/\s+/g, " ").trim().length > bodyChars;
-	return `${memoryLine(memory, bodyChars, now)}${cut ? ` (${memoryGetCall(memory.id)})` : ""}`;
-}
-
 /** The memory store of `cwd`'s repository in the shared agent DB (the DB reopens when its path changes). */
 export function memoryStore(cwd: string, env: NodeJS.ProcessEnv = process.env): MemoryStore {
 	const db = sharedAgentDb(env);
@@ -382,17 +357,4 @@ export function memoryStore(cwd: string, env: NodeJS.ProcessEnv = process.env): 
 	const store = new MemoryStore(db, repoKey(workspace.root).key, workspace.id, () => sharedAgentDbWriter(env));
 	store.reconcileSources();
 	return store;
-}
-
-/** The full view of one memory, for `get`. */
-export function describeMemory(memory: Memory, now = Date.now(), sources: readonly string[] = []): string {
-	const days = (at: number) => `${Math.max(0, Math.round((now - at) / DAY_MS))}d ago`;
-	return [
-		memoryLine(memory, 0),
-		...(memory.keywords ? [`keywords: ${memory.keywords}`] : []),
-		...(sources.length > 0 ? [sourcesLine(sources)] : []),
-		`author: ${memory.author}${memory.sourceSession ? ` · source session ${memory.sourceSession}` : ""} · updated ${days(memory.updatedAt)} · used ${memory.useCount}×${memory.lastUsed ? ` (last ${days(memory.lastUsed)})` : ""}`,
-		"",
-		memory.body || "(no body)",
-	].join("\n");
 }

@@ -1,6 +1,7 @@
 import type { BacklogTask, TaskTally } from "@octocodeai/octocode-contracts/backlogs";
 import type { BacklogStore } from "./store.ts";
 import { sessionTaskTally } from "./format.ts";
+import { bar, tallyTotal } from "./progress-bar.ts";
 
 /** The step shown beside the count: its goal and, for an item's step, the item (`B12`). */
 export interface CurrentStep {
@@ -8,8 +9,6 @@ export interface CurrentStep {
 	item?: string;
 }
 
-/** Cells of the progress bar; a checklist shorter than this gets one cell per step. */
-const BAR_CELLS = 6;
 /** The step's goal is cut to this many characters, so the count and bar keep their room in the footer. */
 const GOAL_CHARS = 48;
 
@@ -28,12 +27,6 @@ export function currentStep(store: BacklogStore, self: string): CurrentStep | un
 	return { goal: step.goal, ...(step.owner.kind === "item" ? { item: step.owner.ref } : {}) };
 }
 
-function bar(done: number, total: number): string {
-	const cells = Math.min(total, BAR_CELLS);
-	const filled = Math.round((done / total) * cells);
-	return "▰".repeat(filled) + "▱".repeat(cells - filled);
-}
-
 /** Separates the count from the step, so the footer can drop the step first (`footer/rows.ts`). */
 export const STEP_SEPARATOR = " · ▶ ";
 
@@ -42,7 +35,7 @@ export const STEP_SEPARATOR = " · ▶ ";
  * separately; an empty checklist has no chip.
  */
 export function progressText(tally: TaskTally, current?: CurrentStep): string | undefined {
-	const total = tally.todo + tally.ongoing + tally.done + tally.dropped;
+	const total = tallyTotal(tally);
 	if (!total) return undefined;
 	const count = `${bar(tally.done + tally.dropped, total)} ${tally.done}/${total} steps${tally.dropped ? ` · ${tally.dropped} dropped` : ""}`;
 	if (!current) return count;

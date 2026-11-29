@@ -119,7 +119,11 @@
       "type TEXT NOT NULL DEFAULT 'feature'",
       "parent_id INTEGER",
       "closed TEXT",
-      "rank REAL"
+      "rank REAL",
+      "size TEXT",
+      "qa_started_at INTEGER",
+      "qa_round INTEGER",
+      "qa_verdict TEXT"
     ],
     "backlog_audits": [
       "id INTEGER PK1",
@@ -389,6 +393,19 @@
       "provider TEXT NOT NULL PK1",
       "until_ms INTEGER NOT NULL",
       "pause_ms INTEGER NOT NULL"
+    ],
+    "provider_pacing": [
+      "key TEXT NOT NULL PK1",
+      "tat INTEGER NOT NULL",
+      "blocked_until INTEGER NOT NULL",
+      "updated_at INTEGER NOT NULL"
+    ],
+    "provider_pacing_hints": [
+      "key TEXT NOT NULL PK1",
+      "learned_rpm INTEGER",
+      "spread_ms INTEGER NOT NULL",
+      "spread_until INTEGER NOT NULL",
+      "updated_at INTEGER NOT NULL"
     ],
     "provider_quota": [
       "provider TEXT NOT NULL PK1",

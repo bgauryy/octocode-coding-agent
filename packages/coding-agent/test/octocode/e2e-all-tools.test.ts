@@ -7,7 +7,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { LEAN_FLOOR } from "../../src/octocode/subagents/core-tools.ts";
+import { builtinHarness } from "../../src/octocode/shared/harness-document.ts";
+import { toolSets } from "../../src/octocode/subagents/core-tools.ts";
 import {
 	alive,
 	type Endpoint,
@@ -277,7 +278,8 @@ const NATIVE: Record<string, { ok: Case[]; fail: Case[] }> = {
 			answers(call("notify", { op: "off", id: 1 }), /^Notification 1 already ended, nothing to turn off/),
 		],
 		fail: [
-			answers(call("notify", { op: "set", after: 60 }), "set needs a note"),
+			// A set without `note` carries its reason, so the failure is a wait kind that does not belong to set.
+			answers(call("notify", { op: "set", after: 60, event: "agent.ended" }), "belong to on"),
 			answers(call("notify", { op: "off", id: 99 }), "No notification 99 in this session. Nothing is active."),
 		],
 	},
@@ -379,6 +381,17 @@ const NATIVE: Record<string, { ok: Case[]; fail: Case[] }> = {
 				CHILD_REPORT,
 				/Subagent \S+ reported done/,
 			),
+		],
+		fail: [
+			answers(call("agent", { goal: "no task field" }), "Validation failed", "task"),
+			answers(call("agent", { profile: "no-such", goal: "x", task: "x" }), 'Unknown profile "no-such"', "researcher"),
+			answers(call("agent", { model: "no/such", goal: "x", task: "x" }), 'Model "no/such" is not available'),
+			answers(call("agent", { skills: ["no-such"], goal: "x", task: "x" }), 'skill "no-such"'),
+			answers(call("agent", { resume: "no-such", goal: "x", task: "x" }), 'No subagent "no-such"'),
+		],
+	},
+	coordinate: {
+		ok: [
 			answers(call("coordinate", { action: "join", goal: "prove it" }), "goal: prove it"),
 			answers(call("coordinate", { action: "list" }), "(you)", "main"),
 			answers(call("coordinate", { action: "lock", paths: ["src/math.ts"] }), "Reserved 1 path."),
@@ -386,19 +399,18 @@ const NATIVE: Record<string, { ok: Case[]; fail: Case[] }> = {
 			answers(call("coordinate", { action: "changes" }), "bash-effect.txt", "w.txt"),
 			answers(call("coordinate", { action: "leave" }), "Left the team"),
 			answers(call("coordinate", { action: "join" }), "(you)"),
-			// The parent's message to its finished child resumes it with that message.
-			answers(call("sendMessage", { to: "{{CHILD}}", message: "one more" }), "with your message"),
 		],
 		fail: [
-			answers(call("agent", { goal: "no task field" }), "Invalid agent task call", "task"),
-			answers(call("agent", { profile: "no-such", goal: "x", task: "x" }), 'Unknown profile "no-such"', "researcher"),
-			answers(call("agent", { model: "no/such", goal: "x", task: "x" }), 'Model "no/such" is not available'),
-			answers(call("agent", { skills: ["no-such"], goal: "x", task: "x" }), 'skill "no-such"'),
-			answers(call("agent", { resume: "no-such", goal: "x", task: "x" }), 'No subagent "no-such"'),
 			answers(call("coordinate", { action: "merge", id: "no-such" }), "No isolated changes for no-such"),
 			answers(call("coordinate", { action: "stop", id: "no-such" }), 'No background subagent "no-such"'),
-			answers(call("sendMessage", { to: "no-such-agent", message: "hello?" }), 'No live agent "no-such-agent"'),
 		],
+	},
+	sendMessage: {
+		ok: [
+			// The parent's message to its finished child resumes it with that message.
+			answers(call("sendMessage", { to: ["{{CHILD}}"], message: "one more" }), "with your message"),
+		],
+		fail: [answers(call("sendMessage", { to: ["no-such-agent"], message: "hello?" }), 'No live agent "no-such-agent"')],
 	},
 };
 
@@ -869,28 +881,28 @@ const REMOTE: Record<string, { refused: Record<string, unknown>; says: RegExp }>
 		says: /path/,
 	},
 	ghStructure: {
-		refused: { ...OWNER, operation: "languages", maxDepth: 1 },
-		says: /maxDepth/,
+		refused: { owner: "bgauryy", operation: "languages" },
+		says: /repo/,
 	},
 	ghSearchRepo: {
 		refused: { owner: "bgauryy", operation: "get" },
 		says: /repo/,
 	},
 	ghSearchHistory: {
-		refused: { ...OWNER, operation: "issue", path: "README.md" },
-		says: /path/,
+		refused: { owner: "bgauryy", operation: "issue" },
+		says: /repo/,
 	},
 	ghGetHistoryItem: {
-		refused: { ...OWNER, operation: "issue", number: 1, ref: "HEAD" },
-		says: /ref/,
+		refused: { ...OWNER, operation: "issue" },
+		says: /number/,
 	},
 	ghCloneRepo: {
 		refused: { ...OWNER, historyDepth: 0 },
 		says: /historyDepth/,
 	},
 	artifactSearch: {
-		refused: { ecosystem: "npm", operation: "resolve", packageName: "left-pad", keywords: ["x"] },
-		says: /keywords/,
+		refused: { ecosystem: "npm", operation: "resolve" },
+		says: /packageName/,
 	},
 };
 
@@ -917,7 +929,8 @@ const profiles: Role[] = [
 		const field = (name: string) => new RegExp(`^${name}: (.+)$`, "m").exec(head)?.[1]?.trim();
 		return {
 			name: field("name"),
-			tools: field("tools")?.split(","),
+			// Tool lists and skills live in the built-in harness document; front matter keeps only the role text and flags.
+			tools: field("tools")?.split(",") ?? builtinHarness().agents?.[field("name") ?? file.replace(/\.md$/, "")]?.tools,
 			// `skills: []` declares none; a bare list is comma separated.
 			skills: (field("skills") ?? "")
 				.replace(/^\[|\]$/g, "")
@@ -966,7 +979,6 @@ describe("every subagent profile, started through agent", () => {
 		parent = [
 			...profiles.map((role) =>
 				call("agent", {
-					type: "task",
 					goal: `run as ${label(role)}`,
 					task: script(childOf(role)),
 					...(role.name ? { profile: role.name } : {}),
@@ -1017,7 +1029,7 @@ describe("every subagent profile, started through agent", () => {
 			}
 			if (role.lean) {
 				// Its own list plus the floor every lean child keeps (`core-tools.ts`).
-				expect([...first.tools].sort()).toEqual([...new Set([...(role.tools ?? []), ...LEAN_FLOOR])].sort());
+				expect([...first.tools].sort()).toEqual([...new Set([...(role.tools ?? []), ...toolSets().leanFloor])].sort());
 				expect(first.system).not.toContain("<available_skills>");
 			}
 			// Its role section and role skills are in the prompt the model got; a child with no profile has neither.
@@ -1117,7 +1129,6 @@ describe.skipIf(process.env.OCTOCODE_E2E_CHROME !== "1")(
 			];
 			const parent: Step[] = [
 				call("agent", {
-					type: "task",
 					profile: "browser",
 					headless: true,
 					goal: "drive the page",
@@ -1216,7 +1227,6 @@ describe.skipIf(process.env.OCTOCODE_E2E_CHROME !== "1")(
 			];
 			const parent: Step[] = [
 				call("agent", {
-					type: "task",
 					profile: "browser",
 					headless: true,
 					goal: "open and leave",

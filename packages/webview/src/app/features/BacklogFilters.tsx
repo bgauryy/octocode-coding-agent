@@ -8,11 +8,22 @@ import { compact, ResultCount, Toolbar } from "./shared.tsx";
 
 export function BacklogFilters({ index, params, setParams, shown }: ViewProps & { shown: number }) {
 	const search = useRef<HTMLInputElement>(null);
-	const { q = "", p = "", type = "", ready = "", assignee = "", tag = "", sort = "", closed = "" } = params;
+	const {
+		q = "",
+		p = "",
+		type = "",
+		ready = "",
+		blocked = "",
+		state = "",
+		assignee = "",
+		tag = "",
+		sort = "",
+		closed = "",
+	} = params;
 	const assignees = useMemo(() => distinct(index.items, (item) => (item.assignee ? [item.assignee] : [])), [index]);
 	const tags = useMemo(() => distinct(index.items, (item) => item.tags), [index]);
 	const update = (patch: Record<string, string>) =>
-		setParams(compact({ q, p, type, ready, assignee, tag, sort, closed, ...patch }));
+		setParams(compact({ q, p, type, ready, blocked, state, assignee, tag, sort, closed, ...patch }));
 	return (
 		<Toolbar label="Board filters">
 			<SearchField
@@ -49,7 +60,7 @@ export function BacklogFilters({ index, params, setParams, shown }: ViewProps & 
 			>
 				Show closed
 			</Button>
-			{Boolean(q || p || type || ready || assignee || tag) && (
+			{Boolean(q || p || type || ready || blocked || state || assignee || tag) && (
 				<Button
 					variant="ghost"
 					size="sm"

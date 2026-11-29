@@ -30,15 +30,15 @@ Each question stands alone: the provider sees no conversation and no sibling ans
 
 ## Feed it
 
-| You have                             | Send (`operation: evaluate`)                                                                                     |
-| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
-| One file or page                     | `source: {tool: "localFetch", query: {path, ranges?}}`, or `ghGetFileContent`, or `{url}`                        |
-| Search hits, paths, history rows     | `source: {tool, query}`; each row is a unit (`path:line` for a hit, judged with its `contextLines`)              |
-| Several files, one answer each       | `resources: {name: {tool, query: {path: "glob"}}}`                                                               |
-| Where in many files the answer lives | `operation: sections` with `resources` and `questions`; page with `next.nextPage` until no sections remain       |
-| Command output or a log              | save it under the workspace, then `source` on that path; `sections` for every place or event order               |
-| An image or screenshot               | `assets` with the file, and `content` naming it ("Screenshot shot is …")                                         |
-| Text or an array in hand             | `content`; an array with `perItem: true` judges each item                                                        |
+| You have                             | Send (`operation: evaluate`)                                                                               |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| One file or page                     | `source: {tool: "localFetch", query: {path, ranges?}}`, or `ghGetFileContent`, or `{url}`                  |
+| Search hits, paths, history rows     | `source: {tool, query}`; each row is a unit (`path:line` for a hit, judged with its `contextLines`)        |
+| Several files, one answer each       | `resources: {name: {tool, query: {path: "glob"}}}`                                                         |
+| Where in many files the answer lives | `operation: sections` with `resources` and `questions`; page with `next.nextPage` until no sections remain |
+| Command output or a log              | save it under the workspace, then `source` on that path; `sections` for every place or event order         |
+| An image or screenshot               | `assets` with the file, and `content` naming it ("Screenshot shot is …")                                   |
+| Text or an array in hand             | `content`; an array with `perItem: true` judges each item                                                  |
 
 One of `source`, `resources` or `content` per row; a path inside `content` is just text. Narrow with a glob or `ranges` first; that is the main cost control. Other parameters (models, `longContext`, row limits): the tool's own description.
 

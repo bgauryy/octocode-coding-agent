@@ -4,6 +4,7 @@ import type { ToolDefinition } from "../../../../core/features/index.ts";
 import { errorMessage, isRecord } from "@octocodeai/octocode-contracts/guards";
 import { declaresReason } from "../../../shared/reason.ts";
 import { addUsage, emptyUsage } from "../../../shared/util.ts";
+import { itemTitle } from "../../../render/item-titles.ts";
 import { TASKS_FIELD, agentTaskBatch } from "../../../shared/agent-task-batch.ts";
 
 type Execute = ToolDefinition["execute"];
@@ -15,7 +16,6 @@ export function tasksSchema(): TSchema & { description: string } {
 	return {
 		type: "array",
 		items: { type: "object" },
-		minItems: 1,
 		description: "Several; each needs task, overrides top-level fields",
 	} as unknown as TSchema & { description: string };
 }
@@ -51,13 +51,23 @@ export const batchOf = (args: unknown): Fields[] | undefined => {
 	return Array.isArray(tasks) ? tasks.filter(isRecord) : undefined;
 };
 
+const EXCERPT_CHARS = 60;
+
+/** An entry's label: its goal, else its item's title (as a spawn names the work), else a short task excerpt. Safe on partial streamed args. */
+function entryLabel(merged: Fields): string {
+	const { goal, item, task } = merged;
+	if (typeof goal === "string" && goal.trim()) return goal;
+	const title = typeof item === "string" ? itemTitle(item) : undefined;
+	if (title) return title;
+	const line = typeof task === "string" ? (task.trim().split("\n", 1)[0] ?? "") : "";
+	if (line) return line.length > EXCERPT_CHARS ? `${line.slice(0, EXCERPT_CHARS - 1)}…` : line;
+	return typeof item === "string" && item ? item : "(no goal)";
+}
+
 /** Resolve the same per-entry defaults for execution and both display surfaces. */
 export function batchGoals(args: unknown): string[] {
 	const defaults = isRecord(args) ? args : {};
-	return (batchOf(args) ?? []).map((entry) => {
-		const goal = { ...defaults, ...entry }.goal;
-		return typeof goal === "string" ? goal : "(no goal)";
-	});
+	return (batchOf(args) ?? []).map((entry) => entryLabel({ ...defaults, ...entry }));
 }
 
 /** The call line of a batch, one goal per entry; `tool.ts` wraps it, so the SDK entry does not reach the TUI here. */

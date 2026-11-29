@@ -14,7 +14,7 @@ import { clampUsedFraction, epochMs, type QuotaReading, quotaWindowLabel } from 
 type Headers = Record<string, string>;
 
 /** A header's number, or undefined when it is absent, empty or not a finite number. */
-function headerNumber(headers: Headers, name: string): number | undefined {
+export function headerNumber(headers: Headers, name: string): number | undefined {
 	const raw = headers[name]?.trim();
 	if (!raw) return undefined;
 	const value = Number(raw);
@@ -116,12 +116,12 @@ const OPENAI_LIMITS = [
 	["project-tokens", "project tokens"],
 ] as const;
 
-const rfc3339 = (value: string | undefined): number | undefined => {
+export const rfc3339 = (value: string | undefined): number | undefined => {
 	const at = value ? Date.parse(value) : Number.NaN;
 	return Number.isNaN(at) ? undefined : at;
 };
 
-const afterDuration = (value: string | undefined, now: number): number | undefined => {
+export const afterDuration = (value: string | undefined, now: number): number | undefined => {
 	const ms = durationMs(value);
 	return ms === undefined ? undefined : now + ms;
 };

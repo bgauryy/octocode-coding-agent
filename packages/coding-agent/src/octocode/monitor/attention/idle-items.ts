@@ -1,8 +1,34 @@
 import { renderPrompt } from "../../../core/prompt-template.ts";
+import { MONITOR_DEFAULTS } from "../../../core/settings-schema/monitor.ts";
+import type { Settings } from "../../../core/settings-schema.ts";
 import type { Attention } from "../ledger.ts";
+import { validSpan } from "./span.ts";
 
 /** The custom message that names ongoing items nobody works on. */
 export const IDLE_ITEM_TYPE = "octocode-idle-item";
+
+/** `monitor.idleItemGraceMinutes`, else the default, in milliseconds. */
+export function idleItemGraceMs(settings: Pick<Settings, "monitor"> | undefined): number {
+	const minutes = settings?.monitor?.idleItemGraceMinutes;
+	return (validSpan(minutes) ? minutes : MONITOR_DEFAULTS.idleItemGraceMinutes) * 60_000;
+}
+
+/** A note that records a blocker ("blocked", "blocker", "blocks"); "unblocked" is not one. */
+const BLOCKER = /\bblock(?:ed|er|ers|ing|s)?\b/i;
+
+/**
+ * Whether a held, unserved item is due a nudge at `now`: its claim is older than `graceMs` and its latest note names no
+ * blocker. A quick item finished within the grace, or one waiting on a recorded blocker, is never named.
+ */
+export function idleNudgeDue(
+	startedAt: number | undefined,
+	latestNote: string | undefined,
+	now: number,
+	graceMs: number,
+): boolean {
+	if (startedAt !== undefined && now - startedAt < graceMs) return false;
+	return latestNote === undefined || !BLOCKER.test(latestNote);
+}
 
 /** The nudge for `refs`, one line each. */
 export function idleItemsText(refs: readonly string[]): string {

@@ -9,17 +9,22 @@ describe("OpenCode connection status", () => {
 		expect(spec.status!.args).toEqual(["auth", "list", "--format", "json", "--standalone"]);
 		expect(spec.adapter.args).toEqual(["acp"]);
 	});
-	it("accepts actual V2 credential and environment connections without inferring billing", () => {
+	it("accepts actual V2 credential connections without inferring billing", () => {
 		for (const connection of [
 			{ type: "credential", method: "oauth" },
 			{ type: "credential", method: "api" },
-			{ type: "env" },
 		]) {
 			expect(read([{ id: "audit", name: "Private provider", connections: [connection] }])).toEqual({
 				signedIn: true,
 				method: "opencode auth",
 			});
 		}
+	});
+	it("explains that environment-only keys are not passed to runners", () => {
+		const auth = read([{ id: "audit", connections: [{ type: "env" }] }]);
+		expect(auth).toMatchObject({ signedIn: false });
+		expect(auth).toHaveProperty("note", expect.stringContaining("opencode auth login"));
+		expect(auth?.note).toMatch(/not passed to runners/);
 	});
 	it("reports signed out when provider rows have no connections", () => {
 		expect(read([{ id: "opencode", connections: [] }])).toEqual({ signedIn: false });

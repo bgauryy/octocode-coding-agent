@@ -67,7 +67,7 @@ function print(host: ConfigurationHost, lines: readonly string[], ok: boolean): 
 async function showConfigurationSelector(host: ConfigurationHost): Promise<void> {
 	const catalog = sessionCatalog(host);
 	const entries = await catalog.list();
-	host.showSelector((done) => {
+	void host.showSelector((done) => {
 		const live: SettingItem = {
 			id: "interface",
 			label: "Interface and session (applies now)",

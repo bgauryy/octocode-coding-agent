@@ -1,4 +1,4 @@
-import type { Closed } from "@octocodeai/octocode-contracts/backlogs";
+import type { Closed, ItemReview, ItemSize } from "@octocodeai/octocode-contracts/backlogs";
 import type { ItemRow } from "../../../../db/src/api.ts";
 
 /** A persisted item, including the joined sequence number of its origin. */
@@ -7,10 +7,21 @@ export type Row<State extends string> = ItemRow<State>;
 /** An item's number as people write it (`B12`); `none` when it has none. */
 export const refText = (seq: number | undefined) => (seq === undefined ? "none" : `B${seq}`);
 
+/** The review columns as the item's `review`, absent when no review ran in the current claim. */
+function reviewOf<State extends string>(row: Row<State>): ItemReview | undefined {
+	if (row.qa_started_at == null && row.qa_round == null) return undefined;
+	return {
+		...(row.qa_started_at == null ? {} : { startedAt: row.qa_started_at }),
+		round: row.qa_round ?? 0,
+		...(row.qa_verdict ? { verdict: row.qa_verdict } : {}),
+	};
+}
+
 /** A stored list (one entry per line) as entries. */
 const lines = (text: string): string[] => (text ? text.split("\n") : []);
 
-export const toItem = <State extends string>(row: Row<State>) => ({
+/** The fields every row has. */
+const storedFields = <State extends string>(row: Row<State>) => ({
 	rowId: row.id,
 	seq: row.seq,
 	ref: refText(row.seq),
@@ -36,3 +47,12 @@ export const toItem = <State extends string>(row: Row<State>) => ({
 	version: row.version,
 	...(row.closed ? { closed: JSON.parse(row.closed) as Closed } : {}),
 });
+
+export const toItem = <State extends string>(row: Row<State>) => {
+	const review = reviewOf(row);
+	return {
+		...storedFields(row),
+		...(row.size === "quick" ? { size: "quick" as ItemSize } : {}),
+		...(review ? { review } : {}),
+	};
+};

@@ -43,21 +43,21 @@ describe("live /settings request limit", () => {
 		expect(screen).toContain("30");
 		expect(screen).toContain("default 20");
 		list.handleInput("\r");
-		expect(setter).toHaveBeenCalledWith("global", 60);
+		expect(setter).toHaveBeenCalledWith(60);
 	});
 
-	it("saves to the workspace file when the workspace sets the shown value", () => {
+	it("saves to the global file even when a workspace file sets a value", () => {
 		const { list, setter } = liveSelector({ requestsPerMinute: 30 }, { requestsPerMinute: 10 });
-		expect(stripAnsi(list.render(120).join("\n"))).toContain("10");
 		list.handleInput("\r");
-		expect(setter).toHaveBeenCalledWith("project", 20);
+		expect(setter).toHaveBeenCalledTimes(1);
+		expect(setter.mock.calls[0]).toHaveLength(1);
 	});
 
 	it("cycles on from the default 20 and shows 0 as off", () => {
 		const { list, setter } = liveSelector({ requestsPerMinute: 20 });
 		expect(stripAnsi(list.render(120).join("\n"))).toContain("20");
 		list.handleInput("\r");
-		expect(setter).toHaveBeenLastCalledWith("global", 30);
+		expect(setter).toHaveBeenLastCalledWith(30);
 		const off = liveSelector({ requestsPerMinute: 0 });
 		expect(stripAnsi(off.list.render(120).join("\n"))).toContain("off");
 	});

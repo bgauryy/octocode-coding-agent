@@ -1,1 +1,1 @@
-Read, claim and finish an item you hold
+Read, claim, note and finish one item

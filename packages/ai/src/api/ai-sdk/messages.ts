@@ -4,6 +4,7 @@ import type { Api, Model, TranscriptContext } from "../../types.ts";
 import { getSystemMessageText } from "../../utils/text.ts";
 import { getCurrentTools } from "../../utils/transcript.ts";
 import { transformMessages } from "../transform-messages.ts";
+import { documentPart } from "./document-part.ts";
 import { vertexFilePlaceholder } from "./google-file-refs.ts";
 
 function replayMetadata(
@@ -45,6 +46,7 @@ export function sdkMessages(model: Model<Api>, context: TranscriptContext): Mode
 											mediaType: block.mimeType,
 											data: { type: "data" as const, data: block.data },
 										};
+									if (block.type === "document") return documentPart(block);
 									throw new Error("AI SDK does not support this user content");
 								}),
 				};

@@ -6,8 +6,8 @@ import { recordCustomMessage } from "./custom-receipt.ts";
  */
 
 import type { AgentMessage } from "@octocodeai/octocode-agent-core";
-import type { ImageContent, TextContent } from "@octocodeai/octocode-ai/compat";
-import { assertImageInputSupported } from "@octocodeai/octocode-ai/utils/image-input";
+import type { TextContent, PromptAttachment } from "@octocodeai/octocode-ai/compat";
+import { assertAttachmentsSupported } from "@octocodeai/octocode-ai/utils/document-input";
 import { withoutSourceHeader } from "@octocodeai/octocode-common/text";
 import { adoptDeliveredOrigins, inputOrigin, type InputOrigin as ClientOrigin } from "../input-origin.ts";
 import type { CustomMessage } from "../messages.ts";
@@ -249,11 +249,11 @@ export class SessionInputQueue {
 	async queue(
 		mode: "steer" | "followUp",
 		text: string,
-		images?: ImageContent[],
+		images?: PromptAttachment[],
 		input?: PendingUserInput,
 	): Promise<void> {
-		assertImageInputSupported(this.host.session.model, images ?? []);
-		const content: (TextContent | ImageContent)[] = [{ type: "text", text }];
+		assertAttachmentsSupported(this.host.session.model, images ?? []);
+		const content: (TextContent | PromptAttachment)[] = [{ type: "text", text }];
 		if (images) {
 			content.push(...images);
 		}

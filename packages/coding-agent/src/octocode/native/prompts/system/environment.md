@@ -5,7 +5,7 @@ Date: {{date}}
 Checkout: {{worktree}}
 {{/if}}
 {{#if subagent}}
-Surface: subagent; the parent agent reads your report, no person sees it rendered
+Surface: subagent; your coordinator reads your report
 {{/if}}
 {{#if tui}}
 Surface: terminal UI{{#if host}} in {{host}}{{/if}}

@@ -65,9 +65,16 @@ export interface ConfigFilter {
 /** One change request. `scope` defaults to `global`. */
 export type ConfigOp =
 	/** `force` lets `disable` switch off what is kept on (a gate hook). */
-	| { verb: "enable" | "disable" | "unset" | "remove"; id: string; scope?: ConfigScope; force?: boolean }
+	| {
+			verb: "enable" | "disable" | "unset" | "remove";
+			id: string;
+			scope?: ConfigScope;
+			force?: boolean;
+			/** A harness document write only: the revision its preview showed; a file that changed since is refused. */
+			baseRevision?: string;
+	  }
 	/** `value` is a CLI string (booleans, numbers, enum values and JSON are coerced) or an already typed value. */
-	| { verb: "set"; id: string; value: unknown; scope?: ConfigScope }
+	| { verb: "set"; id: string; value: unknown; scope?: ConfigScope; baseRevision?: string }
 	/** `value` is the new entry's definition: an MCP server's config, the same object `octocode mcp add` builds. */
 	| { verb: "add"; id: string; value: unknown; scope?: ConfigScope };
 
@@ -91,6 +98,30 @@ export interface ConfigRefused {
 }
 
 export type ConfigResult = ConfigApplied | ConfigRefused;
+
+/** One leaf of a document that a write would change; `undefined` means absent. */
+export interface ConfigChange {
+	path: string;
+	before: unknown;
+	after: unknown;
+}
+
+/** What a harness document write would do, shown before approval. Nothing has been written. */
+export interface ConfigPreview {
+	status: "preview";
+	id: string;
+	verb: ConfigWriteVerb;
+	scope: ConfigScope;
+	/** The file the write replaces. */
+	file: string;
+	/** The file's revision (a content hash, `absent` when it does not exist): pass it back as `baseRevision`. */
+	baseRevision: string;
+	changes: ConfigChange[];
+	affectedAgents: string[];
+	/** Content hashes of the file before and of the candidate after. */
+	hashes: { before: string; after: string };
+	appliesWhen: AppliesWhen;
+}
 
 /** Hooks only a running session has. Absent in the CLI; an adapter without its hook writes files and says when it applies. */
 export interface ConfigLiveHooks {
@@ -132,4 +163,6 @@ export interface ConfigAdapter {
 	list(ctx: ConfigContext): Promise<ConfigEntry[]>;
 	/** Applies a write verb. The catalog has already checked project trust and that the id's kind is owned. */
 	apply(op: ConfigOp, ctx: ConfigContext): Promise<ConfigResult>;
+	/** Shows what `apply` would write without writing it; only adapters over a revisioned document have one. */
+	preview?(op: ConfigOp, ctx: ConfigContext): Promise<ConfigPreview | ConfigRefused>;
 }

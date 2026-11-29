@@ -43,3 +43,13 @@ export interface DocSource {
 	store: Store;
 	collect(cwd: string): Collected;
 }
+
+let registered: readonly DocSource[] = [];
+
+/** Registers the stores beyond the history's that every embedding pass reads (the archive tool does, once). */
+export function registerDocSources(sources: readonly DocSource[]): void {
+	registered = sources;
+}
+
+/** The registered stores. */
+export const docSources = (): readonly DocSource[] => registered;

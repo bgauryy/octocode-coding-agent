@@ -12,7 +12,7 @@ import {
 } from "@octocodeai/octocode-tui";
 import { sanitizeTerminalText } from "@octocodeai/octocode-common/sanitize";
 import type { MessageRenderer } from "../../../core/features/types.ts";
-import type { CustomMessage } from "../../../core/messages.ts";
+import { type CustomMessage, customTypeLabel } from "../../../core/messages.ts";
 import { getMarkdownTheme, theme } from "../../../theme/theme.ts";
 import { LongResponse } from "./long-response.ts";
 import { surfaceFill } from "../../../theme/bands.ts";
@@ -110,7 +110,7 @@ export class CustomMessageComponent extends Container {
 		this.box.setPaddingX(this.outputPad);
 
 		// Default rendering: `[label] body` on one row when the body is one line, else the label row and the body under it.
-		const label = theme.fg("customMessageLabel", theme.bold(`[${sanitizeTerminalText(this.message.customType)}]`));
+		const label = theme.fg("customMessageLabel", theme.bold(`[${customTypeLabel(this.message.customType)}]`));
 		const text =
 			typeof this.message.content === "string"
 				? this.message.content

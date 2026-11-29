@@ -8,6 +8,18 @@ export type ConfiguredModels = Partial<Record<ModelTier, string>>;
 /** The setting's name for a purpose, as routes and listings cite it. */
 export const settingKey = (tier: ModelTier): string => `subagents.models.${tier}`;
 
+/** `runtime.smartRouting.allowPlanToMeteredEscalation` from the global settings: the user's say on per-token spend after a plan. */
+export function planToMeteredAllowed(agentDir: string = getAgentDir()): boolean {
+	try {
+		return (
+			SettingsManager.create(agentDir, agentDir, { projectTrusted: false }).getSmartRouterSettings()
+				.allowPlanToMeteredEscalation === true
+		);
+	} catch {
+		return false;
+	}
+}
+
 /**
  * The user's models for the `small`, `medium` and `large` purposes. Read from the global settings only, as `externalAgents` is:
  * a project file must not choose which provider a session's children spend on. An unreadable file means none are set.

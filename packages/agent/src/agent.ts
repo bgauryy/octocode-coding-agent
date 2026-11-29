@@ -1,11 +1,11 @@
 import {
 	getCurrentSystemMessage,
-	type ImageContent,
 	type Message,
 	type SimpleStreamOptions,
 	type ThinkingBudgets,
 	type ToolChoice,
 	type Transport,
+	type PromptAttachment,
 } from "@octocodeai/octocode-ai";
 import { type AgentEventListener, deliverAgentEvent } from "./agent/event-delivery.ts";
 import { createAgentLoopConfig } from "./agent/loop-config.ts";
@@ -253,8 +253,8 @@ export class Agent {
 
 	/** Start a new prompt from text, a single message, or a batch of messages. */
 	async prompt(message: AgentMessage | AgentMessage[]): Promise<void>;
-	async prompt(input: string, images?: ImageContent[]): Promise<void>;
-	async prompt(input: string | AgentMessage | AgentMessage[], images?: ImageContent[]): Promise<void> {
+	async prompt(input: string, images?: PromptAttachment[]): Promise<void>;
+	async prompt(input: string | AgentMessage | AgentMessage[], images?: PromptAttachment[]): Promise<void> {
 		if (this.activeRun) {
 			throw new Error(
 				"Agent is already processing a prompt. Use steer() or followUp() to queue messages, or wait for completion.",

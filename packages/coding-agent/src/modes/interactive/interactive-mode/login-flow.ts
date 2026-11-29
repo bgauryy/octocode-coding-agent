@@ -3,8 +3,8 @@
  */
 
 import { removeProviderCredential } from "./provider-actions.ts";
-import { showModelsPage } from "./models-page.ts";
 import { showProviderManager } from "./provider-manager.ts";
+import type { ProviderManagerOptions } from "./provider-options.ts";
 import type { ProviderManagerHost } from "./provider-manager-host.ts";
 import { type AuthSelectorProvider, OAuthSelectorComponent } from "../components/oauth-selector.ts";
 
@@ -62,13 +62,12 @@ async function getLogoutProviderOptions(host: ProviderManagerHost): Promise<Auth
 		.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** `/models`: the per-provider models page. */
-export async function handleModelsCommand(host: ProviderManagerHost): Promise<void> {
-	await showModelsPage(host);
-}
-
-export async function handleProvidersCommand(host: ProviderManagerHost, providerRef?: string): Promise<void> {
-	await showProviderManager(host, providerRef);
+export async function handleProvidersCommand(
+	host: ProviderManagerHost,
+	providerRef?: string,
+	options?: ProviderManagerOptions,
+): Promise<void> {
+	await showProviderManager(host, providerRef, options);
 }
 
 /** `/logout [provider]`: the sign-out picker, its search prefilled with `query`. Sign-in lives on the `/providers` page. */
@@ -87,7 +86,7 @@ export async function showOAuthSelector(host: ProviderManagerHost, mode: "logout
 		return;
 	}
 
-	host.showSelector((done) => {
+	void host.showSelector((done) => {
 		const selector = new OAuthSelectorComponent(
 			mode,
 			providerOptions,

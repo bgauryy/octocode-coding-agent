@@ -52,8 +52,9 @@ const KIND_WORDS: Record<ReviewKind, string> = {
 	mcp: "MCP server",
 	hook: "hook",
 	agent: "external model",
+	"provider-key": "provider key",
 };
-const KIND_ORDER: Record<ReviewKind, number> = { mcp: 0, hook: 1, skill: 2, agent: 3 };
+const KIND_ORDER: Record<ReviewKind, number> = { mcp: 0, hook: 1, skill: 2, agent: 3, "provider-key": 4 };
 const SEVERITY = (rating: Rating): number => RATINGS.indexOf(rating);
 
 /** Names of the skills Octocode ships: a skill that takes one is rated CRITICAL, as at load. */

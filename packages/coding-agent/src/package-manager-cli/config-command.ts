@@ -31,7 +31,11 @@ export async function handleConfigCommand(args: string[]): Promise<boolean> {
 	const own = parseConfigWords(rest);
 	const cwd = process.cwd();
 	const agentDir = getAgentDir();
-	const { settingsManager, projectTrustWarnings } = createCommandSettingsManager({ cwd, agentDir, trust: own.trust });
+	const { settingsManager, projectTrustWarnings } = await createCommandSettingsManager({
+		cwd,
+		agentDir,
+		trust: own.trust,
+	});
 	reportProjectTrustWarnings(projectTrustWarnings);
 	reportSettingsErrors(settingsManager, "configuration command");
 	const catalog = createConfiguration({

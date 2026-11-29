@@ -11,11 +11,14 @@ import type { Permission } from "../permission/ask.ts";
 import type { PermissionRequest } from "../permission/request.ts";
 import { type ActionClass, actionNoun, actionWhy, decide, declaredPermissions } from "../permission/mode.ts";
 import { shortHash } from "@octocodeai/octocode-common/atomic-file";
-import { agentEnabled } from "../shared/harness-document.ts";
+import { effectiveHarness } from "../harness-config/layers.ts";
+import { useHarness } from "../shared/active-harness.ts";
+import { agentEnabled, type HarnessDocument } from "../shared/harness-document.ts";
 import { installOctocodeDiscovery } from "../discovery/index.ts";
 import { globalPaths } from "../shared/home.ts";
-import { HOOK_MODES, type HookMode } from "../shared/hook-mode.ts";
-import { CORE_TOOLS, DEFAULT_CHILD_TOOLS, localResearchTools, MCP_ACCESS_TOOLS, SHELL_TOOLS } from "./core-tools.ts";
+import type { HookMode } from "../shared/hook-mode.ts";
+import { localResearchTools, toolSets } from "./core-tools.ts";
+import { deferRoleNames, type EntryFields, entryFields, hookModeOf, skillNames } from "./profile-fields.ts";
 import {
 	assignedMcp,
 	isRelative,
@@ -26,8 +29,9 @@ import {
 	toolList,
 	withCoreTools,
 } from "./profile-tools.ts";
-import { type AgentMcp, agentMcpAssignment, MCP_DEFER_ROLES, type McpDeferRole } from "../../../../mcp/src/api.ts";
+import { agentMcpAssignment, type McpDeferRole } from "../../../../mcp/src/api.ts";
 import { BROWSER_SERVER, mcpNamespace } from "@octocodeai/octocode-common/mcp-names";
+import { GENERAL_PROFILE } from "../shared/general-profile.ts";
 
 export interface AgentProfile {
 	name: string;
@@ -79,15 +83,12 @@ export interface AgentProfile {
 	catalog?: string[];
 }
 
-/** The role of a subagent started without a profile. */
-export const GENERAL_PROFILE = "general";
-
-export { CORE_TOOLS, DEFAULT_CHILD_TOOLS, MCP_ACCESS_TOOLS, SHELL_TOOLS };
+export { GENERAL_PROFILE };
 
 /**
  * Profiles by name: bundled, the Octocode home (`OCTOCODE_HOME`, else `<home>/.octocode/octocodecode`), then trusted project. A project file that replaces a profile loaded from an
  * earlier source (a bundled role included) is reported through `onShadow`: the project's prompt, tools and flags win.
- * `options.plugins` add `<plugin>:<agent>` profiles; they load first, so any other profile of that name replaces one (`onNote`).
+ * The resolved harness document sets a bundled role's tools, model, skills and MCP assignment and may disable it (a global or project profile of that name is its own, and keeps its own fields); `options.includeDisabled` keeps a disabled one, `options.activate` makes the document the one launches read.  `options.plugins` add `<plugin>:<agent>` profiles; they load first, so any other profile of that name replaces one (`onNote`).
  */
 export function loadProfiles(
 	cwd: string,
@@ -96,7 +97,7 @@ export function loadProfiles(
 	env: NodeJS.ProcessEnv = process.env,
 	onSkip: (file: string, error: unknown, name?: string) => void = () => undefined,
 	onShadow: (name: string, file: string, replaced: string) => void = () => undefined,
-	options: PluginProfileOptions = {},
+	options: PluginProfileOptions & { includeDisabled?: boolean; activate?: boolean } = {},
 ): Map<string, AgentProfile> {
 	const profiles = new Map<string, AgentProfile>();
 	const loadedFrom = new Map<string, string>();
@@ -111,6 +112,8 @@ export function loadProfiles(
 		piRoots: [],
 		...(options.plugins ? { plugins: options.plugins } : {}),
 	});
+	const document = effectiveHarness(input);
+	if (options.activate) useHarness(document);
 	// Discovery lists the highest precedence first; reading it backwards loads bundled, then global, then project, so a later
 	// profile replaces an earlier one of the same name and each replacement is reported here.
 	const files = configDiscovery
@@ -125,11 +128,11 @@ export function loadProfiles(
 			const text = fs.readFileSync(file, "utf8");
 			const note = (keys: string[]) =>
 				options.onNote?.(`${scoped}: unsupported frontmatter ignored in ${file}: ${keys.join(", ")}`);
-			// Only a bundled profile takes its MCP servers from the default MCP config; any other keeps its own `tools:`.
-			const assign = provenance.scope === "builtin" ? agentMcpAssignment : undefined;
-			const profile = parseProfile(plugin ? scoped : profileFileName(file), text, plugin ? note : undefined, assign);
-			// The built-in document may disable a bundled role; a global or project profile of the same name is its own.
-			if (provenance.scope === "builtin" && !agentEnabled(profile.name)) continue;
+			// Only a bundled profile takes its fields from the document; any other keeps its own front matter.
+			const fields = provenance.scope === "builtin" ? (name: string) => documentFields(name, document) : undefined;
+			const profile = parseProfile(plugin ? scoped : profileFileName(file), text, plugin ? note : undefined, fields);
+			const off = provenance.scope === "builtin" && !agentEnabled(profile.name, document);
+			if (off && !options.includeDisabled) continue;
 			const replaced = loadedFrom.get(profile.name);
 			if (replaced && !plugin && replaced === pluginFiles.get(profile.name))
 				options.onNote?.(`${profile.name}: the plugin agent ${replaced} is not used; ${file} has the same name`);
@@ -148,18 +151,27 @@ export function loadProfiles(
 /** The name a profile file answers to when its front matter names none: the file name without `.md`. */
 export const profileFileName = (file: string): string => path.basename(file, ".md");
 
-/** A profile from its file. With `onUnsupported` it is a Claude plugin agent named `fallbackName`: its frontmatter is translated (`core/plugin-agent-fields.ts`) and what has no equivalent is reported and ignored. `assign` gives a bundled profile its MCP assignment (`assignedMcp`). */
+/** A bundled agent's document fields; an MCP config that still carries an `agents` map (the legacy form, read only) answers when the entry assigns no MCP. */
+function documentFields(name: string, document: HarnessDocument): EntryFields {
+	const entry = Object.hasOwn(document.agents, name) ? entryFields(name, document.agents[name]) : undefined;
+	const assigned = entry?.assigned ?? agentMcpAssignment(name);
+	return { frontmatter: entry?.frontmatter ?? {}, ...(assigned ? { assigned } : {}) };
+}
+
+/** A profile from its file. With `onUnsupported` it is a Claude plugin agent named `fallbackName`: its frontmatter is translated (`core/plugin-agent-fields.ts`) and what has no equivalent is reported and ignored. `fields` gives a bundled profile what the harness document sets: front-matter keys that replace the file's, and its MCP assignment (`assignedMcp`). */
 export function parseProfile(
 	fallbackName: string,
 	text: string,
 	onUnsupported?: (unsupported: string[]) => void,
-	assign?: (name: string) => AgentMcp | undefined,
+	fields?: (name: string) => EntryFields,
 ): AgentProfile {
 	const parsed = parseFrontmatter(text);
 	const translated = onUnsupported ? translateAgentFields(parsed.frontmatter) : undefined;
 	if (translated && translated.unsupported.length > 0) onUnsupported!(translated.unsupported);
-	const frontmatter = translated ? { ...translated.frontmatter, name: fallbackName } : parsed.frontmatter;
+	const written = translated ? { ...translated.frontmatter, name: fallbackName } : parsed.frontmatter;
 	const { body } = parsed;
+	const own = fields?.(typeof written.name === "string" ? written.name.trim() || fallbackName : fallbackName);
+	const frontmatter = { ...written, ...own?.frontmatter };
 	const field = (key: string) => (typeof frontmatter[key] === "string" ? frontmatter[key].trim() : undefined);
 	for (const key of ["tools", "excludeTools"]) {
 		if (frontmatter[key] !== undefined && frontmatter[key] !== null && typeof frontmatter[key] !== "string")
@@ -177,7 +189,7 @@ export function parseProfile(
 		throw new Error(`${key} must be true or false, not ${JSON.stringify(value)}`);
 	};
 	const lean = flag("lean") === true;
-	const assigned = assign?.(name);
+	const assigned = own?.assigned;
 	const { tools, mcpServers } = assignedMcp(name, lean, field("tools"), assigned);
 	const hooks = hookModeOf(frontmatter.hooks);
 	const skills = skillNames(frontmatter.skills);
@@ -213,39 +225,8 @@ export function parseProfile(
 		...(flag("readOnly") === true ? { readOnly: true as const } : {}),
 		...(declared.length > 0 ? { permissions: declared } : {}),
 		...(ignored.length > 0 ? { ignoredPermissions: ignored } : {}),
-		hash: shortHash(assigned ? `${text}\n${JSON.stringify(assigned)}` : text),
+		hash: shortHash(own ? `${text}\n${JSON.stringify([own.frontmatter, assigned])}` : text),
 	};
-}
-
-/** `hooks:` front matter: `true` is `all` and `false` is `off`; any other value fails the profile. */
-function hookModeOf(value: unknown): HookMode | undefined {
-	if (value === undefined || value === null) return undefined;
-	if (typeof value === "boolean") return value ? "all" : "off";
-	const mode = HOOK_MODES.find((each) => each === value);
-	if (mode) return mode;
-	throw new Error(`hooks must be false, off, decisions, true or all, not ${JSON.stringify(value)}`);
-}
-
-/** `mcpDefer:` front matter: a role name or a list of them (`none` or empty: nothing deferred); an unknown role fails the profile. */
-function deferRoleNames(value: unknown): McpDeferRole[] | undefined {
-	if (value === undefined || value === null) return undefined;
-	const names = typeof value === "string" ? toolList(value) : value;
-	if (!Array.isArray(names) || !names.every((name) => typeof name === "string"))
-		throw new Error(`mcpDefer must be a role name or a list of them, not ${JSON.stringify(value)}`);
-	const roles = names.map((name) => name.trim()).filter((name) => name && name !== "none");
-	const unknown = roles.filter((name) => !MCP_DEFER_ROLES.some((role) => role === name));
-	if (unknown.length > 0)
-		throw new Error(`mcpDefer names unknown role ${unknown.join(", ")} (use ${MCP_DEFER_ROLES.join(", ")} or none)`);
-	return roles.length > 0 ? MCP_DEFER_ROLES.filter((role) => roles.includes(role)) : undefined;
-}
-
-/** `skills:` and `catalog:` front matter: a comma-separated string or a YAML list of skill names. */
-function skillNames(value: unknown): string[] | undefined {
-	if (value === undefined || value === null) return undefined;
-	if (typeof value === "string") return toolList(value);
-	if (Array.isArray(value) && value.every((entry) => typeof entry === "string"))
-		return value.map((entry) => entry.trim()).filter(Boolean);
-	throw new Error("skills must be a comma-separated string or a list of skill names");
 }
 
 /** Resolve the same child selection for launch and permission reach, including programmatic profiles. */
@@ -253,15 +234,16 @@ export function profileTools(profile?: AgentProfile): string {
 	if (profile?.lean) return leanTools(profile.name, profile.tools);
 	const selected = selectedTools(profile?.tools);
 	refuseCoreRemoval(profile?.name ?? GENERAL_PROFILE, selected, profile?.excludeTools);
+	const { shell, core, defaultChild, mcpAccess } = toolSets();
 	return !selected || isRelative(selected)
 		? [
 				...(selected ?? []),
 				...[
 					// A `-bash` entry keeps the shell out: the profile swaps it for another one.
-					...SHELL_TOOLS.filter((name) => !selected?.includes(`-${name}`)),
-					...CORE_TOOLS,
-					...DEFAULT_CHILD_TOOLS,
-					...MCP_ACCESS_TOOLS,
+					...shell.filter((name) => !selected?.includes(`-${name}`)),
+					...core,
+					...defaultChild,
+					...mcpAccess,
 					...localResearchTools(),
 				].map((name) => `+${name}`),
 			].join(",")

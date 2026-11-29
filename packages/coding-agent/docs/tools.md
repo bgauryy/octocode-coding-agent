@@ -365,7 +365,7 @@ Works the item the session holds. States are `backlog` (proposed), `todo` (accep
 | `version`     | Refused if the item changed since it was read                                                                          |
 | `items`       | Batch: per-entry op fields                                                                                             |
 
-**When the agent uses it:** work spanning turns, children or sessions needs an item: claim it in its own call, record state changes, finish with `done`. A subagent notes progress only on its assigned item.
+**When the agent uses it:** an item only for work that outlives the session, is delegated or the user asks for; small finished work is recorded with one `done` and no claim (QA still runs when code changed). A subagent notes progress and step results only on its assigned item; its coordinator marks it done.
 
 Turning the tool off also drops the delegation rules that plan on items and the start-up digest.
 

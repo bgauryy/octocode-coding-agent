@@ -121,6 +121,15 @@ describe("LongText", () => {
 		expect(within(details).getByText(`output: 20 lines, ${text.length} characters`)).toBeInTheDocument();
 	});
 
+	it("previews the first non-blank line while closed and drops the preview when open", async () => {
+		const text = `\n  first real line  \n${Array.from({ length: 20 }, (_, index) => `line ${index}`).join("\n")}`;
+		const { container } = render(<LongText text={text} label="output" plain />);
+		const summary = container.querySelector("summary")!;
+		expect(summary).toHaveTextContent(/characters · first real line$/);
+		await userEvent.click(summary);
+		expect(summary).not.toHaveTextContent("first real line");
+	});
+
 	it("opens rich text on demand and keeps plain output literal", async () => {
 		const Rich = ({ text }: { text: string }) => <article aria-label="rich">{text.toUpperCase()}</article>;
 		const long = "x".repeat(800);

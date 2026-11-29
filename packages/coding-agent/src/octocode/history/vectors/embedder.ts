@@ -1,4 +1,6 @@
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import type { VectorSettings } from "./settings.ts";
+import { clearFailure, recordFailure } from "./status.ts";
 
 /**
  * The narrow interface semantic recall embeds through: the real one runs a local model in the archive-index worker
@@ -39,15 +41,37 @@ export function registerRealEmbedder(factory: Factory): void {
 const RETRY_AFTER_MS = 5 * 60_000;
 let failedAt = Number.NEGATIVE_INFINITY;
 
-/** Notes that the real embedder failed: recall uses words only until `RETRY_AFTER_MS` has passed. */
-export function embedderFailed(now = Date.now()): void {
+/** Notes that the real embedder failed with `error`: recall uses words only until `RETRY_AFTER_MS` has passed. */
+export function embedderFailed(error: unknown, now = Date.now()): void {
 	failedAt = now;
+	recordFailure(errorMessage(error));
+}
+
+/** Notes that the embedder worked: a failure shown earlier no longer holds. */
+export const embedderWorked = clearFailure;
+
+/**
+ * Waits for `work` unless `signal` aborts first: an aborted wait rejects with the abort reason at once. The model's
+ * inference itself runs natively in the worker and cannot be interrupted, so its result is dropped.
+ */
+export function abortable<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+	if (!signal) return work;
+	if (signal.aborted) return Promise.reject(signal.reason);
+	return new Promise<T>((resolve, reject) => {
+		const onAbort = () => reject(signal.reason);
+		signal.addEventListener("abort", onAbort, { once: true });
+		work.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+	});
 }
 
 /** Forgets a failure (tests). */
 export function resetEmbedderFailure(): void {
 	failedAt = Number.NEGATIVE_INFINITY;
+	clearFailure();
 }
+
+/** A test process that has neither opted in to the real embedder nor injected one: nothing about embeddings is shown. */
+export const guardedForTests = (): boolean => underTest() && !injected;
 
 const underTest = (): boolean => Boolean(process.env.VITEST) && process.env[REAL_EMBEDDER_ENV] !== "1";
 
@@ -62,3 +86,6 @@ export function activeEmbedder(settings: VectorSettings): Embedder | undefined {
 	if (Date.now() - failedAt < RETRY_AFTER_MS) return undefined;
 	return real?.(settings.model);
 }
+
+/** The model name vectors are filed under for `settings` (the injected embedder's own, or the setting's). */
+export const activeEmbedderModel = (settings: VectorSettings): string => injected?.model ?? settings.model;

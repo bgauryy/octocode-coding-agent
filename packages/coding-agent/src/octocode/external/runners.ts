@@ -12,6 +12,8 @@ export interface RunnerAuth {
 	/** How it is signed in (`claude.ai`, `ChatGPT`, `api_key`), when it says. */
 	method?: string;
 	billing?: RunnerBilling;
+	/** Why it is not usable, when the sign-in alone does not say. */
+	note?: string;
 }
 
 /**
@@ -84,19 +86,27 @@ function readOpencodeStatus(output: string): RunnerAuth | undefined {
 	const rows = isRecord(parsed) && Array.isArray(parsed.list) ? parsed.list : undefined;
 	if (!rows) return undefined;
 	let connected = false;
+	let envOnly = false;
 	for (const row of rows) {
 		if (!isRecord(row)) return undefined;
 		if (typeof row.id === "string" && Array.isArray(row.connections)) {
 			for (const connection of row.connections) {
 				if (!isRecord(connection) || !["credential", "env"].includes(String(connection.type))) return undefined;
-				connected = true;
+				if (connection.type === "env") envOnly = true;
+				else connected = true;
 			}
 		} else if (typeof row.provider === "string" && ["api", "oauth"].includes(String(row.type))) {
 			// Earlier CLIs returned credential rows directly.
 			connected = true;
 		} else return undefined;
 	}
-	return connected ? { signedIn: true, method: "opencode auth" } : { signedIn: false };
+	if (connected) return { signedIn: true, method: "opencode auth" };
+	return envOnly
+		? {
+				signedIn: false,
+				note: "OpenCode sees only environment keys, and those are not passed to runners: run `opencode auth login`.",
+			}
+		: { signedIn: false };
 }
 
 /**
@@ -106,7 +116,7 @@ function readOpencodeStatus(output: string): RunnerAuth | undefined {
  * unconfirmed and the run checks again.
  */
 function readCursorStatus(output: string): RunnerAuth | undefined {
-	if (/not (authenticated|logged in)/i.test(output)) return { signedIn: false };
+	if (/\bnot\b|unauth|expired/i.test(output)) return { signedIn: false };
 	if (/logged in|authenticated/i.test(output)) return { signedIn: true, method: "Cursor account" };
 	return undefined;
 }

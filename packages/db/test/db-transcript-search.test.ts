@@ -201,6 +201,16 @@ describe("old and read-only files", () => {
 		expect(found.hits).toHaveLength(1);
 	});
 
+	it("an index missing only its meta table (an older shape) reads as pending, then repair completes it", () => {
+		seed("old", [user("legacy tombstone entry")]);
+		agent.mirror.db.exec("DROP TABLE transcript_fts_meta;");
+		reopen();
+		expect(search("tombstone", ["old"])).toMatchObject({ indexed: false, pending: true, hits: [] });
+		expect(transcriptSearch.repair(agent.mirror.db, 1000)).toBe(true);
+		expect(search("tombstone", ["old"])).toMatchObject({ indexed: true, pending: false });
+		expect(search("tombstone", ["old"]).hits).toHaveLength(1);
+	});
+
 	it("an index dropped under an open handle reads as pending, not an error", () => {
 		seed("s", [user("vanishing tombstone entry")]);
 		expect(search("tombstone", ["s"]).hits).toHaveLength(1);

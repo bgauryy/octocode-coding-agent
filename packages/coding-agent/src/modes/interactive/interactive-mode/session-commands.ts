@@ -5,15 +5,7 @@
 
 import { validateCompactionInstructions } from "../../../core/compaction/manual-options.ts";
 import { explainNothingToCompact } from "../../../core/compaction/nothing-to-compact.ts";
-import {
-	type Component,
-	Container,
-	copiedAmount,
-	copiedMessage,
-	Spacer,
-	ThemedText,
-	TuiAltScreen,
-} from "@octocodeai/octocode-tui";
+import { Container, copiedAmount, copiedMessage, Spacer, ThemedText, TuiAltScreen } from "@octocodeai/octocode-tui";
 import { getApplicationPort } from "../../../core/application/index.ts";
 import { SessionNameError } from "../../../core/agent-session-runtime.ts";
 import { NothingToCompactError } from "../../../core/agent-session/compaction-control.ts";
@@ -23,6 +15,7 @@ import { DynamicBorder } from "../../../theme/dynamic-border.ts";
 import { setRegisteredThemes, theme } from "../../../theme/theme.ts";
 import { noticeLine } from "./display.ts";
 import { isExpandable } from "./helpers.ts";
+import { getEditorSlot, type SlotHost } from "./dialog-slot.ts";
 import type { InteractiveModeHost } from "./host.ts";
 import { showCancelled, unsaved } from "./session-file-commands.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
@@ -63,7 +56,8 @@ type SessionCommandsHost = Pick<
 	| "showWarning"
 	| "themeController"
 	| "ui"
->;
+> &
+	SlotHost;
 
 export async function handleReloadCommand(host: SessionCommandsHost): Promise<void> {
 	if (host.session.isStreaming) {
@@ -91,18 +85,14 @@ export async function handleReloadCommand(host: SessionCommandsHost): Promise<vo
 	reloadBox.addChild(new Spacer(1));
 	reloadBox.addChild(new DynamicBorder(borderColor));
 
-	const previousEditor = host.editor;
-	host.editorContainer.clear();
-	host.editorContainer.addChild(reloadBox);
-	host.ui.setFocus(reloadBox);
+	// A dialog that opens during the reload takes the slot; dismissing then leaves it in place.
+	const lease = getEditorSlot(host).acquire({ cancel: () => {} });
+	lease.mount(reloadBox);
 	host.ui.requestRender(true);
 	await new Promise((resolve) => process.nextTick(resolve));
 
-	const dismissReloadBox = (editor: Component) => {
-		host.editorContainer.clear();
-		host.editorContainer.addChild(editor);
-		host.ui.setFocus(editor);
-		host.ui.requestRender();
+	const dismissReloadBox = () => {
+		lease.release();
 	};
 
 	let chatRestoredBeforeSessionStart = false;
@@ -139,11 +129,11 @@ export async function handleReloadCommand(host: SessionCommandsHost): Promise<vo
 			host.showError(`models.json error: ${modelsJsonError}`);
 		}
 		host.showStatus("Reloaded keybindings, features, skills, prompts, themes, and context files");
-		dismissReloadBox(host.editor);
+		dismissReloadBox();
 		reloadBoxDismissed = true;
 	} catch (error) {
 		if (!reloadBoxDismissed) {
-			dismissReloadBox(previousEditor);
+			dismissReloadBox();
 		}
 		host.showError(`Reload failed: ${errorMessage(error)}`);
 	}
@@ -154,8 +144,7 @@ export async function handleBugCommand(host: SessionCommandsHost, hint: string |
 		{
 			session: host.session,
 			ui: host.ui,
-			editorContainer: host.editorContainer,
-			editor: host.editor,
+			editorSlot: getEditorSlot(host),
 			keybindings: host.keybindings,
 			showStatus: (message) => host.showStatus(message),
 			showError: (message) => host.showError(message),

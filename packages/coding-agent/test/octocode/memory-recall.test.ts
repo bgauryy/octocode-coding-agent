@@ -120,7 +120,7 @@ describe("memory notices (UI only)", () => {
 		expect(result.message.content.startsWith(memoryMessageText(MEMORY_HEADER))).toBe(true);
 		expect(ctx.ui.notes).toEqual([]);
 		await fire("message_end", { message: { role: "custom", ...result.message } }, ctx);
-		expect(ctx.ui.notes).toEqual([{ message: "Recalled M1 (/memory last shows them)", type: "info" }]);
+		expect(ctx.ui.notes).toEqual([{ message: "Recalled M1 (workspace) · Rewind keeps checkpoints", type: "info" }]);
 	});
 });
 

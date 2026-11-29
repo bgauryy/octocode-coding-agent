@@ -112,6 +112,14 @@ export function normalizeApplicationContent(
 					...(typeof block.uri === "string" ? { uri: block.uri } : {}),
 					...(typeof block.name === "string" ? { name: block.name } : {}),
 				};
+			case "document":
+				// An attached PDF shows by name; its bytes stay in the session, not in the display asset store.
+				return {
+					id,
+					type: "media",
+					mimeType: string(block.mimeType) ?? "application/pdf",
+					...(typeof block.name === "string" ? { name: block.name } : {}),
+				};
 			case "resource":
 				return {
 					id,
@@ -274,6 +282,19 @@ export function normalizeApplicationMessage(value: unknown, id: string, assets: 
 }
 
 /** Copy the fields a message shows besides its content and status from its source. */
+const ERROR_KINDS: Readonly<Record<string, NonNullable<ApplicationMessage["errorKind"]>>> = {
+	auth: "credential",
+	rate_limit: "rate_limit",
+	quota: "quota",
+	overloaded: "overloaded",
+	invalid_request: "invalid_request",
+	context_overflow: "context_overflow",
+};
+
+function applicationErrorKind(kind: unknown): ApplicationMessage["errorKind"] {
+	return typeof kind === "string" && Object.hasOwn(ERROR_KINDS, kind) ? ERROR_KINDS[kind] : undefined;
+}
+
 export function applyMessageFields(source: Record<string, unknown>, message: ApplicationMessage): void {
 	for (const key of [
 		"provider",
@@ -285,9 +306,13 @@ export function applyMessageFields(source: Record<string, unknown>, message: App
 		"customType",
 	] as const)
 		if (typeof source[key] === "string") message[key] = source[key];
-	// A refused credential: clients point at the provider settings (the one classifier, `isCredentialError`, decides).
-	if (message.stopReason === "error" && message.errorMessage && isCredentialError(message.errorMessage))
-		message.errorKind = "credential";
+	if (message.stopReason === "error" && message.errorMessage) {
+		// The adapter classified the failure from status and provider code; `auth` is the contract's `credential`.
+		const kind = applicationErrorKind(source.errorKind);
+		if (kind) message.errorKind = kind;
+		// Sessions written before kinds existed: a refused credential is still recognised from its text.
+		else if (isCredentialError(message.errorMessage)) message.errorKind = "credential";
+	}
 	for (const key of ["timestamp", "durationMs"] as const)
 		if (typeof source[key] === "number" && Number.isFinite(source[key])) message[key] = source[key];
 	if (source.usage && typeof source.usage === "object") message.usage = cloneDisplay(asRecord(source.usage));

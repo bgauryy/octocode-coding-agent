@@ -49,7 +49,7 @@ export interface ThroughputStore {
 }
 
 /** Synchronous shared reservations: unlike derived cool-down writes, admission cannot use the asynchronous DB writer. */
-export function agentDbThroughputStore(
+function agentDbThroughputStore(
 	env: NodeJS.ProcessEnv = process.env,
 	open: (env: NodeJS.ProcessEnv) => AgentDb = sharedAgentDb,
 ): ThroughputStore {
@@ -211,7 +211,8 @@ export function throughputStep(
 		if (message.stopReason === "aborted" && !responseSeen && unused) throughput.release(reservation);
 		else throughput.reconcile({ ...reservation, actualTokens: metrics.actualTokens });
 		if (throttled) return;
-		if (message.stopReason === "error" && coolsDown(message.errorMessage)) throughput.throttle(reservation.key);
+		if (message.stopReason === "error" && coolsDown(message.errorMessage, message.errorKind))
+			throughput.throttle(reservation.key);
 		else if (message.stopReason === "error") throughput.fail(reservation.key);
 		else if (message.stopReason !== "aborted") throughput.succeed(reservation.key);
 	};

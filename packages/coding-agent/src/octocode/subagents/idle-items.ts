@@ -5,7 +5,14 @@ import type { Item } from "../backlog/item.ts";
 import { openBacklog } from "../backlog/context.ts";
 import { heldOngoingItems } from "../backlog/held.ts";
 import { attend } from "../monitor/attention/attend.ts";
-import { IDLE_ITEM_TYPE, IdleItems, idleItemsAttention, idleItemsText } from "../monitor/attention/idle-items.ts";
+import {
+	IDLE_ITEM_TYPE,
+	IdleItems,
+	idleItemGraceMs,
+	idleItemsAttention,
+	idleItemsText,
+	idleNudgeDue,
+} from "../monitor/attention/idle-items.ts";
 import { runningWorkOf } from "../shared/running-work.ts";
 import type { Team } from "../team/session.ts";
 import { itemKey, wakeGateOf } from "../wake/gate.ts";
@@ -53,8 +60,9 @@ function withAncestors(store: Pick<BacklogStore, "get">, refs: Iterable<string>)
  * When the main session ends a turn while children, bash jobs or timers run, names each ongoing item it holds that no
  * running child or bash job is linked to, no reported child can still be resumed on (a new child would be refused) and
  * whose paths, and everything inside them, nobody reserves: the coordinator would otherwise wait with free work
- * unstarted. (An item with an open prerequisite cannot be ongoing: the backlog refuses the claim.) Once per item per
- * wait; the message starts a turn so the coordinator acts on it. An item the run that just ended wrote (a note,
+ * unstarted. An item claimed less than `monitor.idleItemGraceMinutes` ago, or whose latest note names a blocker, is not
+ * named (`idleNudgeDue`). (An item with an open prerequisite cannot be ongoing: the backlog refuses the claim.) Once
+ * per item per wait; the message starts a turn so the coordinator acts on it. An item the run that just ended wrote (a note,
  * completion, claim, close or step, or a delegation to it) is not named: that run already decided about it, and the gate
  * counts the dropped nudge on the turn record. Being woken about an item is not deciding about it, and an item left
  * unnamed stays untold, so it is named after a run that did nothing about it.
@@ -75,12 +83,15 @@ export function registerIdleItems(
 			try {
 				const backlog = openBacklog(ctx, { isSubagent: false });
 				const served = withAncestors(backlog.store, [...linkedItems(runs), ...jobItems(api)]);
+				const graceMs = idleItemGraceMs(api.settings.get());
+				const now = Date.now();
 				idle = heldOngoingItems(backlog)
 					.filter(
 						(item) =>
 							!served.has(itemKey(item.ref) ?? item.ref) &&
 							lingering.onItem(item.ref) === undefined &&
-							!item.paths.some((entry) => team.reserved(path.resolve(ctx.cwd, entry), "tree")),
+							!item.paths.some((entry) => team.reserved(path.resolve(ctx.cwd, entry), "tree")) &&
+							idleNudgeDue(item.startedAt, backlog.store.notes(item, 1)[0]?.text, now, graceMs),
 					)
 					.map((item) => item.ref);
 			} catch {

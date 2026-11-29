@@ -1,7 +1,7 @@
 import type { CommandContext } from "../../core/features/index.ts";
 import { showCommandPage } from "../shared/page.ts";
 import { modeSummary } from "./ask/text.ts";
-import { CHOOSABLE_MODES, type PermissionMode } from "./mode.ts";
+import { CHOOSABLE_MODES, PERMISSION_CYCLE, type PermissionMode } from "./mode.ts";
 
 /** What the user picked on the `/permissions` page; `undefined` when they left it. */
 export type PermissionsChoice = { mode: PermissionMode } | { open: "grants" | "log" | "status" | "plan" };
@@ -12,6 +12,9 @@ const OPEN_ROWS: ReadonlyArray<readonly [id: "status" | "grants" | "log" | "plan
 	["log", "Decision log", "every permission decision of this session"],
 	["plan", "Planning", "the independent read-only constraint"],
 ];
+
+/** The mode "Reset" returns to: where the editor shortcut's cycle starts. */
+const DEFAULT_MODE: PermissionMode = PERMISSION_CYCLE[0] ?? "full";
 
 export interface PermissionsPageState {
 	mode: PermissionMode;
@@ -32,6 +35,21 @@ export async function pickPermissionsAction(
 		initialId: state.mode,
 		enter: "open",
 		sections: [
+			{
+				heading: "Actions",
+				rows: [
+					{
+						id: "reset",
+						name: "Reset all",
+						detail:
+							state.mode === DEFAULT_MODE
+								? `already in ${DEFAULT_MODE}`
+								: `switch back to ${DEFAULT_MODE}, the default mode`,
+						badge: state.mode === DEFAULT_MODE ? "default" : "changed",
+						tone: state.mode === DEFAULT_MODE ? "success" : "warning",
+					},
+				],
+			},
 			{
 				heading: "Switch mode",
 				rows: CHOOSABLE_MODES.map((mode) => ({
@@ -55,9 +73,14 @@ export async function pickPermissionsAction(
 				})),
 			},
 		],
-		notes: ["Modes decide what Octocode asks about and records; they are not a sandbox."],
+		notes: [
+			"Modes decide what Octocode asks about and records; they are not a sandbox.",
+			"manual asks about the most, full the least; the mode summary above says what the current one asks before.",
+			"Choosing a mode applies at once and closes the page. Session grants and the log stay.",
+		],
 	});
 	if (!choice) return undefined;
+	if (choice.id === "reset") return { mode: DEFAULT_MODE };
 	const [kind, value] = choice.id.split(":");
 	if (kind === "mode") return { mode: value as PermissionMode };
 	return { open: value as "grants" | "log" | "status" | "plan" };

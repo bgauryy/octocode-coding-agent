@@ -8,6 +8,30 @@ export type ItemType = (typeof ITEM_TYPES)[number];
 export const DEFAULT_ITEM_TYPE: ItemType = "feature";
 export const isItemType = (type: string): type is ItemType => (ITEM_TYPES as readonly string[]).includes(type);
 
+/** An item's size: `quick` is small work its coordinator marked (one `done`, no claim needed); unset is standard. */
+export const ITEM_SIZES = ["quick"] as const;
+export type ItemSize = (typeof ITEM_SIZES)[number];
+
+/**
+ * How long a review marker holds: past the reviewer's own limit (5 min for both attempts), so a marker a crashed
+ * process left behind stops protecting the item instead of pinning it forever.
+ */
+export const REVIEW_MARKER_MS = 10 * 60_000;
+
+/**
+ * The automatic QA reviews one claim gets. After this many sent the item back, `done` starts no further review and asks
+ * the holder to hand the decision to the user (who completes it on the board or `/backlog`, or names what to change).
+ */
+export const QA_ROUND_CAP = 3;
+
+/** The QA review state of an ongoing item: when a running review began, the rounds of its current claim and the last verdict. */
+export interface ItemReview {
+	/** Set while a review runs inside the holder's `done`; the item stays ongoing. */
+	startedAt?: number;
+	round: number;
+	verdict?: string;
+}
+
 /** Why an item was closed instead of completed: no longer needed, covered by another item, or deliberately not done. */
 export const CLOSE_KINDS = ["obsolete", "duplicate", "wont_do"] as const;
 export type CloseKind = (typeof CLOSE_KINDS)[number];

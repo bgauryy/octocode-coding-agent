@@ -79,6 +79,7 @@ export const NO_NEXT_STEP: Readonly<Record<string, string>> = {
 	"realm places": "opens a picker with its own key bar",
 	modelsettings: "bare, opens a menu with its own choices",
 	// Native feature commands.
+	design: "opens a gallery with its own key bar",
 	messages: "opens a page with its own key bar",
 	"backlog tui": "opens a board with its own key bar",
 	harness: "opens a switch list with its own key bar",

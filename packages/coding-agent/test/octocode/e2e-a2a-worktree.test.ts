@@ -41,7 +41,7 @@ const mark = (file: string): Step => ({ tool: "bash", args: { command: `touch ${
 const list: Step = { tool: "coordinate", args: { action: "list" } };
 const isolated = (profile: string, goal: string, task: string): Step => ({
 	tool: "agent",
-	args: { type: "task", background: true, isolate: true, profile, goal, task },
+	args: { background: true, isolate: "worktree", profile, goal, task },
 });
 
 describe("isolated children on one team", () => {

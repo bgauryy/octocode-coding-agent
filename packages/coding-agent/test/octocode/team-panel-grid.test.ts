@@ -117,7 +117,7 @@ const AT_80 = [
 	" │   ✉ #850 ↩#848 → other-peer · awaiting reply · 12s ago",
 	' │     "Do you still hold src/octocode/team/panel/rows.ts? I need to change',
 	' │      the grid helpers and the tree prefix; reply with a time or release it."',
-	" ├ ◉ brave-otter [general]       · Count footer parts           18m20s · 66k tok",
+	" ├ ◉ brave-otter                 · Count footer parts           18m20s · 66k tok",
 	" │   ↳ Footer has 14 parts; 3 duplicate token counts",
 	" └ ◐ cheeky-squid [researcher]   · Panel row audit                  5m · 66k tok",
 	"     ↳ waits for your approval",
@@ -132,7 +132,7 @@ const AT_120 = [
 	" │   ✉ #850 ↩#848 → other-peer · awaiting reply · 12s ago",
 	' │     "Do you still hold src/octocode/team/panel/rows.ts? I need to change the grid helpers and',
 	' │      the tree prefix; reply with a time or release it."',
-	" ├ ◉ brave-otter [general]       · Count footer parts                                                   18m20s · 66k tok",
+	" ├ ◉ brave-otter                 · Count footer parts                                                   18m20s · 66k tok",
 	" │   ↳ Footer has 14 parts; 3 duplicate token counts",
 	" └ ◐ cheeky-squid [researcher]   · Panel row audit                                                          5m · 66k tok",
 	"     ↳ waits for your approval",
@@ -300,8 +300,15 @@ describe("agents panel role cell and message age", () => {
 		const lines = open([main, named, bare]);
 		expect(rowOf(lines, "researcher-3fa9")).toBe(edge(120, " ├ ⏺ researcher-3fa9 [researcher]", HEAD));
 		expect(detailOf(lines, "researcher-3fa9")).toBe(edge(120, " │   claude-sonnet-4-5:medium", SPEND));
-		expect(rowOf(lines, "general-77aa")).toBe(edge(120, " └ ⏺ general-77aa [general]", HEAD));
+		// The default role carries no tag; any other role does.
+		expect(rowOf(lines, "general-77aa")).toBe(edge(120, " └ ⏺ general-77aa", HEAD));
 		expect(detailOf(lines, "general-77aa")).toBe(edge(120, "     ", SPEND));
+	});
+
+	it("keeps the effort of a general runner child visible as `[general:?]`", () => {
+		const runner = member("codex-9a1b", { role: "general", mailbox: "pull" });
+		const lines = open([main, runner]);
+		expect(rowOf(lines, "codex-9a1b")).toBe(edge(120, " └ ⏺ codex-9a1b [general:?]", HEAD));
 	});
 
 	it("reads a message's age from its own timestamp", () => {

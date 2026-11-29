@@ -64,6 +64,32 @@ function session(
 	return { run, shown, dialogs, shutdown, text: () => shown.join("\n") };
 }
 
+/** A TUI-mode session: ui.custom returns scripted page choices and captures the page factory's options. */
+function tuiSession(
+	cwd: string,
+	answers: { pageChoices?: Array<{ id: string } | undefined>; select?: Array<string | undefined> } = {},
+) {
+	const shown: string[] = [];
+	const choices = [...(answers.pageChoices ?? [])];
+	const select = [...(answers.select ?? [])];
+	const shutdown = vi.fn();
+	const ctx = {
+		cwd,
+		hasUI: true,
+		mode: "tui" as const,
+		shutdown,
+		ui: {
+			notify: (text: string) => void shown.push(text),
+			select: async (_title: string, _choices: string[]) => select.shift(),
+			custom: async () => choices.shift(),
+		},
+	} as unknown as CommandContext;
+	const commands = new Subcommands();
+	registerTrustCommand(commands, options);
+	const run = (args: string) => commands.get("trust")!.handler(args, ctx);
+	return { run, shown, shutdown, text: () => shown.join("\n") };
+}
+
 describe("/trust", () => {
 	it("is one command with no aliases, described briefly", () => {
 		const commands = new Subcommands();
@@ -300,5 +326,50 @@ describe("octocode trust", () => {
 		expect((await cli(root, ["add", "--scope", "cousin"])).exit).toBe(1);
 		expect((await cli(root, ["frob"])).err).toContain(`Unknown trust command "frob"`);
 		expect((await cli(root, ["help"])).out).toContain("trust remove");
+	});
+
+	it("revoke-all confirms, removes every decision, and says what happened", async () => {
+		const app = dir("code", "app");
+		const other = dir("code", "other");
+		grantFolder(app, "folder", { source: "command", surface: "cli" }, options);
+		grantFolder(other, "folder", { source: "command", surface: "cli" }, options);
+		expect(live()).toHaveLength(2);
+		const t = tuiSession(app, { pageChoices: [{ id: "@revoke-all" }, undefined], select: ["Revoke all"] });
+		await t.run("");
+		expect(t.text()).toContain("Removed 2 folder decisions");
+		expect(live()).toHaveLength(0);
+	});
+
+	it("revoke-all cancel keeps every decision", async () => {
+		const app = dir("code", "app");
+		grantFolder(app, "folder", { source: "command", surface: "cli" }, options);
+		expect(live()).toHaveLength(1);
+		const t = tuiSession(app, { pageChoices: [{ id: "@revoke-all" }, undefined], select: ["Cancel"] });
+		await t.run("");
+		expect(t.text()).toContain("Nothing was changed");
+		expect(live()).toHaveLength(1);
+	});
+
+	it("revoke-all with no decisions says nothing to revoke", async () => {
+		const app = dir("code", "app");
+		const t = tuiSession(app, { pageChoices: [{ id: "@revoke-all" }, undefined] });
+		await t.run("");
+		expect(t.text()).toContain("Nothing to revoke");
+	});
+
+	it("revoke-all closes the session when the removed decision lets it run", async () => {
+		const app = dir("code", "app");
+		grantFolder(app, "folder", { source: "command", surface: "cli" }, options);
+		const t = tuiSession(app, { pageChoices: [{ id: "@revoke-all" }, undefined], select: ["Revoke all"] });
+		await t.run("");
+		expect(t.shutdown).toHaveBeenCalled();
+	});
+
+	it("trust-this-folder trusts the cwd and says so", async () => {
+		const app = dir("code", "app");
+		expect(state(app)).not.toBe("trusted");
+		const t = tuiSession(app, { pageChoices: [{ id: "@trust-here" }, undefined], select: ["Trust"] });
+		await t.run("");
+		expect(state(app)).toBe("trusted");
 	});
 });

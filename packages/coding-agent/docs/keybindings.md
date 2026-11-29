@@ -269,7 +269,7 @@ While you edit a message it is held out of delivery, so the agent cannot send it
 
 ### Scoped Models Selector
 
-Used inside the scoped models selector (open `/modelsettings`, then choose **Model shortcuts**).
+Used inside the scoped models selector (open `/providers`, then **Models and defaults** → **Model shortcuts**).
 
 | Keybinding id               | Default    | Description                                            |
 | --------------------------- | ---------- | ------------------------------------------------------ |

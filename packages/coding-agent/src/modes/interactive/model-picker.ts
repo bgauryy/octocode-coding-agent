@@ -29,10 +29,11 @@ type ModelPickerHost = Pick<
 const SAVE_GLOBAL = "Global: every project";
 const SAVE_PROJECT = "This project only";
 
-export function showModelSelector(host: ModelPickerHost, initialSearchInput?: string): void {
+/** Opens the /model picker; resolves when it closes. */
+export function showModelSelector(host: ModelPickerHost, initialSearchInput?: string): Promise<void> {
 	// The picker and its pending save belong to the session that opened it.
 	const { session, settingsManager } = host;
-	host.showSelector((done) => {
+	return host.showSelector((done) => {
 		const closed = new AbortController();
 		let checking = false;
 		const selectModel = async (model: Model<any>, choice: "chat" | ModelSave) => {

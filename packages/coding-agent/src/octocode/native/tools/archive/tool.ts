@@ -18,6 +18,10 @@ import { repairBeforeRead } from "../../../archive/repair-stamps.ts";
 import { continueLine, nextArchiveCursor, nextPage, readArchiveCursor } from "../../../archive/cursor.ts";
 import { createHistoryTool, pattern } from "./history.ts";
 import { RECORD_DOC_SOURCES } from "./record-docs.ts";
+import { registerDocSources } from "../../../history/vectors/doc.ts";
+import { announceFallback, resetAnnouncement } from "../../../history/vectors/notice.ts";
+import { noteWorkspace, requestEmbedding } from "../../../history/vectors/schedule.ts";
+import { useNoticeSink } from "../../../history/vectors/status.ts";
 import { useVectorSettings } from "../../../history/vectors/settings.ts";
 import { scheduleArchiveIndexSync } from "../../../history/index/startup.ts";
 import { getRecord, MAX_RECORDS, OVERVIEW_RECORDS, readRecords } from "../../../archive/reads.ts";
@@ -87,7 +91,20 @@ export function registerArchiveTool(api: FeatureSetup, options: { isSubagent?: b
 	const subagent = options.isSubagent === true;
 	useVectorSettings(() => api.settings.get());
 	// One background index sync per main session; subagents of the same workspace share that index.
-	if (!subagent) api.bus.on("session_start", (_event, ctx) => scheduleArchiveIndexSync(ctx.cwd, RECORD_DOC_SOURCES));
+	registerDocSources(RECORD_DOC_SOURCES);
+	if (!subagent) {
+		api.bus.on("session_start", (_event, ctx) => {
+			resetAnnouncement();
+			useNoticeSink(ctx.ui);
+			noteWorkspace(ctx.cwd);
+			scheduleArchiveIndexSync(ctx.cwd);
+		});
+		// A finished turn has stored transcript entries: embed them soon, at most every couple of minutes.
+		api.bus.on("turn_end", (_event, ctx) => {
+			noteWorkspace(ctx.cwd);
+			requestEmbedding(true);
+		});
+	}
 	const history = createHistoryTool();
 	const { errors: _errors, line: _line, since: _since, ...shared } = history.parameters.properties;
 	const fields = {
@@ -96,6 +113,14 @@ export function registerArchiveTool(api: FeatureSetup, options: { isSubagent?: b
 		}),
 		id: Type.Optional(Type.String({ description: "Reference from list/search" })),
 		keywords: Type.Optional(Type.String({ description: "Rank by topic" })),
+		query: Type.Optional(
+			Type.String({
+				description: subagent ? "Case-insensitive regex filter" : "Case-insensitive regex; errors: tool name or text",
+			}),
+		),
+		agentId: Type.Optional(
+			Type.String({ description: subagent ? "Profile: agent name" : "Events/profile: agent name" }),
+		),
 		limit: Type.Optional(Type.Integer({ description: "Records/source: 1–50, default 10" })),
 		cursor: Type.Optional(Type.String({ description: "Returned cursor" })),
 	};
@@ -107,12 +132,6 @@ export function registerArchiveTool(api: FeatureSetup, options: { isSubagent?: b
 				description: "Collection; default all",
 			}),
 		),
-		query: Type.Optional(
-			Type.String({
-				description: "Case-insensitive regex; errors: tool name or text",
-			}),
-		),
-		agentId: Type.Optional(Type.String({ description: "Events/profile: agent name" })),
 		request: Type.Optional(Type.Integer({ description: "Profile: request index with agentId" })),
 		sessionId: Type.Optional(
 			Type.String({
@@ -132,8 +151,6 @@ export function registerArchiveTool(api: FeatureSetup, options: { isSubagent?: b
 				description: "Record collection (default all)",
 			}),
 		),
-		query: Type.Optional(Type.String({ description: "Case-insensitive regex filter" })),
-		agentId: Type.Optional(Type.String({ description: "Profile: agent name" })),
 		request: main.properties.request,
 	});
 	api.tools.register(
@@ -331,6 +348,8 @@ export function registerArchiveTool(api: FeatureSetup, options: { isSubagent?: b
 						historyText = `Detailed-history search incomplete: ${errorMessage(error)}. Retained-record results above remain available.`;
 					}
 				}
+				// A search that fell back to words (offline, a failed download) says so once per session.
+				if (!subagent) announceFallback(ctx.ui);
 				return finish(
 					[...coverage, records?.text ?? "", historyText],
 					{ ...(records?.cursor ? { records: records.cursor } : {}), ...historyNext },

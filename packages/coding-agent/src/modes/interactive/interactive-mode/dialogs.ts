@@ -76,17 +76,19 @@ export function showSelectorDialog(
 			return;
 		}
 
+		let component: DialogSelectorComponent | undefined = undefined;
 		const { lease, finish } = openDialog(
 			host,
 			resolve,
 			() => {
-				host.selectorDialog?.dispose();
-				host.selectorDialog = undefined;
+				// Dispose this dialog, not whichever one a stacked child has since put in the host field.
+				component?.dispose();
+				if (host.selectorDialog === component) host.selectorDialog = undefined;
 			},
 			opts?.signal,
 			{ blocked, stack: opts?.stack },
 		);
-		host.selectorDialog = new DialogSelectorComponent(title, options, finish, () => finish(undefined), {
+		component = new DialogSelectorComponent(title, options, finish, () => finish(undefined), {
 			tui: host.ui,
 			timeout: opts?.timeout,
 			...(card ? { ask: card.view, ...(card.onWriteIn ? { onWriteIn: card.onWriteIn } : {}) } : {}),
@@ -95,7 +97,8 @@ export function showSelectorDialog(
 			// (dialog unit tests build hosts without a session).
 			onSubmitText: host.session?.isStreaming ? (text) => host.defaultEditor.onSubmit?.(text) : undefined,
 		});
-		lease.mount(host.selectorDialog);
+		host.selectorDialog = component;
+		lease.mount(component);
 	});
 }
 

@@ -52,6 +52,9 @@ export class AgentsView {
 	/** Last footer text sent: an unchanged one is not sent again on every tick. */
 	private status: string | undefined;
 	private render: (() => void) | undefined;
+	/** Bumped whenever the roster, traffic, work rows or open details change: a frame with the same stamp reuses its rows. */
+	private revision = 0;
+	private drawn: { key: string; theme: unknown; lines: string[] } | undefined;
 	/** Repaints once a second on the animation clock while an agent works or any work row runs, and not otherwise. */
 	private readonly motion = new PanelMotion(
 		(now) => [
@@ -245,6 +248,7 @@ export class AgentsView {
 		}
 		if (ctx && (this.shown || this.status !== undefined)) this.clear(ctx);
 		this.render = undefined;
+		this.revision++;
 		this.members = [];
 		this.traffic = [];
 		this.finished.clear();
@@ -284,6 +288,11 @@ export class AgentsView {
 				return {
 					render: (width: number) => {
 						const now = Date.now();
+						const rows = tui.terminal?.rows;
+						// Rows change with the second (elapsed clocks) and with the revision: a frame between two ticks while
+						// the assistant streams draws the same rows, so they are not computed again.
+						const key = `${this.revision}|${Math.floor(now / 1000)}|${width}|${rows}|${this.motion.precise}`;
+						if (this.drawn?.key === key && this.drawn.theme === theme) return this.drawn.lines;
 						const drawn = widgetRows(
 							this.hold.apply(this.members, now),
 							this.team.id,
@@ -291,17 +300,20 @@ export class AgentsView {
 							theme,
 							width,
 							this.traffic,
-							tui.terminal?.rows,
+							rows,
 							this.finished.finished,
 							this.workItems(),
 							this.motion.precise,
 							this.expanded,
 						);
 						this.owners = drawn.owners;
+						this.drawn = { key, theme, lines: drawn.lines };
 						return drawn.lines;
 					},
 					handleMouse: (event: TuiMouseEvent) => this.click(event),
-					invalidate: () => undefined,
+					invalidate: () => {
+						this.drawn = undefined;
+					},
 				};
 			},
 			{ placement: "belowEditor" },
@@ -315,6 +327,7 @@ export class AgentsView {
 		const id = this.owners[event.y];
 		if (id === undefined) return undefined;
 		if (!this.expanded.delete(id)) this.expanded.add(id);
+		this.revision++;
 		this.render?.();
 		return { handled: true };
 	}
@@ -327,6 +340,7 @@ export class AgentsView {
 			const said = this.outage.next(error, retrying);
 			if (said) notify(ctx.ui, said.text, said.level);
 			this.members = members;
+			this.revision++;
 			const self = this.team.id;
 			const root = members.find((member) => member.id === self)?.checkout;
 			// Each message names its recipients with role and marks (live members only: the panel never reads the database).

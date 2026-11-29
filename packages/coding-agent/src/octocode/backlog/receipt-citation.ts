@@ -60,15 +60,15 @@ export function citeReceipt<C extends { receipt?: unknown; verification: Complet
 				`Receipt: attached ${named[0].id} (${clip(named[0].command, 120)}; exit 0; ${age(named[0].startedAt, now)})`,
 			],
 		};
-	const resend = 'Resend with completion.receipt set to one id, or to "none: <why no check applies>".';
+	const receiptChoice = 'completion.receipt set to one id, or to "none: <why no check applies>".';
 	if (named.length > 1)
 		throw new Error(
-			`The verification names ${named.length} fresh passing checks of this session:\n${listed(named, now)}\n${resend}`,
+			`The verification names ${named.length} fresh passing checks of this session:\n${listed(named, now)}\nResend with ${receiptChoice}`,
 		);
 	const notes: string[] = [];
 	if (fresh.length)
 		notes.push(
-			`Receipt: none attached; this session has fresh passing checks the verification does not name:\n${listed(fresh, now)}\n${resend}`,
+			`Receipt: none attached; this session has fresh passing checks the verification does not name:\n${listed(fresh, now)}\nNext time, set ${receiptChoice}`,
 		);
 	else {
 		const since = editsSincePassingCheck(entries);

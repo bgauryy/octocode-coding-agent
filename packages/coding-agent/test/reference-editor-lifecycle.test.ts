@@ -3,7 +3,10 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { runReferenceEditor } from "../src/modes/interactive/reference-opener.ts";
 
 const { spawn, release } = vi.hoisted(() => ({ spawn: vi.fn(), release: vi.fn() }));
-vi.mock("node:child_process", () => ({ spawn }));
+vi.mock("node:child_process", async (importOriginal) => ({
+	...(await importOriginal<typeof import("node:child_process")>()),
+	spawn,
+}));
 vi.mock("../src/utils/foreground-child.ts", () => ({ holdTerminalForChild: () => release }));
 
 beforeEach(() => {

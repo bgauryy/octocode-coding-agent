@@ -58,7 +58,6 @@ async function runChild(profile?: string) {
 		{
 			tool: "agent",
 			args: {
-				type: "task",
 				...(profile ? { profile } : {}),
 				background: false,
 				goal: "do the work",

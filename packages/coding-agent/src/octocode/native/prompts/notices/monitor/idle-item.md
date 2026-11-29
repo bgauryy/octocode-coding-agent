@@ -1,1 +1,1 @@
-{{ref}} is ongoing and yours, but no running child or job serves it and nobody reserves its paths. Work on it now. If something outside your control blocks it, record the blocker on the item and ask the user whether to wait. Release it to todo only if you will not do it.
+{{ref}} is ongoing and yours, but nothing works on it. Continue it. If something outside your control blocks it, note the blocker on it (that silences this) and ask the user whether to wait. Release it to todo only if you will not do it.

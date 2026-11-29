@@ -11,7 +11,7 @@ import { clip } from "../shared/text.ts";
 const SEARCH_HITS = 5;
 const USAGE = "Usage: /archive [<segment number>], /archive search <words> or /archive open <anchor> [<cursor>]";
 
-/** `3. score 1.20 · <file> · <session> (<relation>) · segment 4 · <tl;dr> · lines 7–9` as `3. segment 4 · lines 7–9 · <file name>`. */
+/** `3. score 1.20 · <file> · <session> (<relation>) · segment 4 · <tl;dr> · <anchor>` as `3. segment 4 · <anchor> · <file name>`. */
 function hitHeading(heading: string): string {
 	const parts = heading.split(" · ");
 	const rank = parts[0].replace(/ score .*/, "");

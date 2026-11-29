@@ -15,7 +15,10 @@ export function SessionNotices() {
 		let count = 0;
 		const check = () => {
 			const next = toasts.next(live.session.getState().application);
-			if (next) setToast({ id: ++count, text: next.text, tone: next.level === "error" ? "error" : "info" });
+			if (!next) return;
+			const incoming: ToastMessage = { id: ++count, text: next.text, tone: next.level === "error" ? "error" : "info" };
+			// An unread error stays until dismissed: only another error replaces it.
+			setToast((current) => (current?.tone === "error" && incoming.tone !== "error" ? current : incoming));
 		};
 		check();
 		return live.session.subscribe(check);

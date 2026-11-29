@@ -2,7 +2,7 @@ import { renderPrompt } from "../../core/prompt-template.ts";
 import path from "node:path";
 import { Text } from "@octocodeai/octocode-tui";
 import { sanitizeTerminalText } from "@octocodeai/octocode-common/sanitize";
-import { sessions as sessionRows } from "../../../../db/src/api.ts";
+import { sessions as sessionRows, transactionWhenReady } from "../../../../db/src/api.ts";
 import type { FeatureSetup, FeatureContext } from "../../core/features/index.ts";
 import { deferredSplit, sharedAgentDb, sharedAgentDbWriter } from "../../storage/database.ts";
 import type { Subcommands } from "../shared/commands.ts";
@@ -231,7 +231,8 @@ export function registerSessions(api: FeatureSetup, options: SessionsOptions): v
 		scan.reset();
 		const entries = scan.appended(ctx.sessionManager).entries as readonly Entry[];
 		({ usage, unpriced } = totals(entries, ctx.sessionManager.getHeader?.(), modelLookup(ctx), scan));
-		safely(ctx, (sessions) => {
+		// The start's own writes wait for another process's lock on a timer, never on the thread that draws the screen.
+		await later(ctx, async (sessions) => {
 			const previous = sessions.get(id);
 			const resumed = event?.reason === "resume" || (event?.reason === "startup" && hasUserMessage(entries));
 			const at = lastActive(entries);
@@ -265,7 +266,7 @@ export function registerSessions(api: FeatureSetup, options: SessionsOptions): v
 			const dir = sessionDir ? path.resolve(sessionDir) : undefined;
 			// One transaction: a bind that succeeds with no start would leave a row without the pid that marks it running.
 			const workspaceId = workspaceDb(ctx.cwd).workspace.id;
-			sessions.agent.transaction(() => {
+			await transactionWhenReady(sessions.agent, () => {
 				sessionRows.bind(sessions.agent.db, id, workspaceId);
 				sessions.start(id, dir);
 			});

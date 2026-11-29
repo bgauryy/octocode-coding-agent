@@ -54,15 +54,15 @@ Homeostasis needs measured variables, sensors, bounded actuators, feedback, and
 guards. Biology supplies vocabulary; local runtime contracts and tests establish
 the behavior.
 
-| Pressure | Sensor | Target | Actuator | Guard |
-|---|---|---|---|---|
-| **Token pressure** | compact-output byte tests, hook output, workboard measurements | next-decision context; compact attend <=2 KiB; unrelated/unchanged memory context = 0 B; selected memory <=1 lead | targeted attend/query, prompt-grounded selection, fingerprints, caps, CSV/HTML drill-down | never hide omission, errors, approval, or continuation state |
-| **Coordination pressure** | FilesUnderWork, active claims, locks, signals | every changed path visible; ordinary overlap allowed; sensitive overlap blocked | advisory `work start`, signals, optional exclusive locks | locks never authorize edits or prove success |
-| **Verification pressure** | pending/stale runs, `verify audit` | no owned unverified debt at completion | run declared check, `verify mark`, route failures | TTL and work end never equal success |
-| **Memory pressure** | missing refs, weak recall, duplicates, stale rows | small, scoped, provenance-linked reusable lessons that affect the next decision only when grounded | reflect, record, selective transient reminder, supersede, forget/digest preview | retrieved memory is a lead; unrelated recall stays silent; dry-run before removal |
-| **Communication pressure** | open signals/refinements/handoffs | one owner and terminal state | reply/ack/resolve; update the same refinement | peers provide evidence, not authority |
-| **Projection pressure** | manifest budgets, missing refs, stale timestamps | bounded optional file view | `wiki sync` when file readers need it | SQLite stays canonical; generated wiki is not default live state |
-| **Harness pressure** | recurring failure signatures, evals, developer review | fewer repeated failures with stable trigger and token metrics | export proposal, human apply, held-out review | no silent skill/AGENTS mutation or automatic acceptance |
+| Pressure                   | Sensor                                                         | Target                                                                                                            | Actuator                                                                                  | Guard                                                                             |
+| -------------------------- | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| **Token pressure**         | compact-output byte tests, hook output, workboard measurements | next-decision context; compact attend <=2 KiB; unrelated/unchanged memory context = 0 B; selected memory <=1 lead | targeted attend/query, prompt-grounded selection, fingerprints, caps, CSV/HTML drill-down | never hide omission, errors, approval, or continuation state                      |
+| **Coordination pressure**  | FilesUnderWork, active claims, locks, signals                  | every changed path visible; ordinary overlap allowed; sensitive overlap blocked                                   | advisory `work start`, signals, optional exclusive locks                                  | locks never authorize edits or prove success                                      |
+| **Verification pressure**  | pending/stale runs, `verify audit`                             | no owned unverified debt at completion                                                                            | run declared check, `verify mark`, route failures                                         | TTL and work end never equal success                                              |
+| **Memory pressure**        | missing refs, weak recall, duplicates, stale rows              | small, scoped, provenance-linked reusable lessons that affect the next decision only when grounded                | reflect, record, selective transient reminder, supersede, forget/digest preview           | retrieved memory is a lead; unrelated recall stays silent; dry-run before removal |
+| **Communication pressure** | open signals/refinements/handoffs                              | one owner and terminal state                                                                                      | reply/ack/resolve; update the same refinement                                             | peers provide evidence, not authority                                             |
+| **Projection pressure**    | manifest budgets, missing refs, stale timestamps               | bounded optional file view                                                                                        | `wiki sync` when file readers need it                                                     | SQLite stays canonical; generated wiki is not default live state                  |
+| **Harness pressure**       | recurring failure signatures, evals, developer review          | fewer repeated failures with stable trigger and token metrics                                                     | export proposal, human apply, held-out review                                             | no silent skill/AGENTS mutation or automatic acceptance                           |
 
 Targets are ranges, not immortal constants. A busy migration may justify more
 coordination detail; a routine edit should stay nearly silent. Any target change is
@@ -93,15 +93,15 @@ that every host automatically loads the skill or wiki.
 
 The layers have distinct jobs:
 
-| Layer | Job |
-|---|---|
-| Skill description | Trigger on concrete repository work. |
-| Skill lobby | Teach the short operating policy. |
-| Hooks | Observe supported events and automate bounded reflexes. |
-| CLI/library | Apply explicit state transitions and queries. |
-| SQLite | Preserve complete canonical state. |
-| `.octocode/` | Project capped leads and authored plan narrative. |
-| Human + tests | Authorize risky changes and decide whether the loop improved artifacts. |
+| Layer             | Job                                                                     |
+| ----------------- | ----------------------------------------------------------------------- |
+| Skill description | Trigger on concrete repository work.                                    |
+| Skill lobby       | Teach the short operating policy.                                       |
+| Hooks             | Observe supported events and automate bounded reflexes.                 |
+| CLI/library       | Apply explicit state transitions and queries.                           |
+| SQLite            | Preserve complete canonical state.                                      |
+| `.octocode/`      | Project capped leads and authored plan narrative.                       |
+| Human + tests     | Authorize risky changes and decide whether the loop improved artifacts. |
 
 ## Non-Claims
 
@@ -120,4 +120,3 @@ The loop succeeds when agents rediscover less, collide less, leave less verifica
 debt, consume fewer unnecessary tokens, preserve stronger evidence, and produce
 better repository artifacts. Measure before and after an intervention; keep it only
 when the target pressure falls without a held-out quality or safety regression.
-

@@ -23,6 +23,49 @@ export const SESSION_ACTIVITY_BY_COLUMN = "activity_by TEXT";
  */
 export const WORKSPACE_DB_KEY_COLUMN = "db_key TEXT";
 
+/** `backlog.size`: `quick` for an item the coordinator marked small (one `done`, lighter QA); NULL is a standard item. */
+export const BACKLOG_SIZE_COLUMN = "size TEXT CHECK(size IS NULL OR size IN ('quick'))";
+
+/**
+ * `backlog.qa_started_at`: when the QA review now running inside the holder's `done` began; NULL when none runs. The
+ * item stays `ongoing` meanwhile: releasers read this marker (`isUnderReview`) and leave the item alone.
+ */
+export const BACKLOG_QA_STARTED_COLUMN = "qa_started_at INTEGER";
+
+/** `backlog.qa_round`: how many reviews started during the current claim; a new claim clears it. NULL: none yet. */
+export const BACKLOG_QA_ROUND_COLUMN = "qa_round INTEGER";
+
+/** `backlog.qa_verdict`: the last review's verdict during the current claim; NULL when none gave one. */
+export const BACKLOG_QA_VERDICT_COLUMN = "qa_verdict TEXT";
+
+/** A nullable column added to a table after its file's schema version shipped. */
+export interface AddedColumn {
+	table: string;
+	column: string;
+	definition: string;
+}
+
+/**
+ * Columns added to `backlog` after both file kinds' versions shipped. They only add (nullable, no rewrite), so builds
+ * that predate them read and write the file as before; `prepareSchema` adds any that a current file lacks at open, and
+ * `SCHEMA` creates them in a new file.
+ */
+export const BACKLOG_ADDED_COLUMNS: readonly AddedColumn[] = [
+	{ table: "backlog", column: "size", definition: BACKLOG_SIZE_COLUMN },
+	{ table: "backlog", column: "qa_started_at", definition: BACKLOG_QA_STARTED_COLUMN },
+	{ table: "backlog", column: "qa_round", definition: BACKLOG_QA_ROUND_COLUMN },
+	{ table: "backlog", column: "qa_verdict", definition: BACKLOG_QA_VERDICT_COLUMN },
+];
+
+/** The listed columns whose table exists and lacks them: what `addColumns` would add. */
+export function missingColumns(db: DatabaseSync, added: readonly AddedColumn[]): AddedColumn[] {
+	return added.filter(
+		({ table, column }) =>
+			db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(table) !== undefined &&
+			db.prepare("SELECT 1 FROM pragma_table_info(?) WHERE name = ?").get(table, column) === undefined,
+	);
+}
+
 /** Columns added to a table of the version-10 file after it shipped: `SCHEMA` creates them, its upgrade adds them. */
 const ADDED_COLUMNS: ReadonlyArray<{ table: string; column: string; definition: string }> = [
 	{ table: "sessions", column: "activity", definition: SESSION_ACTIVITY_COLUMN },

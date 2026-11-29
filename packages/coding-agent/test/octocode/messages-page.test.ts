@@ -242,6 +242,13 @@ describe("messages page over a fake feed", () => {
 		expect(text).toContain("older messages exist");
 		expect(messagesText(source([]), false)).toBe("No messages yet.");
 	});
+
+	it("shows the read-only flow note", async () => {
+		const { show, shown } = script([escape]);
+		await messagesPage({ feed: source(traffic(1)), transcript: () => undefined, ui, show });
+		expect(shown[0].notes?.join(" ")).toContain("Read-only");
+		expect(shown[0].notes?.join(" ")).toContain("closing changes nothing");
+	});
 });
 
 describe("messages page over the team database and transcript files", () => {

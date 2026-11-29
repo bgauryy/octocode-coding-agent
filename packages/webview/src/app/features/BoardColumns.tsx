@@ -1,6 +1,6 @@
 import type { SnapshotItem, State } from "@octocodeai/octocode-contracts/snapshot";
 import { type ComponentType, type DragEvent, Fragment, useEffect, useState } from "react";
-import { STATE_TITLES } from "../model/backlog.ts";
+import { type BoardColumnKey, COLUMN_TITLES } from "../model/backlog.ts";
 import { StatusIcon } from "../ui/primitives.tsx";
 import { BoardCard } from "./BoardCard.tsx";
 import { type DropTarget } from "./board-dnd.ts";
@@ -8,12 +8,24 @@ import { useBoardFlow } from "./board-flow.tsx";
 import { slotAtPoint } from "./board-slot.ts";
 import { QuickAdd } from "./QuickAdd.tsx";
 
-const COLUMN_HINTS: Record<State, string> = {
+const COLUMN_HINTS: Record<BoardColumnKey, string> = {
 	backlog: "Ideas and upcoming work",
 	todo: "Prioritized and ready to pick up",
 	ongoing: "Work currently underway",
+	qa: "Waiting for an independent review",
 	done: "Finished work and recorded results",
 };
+/** Done shows its newest cards; older ones fold behind a button so a long history does not stretch the board. */
+export const DONE_SHOWN = 20;
+
+/** The `limit` newest done cards (by completion), in the column's order; every card when fewer. */
+function newestDone(items: readonly SnapshotItem[], limit: number): SnapshotItem[] {
+	if (items.length <= limit) return [...items];
+	const kept = new Set(
+		[...items].sort((a, b) => (b.doneAt ?? b.updatedAt) - (a.doneAt ?? a.updatedAt)).slice(0, limit),
+	);
+	return items.filter((item) => kept.has(item));
+}
 /** Where "+ Add a card" is offered: a card created in In progress or Done would fail the goal and why rules. */
 const ADDABLE: readonly State[] = ["backlog", "todo"];
 
@@ -48,18 +60,23 @@ function useDropZone(target: DropTarget, refs: readonly string[] = []) {
 
 export function BoardColumn({
 	state,
-	items,
+	items: all,
 	childrenDone,
 	filtered,
 	ItemAction,
+	now,
 }: {
-	state: State;
+	state: BoardColumnKey;
 	items: SnapshotItem[];
 	childrenDone: (item: SnapshotItem) => number;
 	filtered: boolean;
 	ItemAction?: ComponentType<{ item: SnapshotItem }>;
+	now: number;
 }) {
 	const flow = useBoardFlow();
+	const [expanded, setExpanded] = useState(false);
+	const items = state === "done" && !expanded ? newestDone(all, DONE_SHOWN) : all;
+	const older = all.length - items.length;
 	const refs = items.map((it) => it.ref);
 	const key = refs.join(" ");
 	const { over, handlers } = useDropZone(state, refs);
@@ -84,7 +101,7 @@ export function BoardColumn({
 					<span aria-hidden="true">
 						<StatusIcon state={state} />
 					</span>
-					{STATE_TITLES[state]} <span className="count">{items.length}</span>
+					{COLUMN_TITLES[state]} <span className="count">{all.length}</span>
 				</h2>
 				<p className="column-description">{COLUMN_HINTS[state]}</p>
 			</div>
@@ -92,13 +109,18 @@ export function BoardColumn({
 				{items.map((it) => (
 					<Fragment key={it.ref}>
 						{slotBefore === it.ref && indicator}
-						<BoardCard item={it} childrenDone={childrenDone(it)} ItemAction={ItemAction} />
+						<BoardCard item={it} childrenDone={childrenDone(it)} ItemAction={ItemAction} now={now} />
 					</Fragment>
 				))}
 				{!items.length && <p className="column-empty">{filtered ? "No matching items" : "No items yet"}</p>}
 				{slotBefore === undefined && indicator}
+				{older > 0 && (
+					<button type="button" className="btn btn-ghost btn-sm column-more" onClick={() => setExpanded(true)}>
+						Show {older} older
+					</button>
+				)}
 			</div>
-			{ADDABLE.includes(state) && (
+			{state !== "qa" && ADDABLE.includes(state) && (
 				<div className="column-foot">
 					<QuickAdd state={state} />
 				</div>

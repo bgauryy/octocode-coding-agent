@@ -2,9 +2,9 @@ import path from "node:path";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { FolderGrantRefusedError } from "./errors.ts";
 import {
-	grantFolder,
+	grantFolderWhenReady,
 	listFolderGrants,
-	revokeFolder,
+	revokeFolderWhenReady,
 	type FolderGrantView,
 	type GrantResult,
 	type GrantTarget,
@@ -107,14 +107,14 @@ export function grantPath(cwd: string, which: GrantTarget, options: TrustOptions
 }
 
 /** Records a trusting decision by the user's command (`command`) or `--trust`-like scripted use. */
-export function addTrust(
+export async function addTrust(
 	cwd: string,
 	which: GrantTarget,
 	surface: TrustSurface,
 	options: TrustOptions = {},
-): GrantResult {
+): Promise<GrantResult> {
 	try {
-		return grantFolder(cwd, which, { source: "command", surface }, options);
+		return await grantFolderWhenReady(cwd, which, { source: "command", surface }, options);
 	} catch (error) {
 		if (error instanceof FolderGrantRefusedError)
 			throw new TrustCommandError(homeFolderMessage(error.path, error.reason));
@@ -152,10 +152,10 @@ export function findEntry(selector: string, options: TrustOptions = {}): FolderG
 }
 
 /** Revokes the entry (it stays in the history). */
-export function removeTrust(row: FolderGrantView, options: TrustOptions = {}): void {
+export async function removeTrust(row: FolderGrantView, options: TrustOptions = {}): Promise<void> {
 	let revoked: boolean;
 	try {
-		revoked = revokeFolder(row.id, undefined, options);
+		revoked = await revokeFolderWhenReady(row.id, undefined, options);
 	} catch (error) {
 		throw new TrustCommandError(errorMessage(error));
 	}

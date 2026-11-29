@@ -8,6 +8,7 @@ import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { useEffect, useRef, useState } from "react";
 import { StateMark } from "../ui/StateMark.tsx";
 import { Badge, Button } from "../ui/primitives.tsx";
+import { AgentDefinition } from "./AgentDefinition.tsx";
 import { useSwitch } from "./ProviderControls.tsx";
 
 /** The host's Harness routes: the list for a workspace, and one switch that answers with the fresh list. */
@@ -15,7 +16,11 @@ export interface HarnessApi {
 	list: (repoId?: string) => Promise<HarnessList>;
 	set: (command: HarnessSwitchCommand) => Promise<HarnessList>;
 	/** Scans what turning a harness on would bring; the panel shows it and writes only after a confirmation. */
-	preview?: (id: string, repoId?: string) => Promise<HarnessPreview>;
+	preview?: (
+		id: string,
+		repoId?: string,
+		change?: Pick<HarnessSwitchCommand, "on" | "scope">,
+	) => Promise<HarnessPreview>;
 }
 
 type Scope = HarnessSwitchCommand["scope"];
@@ -28,6 +33,7 @@ const GROUPS: readonly { title: string; kinds: readonly HarnessRow["kind"][]; op
 	{ title: "Hooks", kinds: ["hooks", "hook"], open: false },
 	{ title: "Plugins", kinds: ["plugin", "installed"], open: false },
 	{ title: "Extensions", kinds: ["extension"], open: false },
+	{ title: "Agents", kinds: ["agent"], open: false },
 ];
 
 const SET_BY = { workspace: "Workspace", global: "Global" } as const;
@@ -38,14 +44,16 @@ function Row({
 	preview,
 }: {
 	row: HarnessRow;
-	set?: (on: boolean) => Promise<void>;
-	preview?: () => Promise<HarnessPreview>;
+	set?: (on: boolean, baseRevision?: string) => Promise<void>;
+	preview?: (change: { on: boolean }) => Promise<HarnessPreview>;
 }) {
-	// Turning a harness source on first shows the host's scan; a failed scan shows its error and writes nothing.
+	// Turning a harness source on, or switching an agent either way, first shows the host's preview; a failed one shows its error and writes nothing.
 	const [review, setReview] = useState<HarnessPreview | undefined>();
+	const [showing, setShowing] = useState(false);
+	const reviewed = row.kind === "agent" || (!row.on && row.kind === "harness");
 	const toggle = useSwitch(async () => {
-		if (!row.on && row.kind === "harness" && preview) {
-			const scanned = await preview();
+		if (reviewed && preview) {
+			const scanned = await preview({ on: !row.on });
 			if (scanned.lines.length > 0) {
 				setReview(scanned);
 				return;
@@ -54,7 +62,7 @@ function Row({
 		await set!(!row.on);
 	});
 	const confirm = useSwitch(async () => {
-		await set!(true);
+		await set!(!row.on, review?.baseRevision);
 		setReview(undefined);
 	});
 	return (
@@ -86,13 +94,29 @@ function Row({
 						{row.on ? "Turn off" : "Turn on"}
 					</Button>
 				)}
+				{row.agent && (
+					<Button
+						size="sm"
+						onClick={() => setShowing(!showing)}
+						aria-label={`${showing ? "Hide" : "Show"} definition of ${row.label}`}
+					>
+						{showing ? "Hide definition" : "Show definition"}
+					</Button>
+				)}
 			</div>
 			{(row.detail || row.locked) && <p className="muted config-methods">{row.locked ?? row.detail}</p>}
+			{row.description && <p className="muted config-methods">{row.description}</p>}
+			{showing && row.agent && <AgentDefinition agent={row.agent} />}
 			{review && (
 				<fieldset className="callout" aria-label={`Scan of ${review.label}`}>
 					<pre className="config-methods">{review.lines.join("\n")}</pre>
-					<Button size="sm" onClick={confirm.click} loading={confirm.busy} aria-label={`Confirm turn on ${row.label}`}>
-						Confirm turn on
+					<Button
+						size="sm"
+						onClick={confirm.click}
+						loading={confirm.busy}
+						aria-label={`Confirm turn ${row.on ? "off" : "on"} ${row.label}`}
+					>
+						Confirm turn {row.on ? "off" : "on"}
 					</Button>
 					<Button size="sm" onClick={() => setReview(undefined)} disabled={confirm.busy}>
 						Cancel
@@ -156,11 +180,12 @@ export function HarnessPanel({ api, repoId, reloadKey }: { api?: HarnessApi; rep
 	// A workspace choice holds only while a trusted workspace is chosen; otherwise switches go to the global file.
 	const target: Scope = canWorkspace ? scope : "global";
 	const text = filter.trim().toLowerCase();
-	const switchRow = (row: HarnessRow) => async (on: boolean) => {
+	const switchRow = (row: HarnessRow) => async (on: boolean, baseRevision?: string) => {
 		const fresh = await api!.set({
 			id: row.id,
 			on,
 			scope: target,
+			...(baseRevision !== undefined ? { baseRevision } : {}),
 			...(target === "workspace" && repoId ? { repoId } : {}),
 		});
 		setList(fresh);
@@ -224,7 +249,14 @@ export function HarnessPanel({ api, repoId, reloadKey }: { api?: HarnessApi; rep
 											key={row.id}
 											row={row}
 											set={switchRow(row)}
-											{...(api?.preview ? { preview: () => api.preview!(row.id, repoId) } : {})}
+											{...(api?.preview
+												? {
+														preview: ({ on }: { on: boolean }) =>
+															row.kind === "agent"
+																? api.preview!(row.id, repoId, { on, scope: target })
+																: api.preview!(row.id, repoId),
+													}
+												: {})}
 										/>
 									))}
 								</ul>

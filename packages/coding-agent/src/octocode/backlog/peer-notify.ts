@@ -37,14 +37,20 @@ export interface PeerHost {
 	now(): number;
 }
 
-const fact = (related: Related, change: BacklogChange): string =>
-	renderPrompt(`notices/peer/${related.relation}.md`, {
+const fact = (related: Related, change: BacklogChange): string => {
+	const base = renderPrompt(`notices/peer/${related.relation}.md`, {
 		ref: change.ref,
 		kind: change.kind,
 		by: change.by,
 		other: related.ref,
 		paths: (related.paths ?? []).join(", "),
 	}).trim();
+	if (related.epicProgress) {
+		const { epic, done, total } = related.epicProgress;
+		return `${base} [${epic}: ${done}/${total} done]`;
+	}
+	return base;
+};
 
 /** Whether a related agent is woken by this change: it unblocks them, or two agents are about to work on the same paths. */
 function wakes(related: Related, change: BacklogChange, overlapWake: boolean): boolean {

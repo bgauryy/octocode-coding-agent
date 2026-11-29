@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { worktreesDir } from "../worktree-paths/own-worktree.ts";
 import { worktreesFolder } from "./repo.ts";
-import { grantFolder } from "../trust/grants.ts";
+import { grantFolderWhenReady } from "../trust/grants.ts";
 import { shown } from "../trust/messages.ts";
 import { resolveFolderTrust } from "../trust/resolve.ts";
 
@@ -82,10 +82,11 @@ export async function approveWorktree(
 	request: WorktreeTrustRequest,
 	surface: string,
 	ask?: WorktreeTrustAsk,
-): Promise<() => void> {
-	if (covered(request.path)) return () => undefined;
-	const record = () =>
-		void grantFolder(request.path, "folder", { source: "worktree", surface, fromPath: request.from });
+): Promise<() => Promise<void>> {
+	if (covered(request.path)) return async () => undefined;
+	const record = async (): Promise<void> => {
+		await grantFolderWhenReady(request.path, "folder", { source: "worktree", surface, fromPath: request.from });
+	};
 	// The worktree's session still reads its folder's trust when it starts, so the grant is recorded; only the question goes.
 	if (trustedCheckoutWorktree(request, worktreesDir(request.from))) return record;
 	if (ask) {

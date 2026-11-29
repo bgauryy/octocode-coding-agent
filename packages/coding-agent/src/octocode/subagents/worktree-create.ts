@@ -70,7 +70,7 @@ export async function createWorktree(
 		fs.rmSync(`${worktree}.json`, { force: true });
 		throw error;
 	}
-	recordTrust();
+	await recordTrust();
 	const included = await copyIgnoredIncludes(repo, worktree);
 	const dependencies = await linkIgnoredDependencies(repo, worktree);
 	// `worktree add` does not fetch submodules (that would reach the network from URLs the branch names), so they are empty.
@@ -138,7 +138,7 @@ export async function reopenWorktree(
 		throw error;
 	}
 	await git(repo, ["update-ref", "-d", at.ref, head]);
-	recordTrust();
+	await recordTrust();
 	const included = await copyIgnoredIncludes(repo, at.path);
 	const dependencies = await linkIgnoredDependencies(repo, at.path);
 	const warning = [included, dependencies].filter(Boolean).join(" ");

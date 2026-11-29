@@ -19,6 +19,7 @@ export function SettingsPanel({ access, repo, section }: { access: string; repo:
 	const security = useMemo(() => ({ list: api.security, act: api.decideSecurity }), [api]);
 	const runners = useMemo(() => ({ list: api.runners, act: api.actRunners }), [api]);
 	const tools = useMemo(() => ({ list: api.tools, pin: api.pinTool }), [api]);
+	const research = useMemo(() => ({ list: api.research, change: api.changeResearch }), [api]);
 	const repos = useMemo(() => [{ id: SESSION_REPO_ID, name: repo }], [repo]);
 	return (
 		<ConfigView
@@ -34,6 +35,7 @@ export function SettingsPanel({ access, repo, section }: { access: string; repo:
 			security={security}
 			runners={runners}
 			tools={tools}
+			research={research}
 			repos={repos}
 			section={section}
 		/>

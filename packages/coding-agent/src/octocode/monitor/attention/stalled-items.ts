@@ -1,5 +1,14 @@
 import { renderPrompt } from "../../../core/prompt-template.ts";
+import { MONITOR_DEFAULTS } from "../../../core/settings-schema/monitor.ts";
+import type { Settings } from "../../../core/settings-schema.ts";
 import type { Attention } from "../ledger.ts";
+import { validSpan } from "./span.ts";
+
+/** `monitor.stalledItemMinutes`, else the default; 0 is off. */
+export function stalledItemMinutes(settings: Pick<Settings, "monitor"> | undefined): number {
+	const minutes = settings?.monitor?.stalledItemMinutes;
+	return validSpan(minutes) ? minutes : MONITOR_DEFAULTS.stalledItemMinutes;
+}
 
 /** One stall to tell: `stall` the first time, `replan` the second (the work graph's stall tracker decides). */
 export interface StalledItem {

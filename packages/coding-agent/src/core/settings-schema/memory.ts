@@ -46,7 +46,7 @@ export const MemorySettingsProperties = {
 				embeddings: Type.Optional(
 					Type.Boolean({
 						description:
-							"Recall by meaning as well as words: a small local model embeds history, notes and backlog items in the background, and archive searches add the nearest ones. Downloads the model (about 34 MB) on first use; offline, or off, recall uses words only.",
+							"Recall by meaning as well as words: a small local model embeds history, notes and backlog items in the background, and archive searches add the nearest ones. The runtime ships with Octocode and the model (34 MB) downloads once in the background; offline, unsupported or off, recall uses words only.",
 						default: defaults.embeddings,
 					}),
 				),

@@ -39,7 +39,7 @@ function fixture(initialItems: SnapshotItem[] = [item], states: BacklogIndex["st
 						{visible &&
 							items
 								.filter((card) => current.shownIn(card) === state)
-								.map((card) => <BoardCard key={card.ref} item={card} childrenDone={0} />)}
+								.map((card) => <BoardCard key={card.ref} item={card} childrenDone={0} now={0} />)}
 					</section>
 				))}
 			</>

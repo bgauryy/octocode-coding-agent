@@ -4,7 +4,7 @@ import path from "node:path";
 import type { WorkspaceGit } from "../../../db/src/api.ts";
 import { canonicalPath } from "@octocodeai/octocode-common/canonical-path";
 import { isUnderPath } from "@octocodeai/octocode-common/paths";
-import { gitSync } from "./git-command.ts";
+import { git as gitRun } from "./git-run.ts";
 import { gitMarkerDir } from "./git-marker.ts";
 
 interface RepoKey {
@@ -47,16 +47,59 @@ function spansHome(root: string, home: string): boolean {
 	return path.dirname(root) === root || isUnderPath(home, root);
 }
 
-/** The paths Git resolved, including the checkout-specific administrative directory of a linked worktree. */
-function checkoutPaths(cwd: string): string[] {
-	const fields = ["--git-common-dir", "--absolute-git-dir", "--show-toplevel"];
-	const query = (flags: string[]) =>
-		gitSync(cwd, ["rev-parse", "--path-format=absolute", ...flags], { timeoutMs: 2000 }).replace(/\r?\n$/, "");
-	const paths = query(fields).split(/\r?\n/);
-	// rev-parse has no NUL separator. A checkout whose name contains a newline needs the fields separately.
-	return (paths.length === fields.length ? paths : fields.map((field) => query([field]))).map((file) =>
-		canonicalPath(file),
-	);
+const PATH_FIELDS = ["--git-common-dir", "--absolute-git-dir", "--show-toplevel"];
+/** A launcher or Git hook can export its own checkout; these reads address the directory the caller supplied. */
+const LAUNCHER_GIT_ENV: NodeJS.ProcessEnv = {
+	GIT_DIR: undefined,
+	GIT_COMMON_DIR: undefined,
+	GIT_WORK_TREE: undefined,
+	GIT_INDEX_FILE: undefined,
+};
+const REV_PARSE = ["rev-parse", "--path-format=absolute"];
+
+/**
+ * The checkout's paths read from the `.git` entry itself, with no process: `[common dir, admin dir, top level]` as
+ * `git rev-parse` reports them. A `.git` directory is its own admin and common dir; a `.git` file (linked worktree or
+ * submodule) names the admin dir, whose `commondir` file names the shared one. Undefined when the entry is not a
+ * readable repository (no `HEAD`, an unreadable pointer) or one the current user does not own, so Git decides: it
+ * refuses such a checkout ("dubious ownership") unless `safe.directory` allows it, and this path never widens that.
+ */
+/** Whether `file` belongs to the current user. Always true where the platform has no uid (Windows). */
+function ownedByCurrentUser(file: string): boolean {
+	const uid = process.getuid?.();
+	return uid === undefined || fs.statSync(file).uid === uid;
+}
+
+function checkoutPathsFromDisk(marker: string): string[] | undefined {
+	try {
+		const dotGit = path.join(marker, ".git");
+		let admin = dotGit;
+		if (fs.statSync(dotGit).isFile()) {
+			const pointer = /^gitdir:\s*(.+?)\s*$/m.exec(fs.readFileSync(dotGit, "utf8"))?.[1];
+			if (!pointer) return undefined;
+			admin = path.resolve(marker, pointer);
+		}
+		if (!fs.existsSync(path.join(admin, "HEAD"))) return undefined;
+		let common = admin;
+		try {
+			common = path.resolve(admin, fs.readFileSync(path.join(admin, "commondir"), "utf8").trim());
+		} catch {
+			// No `commondir`: the admin directory is the common one.
+		}
+		if (![marker, dotGit, admin, common].every(ownedByCurrentUser)) return undefined;
+		return [canonicalPath(common), canonicalPath(admin), canonicalPath(marker)];
+	} catch {
+		return undefined;
+	}
+}
+
+/** The paths Git itself resolves, for a layout `checkoutPathsFromDisk` does not read. */
+async function checkoutPathsAsync(cwd: string): Promise<string[]> {
+	const query = (flags: string[]) => gitRun(cwd, [...REV_PARSE, ...flags], { timeoutMs: 2000, env: LAUNCHER_GIT_ENV });
+	const paths = (await query(PATH_FIELDS)).split(/\r?\n/);
+	return (
+		paths.length === PATH_FIELDS.length ? paths : await Promise.all(PATH_FIELDS.map((field) => query([field])))
+	).map((file) => canonicalPath(file));
 }
 
 /** The canonical home directory, resolved again only when `os.homedir()` names another folder. */
@@ -68,7 +111,16 @@ function canonicalHome(): string {
 	return homeSeen.canonical;
 }
 
-function discover(cwd: string): Discovery {
+/** The start directory, its Git marker and the cached discovery when it is still valid. */
+function lookup(cwd: string): {
+	start: string;
+	marker: string | undefined;
+	stamp: string;
+	home: string;
+	cached: Discovery | undefined;
+	/** The cached discovery, when it is still valid. */
+	hit: Discovery | undefined;
+} {
 	const home = canonicalHome();
 	// A cwd stored as a canonical key skips the per-segment symlink resolution (a real folder does not turn into a link
 	// in place); every lookup still walks up for the nearest `.git`, since a repository created above or inside a cached
@@ -77,21 +129,33 @@ function discover(cwd: string): Discovery {
 	const marker = gitMarkerDir(start);
 	const stamp = revision(marker);
 	const cached = cache.get(start);
-	if (
-		cached &&
+	const hit =
+		cached !== undefined &&
 		cached.marker === marker &&
 		cached.revision === stamp &&
 		cached.home === home &&
 		cached.expiresAt > Date.now()
-	)
-		return cached;
+			? cached
+			: undefined;
+	return { start, marker, stamp, home, cached, hit };
+}
 
+/** Whether Git has to be asked: a marker that is a real checkout and not a home directory or filesystem root. */
+const needsGit = (marker: string | undefined, home: string): marker is string =>
+	marker !== undefined && !spansHome(marker, home);
+
+type Looked = ReturnType<typeof lookup>;
+
+/** Builds and caches the discovery from Git's `paths`, or `undefined` for a Git that failed. */
+function record(found: Looked, paths: string[] | undefined): Discovery {
+	const { start, marker, stamp, home, cached } = found;
 	let root = marker ?? start;
 	let key = root;
 	let git: Discovery["git"] = null;
-	if (marker && !spansHome(marker, home)) {
+	if (needsGit(marker, home)) {
 		try {
-			const [common, admin, top] = checkoutPaths(start);
+			if (!paths) throw new Error("Git failed");
+			const [common = "", admin = "", top = ""] = paths;
 			if (top !== marker) throw new Error("Git resolved a different checkout");
 			root = top;
 			key = common;
@@ -124,6 +188,57 @@ function discover(cwd: string): Discovery {
 	cache.set(start, result);
 	if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value!);
 	return result;
+}
+
+const pending = new Map<string, Promise<void>>();
+
+/**
+ * Resolves the checkout with an asynchronous Git, for a layout that is not read from disk, and caches an answer. A Git
+ * that fails records nothing: the failure is already cached, with its backoff, by the synchronous lookup.
+ */
+function askGit(found: Looked): Promise<void> {
+	let running = pending.get(found.start);
+	if (!running) {
+		running = checkoutPathsAsync(found.start).then(
+			(paths) => void record(found, paths),
+			() => undefined,
+		);
+		pending.set(found.start, running);
+		void running.finally(() => pending.delete(found.start));
+	}
+	return running;
+}
+
+/**
+ * Synchronous, and never runs a process: callers sit on paths that cannot await (session appends, permission checks).
+ * A cached discovery answers at once; a cold directory is read from its `.git` entry. A layout only Git can read is
+ * unknown (`git` undefined, its failure cached with a backoff) while Git is asked in the background, so a later call
+ * finds the answer.
+ */
+function discover(cwd: string): Discovery {
+	const found = lookup(cwd);
+	if (found.hit) return found.hit;
+	if (!needsGit(found.marker, found.home)) return record(found, undefined);
+	const paths = checkoutPathsFromDisk(found.marker);
+	const result = record(found, paths);
+	if (!paths) void askGit(found);
+	return result;
+}
+
+/**
+ * Looks the checkout up and waits for Git when the layout needs it, so the synchronous `repoKey`, `workspaceGit` and
+ * `workspaceRoot` that follow answer from the cache. Never rejects.
+ */
+export async function primeRepository(cwd: string): Promise<void> {
+	const found = lookup(cwd);
+	if (found.hit && found.hit.git !== undefined) return;
+	if (!needsGit(found.marker, found.home)) {
+		record(found, undefined);
+		return;
+	}
+	const paths = checkoutPathsFromDisk(found.marker);
+	if (paths) record(found, paths);
+	else await askGit(found);
 }
 
 /** Git scope for collaboration and worktree operations. Independent of the durable workspace UUID. */

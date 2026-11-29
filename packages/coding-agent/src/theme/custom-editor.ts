@@ -38,8 +38,13 @@ export class CustomEditor extends Editor {
 	public onEscape?: () => void;
 	public onCtrlD?: () => void;
 	public onPasteImage?: () => void;
-	/** A complete bracketed paste arrives here first; a returned string is inserted in its place. */
-	public onPasteText?: (text: string) => string | undefined;
+	/**
+	 * A complete bracketed paste arrives here first; a returned string is inserted in its place. A promise (a paste that
+	 * needs the file system) holds later input until it settles, so keys keep their order.
+	 */
+	public onPasteText?: (text: string) => string | undefined | Promise<string | undefined>;
+	/** Input that arrived while an asynchronous paste rewrite was pending, replayed in order. */
+	private heldInput: string[] | undefined;
 	/** Up in an empty editor without autocomplete; return true to take it, false to browse prompt history as usual. */
 	public onEmptyUp?: () => boolean;
 	/** `?` typed in an empty editor (the shortcut list); the key is consumed and nothing is inserted. */
@@ -114,14 +119,16 @@ export class CustomEditor extends Editor {
 	}
 
 	/** The paste with its text replaced by `onPasteText`, when the read holds one whole bracketed paste. */
-	private rewriteBracketedPaste(data: string): string | undefined {
+	private rewriteBracketedPaste(data: string): string | undefined | Promise<string | undefined> {
 		const start = "\x1b[200~";
 		const end = "\x1b[201~";
 		if (!this.onPasteText || !data.startsWith(start) || !data.endsWith(end)) return undefined;
 		const content = data.slice(start.length, -end.length);
 		if (content.includes(start) || content.includes(end)) return undefined;
+		const wrap = (replacement: string | undefined) =>
+			replacement === undefined ? undefined : `${start}${replacement}${end}`;
 		const replacement = this.onPasteText(content);
-		return replacement === undefined ? undefined : `${start}${replacement}${end}`;
+		return replacement instanceof Promise ? replacement.then(wrap) : wrap(replacement);
 	}
 
 	/** Whether `handleInput` passes printable `char` straight to the editor: no app or feature key takes it. */
@@ -169,6 +176,10 @@ export class CustomEditor extends Editor {
 	}
 
 	handleInput(data: string): void {
+		if (this.heldInput) {
+			this.heldInput.push(data);
+			return;
+		}
 		// Two Escapes that arrived in one read are two key presses, not Ctrl+Alt+[ (aborts and double-Esc need them).
 		const presses = splitDoubleEscape(data);
 		if (presses.length > 1) {
@@ -176,6 +187,20 @@ export class CustomEditor extends Editor {
 			return;
 		}
 		const pasted = this.rewriteBracketedPaste(data);
+		if (pasted instanceof Promise) {
+			const held: string[] = [];
+			this.heldInput = held;
+			const settle = (replacement: string | undefined) => {
+				this.heldInput = undefined;
+				super.handleInput(replacement ?? data);
+				for (const input of held) this.handleInput(input);
+				// No key event follows an asynchronous settle, so the editor asks for the repaint itself.
+				this.tui.requestRender();
+			};
+			// A failed rewrite leaves the paste as typed.
+			void pasted.then(settle, () => settle(undefined));
+			return;
+		}
 		if (pasted !== undefined) {
 			super.handleInput(pasted);
 			return;

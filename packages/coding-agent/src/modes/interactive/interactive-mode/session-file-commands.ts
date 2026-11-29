@@ -16,6 +16,7 @@ import { MissingSessionCwdError } from "../../../core/session-cwd.ts";
 import { theme } from "../../../theme/theme.ts";
 import { shareSession } from "../session-share.ts";
 import { countProblem } from "./display.ts";
+import { getEditorSlot, type SlotHost } from "./dialog-slot.ts";
 import type { InteractiveModeHost } from "./host.ts";
 import { warnRefusedSwitch } from "./trust-switch.ts";
 
@@ -35,7 +36,8 @@ type SessionFileCommandsHost = Pick<
 	| "showStatus"
 	| "showWarning"
 	| "ui"
->;
+> &
+	SlotHost;
 
 /** A status for a command that did nothing (stopped by the user, or nothing to do): its next-step hint stays out. */
 export function showCancelled(host: Pick<SessionFileCommandsHost, "showStatus">, text: string): void {
@@ -180,8 +182,7 @@ export async function handleShareCommand(host: SessionFileCommandsHost): Promise
 	await shareSession({
 		session: host.session,
 		ui: host.ui,
-		editorContainer: host.editorContainer,
-		editor: host.editor,
+		editorSlot: getEditorSlot(host),
 		showStatus: (message) => host.showStatus(message),
 		showError: (message) => host.showError(message),
 	});

@@ -31,6 +31,7 @@ export type RunParams = EntityInput & {
 	priority?: string;
 	tags?: string[];
 	from?: string;
+	size?: "quick" | "standard";
 	close?: CloseInput;
 	note?: string;
 	limit?: number;
@@ -118,7 +119,7 @@ export function runBacklog(backlog: Backlog, args: RunParams, options: RunOption
 		params.priority === undefined ? undefined : PRIORITIES.indexOf(params.priority as (typeof PRIORITIES)[number]);
 	if (params.op === "add") {
 		if (!params.title?.trim()) throw new Error("add needs a title.");
-		if (!params.why?.trim())
+		if (!params.why?.trim() && params.size !== "quick")
 			throw new Error("add needs why: the reason for the work (user request, failure found, follow-up of an item).");
 		// Creation, initial claim/completion and notes commit together in the store, which applies the write rules.
 		const item = store.add(
@@ -132,6 +133,7 @@ export function runBacklog(backlog: Backlog, args: RunParams, options: RunOption
 				...(priority !== undefined ? { priority } : {}),
 				...(params.tags ? { tags: params.tags } : {}),
 				...(params.from ? { from: params.from } : {}),
+				...(params.size ? { size: params.size } : {}),
 				createdBy: subagent ? `agent:${actor.id}` : "agent",
 				sourceSession: session,
 			},
@@ -163,6 +165,7 @@ export function runBacklog(backlog: Backlog, args: RunParams, options: RunOption
 		priority,
 		tags: params.tags,
 		from: params.from,
+		size: params.size,
 	};
 	if (
 		params.state === undefined &&
@@ -172,7 +175,7 @@ export function runBacklog(backlog: Backlog, args: RunParams, options: RunOption
 		Object.values(fields).every((value) => value === undefined)
 	)
 		throw new Error(
-			`${word} needs something to change: title, goal, why, paths, evidence, plan, state, type, parentId, dependsOn, priority, tags or from.`,
+			`${word} needs something to change: title, goal, why, paths, evidence, plan, state, type, parentId, dependsOn, priority, tags, from, size or steps.`,
 		);
 	// The goal is the done criterion an agent's items always have (`store.add`): a change may replace it, not blank it.
 	if (params.goal !== undefined && !storedText(params.goal))
@@ -195,6 +198,7 @@ export function runBacklog(backlog: Backlog, args: RunParams, options: RunOption
 			...(priority !== undefined ? { priority } : {}),
 			...(params.tags !== undefined ? { tags: params.tags } : {}),
 			...(params.from !== undefined ? { from: params.from.trim() === "" ? null : params.from } : {}),
+			...(params.size !== undefined ? { size: params.size } : {}),
 			...(params.note !== undefined ? { note: params.note } : {}),
 			...(params.close !== undefined ? { close: params.close } : {}),
 		},

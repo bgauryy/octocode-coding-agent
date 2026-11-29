@@ -5,6 +5,8 @@ import type {
 	ConfigEntry,
 	ConfigFilter,
 	ConfigOp,
+	ConfigPreview,
+	ConfigRefused,
 	ConfigResult,
 	ConfigVerb,
 } from "./types.ts";
@@ -13,6 +15,8 @@ export interface ConfigCatalog {
 	/** Every entry the adapters list, narrowed by `filter`, ordered by kind then id. */
 	list(filter?: ConfigFilter): Promise<ConfigEntry[]>;
 	get(id: string): Promise<ConfigEntry | undefined>;
+	/** What a document write would change, without writing; refused for ids whose owner has no preview. */
+	preview(op: ConfigOp): Promise<ConfigPreview | ConfigRefused>;
 	/** Runs one write verb. Never throws for a refusal: the result says why. */
 	apply(op: ConfigOp): Promise<ConfigResult>;
 	/**
@@ -47,6 +51,19 @@ export function createConfigCatalog(ctx: ConfigContext, adapters: readonly Confi
 			.sort((a, b) => a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id));
 	}
 
+	/** What is the same for every owner and every verb: trusted folder for project scope, no file verbs per run. */
+	function gate(op: ConfigOp): ConfigRefused | undefined {
+		const scope = op.scope ?? "global";
+		if (scope === "project" && !ctx.projectTrusted)
+			return refused(
+				op,
+				"This folder is not trusted, so project configuration is refused. Trust it first (/trust, or `octocode trust add`).",
+			);
+		if (scope === "run" && NO_RUN_FORM.includes(op.verb))
+			return refused(op, `"${op.verb}" has no per-run form: it changes a file. Use global or project scope.`);
+		return undefined;
+	}
+
 	return {
 		list,
 		kinds: () => [...new Set(adapters.flatMap((adapter) => adapter.kinds))],
@@ -72,15 +89,17 @@ export function createConfigCatalog(ctx: ConfigContext, adapters: readonly Confi
 				];
 			}
 		},
+		async preview(op) {
+			const refusal = gate(op);
+			if (refusal) return refusal;
+			const adapter = owner(kindOf(op.id));
+			if (!adapter?.preview)
+				return refused(op, `${op.id} has no preview: it is not written through a revisioned document.`);
+			return adapter.preview(op, ctx);
+		},
 		async apply(op) {
-			const scope = op.scope ?? "global";
-			if (scope === "project" && !ctx.projectTrusted)
-				return refused(
-					op,
-					"This folder is not trusted, so project configuration is refused. Trust it first (/trust, or `octocode trust add`).",
-				);
-			if (scope === "run" && NO_RUN_FORM.includes(op.verb))
-				return refused(op, `"${op.verb}" has no per-run form: it changes a file. Use global or project scope.`);
+			const refusal = gate(op);
+			if (refusal) return refusal;
 			const adapter = owner(kindOf(op.id));
 			if (!adapter) {
 				const all = (await list()).map((entry) => entry.id);

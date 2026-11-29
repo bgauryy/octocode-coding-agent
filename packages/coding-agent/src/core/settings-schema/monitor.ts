@@ -14,6 +14,8 @@ export const MONITOR_DEFAULTS = {
 	contextBands: [0.9] as readonly number[],
 	checkInSeconds: 300,
 	idleAgentMinutes: 5,
+	stalledItemMinutes: 20,
+	idleItemGraceMinutes: 10,
 } as const;
 
 /** How a pressure rule runs: `off` evaluates nothing, `shadow` records and publishes without waking and acts on nothing, `on` acts. */
@@ -97,6 +99,16 @@ export const MonitorSettingsProperties = {
 				idleAgentMinutes: number(
 					"Minutes a working agent may make no progress (no model reply or tool event) before the agent responsible for it is told, once per silence: a subagent's parent, or a main session itself (a note and a footer mark). Checked once a minute; an agent waiting on the user, its children or its jobs is excused, and nothing is stopped. 0 turns it off.",
 					MONITOR_DEFAULTS.idleAgentMinutes,
+					0,
+				),
+				stalledItemMinutes: number(
+					"Minutes an ongoing item a running subagent works on may make no progress (no note, step or claim on it, no file the subagent changed, no background job for it) before its coordinator is woken, once per stall. 0 turns it off.",
+					MONITOR_DEFAULTS.stalledItemMinutes,
+					0,
+				),
+				idleItemGraceMinutes: number(
+					"Minutes after a claim before an ongoing item the main session holds, and nothing works on, is named when it settles while other work runs. An item whose latest note names a blocker is never named.",
+					MONITOR_DEFAULTS.idleItemGraceMinutes,
 					0,
 				),
 				pressures: Type.Optional(

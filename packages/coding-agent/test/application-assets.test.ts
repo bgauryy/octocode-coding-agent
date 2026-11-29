@@ -88,4 +88,17 @@ describe("session application assets", () => {
 			expect(assets.get(second.asset!.id)?.data).toBe("YWI=");
 		}
 	});
+	it("shows an attached PDF by name and keeps its bytes out of the display store", () => {
+		const assets = store(true);
+		const [block] = normalizeApplicationMessage(
+			{
+				role: "user",
+				content: [{ type: "document", mimeType: "application/pdf", data: "JVBERi0=", name: "tiny.pdf" }],
+			},
+			"doc",
+			assets,
+		).content!;
+		expect(block).toMatchObject({ type: "media", mimeType: "application/pdf", name: "tiny.pdf" });
+		expect(block && "asset" in block).toBe(false);
+	});
 });

@@ -6,13 +6,14 @@
  * copy, so it sees a record at once and keeps working when the shared store fails; the store (`cooldown-store.ts`, the
  * agent database) shares it with every other process.
  *
- * Keyed by `model.provider` alone. Octocode holds one credential per provider id, so every process on this machine sends a
- * provider's requests with the same key; a custom endpoint is its own provider id in models.json; and providers meter
- * rate limits per account or organization, which several keys can share. A key hash would put credential-derived data
- * in the shared file, and could only be known after auth resolution.
+ * Keyed by `rateKey(model.provider)` (`rate-key.ts`, the builder pacing uses too), the provider alone. Octocode holds one
+ * credential per provider id, so every process on this machine sends a provider's requests with the same account; a
+ * custom endpoint is its own provider id in models.json; and providers meter rate limits per account or organization,
+ * which several keys can share. Readers that gate work before any request (fallbacks, routing, compaction) know the
+ * provider only, and no credential-derived data goes into the shared file.
  */
 
-import { isRateLimitedText, isUsageLimitError } from "@octocodeai/octocode-ai";
+import { type ErrorKind, isRateLimitedText, isUsageLimitError } from "@octocodeai/octocode-ai";
 import { createAbortError, sleepUnlessAborted } from "@octocodeai/octocode-ai/utils/abort";
 import { recordProblem } from "../diagnostics-log.ts";
 import { agentDbCooldownStore, type Cooldown, type CooldownStore } from "./cooldown-store.ts";
@@ -71,8 +72,12 @@ export function nextCooldown(previous: Cooldown | undefined, failure: RateLimitF
 	return { until: Math.max(floor, failure.now + pauseMs), pauseMs };
 }
 
-/** Whether a failed request's text is a rate limit that clears by waiting; a usage or billing limit is final, not a pause. */
-export function coolsDown(errorMessage: string | undefined): boolean {
+/**
+ * Whether a failed request is a rate limit that clears by waiting; a usage or billing limit is final, not a pause. The
+ * adapter's `errorKind` (from the HTTP status and provider code) decides when present; the text only without one.
+ */
+export function coolsDown(errorMessage: string | undefined, errorKind?: ErrorKind): boolean {
+	if (errorKind) return errorKind === "rate_limit";
 	return !!errorMessage && isRateLimitedText(errorMessage) && !isUsageLimitError(errorMessage);
 }
 

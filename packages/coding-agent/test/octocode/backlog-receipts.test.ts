@@ -231,6 +231,9 @@ describe("a done that cites nothing", () => {
 		const reply = await t.call({ op: "done", id: "B1", completion: claimed });
 		expect(reply).toContain(`${receiptId(receipt)}: yarn lint`);
 		expect(reply).toContain("does not name");
+		// The item is already written: the advice is for the next done, never a resend.
+		expect(reply).not.toContain("Resend");
+		expect(reply).toContain("Next time, set completion.receipt");
 		expect(t.store().get("B1")!.completions[0].receipt).toBeUndefined();
 	});
 

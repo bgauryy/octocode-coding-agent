@@ -16,13 +16,13 @@ Opted-in hooks and MCP servers get the same policy as a `bash` command started i
 
 Never inside the sandbox:
 
-| What runs                                                                   | Why                                                                                              |
-| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| Your own `!` commands, and the RPC `bash` command                           | They are yours, not the agent's                                                                  |
-| Octocode itself and its built-in tools (`file` writes, reads, web requests) | They run in the Octocode process; [permissions](permissions.md) decide them                      |
-| Hooks and stdio MCP servers without `"sandbox": true`                       | They run with your rights, as [hooks](hooks.md) and [MCP servers](mcp-reference.md) describe     |
-| External agents (Claude Code, Codex, Gemini, Cursor, OpenCode)              | Each runs under its own CLI's controls ([external runners](subagents.md#external-runners)) |
-| The subagent processes themselves                                           | Only the commands they run are sandboxed                                                         |
+| What runs                                                                   | Why                                                                                          |
+| --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| Your own `!` commands, and the RPC `bash` command                           | They are yours, not the agent's                                                              |
+| Octocode itself and its built-in tools (`file` writes, reads, web requests) | They run in the Octocode process; [permissions](permissions.md) decide them                  |
+| Hooks and stdio MCP servers without `"sandbox": true`                       | They run with your rights, as [hooks](hooks.md) and [MCP servers](mcp-reference.md) describe |
+| External agents (Claude Code, Codex, Gemini, Cursor, OpenCode)              | Each runs under its own CLI's controls ([external runners](subagents.md#external-runners))   |
+| The subagent processes themselves                                           | Only the commands they run are sandboxed                                                     |
 
 ## How it works
 

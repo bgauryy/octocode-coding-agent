@@ -13,6 +13,7 @@ import { Type } from "typebox";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { streamSimple } from "../src/compat.ts";
 import { getBuiltinModel } from "../src/providers/all.ts";
+import { providerModel } from "./provider-models.ts";
 import type { AssistantMessage, CacheRetention, Message, Model, StreamOptions, SystemMessage } from "../src/types.ts";
 import { normalizeContext, type TranscriptContext } from "../src/utils/transcript.ts";
 
@@ -280,7 +281,7 @@ const ROWS: Row[] = [
 	},
 	{
 		name: "cloudflare-workers-ai (implicit)",
-		model: () => getBuiltinModel("cloudflare-workers-ai", "@cf/deepseek-ai/deepseek-v4-flash-0731"),
+		model: () => providerModel("cloudflare-workers-ai"),
 		apiKey: "test-key",
 		implicit: true,
 		tools: (payload) => payload.tools,

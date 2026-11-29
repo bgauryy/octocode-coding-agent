@@ -8,7 +8,7 @@ import { createSessionState } from "../../src/core/session-manager/state.ts";
 import { loadEntriesFromFile } from "../../src/core/session-manager/storage.ts";
 import { upgradeOpenedSession } from "../../src/core/session-manager/upgrade-file.ts";
 import { upgradeSessionEntries } from "../../src/core/session-manager/upgrade.ts";
-import { CONTEXT_NOTICE_TYPE, RUNNING_WORK_TYPE } from "../../src/core/state-notices.ts";
+import { CONTEXT_NOTICE_TYPE, RUNNING_WORK_TYPE } from "@octocodeai/octocode-contracts";
 
 let dir = "";
 beforeEach(() => {

@@ -10,7 +10,7 @@ import data from "../native/harness.json" with { type: "json" };
 const Names = Type.Array(Type.String({ minLength: 1 }), { uniqueItems: true });
 
 /** The named tool sets every child launch is built from (`subagents/core-tools.ts`). */
-export const ToolSetsSchema = Type.Object(
+const ToolSetsSchema = Type.Object(
 	{
 		core: Names,
 		shell: Names,
@@ -22,7 +22,7 @@ export const ToolSetsSchema = Type.Object(
 );
 
 /** What a child started without a role gets where a role's front matter would decide. */
-export const GeneralDefaultsSchema = Type.Object(
+const GeneralDefaultsSchema = Type.Object(
 	{
 		catalog: Names,
 		mcpDefer: Type.Array(Type.String({ minLength: 1 }), { uniqueItems: true }),
@@ -30,14 +30,42 @@ export const GeneralDefaultsSchema = Type.Object(
 	{ additionalProperties: false },
 );
 
-/** One agent's entry. `enabled: false` removes the agent from the roles a coordinator may start. */
-export const AgentEntrySchema = Type.Object(
-	{ enabled: Type.Optional(Type.Boolean()) },
+const Roles = Type.Array(Type.String({ minLength: 1 }), { uniqueItems: true });
+
+/**
+ * One agent's entry. `enabled: false` removes the agent from the roles a coordinator may start. The other fields are what
+ * a bundled role's front matter and the default MCP config used to author: they are read for a bundled agent only, a
+ * custom profile file keeps its own.
+ * - `tools`, `excludeTools`: the profile's tool selection (names, or `+name` and `-name` entries on the defaults).
+ * - `model`, `thinking`: a tier (`small`, `medium`, `large`) or a model, and its thinking level.
+ * - `skills.list`: the skills its `skill` tool lists (`[]` lists none); `skills.preload`: skills inlined in its role prompt.
+ * - `mcp.servers`: servers it runs with their default tools, or `mcp.tools`: MCP tool names, patterns or server names it
+ *   gains (one of the two); `mcp.defer`: the MCP tool roles it defers.
+ */
+const AgentEntrySchema = Type.Object(
+	{
+		enabled: Type.Optional(Type.Boolean()),
+		tools: Type.Optional(Names),
+		excludeTools: Type.Optional(Names),
+		model: Type.Optional(Type.String({ minLength: 1 })),
+		thinking: Type.Optional(Type.String({ pattern: "^(off|minimal|low|medium|high|xhigh|max)$" })),
+		skills: Type.Optional(
+			Type.Object({ list: Type.Optional(Names), preload: Type.Optional(Names) }, { additionalProperties: false }),
+		),
+		mcp: Type.Optional(
+			Type.Object(
+				{ servers: Type.Optional(Names), tools: Type.Optional(Names), defer: Type.Optional(Roles) },
+				{ additionalProperties: false },
+			),
+		),
+	},
 	{ additionalProperties: false },
 );
 
+export type AgentEntry = Static<typeof AgentEntrySchema>;
+
 /** One scope's harness document. */
-export const HarnessDocumentSchema = Type.Object(
+const HarnessDocumentSchema = Type.Object(
 	{
 		version: Type.Literal(1),
 		toolSets: ToolSetsSchema,
@@ -48,6 +76,31 @@ export const HarnessDocumentSchema = Type.Object(
 );
 
 export type HarnessDocument = Static<typeof HarnessDocumentSchema>;
+
+/**
+ * A workspace or global document: only the fields that scope overrides. Unknown keys are refused, so a document can
+ * never carry approval, trust or review state (those live in the permission and review stores).
+ */
+const HarnessScopeDocumentSchema = Type.Object(
+	{
+		version: Type.Literal(1),
+		toolSets: Type.Optional(Type.Partial(ToolSetsSchema, { additionalProperties: false })),
+		general: Type.Optional(Type.Partial(GeneralDefaultsSchema, { additionalProperties: false })),
+		agents: Type.Optional(Type.Record(Type.String({ minLength: 1 }), AgentEntrySchema)),
+	},
+	{ additionalProperties: false },
+);
+
+export type HarnessScopeDocument = Static<typeof HarnessScopeDocumentSchema>;
+
+/** Check one scope's document; a malformed one throws an error naming every bad path. */
+export function parseHarnessScopeDocument(value: unknown, source: string): HarnessScopeDocument {
+	if (Value.Check(HarnessScopeDocumentSchema, value)) return value;
+	const problems = [...Value.Errors(HarnessScopeDocumentSchema, value)].map(
+		(error) => `${error.instancePath || "/"}: ${error.message}`,
+	);
+	throw new Error(`Invalid harness configuration (${source}): ${problems.join("; ")}`);
+}
 
 /** Check a harness document against its schema; a malformed one throws an error naming every bad path. */
 export function parseHarnessDocument(value: unknown, source: string): HarnessDocument {

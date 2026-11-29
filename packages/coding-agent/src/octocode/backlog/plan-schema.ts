@@ -9,6 +9,9 @@ import { undeclaredListFields, listFields } from "./tool-list.ts";
 /** The states `add` and `edit` set. `done` takes a completion, which is `backlog`'s `done`. */
 const PLAN_STATES = ["backlog", "todo", "ongoing"] as const;
 
+/** The sizes `add` and `edit` set: `standard` clears `quick`. */
+const PLAN_SIZES = ["quick", "standard"] as const;
+
 const text = (description: string) => ({ type: "string", description });
 const list = (description: string) => ({ type: "array", items: { type: "string" }, description });
 
@@ -42,6 +45,8 @@ const ITEM = {
 		description: "default backlog; an epic follows its items",
 	},
 	note: text("appended note; a reopen needs one"),
+	size: { type: "string", enum: [...PLAN_SIZES], description: "quick: small, one done, no claim" },
+	steps: list("step goals, in order; edit appends"),
 };
 
 /** The item fields by name, for a call that writes one beside `items` or sends one as a list filter. */

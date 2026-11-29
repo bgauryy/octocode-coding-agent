@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { STALL_MINUTES, StallTracker } from "../../src/octocode/graph/stall.ts";
-import { stalledItemAttention, stalledItemsText } from "../../src/octocode/monitor/attention/stalled-items.ts";
+import {
+	stalledItemAttention,
+	stalledItemMinutes,
+	stalledItemsText,
+} from "../../src/octocode/monitor/attention/stalled-items.ts";
 import { type StallSources, stallSubjects } from "../../src/octocode/subagents/stalled-items.ts";
 
 const MIN = 60_000;
@@ -24,6 +28,17 @@ describe("stalled delegated items", () => {
 		expect(tracker.check(subject(30 * MIN), 40 * MIN)).toEqual([]);
 		expect(tracker.check(subject(30 * MIN), 50 * MIN).map((alert) => alert.level)).toEqual(["replan"]);
 		expect(tracker.check(subject(60 * MIN), 90 * MIN)).toEqual([]);
+	});
+
+	it("reads its limit from monitor.stalledItemMinutes at each check; 0 turns it off", () => {
+		expect(stalledItemMinutes({ monitor: { stalledItemMinutes: 5 } })).toBe(5);
+		expect(stalledItemMinutes({ monitor: { stalledItemMinutes: -1 } })).toBe(STALL_MINUTES);
+		expect(stalledItemMinutes(undefined)).toBe(STALL_MINUTES);
+		let limit = 5;
+		const tracker = new StallTracker(() => limit);
+		expect(tracker.check(subject(0), 5 * MIN).map((alert) => alert.level)).toEqual(["stall"]);
+		limit = 0;
+		expect(new StallTracker(() => limit).check(subject(0), 500 * MIN)).toEqual([]);
 	});
 
 	it("forgets an item that left the watch list, so a later delegation starts over", () => {

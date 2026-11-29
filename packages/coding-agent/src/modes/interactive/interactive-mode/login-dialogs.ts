@@ -65,7 +65,7 @@ export async function completeProviderAuthentication(
 		);
 	}
 	// The picker owns its bounded catalog refresh and cancellation. Connecting never silently changes the default.
-	connected.showModelSelector(`${providerId}/`);
+	void connected.showModelSelector(`${providerId}/`);
 }
 
 export function showAmbientAuthDialog(

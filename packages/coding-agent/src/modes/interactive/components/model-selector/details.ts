@@ -4,6 +4,7 @@ import { activeRates, type Model, type ProviderPlan } from "@octocodeai/octocode
 import { billedText } from "../../../../core/agent-session/fallback-switch.ts";
 import type { ModelRuntime } from "../../../../core/model-runtime.ts";
 import { plainText } from "../styled-line.ts";
+import { contextCapNote } from "./context-cap.ts";
 
 /** The route a provider of this kind is reached by, as /providers shows it; none while the kind is unknown. */
 function routeLabel(kind: string | undefined): string | undefined {
@@ -64,12 +65,14 @@ export function modelDetails(
 				.map(([tier, seconds]) => `${tier} ${seconds}s`)
 				.join(", ")
 		: "lifetime unspecified";
+	const cap = contextCapNote(model);
 	return [
 		`ID: ${plainText(model.provider)}/${plainText(model.id)}`,
 		`Model Name: ${plainText(model.name)} · Provider: ${plainText(model.provider)}${kind ? ` (${plainText(kind)})` : ""} · Route: ${routeLabel(kind) ?? "unknown"}`,
 		`Billing: ${billingText(kind, billing, yourPrice)}`,
 		`${yourPrice ? "Base USD/M tokens (your price)" : "Catalog base USD/M tokens"}: input ${rate(cost.input)} · output ${rate(cost.output)} · cache read ${rate(cost.cacheRead)} · cache write ${rate(cost.cacheWrite)}`,
 		`Context ${model.contextWindow.toLocaleString("en-US")} · Max output ${model.maxTokens.toLocaleString("en-US")} · Thinking ${model.reasoning ? "supported (/effort)" : "unavailable"}`,
+		...(cap ? [cap] : []),
 		`Image input: ${model.input.includes("image") ? "supported" : "not configured"}`,
 		`Cache: ${cache}${cost.tiers?.length ? ` · Pricing tiers above ${cost.tiers.map((tier) => tier.inputTokensAbove.toLocaleString("en-US")).join(" / ")} input tokens` : ""}. Account and service-tier billing may differ.`,
 	]

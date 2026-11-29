@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { MemoryFileRef } from "../../permission/memory-files.ts";
-import { gitSync } from "../../../utils/git-command.ts";
+import { GitError, git } from "../../../utils/git-run.ts";
 import { workspaceGit } from "../../../utils/git-repository.ts";
 
 /**
@@ -15,14 +15,16 @@ export function ensureMemoryDir(file: MemoryFileRef): void {
 }
 
 /** Whether git tracks the workspace file: then it is repository content, labeled and never written by Octocode. */
-export function trackedByGit(file: MemoryFileRef): boolean {
+export async function trackedByGit(file: MemoryFileRef): Promise<boolean> {
 	if (file.scope !== "workspace" || !workspaceGit(file.root)) return false;
 	try {
-		gitSync(file.root, ["ls-files", "--error-unmatch", "--", path.relative(file.root, file.path)], { timeoutMs: 2000 });
+		await git(file.root, ["ls-files", "--error-unmatch", "--", path.relative(file.root, file.path)], {
+			timeoutMs: 2000,
+		});
 		return true;
 	} catch (error) {
 		// `ls-files --error-unmatch` exits 1 for an untracked path; a timeout or a missing git is a real failure.
-		if ((error as { status?: number }).status === 1) return false;
+		if (error instanceof GitError && error.exitCode === 1) return false;
 		throw error;
 	}
 }

@@ -22,6 +22,7 @@ import {
 	templateModelEntries,
 	templateModels,
 } from "../../../core/provider-templates/models.ts";
+import { probeTemplateToolSupport } from "../../../core/provider-templates/tool-support.ts";
 import { removeTemplateKey, saveTemplateKey } from "../../../core/provider-templates/key-store.ts";
 import { PROVIDER_TEMPLATES, type ProviderTemplate } from "../../../core/provider-templates/templates.ts";
 import { type Catalog, providerListing } from "../../../core/model-catalog/index-shape.ts";
@@ -240,6 +241,8 @@ export async function showProviderTemplates(
 		if (!configured) return cancelled();
 		models = configured;
 	}
+	// A local server that reports a model without tool calling gets it flagged, so agent turns explain instead of 400.
+	models = await probeTemplateToolSupport(template, templateBaseUrl(template, serverHost), models);
 	const choice = await chooseKey(ui, template, keychain);
 	if (!choice) return cancelled();
 	const directory = runtime.getConfigurationDirectory();

@@ -1,4 +1,11 @@
-import type { AssistantMessage, ImageContent, Message, TextContent, ToolResultMessage } from "../../types.ts";
+import type {
+	AssistantMessage,
+	DocumentContent,
+	ImageContent,
+	Message,
+	TextContent,
+	ToolResultMessage,
+} from "../../types.ts";
 import { sanitizeSurrogates } from "../../utils/sanitize-unicode.ts";
 import { splitErrorToolResultImages } from "../transform-messages.ts";
 
@@ -31,14 +38,16 @@ function withoutEmptyKeys(value: unknown): unknown {
 	return value;
 }
 
-function userContent(content: string | (TextContent | ImageContent)[]): (TextContent | ImageContent)[] {
+function userContent(
+	content: string | (TextContent | ImageContent | DocumentContent)[],
+): (TextContent | ImageContent | DocumentContent)[] {
 	if (typeof content === "string") return [nonBlank(content) ?? emptyText()];
-	const kept: (TextContent | ImageContent)[] = [];
+	const kept: (TextContent | ImageContent | DocumentContent)[] = [];
 	for (const block of content) {
 		if (block.type === "text") {
 			const text = nonBlank(block.text);
 			if (text) kept.push(text);
-		} else if (block.type === "image") kept.push(block);
+		} else if (block.type === "image" || block.type === "document") kept.push(block);
 	}
 	return kept.length > 0 ? kept : [emptyText()];
 }

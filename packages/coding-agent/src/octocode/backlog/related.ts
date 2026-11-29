@@ -17,6 +17,8 @@ export interface Related {
 	agent?: string;
 	/** The paths shared, for an overlap or a reservation. */
 	paths?: string[];
+	/** Epic progress when the changed item belongs to an epic: how many siblings are done. */
+	epicProgress?: { epic: string; done: number; total: number };
 }
 
 /** What `related` reads of the board, the waits and the reservations; each call is one listing. */
@@ -24,8 +26,10 @@ export interface RelatedView {
 	item(ref: string): Item | undefined;
 	/** Items whose `dependsOn` names `ref`. */
 	dependents(ref: string): Item[];
-	/** The items of epic `parent`. */
+	/** The open items of epic `parent`. */
 	children(parent: string): Item[];
+	/** All items of epic `parent`, including done ones (for progress counts). */
+	childrenAll(parent: string): Item[];
 	/** Every ongoing item. */
 	ongoing(): Item[];
 	/** The sessions with an active `wait` on any of `refs`. */
@@ -58,7 +62,22 @@ export function related(change: BacklogChange, view: RelatedView): Related[] {
 		for (const dependent of view.dependents(change.ref)) if (dependent.type !== "epic") holder(dependent, "dependent");
 	if (ended || change.kind === "claimed") {
 		const parent = change.parent ?? item?.parentId;
-		if (parent) for (const sibling of view.children(parent)) if (sibling.ref !== change.ref) holder(sibling, "sibling");
+		if (parent) {
+			const all = view.childrenAll(parent);
+			const progress = ended
+				? { epic: parent, done: all.filter((s) => s.state === "done").length, total: all.length }
+				: undefined;
+			for (const sibling of view.children(parent)) {
+				if (sibling.ref === change.ref) continue;
+				if (!sibling.assignee || !OPEN.has(sibling.state) || sibling.closed) continue;
+				found.push({
+					relation: "sibling",
+					ref: sibling.ref,
+					session: sibling.assignee,
+					...(progress ? { epicProgress: progress } : {}),
+				});
+			}
+		}
 	}
 	if (claimsPaths(change)) {
 		const paths = change.paths.length > 0 ? change.paths : (item?.paths ?? []);

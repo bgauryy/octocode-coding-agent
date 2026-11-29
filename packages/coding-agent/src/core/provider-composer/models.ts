@@ -72,6 +72,7 @@ export function applyModelOverride(model: Model<Api>, override: ModelsJsonModelO
 		...model,
 		name: override.name ?? model.name,
 		reasoning: override.reasoning ?? model.reasoning,
+		...(override.tools !== undefined ? { tools: override.tools } : {}),
 		thinkingLevelMap: override.thinkingLevelMap
 			? { ...model.thinkingLevelMap, ...override.thinkingLevelMap }
 			: model.thinkingLevelMap,
@@ -205,6 +206,7 @@ function modelFromJson(
 		samplingParams: definition.samplingParams ?? known?.samplingParams,
 		samplingParamsByThinkingLevel: definition.samplingParamsByThinkingLevel ?? known?.samplingParamsByThinkingLevel,
 		headers: undefined,
+		...(definition.tools !== undefined ? { tools: definition.tools } : {}),
 		...(providerConfig.profile ? { profile: providerConfig.profile } : {}),
 		compat,
 	};
@@ -277,6 +279,7 @@ export function applyModelsJson(
 		!config.profile &&
 		config.requestsPerMinute === undefined &&
 		config.requestsPerMinuteShared === undefined &&
+		config.rateGroup === undefined &&
 		config.tokensPerMinute === undefined &&
 		!hasOverrides &&
 		!config.apiKey &&

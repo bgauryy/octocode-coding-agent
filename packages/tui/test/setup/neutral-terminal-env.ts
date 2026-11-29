@@ -13,6 +13,9 @@ const TERMINAL_IDENTITY = [
 	"KITTY_WINDOW_ID",
 	"WEZTERM_PANE",
 	"ITERM_SESSION_ID",
+	// VS Code's integrated terminal sets these even when TERM_PROGRAM is cleared; terminal-host reads them.
+	"VSCODE_IPC_HOOK_CLI",
+	"VSCODE_GIT_IPC_HANDLE",
 	"LC_ALL",
 	"LC_CTYPE",
 ];

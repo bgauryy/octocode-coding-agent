@@ -60,6 +60,8 @@ export class BrowserConnection {
 		const socket = new WebSocket(location.origin.replace(/^http/, "ws") + scopedRoute(WORKSPACE_ROUTES.live));
 		this.socket = socket;
 		let retiring = false;
+		// A resync retires the socket after the server answered; it must not count as a close before any frame.
+		let resynced = false;
 		const retire = (code?: number) => {
 			if (socket !== this.socket || this.closed) return;
 			retiring = true;
@@ -93,6 +95,7 @@ export class BrowserConnection {
 			} else if (message.type === "application") {
 				const result = this.stream.accept(message.data);
 				if (result === "resync") {
+					resynced = true;
 					this.observer.status("Refreshing session state…");
 					retire();
 				} else if (result === "invalid") {
@@ -133,7 +136,7 @@ export class BrowserConnection {
 		socket.onclose = (event) => {
 			if (this.closed || socket !== this.socket) return;
 			// A connection that delivered a frame resets the count; one closed before any frame adds to it.
-			this.silentCloses = this.authenticated ? 0 : this.silentCloses + 1;
+			this.silentCloses = this.authenticated || resynced ? 0 : this.silentCloses + 1;
 			this.socket = undefined;
 			this.authenticated = false;
 			this.observer.status(

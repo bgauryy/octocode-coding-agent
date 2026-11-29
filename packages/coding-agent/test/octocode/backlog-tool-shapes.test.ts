@@ -240,7 +240,7 @@ describe("A: completion in the light shape", () => {
 				id: "B2",
 				completion: { summary: "x", verification: "Failed: 2 tests red" },
 			}),
-		).rejects.toThrow(/only with verification passed or not_applicable, not failed/);
+		).rejects.toThrow(/only with a check that passed, ran or does not apply, not failed/);
 	});
 
 	it("still takes the stored shape", async () => {
@@ -447,5 +447,55 @@ describe("a call in the shape backlog had before backlogPlan", () => {
 			status: "completed",
 		});
 		expect(shown).toMatchObject({ title: "Backlog", summary: "B2 → ongoing · second" });
+	});
+});
+
+describe("the declarations stay short and the rest stays accepted", () => {
+	it("declares no version on backlog, and still checks one a call sends", async () => {
+		const { text, tool } = await setup();
+		expect(Object.keys(tool.parameters.properties)).not.toContain("version");
+		await expect(text({ op: "claim", id: "B1", goal: "first done", version: 9 })).rejects.toThrow(/version/);
+		await text({ op: "claim", id: "B1", goal: "first done", version: 1 });
+	});
+
+	it("declares only get, note and step, with id and note, to a child, and still names the coordinator on other ops", async () => {
+		const fake = fakeHost();
+		registerBacklog(fake.api, { commands: new Subcommands(), isSubagent: true });
+		const child = fake.tools.get("backlog");
+		const properties = child.parameters.properties as Record<string, { enum?: string[] }>;
+		expect(Object.keys(properties)).toEqual(["op", "id", "note"]);
+		expect(properties.op.enum).toEqual(["get", "note", "step"]);
+		const args = validateToolArguments(child, {
+			type: "toolCall",
+			id: "t",
+			name: "backlog",
+			arguments: { reason: "r", op: "done", id: "B1", completion: { summary: "s", verification: "passed: x" } },
+		});
+		expect(args).toMatchObject({ op: "done" });
+	});
+
+	it("names underEpic as a top-level list filter in the backlogPlan description", async () => {
+		const fake = fakeHost();
+		registerBacklog(fake.api, { commands: new Subcommands(), isSubagent: false });
+		expect(fake.tools.get("backlogPlan").description).toMatch(/filters \([^)]*underEpic[^)]*\) go top-level/);
+	});
+});
+
+describe("steps given with a backlogPlan entry", () => {
+	it("adds them as T-steps under the new item, and an edit appends more; lines show done/total", async () => {
+		const { text } = await setup();
+		const added = await text({
+			op: "add",
+			items: [{ title: "Split", goal: "split done", why: "user", state: "todo", steps: ["write test", "fix"] }],
+		});
+		expect(added).toMatch(/Steps added: T1, T2 \(0\/2 done\)/);
+		expect(await text({ op: "edit", items: [{ id: "B4", steps: ["document"] }] })).toMatch(
+			/Steps added: T3 \(0\/3 done\)/,
+		);
+		const listed = await text({ op: "list", ids: ["B4"] });
+		expect(listed).toContain("(steps 0/3)");
+		await expect(text({ op: "add", items: [{ title: "x", goal: "g", why: "w", steps: [""] }] })).rejects.toThrow(
+			/steps takes step goals/,
+		);
 	});
 });

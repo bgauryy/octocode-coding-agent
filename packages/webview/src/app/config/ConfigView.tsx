@@ -23,6 +23,7 @@ import type { AddMcp } from "./McpAddForm.tsx";
 import { type HarnessApi, HarnessPanel } from "./HarnessPanel.tsx";
 import { type RunnersApi, RunnersPanel } from "./RunnersPanel.tsx";
 import { type SecurityApi, SecurityPanel } from "./SecurityPanel.tsx";
+import { type ResearchApi, ResearchPanel } from "./ResearchPanel.tsx";
 import { type ToolsApi, ToolsPanel } from "./ToolsPanel.tsx";
 import type { SaveCredential } from "./CredentialEditor.tsx";
 import { ProviderTestProvider, TestAll, type TestProviders } from "./ProviderTest.tsx";
@@ -243,6 +244,8 @@ export interface ConfigViewProps {
 	mcpAddStatus?: McpAddStatus;
 	/** Lists each tool's exposure state and pins one tool; used only when the host says the connection is `writable`. */
 	tools?: ToolsApi;
+	/** Lists and changes the octocode-mcp research settings; used only when the host says the connection is `writable`. */
+	research?: ResearchApi;
 	/** Repositories that can be chosen as the workspace whose trust and settings file are shown. */
 	repos?: readonly { id: string; name: string }[];
 	/** The panel to scroll to once loaded (`#settings?section=providers`). */
@@ -268,6 +271,7 @@ export function ConfigView(props: ConfigViewProps) {
 		addMcp,
 		mcpAddStatus,
 		tools,
+		research,
 		repos,
 		section,
 	} = props;
@@ -389,6 +393,7 @@ export function ConfigView(props: ConfigViewProps) {
 			<RunnersPanel api={snapshot.writable ? runners : undefined} reloadKey={key} />
 			<SecurityPanel api={snapshot.writable ? security : undefined} repoId={repoId} reloadKey={key} />
 			<ToolsPanel api={snapshot.writable ? tools : undefined} repoId={repoId} reloadKey={key} />
+			<ResearchPanel api={snapshot.writable ? research : undefined} repoId={repoId} reloadKey={key} />
 			<Workspace workspace={snapshot.workspace} repos={repos} repoId={repoId} onRepo={setRepoId} />
 		</div>
 	);

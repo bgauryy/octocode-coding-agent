@@ -120,8 +120,9 @@ Helpers take an optional `env`. The tmux queries run `tmux` synchronously with a
 - `detectMultiplexer()`: `"tmux"`, `"screen"`, `"zellij"` or `null`; session markers (`TMUX`, `STY`, `ZELLIJ`) win over the `TERM` prefix. `hasTmuxSession()` needs `TMUX`.
 - `paneTarget()`: `TMUX_PANE` or `undefined`.
 - `tmuxExec(args, options?)`: async; rejects with `tmux failed: <stderr>` or the abort reason after a 5 s default timeout. `tmuxGlobalOption(name)` returns the option or `undefined`.
-- `tmuxClientTerminalNames()`: attached emulators, best first (`kitty(0.35.2)` gives `kitty`); `[]` when unanswered, not cached. `tmuxClientTermFeatures()` must include `hyperlinks` for OSC 8.
-- `tmuxPaneAllowsPassthrough()`: `allow-passthrough` is `on` or `all`, or tmux is older than 3.3. `wrapTmuxPassthrough(payload)` doubles every ESC in an `ESC P tmux; ... ESC \` envelope; wrap only when allowed, or tmux drops it.
+- `primeTmuxCaches(env?)`: async; queries tmux once and fills the caches the synchronous readers below use. Interactive startup awaits it before the UI starts.
+- `tmuxClientTerminalNames()`: attached emulators, best first (`kitty(0.35.2)` gives `kitty`). Reads the cache and never runs tmux; a cold read returns `[]` and starts one background query. `tmuxClientTermFeatures()` must include `hyperlinks` for OSC 8.
+- `tmuxPaneAllowsPassthrough()`: `allow-passthrough` is `on` or `all`, or tmux is older than 3.3. Reads the cache; a cold read returns `false` and starts one background query. `tmuxPaneAllowsPassthroughAsync(env?)` waits for the answer. `wrapTmuxPassthrough(payload)` doubles every ESC in an `ESC P tmux; ... ESC \` envelope; wrap only when allowed, or tmux drops it.
 - `resetMultiplexerCache()` clears caches.
 
 ### Images in tmux

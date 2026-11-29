@@ -20,5 +20,102 @@
 		],
 		"mcpDefer": ["readOnly"]
 	},
-	"agents": {}
+	"agents": {
+		"implementer": {
+			"model": "medium",
+			"thinking": "medium",
+			"skills": {
+				"list": [
+					"octocode-local-research",
+					"octocode-github-research",
+					"octocode-clasify",
+					"octocode-debugging",
+					"octocode-engineer",
+					"octocode-test-plan",
+					"octocode-clean-agentic-code",
+					"octocode-documentation"
+				],
+				"preload": []
+			},
+			"mcp": {
+				"servers": ["octocode"]
+			}
+		},
+		"researcher": {
+			"model": "small",
+			"thinking": "medium",
+			"skills": {
+				"list": ["octocode-local-research", "octocode-github-research", "octocode-clasify", "octocode-debugging"],
+				"preload": []
+			},
+			"mcp": {
+				"servers": ["octocode"]
+			}
+		},
+		"reviewer": {
+			"model": "medium",
+			"thinking": "medium",
+			"skills": {
+				"list": [
+					"octocode-code-review",
+					"octocode-local-research",
+					"octocode-github-research",
+					"octocode-critical-thinking"
+				],
+				"preload": []
+			},
+			"mcp": {
+				"servers": ["octocode"]
+			}
+		},
+		"lean": {
+			"tools": ["bash", "file", "web", "coordinate", "sendMessage"],
+			"model": "small",
+			"thinking": "low",
+			"mcp": {
+				"servers": []
+			}
+		},
+		"browser": {
+			"tools": ["web"],
+			"model": "small",
+			"thinking": "low",
+			"skills": {
+				"list": [],
+				"preload": []
+			},
+			"mcp": {
+				"tools": [
+					"mcp__browser__open",
+					"mcp__browser__group",
+					"mcp__browser__cleanup",
+					"mcp__browser__targets",
+					"mcp__browser__run",
+					"mcp__browser__cdp",
+					"mcp__browser__protocol",
+					"mcp__browser__schema",
+					"mcp__browser__query",
+					"mcp__browser__skill",
+					"mcp__octocode__*"
+				]
+			}
+		},
+		"desktop": {
+			"excludeTools": ["bash"],
+			"model": "small",
+			"thinking": "low",
+			"skills": {
+				"list": [],
+				"preload": []
+			},
+			"mcp": {
+				"tools": ["mcp__desktop__*", "mcp__browser__*", "mcp__octocode__*"]
+			}
+		},
+		"general": {
+			"mcp": {
+				"servers": ["octocode"]
+			}
+		}
+	}
 }

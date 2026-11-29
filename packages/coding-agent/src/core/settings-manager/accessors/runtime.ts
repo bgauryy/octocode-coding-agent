@@ -4,7 +4,7 @@ import { builtInCompactionSettings } from "../../compaction/settings.ts";
 import { DEFAULT_HTTP_IDLE_TIMEOUT_MS } from "../../http-dispatcher.ts";
 import { limitsModelKey, type ResolvedLimits, resolveLimits } from "../../limits.ts";
 import { FALLBACK_ON_CLASSES, type FallbackOnClass, SETTINGS_DEFAULTS } from "../../settings-defaults.ts";
-import type { CacheWarmingMode, Settings } from "../../settings-schema.ts";
+import type { CacheWarmingMode } from "../../settings-schema.ts";
 import type { SmartRouterOptions } from "../../smart-router/index.ts";
 import type { CompactionPolicyModel, RetrySettings, RuntimeSettingsApi } from "../api/runtime.ts";
 import { CACHE_WARMING_MODES } from "../constants.ts";
@@ -185,14 +185,19 @@ export abstract class RuntimeSettingsAccessors extends ModelSettingsAccessors im
 		};
 	}
 
+	private userRequestsPerMinute(): number | undefined {
+		// A project value never reaches `settings` (`mergeScopedSettings`).
+		const limit = this.settings.requestsPerMinute;
+		return typeof limit === "number" && Number.isInteger(limit) && limit >= 0 ? limit : undefined;
+	}
+
 	getRequestsPerMinute(): number {
-		// An invalid merged (project or override) value falls back to the global one, not past it to the default.
-		const valid = (limit: unknown): limit is number =>
-			typeof limit === "number" && Number.isInteger(limit) && limit >= 0;
-		return (
-			[this.settings.requestsPerMinute, this.globalSettings.requestsPerMinute].find(valid) ??
-			SETTINGS_DEFAULTS.requestsPerMinute
-		);
+		return this.userRequestsPerMinute() ?? SETTINGS_DEFAULTS.requestsPerMinute;
+	}
+
+	/** Whether the user set `requestsPerMinute`, rather than the product default applying. */
+	hasRequestsPerMinute(): boolean {
+		return this.userRequestsPerMinute() !== undefined;
 	}
 
 	getRequestsPerMinuteShared(): number | undefined {
@@ -200,15 +205,11 @@ export abstract class RuntimeSettingsAccessors extends ModelSettingsAccessors im
 		return typeof limit === "number" && Number.isInteger(limit) && limit >= 0 ? limit : undefined;
 	}
 
-	setRequestsPerMinute(scope: "global" | "project", limit: number | undefined): void {
+	setRequestsPerMinute(limit: number | undefined): void {
 		if (limit !== undefined && (!Number.isInteger(limit) || limit < 0))
 			throw new RangeError("requestsPerMinute must be an integer of 0 or more");
-		const update = (settings: Settings) => {
-			if (limit === undefined) delete settings.requestsPerMinute;
-			else settings.requestsPerMinute = limit;
-		};
-		if (scope === "project") return this.updateProjectSettings("requestsPerMinute", update);
-		update(this.globalSettings);
+		if (limit === undefined) delete this.globalSettings.requestsPerMinute;
+		else this.globalSettings.requestsPerMinute = limit;
 		this.markModified("requestsPerMinute");
 		this.save();
 	}

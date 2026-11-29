@@ -5,6 +5,7 @@ import { sanitizeSurrogates } from "../../utils/sanitize-unicode.ts";
 import { getSystemMessageText, renderSystemMessageUpdate } from "../../utils/text.ts";
 import { resolveTranscriptTools, type TranscriptContext } from "../../utils/transcript.ts";
 import { resolveToolLoadingMode } from "../../utils/tool-loading.ts";
+import { documentPart } from "./document-part.ts";
 import { convertTools } from "../openai-completions/tools.ts";
 import { transformMessages } from "../transform-messages.ts";
 import { sanitizeToolCallId } from "../tool-call-id.ts";
@@ -67,7 +68,9 @@ export function completionsMessages(model: Model<"openai-completions">, context:
 							? part.text
 								? [{ type: "text" as const, text: sanitizeSurrogates(part.text) }]
 								: []
-							: [{ type: "image" as const, image: part.data, mediaType: part.mimeType }],
+							: part.type === "document"
+								? [documentPart(part)]
+								: [{ type: "image" as const, image: part.data, mediaType: part.mimeType }],
 					);
 					if (content.length) result.push({ role: "user", content });
 				}

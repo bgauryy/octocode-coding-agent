@@ -13,6 +13,8 @@ export type ProviderManagerHost = Pick<
 	| "showApiKeyLoginDialog"
 	| "showAmbientAuthDialog"
 	| "showModelSelector"
+	| "showModelsSelector"
+	| "handleThinkingCommand"
 	| "showStatus"
 	| "showError"
 	| "showWarning"

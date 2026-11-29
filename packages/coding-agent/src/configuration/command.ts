@@ -1,4 +1,5 @@
 import { parseMcpAddArgs } from "../../../mcp/src/api.ts";
+import { agentDefinitionLines, agentState, isAgentSpec } from "./agent-lines.ts";
 import type { ConfigCatalog } from "./catalog.ts";
 import type { AppliesWhen, ConfigEntry, ConfigOp, ConfigResult, ConfigScope } from "./types.ts";
 
@@ -68,6 +69,7 @@ export const appliesText = (when: AppliesWhen): string => APPLIES[when];
 
 const stateText = (entry: ConfigEntry): string => {
 	if (entry.state) return entry.state;
+	if (isAgentSpec(entry.value)) return agentState(entry.value);
 	if (entry.valueType.type === "toggle") return entry.value === false ? "off" : "on";
 	if (entry.value === undefined) return "(unset)";
 	return typeof entry.value === "string" ? entry.value : JSON.stringify(entry.value);
@@ -103,8 +105,10 @@ function formatEntry(entry: ConfigEntry): string[] {
 	const lines = [`${entry.id}${entry.label !== entry.id ? ` (${entry.label})` : ""}`];
 	if (entry.description) lines.push(entry.description);
 	lines.push(`value: ${stateText(entry)} (set by ${entry.setBy}; ${APPLIES[entry.appliesWhen]})`);
+	if (isAgentSpec(entry.value)) lines.push(...agentDefinitionLines(entry.value));
 	for (const scope of ["global", "project", "run"] as const)
-		if (entry.scopes[scope] !== undefined) lines.push(`  ${scope}: ${JSON.stringify(entry.scopes[scope])}`);
+		if (entry.scopes[scope] !== undefined && !isAgentSpec(entry.value))
+			lines.push(`  ${scope}: ${JSON.stringify(entry.scopes[scope])}`);
 	if (entry.default !== undefined) lines.push(`default: ${JSON.stringify(entry.default)}`);
 	if (entry.detail) lines.push(`detail: ${entry.detail}`);
 	if (entry.locked) lines.push(`locked: ${entry.locked}`);

@@ -8,6 +8,7 @@ import type {
 	Model,
 	TextContent,
 	ToolResultMessage,
+	PromptAttachment,
 } from "@octocodeai/octocode-ai";
 import type { Question } from "@octocodeai/octocode-contracts";
 import type { AskView } from "./ui.ts";
@@ -48,7 +49,7 @@ export interface BeforeAgentStartUserEvent extends BeforeAgentStartEventBase {
 	/** The raw user prompt text (after expansion). */
 	prompt: string;
 	/** Images attached to the user prompt, if any. */
-	images?: ImageContent[];
+	images?: PromptAttachment[];
 }
 
 /** A run started by `api.session.sendMessage(..., { triggerTurn: true })` while idle. */

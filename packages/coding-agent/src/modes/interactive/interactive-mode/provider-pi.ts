@@ -80,7 +80,7 @@ export async function showPiProviders(
 		}
 		if (runtime.getAvailableSnapshot().some((model) => model.provider === id)) {
 			const action = await host.showSelectorDialog(`Pi · ${id}`, ["Choose a model", "Import Pi credential"]);
-			if (action === "Choose a model") host.showModelSelector(`${id}/`);
+			if (action === "Choose a model") void host.showModelSelector(`${id}/`);
 			if (action !== "Import Pi credential") return;
 		}
 		const keychain = entry.type === "api_key" ? detectKeychain(process.platform) : undefined;
@@ -116,7 +116,7 @@ export async function showPiProviders(
 				"Pi files are unchanged. Choose a model to start using this provider.",
 			),
 		);
-		host.showModelSelector(`${entry.providerId}/`);
+		void host.showModelSelector(`${entry.providerId}/`);
 	} catch (error) {
 		host.showError(
 			error instanceof CredentialSynchronizationError

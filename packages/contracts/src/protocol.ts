@@ -49,6 +49,8 @@ export const DAEMON_ROUTES = {
 	configMcpAdd: "/api/admin/config/mcp/add",
 	/** Launch capability only: GET the `ToolExposureList` (`?repoId=`), POST one `ToolPinCommand`; the reply is the fresh `ToolExposureList`. */
 	configTools: "/api/admin/config/tools",
+	/** Launch capability only: GET the `ResearchConfigList` of octocode-mcp settings (`?repoId=`), POST one `ResearchConfigCommand` (set, unset); the reply is the fresh list. A credential's value never leaves the daemon. */
+	configResearch: "/api/admin/config/research",
 	/** Launch capability only: GET the `SecurityList` (`?repoId=`), POST one `SecurityActionCommand` (approve, deny, forget); the reply is the fresh `SecurityList`. */
 	configSecurity: "/api/admin/config/security",
 	/** Launch capability only: GET the `RunnerList` of external agents, POST one `RunnerCommand` (check, enable, pause); the reply is the fresh `RunnerList`. */

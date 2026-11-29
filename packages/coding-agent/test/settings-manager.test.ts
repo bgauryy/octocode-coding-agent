@@ -465,6 +465,30 @@ describe("SettingsManager", () => {
 			]);
 		});
 
+		it("ignores a project's fallback models, chains and request limit, and warns about them", () => {
+			const projectFile = join(projectDir, ".octocode", "settings.json");
+			writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ requestsPerMinute: 30 }));
+			writeFileSync(
+				projectFile,
+				JSON.stringify({
+					retry: { fallbackModels: ["openrouter/x"], fallbackChains: { "a/b": ["openrouter/x"] } },
+					requestsPerMinute: 0,
+				}),
+			);
+			const manager = SettingsManager.create(projectDir, agentDir, { projectTrusted: true });
+			expect(manager.getRetryFallbackModels()).toEqual([]);
+			expect(manager.getRetryFallbackChains()).toEqual({});
+			expect(manager.getRequestsPerMinute()).toBe(30);
+			expect(manager.drainWarnings()).toEqual([
+				{
+					scope: "project",
+					path: projectFile,
+					message:
+						'Settings "retry.fallbackModels", "retry.fallbackChains" and "requestsPerMinute" are global only; a project settings file cannot set them, so they do nothing.',
+				},
+			]);
+		});
+
 		it("says nothing about keys a project may set, nor about the same keys in the global file", () => {
 			writeFileSync(
 				join(agentDir, "settings.json"),

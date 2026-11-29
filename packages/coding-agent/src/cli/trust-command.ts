@@ -122,7 +122,7 @@ export async function runTrustCommand(args: string[], io: TrustCommandIo): Promi
 				err("Trusting a folder needs your confirmation. Run it in a terminal, or add --yes.");
 				return 1;
 			}
-			const granted = addTrust(folder, scope, "cli", options);
+			const granted = await addTrust(folder, scope, "cli", options);
 			out(`Trusted ${shown(granted.path)}${granted.scope === "subtree" ? " and everything under it" : ""}.`);
 			return 0;
 		}
@@ -135,7 +135,7 @@ export async function runTrustCommand(args: string[], io: TrustCommandIo): Promi
 				err("Removing a decision needs your confirmation. Run it in a terminal, or add --yes.");
 				return 1;
 			}
-			removeTrust(row, options);
+			await removeTrust(row, options);
 			out(`Removed ${describeGrant(row)}.${closes ? " Octocode will ask about this folder again." : ""}`);
 			return 0;
 		}

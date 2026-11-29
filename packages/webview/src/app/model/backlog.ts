@@ -2,6 +2,7 @@ import {
 	type BacklogTask,
 	DEFAULT_ITEM_TYPE,
 	PRIORITIES,
+	REVIEW_MARKER_MS,
 	looksLikePath,
 	matchPaths,
 } from "@octocodeai/octocode-contracts/backlogs";
@@ -14,6 +15,25 @@ export const STATE_TITLES: Record<State, string> = {
 	ongoing: "In progress",
 	done: "Done",
 };
+/** A board column: a state, or QA, where ongoing items wait while their review runs. */
+export type BoardColumnKey = State | "qa";
+export const COLUMN_TITLES: Record<BoardColumnKey, string> = { ...STATE_TITLES, qa: "QA" };
+
+/** The board's columns: the snapshot's states with QA right after In progress. */
+export function boardColumns(states: readonly State[]): BoardColumnKey[] {
+	return states.flatMap((state): BoardColumnKey[] => (state === "ongoing" ? [state, "qa"] : [state]));
+}
+
+/** An ongoing item whose QA review runs now; a marker older than its hold is a crashed review and does not count. */
+export function inQa(it: SnapshotItem, now: number): boolean {
+	const started = it.review?.startedAt;
+	return it.state === "ongoing" && !it.closed && started !== undefined && now - started < REVIEW_MARKER_MS;
+}
+
+export function isBlocked(it: SnapshotItem): boolean {
+	return it.state !== "done" && Boolean(it.blockedBy?.length);
+}
+
 export const PRIORITY_TITLES: Record<string, string> = { p0: "Urgent", p1: "High", p2: "Medium", p3: "Low" };
 /** Priority choices for selects, labelled with the priority and its title. */
 export const PRIORITY_OPTIONS = PRIORITIES.map((value) => ({ value, label: `${value} · ${PRIORITY_TITLES[value]}` }));
@@ -111,6 +131,10 @@ interface BoardFilters {
 	p?: string;
 	type?: string;
 	ready?: string;
+	/** Any value: only items waiting on an unfinished prerequisite. */
+	blocked?: string;
+	/** `qa`: only items whose QA review runs now. */
+	state?: string;
 	tag?: string;
 	assignee?: string;
 	sort?: string;
@@ -127,7 +151,9 @@ export function filterBoard(index: BacklogIndex, filters: BoardFilters): Snapsho
 				(!filters.type || (it.type ?? DEFAULT_ITEM_TYPE) === filters.type) &&
 				(!filters.tag || it.tags.includes(filters.tag)) &&
 				(!filters.assignee || it.assignee === filters.assignee) &&
-				(!filters.ready || isReadyToStart(it)),
+				(!filters.ready || isReadyToStart(it)) &&
+				(!filters.blocked || isBlocked(it)) &&
+				(filters.state !== "qa" || inQa(it, index.now)),
 		)
 		.sort((a, b) => {
 			// A hand-ordered card comes before one that was never ordered; the "updated" sort ignores the manual order.

@@ -1,7 +1,10 @@
-import type { AssistantContent, SystemMessage } from "../types.ts";
+import type { AssistantContent, DocumentContent, SystemMessage } from "../types.ts";
 
 /** Extract and join text from message content. */
-export function contentText(content: string | readonly AssistantContent[], separator = "\n"): string {
+export function contentText(
+	content: string | readonly (AssistantContent | DocumentContent)[],
+	separator = "\n",
+): string {
 	if (typeof content === "string") return content;
 	return content
 		.filter((block) => block.type === "text")

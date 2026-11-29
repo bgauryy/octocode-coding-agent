@@ -4,7 +4,7 @@
  * message out of delivery while it is edited. The list UI lives in `queue-list.ts`.
  */
 
-import type { ImageContent } from "@octocodeai/octocode-ai/compat";
+import type { PromptAttachment } from "@octocodeai/octocode-ai/compat";
 import { getApplicationPort } from "../../../core/application/index.ts";
 import type { InputSource } from "../../../core/features/index.ts";
 import { plural } from "../../../octocode/shared/text.ts";
@@ -168,7 +168,13 @@ export function releaseHeldQueueItem(host: QueueManagerHost, heldItem: HeldQueue
  */
 function sendReleased(
 	host: QueueManagerHost,
-	message: { mode: "steer" | "followUp"; text: string; images: ImageContent[]; source: InputSource; expand: boolean },
+	message: {
+		mode: "steer" | "followUp";
+		text: string;
+		images: PromptAttachment[];
+		source: InputSource;
+		expand: boolean;
+	},
 ): ReleaseOutcome {
 	if (host.session.isCompacting && message.images.length === 0) {
 		host.uiStore.getState().holdMessage({ text: message.text, mode: message.mode });

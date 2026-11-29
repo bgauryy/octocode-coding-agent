@@ -67,3 +67,29 @@ it("toasts a notice the session sends while the page is open, and none it alread
 	expect(screen.getByRole("alert")).toHaveTextContent("Hook configuration diagnostics: bad matcher");
 	expect(screen.queryByText("From before the page")).toBeNull();
 });
+
+it("keeps an unread error toast when an info notice follows", async () => {
+	render(
+		<LiveProvider
+			access="token"
+			backlog={createBacklogStore({ repo: "r", generatedAt: 0, states: ["todo"], idleMs: 1, items: [] })}
+		>
+			<SessionNotices />
+		</LiveProvider>,
+	);
+	act(() => FakeSocket.instances[0].receive("application", frame(0, { type: "snapshot", snapshot })));
+	const send = async (sequence: number, id: string, text: string, level: string) => {
+		const activity = { id, kind: "notice", at: sequence, text, source: "live", data: { level } };
+		act(() =>
+			FakeSocket.instances[0].receive(
+				"application",
+				frame(sequence, { type: "event", event: { type: "session.activity", activity } }),
+			),
+		);
+		await act(() => new Promise((resolve) => setTimeout(resolve, 120)));
+	};
+	await send(1, "e1", "Hook failed", "error");
+	await send(2, "i1", "Cache warmed", "info");
+	expect(screen.getByRole("alert")).toHaveTextContent("Hook failed");
+	expect(screen.queryByText("Cache warmed")).toBeNull();
+});

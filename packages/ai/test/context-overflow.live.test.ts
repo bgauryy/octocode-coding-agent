@@ -16,6 +16,7 @@ import { execSync } from "node:child_process";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { complete } from "../src/compat.ts";
 import { getBuiltinModel, getBuiltinModels } from "../src/providers/all.ts";
+import { providerModel } from "./provider-models.ts";
 import type { AssistantMessage, Context, Model, Usage } from "../src/types.ts";
 import { isContextOverflow } from "../src/utils/overflow.ts";
 import { hasAzureOpenAICredentials } from "./azure-utils.ts";
@@ -359,7 +360,7 @@ describe("Context overflow error handling", () => {
 
 	describe.skipIf(!process.env.MISTRAL_API_KEY)("Mistral", () => {
 		it("devstral-medium-latest - should detect overflow via isContextOverflow", async () => {
-			const model = getBuiltinModel("mistral", "devstral-medium-latest");
+			const model = providerModel("mistral");
 			const result = await testContextOverflow(model, process.env.MISTRAL_API_KEY!);
 			logResult(result);
 

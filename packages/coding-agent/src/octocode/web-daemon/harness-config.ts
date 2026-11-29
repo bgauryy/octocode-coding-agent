@@ -12,6 +12,7 @@ import {
 	type HarnessRow,
 	type HarnessRowKind,
 	type HarnessSwitchCommand,
+	type ResolvedAgentSpec,
 } from "@octocodeai/octocode-contracts/config";
 import { Value } from "typebox/value";
 import type { ConfigAuditEntry } from "../../../../db/src/api.ts";
@@ -53,13 +54,20 @@ export function open(options: HarnessConfigOptions) {
 	return { trusted, settings, catalog };
 }
 
+/** An agent entry's value is its resolved definition: the same object `octocode configuration get agent:<id> --json` prints. */
+const agentOf = (entry: ConfigEntry): ResolvedAgentSpec | undefined =>
+	entry.kind === "agent" ? (entry.value as ResolvedAgentSpec) : undefined;
+
 function toRow(entry: ConfigEntry & { kind: HarnessRowKind }): HarnessRow {
+	const agent = agentOf(entry);
 	return {
 		id: entry.id,
 		kind: entry.kind,
 		label: entry.label.slice(0, 512),
 		...(entry.detail ? { detail: entry.detail.slice(0, 1024) } : {}),
-		on: entry.value === true,
+		on: agent ? agent.enabled !== false : entry.value === true,
+		...(entry.description ? { description: entry.description.slice(0, 4096) } : {}),
+		...(agent ? { agent } : {}),
 		...(entry.state ? { state: entry.state.slice(0, 512) } : {}),
 		setBy: entry.setBy === "project" ? "workspace" : entry.setBy === "global" ? "global" : "default",
 		...(entry.locked ? { locked: entry.locked.slice(0, 512) } : {}),
@@ -76,7 +84,9 @@ export async function listHarness(options: HarnessConfigOptions, message?: strin
 	// one odd file name does not hide the whole panel.
 	const rows = entries.filter(
 		(entry): entry is ConfigEntry & { kind: HarnessRowKind } =>
-			isRowKind(entry.kind) && entry.valueType.type === "toggle" && Value.Check(HarnessIdSchema, entry.id),
+			isRowKind(entry.kind) &&
+			(entry.valueType.type === "toggle" || entry.kind === "agent") &&
+			Value.Check(HarnessIdSchema, entry.id),
 	);
 	return {
 		rows: HARNESS_ROW_KINDS.flatMap((kind) => rows.filter((entry) => entry.kind === kind)).map(toRow),
@@ -107,7 +117,14 @@ async function apply(command: HarnessSwitchCommand, options: HarnessConfigOption
 	const result = await configDiscovery.pass(async () => {
 		const known = isRowKind(command.id.split(":")[0] ?? "") && (await catalog.get(command.id)) !== undefined;
 		if (!known) throw new ConfigWriteError(404, "Unknown switch.", "unknown");
-		return catalog.apply({ verb: command.on ? "enable" : "disable", id: command.id, scope });
+		// An agent switch writes the scoped harness document, so it carries the revision its preview showed.
+		const base = command.baseRevision !== undefined && command.id.startsWith("agent:");
+		return catalog.apply({
+			verb: command.on ? "enable" : "disable",
+			id: command.id,
+			scope,
+			...(base ? { baseRevision: command.baseRevision } : {}),
+		});
 	});
 	if (result.status === "refused") throw new ConfigWriteError(409, result.reason.slice(0, 500), "refused");
 	await settings.flush();

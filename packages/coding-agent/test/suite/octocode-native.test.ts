@@ -80,11 +80,10 @@ it("runs native tools and releases team resources across a real session reload",
 				.filter((tool) => ["file", "bash", "agent"].includes(tool.name))) {
 				expect(tool.sourceInfo.source).toBe("builtin");
 			}
-			harness.session.setActiveToolsByName(["bash", "file", "agent"]);
+			harness.session.setActiveToolsByName(["bash", "file", "agent", "coordinate"]);
 			harness.setResponses([
 				fauxAssistantMessage(
-					fauxToolCall("agent", {
-						type: "coordinate",
+					fauxToolCall("coordinate", {
 						action: "join",
 						goal: "Verify native lifecycle",
 						reason: "Register this session in the team",
@@ -94,8 +93,7 @@ it("runs native tools and releases team resources across a real session reload",
 					},
 				),
 				fauxAssistantMessage(
-					fauxToolCall("agent", {
-						type: "coordinate",
+					fauxToolCall("coordinate", {
 						action: "lock",
 						paths: [`run-${run}.txt`],
 						reason: "Reserve the file before editing",

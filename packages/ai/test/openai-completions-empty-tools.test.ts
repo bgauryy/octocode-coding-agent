@@ -2,6 +2,7 @@ import { completionsResponse, mockCompletionsFetch } from "./completions-fetch-f
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { streamSimple } from "../src/compat.ts";
 import { getBuiltinModel } from "../src/providers/all.ts";
+import { providerModel } from "./provider-models.ts";
 
 // Empty tools arrays must NOT be serialized as `tools: []` — some OpenAI-compatible
 // backends (e.g. DashScope / Aliyun Qwen via compatible-mode) reject the request with
@@ -146,7 +147,7 @@ describe("openai-completions empty tools handling", () => {
 		vi.stubEnv("CLOUDFLARE_API_KEY", "cf-token");
 		vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "account-id");
 		vi.stubEnv("CLOUDFLARE_GATEWAY_ID", "gateway-id");
-		const model = getBuiltinModel("cloudflare-ai-gateway", "workers-ai/@cf/moonshotai/kimi-k2.6");
+		const model = providerModel("cloudflare-ai-gateway", { prefix: "workers-ai/" });
 
 		await streamSimple(
 			model,
@@ -183,7 +184,7 @@ describe("openai-completions empty tools handling", () => {
 		vi.stubEnv("CLOUDFLARE_API_KEY", "cf-token");
 		vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "account-id");
 		vi.stubEnv("CLOUDFLARE_GATEWAY_ID", "gateway-id");
-		const model = getBuiltinModel("cloudflare-ai-gateway", "workers-ai/@cf/moonshotai/kimi-k2.6");
+		const model = providerModel("cloudflare-ai-gateway", { prefix: "workers-ai/" });
 
 		await streamSimple(model, {
 			messages: [{ role: "user", content: "hi", timestamp: Date.now() }],
@@ -226,7 +227,7 @@ describe("openai-completions empty tools handling", () => {
 		vi.stubEnv("CLOUDFLARE_API_KEY", "cf-token");
 		vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "account-id");
 		vi.stubEnv("CLOUDFLARE_GATEWAY_ID", "gateway-id");
-		const workersModel = getBuiltinModel("cloudflare-ai-gateway", "workers-ai/@cf/moonshotai/kimi-k2.6");
+		const workersModel = providerModel("cloudflare-ai-gateway", { prefix: "workers-ai/" });
 
 		await streamSimple(
 			workersModel,

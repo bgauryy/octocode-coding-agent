@@ -7,6 +7,7 @@ import {
 	groupFeed,
 	latestProgress,
 	mergeEvents,
+	modelChanges,
 	runPhase,
 	sessionBadge,
 	settleToolStarts,
@@ -251,5 +252,21 @@ describe("feed shaping", () => {
 			event(id, "agent.progress", `${agent}${id}`, { details: { id: agent } });
 		const kept = latestProgress([progress(1, "x"), progress(2, "y"), progress(3, "x"), event(4, "message")]);
 		expect(kept.map((item) => item.id)).toEqual([2, 3, 4]);
+	});
+});
+
+describe("modelChanges", () => {
+	const reply = (id: number, model?: string, provider = "p"): WorkspaceEvent =>
+		({
+			id,
+			at: id,
+			type: "message.end",
+			text: "",
+			message: { id: `m${id}`, role: "assistant", complete: true, ...(model ? { model, provider } : {}) },
+		}) as unknown as WorkspaceEvent;
+	it("marks only the first message and each change of model", () => {
+		const events = [reply(1, "a"), reply(2), reply(3, "a"), reply(4, "b"), reply(5, "b"), reply(6, "a")];
+		expect([...modelChanges(events as never)]).toEqual([1, 4, 6]);
+		expect([...modelChanges([reply(1, "a"), reply(2, "a", "q")] as never)]).toEqual([1, 2]);
 	});
 });

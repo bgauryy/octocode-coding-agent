@@ -162,5 +162,16 @@ export const applicationModelSnapshotFields = {
 	models: Type.Optional(ModelOptionsSchema),
 };
 
-/** Set on a failed reply whose error is a refused credential, so a client can point at the provider settings. */
-export const ApplicationErrorKindSchema = Type.Literal("credential");
+/**
+ * Why a reply failed, for a client to branch on instead of matching error text. `credential` is a refused sign-in or
+ * key (a client points at the provider settings); the rest are rate limits, spend caps, provider overload, a rejected
+ * request and a prompt over the context window.
+ */
+export const ApplicationErrorKindSchema = Type.Union([
+	Type.Literal("credential"),
+	Type.Literal("rate_limit"),
+	Type.Literal("quota"),
+	Type.Literal("overloaded"),
+	Type.Literal("invalid_request"),
+	Type.Literal("context_overflow"),
+]);

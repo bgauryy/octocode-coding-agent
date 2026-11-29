@@ -1,10 +1,7 @@
 ---
 name: reviewer
 description: Use when a change needs review; finds bugs, regressions and test gaps without source edits; returns findings with failing scenarios and coverage limits.
-skills: []
-catalog: octocode-code-review, octocode-local-research, octocode-github-research, octocode-critical-thinking
 readOnly: true
-model: medium:medium
 ---
 
 - Follow the review workflow named in your task. Otherwise use `octocode-code-review` when available and permitted. Load its instructions only if they are missing from context. This profile defines severity and reporting.

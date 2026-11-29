@@ -1,13 +1,32 @@
 import { GLYPH } from "@octocodeai/octocode-tui";
 import type { FeatureSetup, FeatureContext } from "../../core/features/index.ts";
 import { notify } from "../shared/commands.ts";
-import { plural } from "../shared/text.ts";
+import { customTypeLabel } from "../../core/messages.ts";
+import { clip, plural } from "../shared/text.ts";
 import { errorMessage, isRecord } from "@octocodeai/octocode-contracts/guards";
+import { isSourceHeader } from "../events/source.ts";
 import { STATUS } from "../shared/status.ts";
 
 type Send = FeatureSetup["session"]["sendMessage"];
 type Message = Parameters<Send>[0];
 type Options = Parameters<Send>[1];
+
+const QUEUE_WIDGET = "octocode-queued";
+const QUEUE_LINES = 5;
+const PREVIEW = 90;
+
+/** `· report: first line` for one waiting message: its kind and what it says, past the source header. */
+function queuedLine(message: Message): string {
+	const content: unknown = message.content;
+	const text =
+		typeof content === "string"
+			? content
+			: Array.isArray(content)
+				? content.map((part) => (isRecord(part) && typeof part.text === "string" ? part.text : "")).join("\n")
+				: "";
+	const body = text.split("\n").find((line) => line.trim() !== "" && !isSourceHeader(line)) ?? "";
+	return `· ${customTypeLabel(message.customType)}: ${clip(body, PREVIEW)}`;
+}
 
 /**
  * Keeps feature messages (subagent reports, background job reports, teammate messages) that `api.session.sendMessage` queued
@@ -176,6 +195,14 @@ export class Delivery {
 				STATUS.queued,
 				this.waiting.size > 0 ? `${GLYPH.message} ${this.waiting.size} queued` : undefined,
 				"accent",
+			);
+			// One line per waiting message, so the user sees what is queued and from whom, not only a count.
+			const lines = [...this.waiting.values()].map(({ message }) => queuedLine(message));
+			const more = lines.length - QUEUE_LINES;
+			ctx.ui.setWidget(
+				QUEUE_WIDGET,
+				lines.length > 0 ? [...lines.slice(0, QUEUE_LINES), ...(more > 0 ? [`· +${more} more`] : [])] : undefined,
+				{ placement: "aboveEditor" },
 			);
 		} catch {
 			// The session was replaced.

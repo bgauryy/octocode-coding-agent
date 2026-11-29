@@ -19,11 +19,16 @@ import { reviewBeforeDone } from "../../../backlog/qa-run.ts";
 import { startReviews } from "../../../backlog/qa-prefetch.ts";
 import { announceDone } from "../../../backlog/done-signal.ts";
 import { citeReceipt } from "../../../backlog/receipt-citation.ts";
-import { doneReply } from "../../../backlog/done-reply.ts";
+import { doneReply, type EpicProgress } from "../../../backlog/done-reply.ts";
 import type { QaReview, QaReviewer } from "../../../backlog/qa-gate.ts";
 import { completeStep } from "../../../backlog/tool-step.ts";
 import { SETTINGS_DEFAULTS } from "../../../../core/settings-defaults.ts";
-import { closeField, completionField, undeclaredEntityFields } from "../../../backlog/tool-schema.ts";
+import {
+	childBacklogParameters,
+	closeField,
+	completionField,
+	undeclaredEntityFields,
+} from "../../../backlog/tool-schema.ts";
 import { checkMerged } from "../../../backlog/merge-gate.ts";
 import { oneWrite, rehearse } from "../../../backlog/tool-support.ts";
 import { backlogPrompt } from "../../../backlog/tool-text.ts";
@@ -131,19 +136,18 @@ export function registerBacklogTool(
 	const parameters = Type.Object(
 		{
 			op: StringEnum(OPS, { description: ops }),
-			id: Type.Optional(Type.String({ description: "B12; get: several; step: T12" })),
+			id: Type.Optional(Type.String({ description: "B12; get: many; step: T12" })),
 			note: Type.Optional(Type.String({ description: "step: evidence" })),
 			why: Type.Optional(Type.String({ description: "claim: if unset" })),
-			goal: Type.Optional(Type.String({ description: "claim: checkable, if unset" })),
+			goal: Type.Optional(Type.String({ description: "claim: checkable" })),
 			completion: completionField("done: the result"),
 			close: Type.Optional(closeField),
-			version: Type.Optional(Type.Integer({ description: "refused if stale" })),
 			items: Type.Optional(
 				// Entries are checked by `accepted` below, so the declared schema stays short.
 				Type.Unsafe<Record<string, unknown>[]>({
 					type: "array",
 					items: { type: "object" },
-					description: "Batch: per-entry op fields",
+					description: "Batch: entries",
 				}),
 			),
 		},
@@ -176,7 +180,7 @@ export function registerBacklogTool(
 			// without one it has nothing to update and puts follow-ups in its report. Registered either way, so the store
 			// rules and RPC callers are unchanged; the main session always declares it.
 			defaultActive: !subagent || Boolean((options.env ?? process.env)[BACKLOG_ITEM_ENV]),
-			parameters,
+			parameters: subagent ? (childBacklogParameters(ops) as unknown as typeof parameters) : parameters,
 			validationParameters: withReason(accepted),
 			// A `get` runs beside other reads; a write runs alone in its message and after every earlier write.
 			concurrency: (args) => (args.op === "get" ? "shared" : "exclusive"),
@@ -277,6 +281,8 @@ export function registerBacklogTool(
 		let args = call;
 		/** The QA note recorded with the completion, when a review ran or was skipped. */
 		let qa: string | undefined;
+		/** Why no review ran, for the done reply: the gate's reason, or that this session runs none. */
+		let qaReason = "QA: no reviewer in this session";
 		/** The isolated-change refs git found merged, checked before (never inside) the write's transaction. */
 		let merged: readonly string[] | undefined;
 		/** What the done reply says of the receipt it attached, or of the checks it could not name. */
@@ -308,12 +314,17 @@ export function registerBacklogTool(
 					throw new Error(
 						`${item.ref} was not ${change === "done" ? "completed" : "closed"}: a TaskCompleted hook refused it: ${refusal}`,
 					);
-				if (op === "done" && options.review)
-					qa = await reviewBeforeDone(backlog, item, args.completion, qaMode(), options.review, ctx, signal, {
-						started: run.started,
-						reviewing: () =>
-							run.progress?.(`reviewing ${item.ref}${run.place ? ` (${run.place.n} of ${run.place.of})` : ""}…`),
-					});
+				const reviewing = () =>
+					run.progress?.(`reviewing ${item.ref}${run.place ? ` (${run.place.n} of ${run.place.of})` : ""}…`);
+				const reviewed =
+					op === "done" && options.review
+						? await reviewBeforeDone(backlog, item, args.completion, qaMode(), options.review, ctx, signal, {
+								started: run.started,
+								reviewing,
+							})
+						: undefined;
+				if (reviewed && "note" in reviewed) qa = reviewed.note;
+				else if (reviewed) qaReason = reviewed.reason;
 			}
 		}
 		// A done on an item already done changes nothing, so it is not announced (no second compaction at the boundary).
@@ -337,14 +348,25 @@ export function registerBacklogTool(
 		// The baseline QA later judges the item's own changes against: taken at the claim, dropped when the item ends.
 		if (op === "claim" && args.id) await recordBaseline(ctx.cwd, args.id);
 		else if ((op === "done" || op === "close") && args.id) await dropBaseline(ctx.cwd, args.id);
-		if (op === "done" && args.id && args.completion !== undefined && !wasDone)
-			announceDone(api, await openBacklogWhenReady(ctx, options, signal), args.id, args.completion);
-		// A done tells what was finished: the summary, how it was verified and the QA outcome.
+		// Compute epic progress once for both the signal and the reply.
 		const done = op === "done" && args.completion !== undefined;
+		let epic: EpicProgress | undefined;
+		if (done && args.id) {
+			const b = await openBacklogWhenReady(ctx, options, signal);
+			const item = b.store.get(args.id);
+			if (item?.parentId) {
+				const siblings = b.store.list({ parentId: item.parentId }).items;
+				epic = { epic: item.parentId, done: siblings.filter((s) => s.state === "done").length, total: siblings.length };
+			}
+		}
+		if (op === "done" && args.id && args.completion !== undefined && !wasDone)
+			announceDone(api, await openBacklogWhenReady(ctx, options, signal), args.id, args.completion, epic);
+		// A done tells what was finished: the summary, how it was verified and the QA outcome.
 		const finished =
 			done && args.id ? (await openBacklogWhenReady(ctx, options, signal)).store.get(args.id) : undefined;
-		const rates = finished && (await signatureRates(finished, ctx.cwd, signal));
-		const reply = [done ? [doneReply(args.completion, qa), ...receiptNotes].join("\n") : qa, rates]
+		// A quick item is small by its coordinator's word: its done reply skips the signature rates.
+		const rates = finished && finished.size !== "quick" && (await signatureRates(finished, ctx.cwd, signal));
+		const reply = [done ? [doneReply(args.completion, qa ?? qaReason, epic), ...receiptNotes].join("\n") : qa, rates]
 			.filter(Boolean)
 			.join("\n");
 		return reply ? withText(written, reply) : written;

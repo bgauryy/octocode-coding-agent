@@ -63,7 +63,7 @@ export const RetrySettingsSchema = Type.Object({
 		Type.Number({
 			minimum: 0,
 			description:
-				"Milliseconds a model that failed on a usage limit or a refused credential is skipped as a fallback or router target (limits usually reset after hours; `/model` can still pick it). 0 retries it at once.",
+				"Milliseconds a model that failed on a usage limit or refused credential is skipped as a fallback or router target. 0 retries it at once.",
 			default: SETTINGS_DEFAULTS.retry.fallbackCooldownMs,
 		}),
 	),
@@ -71,14 +71,14 @@ export const RetrySettingsSchema = Type.Object({
 		Type.Number({
 			minimum: 0,
 			description:
-				"Unattended runs (print mode, RPC and ACP hosts, subagents): how long to wait, in milliseconds, for a usage limit with a known reset time when no `fallbackModels` entry is left, then resume. A later reset, or 0, fails the run with an error that names the reset time. Interactive sessions (the terminal and /web) ask instead: wait and resume at the reset, switch to a connected model (optionally saved to `fallbackModels`), pick one, or stop.",
+				"Unattended runs: milliseconds to wait for a usage limit with a known reset when no fallback is left; a later reset, or 0, fails the run. Interactive sessions ask instead.",
 			default: SETTINGS_DEFAULTS.retry.maxUsageWaitMs,
 		}),
 	),
 	fallbackModels: Type.Optional(
 		Type.Array(Type.String(), {
 			description:
-				'Models to continue on when the current one fails on a usage limit (quota, billing or plan limit), a refused credential (401; an invalid, expired or revoked key or token; a 403 naming a key, token or authentication), a model unavailable for the account, or an outage that outlasts the retries, tried in order, each as `provider/id` with an optional `:thinking` level, for example `["openrouter/some-model", "openai/other-model:high"]`. A rate limit never switches the model: it is retried on the same one. After a refused credential, entries of the same provider are skipped; entries models.dev lists as deprecated are skipped too. The first one with credentials becomes the session model with a notice, which names a change between plan and per-token billing, and stays selected; `/model` switches back. Empty: such a failure ends the turn.',
+				'Models to continue on when the current one fails (see `fallbackOn`), tried in order, each as `provider/id` with an optional `:thinking` level, for example `["openrouter/some-model", "openai/other-model:high"]`. The first one with credentials becomes the session model. Global settings file only: a project file\'s value warns once and is ignored. Empty: such a failure ends the turn.',
 			default: SETTINGS_DEFAULTS.retry.fallbackModels,
 		}),
 	),
@@ -90,7 +90,7 @@ export const RetrySettingsSchema = Type.Object({
 			}),
 			{
 				description:
-					'Ordered fallback models per model that fails, instead of `fallbackModels` for that model: the key is the failing model as `provider/id` (glob characters `*`, `?`, `[` match several), the value its list, for example `{"anthropic/claude-sonnet-4-5": ["openai/gpt-5", "openrouter/some-model:high"]}`. A listed model that fails in turn continues down its own chain, skipping models that failed within `fallbackCooldownMs`. Each model gets a fresh retry budget. A model with no chain uses `fallbackModels`. Which failures switch is `fallbackOn`.',
+					'Fallback models per failing model, instead of `fallbackModels`: the key is the failing model as `provider/id` (globs allowed), the value its ordered list, for example `{"anthropic/claude-sonnet-4-5": ["openai/gpt-5"]}`. A model with no chain uses `fallbackModels`. Global settings file only.',
 			},
 		),
 	),
@@ -105,7 +105,7 @@ export const RetrySettingsSchema = Type.Object({
 			]),
 			{
 				description:
-					'Failure classes that move the turn to the next fallback model: `usage` (quota, plan or billing limit), `credential` (refused key or sign-in), `model` (unavailable for the account or endpoint), `outage` (a transient failure that outlasted its retries), `rate-limit` (a rate limit that outlasted its retries; normally only waited out). Default: `["usage", "credential", "model", "outage"]`. A usage limit with no fallback still asks you (or waits) as usual.',
+					'Failure classes that move the turn to the next fallback model: `usage` (quota, plan or billing limit), `credential` (refused key or sign-in), `model` (unavailable for the account), `outage` (outlasted its retries), `rate-limit` (outlasted its retries; normally only waited out).',
 				default: SETTINGS_DEFAULTS.retry.fallbackOn,
 			},
 		),

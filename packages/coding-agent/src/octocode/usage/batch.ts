@@ -1,5 +1,5 @@
 import { isRecord } from "@octocodeai/octocode-contracts/guards";
-import type { UsageBilling, UsageDailyRow } from "../../../../db/src/api.ts";
+import type { ItemUsageRow, UsageBilling, UsageDailyRow } from "../../../../db/src/api.ts";
 import { finiteOrZero } from "../shared/util.ts";
 
 /** One model request as `usage_daily` adds it up: who answered, the kind of request, who paid, and its usage. */
@@ -73,5 +73,68 @@ export class UsageBatch {
 			row.cost += taken.cost;
 			row.unpriced += taken.unpriced;
 		}
+	}
+}
+
+/** The key of an `item_usage` row: where a request was booked. */
+export type ItemUsageKey = Pick<
+	ItemUsageRow,
+	"workspaceId" | "itemSeq" | "taskSeq" | "sessionId" | "basis" | "held" | "agentId"
+>;
+
+const itemKey = (row: ItemUsageKey) =>
+	JSON.stringify([row.workspaceId, row.itemSeq, row.taskSeq, row.sessionId, row.basis, row.held]);
+
+/** The item-booked requests not yet written, added up by their `item_usage` key. */
+export class ItemUsageBatch {
+	private readonly rows = new Map<string, ItemUsageRow>();
+
+	private merge(taken: ItemUsageRow): void {
+		const id = itemKey(taken);
+		const row = this.rows.get(id);
+		if (!row) {
+			this.rows.set(id, { ...taken });
+			return;
+		}
+		row.requests += taken.requests;
+		row.input += taken.input;
+		row.output += taken.output;
+		row.cacheRead += taken.cacheRead;
+		row.cacheWrite += taken.cacheWrite;
+		row.cost += taken.cost;
+		row.unpriced += taken.unpriced;
+		row.activeMs += taken.activeMs;
+		row.firstAt = Math.min(row.firstAt, taken.firstAt);
+		row.lastAt = Math.max(row.lastAt, taken.lastAt);
+	}
+
+	/** Adds one request at `at` (ms) with its estimated active time to its key's row. */
+	add(key: ItemUsageKey, request: Pick<UsageRequest, "usage" | "unpriced">, at: number, activeMs: number): void {
+		const usage = isRecord(request.usage) ? request.usage : {};
+		this.merge({
+			...key,
+			requests: 1,
+			input: finiteOrZero(usage.input),
+			output: finiteOrZero(usage.output),
+			cacheRead: finiteOrZero(usage.cacheRead),
+			cacheWrite: finiteOrZero(usage.cacheWrite),
+			cost: finiteOrZero(isRecord(usage.cost) ? usage.cost.total : undefined),
+			unpriced: request.unpriced ? 1 : 0,
+			activeMs,
+			firstAt: at,
+			lastAt: at,
+		});
+	}
+
+	/** The rows added since the last take, and an empty batch. */
+	take(): ItemUsageRow[] {
+		const rows = [...this.rows.values()];
+		this.rows.clear();
+		return rows;
+	}
+
+	/** Puts back rows a write did not take. */
+	restore(rows: readonly ItemUsageRow[]): void {
+		for (const row of rows) this.merge(row);
 	}
 }

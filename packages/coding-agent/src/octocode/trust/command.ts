@@ -1,7 +1,7 @@
 import path from "node:path";
 import type { CommandContext } from "../../core/features/index.ts";
 import { type Subcommands, say, wordCompletions } from "../shared/commands.ts";
-import { confirmAction, type PageSection, showCommandPage, successNotice } from "../shared/page.ts";
+import { confirmAction, type PageRow, type PageSection, showCommandPage, successNotice } from "../shared/page.ts";
 import type { FolderGrantView, GrantTarget } from "./grants.ts";
 import {
 	addTrust,
@@ -67,7 +67,7 @@ async function add(ctx: CommandContext, parsed: Parsed, options: TrustOptions): 
 		if (!(await confirmAction((title, options) => ctx.ui.select(title, options), question, ["Trust"])))
 			return say(ctx, "Nothing was changed.");
 	}
-	const granted = addTrust(folder, parsed.scope, surfaceOf(ctx), options);
+	const granted = await addTrust(folder, parsed.scope, surfaceOf(ctx), options);
 	say(
 		ctx,
 		successNotice(
@@ -96,7 +96,7 @@ async function remove(ctx: CommandContext, row: FolderGrantView, yes: boolean, o
 		if (!(await confirmAction((title, options) => ctx.ui.select(title, options), question, ["Remove"])))
 			return say(ctx, "Nothing was changed.");
 	}
-	removeTrust(row, options);
+	await removeTrust(row, options);
 	say(
 		ctx,
 		successNotice(
@@ -110,6 +110,63 @@ async function remove(ctx: CommandContext, row: FolderGrantView, yes: boolean, o
 	if (closes) ctx.shutdown();
 }
 
+/** The action rows at the top of the page: bulk operations on the decisions. */
+function actionRows(live: readonly FolderGrantView[], cwdTrusted: boolean): PageRow[] {
+	return [
+		{
+			id: "@trust-here",
+			name: "Trust this folder",
+			detail: cwdTrusted ? "this folder is already trusted" : "trust this folder (asks to confirm)",
+			badge: cwdTrusted ? "done" : "waiting",
+			tone: cwdTrusted ? "success" : "warning",
+		},
+		{
+			id: "@revoke-all",
+			name: "Revoke all",
+			detail: live.length
+				? `remove ${live.length} decision${live.length === 1 ? "" : "s"}; Octocode asks again in each folder`
+				: "nothing to revoke",
+			badge: live.length ? `${live.length} set` : "—",
+			tone: live.length ? "warning" : "muted",
+		},
+	];
+}
+
+/** Asks, then removes every decision; closes the session when one of them is what lets it run. */
+async function revokeAll(
+	ctx: CommandContext,
+	live: readonly FolderGrantView[],
+	options: TrustOptions,
+): Promise<boolean> {
+	if (live.length === 0) {
+		say(ctx, "Nothing to revoke: no folder decisions are set.");
+		return false;
+	}
+	const closes = live.some((row) => appliesTo(row, ctx.cwd, options));
+	const question = `Remove all ${live.length} folder decision${live.length === 1 ? "" : "s"}?\n${
+		closes
+			? "One of them lets this session run. Octocode will close, and ask again the next time you open each folder."
+			: "Octocode will ask again the next time you open each folder."
+	}`;
+	if (!(await confirmAction((title, choices) => ctx.ui.select(title, choices), question, ["Revoke all"]))) {
+		say(ctx, "Nothing was changed.");
+		return false;
+	}
+	for (const row of live) await removeTrust(row, options);
+	say(
+		ctx,
+		successNotice(
+			"Removed",
+			`${live.length} folder decision${live.length === 1 ? "" : "s"}`,
+			closes
+				? "Closing: Octocode will ask again the next time you open each folder."
+				: "Octocode asks again in each folder.",
+		),
+	);
+	if (closes) ctx.shutdown();
+	return closes;
+}
+
 /** The terminal page: decisions (each opens a detail page with Remove), then the wider folders one step from trusting. */
 async function page(
 	ctx: CommandContext,
@@ -119,7 +176,9 @@ async function page(
 	let initialId: string | undefined;
 	for (;;) {
 		const live = liveGrants(options);
+		const here = resolveFolderTrust(ctx.cwd, options);
 		const sections: PageSection[] = [
+			{ heading: "Actions", rows: actionRows(live, here.state === "trusted") },
 			{
 				heading: "Decisions",
 				rows: live.map((row) => ({
@@ -142,12 +201,24 @@ async function page(
 		];
 		const choice = await showCommandPage(ctx.ui, {
 			title: "Folder trust — which folders Octocode may work in",
-			notes: [describeFolder(ctx.cwd, resolveFolderTrust(ctx.cwd, options))],
+			notes: [
+				describeFolder(ctx.cwd, here),
+				"Trusted folders open without asking; Octocode may read and change files and run commands there. Revoking a decision makes it ask again next time.",
+				"Each change applies at once. Removing the decision that lets this session run closes Octocode.",
+			],
 			sections,
 			initialId,
 		});
 		if (!choice) return;
 		initialId = choice.id;
+		if (choice.id === "@trust-here") {
+			await add(ctx, { scope: "folder", yes: false, rest: "" }, options);
+			continue;
+		}
+		if (choice.id === "@revoke-all") {
+			if (await revokeAll(ctx, live, options)) return;
+			continue;
+		}
 		const [kind, key] = choice.id.split(":");
 		if (kind === "wide") await add(ctx, { scope: key as GrantTarget, yes: false, rest: "" }, options);
 		else {

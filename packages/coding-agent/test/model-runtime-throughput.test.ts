@@ -481,7 +481,7 @@ describe("admission waiting and priority shedding", () => {
 		);
 		await vi.advanceTimersByTimeAsync(5_000);
 		expect(await outcome).toBeInstanceOf(ThroughputShedError);
-		expect(Date.now()).toBeLessThanOrEqual(5_000);
+		expect(vi.getMockedSystemTime()?.getTime()).toBe(5_000);
 		expect(store.rows.size).toBe(1);
 		const error = reply(model, "error");
 		step.observer.onEvent?.({ type: "error", reason: "error", error });

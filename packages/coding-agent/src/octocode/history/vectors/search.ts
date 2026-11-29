@@ -1,7 +1,7 @@
 import { recallVectors } from "../../../../../db/src/api.ts";
 import { sharedAgentDb } from "../../../storage/database.ts";
 import type { Candidate } from "../fuse.ts";
-import { activeEmbedder, embedderFailed } from "./embedder.ts";
+import { abortable, activeEmbedder, embedderFailed, embedderWorked } from "./embedder.ts";
 import { vectorSettings } from "./settings.ts";
 import "./worker-embedder.ts";
 
@@ -11,7 +11,7 @@ const PER_LIST = 50;
  * Cosines below this are unrelated text (an arctic-embed-s pair of unrelated sentences scores about 0.1 to 0.25), so a
  * query with no near record adds nothing instead of its nearest unrelated ones.
  */
-export const MIN_SIMILARITY = 0.3;
+const MIN_SIMILARITY = 0.3;
 class NotReady extends Error {}
 
 /** A query waits this long for the model (a cold model is still loading): then recall is by words alone. */
@@ -41,11 +41,12 @@ export async function vectorHits(
 	let timer: NodeJS.Timeout | undefined;
 	try {
 		const [query] = await Promise.race([
-			embedder.embed([keywords], "query", options.signal),
+			abortable(embedder.embed([keywords], "query", options.signal), options.signal),
 			new Promise<never>((_, reject) => {
 				timer = setTimeout(() => reject(new NotReady("The embedding model is not ready.")), QUERY_WAIT_MS);
 			}),
 		]);
+		embedderWorked();
 		return recallVectors
 			.search(mirror, {
 				workspace,
@@ -58,7 +59,7 @@ export async function vectorHits(
 			.map((hit) => ({ ...(JSON.parse(hit.payload) as Candidate), why: "similar meaning" as const }));
 	} catch (error) {
 		options.signal?.throwIfAborted();
-		if (!(error instanceof NotReady)) embedderFailed();
+		if (!(error instanceof NotReady)) embedderFailed(error);
 		return [];
 	} finally {
 		clearTimeout(timer);

@@ -207,7 +207,7 @@ it("puts the active plan back after a compaction, once, and only while planning"
 	await fake.fire("session_compact", { reason: "threshold", compactionEntry: {} }, ctx);
 	expect(fake.sent).toHaveLength(1);
 	expect(fake.sent[0]).toMatchObject({
-		message: { customType: PLAN_REMINDER_TYPE, display: false },
+		message: { customType: PLAN_REMINDER_TYPE, display: true },
 		options: { triggerTurn: false },
 	});
 	expect(fake.sent[0].message.content).toContain("revision 3");

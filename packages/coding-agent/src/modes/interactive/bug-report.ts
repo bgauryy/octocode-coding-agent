@@ -1,7 +1,7 @@
 import { ELLIPSIS } from "@octocodeai/octocode-tui";
 import { getApplicationPort } from "../../core/application/index.ts";
 import * as path from "node:path";
-import type { Container, EditorComponent, TUI } from "@octocodeai/octocode-tui";
+import type { Container, TUI } from "@octocodeai/octocode-tui";
 import type { AgentSession } from "../../core/agent-session.ts";
 import {
 	BUG_REPORT_CUSTOM_ENTRY_TYPE,
@@ -21,6 +21,7 @@ import { isOfflineModeEnabled } from "../../utils/env-flag.ts";
 import { BorderedLoader } from "./components/bordered-loader.ts";
 import { DialogEditorComponent } from "./components/dialog-editor.ts";
 import { DialogSelectorComponent } from "./components/dialog-selector.ts";
+import type { EditorSlot, SlotLease } from "./interactive-mode/dialog-slot.ts";
 import { createShareTrailingEntries } from "./session-share.ts";
 import { theme } from "../../theme/theme.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
@@ -28,8 +29,7 @@ import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 interface BugReportContext {
 	session: AgentSession;
 	ui: TUI;
-	editorContainer: Container;
-	editor: EditorComponent;
+	editorSlot: Pick<EditorSlot, "acquire">;
 	keybindings: KeybindingsManager;
 	showStatus: (message: string) => void;
 	showError: (message: string) => void;
@@ -70,12 +70,12 @@ export async function reportBug(context: BugReportContext, initialHint?: string)
 				signal: loader.signal,
 			});
 		} catch (error: unknown) {
-			restoreEditor(context, loader);
+			loader.release();
 			if (loader.signal.aborted) context.showStatus("Bug report cancelled");
 			else context.showError(`Failed to write bug report summary: ${errorMessage(error)}`);
 			return;
 		}
-		restoreEditor(context, loader);
+		loader.release();
 		if (loader.signal.aborted) {
 			context.showStatus("Bug report cancelled");
 			return;
@@ -197,12 +197,12 @@ async function upload(context: BugReportContext, bundle: BugReportBundle): Promi
 	const loader = showLoader(context, `Uploading bug report${ELLIPSIS}`);
 	try {
 		const result = await uploadBugReport(bundle, { signal: loader.signal });
-		restoreEditor(context, loader);
+		loader.release();
 		recordInSession(context.session, bundle, { delivery: "upload" });
 		context.showStatus(`Bug report uploaded. Report ID: ${result.id}`);
 		return undefined;
 	} catch (error: unknown) {
-		restoreEditor(context, loader);
+		loader.release();
 		if (loader.signal.aborted) {
 			context.showStatus("Bug report cancelled");
 			return undefined;
@@ -247,7 +247,7 @@ function input(
 ): Promise<string | null> {
 	return new Promise((resolve) => {
 		const finish = (value: string | null) => {
-			restoreEditor(context, component);
+			lease.release();
 			resolve(value);
 		};
 		const component = new DialogEditorComponent(
@@ -260,7 +260,7 @@ function input(
 			{ description },
 			context.session.settingsManager.getExternalEditorCommand(),
 		);
-		showOverlay(context, component);
+		const lease = showOverlay(context, component, () => finish(null));
 	});
 }
 
@@ -272,34 +272,33 @@ function choose(
 ): Promise<string | undefined> {
 	return new Promise((resolve) => {
 		const finish = (value?: string) => {
-			restoreEditor(context, component);
+			lease.release();
 			resolve(value);
 		};
 		const component = new DialogSelectorComponent(title, options, finish, () => finish(), {
 			tui: context.ui,
 			description,
 		});
-		showOverlay(context, component);
+		const lease = showOverlay(context, component, () => finish());
 	});
 }
 
-function showLoader(context: BugReportContext, message: string): BorderedLoader {
+interface LoaderHandle {
+	/** Aborts on Esc or when another dialog takes the slot. */
+	signal: AbortSignal;
+	release: () => void;
+}
+
+function showLoader(context: BugReportContext, message: string): LoaderHandle {
 	const loader = new BorderedLoader(context.ui, theme, message);
-	showOverlay(context, loader);
-	return loader;
+	const displaced = new AbortController();
+	const lease = showOverlay(context, loader, () => displaced.abort());
+	return { signal: AbortSignal.any([loader.signal, displaced.signal]), release: () => lease.release() };
 }
 
-function showOverlay(context: BugReportContext, component: Overlay): void {
-	context.editorContainer.clear();
-	context.editorContainer.addChild(component);
-	context.ui.setFocus(component);
-	context.ui.requestRender();
-}
-
-function restoreEditor(context: BugReportContext, component: Overlay): void {
-	component.dispose?.();
-	context.editorContainer.clear();
-	context.editorContainer.addChild(context.editor);
-	context.ui.setFocus(context.editor);
-	context.ui.requestRender();
+/** Mounts `component` in the editor slot; a dialog that opens meanwhile displaces it through `cancel`. */
+function showOverlay(context: BugReportContext, component: Overlay, cancel: () => void): SlotLease {
+	const lease = context.editorSlot.acquire({ cancel });
+	lease.mount(component, component, () => component.dispose?.());
+	return lease;
 }

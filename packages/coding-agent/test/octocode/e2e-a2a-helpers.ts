@@ -109,14 +109,15 @@ export const reachedStep = (endpoint: Endpoint, steps: string, step: number, lab
 export const resultsOf = (endpoint: Endpoint, steps: string): string =>
 	requestsOf(endpoint, steps).at(-1)?.toolResults.join("\n") ?? "";
 
-export const message = (to: string, text: string, extra: Record<string, unknown> = {}): Step => ({
-	tool: "agent",
-	args: { type: "message", to, message: text, ...extra },
+/** `wake` is the default delivery of `sendMessage`, so `extra.wake` only restates it. */
+export const message = (to: string, text: string, { wake: _wake, ...extra }: Record<string, unknown> = {}): Step => ({
+	tool: "sendMessage",
+	args: { to: [to], message: text, ...extra },
 });
 
 export const merge = (branch: string): Step => ({
-	tool: "agent",
-	args: { type: "coordinate", action: "merge", branch },
+	tool: "coordinate",
+	args: { action: "merge", branch },
 });
 
 /** Makes the sandbox's sessions share a team database the test can open; call it before they start. */

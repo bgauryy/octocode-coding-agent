@@ -14,7 +14,7 @@ import type { MemoryOp } from "./consolidate.ts";
 import { fixItemOf } from "./defects.ts";
 import { acceptedToolField } from "./stale.ts";
 import { MEMORY_LINE_MAX_CHARS, memoryLineKey } from "./format.ts";
-import { claimConsolidation, type ConsolidationClaim } from "./lease.ts";
+import { claimConsolidationWhenReady, type ConsolidationClaim } from "./lease.ts";
 import {
 	applyPassOps,
 	askSmallModel,
@@ -126,19 +126,28 @@ function consolidationPrompt(files: readonly PassFile[], candidates: readonly Me
 }
 
 /** Takes the pass of each file that is due; the claims taken are returned for release. */
-function claimDue(
+async function claimDue(
 	deps: ConsolidationDeps,
 	refs: readonly MemoryFileRef[],
-): Array<{ ref: MemoryFileRef; claim: ConsolidationClaim & { ok: true } }> {
+): Promise<Array<{ ref: MemoryFileRef; claim: ConsolidationClaim & { ok: true } }>> {
 	const workspaceId = deps.store.workspaceId;
 	if (!workspaceId) return [];
 	const now = deps.now?.() ?? Date.now();
-	return refs.flatMap((ref) => {
+	const taken: Array<{ ref: MemoryFileRef; claim: ConsolidationClaim & { ok: true } }> = [];
+	for (const ref of refs) {
 		// The global file is one for the machine: its pass is claimed there; a workspace file's in its workspace's file.
 		const agentDb = ref.scope === "global" ? sharedAgentDb(deps.env) : registeredWorkspaceAgent(workspaceId, deps.env);
-		const claim = claimConsolidation(agentDb, workspaceId, ref, now);
-		return claim.ok ? [{ ref, claim }] : [];
-	});
+		let claim: ConsolidationClaim;
+		try {
+			claim = await claimConsolidationWhenReady(agentDb, workspaceId, ref, now);
+		} catch (error) {
+			// A claim already taken must not hold its file until the lease lapses.
+			for (const held of taken) await held.claim.releaseWhenReady(false);
+			throw error;
+		}
+		if (claim.ok) taken.push({ ref, claim });
+	}
+	return taken;
 }
 
 /**
@@ -153,7 +162,7 @@ export async function consolidateDue(
 ): Promise<boolean> {
 	const all = listCandidates(deps.store);
 	const pending = pendingCandidates(all);
-	const claims = claimDue(deps, [globalMemoryFile(deps.env), workspaceMemoryFile(ctx.cwd)]);
+	const claims = await claimDue(deps, [globalMemoryFile(deps.env), workspaceMemoryFile(ctx.cwd)]);
 	if (claims.length === 0) return false;
 	let finished = false;
 	try {
@@ -235,6 +244,6 @@ export async function consolidateDue(
 		finished = true;
 		return true;
 	} finally {
-		for (const { claim } of claims) claim.release(finished);
+		for (const { claim } of claims) await claim.releaseWhenReady(finished);
 	}
 }

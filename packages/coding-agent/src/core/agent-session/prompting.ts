@@ -1,7 +1,7 @@
 import { carryCustomReceipt } from "./custom-receipt.ts";
 /** Sending user and custom messages to a session: start a run, queue into the current one, or append. */
 
-import type { ImageContent } from "@octocodeai/octocode-ai/compat";
+import type { PromptAttachment } from "@octocodeai/octocode-ai/compat";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import {
 	carriesClaudeSubscriptionToken,
@@ -105,8 +105,8 @@ export async function prompt(host: PromptingHost, text: string, options?: Prompt
 	// triggered custom message, released held input). Whether the message joins the run that holds input or starts its
 	// own is decided where it is queued or started, with no await in between: queued after its run ended, it would wait
 	// for an unrelated prompt and land after it. Queued input carries its images normalized; a run normalizes its own.
-	let queued: { text: string; images: ImageContent[] | undefined } | undefined;
-	let started: { text: string; images: ImageContent[] | undefined } | undefined;
+	let queued: { text: string; images: PromptAttachment[] | undefined } | undefined;
+	let started: { text: string; images: PromptAttachment[] | undefined } | undefined;
 	let ready = false;
 	for (;;) {
 		checkSessionDispatch(session);
@@ -172,7 +172,7 @@ async function assertCanStart(host: PromptingHost): Promise<void> {
 export async function queueUserInput(
 	host: PromptingHost,
 	text: string,
-	images: ImageContent[] | undefined,
+	images: PromptAttachment[] | undefined,
 	behavior: "steer" | "followUp",
 	options?: QueuedInputOptions,
 ): Promise<QueuedInputDisposition> {

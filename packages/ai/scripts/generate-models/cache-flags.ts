@@ -21,6 +21,11 @@ const OPENAI_EXPLICIT_MODE_IDS: readonly string[] = [
 	"gpt-6.1-terra",
 	"gpt-6.2-astra",
 	"gpt-6.2-sol",
+	// The healthcare variants are GPT-6 models too: OpenAI documents explicit breakpoints for GPT-5.6 and later.
+	"gpt-6-astra-healthcare",
+	"gpt-6.1-sol-healthcare",
+	"gpt-6.2-astra-healthcare",
+	"gpt-6.2-sol-healthcare",
 	"gpt-daybreak-blue-latest",
 	"gpt-daybreak-red-latest",
 ];

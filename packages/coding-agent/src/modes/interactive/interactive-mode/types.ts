@@ -3,7 +3,7 @@
  */
 
 import type { AgentMessage } from "@octocodeai/octocode-agent-core";
-import type { ImageContent, Usage } from "@octocodeai/octocode-ai/compat";
+import type { Usage, PromptAttachment } from "@octocodeai/octocode-ai/compat";
 import type { EditorComponent, Terminal } from "@octocodeai/octocode-tui";
 import type { AgentSessionRuntimeDiagnostic } from "../../../core/agent-session-services.ts";
 import type { FolderTrustAsker } from "../../../core/folder-trust.ts";
@@ -99,7 +99,7 @@ export interface InteractiveModeOptions {
 	/** Initial message to send on startup (can include @file content) */
 	initialMessage?: string;
 	/** Images to attach to the initial message */
-	initialImages?: ImageContent[];
+	initialImages?: PromptAttachment[];
 	/** Additional messages to send after the initial message */
 	initialMessages?: string[];
 	/** Force verbose startup (overrides quietStartup setting) */

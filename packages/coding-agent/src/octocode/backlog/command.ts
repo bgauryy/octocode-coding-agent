@@ -6,6 +6,7 @@ import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { doItPrompt } from "./actions.ts";
 import { type Backlog, openBacklog, userActor } from "./context.ts";
 import { boardText, isState, itemLine } from "./format.ts";
+import { loadLineMetrics } from "./metrics.ts";
 import { taskLine } from "./task-format.ts";
 import { TASK_STATES, isOpenTask } from "@octocodeai/octocode-contracts/backlogs";
 import { exportBacklog, exportBacklogHtml } from "./command/export-files.ts";
@@ -69,6 +70,7 @@ export function backlogCommand(api: FeatureSetup, deps: CommandDeps): Subcommand
 					self: backlog.session,
 					load: () => backlog.store.list().items,
 					marks: (items) => backlog.store.marks(items, backlog.session),
+					metrics: (items) => loadLineMetrics(backlog.store, items),
 					revision: () => backlog.store.revision,
 					changed: () => deps.changed(ctx),
 					tasks: {

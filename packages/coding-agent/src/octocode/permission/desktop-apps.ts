@@ -83,17 +83,47 @@ const taskApps = (env: NodeJS.ProcessEnv): string[] | undefined => {
 };
 
 /**
- * Whether a name or bundle id is in `apps`: by exact name, or by the bundle id's dot-separated suffix matching the
- * app's whitespace-separated name (`com.apple.Calculator` → Calculator, `com.google.Chrome` → Google Chrome).
+ * Browsers by display name and bundle id, lowercase. The bundle id and the name of most apps share a suffix
+ * (`com.google.Chrome` → Google Chrome); this table covers the ones that do not and marks the Chromium family, whose
+ * running instance takes launch URLs into an existing window.
+ */
+const BROWSERS: readonly { name: string; bundle: string; chromium: boolean }[] = [
+	{ name: "google chrome", bundle: "com.google.chrome", chromium: true },
+	{ name: "google chrome canary", bundle: "com.google.chrome.canary", chromium: true },
+	{ name: "chromium", bundle: "org.chromium.chromium", chromium: true },
+	{ name: "microsoft edge", bundle: "com.microsoft.edgemac", chromium: true },
+	{ name: "brave browser", bundle: "com.brave.browser", chromium: true },
+	{ name: "vivaldi", bundle: "com.vivaldi.vivaldi", chromium: true },
+	{ name: "opera", bundle: "com.operasoftware.opera", chromium: true },
+	{ name: "arc", bundle: "company.thebrowser.browser", chromium: true },
+	{ name: "safari", bundle: "com.apple.safari", chromium: false },
+	{ name: "firefox", bundle: "org.mozilla.firefox", chromium: false },
+];
+
+const browserOf = (identifier: string) => {
+	const id = normalize(identifier);
+	return BROWSERS.find((browser) => browser.name === id || browser.bundle === id);
+};
+
+/** Whether a `launch_app` name or bundle id is a Chromium browser, which opens launch URLs in its frontmost existing window. */
+export const isChromiumBrowser = (identifier: string): boolean => browserOf(identifier)?.chromium === true;
+
+/**
+ * Whether a name or bundle id is in `apps`: by exact name or bundle id, by the browser table (the name and the bundle id
+ * of one browser are each other's match), or by the bundle id's dot-separated suffix matching the app's
+ * whitespace-separated name (`com.apple.Calculator` → Calculator, `com.google.Chrome` → Google Chrome).
  */
 const inApps = (identifier: string, apps: readonly string[]): boolean => {
-	const id = normalize(identifier);
-	const bundleParts = id.split(".");
-	return apps.some((app) => {
-		if (app === id) return true;
-		const nameParts = app.split(/\s+/).filter(Boolean);
-		const offset = bundleParts.length - nameParts.length;
-		return offset >= 0 && nameParts.every((part, index) => part === bundleParts[offset + index]);
+	const browser = browserOf(identifier);
+	const ids = browser ? [normalize(identifier), browser.name, browser.bundle] : [normalize(identifier)];
+	return ids.some((id) => {
+		const bundleParts = id.split(".");
+		return apps.some((app) => {
+			if (app === id) return true;
+			const nameParts = app.split(/\s+/).filter(Boolean);
+			const offset = bundleParts.length - nameParts.length;
+			return offset >= 0 && nameParts.every((part, index) => part === bundleParts[offset + index]);
+		});
 	});
 };
 

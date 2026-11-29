@@ -75,6 +75,16 @@ it("says the session keeps dropping the connection when several in a row close b
 	client.close();
 });
 
+it("does not call a connection silent when the server answered with a resync", () => {
+	const { client, observer } = connection();
+	for (const index of [0, 1, 2, 3]) {
+		Socket.instances[index].receive(frame(5, { type: "event", event: { type: "run.started", runId: "run-a" } }));
+		vi.runOnlyPendingTimers();
+	}
+	expect(connectionTone(observer.status.mock.lastCall![0])).not.toBe("error");
+	client.close();
+});
+
 it("authenticates with protocol and replays the retained cursor after disconnection", () => {
 	const { client, socket } = connection();
 	socket.onopen?.();

@@ -62,7 +62,10 @@ export function launchOf(runner: string, states: readonly RunnerState[] = cached
 	if (!spec || !state || !state.cli)
 		throw new Error(`Runner ${runner} is not connected; connect it in /providers (External agents).`);
 	if (state.auth?.signedIn === false)
-		throw new Error(`${runner} is signed out: sign in with /providers (External agents), then start the task again.`);
+		throw new Error(
+			state.auth.note ??
+				`${runner} is signed out: sign in with /providers (External agents), then start the task again.`,
+		);
 	if (!state.auth)
 		throw new Error(
 			`${runner} sign-in could not be confirmed${state.error ? `: ${redactSecrets(state.error)}` : ""}. Check /providers (External agents), then retry.`,

@@ -1,4 +1,13 @@
-import type { ItemType, BacklogRef, WorkLink, Completion, BacklogTask, Closed } from "./backlogs.ts";
+import type {
+	ItemType,
+	BacklogRef,
+	WorkLink,
+	Completion,
+	BacklogTask,
+	Closed,
+	ItemReview,
+	ItemSize,
+} from "./backlogs.ts";
 export const STATES = ["backlog", "todo", "ongoing", "done"] as const;
 export type State = (typeof STATES)[number];
 /** What a list may filter by: the states, and `closed` (items closed without being done; every one is `done` underneath). */
@@ -41,6 +50,57 @@ export interface BacklogAudit {
 	after: unknown;
 }
 
+/** Spend booked to an item, a task or a session: fresh tokens (input, output, cache writes), cache reads, cost, active time. */
+export interface ItemSpend {
+	requests: number;
+	fresh: number;
+	cached: number;
+	cost: number;
+	/** Some requests came from a model without pricing: their tokens cost $0 here. */
+	unpriced: boolean;
+	/** Estimated working time: each request adds the gap since its session's previous one, capped. */
+	activeMs: number;
+}
+
+/** One span of an item's life: a state under one holder, until `toAt` (absent: still in it). */
+export interface ItemStateSpan {
+	state: string;
+	assignee?: string;
+	fromAt: number;
+	toAt?: number;
+}
+
+/** An agent run that worked on an item; an open run's figures are its live counters (`live`). */
+export interface ItemRun {
+	agentId: string;
+	profile?: string;
+	startedAt: number;
+	endedAt?: number;
+	endReason?: string;
+	outcome?: string;
+	fresh: number;
+	cost: number;
+	unpriced: boolean;
+	live?: true;
+}
+
+/** What an item cost and how long it took; absent fields had nothing recorded. */
+export interface SnapshotItemMetrics {
+	/** Requests booked to the item (exact). */
+	spend?: ItemSpend;
+	/** Unattributed spend of sessions that held the item: an upper bound shared with the other items they held. */
+	shared?: number;
+	/** When the item entered its current state. */
+	since?: number;
+	/** Its state spans, oldest first. */
+	spans: ItemStateSpan[];
+	/** Spend per task ref (`T12`) and per session id. */
+	byTask?: Record<string, ItemSpend>;
+	bySession?: Record<string, ItemSpend>;
+	/** Runs that worked on it, newest first. */
+	runs?: ItemRun[];
+}
+
 export interface SnapshotItem {
 	comments?: BacklogComment[];
 	type?: ItemType;
@@ -50,6 +110,14 @@ export interface SnapshotItem {
 	completions?: Completion[];
 	/** The item's tasks in position order. */
 	tasks?: BacklogTask[];
+	/** Its steps done of those not dropped, when it has any. */
+	progress?: { done: number; total: number };
+	/** `quick` for a small item; absent for a standard one. */
+	size?: ItemSize;
+	/** Its QA review: running (`startedAt`), rounds and last verdict of the current claim; absent before any. */
+	review?: ItemReview;
+	/** Time and spend; absent where the store records none. */
+	metrics?: SnapshotItemMetrics;
 	/** What an epic shows, derived from its children (`deriveEpicState`); absent for other types. */
 	epicState?: State;
 	children?: string[];

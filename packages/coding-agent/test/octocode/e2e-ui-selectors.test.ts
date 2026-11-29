@@ -33,10 +33,10 @@ describe("/model", () => {
 		t.press(KEY.enter);
 		// The session's activity light leads the model (contract change: status dots, wave C): idle, the light alone.
 		// An idle session's light is ○ (⏺ means running only: the user asked for an animation or a state).
-		await t.until(shows(/^○ faux-2 · local\b/m), "footer shows faux-2 and its kind");
+		await t.until(shows(/^○ faux-2(?::\w+)? · local\b/m), "footer shows faux-2 and its kind");
 		expect(await t.text()).not.toContain("Switch this chat");
 		expect(t.host.session.model?.id).toBe("faux-2");
-		expect(await t.text()).toMatch(/^○ faux-2 · local\b/m);
+		expect(await t.text()).toMatch(/^○ faux-2(?::\w+)? · local\b/m);
 		expect(t.host.sessionManager.getEntries().some((e) => e.type === "model_change" && e.modelId === "faux-2")).toBe(
 			true,
 		);

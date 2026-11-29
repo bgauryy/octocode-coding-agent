@@ -1,6 +1,6 @@
 /** Starting a run with input that waits in the agent's queues while no run is there to deliver it. */
 
-import type { ImageContent, TextContent } from "@octocodeai/octocode-ai/compat";
+import type { DocumentContent, ImageContent, TextContent, PromptAttachment } from "@octocodeai/octocode-ai/compat";
 import type { BeforeAgentStartTrigger } from "../features/runner.ts";
 import { withInputOrigin } from "../input-origin.ts";
 import type { SessionInternals } from "./host.ts";
@@ -40,13 +40,13 @@ export async function startQueuedInput(host: QueuedStartHost): Promise<void> {
 	await (sentFrom ? withInputOrigin(sentFrom, start) : start());
 }
 
-export function splitUserContent(content: string | (TextContent | ImageContent)[]): {
+export function splitUserContent(content: string | (TextContent | ImageContent | DocumentContent)[]): {
 	text: string;
-	images: ImageContent[] | undefined;
+	images: PromptAttachment[] | undefined;
 } {
 	if (typeof content === "string") return { text: content, images: undefined };
 	const textParts: string[] = [];
-	let images: ImageContent[] | undefined = [];
+	let images: PromptAttachment[] | undefined = [];
 	for (const part of content) {
 		if (part.type === "text") {
 			textParts.push(part.text);

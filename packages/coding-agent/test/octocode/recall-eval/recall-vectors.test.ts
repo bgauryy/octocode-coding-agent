@@ -5,7 +5,12 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { closeSharedAgentDb, compactions, recallVectors, sessions } from "../../../../db/src/api.ts";
 import { writeSessionRecord } from "../../../src/octocode/history/archive/record.ts";
 import { type Segment, writeSegment } from "../../../src/octocode/history/archive.ts";
-import { closeArchiveIndex } from "../../../src/octocode/history/index/client.ts";
+import { closeArchiveIndex, embedInWorker } from "../../../src/octocode/history/index/client.ts";
+import { flushEmbedding, noteWorkspace } from "../../../src/octocode/history/vectors/schedule.ts";
+import { resetAnnouncement } from "../../../src/octocode/history/vectors/notice.ts";
+import { embedLocal } from "../../../src/octocode/history/vectors/local-model.ts";
+import { embeddingsStatus } from "../../../src/octocode/memory/embeddings-command.ts";
+import { lastFailure } from "../../../src/octocode/history/vectors/status.ts";
 import { backfillVectors } from "../../../src/octocode/history/vectors/backfill.ts";
 import { resetEmbedderFailure, useEmbedder } from "../../../src/octocode/history/vectors/embedder.ts";
 import { useVectorSettings } from "../../../src/octocode/history/vectors/settings.ts";
@@ -258,5 +263,116 @@ describe("vectors do not outlive their source", () => {
 		expect(text).not.toContain(sides.A.summary);
 		expect(text).not.toContain(sides.A.segment);
 		expect(stored("B", "summary")).toHaveLength(1);
+	});
+});
+
+describe("embedding at write time and cancellation", () => {
+	const mirror = () => sharedAgentDb().mirror.db;
+	const archived = () => recallVectors.known(mirror(), sides.A.id, "archive", "fake-concepts").size;
+
+	it("a segment written is embedded soon after, in the background, never inside the write", async () => {
+		const embedder = fakeEmbedder();
+		useEmbedder(embedder);
+		await backfillVectors(sides.A.cwd, { sources: RECORD_DOC_SOURCES });
+		noteWorkspace(sides.A.cwd);
+		const before = archived();
+		embedder.calls.length = 0;
+		setCurrentSession(sides.A.segment);
+		const spec: Omit<Segment, "n"> = {
+			session: sides.A.segment,
+			entry: "c-late",
+			tokensBefore: 1_000,
+			method: "standalone",
+			tldr: "late notes",
+			topics: ["notes"],
+			readFiles: [],
+			modifiedFiles: [],
+			messages: 1,
+		};
+		writeSegment(spec, "### assistant\nThe heartbeat reconnect backoff now survives a dropped network.");
+		setCurrentSession("me");
+		expect(embedder.calls).toEqual([]);
+		await flushEmbedding();
+		expect(archived()).toBeGreaterThan(before);
+		expect(embedder.calls.length).toBeGreaterThan(0);
+		expect(embedder.calls.every((call) => call.kind === "passage")).toBe(true);
+	});
+
+	it("stops waiting for the model when the signal aborts, whichever embedder runs", async () => {
+		useEmbedder({ model: "fake-concepts", embed: () => new Promise<never>(() => undefined) });
+		await backfillVectors(sides.B.cwd, { sources: RECORD_DOC_SOURCES });
+		const controller = new AbortController();
+		memoryStore(sides.B.cwd).set({
+			title: "A fresh note about retries",
+			body: "Retry the failing build twice.",
+			author: "user",
+		});
+		const pending = backfillVectors(sides.B.cwd, { sources: RECORD_DOC_SOURCES, signal: controller.signal });
+		setTimeout(() => controller.abort(new Error("stopped")), 20);
+		await expect(pending).rejects.toThrow("stopped");
+	});
+
+	it("embedInWorker rejects at once for a signal that is already aborted", async () => {
+		const controller = new AbortController();
+		controller.abort(new Error("stopped"));
+		await expect(embedInWorker("m", ["x"], "query", { signal: controller.signal })).rejects.toThrow("stopped");
+	});
+
+	it("announces a failed model once per session after a search, and never when the setting is off", async () => {
+		useEmbedder({
+			model: "fake-concepts",
+			embed: () => Promise.reject(new Error("getaddrinfo ENOTFOUND huggingface.co")),
+		});
+		const host = fakeHost();
+		registerArchiveTool(host.api);
+		const ctx = fakeCtx({ cwd: sides.A.cwd });
+		const text = (word: string) =>
+			host.tools.get("archive")!.execute("n", { ...WHY, keywords: word, source: "all" }, undefined, undefined, ctx);
+		await host.emit("session_start", {}, ctx);
+		await text("login flow");
+		await text("sign-in flow");
+		const failed = ctx.ui.notes.filter((note) => note.message.startsWith("Semantic recall is off for now"));
+		expect(failed).toHaveLength(1);
+		expect(failed[0].message).toContain("getaddrinfo ENOTFOUND huggingface.co");
+		resetAnnouncement();
+		useVectorSettings(() => ({ memory: { embeddings: false } }));
+		await text("login flow");
+		expect(ctx.ui.notes.filter((note) => note.message.startsWith("Semantic recall is off for now"))).toHaveLength(1);
+		useVectorSettings(undefined);
+	});
+});
+
+describe("a platform without the onnxruntime binary", () => {
+	it("falls back to words, says unsupported on <platform>-<arch> in the status and tells the user once", async () => {
+		const label = `${process.platform}-${process.arch}`;
+		memoryStore(sides.A.cwd).set({
+			title: "Unsupported platform note",
+			body: "Something new to embed.",
+			author: "user",
+		});
+		useEmbedder({
+			model: "fake-concepts",
+			embed: (texts, kind) =>
+				embedLocal("fake-concepts", path.join(root, "models"), texts, kind, () =>
+					Promise.reject(new Error("Cannot find module 'onnxruntime_binding.node'")),
+				),
+		});
+		const embedded = await backfillVectors(sides.A.cwd, { sources: RECORD_DOC_SOURCES });
+		expect(embedded.embedded).toBe(0);
+		expect(lastFailure()).toBe(`unsupported on ${label} (Cannot find module 'onnxruntime_binding.node')`);
+		expect(embeddingsStatus(sides.A.cwd)).toContain(`Runtime: unsupported on ${label}`);
+		// Word search still answers.
+		expect(await search("A", "OAuth")).toContain(sides.A.segment);
+		resetAnnouncement();
+		const host = fakeHost();
+		registerArchiveTool(host.api);
+		const ctx = fakeCtx({ cwd: sides.A.cwd });
+		const run = () =>
+			host.tools.get("archive")!.execute("u", { ...WHY, keywords: "OAuth", source: "all" }, undefined, undefined, ctx);
+		await run();
+		await run();
+		expect(ctx.ui.notes.map((note) => note.message)).toEqual([
+			`Semantic recall is off: unsupported on ${label} (Cannot find module 'onnxruntime_binding.node'). Recall uses word search only; /memory embeddings shows the status.`,
+		]);
 	});
 });

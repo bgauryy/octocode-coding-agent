@@ -48,6 +48,7 @@ export abstract class TeamState {
 		joined: () => this.me !== undefined,
 		beat: () => this.deliverMail(),
 		dbFile: () => this.database.watchedFile(),
+		revision: () => this.database.revision(),
 		read: () => this.database.read(),
 		resumed: (since, now) => this.database.resumed(since, now),
 		following: () => this.lifecycle.following,

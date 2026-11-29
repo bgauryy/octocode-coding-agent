@@ -2,16 +2,18 @@ import { DEFAULT_ITEM_TYPE } from "@octocodeai/octocode-contracts/backlogs";
 import type { Note, SnapshotItem } from "@octocodeai/octocode-contracts/snapshot";
 import type { ReactNode } from "react";
 import { useCopy } from "../hooks.ts";
-import { type BacklogIndex, blocks, cycleTime, originChain, PRIORITY_TITLES } from "../model/backlog.ts";
+import { type BacklogIndex, blocks, originChain, PRIORITY_TITLES } from "../model/backlog.ts";
 import { VERIFICATION_LABELS } from "../model/editor.ts";
 import { ago, span, stamp } from "../model/format.ts";
 import { CheckIcon, CloseIcon, LinkIcon } from "../ui/icons.tsx";
 import { LongText } from "../ui/LongText.tsx";
 import { Badge, IconButton, PriorityIcon, RelativeTime, Section, StatusLabel } from "../ui/primitives.tsx";
-import { isEpic, shownState } from "../model/hierarchy.ts";
+import { isEpic } from "../model/hierarchy.ts";
 import { RelatedList, StaleBadge } from "./shared.tsx";
 import { RollupLine, TaskList } from "./Tasks.tsx";
 import { ItemFlow } from "./ItemFlow.tsx";
+import { ItemBadges, Runs, TimeAndSpend } from "./ItemMetrics.tsx";
+import { boardColumnOf, leadTime } from "../model/metrics.ts";
 
 export function MissingItem({ refName, onClose }: { refName: string; onClose: () => void }) {
 	return (
@@ -54,7 +56,7 @@ export function ItemDetail({
 }) {
 	const chain = originChain(index, it);
 	const blocking = blocks(index, it.ref);
-	const took = cycleTime(it);
+	const lead = leadTime(it);
 	return (
 		<div className="sheet-body">
 			<div className="sheet-bar">
@@ -89,7 +91,7 @@ export function ItemDetail({
 				</ul>
 			)}
 			{actions && <div className="sheet-actions">{actions}</div>}
-			<ItemFlow item={it} />
+			<ItemFlow item={it} now={index.now} />
 			{((it.blockedBy?.length ?? 0) > 0 || it.needsReview) && (
 				<div className="callout tone-warning" role="note">
 					{it.blockedBy?.length ? <p>Blocked by {it.blockedBy.join(", ")}.</p> : null}
@@ -99,8 +101,9 @@ export function ItemDetail({
 
 			<dl className="properties">
 				<Property label="Status">
-					<StatusLabel state={shownState(it)} />
-					{isEpic(it) && <span className="muted"> · derived from its items</span>}
+					<StatusLabel state={boardColumnOf(it, index.now)} />
+					{isEpic(it) && <span className="muted"> · derived from its items</span>}{" "}
+					<ItemBadges item={it} now={index.now} />
 				</Property>
 				<Property label="Priority">
 					<span className="priority-cell">
@@ -139,7 +142,11 @@ export function ItemDetail({
 				{it.doneAt !== undefined && (
 					<Property label="Done">
 						<RelativeTime at={it.doneAt} now={index.now} />
-						{took !== undefined && <span className="muted"> · took {span(took)}</span>}
+						{lead && (
+							<span className="muted" title="From the first claim to done, across every claim">
+								{` · lead ${span(lead.ms)}${lead.claims > 1 ? ` over ${lead.claims} claims` : ""}`}
+							</span>
+						)}
 					</Property>
 				)}
 				<Property label="Updated">
@@ -149,6 +156,7 @@ export function ItemDetail({
 				<Property label="Version">{it.version}</Property>
 			</dl>
 
+			<TimeAndSpend item={it} now={index.now} />
 			{it.goal && (
 				<Section title="Done when">
 					<LongText text={it.goal} label="goal" />
@@ -172,10 +180,11 @@ export function ItemDetail({
 			{tasks ??
 				(it.tasks?.length ? (
 					<Section title="Tasks" count={it.tasks.length}>
-						<TaskList tasks={it.tasks} label={`Tasks of ${it.ref}`} />
+						<TaskList tasks={it.tasks} label={`Tasks of ${it.ref}`} spend={it.metrics?.byTask} />
 					</Section>
 				) : null)}
 			<Results item={it} />
+			<Runs item={it} now={index.now} />
 			{it.children?.length ? (
 				<Section title="Children" count={it.children.length}>
 					<RelatedList refs={it.children} index={index} />

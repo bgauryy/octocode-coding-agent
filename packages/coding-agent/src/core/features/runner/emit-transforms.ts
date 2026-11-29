@@ -1,7 +1,7 @@
 /** Dispatch of the events whose handlers transform a request, a prompt or user input. */
 
 import type { AgentMessage } from "@octocodeai/octocode-agent-core";
-import type { ImageContent } from "@octocodeai/octocode-ai";
+import type { PromptAttachment } from "@octocodeai/octocode-ai";
 import {
 	type BuildSystemPromptOptions,
 	buildSystemPrompt,
@@ -199,7 +199,7 @@ export async function dispatchUserInput(host: RunnerHost, event: UserInputEvent)
 export async function dispatchInput(
 	host: RunnerHost,
 	text: string,
-	images: ImageContent[] | undefined,
+	images: PromptAttachment[] | undefined,
 	source: InputSource,
 	streamingBehavior?: "steer" | "followUp",
 ): Promise<InputEventResult> {

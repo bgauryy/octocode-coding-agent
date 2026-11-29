@@ -266,10 +266,7 @@ export function createLiveSettingsSelector(host: SettingsSelectorHost, done: () 
 				if (host.renderer instanceof TuiAltScreen) host.renderer.setWheelScrollLines(lines);
 			},
 			onRequestsPerMinuteChange: (limit) => {
-				// Save where the shown value comes from: a workspace limit would hide a global change.
-				const settings = host.settingsManager;
-				const fromWorkspace = settings.getProjectSettings().requestsPerMinute === settings.getRequestsPerMinute();
-				settings.setRequestsPerMinute(fromWorkspace ? "project" : "global", limit);
+				host.settingsManager.setRequestsPerMinute(limit);
 			},
 			onWarningsChange: (warnings) => {
 				host.settingsManager.setWarnings(warnings);

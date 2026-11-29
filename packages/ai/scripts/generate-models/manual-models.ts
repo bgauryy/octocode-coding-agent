@@ -226,7 +226,11 @@ export function addDeepSeekAndAntLingModels(allModels: Model<any>[]): void {
 			candidate.id.includes("deepseek-v4") &&
 			!QWEN_TOKEN_PLAN_PROVIDER_IDS.has(candidate.provider)
 		) {
-			const preservesNativeReasoningEffort = candidate.provider === "openrouter" || candidate.provider === "opencode";
+			// These hosts take reasoning_effort natively (Workers AI documents none, low, high and max and no thinking object).
+			const preservesNativeReasoningEffort =
+				candidate.provider === "openrouter" ||
+				candidate.provider === "opencode" ||
+				candidate.provider === "cloudflare-workers-ai";
 			candidate.compat = {
 				...candidate.compat,
 				...(preservesNativeReasoningEffort

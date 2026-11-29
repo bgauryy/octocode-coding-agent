@@ -1,5 +1,5 @@
 import { isRecord } from "@octocodeai/octocode-contracts/guards";
-import { CONTEXT_NOTICE_TYPE, RUNNING_WORK_TYPE } from "../../core/state-notices.ts";
+import { CONTEXT_NOTICE_TYPE, RUNNING_WORK_TYPE } from "@octocodeai/octocode-contracts";
 
 export { CONTEXT_NOTICE_TYPE, RUNNING_WORK_TYPE };
 

@@ -32,18 +32,34 @@ export async function memoryListPage(
 	memories: readonly Memory[],
 	title: string,
 	initialId?: string,
-	empty = "none yet — choose Add below",
+	empty = "none yet — choose Add above",
 ): Promise<string | undefined> {
-	const sections: PageSection[] = [];
+	const sections: PageSection[] = [
+		{
+			heading: "Actions",
+			rows: [
+				{
+					id: ADD_ROW,
+					name: "+ Add a memory",
+					detail: "write a durable note",
+					badge: `${memories.length} saved`,
+					tone: "muted",
+				},
+			],
+		},
+	];
 	for (const heading of ["Pinned", "Workspace", "Project", "Global"] as const) {
 		const rows = memories.filter((memory) => sectionOf(memory) === heading).map(row);
 		if (rows.length) sections.push({ heading, rows });
 	}
-	if (!sections.length) sections.push({ heading: "Memories", rows: [], empty });
-	sections.push({ heading: "Add", rows: [{ id: ADD_ROW, name: "+ Add a memory", detail: "write a durable note" }] });
+	if (sections.length === 1) sections.push({ heading: "Memories", rows: [], empty });
 	const choice = await showCommandPage(ctx.ui, {
 		title: title.startsWith("Memories") ? title : `Memories — ${title}`,
 		sections,
+		notes: [
+			"Pinned memories load first; the rest follow by scope. Enter opens one to edit, pin or forget it.",
+			"Changes apply at once and the next prompt sees them. Forgetting a memory cannot be undone.",
+		],
 		initialId,
 	});
 	return choice?.id;

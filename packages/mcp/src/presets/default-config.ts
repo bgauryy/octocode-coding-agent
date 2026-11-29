@@ -10,12 +10,11 @@
  * `scope: "default"` entries, which a user or project entry of the same name replaces; a saved switch (`/harness`,
  * `/settings`) is a control-only override and wins over both.
  *
- * `agents` maps the main session and each bundled profile to its servers, one of two ways:
- * - `servers`: an agent on the default tool selection runs these servers with their default tools. For `main`, a
- *   default server it does not list gets `defaultActive: false`; for a child, the listed servers join the servers it
- *   runs.
- * - `tools`: entries the profile's tool list gains: a server name (every tool of that server) or a full tool name or
- *   pattern (`mcp__browser__open`).
+ * Which agent runs which server is the harness document's (`agents.<id>.mcp`), not this file's. A server the main
+ * session delegates instead of loading carries `defaultActive: false` in its entry. An `agents` map is still read when a
+ * config carries one (the legacy form, read only): `servers` for `main` marks the default servers it lists active, and
+ * `agentMcpAssignment` answers for the other agents, as `servers` (the agent runs those servers) or `tools` (entries its
+ * tool list gains: a server name or a full tool name or pattern such as `mcp__browser__open`).
  * The file is checked when this module loads: bad data throws.
  */
 
@@ -33,6 +32,7 @@ export type AgentMcp =
 
 export interface DefaultMcpConfig {
 	servers: Readonly<Record<string, Record<string, unknown>>>;
+	/** The legacy per-agent map; empty when the config has none. */
 	agents: Readonly<Record<string, AgentMcp>>;
 }
 
@@ -44,16 +44,17 @@ const isStringRecord = (value: unknown): value is Record<string, string> =>
 
 /** The file's content, checked: every agent names known servers, and `main` lists its servers. Throws on bad data. */
 export function parseDefaultMcpConfig(value: unknown): DefaultMcpConfig {
-	if (!isRecord(value) || !isRecord(value.servers) || !isRecord(value.agents))
-		throw new Error("default MCP config needs `servers` and `agents` objects");
+	if (!isRecord(value) || !isRecord(value.servers) || (value.agents !== undefined && !isRecord(value.agents)))
+		throw new Error("default MCP config needs a `servers` object");
 	const servers: Record<string, Record<string, unknown>> = {};
 	for (const [name, entry] of Object.entries(value.servers)) {
 		if (!isRecord(entry)) throw new Error(`default MCP server "${name}" must be an object`);
 		servers[name] = entry;
 	}
 	const agents: Record<string, AgentMcp> = {};
-	for (const [agent, entry] of Object.entries(value.agents)) agents[agent] = agentMcp(agent, entry, servers);
-	if (!agents.main?.servers) throw new Error("default MCP config: agent `main` needs a `servers` list");
+	for (const [agent, entry] of Object.entries(value.agents ?? {})) agents[agent] = agentMcp(agent, entry, servers);
+	if (value.agents !== undefined && !agents.main?.servers)
+		throw new Error("default MCP config: agent `main` needs a `servers` list");
 	return { servers, agents };
 }
 
@@ -128,12 +129,12 @@ export function defaultServerPreset(
 ): McpServerPreset {
 	const entry = config.servers[name];
 	if (!entry) throw new Error(`no default MCP server "${name}"`);
-	return serverPreset(name, entry, env, config.agents.main.servers?.includes(name) === true);
+	return serverPreset(name, entry, env, config.agents.main?.servers?.includes(name) ?? true);
 }
 
 /**
- * The one read of the `agents` mapping: an agent's MCP assignment (`main`, `general` or a bundled profile's name), or
- * undefined for an agent the file does not list. Deferral (`mcpDefer`) is a profile field, not part of this file.
+ * The one read of the legacy `agents` mapping: an agent's MCP assignment, or undefined for an agent the config does not
+ * list (every config without the map). Deferral (`mcpDefer`) is a profile field, not part of this file.
  */
 export const agentMcpAssignment = (agentId: string, config: DefaultMcpConfig = CONFIG): AgentMcp | undefined =>
 	Object.hasOwn(config.agents, agentId) ? config.agents[agentId] : undefined;

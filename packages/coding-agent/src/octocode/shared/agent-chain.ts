@@ -21,6 +21,12 @@ export interface BacklogDone {
 	summary: string;
 	open: boolean;
 	remaining: number;
+	/** The epic this item belongs to, if any. */
+	epic?: string;
+	/** How many siblings in the same epic are now done (including this one). */
+	epicDone?: number;
+	/** How many siblings the epic has in total. */
+	epicTotal?: number;
 }
 
 export const AGENT_CHAIN_CHANNEL = "octocode:agent-chain";

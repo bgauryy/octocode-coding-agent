@@ -66,7 +66,7 @@ export async function ensureWorktree(cwd: string, name: string, ask?: WorktreeTr
 	} catch (error) {
 		throw new Error(`Could not create worktree "${name}": ${errorMessage(error)}`, { cause: error });
 	}
-	recordTrust();
+	await recordTrust();
 	const include = await copyIncluded(repo.checkout, target);
 	return { name, main: repo.main, path: target, branch, created: true, include };
 }

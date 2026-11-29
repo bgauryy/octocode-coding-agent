@@ -1,6 +1,7 @@
 import { GLYPH, padToWidth, SEPARATOR, truncateToWidth, visibleWidth } from "@octocodeai/octocode-tui";
 import type { Theme } from "../../../theme/theme.ts";
 import { ENTITY } from "../../shared/entity.ts";
+import { GENERAL_PROFILE } from "../../shared/general-profile.ts";
 import { paintGoal, type Row, widest } from "./cells.ts";
 import { fitName } from "./compact.ts";
 
@@ -31,10 +32,14 @@ export interface Grid {
 }
 
 const entity = (r: Row) => r.kind !== "child";
-/** The visible agent type; a runner keeps `?` because its own process, not its reported model, owns the effort. */
+/**
+ * The visible agent type; a runner keeps `?` because its own process, not its reported model, owns the effort. The default
+ * profile shows no tag unless it carries an effort, since every untyped child has it.
+ */
 const roleText = (r: Row) => {
 	if (r.kind !== "child" || !r.role || r.role === r.entry.member.id) return "";
 	const effort = r.detail.model && r.effort !== "?" ? "" : r.effort;
+	if (r.role === GENERAL_PROFILE && !effort) return "";
 	return `[${[fitName(r.role, ROLE_MAX), effort].filter(Boolean).join(":")}]`;
 };
 const whoText = (r: GridRow) => {

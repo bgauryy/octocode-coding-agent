@@ -14,7 +14,13 @@ const command = <T extends string, P extends Record<string, TSchema> = Record<ne
 ) => Type.Object({ id: Type.Optional(Type.String()), type: Type.Literal(type), ...properties });
 
 const ImageContentSchema = Type.Object({ type: Type.Literal("image"), data: Type.String(), mimeType: Type.String() });
-const ImagesSchema = Type.Optional(Type.Array(ImageContentSchema));
+const DocumentContentSchema = Type.Object({
+	type: Type.Literal("document"),
+	data: Type.String(),
+	mimeType: Type.String(),
+	name: Type.Optional(Type.String()),
+});
+const ImagesSchema = Type.Optional(Type.Array(Type.Union([ImageContentSchema, DocumentContentSchema])));
 const QueueModeSchema = Type.Union([Type.Literal("all"), Type.Literal("one-at-a-time")]);
 const ThinkingLevelSchema = Type.Unsafe<ThinkingLevel>(
 	Type.Union(["off", "minimal", "low", "medium", "high", "xhigh", "max"].map((level) => Type.Literal(level))),

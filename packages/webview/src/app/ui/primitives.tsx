@@ -1,6 +1,5 @@
-import type { State } from "@octocodeai/octocode-contracts/snapshot";
 import type { ButtonHTMLAttributes, ReactNode, Ref } from "react";
-import { PRIORITY_TITLES, STATE_TITLES } from "../model/backlog.ts";
+import { type BoardColumnKey, COLUMN_TITLES, PRIORITY_TITLES } from "../model/backlog.ts";
 import { ago, stamp } from "../model/format.ts";
 
 export function cx(...names: (string | false | null | undefined)[]): string {
@@ -101,7 +100,7 @@ export function Avatar({ name, label }: { name: string; label?: string }) {
 }
 
 /** Status shape and color together, so state reads without relying on color alone. */
-export function StatusIcon({ state, size = 14 }: { state: State; size?: number }) {
+export function StatusIcon({ state, size = 14 }: { state: BoardColumnKey; size?: number }) {
 	return (
 		<svg
 			className={cx("status-icon", `state-${state}`)}
@@ -109,9 +108,11 @@ export function StatusIcon({ state, size = 14 }: { state: State; size?: number }
 			height={size}
 			viewBox="0 0 14 14"
 			role="img"
-			aria-label={STATE_TITLES[state]}
+			aria-label={COLUMN_TITLES[state]}
 		>
-			{state === "backlog" ? (
+			{state === "qa" ? (
+				<path d="M7 1.5 12.5 7 7 12.5 1.5 7Z" fill="currentColor" />
+			) : state === "backlog" ? (
 				<circle cx="7" cy="7" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeDasharray="2.2 2" />
 			) : state === "todo" ? (
 				<circle cx="7" cy="7" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
@@ -180,11 +181,11 @@ export function PriorityIcon({ priority, size = 14 }: { priority: string; size?:
 	);
 }
 
-export function StatusLabel({ state }: { state: State }) {
+export function StatusLabel({ state }: { state: BoardColumnKey }) {
 	return (
 		<span className={cx("status-label", `state-${state}`)}>
 			<StatusIcon state={state} />
-			{STATE_TITLES[state]}
+			{COLUMN_TITLES[state]}
 		</span>
 	);
 }

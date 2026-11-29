@@ -7,14 +7,8 @@ import { captureSkillResourceSnapshot, withoutCoordinatorSkills } from "../../sr
 import type { Skill } from "../../src/core/skills.ts";
 import { SkillBatch } from "../../src/octocode/skill/batch.ts";
 import { SkillCatalog } from "../../src/octocode/skill/catalog.ts";
-import {
-	CORE_TOOLS,
-	DEFAULT_CHILD_TOOLS,
-	LEAN_FLOOR,
-	MCP_ACCESS_TOOLS,
-	SHELL_TOOLS,
-} from "../../src/octocode/subagents/core-tools.ts";
-import { GENERAL_CATALOG, GENERAL_MCP_DEFER } from "../../src/octocode/subagents/general-defaults.ts";
+import { toolSets } from "../../src/octocode/subagents/core-tools.ts";
+import { generalCatalog, generalMcpDefer } from "../../src/octocode/subagents/general-defaults.ts";
 import { loadProfiles, profileTools } from "../../src/octocode/subagents/profiles.ts";
 
 const roots: string[] = [];
@@ -25,13 +19,9 @@ afterEach(() => {
 describe("built-in harness document", () => {
 	it("is the one source of the named tool sets and general defaults", () => {
 		const doc = builtinHarness();
-		expect(CORE_TOOLS).toEqual(doc.toolSets.core);
-		expect(SHELL_TOOLS).toEqual(doc.toolSets.shell);
-		expect(LEAN_FLOOR).toEqual(doc.toolSets.leanFloor);
-		expect(DEFAULT_CHILD_TOOLS).toEqual(doc.toolSets.defaultChild);
-		expect(MCP_ACCESS_TOOLS).toEqual(doc.toolSets.mcpAccess);
-		expect(GENERAL_CATALOG).toEqual(doc.general.catalog);
-		expect(GENERAL_MCP_DEFER).toEqual(doc.general.mcpDefer);
+		expect(toolSets()).toEqual(doc.toolSets);
+		expect(generalCatalog()).toEqual(doc.general.catalog);
+		expect(generalMcpDefer()).toEqual(doc.general.mcpDefer);
 	});
 
 	it("refuses a malformed document loudly, naming the bad path", () => {

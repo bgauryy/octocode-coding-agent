@@ -1,16 +1,16 @@
-import type { ImageContent } from "@octocodeai/octocode-ai";
+import type { PromptAttachment } from "@octocodeai/octocode-ai";
 import type { Args } from "./args.ts";
 
 interface InitialMessageInput {
 	parsed: Args;
 	fileText?: string;
-	fileImages?: ImageContent[];
+	fileImages?: PromptAttachment[];
 	stdinContent?: string;
 }
 
 interface InitialMessageResult {
 	initialMessage?: string;
-	initialImages?: ImageContent[];
+	initialImages?: PromptAttachment[];
 }
 
 /**

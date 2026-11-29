@@ -3,7 +3,6 @@ import { compactions, transcriptSearch } from "../../../../../db/src/api.ts";
 import { sharedAgentDb } from "../../../storage/database.ts";
 import { historyFiles, historyScope } from "../transcripts.ts";
 import { backfillVectors } from "../vectors/backfill.ts";
-import type { DocSource } from "../vectors/doc.ts";
 import { syncArchiveIndex } from "./client.ts";
 
 /** How long after a session starts its background index sync waits, so it does not compete with startup work. */
@@ -35,15 +34,10 @@ const EMBED_PER_PASS = 500;
 const EMBED_MAX_PASSES = 40;
 
 /** Embeds the recall stores' records that have no vector yet, in passes that give the machine back between them. */
-export async function embedRecallStores(
-	cwd: string,
-	sources: readonly DocSource[] = [],
-	signal?: AbortSignal,
-): Promise<void> {
+export async function embedRecallStores(cwd: string, signal?: AbortSignal): Promise<void> {
 	for (let pass = 0; pass < EMBED_MAX_PASSES; pass++) {
 		const { embedded, pending } = await backfillVectors(cwd, {
 			maxDocs: EMBED_PER_PASS,
-			sources,
 			...(signal ? { signal } : {}),
 		});
 		if (embedded === 0 || pending === 0) return;
@@ -56,7 +50,7 @@ export async function embedRecallStores(
  * (`client.ts`) and transcripts and summaries when stored, so this catches what other processes or older versions
  * wrote. Errors are left to the next search, which reports what it cannot read.
  */
-export function scheduleArchiveIndexSync(cwd: string, sources: readonly DocSource[] = []): void {
+export function scheduleArchiveIndexSync(cwd: string): void {
 	const timer = setTimeout(() => {
 		void Promise.resolve()
 			.then(() =>
@@ -66,7 +60,7 @@ export function scheduleArchiveIndexSync(cwd: string, sources: readonly DocSourc
 				),
 			)
 			.then(() => repairRecallIndexes())
-			.then(() => embedRecallStores(cwd, sources))
+			.then(() => embedRecallStores(cwd))
 			.catch(() => undefined);
 	}, STARTUP_DELAY_MS);
 	timer.unref();

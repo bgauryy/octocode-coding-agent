@@ -1,13 +1,14 @@
 /**
- * Image files named in a user-typed prompt (terminal and /web input), attached as image content at submit. The text
+ * Image and PDF files named in a user-typed prompt (terminal and /web input), attached as image and document content at submit. The text
  * is sent unchanged; a file that cannot be attached adds a hint after it instead of failing the prompt.
  */
 
 import { realpath } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import type { ImageContent, Model } from "@octocodeai/octocode-ai/compat";
+import type { Model, PromptAttachment } from "@octocodeai/octocode-ai/compat";
+import { supportsDocumentInput } from "@octocodeai/octocode-ai/utils/document-input";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
-import { openImageFile, resolveUserFilePath } from "../image-files.ts";
+import { MAX_DOCUMENT_BYTES, openDocumentFile, openImageFile, resolveUserFilePath } from "../image-files.ts";
 import type { SettingsManager } from "../settings-manager.ts";
 import { normalizePromptImages } from "./prompt-expansion.ts";
 
@@ -59,7 +60,7 @@ export function splitPathWords(text: string): string[] | undefined {
 }
 
 /**
- * Path-like spellings in the text in order of appearance: quoted spans, whole lines (a pasted file path may contain
+ * Path-like spellings in the text (an `@path` mention counts as the path) in order of appearance: quoted spans, whole lines (a pasted file path may contain
  * unescaped spaces) and tokens with backslash escapes undone, each token also without surrounding punctuation.
  */
 function imagePathCandidates(text: string): string[] {
@@ -67,6 +68,8 @@ function imagePathCandidates(text: string): string[] {
 	const add = (index: number, candidate: string) => {
 		const trimmed = candidate.trim();
 		if (PATH_START.test(trimmed)) found.push({ index, candidate: trimmed });
+		// An @ mention (the editor's file completion) names a path from the project folder; a file must exist to count.
+		else if (trimmed.startsWith("@") && trimmed.length > 1) found.push({ index, candidate: trimmed.slice(1) });
 	};
 	for (const match of text.matchAll(QUOTED)) add(match.index, match[2]);
 	let offset = 0;
@@ -99,9 +102,11 @@ async function findPathImages(
 	cwd: string,
 	model: Model<any>,
 	existing: number,
-): Promise<{ images: ImageContent[]; hints: string[] }> {
+): Promise<{ images: PromptAttachment[]; hints: string[] }> {
+	const takesImages = model.input.includes("image");
+	const takesDocuments = supportsDocumentInput(model);
 	const limit = Math.min(MAX_PATH_IMAGES, model.inputLimits?.images?.maxPerMessage ?? MAX_PATH_IMAGES);
-	const images: ImageContent[] = [];
+	const images: PromptAttachment[] = [];
 	const hints: string[] = [];
 	const seen = new Set<string>();
 	let over = 0;
@@ -117,8 +122,20 @@ async function findPathImages(
 		if (seen.has(real)) continue;
 		seen.add(real);
 		try {
-			const file = await openImageFile(real);
-			if (!file) continue;
+			const file = takesImages ? await openImageFile(real) : undefined;
+			if (!file) {
+				const document = takesDocuments ? await openDocumentFile(real) : undefined;
+				if (!document) continue;
+				if (document.size > MAX_DOCUMENT_BYTES) hints.push(`[PDF not attached: ${path} is over 20 MB.]`);
+				else
+					images.push({
+						type: "document",
+						mimeType: document.mimeType,
+						name: document.name,
+						data: (await document.read()).toString("base64"),
+					});
+				continue;
+			}
 			if (existing + images.length >= limit) over++;
 			else if (file.size > MAX_IMAGE_BYTES) hints.push(`[Image not attached: ${path} is over 20 MB.]`);
 			else images.push({ type: "image", mimeType: file.mimeType, data: (await file.read()).toString("base64") });
@@ -142,17 +159,17 @@ export interface PathImagesHost {
 
 /**
  * Add the images a user-typed prompt names after any images it already carries, and append hints for files that
- * could not be attached. A model without image input gets the prompt as text. Queued input is resized here; a
+ * could not be attached. A model that takes neither images nor documents gets the prompt as text. Queued input is resized here; a
  * starting run resizes its prompt images itself.
  */
 export async function attachPromptPathImages(
 	host: PathImagesHost,
 	text: string,
-	images: ImageContent[] | undefined,
+	images: PromptAttachment[] | undefined,
 	queued: boolean,
-): Promise<{ text: string; images: ImageContent[] | undefined }> {
+): Promise<{ text: string; images: PromptAttachment[] | undefined }> {
 	const model = host.session.model;
-	if (!model?.input.includes("image")) return { text, images };
+	if (!model || !(model.input.includes("image") || supportsDocumentInput(model))) return { text, images };
 	const found = await findPathImages(text, host.cwd, model, images?.length ?? 0);
 	let added = found.images;
 	const hints = found.hints;

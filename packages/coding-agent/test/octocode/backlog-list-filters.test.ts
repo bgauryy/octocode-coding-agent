@@ -240,28 +240,12 @@ describe("backlog list filters", () => {
 		const { fake } = setup();
 		const tool = fake.tools.get("backlogPlan");
 		const properties = tool.parameters.properties as Record<string, { description?: string }>;
-		const filters = [
-			"states",
-			"query",
-			"ids",
-			"inTitle",
-			"ofType",
-			"underEpic",
-			"dependingOn",
-			"touchingPaths",
-			"priorityAtLeast",
-			"anyTag",
-			"derivedFrom",
-			"blocked",
-			"since",
-			"sort",
-			"limit",
-			"offset",
-		];
+		const filters = ["states", "query", "ids", "ofType", "underEpic", "touchingPaths", "sort", "limit", "offset"];
+		// The rare filters are accepted, not declared, so every request carries a shorter declaration.
+		const rare = ["inTitle", "dependingOn", "priorityAtLeast", "anyTag", "derivedFrom", "blocked", "since"];
 		// A filter is named for what it matches; only the ones a name cannot explain carry a description.
-		for (const field of ["states", "query", "since", "limit"])
-			expect(properties[field].description, field).toBeTruthy();
-		for (const field of ["assignee"]) expect(properties).not.toHaveProperty(field);
+		for (const field of ["states", "query", "limit"]) expect(properties[field].description, field).toBeTruthy();
+		for (const field of ["assignee", ...rare]) expect(properties).not.toHaveProperty(field);
 		// Every other field is one `add` and `edit` write, inside an `items` entry, and none of them is also a filter.
 		expect(Object.keys(properties).filter((field) => !filters.includes(field))).toEqual(["op", "items"]);
 		const written = planEntryFields(tool);
@@ -269,16 +253,18 @@ describe("backlog list filters", () => {
 			expect.arrayContaining(["id", "title", "type", "parentId", "priority", "tags", "paths", "dependsOn", "from"]),
 		);
 		for (const field of Object.keys(written)) {
-			expect(filters, field).not.toContain(field);
+			expect([...filters, ...rare], field).not.toContain(field);
 		}
 		// The work tool has no filter at all.
 		expect(Object.keys(fake.tools.get("backlog").parameters.properties)).toEqual(
 			expect.not.arrayContaining(["states", "query", "ids", "since", "sort", "limit", "offset"]),
 		);
-		const undeclared = { reason: "r", op: "list", ids: ["B1"], assignee: "me" };
-		expect(
-			validateToolArguments(tool, { type: "toolCall", id: "c1", name: "backlogPlan", arguments: undeclared } as never),
-		).toMatchObject(undeclared);
+		const undeclared = { reason: "r", op: "list", ids: ["B1"], assignee: "me", since: "1d", priorityAtLeast: "p1" };
+		const validate = (args: object) =>
+			validateToolArguments(tool, { type: "toolCall", id: "c1", name: "backlogPlan", arguments: args } as never);
+		expect(validate(undeclared)).toMatchObject(undeclared);
+		// Accepted, still checked: an undeclared filter keeps its enum.
+		expect(() => validate({ reason: "r", op: "list", priorityAtLeast: "urgent" })).toThrow();
 	});
 
 	it("answers a write field sent as a filter with the filter that reads it, and a filter sent to add or edit", async () => {

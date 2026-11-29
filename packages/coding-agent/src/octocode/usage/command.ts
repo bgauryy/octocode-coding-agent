@@ -5,7 +5,7 @@ import { builtinDescription, getBuiltinCommand } from "../../core/slash-commands
 import { sharedAgentDb } from "../../storage/database.ts";
 import { type Subcommands, say, wordCompletions } from "../shared/commands.ts";
 import { quotaTexts } from "../shared/quota-text.ts";
-import { registerUsageRecording } from "./record.ts";
+import { type BoardActor, registerUsageRecording, workspaceBoard } from "./record.ts";
 import { type QuotaLine, USAGE_PERIODS, type UsagePeriod, type UsageSource, usageReport } from "./report.ts";
 
 interface UsageCommandOptions {
@@ -54,8 +54,13 @@ export function registerUsageCommand(commands: Subcommands, options: UsageComman
 	});
 }
 
-/** Records this session's spend by day and adds `/usage`. */
-export function registerUsage(api: FeatureSetup, commands: Subcommands, options: UsageCommandOptions = {}): void {
-	registerUsageRecording(api);
+/** Records this session's spend by day and by backlog item (booked as `actor`), and adds `/usage`. */
+export function registerUsage(
+	api: FeatureSetup,
+	commands: Subcommands,
+	actor: BoardActor,
+	options: UsageCommandOptions = {},
+): void {
+	registerUsageRecording(api, { board: (ctx) => workspaceBoard(ctx, actor) });
 	registerUsageCommand(commands, options);
 }

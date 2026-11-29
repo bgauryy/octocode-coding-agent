@@ -71,6 +71,8 @@ export interface ConfigWriteOptions {
  */
 export async function writeConfigSetting(command: ConfigSettingCommand, options: ConfigWriteOptions): Promise<void> {
 	const workspace = command.scope === "workspace";
+	if (workspace && command.key === "requestsPerMinute")
+		throw new ConfigWriteError(400, "The request limit is a global setting; a workspace cannot set it.");
 	if (workspace) {
 		if (options.cwd === undefined) throw new ConfigWriteError(400, "Choose a workspace to change its settings.");
 		if (resolveFolderTrust(options.cwd).state !== "trusted")
@@ -97,7 +99,7 @@ export async function writeConfigSetting(command: ConfigSettingCommand, options:
 			: undefined;
 		if (pair) await assertKnownModel(options.agentDir, pair.provider, pair.model);
 		manager.setDefaultSelectionPair(scope, pair);
-	} else if (command.key === "requestsPerMinute") manager.setRequestsPerMinute(scope, command.value ?? undefined);
+	} else if (command.key === "requestsPerMinute") manager.setRequestsPerMinute(command.value ?? undefined);
 	else manager.setDefaultSelection(scope, command.key, command.value ?? undefined);
 	await manager.flush();
 	if (manager.drainErrors().length > 0)

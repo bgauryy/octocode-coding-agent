@@ -705,3 +705,43 @@ describe("the panel's live agents", () => {
 		s.view.stop(s.ctx);
 	});
 });
+
+describe("agents panel frames", () => {
+	it("computes its rows once per change and second, not once per frame", () => {
+		const now = Date.now();
+		const main = member("main-aaaaaa", { status: "idle", updatedAt: now, joinedAt: now });
+		const state = { members: [main], traffic: [] as never[] };
+		let tick: (() => void) | undefined;
+		const team = {
+			id: "main-aaaaaa",
+			view: state,
+			approvals: undefined,
+			poll: () => undefined,
+			watch: (cb: () => void) => {
+				tick = cb;
+				return () => undefined;
+			},
+		} as unknown as Team;
+		const ctx = fakeCtx({ cwd: tmp() });
+		const work = new RunningWork();
+		const all = vi.spyOn(work, "all");
+		const view = new AgentsView(team, work);
+		view.start(ctx);
+		work.set("bash", [bash]);
+		tick?.();
+		const factory = ctx.ui.widgets.get("octocode-agents") as (
+			tui: unknown,
+			theme: unknown,
+		) => { render(w: number): string[] };
+		const widget = factory({ requestRender: () => undefined, terminal: { rows: 40 } }, theme);
+		const first = widget.render(100);
+		const calls = all.mock.calls.length;
+		expect(widget.render(100)).toBe(first);
+		expect(all.mock.calls.length).toBe(calls);
+		// A change of the roster draws again.
+		state.members = [main, member("kid-0001", { parentId: "main-aaaaaa", updatedAt: now, joinedAt: now })];
+		tick?.();
+		expect(widget.render(100)).not.toBe(first);
+		view.stop(ctx);
+	});
+});

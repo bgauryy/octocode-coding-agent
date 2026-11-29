@@ -17,6 +17,7 @@ import {
 import { createPendingAssistantMessage } from "@octocodeai/octocode-ai/utils/assistant-message";
 import { isBedrockInferenceHost } from "@octocodeai/octocode-ai/utils/provider-host";
 import { formatDuration } from "../../utils/duration.ts";
+import { rateKey } from "./rate-key.ts";
 import { type CooldownRefusal, coolsDown, type ProviderCooldowns, providerCooldowns } from "./provider-cooldown.ts";
 
 /** A request waiting out its provider's cool-down: until when (ms since the epoch). */
@@ -67,11 +68,12 @@ export function cooldownStep(
 	observer: LazyStreamObserver;
 } {
 	const { provider } = model;
+	const key = rateKey(provider);
 	let sentAt: number | undefined;
 	let sentModel = model;
 	const onCooldownWait = options?.onCooldownWait;
 	const wait = () =>
-		cooldowns.wait(provider, {
+		cooldowns.wait(key, {
 			signal: options?.signal,
 			maxWaitMs: options?.maxRetryDelayMs ?? DEFAULT_MAX_RETRY_DELAY_MS,
 			onWait: onCooldownWait && ((until) => onCooldownWait(until === undefined ? undefined : { provider, until })),
@@ -79,7 +81,7 @@ export function cooldownStep(
 	const record = (retryAfterMs?: number) => {
 		if (sentAt === undefined) return;
 		const bedrock = sentModel.api === "bedrock-converse-stream" || isBedrockInferenceHost(sentModel.baseUrl);
-		cooldowns.record(provider, { startedAt: sentAt, retryAfterMs, maxBackoffMs: bedrock ? 60_000 : undefined });
+		cooldowns.record(key, { startedAt: sentAt, retryAfterMs, maxBackoffMs: bedrock ? 60_000 : undefined });
 		sentAt = undefined;
 	};
 	return {
@@ -110,7 +112,8 @@ export function cooldownStep(
 		},
 		observer: {
 			onEvent: (event) => {
-				if (event.type === "error" && coolsDown(event.error.errorMessage)) record(event.error.retryAfterMs);
+				if (event.type === "error" && coolsDown(event.error.errorMessage, event.error.errorKind))
+					record(event.error.retryAfterMs);
 			},
 		},
 	};

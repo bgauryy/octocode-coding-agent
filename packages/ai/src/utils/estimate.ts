@@ -1,4 +1,12 @@
-import type { AssistantMessage, ImageContent, Message, TextContent, TranscriptContext, Usage } from "../types.ts";
+import type {
+	AssistantMessage,
+	DocumentContent,
+	ImageContent,
+	Message,
+	TextContent,
+	TranscriptContext,
+	Usage,
+} from "../types.ts";
 import { getSystemMessageText } from "./text.ts";
 
 export interface ContextUsageEstimate {
@@ -54,7 +62,7 @@ export interface TokenModel {
  * DeepSeek's own provider.
  */
 function tokenFamily(model: TokenModel | undefined): TokenFamily | undefined {
-	const id = model?.id.toLowerCase().split("/").at(-1) ?? "";
+	const id = model?.id?.toLowerCase().split("/").at(-1) ?? "";
 	if (id.includes("claude")) return "anthropic";
 	if (/^(gpt-|chatgpt-|o\d|codex-)/.test(id)) return "openai";
 	if (id.includes("deepseek") || model?.provider?.toLowerCase() === "deepseek") return "deepseek";
@@ -96,7 +104,7 @@ function safeJsonStringify(value: unknown): string {
  * default without one). Every non-text block counts as an image.
  */
 export function estimateContentTokens(
-	content: string | ReadonlyArray<TextContent | ImageContent>,
+	content: string | ReadonlyArray<TextContent | ImageContent | DocumentContent>,
 	model?: TokenModel,
 ): number {
 	if (typeof content === "string") return charsToTokens(content.length, model);

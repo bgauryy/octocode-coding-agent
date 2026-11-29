@@ -203,7 +203,12 @@ export async function startInteractive(options: InteractiveOptions = {}): Promis
 
 	const faux = createFauxCore({
 		provider: "faux",
-		models: (options.models ?? ["faux-1"]).map((id) => ({ id, contextWindow: 200_000, maxTokens: 4_096 })),
+		models: (options.models ?? ["faux-1"]).map((id) => ({
+			id,
+			reasoning: true,
+			contextWindow: 200_000,
+			maxTokens: 4_096,
+		})),
 		...(options.tokensPerSecond ? { tokensPerSecond: options.tokensPerSecond, tokenSize: { min: 2, max: 5 } } : {}),
 	});
 	const provider: FeatureRegister = (api) => {

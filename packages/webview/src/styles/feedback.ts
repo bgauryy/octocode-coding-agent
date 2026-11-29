@@ -65,6 +65,7 @@ export const FEEDBACK_CSS = `/* Loaders and run state */
 .terminal-body.is-wrapped .terminal-output { white-space: pre-wrap; overflow-wrap: anywhere; }
 .terminal-empty { place-items: center; padding: 48px 16px; text-align: center; font-family: var(--font); }
 .terminal-muted { color: var(--term-dim); font-size: var(--fs-sm); }
+.feed-jump { position: fixed; right: 24px; bottom: 24px; z-index: 20; box-shadow: var(--shadow-md); }
 .terminal-jump { position: absolute; right: 16px; bottom: 14px; box-shadow: var(--shadow-md); }
 
 @keyframes fade-in { from { opacity: 0; } }

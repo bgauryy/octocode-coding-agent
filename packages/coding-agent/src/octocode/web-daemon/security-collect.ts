@@ -3,6 +3,9 @@ import { effectivePlugins } from "../../core/extensibility/toggles.ts";
 import { DefaultResourceLoader } from "../../core/resource-loader.ts";
 import { SettingsManager } from "../../core/settings-manager.ts";
 import { NATIVE_FEATURES } from "../../main/native-features.ts";
+import { ModelConfig } from "../../core/model-config.ts";
+import { getModelsPath } from "../../config.ts";
+import { installProviderKeyConsent } from "../guard/provider-key.ts";
 import { loadHooks } from "../hooks/config.ts";
 import { resolveFolderTrust } from "../trust/resolve.ts";
 import { enforces, knownReviews } from "../guard/registry.ts";
@@ -32,5 +35,10 @@ export async function collectReviews(cwd: string, agentDir: string): Promise<{ r
 		noThemes: true,
 		noContextFiles: true,
 	}).loadSkillsOnly();
+	// A project provider that names a user variable is reviewed too; loading its models.json records the item.
+	if (trusted) {
+		installProviderKeyConsent();
+		await ModelConfig.load(getModelsPath(), { cwd, isTrusted: () => true });
+	}
 	return { reviews: knownReviews(), trusted };
 }

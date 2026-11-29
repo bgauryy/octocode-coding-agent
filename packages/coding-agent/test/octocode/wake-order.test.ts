@@ -33,7 +33,11 @@ async function settlingWithAnIdleItem() {
 	const cwd = tmp();
 	fs.mkdirSync(path.join(cwd, ".git"));
 	// The longest window there is, and no time passes in the test: only what is sent during the settle is seen.
-	const fake = fakeHost({ runtime: { eventWindowSeconds: MAX_EVENT_WINDOW_SECONDS } });
+	// No idle-item grace: the item is claimed and nudged in the same settle.
+	const fake = fakeHost({
+		runtime: { eventWindowSeconds: MAX_EVENT_WINDOW_SECONDS },
+		monitor: { idleItemGraceMinutes: 0 },
+	});
 	Object.assign(fake.api.session, { getName: () => undefined });
 	await octocode(fake.api);
 	const ctx = fakeCtx({ cwd });

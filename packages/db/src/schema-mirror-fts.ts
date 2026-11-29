@@ -10,7 +10,7 @@
 const TOKENIZER = "tokenize='porter unicode61 remove_diacritics 2'";
 
 /** `body` is the entry's text, `tool` the tool names and error flag, `paths` the files its calls and text name. */
-export const TRANSCRIPT_FTS_COLUMNS = ["body", "tool", "paths"] as const;
+const TRANSCRIPT_FTS_COLUMNS = ["body", "tool", "paths"] as const;
 
 /**
  * The entry index. `transcript_fts_keys` maps each index row (`fid`) to its entry by session and position, which a

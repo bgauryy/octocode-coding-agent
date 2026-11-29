@@ -30,6 +30,14 @@ export interface ItemRow<State extends string> {
 	version: number;
 	/** The JSON of a closed item, else null. */
 	closed: string | null;
+	/** `quick` for a small item, else null (`schema-columns.ts` `BACKLOG_SIZE_COLUMN`); absent in a row read before the column. */
+	size?: string | null;
+	/** When the running QA review began, else null. */
+	qa_started_at?: number | null;
+	/** Reviews started during the current claim, else null. */
+	qa_round?: number | null;
+	/** The last verdict during the current claim, else null. */
+	qa_verdict?: string | null;
 }
 
 /** Items with the number of the item each came from; filters and order use the `b.` alias. */

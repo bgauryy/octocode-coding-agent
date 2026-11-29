@@ -79,7 +79,7 @@ export async function spawnAgent(
 	const startedHeld = params.resume ? startHeld(runs, params.resume) : undefined;
 	if (startedHeld) return startedHeld;
 	// A continued child is one this session recorded (`children.ts`); it keeps its goal unless the call names a new one.
-	const resumed = params.resume ? resumeChild(ctx, params.resume, runs) : undefined;
+	const resumed = params.resume ? await resumeChild(ctx, params.resume, runs) : undefined;
 	if (resumed && params.isolate) throw new Error("resume continues a child in this tree; isolate does not apply.");
 	const forked = forkedContext(params, ctx.sessionManager); // frozen at dispatch: a queued child too
 	const refuseOverSpend = () => refuseOverLimit(api, ctx, runs, resumed?.child.id);

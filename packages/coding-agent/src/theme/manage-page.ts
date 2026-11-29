@@ -282,11 +282,16 @@ export class ManagePageComponent implements Component, Focusable {
 		else this.list.handleInput(data);
 	}
 
-	/** The wheel moves the cursor and a click selects a row; neither acts on it. */
+	/** The wheel moves the cursor and a click selects a row; only a double-click opens it, like Enter. */
 	handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
 		if (this.selectable.length === 0) return undefined;
 		const y = event.y - this.listTop;
 		if (event.type !== "wheel" && y < 0) return undefined;
-		return this.list.handleMouse({ ...event, y, width: this.width });
+		const result = this.list.handleMouse({ ...event, y, width: this.width });
+		if (result && event.type === "click" && event.button === "left" && (event.clickCount ?? 1) === 2) {
+			const item = this.list.getSelectedItem();
+			if (item) this.options.onSelect(item.row.id);
+		}
+		return result;
 	}
 }

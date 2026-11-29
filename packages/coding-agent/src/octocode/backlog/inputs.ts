@@ -15,6 +15,8 @@ export interface AddInput extends EntityInput {
 	tags?: readonly string[];
 	/** The item this one came from (`B12`). */
 	from?: string;
+	/** `quick` for small work (only a coordinator or the user sets it); `standard` or unset for the rest. */
+	size?: "quick" | "standard";
 	createdBy: string;
 	sourceSession?: string;
 }
@@ -31,6 +33,8 @@ export interface UpdateInput extends EntityInput {
 	tags?: readonly string[];
 	/** The item this one came from (`B12`); null clears the link. */
 	from?: string | null;
+	/** `quick` or `standard`; refused on an ongoing item, except for the user. */
+	size?: "quick" | "standard";
 	note?: string;
 	/** Close the item instead of completing it (a state of its own, with the reason). */
 	close?: CloseInput;

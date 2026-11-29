@@ -188,7 +188,8 @@ describe("check-in", () => {
 
 describe("idle items", () => {
 	function setup() {
-		const fake = fakeHost();
+		// No grace after a claim: these tests hold an item and settle at once (idle-items.test.ts covers the grace).
+		const fake = fakeHost({ monitor: { idleItemGraceMinutes: 0 } });
 		const cwd = path.join(tmp, "repo");
 		fs.mkdirSync(cwd, { recursive: true });
 		const ctx = fakeCtx({ cwd });

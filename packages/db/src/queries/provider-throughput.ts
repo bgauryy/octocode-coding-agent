@@ -56,6 +56,19 @@ export interface ThroughputState {
 	successes: number;
 }
 
+/** The state after a rate limit: the scale halves, at least a tenth, and the success count restarts. Pure. */
+export function throttled(state: ThroughputState): ThroughputState {
+	return { scale: Math.max(MIN_SCALE, state.scale / 2), successes: 0 };
+}
+
+/** The state after a success: the fifth in a row raises the scale by 0.1 (at most 1) and restarts the count. Pure. */
+export function succeeded(state: ThroughputState): ThroughputState {
+	const successes = state.successes + 1;
+	return successes >= SUCCESSES_PER_STEP
+		? { scale: Math.min(1, Math.round((state.scale + SCALE_STEP) * 1e6) / 1e6), successes: 0 }
+		: { scale: state.scale, successes };
+}
+
 const RESERVATIONS = "provider_throughput_reservations";
 
 function int(name: string, value: number, min: number): number {
@@ -216,7 +229,7 @@ export function recordThrottle(db: DatabaseSync, key: string, now: number): Thro
 	validKey(key);
 	const at = int("now", now, 0);
 	return inTransaction(db, () => {
-		const next = { scale: Math.max(MIN_SCALE, readState(db, key).scale / 2), successes: 0 };
+		const next = throttled(readState(db, key));
 		writeState(db, key, next, at);
 		return next;
 	});
@@ -238,12 +251,7 @@ export function recordSuccess(db: DatabaseSync, key: string, now: number): Throu
 	validKey(key);
 	const at = int("now", now, 0);
 	return inTransaction(db, () => {
-		const state = readState(db, key);
-		const successes = state.successes + 1;
-		const next =
-			successes >= SUCCESSES_PER_STEP
-				? { scale: Math.min(1, Math.round((state.scale + SCALE_STEP) * 1e6) / 1e6), successes: 0 }
-				: { scale: state.scale, successes };
+		const next = succeeded(readState(db, key));
 		writeState(db, key, next, at);
 		return next;
 	});

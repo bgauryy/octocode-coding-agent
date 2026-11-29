@@ -81,7 +81,7 @@ export function showUserMessageSelector(host: SessionNavigationHost): void {
 
 	const initialSelectedId = userMessages[userMessages.length - 1]?.entryId;
 
-	host.showSelector((done) => {
+	void host.showSelector((done) => {
 		const selector = new UserMessageSelectorComponent(
 			userMessages.map((m) => ({ id: m.entryId, text: m.text })),
 			// oxlint-disable-next-line typescript/no-misused-promises -- the selector ignores the callback's result; the handler reports its own failures
@@ -141,7 +141,7 @@ export function showTreeSelector(host: SessionNavigationHost, initialSelectedId?
 		return;
 	}
 
-	host.showSelector((done) => {
+	void host.showSelector((done) => {
 		const selector = new TreeSelectorComponent(
 			tree,
 			realLeafId,
@@ -276,7 +276,7 @@ export function showTreeSelector(host: SessionNavigationHost, initialSelectedId?
 }
 
 export function showSessionSelector(host: SessionNavigationHost): void {
-	host.showSelector((done) => {
+	void host.showSelector((done) => {
 		const selector = new SessionSelectorComponent(
 			(onProgress, signal) =>
 				SessionManager.list(host.sessionManager.getCwd(), host.sessionManager.getSessionDir(), onProgress, signal),

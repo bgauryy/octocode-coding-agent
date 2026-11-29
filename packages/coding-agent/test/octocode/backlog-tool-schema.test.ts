@@ -34,9 +34,11 @@ describe("backlog entity schema", () => {
 				},
 			},
 		});
-		expect(Value.Check(parameters, { completion: { ...completion, operationKey: "retry-1" } })).toBe(true);
 		expect(Value.Check(parameters, { completion })).toBe(true);
-		expect(Value.Check(parameters, { completion: { ...completion, lesson: "Reuse X", replaces: 3 } })).toBe(true);
+		// The rare completion fields are accepted, not declared.
+		const rare = { ...completion, operationKey: "retry-1", lesson: "Reuse X", replaces: 3 };
+		expect(Value.Check(parameters, { completion: rare })).toBe(false);
+		expect(Value.Check(validation, { completion: rare })).toBe(true);
 		for (const field of ["links", "completion", "close", "version"])
 			expect(Object.keys(plan.properties)).not.toContain(field);
 	});
@@ -45,7 +47,6 @@ describe("backlog entity schema", () => {
 		["a file that is not a path", { ...completion, files: [{ path: "a", role: "changed" }] }],
 		["a verification object", { ...completion, verification: { status: "passed", summary: "s" } }],
 		["a missing verification", { summary: "Done" }],
-		["a non-numeric replaces", { ...completion, replaces: "C1" }],
 		["an unknown key", { ...completion, notes: "x" }],
 	])("refuses %s in the declared shape", (_name, bad) => {
 		expect(Value.Check(parameters, { completion: bad })).toBe(false);

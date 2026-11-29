@@ -145,13 +145,17 @@ export function eraseExpiredTranscripts(db: DatabaseSync, ids: readonly string[]
 		).run(JSON.stringify([...new Set(ids)]));
 }
 
-/** Drops every vector of `workspace` except those of the sessions in `kept` (a workspace purge). */
+/**
+ * Drops the vectors of `workspace` that a workspace purge (`purge.workspace`) takes the source of, and keeps the rest:
+ * the purge deletes the workspace's own memories and backlog items and the data of every session but `kept`, and leaves
+ * global and project memories (`memories WHERE workspace_id`), so their vectors stay.
+ */
 export function purgeWorkspace(db: DatabaseSync, workspace: string, kept: readonly string[]): void {
 	if (hasTable(db))
-		db.prepare(`DELETE FROM recall_vectors WHERE workspace_id = ? AND COALESCE(session_id, '') NOT IN (${IDS})`).run(
-			workspace,
-			JSON.stringify([...new Set(kept)]),
-		);
+		db.prepare(
+			`DELETE FROM recall_vectors WHERE workspace_id = ? AND COALESCE(session_id, '') NOT IN (${IDS})
+			 AND NOT (store = 'memory' AND scope IN ('global', 'project'))`,
+		).run(workspace, JSON.stringify([...new Set(kept)]));
 }
 
 /** Drops every vector except those of the sessions in `kept` (a purge of everything). */

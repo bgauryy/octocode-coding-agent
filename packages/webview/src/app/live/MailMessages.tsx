@@ -34,6 +34,7 @@ function Mail({ mail }: { mail: MailView }) {
 			<TextFold
 				text={mail.text}
 				label="Message"
+				preview={false}
 				summary={
 					lines.length > PREVIEW_LINES
 						? `${lines.slice(0, PREVIEW_LINES).join("\n").slice(0, 160)} … ${lines.length - PREVIEW_LINES} more ${lines.length - PREVIEW_LINES === 1 ? "line" : "lines"}`

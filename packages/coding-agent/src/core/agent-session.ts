@@ -181,6 +181,7 @@ export class AgentSession extends AgentSessionControl implements AgentSessionApi
 				getSummarizationRequestAuth: (requestModel, requestSignal) =>
 					this._getSummarizationRequestAuth(requestModel, requestSignal),
 				summarizationRetryCallbacks: (source) => this._summarizationRetryCallbacks(source),
+				cooldownWait: (wait) => this._c.agentEvents.modelWait.cooldown(wait),
 			},
 			preparation,
 			model,

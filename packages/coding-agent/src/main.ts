@@ -17,6 +17,7 @@ import { runModelDiscoveryCommand } from "./main/model-discovery.ts";
 import { runSession } from "./main/run-session.ts";
 import { runSubcommand } from "./main/subcommands.ts";
 import { cleanupManagedInstall } from "./package-manager-cli.ts";
+import { installProviderKeyConsent } from "./octocode/guard/provider-key.ts";
 import { setThemeJsonValidator } from "./theme/theme.ts";
 import { validateThemeJson } from "./theme/theme-schema.ts";
 import { isOfflineModeEnabled, OFFLINE_ENV } from "./utils/env-flag.ts";
@@ -29,6 +30,8 @@ export async function main(args: string[]) {
 	resetTimings();
 	// Commands and startup selectors can load user-authored themes before runtime creation.
 	setThemeJsonValidator(validateThemeJson);
+	// A project provider sends a user environment variable to its host only once the user approved it (`/security`).
+	installProviderKeyConsent();
 	const offlineMode = args.includes("--offline") || isOfflineModeEnabled();
 	if (offlineMode) {
 		process.env[OFFLINE_ENV] = "1";

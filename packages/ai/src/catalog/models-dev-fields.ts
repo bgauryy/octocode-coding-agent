@@ -1,4 +1,4 @@
-import type { Model as ModelsDevSdkModel } from "@opencode-ai/models";
+import type { ModelsDevSdkModel } from "./models-dev-types.ts";
 import type { ModelCost, ModelInputLimits } from "../providers/model-schema.ts";
 import { getEffortThinkingLevelMap, type ModelsDevReasoningOption } from "../utils/thinking-level-rules.ts";
 
@@ -11,10 +11,19 @@ import { getEffortThinkingLevelMap, type ModelsDevReasoningOption } from "../uti
 
 /** A models.dev provider listing as the mappers accept it: sparse rows, whose field types the SDK owns. */
 export type ModelsDevModel = Pick<ModelsDevSdkModel, "id" | "name"> & Partial<ModelsDevSdkModel>;
-export type ModelsDevProvider = { models?: Record<string, ModelsDevModel> };
+/** Provider facts models.dev lists beside its models: key variables, SDK package, API base URL, name and docs page. */
+interface ModelsDevProviderInfo {
+	id?: string;
+	name?: string;
+	env?: readonly string[];
+	npm?: string;
+	api?: string;
+	doc?: string;
+}
+export type ModelsDevProvider = ModelsDevProviderInfo & { models?: Record<string, ModelsDevModel> };
 export type ModelsDevCatalog = Record<string, ModelsDevProvider>;
 
-export { getEffortThinkingLevelMap, type ModelsDevReasoningOption };
+export { getEffortThinkingLevelMap, type ModelsDevReasoningOption, type ModelsDevSdkModel };
 
 /** Octocode's price (per million tokens) from a models.dev price; a context tier keeps the base rate it does not list. */
 export function getModelsDevCost(cost: ModelsDevModel["cost"]): ModelCost {

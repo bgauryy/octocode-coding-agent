@@ -77,7 +77,8 @@ describe("done in a linked worktree session", () => {
 		);
 		return {
 			start: () => handlers.session_start({}, { cwd: folder }),
-			done: () => handlers[BACKLOG_DONE_CHANNEL]({ ref: "B7", summary: "fixed it", open: false, remaining: 0 }),
+			done: (extra: object = {}) =>
+				handlers[BACKLOG_DONE_CHANNEL]({ ref: "B7", summary: "fixed it", open: false, remaining: 0, ...extra }),
 			send,
 		};
 	};
@@ -91,6 +92,18 @@ describe("done in a linked worktree session", () => {
 		expect(run.send).toHaveBeenCalledTimes(1);
 		expect(run.send.mock.calls[0]?.[0]).toBe("sly-otter");
 		expect(run.send.mock.calls[0]?.[1]).toContain("B7 is done");
+	});
+
+	it("adds the epic progress when the item belongs to an epic, and not otherwise", async () => {
+		await create("sly-otter", "auth");
+		const folder = realpathSync(`${repo.root}/.octocode/agent/worktrees/auth`);
+		const run = setup(folder, [member("sly-otter", repo.root, 1), member("me", folder, 2)]);
+		await run.start();
+		run.done({ epic: "B354", epicDone: 3, epicTotal: 5 });
+		run.done();
+		expect(run.send.mock.calls[0]?.[1]).toContain("B7 is done [B354: 3/5]");
+		expect(run.send.mock.calls[1]?.[1]).toContain("B7 is done in the linked worktree");
+		expect(run.send.mock.calls[1]?.[1]).not.toContain("[");
 	});
 
 	it("sends nothing from the main checkout", async () => {

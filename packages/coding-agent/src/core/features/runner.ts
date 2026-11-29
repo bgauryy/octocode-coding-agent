@@ -3,7 +3,7 @@
  */
 
 import type { AgentMessage } from "@octocodeai/octocode-agent-core";
-import type { ImageContent } from "@octocodeai/octocode-ai";
+import type { PromptAttachment } from "@octocodeai/octocode-ai";
 import type { CacheWarmingAction } from "../cache-warmer.ts";
 import type { ResourceDiagnostic } from "../diagnostics.ts";
 import type { ModelRegistry } from "../model-registry.ts";
@@ -371,7 +371,7 @@ export class FeatureHost {
 	/** Emit input event. Transforms chain, "handled" short-circuits. */
 	emitInput(
 		text: string,
-		images: ImageContent[] | undefined,
+		images: PromptAttachment[] | undefined,
 		source: Types.InputSource,
 		streamingBehavior?: "steer" | "followUp",
 	): Promise<Types.InputEventResult> {

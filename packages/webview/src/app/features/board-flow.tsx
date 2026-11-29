@@ -3,7 +3,7 @@ import type { SnapshotItem, State } from "@octocodeai/octocode-contracts/snapsho
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { HierarchyControls } from "../extension.ts";
 import { navigate } from "../hooks.ts";
-import { type BacklogIndex, STATE_TITLES } from "../model/backlog.ts";
+import { type BacklogIndex, boardColumns, COLUMN_TITLES, STATE_TITLES } from "../model/backlog.ts";
 import { type BoardActions, useBoardActions } from "./board-context.tsx";
 import { currentTarget, type DropTarget, planDrop, stepTarget } from "./board-dnd.ts";
 import { isSamePlace, placed, type Slot, slotFor, slotIndex } from "./board-slot.ts";
@@ -15,7 +15,7 @@ type BoardDialog =
 	| { kind: "reopen"; item: SnapshotItem; state: State }
 	| { kind: "close"; item: SnapshotItem };
 
-export const targetTitle = (target: DropTarget) => (target === "closed" ? "Closed" : STATE_TITLES[target]);
+export const targetTitle = (target: DropTarget) => (target === "closed" ? "Closed" : COLUMN_TITLES[target]);
 
 export interface BoardFlow {
 	/** Undefined on a read-only page or a static export: no drag, no add, no write entry in a menu. */
@@ -113,7 +113,8 @@ function BoardFlowProvider({ index, children }: { index: BacklogIndex; children:
 	useEffect(() => {
 		latest.current = index;
 	}, [index]);
-	const targets = useMemo<readonly DropTarget[]>(() => [...index.states, "closed"], [index.states]);
+	const now = index.now;
+	const targets = useMemo<readonly DropTarget[]>(() => [...boardColumns(index.states), "closed"], [index.states]);
 
 	const notify = useCallback((text: string, tone: ToastMessage["tone"] = "info", undo?: ToastMessage["undo"]) => {
 		toasts.current += 1;
@@ -178,7 +179,7 @@ function BoardFlowProvider({ index, children }: { index: BacklogIndex; children:
 	const request = useCallback(
 		(item: SnapshotItem, target: DropTarget, slot?: Slot) => {
 			if (!actions || inflight.current.has(item.ref)) return;
-			const plan = planDrop(item, target);
+			const plan = planDrop(item, target, latest.current.now);
 			switch (plan.kind) {
 				case "none": {
 					const refs = columns.current.get(target);
@@ -230,14 +231,14 @@ function BoardFlowProvider({ index, children }: { index: BacklogIndex; children:
 					if (pending.slot && pending.target === target && byRef.has(ref)) refs = placed(refs, ref, pending.slot);
 				return refs.map((ref) => byRef.get(ref)!);
 			},
-			shownIn: (item) => overlay[item.ref]?.target ?? currentTarget(item),
+			shownIn: (item) => overlay[item.ref]?.target ?? currentTarget(item, now),
 			startDrag,
 			hoverOver,
 			request,
 			reopen: (item) => request(item, item.state === "done" ? "todo" : item.state),
 			closeItem: (item) => request(item, "closed"),
 			lift: (item) => {
-				const target = overlay[item.ref]?.target ?? currentTarget(item);
+				const target = overlay[item.ref]?.target ?? currentTarget(item, now);
 				setLifted({ ref: item.ref, target });
 				announce(
 					`Picked up ${item.ref} from ${targetTitle(target)}. Use the left and right arrow keys to choose a column, the up and down arrow keys to choose the position, Space or Enter to drop, Escape to cancel.`,
@@ -315,6 +316,7 @@ function BoardFlowProvider({ index, children }: { index: BacklogIndex; children:
 		}),
 		[
 			actions,
+			now,
 			targets,
 			dragging,
 			hoverOver,

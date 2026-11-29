@@ -2,7 +2,7 @@ import { withoutSourceHeader } from "../../src/octocode/shared/fence.ts";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { closeSharedAgentDb } from "../../../db/src/api.ts";
 import { renderPrompt } from "../../src/core/prompt-template.ts";
 import { openBacklog } from "../../src/octocode/backlog/context.ts";
@@ -24,14 +24,18 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	vi.useRealTimers();
 	closeSharedAgentDb();
 	if (savedDb === undefined) delete process.env.OCTOCODE_AGENT_DB;
 	else process.env.OCTOCODE_AGENT_DB = savedDb;
 	fs.rmSync(tmp, { recursive: true, force: true });
 });
 
-function setup(realTeam = false) {
-	const fake = fakeHost();
+/** No grace after a claim, so a held item is named at once; the grace tests pass the default settings. */
+const NO_GRACE = { monitor: { idleItemGraceMinutes: 0 } };
+
+function setup(realTeam = false, settings: Record<string, unknown> = NO_GRACE) {
+	const fake = fakeHost(settings);
 	const cwd = path.join(tmp, "repo");
 	fs.mkdirSync(cwd, { recursive: true });
 	const ctx = fakeCtx({ cwd });
@@ -51,7 +55,7 @@ function setup(realTeam = false) {
 	const settle = async () => {
 		await fake.emit("agent_settled", { aborted: false }, ctx);
 	};
-	return { fake, cwd, runs, reserved, lingering, hold, settle, team: team as Team };
+	return { fake, cwd, runs, reserved, lingering, hold, settle, backlog, team: team as Team };
 }
 
 describe("idle item notice", () => {
@@ -189,6 +193,41 @@ describe("idle item notice", () => {
 		await s.settle();
 		expect(s.fake.sent).toHaveLength(0);
 		s.team.unlock();
+		await s.settle();
+		expect(s.fake.sent).toHaveLength(1);
+	});
+
+	it("waits the grace period after a claim before naming the item", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		const s = setup(false, {});
+		const ref = s.hold("fresh claim");
+		s.runs.running.set("child", undefined);
+		vi.setSystemTime(Date.now() + 9 * 60_000);
+		await s.settle();
+		expect(s.fake.sent).toHaveLength(0);
+		vi.setSystemTime(Date.now() + 2 * 60_000);
+		await s.settle();
+		expect(s.fake.sent.map((entry) => withoutSourceHeader(entry.message.content))).toEqual([notice(ref)]);
+	});
+
+	it("takes the grace from monitor.idleItemGraceMinutes", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		const s = setup(false, { monitor: { idleItemGraceMinutes: 30 } });
+		s.hold("fresh claim");
+		s.runs.running.set("child", undefined);
+		vi.setSystemTime(Date.now() + 20 * 60_000);
+		await s.settle();
+		expect(s.fake.sent).toHaveLength(0);
+	});
+
+	it("says nothing for an item whose latest note names a blocker, and names it after a later note", async () => {
+		const s = setup();
+		const ref = s.hold("waiting");
+		s.backlog.store.update(ref, { note: "Blocked: the user owes the API key" }, s.backlog.actor);
+		s.runs.running.set("child", undefined);
+		await s.settle();
+		expect(s.fake.sent).toHaveLength(0);
+		s.backlog.store.update(ref, { note: "Got the key; unblocked" }, s.backlog.actor);
 		await s.settle();
 		expect(s.fake.sent).toHaveLength(1);
 	});

@@ -53,7 +53,8 @@ const reportOn = (item: string | undefined, agent = "jolly-reef"): AgentEvent =>
 
 /** Without settings the gate is unheld: most cases are about rows and nudges, and those that hold set their window. */
 function setup(settings: Record<string, unknown> = { runtime: { eventWindowSeconds: 0 } }) {
-	const fake = fakeHost(settings);
+	// No idle-item grace: these cases claim an item and settle at once (idle-items.test.ts covers the grace).
+	const fake = fakeHost({ monitor: { idleItemGraceMinutes: 0 }, ...settings });
 	const cwd = path.join(tmp, "repo");
 	fs.mkdirSync(cwd, { recursive: true });
 	const ctx = fakeCtx({ cwd });

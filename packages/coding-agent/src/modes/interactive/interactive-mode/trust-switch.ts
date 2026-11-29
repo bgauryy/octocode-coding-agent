@@ -14,7 +14,7 @@ function promptFolderTrustInSession(
 	input: TrustPromptInput,
 ): Promise<TrustChoice> {
 	return new Promise<TrustChoice>((resolve) => {
-		host.showSelector((done) => {
+		void host.showSelector((done) => {
 			const prompt = folderTrustPrompt(input, (choice) => {
 				resolve(choice);
 				done();

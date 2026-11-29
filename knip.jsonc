@@ -28,7 +28,12 @@
 			// used only when this repository imports it, so an export nothing consumes is reported instead of hidden.
 			// `providers/compat-schema.ts` is imported by name from coding-agent's `scripts/generate-references.ts`, which
 			// Knip does not resolve to ai sources.
-			"entry": ["src/index.ts", "src/{models,compat,bedrock-provider,bun-oauth}.ts", "src/providers/compat-schema.ts"],
+			"entry": [
+				"src/index.ts",
+				"src/{models,compat,bedrock-provider,bun-oauth}.ts",
+				"src/providers/compat-schema.ts",
+				"src/catalog/models-dev-providers.ts",
+			],
 		},
 		"packages/coding-agent": {
 			// Resolved by name or path at runtime: the native MCP launcher and the sibling `octocode` CLI from package.json,
@@ -75,6 +80,10 @@
 		},
 		// Standalone, copyable MCP starter with its own manifest and pinned SDK dependencies.
 		"packages/coding-agent/src/octocode/native/skills/octocode-custom-harness/assets/mcp-stdio-v2": {},
+		".octocode/mcp/harness-audit": {
+			// A local MCP server: the server and its tests are plain .mjs files started by path.
+			"entry": ["src/server.mjs", "test/*.test.mjs"]
+		},
 		"packages/db": {
 			// The database writer's worker file is started by URL from source (`src/writer/client.ts`).
 			"entry": ["src/writer/worker-entry.ts"],

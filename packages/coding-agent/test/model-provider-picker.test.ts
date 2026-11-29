@@ -1,10 +1,11 @@
 import type { Model } from "@octocodeai/octocode-ai";
 import { setKeybindings, type TUI } from "@octocodeai/octocode-tui";
-import { beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { KeybindingsManager } from "../src/core/keybindings.ts";
 import type { ModelRuntime } from "../src/core/model-runtime.ts";
 import { ModelSelectorComponent } from "../src/modes/interactive/components/model-selector.ts";
 import { compactModelDetails, modelDetails } from "../src/modes/interactive/components/model-selector/details.ts";
+import { contextCapNote } from "../src/modes/interactive/components/model-selector/context-cap.ts";
 import { sortModelItems } from "../src/modes/interactive/components/model-selector/model-items.ts";
 import { initTheme } from "../src/theme/theme.ts";
 import { stripAnsi } from "../src/utils/ansi.ts";
@@ -115,4 +116,30 @@ it("uses billing facts independently of CLI access labels", () => {
 	expect(modelDetails(selected, 0, "CLI", "metered")).toContain("Billing: billed per token");
 	expect(modelDetails(selected, 0, "CLI", "metered")).not.toContain("metered");
 	expect(modelDetails(selected, 0, "CLI")).toContain("Billing: unknown");
+});
+
+describe("the OpenAI 272K context cap", () => {
+	const capped = () => {
+		const selected = model("openai", "gpt-5.5");
+		selected.contextWindow = 272000;
+		selected.cost.tiers = [{ inputTokensAbove: 272000, input: 10, output: 45, cacheRead: 1, cacheWrite: 0 }];
+		return selected;
+	};
+
+	it("names the cap and how to raise it in the model details", () => {
+		const details = modelDetails(capped());
+		expect(details).toContain("capped at 272K for the price tier");
+		expect(details).toContain("contextWindow 1050000");
+		expect(details).toContain("modelOverrides");
+	});
+
+	it("keeps the cap note to capped OpenAI models", () => {
+		expect(contextCapNote(capped())).toContain("272K");
+		const other = capped();
+		other.provider = "proxy";
+		expect(contextCapNote(other)).toBeUndefined();
+		const raised = capped();
+		raised.contextWindow = 1050000;
+		expect(contextCapNote(raised)).toBeUndefined();
+	});
 });

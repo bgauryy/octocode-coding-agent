@@ -12,11 +12,12 @@ import { buildCommands, CommandPalette, type PaletteCommand } from "./features/C
 import { TableView } from "./features/TableView.tsx";
 import { TreeView } from "./features/TreeView.tsx";
 import { BoardSkeleton } from "./features/ViewSkeleton.tsx";
+import { DesignGallery } from "./design/DesignGallery.tsx";
 import { hasOpenModal, navigate, replaceHash, useHashRoute, useHotkeys } from "./hooks.ts";
 import { attention, indexBacklog } from "./model/backlog.ts";
 import { NEEDS_YOU_PANEL_ID, type NeedsYou, titleWithCount } from "./model/needs-you.ts";
 import { hashFor, type Params, resolveRoute } from "./model/route.ts";
-import { AlertIcon, BoardIcon, PlusIcon, TableIcon, TerminalIcon, TreeIcon } from "./ui/icons.tsx";
+import { AlertIcon, BoardIcon, PlusIcon, PulseIcon, TableIcon, TerminalIcon, TreeIcon } from "./ui/icons.tsx";
 import { RichTextContext } from "./ui/LongText.tsx";
 import { Button } from "./ui/primitives.tsx";
 import { StateMark } from "./ui/StateMark.tsx";
@@ -27,6 +28,7 @@ const BASE_VIEWS: readonly ViewDefinition[] = [
 	{ name: "table", label: "Table", Icon: TableIcon, Component: TableView },
 	{ name: "tree", label: "Tree", Icon: TreeIcon, Component: TreeView },
 	{ name: "attention", label: "Attention", Icon: AlertIcon, Component: AttentionView },
+	{ name: "design", label: "Design", Icon: PulseIcon, Component: DesignGallery },
 ];
 
 const TERMINAL_HASH = "#activity?mode=terminal";

@@ -4,8 +4,9 @@ import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type AgentDb, openDatabase } from "../src/db.ts";
+import { transactionWhenReady } from "../src/transaction-ready.ts";
 import { inTransaction } from "../src/queries/transaction.ts";
-import { beginImmediate, isBusy, loadSqlite } from "../src/sqlite.ts";
+import { beginImmediate, isBusy, loadSqlite, MAIN_THREAD_WAIT_MS } from "../src/sqlite.ts";
 import { tmp } from "./helpers.ts";
 
 let file: string;
@@ -116,10 +117,10 @@ describe("beginImmediate", () => {
 	it("takes a lock released mid-wait within milliseconds, not at SQLite's next backoff step", async () => {
 		const agent = agentDb();
 		// SQLite's own handler tries at 0, 1, 3, 8, 18, 33, 53, 78, 103, 128, 178, 228, 328, 428 … ms of its wait, its sleeps
-		// overshooting under load: a release 370+ ms in is seen anywhere up to 100 ms late there. Three releases at other
+		// overshooting under load: a release 100+ ms in is seen up to tens of ms late there. Three releases at other
 		// offsets all seen within 30 ms would be luck for that handler.
 		const lags: number[] = [];
-		for (const after of [370, 410, 450]) {
+		for (const after of [100, 140, 180]) {
 			const lock = await holdLock(10_000);
 			lock.release(after);
 			let acquired = 0;
@@ -145,6 +146,39 @@ describe("beginImmediate", () => {
 		expect(now.ms).toBeLessThan(2000);
 		expect(db.isTransaction).toBe(false);
 		expect(timeout(db)).toBe(200);
+	});
+
+	it("stops blocking the main thread after MAIN_THREAD_WAIT_MS though the connection's budget is longer", async () => {
+		const agent = agentDb();
+		await holdLock(10_000);
+		const { error, ms } = failure(() => agent.transaction(() => undefined));
+		expect(isBusy(error)).toBe(true);
+		expect(ms).toBeGreaterThanOrEqual(MAIN_THREAD_WAIT_MS - 5);
+		expect(ms).toBeLessThan(MAIN_THREAD_WAIT_MS + 400);
+		expect(timeout(agent.db)).toBe(5000);
+		expect(agent.db.isTransaction).toBe(false);
+	});
+
+	it("lets transactionWhenReady outwait a long lock while the event loop keeps running", async () => {
+		const agent = agentDb();
+		const lock = await holdLock(10_000);
+		lock.release(1200);
+		let ticks = 0;
+		let longest = 0;
+		let last = performance.now();
+		const timer = setInterval(() => {
+			const now = performance.now();
+			longest = Math.max(longest, now - last);
+			last = now;
+			ticks += 1;
+		}, 10);
+		try {
+			await transactionWhenReady(agent, () => undefined);
+		} finally {
+			clearInterval(timer);
+		}
+		expect(ticks).toBeGreaterThan(50);
+		expect(longest).toBeLessThan(MAIN_THREAD_WAIT_MS + 150);
 	});
 
 	it("tries once when the connection's busy_timeout is 0", async () => {

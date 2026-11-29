@@ -4,10 +4,11 @@ import { sharedAgentDb } from "../../../storage/database.ts";
 import { workspaceDb } from "../../../storage/workspace-database.ts";
 import type { Store } from "../fuse.ts";
 import { historyFiles, historyScope } from "../transcripts.ts";
-import { type Collected, type DocSource, hashOf, type VectorDoc } from "./doc.ts";
-import { activeEmbedder, embedderFailed, type Embedder } from "./embedder.ts";
+import { type Collected, type DocSource, docSources, hashOf, type VectorDoc } from "./doc.ts";
+import { abortable, activeEmbedder, embedderFailed, embedderWorked, type Embedder } from "./embedder.ts";
 import { archiveDocs, summaryDocs, transcriptDocs } from "./history-docs.ts";
 import { vectorSettings } from "./settings.ts";
+import { noteDownloadFinished, noteDownloadStarted, recordProgress } from "./status.ts";
 import "./worker-embedder.ts";
 
 /** Passages one embedding request holds: the model's memory grows with the batch. */
@@ -40,7 +41,7 @@ export async function backfillVectors(cwd: string, options: BackfillOptions = {}
 	const workspace = workspaceDb(cwd).workspace.id;
 	const sessions = historyScope(cwd);
 	const stores: Array<{ store: Store; collect: () => Collected }> = [
-		...(options.sources ?? []).map(({ store, collect }) => ({ store, collect: () => collect(cwd) })),
+		...(options.sources ?? docSources()).map(({ store, collect }) => ({ store, collect: () => collect(cwd) })),
 		{ store: "summary", collect: () => summaryDocs(workspace, sessions) },
 		{ store: "archive", collect: () => archiveDocs(historyFiles(sessions), sessions) },
 		{ store: "transcript", collect: () => transcriptDocs(sessions) },
@@ -65,12 +66,18 @@ export async function backfillVectors(cwd: string, options: BackfillOptions = {}
 			await yieldTurn();
 		}
 		result.pending += todo.length - done;
-		if (stopped) return result;
+		if (stopped) return finish(result);
 		if (collected.complete && done === todo.length)
 			mirror.transaction(() =>
 				recallVectors.prune(mirror.db, workspace, store, embedder.model, new Set(collected.docs.map((doc) => doc.key))),
 			);
 	}
+	return finish(result);
+}
+
+/** Records the pass for `/memory embeddings`. */
+function finish(result: BackfillResult): BackfillResult {
+	recordProgress({ ...result, at: Date.now() });
 	return result;
 }
 
@@ -82,17 +89,23 @@ async function embedBatch(
 	signal?: AbortSignal,
 ): Promise<boolean> {
 	let vectors: Float32Array[];
+	noteDownloadStarted(embedder.model);
 	try {
-		vectors = await embedder.embed(
-			batch.map((doc) => doc.text),
-			"passage",
+		vectors = await abortable(
+			embedder.embed(
+				batch.map((doc) => doc.text),
+				"passage",
+				signal,
+			),
 			signal,
 		);
-	} catch {
+	} catch (error) {
 		signal?.throwIfAborted();
-		embedderFailed();
+		embedderFailed(error);
 		return false;
 	}
+	embedderWorked();
+	noteDownloadFinished();
 	const mirror = sharedAgentDb().mirror;
 	mirror.transaction(() =>
 		recallVectors.put(

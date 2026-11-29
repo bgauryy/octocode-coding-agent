@@ -61,7 +61,7 @@ export function registerPlanning(api: FeatureSetup, commands: Subcommands, stopW
 				{
 					customType: PLAN_REMINDER_TYPE,
 					content: sourcedText(planReminder(state), harnessSource("plan")),
-					display: false,
+					display: true,
 				},
 				{ triggerTurn: false },
 			);

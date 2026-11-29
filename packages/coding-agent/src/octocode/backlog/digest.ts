@@ -88,6 +88,6 @@ export function registerBacklogDigest(api: FeatureSetup, options: BacklogOptions
 		pending = undefined;
 		// A session run without the tool (`defaultTools: ["-backlog"]`, `/configuration disable tool:backlog`, `octocode --disable tool:backlog`) has no use for the board's orientation.
 		if (!api.tools.getActive().includes("backlog")) return undefined;
-		return content ? { message: { customType: BACKLOG_DIGEST_TYPE, content, display: false } } : undefined;
+		return content ? { message: { customType: BACKLOG_DIGEST_TYPE, content, display: true } } : undefined;
 	});
 }

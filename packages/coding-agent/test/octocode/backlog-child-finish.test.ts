@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { BACKLOG_ITEM_ENV, PARENT_SESSION_ENV } from "@octocodeai/octocode-common/env";
 import { closeSharedAgentDb } from "../../../db/src/api.ts";
+import { renderPrompt } from "../../src/core/prompt-template.ts";
 import { registerBacklog } from "../../src/octocode/backlog/index.ts";
 import type { QaReviewer } from "../../src/octocode/backlog/qa-gate.ts";
 import { BacklogStore } from "../../src/octocode/backlog/store.ts";
@@ -85,5 +86,23 @@ describe("a child does not finish its coordinator's item", () => {
 		expect(await parent.call({ op: "done", id: "B1", completion: COMPLETION })).toMatch(/QA Ready/);
 		expect(reviews).toEqual(["B1"]);
 		expect(parent.store().get("B1")!.state).toBe("done");
+	});
+});
+
+describe("the backlog guideline", () => {
+	it("tells a child only what it may do: note and step its item; the coordinator marks it done", () => {
+		const child = renderPrompt("tools/backlog/guidelines.md", { subagent: true });
+		expect(child).not.toMatch(/`done`/);
+		expect(child).toMatch(/`note`/);
+		expect(child).toMatch(/`step`/);
+		expect(child).toMatch(/coordinator marks it done/);
+	});
+
+	it("gives the main session a quick path: no item unless the work outlives the session, is delegated or asked for", () => {
+		const main = renderPrompt("tools/backlog/guidelines.md", { subagent: false });
+		expect(main).not.toMatch(/spanning turns/);
+		expect(main).toMatch(/outlives this session, is delegated or the user asks/);
+		expect(main).toMatch(/one `backlog done`, no claim/);
+		expect(main.trim().split("\n")).toHaveLength(1);
 	});
 });

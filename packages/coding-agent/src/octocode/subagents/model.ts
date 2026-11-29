@@ -1,5 +1,6 @@
 import type { ProviderPlan } from "@octocodeai/octocode-ai";
 import { clampThinkingLevel } from "@octocodeai/octocode-ai/compat";
+import { escalatesPlanToMetered } from "../../core/smart-router/filters.ts";
 import type { Catalog } from "../../core/model-catalog/index-shape.ts";
 import { closeModels } from "./close-models.ts";
 import { type ConfiguredModels, settingKey } from "./configured-models.ts";
@@ -39,10 +40,12 @@ export const registryBilling = (
 		  }
 		| undefined,
 	background = false,
+	allowPlanToMeteredEscalation = false,
 ): TierBilling => ({
 	plan: (provider) => registry?.getProviderBilling(provider, "child") === "plan",
 	unattended: (provider) => registry?.allowsUnattendedUse(provider) !== false,
 	background,
+	allowPlanToMeteredEscalation,
 });
 
 /**
@@ -95,6 +98,8 @@ export type ModelRoute =
 			skipped?: string;
 			/** The purpose's model rests on a size-class guess (the parent has no price), not on prices. */
 			guessed?: boolean;
+			/** A bare model id matched several providers: which, and the one chosen. */
+			ambiguous?: string;
 			/** `provider/id[:thinking]` of the next routed models on other providers: the child's `retry.fallbackModels`. */
 			fallbackModels?: string[];
 	  }
@@ -105,14 +110,21 @@ export const fallbackNote = (fallback: string, refusedBy?: string): string =>
 	refusedBy ? `${fallback}: ${refusedBy} refused its credential` : `${fallback} unavailable`;
 
 /** What chose a purpose's model, for a route line: a setting, a skipped setting or a size-class guess; empty otherwise. */
-export const routeSource = (route: { setting?: string; skipped?: string; guessed?: boolean }): string =>
-	route.setting
+export const routeSource = (route: {
+	setting?: string;
+	skipped?: string;
+	guessed?: boolean;
+	ambiguous?: string;
+}): string => {
+	const source = route.setting
 		? `setting ${route.setting}`
 		: route.skipped
 			? `automatic; ${route.skipped}`
 			: route.guessed
 				? "automatic; size guess, price unknown"
 				: "";
+	return [source, route.ambiguous].filter(Boolean).join("; ");
+};
 
 /** A route without its provider: `claude-haiku-5-5:low` for `anthropic/claude-haiku-5-5:low`. */
 export const withoutProvider = (model: string | undefined): string | undefined =>
@@ -147,8 +159,28 @@ export function resolveModel(
 	requested: string,
 	available: readonly ModelRef[],
 	parentProvider?: string,
+	billing?: TierBilling,
 ): string | undefined {
-	return modelChoice(requested, available, parentProvider)?.model;
+	return modelChoice(requested, available, parentProvider, billing)?.model;
+}
+
+/** `resolveModel` with the route note for a bare id several providers list: `m matches a/m, b/m; chose b/m`. */
+function resolveNoted(
+	requested: string,
+	available: readonly ModelRef[],
+	parentProvider: string | undefined,
+	billing: TierBilling | undefined,
+): { model: string; ambiguous?: string } | undefined {
+	const choice = modelChoice(requested, available, parentProvider, billing);
+	if (!choice) return undefined;
+	if (!choice.alternatives) return { model: choice.model };
+	const level = thinkingSuffix(choice.model);
+	const names = choice.alternatives.map((name) => name.slice(0, name.length - level.length));
+	const chosen = choice.model.slice(0, choice.model.length - level.length);
+	return {
+		model: choice.model,
+		ambiguous: `${requested.slice(0, requested.length - level.length)} matches ${names.join(", ")}; chose ${chosen}`,
+	};
 }
 
 /** Preserve preference routing while exposing ambiguity to strict, explicit task requests. */
@@ -156,6 +188,7 @@ function modelChoice(
 	requested: string,
 	available: readonly ModelRef[],
 	parentProvider?: string,
+	billing?: TierBilling,
 ): { model: string; alternatives?: string[] } | undefined {
 	const suffix = thinkingSuffix(requested);
 	// The whole text first: a model id may itself contain a colon.
@@ -166,7 +199,9 @@ function modelChoice(
 		const qualified = available.find((model) => `${model.provider}/${model.id}` === base);
 		const bare = available.filter((model) => model.id === base);
 		const parent = bare.find((model) => model.provider === parentProvider);
-		const found = qualified ?? parent ?? bare[0];
+		// Among several providers, the one the user's plan pays for comes before registry order.
+		const planned = bare.find((model) => billing?.plan?.(model.provider) === true);
+		const found = qualified ?? parent ?? planned ?? bare[0];
 		if (found)
 			return {
 				model: `${found.provider}/${found.id}${thinking}`,
@@ -222,12 +257,12 @@ function configuredRoute(
 	tier: ModelTier,
 	input: RouteInput,
 	usable: readonly ModelRef[],
-): { model: string } | { skipped: string } | undefined {
+): { model: string; ambiguous?: string } | { skipped: string } | undefined {
 	const value = input.configured?.[tier];
 	if (!value) return undefined;
 	const provider = input.parent?.provider;
-	const found = resolveModel(value, usable, provider);
-	if (found) return { model: found };
+	const found = resolveNoted(value, usable, provider, input.billing);
+	if (found) return found;
 	const named = resolveModel(value, input.available, provider);
 	const listed = routedModel(named, input.available);
 	const base = listed ? `${listed.provider}/${listed.id}` : value;
@@ -251,6 +286,7 @@ function tierRoute(
 		return {
 			model: `${set.model.slice(0, set.model.length - thinkingSuffix(set.model).length)}${level}`,
 			setting: settingKey(tier),
+			...(set.ambiguous ? { ambiguous: set.ambiguous } : {}),
 		};
 	}
 	const note = set ? { skipped: set.skipped } : {};
@@ -301,9 +337,17 @@ function withFallbackModels(input: RouteInput, route: ModelRoute): ModelRoute {
 	const level = thinkingSuffix(route.model);
 	const skip = new Set([referenceProvider(route.model) ?? ""]);
 	const usable = usableModels(input.available, input.parent, input.refused);
+	const { billing } = input; // a plan-billed child stays off per-token keys unless allowed
+	const usedPlan = billing?.plan?.(referenceProvider(route.model) ?? "") === true;
+	const spends = (provider: string) =>
+		escalatesPlanToMetered(
+			usedPlan,
+			billing?.plan?.(provider) ? "plan" : "metered",
+			billing?.allowPlanToMeteredEscalation,
+		);
 	const next: string[] = [];
 	while (next.length < MAX_FALLBACK_MODELS) {
-		const pool = usable.filter((model) => !skip.has(model.provider));
+		const pool = usable.filter((model) => !skip.has(model.provider) && !spends(model.provider));
 		const found = resolveTier(tier.tier, pool, input.parent, input.catalog, input.billing);
 		if (!found) break;
 		skip.add(found.provider);
@@ -345,8 +389,8 @@ function routeWithoutThinking(request: RouteInput): ModelRoute {
 	// A purpose resolves among the user's models; with no cheaper candidate the parent's model is the right one.
 	const tier = tierOf(preferred);
 	if (tier) return tierRoute(tier, request, usable, parentModel);
-	const model = resolveModel(preferred, available, parentProvider);
-	if (model) return { model };
+	const noted = resolveNoted(preferred, available, parentProvider, request.billing);
+	if (noted) return noted;
 	const skipped = refused ? resolveModel(preferred, all, parentProvider) : undefined;
 	return {
 		...parentModel,

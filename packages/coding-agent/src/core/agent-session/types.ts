@@ -1,7 +1,7 @@
 /** Public and internal types of `AgentSession`: its events, configuration and option shapes. */
 
 import type { Agent, AgentEvent, AgentMessage, AgentTool, ThinkingLevel } from "@octocodeai/octocode-agent-core";
-import type { ImageContent, Model } from "@octocodeai/octocode-ai/compat";
+import type { Model, PromptAttachment } from "@octocodeai/octocode-ai/compat";
 import type { CacheWarmer } from "../cache-warmer.ts";
 import type { CompactionResult } from "../compaction/index.ts";
 import type {
@@ -186,7 +186,7 @@ export interface QueuedInput {
 export type ReleasedQueuedInput =
 	| { outcome: "queued" | "removed" | "missing" }
 	/** No run is active, so the message cannot wait in the queue: it left the queue and the caller sends it. */
-	| { outcome: "idle"; mode: "steer" | "followUp"; text: string; images: ImageContent[]; source: InputSource };
+	| { outcome: "idle"; mode: "steer" | "followUp"; text: string; images: PromptAttachment[]; source: InputSource };
 export type QueuedInputDisposition = "handled" | "queued";
 /** Options for `steer()` and `followUp()`. */
 export type QueuedInputOptions = Pick<PromptOptions, "source" | "attachImagePaths">;
@@ -197,7 +197,7 @@ export interface PromptOptions {
 	/** Whether to dispatch feature commands and expand skill commands and prompt templates (default: true) */
 	expandPromptTemplates?: boolean;
 	/** Image attachments */
-	images?: ImageContent[];
+	images?: PromptAttachment[];
 	/** When streaming, how to queue the message: "steer" (interrupt) or "followUp" (wait). Required if streaming. */
 	streamingBehavior?: "steer" | "followUp";
 	/** Source of input for feature input event handlers. Defaults to "interactive". */
@@ -232,7 +232,7 @@ export interface ToolDefinitionEntry {
 
 export interface PendingUserInput {
 	text: string;
-	images?: ImageContent[];
+	images?: PromptAttachment[];
 	source: InputSource;
 	expandedPaths?: Set<string>;
 	/** Set when the input is not what its source implies: a held message released after a compaction is "queued". */

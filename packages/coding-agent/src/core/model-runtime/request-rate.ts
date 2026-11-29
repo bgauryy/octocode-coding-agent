@@ -1,129 +1,71 @@
 /**
- * The request-rate step of one chat request (`requests.ts`): a sliding window per session and provider that holds a
- * physical request until fewer than `requestsPerMinute` went out in the last minute. Every send counts: the first
- * attempt, each transport retry, a rerun with a renewed key, compaction summaries and cache-warming refreshes. A
- * background refresh never waits and never takes the last slot: it is shed instead, so it cannot delay the user's next
- * request or land after the entry it refreshes expired. The windows live in memory, so a subagent (its own process)
- * has its own; the shared throughput gate (`throughput-request.ts`) is separate and both apply.
+ * The request-rate step of one chat request (`requests.ts`): it holds a physical request until its key's pace allows it
+ * (`request-pacer.ts`). Every send counts: the first attempt, each transport retry, a rerun with a renewed key,
+ * compaction summaries and cache-warming refreshes. A background refresh never waits and never takes the last slot: it
+ * is shed instead, so it cannot delay the user's next request or land after the entry it refreshes expired. The key is
+ * built by `rate-key.ts`: the provider, model and a stable account id (`oauth`, or a short key fingerprint; never a
+ * token), or the models.json `rateGroup` in place of the model, and its budget is shared with every process of the machine, so a subagent splits its parent's limit. The
+ * response then feeds the pacer: a rate limit halves the pace, rate-limit headers set a block or the limit itself.
  */
 
-import type { Api, LazyStreamObserver, Model, ProviderRequestOptions, RequestPriority } from "@octocodeai/octocode-ai";
-import { createAbortError, sleepUnlessAborted } from "@octocodeai/octocode-ai/utils/abort";
+import {
+	type Api,
+	type ErrorKind,
+	type LazyStreamObserver,
+	type Model,
+	parseRateLimitHint,
+	type RateLimitHint,
+	type ProviderRequestOptions,
+	type RequestPriority,
+} from "@octocodeai/octocode-ai";
 import type { ModelsJsonProvider } from "../model-config.ts";
-import { SharedRequestRate } from "./shared-request-rate.ts";
-import { ThroughputShedError } from "./throughput-request.ts";
+import { type PaceWait, RequestPacer } from "./request-pacer.ts";
+import { coolsDown } from "./provider-cooldown.ts";
+import { accountId, rateKey } from "./rate-key.ts";
 
-export const REQUEST_RATE_WINDOW_MS = 60_000;
-
-/** A request waiting for a slot in its provider's window: whose, and until when (ms since the epoch). */
-export interface RequestRateWait {
-	provider: string;
-	until: number;
-}
+/** A request waiting for its key's pace: whose provider, and until when (ms since the epoch). */
+export type RequestRateWait = PaceWait;
 
 export interface RequestRateOptions {
 	signal?: AbortSignal;
-	/** The session whose window counts the send; without one, the process's window for the provider. */
-	sessionId?: string;
 	/** `background` (cache warming) is shed rather than delayed. */
 	requestPriority?: RequestPriority;
-	/** Hears when the request starts waiting for a slot, and `undefined` once that wait is over. */
+	/** The most a server-imposed block may make the request wait (default 60 s; 0: no limit). */
+	maxRetryDelayMs?: number;
+	/** Hears when the request starts waiting for its pace, and `undefined` once that wait is over. */
 	onCooldownWait?: (wait: RequestRateWait | undefined) => void;
 }
 
-/** A slot taken in a window. `release` gives it back when the send it was taken for never went out. */
-export interface RequestSlot {
-	waitedMs: number;
-	release(): void;
-}
+const requestPacer = new RequestPacer();
 
-/** Windows kept before idle ones are swept: one per session and provider in use. */
-const SWEEP_ABOVE = 64;
-
-/** The send times of the last window, per session and provider. Each list holds at most the provider's limit. */
-export class RequestRateWindows {
-	private readonly sends = new Map<string, number[]>();
-	private readonly now: () => number;
-
-	constructor(now: () => number = () => Date.now()) {
-		this.now = now;
-	}
-
-	/** Takes a slot for `provider`, waiting while the window is full. Returns the ms waited. Rejects with the abort error. */
-	async admit(provider: string, limit: number, options: RequestRateOptions = {}): Promise<number> {
-		return (await this.take(provider, limit, options)).waitedMs;
-	}
-
-	/** Like {@link admit}, but the slot can be given back, so a send stopped after its slot was taken costs none. */
-	async take(provider: string, limit: number, options: RequestRateOptions = {}): Promise<RequestSlot> {
-		if (limit <= 0) return { waitedMs: 0, release: () => {} };
-		const key = options.sessionId === undefined ? provider : `${options.sessionId}\0${provider}`;
-		const background = options.requestPriority === "background";
-		const started = this.now();
-		let waiting = false;
-		try {
-			for (;;) {
-				options.signal?.throwIfAborted();
-				const now = this.now();
-				if (this.sends.size > SWEEP_ABOVE) this.sweep(now);
-				const sends = this.sends.get(key) ?? [];
-				while (sends.length > 0 && sends[0] <= now - REQUEST_RATE_WINDOW_MS) sends.shift();
-				// A background send never takes the last slot, so with a limit of 1 it is always shed.
-				if (sends.length < (background ? limit - 1 : limit)) {
-					sends.push(now);
-					this.sends.set(key, sends);
-					return { waitedMs: Math.max(0, now - started), release: () => this.give(key, sends, now) };
-				}
-				if (background) {
-					throw new ThroughputShedError(
-						`background request shed for ${provider}: ${limit} requests per minute leave no slot to spare.`,
-					);
-				}
-				// A lowered limit leaves more sends in the window than it allows: wait until enough of them have left.
-				const until = sends[sends.length - limit] + REQUEST_RATE_WINDOW_MS;
-				waiting = true;
-				options.onCooldownWait?.({ provider, until });
-				await sleepUnlessAborted(Math.max(0, until - now), options.signal, createAbortError);
-			}
-		} finally {
-			if (waiting) options.onCooldownWait?.(undefined);
-		}
-	}
-
-	/** Removes one send made at `at`; a no-op once it left the window or was given back. */
-	private give(key: string, sends: number[], at: number): void {
-		const index = sends.indexOf(at);
-		if (index !== -1) sends.splice(index, 1);
-		if (sends.length === 0 && this.sends.get(key) === sends) this.sends.delete(key);
-	}
-
-	/** Drops windows whose last send left the window: sessions that ended or went quiet. */
-	private sweep(now: number): void {
-		for (const [key, sends] of this.sends) {
-			if ((sends.at(-1) ?? 0) <= now - REQUEST_RATE_WINDOW_MS) this.sends.delete(key);
-		}
-	}
-}
-
-const requestRateWindows = new RequestRateWindows();
-const sharedRequestRate = new SharedRequestRate();
-
-/** The limits of one request: the per-session window and the machine-wide one; 0 or undefined turns a window off. */
+/** The limit of one request: requests per minute (0 or undefined: unpaced) and where it came from. */
 export interface RequestLimits {
-	session?: number;
-	shared?: number;
+	rpm?: number;
+	/** The user set the limit (models.json or settings), so a response's limit header does not replace it. */
+	explicit?: boolean;
+	/** The models.json `rateGroup`: models naming it share one budget. */
+	group?: string;
 }
 
 /** What the limits of a model's provider come from. */
 export interface RequestRateHost {
-	/** Sends per minute one session may make to the model's provider (models.json, else the settings default). */
+	/** Sends per minute the machine may make to the model's provider (models.json, else the settings default). */
 	requestsPerMinute?(model: Model<Api>): number | undefined;
-	/** Sends per minute every session on this machine may make to it together; undefined: no shared limit. */
+	/** A machine-wide limit that takes the place of `requestsPerMinute`; undefined: none. */
 	sharedRequestsPerMinute?(model: Model<Api>): number | undefined;
+	/** Whether the user set `requestsPerMinute` (models.json or settings) rather than the product default applying. */
+	requestsPerMinuteExplicit?(model: Model<Api>): boolean;
+	/** The models.json `rateGroup` of the model. */
+	rateGroup?(model: Model<Api>): string | undefined;
 }
 
 export function requestLimits(host: RequestRateHost, model: Model<Api>): RequestLimits {
-	return { session: host.requestsPerMinute?.(model), shared: host.sharedRequestsPerMinute?.(model) };
+	const shared = host.sharedRequestsPerMinute?.(model);
+	return {
+		rpm: shared ?? host.requestsPerMinute?.(model),
+		explicit: shared !== undefined || (host.requestsPerMinuteExplicit?.(model) ?? false),
+		group: host.rateGroup?.(model),
+	};
 }
 
 /** A models.json limit for the model: its own entry or override, else its provider's. Undefined: none configured. */
@@ -152,48 +94,102 @@ export function configuredTokensPerMinute(
 	);
 }
 
-type Hooks = Pick<ProviderRequestOptions, "onPayload" | "onTransportRetry">;
+/** A models.json shared limit for the model: its own entry or override, else its provider's. Undefined: none configured. */
+export function configuredSharedRequestsPerMinute(
+	provider: ModelsJsonProvider | undefined,
+	modelId: string,
+): number | undefined {
+	if (!provider) return undefined;
+	return (
+		provider.models?.find((model) => model.id === modelId)?.requestsPerMinuteShared ??
+		provider.modelOverrides?.[modelId]?.requestsPerMinuteShared ??
+		provider.requestsPerMinuteShared
+	);
+}
+
+/** A models.json `rateGroup` for the model: its own entry or override, else its provider's. Undefined: none. */
+export function configuredRateGroup(provider: ModelsJsonProvider | undefined, modelId: string): string | undefined {
+	if (!provider) return undefined;
+	return (
+		provider.models?.find((model) => model.id === modelId)?.rateGroup ??
+		provider.modelOverrides?.[modelId]?.rateGroup ??
+		provider.rateGroup
+	);
+}
+
+type Hooks = Pick<ProviderRequestOptions, "onPayload" | "onTransportRetry" | "onResponse" | "onRateLimit">;
 
 /**
- * The step for one request to `model`'s provider. `wrap` puts a slot in front of the hooks that start each physical
- * send; `observer` adds the time waited to the request trace's `throughput.gateWaitMs`, once the throughput step has
- * attached it. A limit of 0, or undefined, turns its window off. The session's slot is taken first, so a send waiting on
- * the shared window holds no shared slot while it waits on its own.
+ * The step for one request to `model`. `wrap` puts a slot in front of the hooks that start each physical send and
+ * reads each response; `credential` (the resolved key) only picks the pacing key, as a hash. `observer` adds the time
+ * waited to the request trace's `throughput.gateWaitMs`, once the throughput step has attached it, and settles the
+ * request's outcome into the pace. A limit of 0, or undefined, turns pacing off.
  */
 export function requestRateStep(
 	model: Model<Api>,
 	options: RequestRateOptions | undefined,
 	limits: RequestLimits,
-	windows: RequestRateWindows = requestRateWindows,
-	shared: SharedRequestRate = sharedRequestRate,
-): { wrap<T extends Hooks>(upstream: T): T; observer: LazyStreamObserver } {
+	pacer: RequestPacer = requestPacer,
+): { wrap<T extends Hooks>(upstream: T, credential?: string, source?: string): T; observer: LazyStreamObserver } {
 	let waitedMs = 0;
 	let reported = false;
+	let throttled = false;
+	/** The rate-limit headers of a 429, held until the failure says whether it is a rate limit or a spend cap. */
+	let pending: RateLimitHint | undefined;
+	const scope = limits.group === undefined ? model.id : `group:${limits.group}`;
+	let key = rateKey(model.provider, scope, accountId(undefined, undefined));
+	const rpm = limits.rpm ?? 0;
 	/** Takes a slot, runs `next` (the steps that may still stop the send) and gives the slot back if it throws. */
 	const guarded = async <T>(next: () => Promise<T>): Promise<T> => {
-		const slot = await windows.take(model.provider, limits.session ?? 0, options);
+		throttled = false;
+		const slot = await pacer.take(key, rpm, { ...options, provider: model.provider, explicit: limits.explicit });
 		waitedMs += slot.waitedMs;
-		let sharedSlot: { release(): void } | undefined;
 		try {
-			const taken = await shared.take(model.provider, limits.shared ?? 0, options);
-			sharedSlot = taken;
-			waitedMs += taken.waitedMs;
 			return await next();
 		} catch (error) {
 			slot.release();
-			sharedSlot?.release();
 			throw error;
 		}
 	};
-	const report = (message: { requestTrace?: { throughput?: { gateWaitMs: number } } } | undefined) => {
-		if (reported || !message?.requestTrace?.throughput) return;
-		reported = true;
-		message.requestTrace.throughput.gateWaitMs += waitedMs;
+	const applyPending = () => {
+		if (pending) pacer.learn(key, pending, limits.explicit ?? false);
+		pending = undefined;
+	};
+	const throttle = () => {
+		if (rpm <= 0 || throttled) return;
+		throttled = true;
+		pacer.throttle(key);
+	};
+	const settle = (
+		message:
+			| {
+					stopReason?: string;
+					errorMessage?: string;
+					errorKind?: ErrorKind;
+					requestTrace?: { throughput?: { gateWaitMs: number } };
+			  }
+			| undefined,
+	) => {
+		if (!message) return;
+		if (!reported && message.requestTrace?.throughput) {
+			reported = true;
+			message.requestTrace.throughput.gateWaitMs += waitedMs;
+		}
+		if (message.stopReason === "error") {
+			// A usage-limit or spend-cap 429 is final: its headers say nothing about the pace. A rate limit teaches the
+			// key its Retry-After and reset also with pacing off, for the paced requests that share the key.
+			if (coolsDown(message.errorMessage, message.errorKind)) {
+				applyPending();
+				throttle();
+			}
+			pending = undefined;
+		} else if (message.stopReason !== "aborted" && rpm > 0) pacer.succeed(key);
 	};
 	return {
 		// One wrap per send of the request: the first, and a rerun with a renewed key. AI SDK transports call `onPayload`
 		// again on each transport retry, after `onTransportRetry` took that attempt's slot.
-		wrap: (upstream) => {
+		wrap: (upstream, credential, source) => {
+			key = rateKey(model.provider, scope, accountId(credential, source));
 			let firstPayload = true;
 			return {
 				...upstream,
@@ -203,14 +199,25 @@ export function requestRateStep(
 					return guarded(async () => upstream.onPayload?.(payload, payloadModel));
 				},
 				onTransportRetry: () => guarded(async () => upstream.onTransportRetry?.()),
+				onResponse: async (response, responseModel) => {
+					const hint = parseRateLimitHint(response.headers);
+					if (response.status === 429) pending = hint;
+					else pacer.learn(key, hint, limits.explicit ?? false);
+					await upstream.onResponse?.(response, responseModel);
+				},
+				onRateLimit: async (delay) => {
+					applyPending();
+					throttle();
+					await upstream.onRateLimit?.(delay);
+				},
 			};
 		},
 		observer: {
 			onEvent: (event) => {
-				if (event.type === "done") report(event.message);
-				else if (event.type === "error") report(event.error);
+				if (event.type === "done") settle(event.message);
+				else if (event.type === "error") settle(event.error);
 			},
-			onResult: report,
+			onResult: settle,
 		},
 	};
 }

@@ -1,9 +1,10 @@
 import type { SnapshotItem, State } from "@octocodeai/octocode-contracts/snapshot";
-import type { BacklogIndex } from "../model/backlog.ts";
-import { isEpic, shownState } from "../model/hierarchy.ts";
+import type { BacklogIndex, BoardColumnKey } from "../model/backlog.ts";
+import { isEpic } from "../model/hierarchy.ts";
+import { boardColumnOf } from "../model/metrics.ts";
 
-/** A drop target on the board: a state column, or the Closed list (a close, not a state). */
-export type DropTarget = State | "closed";
+/** A drop target on the board: a column, or the Closed list (a close, not a state). */
+export type DropTarget = BoardColumnKey | "closed";
 
 /** What a drop means for one card. The host still decides; this only avoids sending what it is known to refuse. */
 export type DropPlan =
@@ -19,19 +20,31 @@ export type DropPlan =
 	| { kind: "close" }
 	| { kind: "refuse"; reason: string };
 
-/** The column an item shows in. */
-export function currentTarget(item: SnapshotItem): DropTarget {
-	return item.closed ? "closed" : shownState(item);
+/** The column an item shows in at `now`. */
+export function currentTarget(item: SnapshotItem, now: number): DropTarget {
+	return item.closed ? "closed" : boardColumnOf(item, now);
 }
 
 function missingForClaim(item: SnapshotItem): string[] {
 	return [!item.goal.trim() && "goal", !item.why.trim() && "why"].filter((name): name is string => Boolean(name));
 }
 
-/** Drop mapping: backlog/todo `item.state`; ongoing claims; done opens the editor; from done or closed needs a note. */
-export function planDrop(item: SnapshotItem, target: DropTarget): DropPlan {
+/**
+ * Drop mapping: backlog/todo `item.state`; ongoing claims; done opens the editor; from done or closed needs a note. QA is
+ * entered only by the holder's done, and a card under review stays there until the review ends.
+ */
+export function planDrop(item: SnapshotItem, target: DropTarget, now: number): DropPlan {
 	if (isEpic(item)) return { kind: "refuse", reason: `${item.ref} is an epic: its state follows its items.` };
-	if (currentTarget(item) === target) return { kind: "none" };
+	const here = currentTarget(item, now);
+	if (here === target) return { kind: "none" };
+	// Only the holder's `backlog done` starts a review, so no move on the board can put an item into QA.
+	if (target === "qa")
+		return { kind: "refuse", reason: `QA starts when the holder marks it done: ${item.ref} cannot be moved there.` };
+	if (here === "qa" && target === "ongoing")
+		return {
+			kind: "refuse",
+			reason: `${item.ref} is under QA review: it returns to In progress if the review sends it back.`,
+		};
 	const finished = item.state === "done";
 	if (target === "closed")
 		return finished ? { kind: "refuse", reason: `${item.ref} is done: reopen it before closing.` } : { kind: "close" };
@@ -42,13 +55,6 @@ export function planDrop(item: SnapshotItem, target: DropTarget): DropPlan {
 	const missing = target === "ongoing" ? missingForClaim(item) : [];
 	if (finished) return { kind: "reopen", state: target, missing };
 	return target === "ongoing" ? { kind: "claim", missing } : { kind: "move", state: target };
-}
-
-/** `3/5` for the tasks chip, or nothing when the item has no tasks. */
-export function taskChip(item: SnapshotItem): string | undefined {
-	const tasks = item.tasks ?? [];
-	if (!tasks.length) return undefined;
-	return `${tasks.filter((task) => task.state === "done").length}/${tasks.length}`;
 }
 
 const TAG_PALETTE_SIZE = 8;

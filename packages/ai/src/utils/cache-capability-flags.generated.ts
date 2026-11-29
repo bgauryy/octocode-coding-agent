@@ -57,6 +57,9 @@ export const CACHE_CAPABILITY_FLAGS: CacheFlagTable = {
 		"gpt-6-astra": {
 			"explicitMode": true
 		},
+		"gpt-6-astra-healthcare": {
+			"explicitMode": true
+		},
 		"gpt-6-luna": {
 			"explicitMode": true
 		},
@@ -66,13 +69,22 @@ export const CACHE_CAPABILITY_FLAGS: CacheFlagTable = {
 		"gpt-6.1-sol": {
 			"explicitMode": true
 		},
+		"gpt-6.1-sol-healthcare": {
+			"explicitMode": true
+		},
 		"gpt-6.1-terra": {
 			"explicitMode": true
 		},
 		"gpt-6.2-astra": {
 			"explicitMode": true
 		},
+		"gpt-6.2-astra-healthcare": {
+			"explicitMode": true
+		},
 		"gpt-6.2-sol": {
+			"explicitMode": true
+		},
+		"gpt-6.2-sol-healthcare": {
 			"explicitMode": true
 		},
 		"gpt-daybreak-blue-latest": {

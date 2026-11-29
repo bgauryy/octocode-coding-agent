@@ -14,7 +14,7 @@ import { matchExpressions } from "./backlog-search.ts";
 const ready = new WeakMap<DatabaseSync, boolean>();
 
 /** Whether the summary index exists on `db` (a read; nothing is made). */
-export function hasSummaryIndex(db: DatabaseSync): boolean {
+function hasSummaryIndex(db: DatabaseSync): boolean {
 	if (ready.get(db)) return true;
 	const found = Boolean(
 		db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'compaction_fts'").get(),

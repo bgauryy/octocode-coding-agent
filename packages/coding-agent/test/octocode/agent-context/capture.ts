@@ -253,7 +253,7 @@ export async function scriptedSession(
 	const faux = createFauxCore({
 		provider: "faux",
 		api: "anthropic-messages",
-		models: [{ id: "faux-1", contextWindow: shape.contextWindow ?? 200_000, maxTokens: 4_096 }],
+		models: [{ id: "faux-1", reasoning: true, contextWindow: shape.contextWindow ?? 200_000, maxTokens: 4_096 }],
 	});
 	let channels: EventBus | undefined;
 	const provider: FeatureRegister = (api) => {

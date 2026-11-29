@@ -59,7 +59,7 @@ const HALF_LIFE_DAYS: Record<Store, number | undefined> = {
  * Recency reorders each store's list before fusion, because one store's clock is not another's: a fresh hit passes a
  * stale one a rank above it, never one far ahead, and the balance between stores is unchanged.
  */
-export const RECENCY_RANKS = 1.5;
+const RECENCY_RANKS = 1.5;
 
 /** `list` reordered by its rank less the recency climb of each dated hit (stable for equal positions). */
 function byRecency(list: readonly Candidate[], now: number): Candidate[] {

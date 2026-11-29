@@ -81,7 +81,7 @@ const holds: Array<[string, (h: Held) => void, RegExp]> = [
 	[
 		"a timer set for it",
 		(h) => h.work.push({ kind: "timer", id: "#4", title: "after 5m", items: ["B1"] }),
-		/timer #4 was set for B1/,
+		/timer #4 was set for B1: cancel it \(`notify` op off\)/,
 	],
 	["a reservation on its paths", (h) => h.locks.push("src/"), /reservation src\/ covers the item's paths/],
 	["a worktree made for it", (h) => h.trees.push("wild-otter"), /worktree wild-otter was made for B1/],

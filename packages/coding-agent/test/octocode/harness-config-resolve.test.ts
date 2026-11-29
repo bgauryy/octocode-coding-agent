@@ -6,8 +6,8 @@ import { Value } from "typebox/value";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createConfiguration } from "../../src/configuration/index.ts";
 import { SettingsManager } from "../../src/core/settings-manager.ts";
-import { resolveAgents } from "../../src/octocode/harness-config/resolve.ts";
-import { GENERAL_CATALOG, GENERAL_MCP_DEFER } from "../../src/octocode/subagents/general-defaults.ts";
+import { resolveAgents } from "../../src/octocode/harness-agents/resolve.ts";
+import { generalCatalog, generalMcpDefer } from "../../src/octocode/subagents/general-defaults.ts";
 
 let root: string;
 const ctx = () => ({
@@ -78,16 +78,19 @@ describe("resolveAgents", () => {
 		expect(reviewer.source).toBe("built-in");
 		expect(reviewer.tools.find((tool) => tool.name === "file")?.provenance).toContain("CORE_TOOLS");
 		const general = agents.find((agent) => agent.id === "general")!;
-		expect(general.skills.listed).toEqual([...GENERAL_CATALOG].sort((a, b) => a.localeCompare(b)));
-		expect(general.mcp.deferRoles).toEqual([...GENERAL_MCP_DEFER]);
+		expect(general.skills.listed).toEqual([...generalCatalog()].sort((a, b) => a.localeCompare(b)));
+		expect(general.mcp.deferRoles).toEqual([...generalMcpDefer()]);
 		expect(general.execution).toBe("specialist");
 	});
 
 	it("names where each agent's skills and MCP servers come from", () => {
 		const agents = resolveAgents(ctx());
 		const general = agents.find((agent) => agent.id === "general")!;
-		expect(general.skills.listedFrom).toBe("GENERAL_CATALOG");
-		expect(general.mcp).toMatchObject({ serversFrom: "MCP config agents.general", deferFrom: "GENERAL_MCP_DEFER" });
+		expect(general.skills.listedFrom).toBe("harness document general.catalog");
+		expect(general.mcp).toMatchObject({
+			serversFrom: "harness document agents.general",
+			deferFrom: "harness document general.mcpDefer",
+		});
 		const reviewer = agents.find((agent) => agent.id === "reviewer")!;
 		expect(reviewer.skills).toMatchObject({ listedFrom: "profile catalog", preloadFrom: "none" });
 		expect(reviewer.mcp.serversFrom).toBe("profile mcpServers");
@@ -96,13 +99,14 @@ describe("resolveAgents", () => {
 		expect(agents[0].skills.listedFrom).toBe("session");
 	});
 
-	it("lists agents through the catalog as read-only entries and refuses writes", async () => {
+	it("lists agents through the catalog and writes only the agent switch to the scoped document", async () => {
 		const catalog = createConfiguration(ctx());
 		const listed = await catalog.list({ kinds: ["agent"] });
 		expect(listed.map((entry) => entry.id)).toContain("agent:reviewer");
-		const result = await catalog.apply({ verb: "disable", id: "agent:reviewer" });
-		expect(result.status).toBe("refused");
-		expect((await catalog.get("agent:general"))?.locked).toBeTruthy();
+		expect((await catalog.apply({ verb: "disable", id: "agent:main" })).status).toBe("refused");
+		expect((await catalog.apply({ verb: "disable", id: "agent:nobody" })).status).toBe("refused");
+		expect((await catalog.get("agent:main"))?.locked).toBeTruthy();
+		expect((await catalog.apply({ verb: "enable", id: "agent:reviewer" })).status).toBe("applied");
 		expect((await catalog.get("agent:reviewer"))?.setBy).toBe("default");
 		const dir = path.join(root, "work", ".octocode", "agents");
 		fs.mkdirSync(dir, { recursive: true });

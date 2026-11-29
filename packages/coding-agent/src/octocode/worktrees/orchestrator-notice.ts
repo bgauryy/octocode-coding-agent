@@ -43,8 +43,9 @@ export function registerOrchestratorNotice(
 		const checkout = repoKey(folder).root;
 		const target = orchestratorMember(team.members(), path.dirname(git.commonDir), recordedCreator(checkout));
 		if (!target) return;
-		const { ref, summary } = value as BacklogDone;
-		const text = `${ref} is done in the linked worktree ${checkout}: ${summary.slice(0, SUMMARY_CHARS)} Merge handoff: it is waiting on its branch there.`;
+		const { ref, summary, epic, epicDone, epicTotal } = value as BacklogDone;
+		const progress = epic ? ` [${epic}: ${epicDone}/${epicTotal}]` : "";
+		const text = `${ref} is done${progress} in the linked worktree ${checkout}: ${summary.slice(0, SUMMARY_CHARS)} Merge handoff: it is waiting on its branch there.`;
 		void team.send(target.id, text).then((result) => {
 			if ("error" in result && result.error)
 				notify(`Could not tell the orchestrator ${target.id} that ${ref} is done: ${result.error}`);

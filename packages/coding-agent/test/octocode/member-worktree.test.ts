@@ -148,12 +148,11 @@ describe("worktree root and compact rows", () => {
 	it("collapsed panel rows mark the worktree; the opened stats line names the folder", () => {
 		const entry = { member: isolated, depth: 0, isolated: { folder: isolated.cwd! } };
 		const [row] = collapsedRows([entry], 10, theme, 120);
-		// The head row closes with the bare word; the role and the time are on the detail line.
-		expect(row).toBe(" └ ⏺ iso-1 · worktree");
+		// The head row names the worktree with the bare word and right-aligns the time; the default role shows no tag.
+		expect(row).toMatch(/^ └ ⏺ iso-1 · worktree +0s$/);
 		const { agents } = gridRows(main, "main", [entry], [], 10, theme);
-		const stats = "0s · worktree iso-1";
 		const detail = detailLine(theme, agents[0], 120);
-		expect(detail).toBe(`${"     general".padEnd(120 - stats.length)}${stats}`);
+		expect(detail).toBe("worktree iso-1".padStart(120));
 		expect(visibleWidth(detail!)).toBe(120);
 	});
 });

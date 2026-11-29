@@ -5,6 +5,7 @@
  * and provides a transformer to convert them to LLM-compatible messages.
  */
 
+import { sanitizeTerminalText } from "@octocodeai/octocode-common/sanitize";
 import { renderPrompt } from "./prompt-template.ts";
 import type { AgentMessage } from "@octocodeai/octocode-agent-core";
 import type { ImageContent, Message, TextContent } from "@octocodeai/octocode-ai";
@@ -48,6 +49,13 @@ export interface BashExecutionMessage {
  * hold booleans and load unchanged.
  */
 export type MessageDisplay = boolean | "only";
+
+/** A custom type id as a label: `octocode-merge-notice` reads `merge notice`. */
+export function customTypeLabel(customType: string): string {
+	return sanitizeTerminalText(customType)
+		.replace(/^octocode-/, "")
+		.replace(/[-_]+/g, " ");
+}
 
 /**
  * Message type for feature-injected messages via sendMessage().

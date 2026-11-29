@@ -174,7 +174,8 @@ describe("a parent's tool restrictions reach its children", () => {
 		expect(parentTools).not.toContain("bash");
 		expect(parentTools).not.toContain("mcp");
 		const childTools = requestsOf(child)[0]?.tools ?? [];
-		expect(childTools).toContain("agent");
+		// The floor that reaches the parent stays when bash and file are excluded.
+		for (const name of ["coordinate", "sendMessage"]) expect(childTools, name).toContain(name);
 		for (const name of ["bash", "file", "mcp"]) expect(childTools, name).not.toContain(name);
 		expect(childTools.filter((name) => name.startsWith("mcp__"))).toEqual([]);
 		expect(fs.existsSync(path.join(project, "restricted.txt"))).toBe(false);
@@ -317,7 +318,7 @@ describe("isolate and merge", () => {
 		const { project, start } = fresh();
 		const child: Step[] = [{ tool: "bash", args: { command: "echo isolated > isolated.txt" } }, { text: "child done" }];
 		const parent: Step[] = [
-			{ tool: "agent", args: { isolate: true, goal: "write in a worktree", task: script(child) } },
+			{ tool: "agent", args: { isolate: "worktree", goal: "write in a worktree", task: script(child) } },
 			{ tool: "bash", args: { command: "ls" } },
 			{ tool: "coordinate", args: { action: "merge", id: "{{CHILD}}" } },
 			{ tool: "bash", args: { command: "ls" } },

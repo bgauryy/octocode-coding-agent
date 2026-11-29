@@ -1,13 +1,9 @@
 import type { EventBus } from "@octocodeai/octocode-agent-core";
-import {
-	agentMcpAssignment,
-	getMcpSessionHandoff,
-	planTaskMcpServers,
-	type TaskMcpServers,
-} from "../../../../mcp/src/api.ts";
+import { getMcpSessionHandoff, planTaskMcpServers, type TaskMcpServers } from "../../../../mcp/src/api.ts";
 import { mcpNamespace } from "@octocodeai/octocode-common/mcp-names";
 import { localResearchTools } from "./core-tools.ts";
-import { type AgentProfile, GENERAL_PROFILE, profileTools } from "./profiles.ts";
+import { generalServers } from "./general-defaults.ts";
+import { type AgentProfile, profileTools } from "./profiles.ts";
 
 /** The servers a child runs (`Identity.mcpOnly`, `mcpNamed`), with the parent's added servers narrowed to them. */
 export interface TaskServers extends TaskMcpServers {
@@ -31,7 +27,7 @@ export function resolveTaskServers(
 		throw new Error(`Profile "${profile.name}" is lean and runs without MCP servers; mcp does not apply.`);
 	}
 	const names = named ? [...new Set(named)] : [];
-	const assigned = profile ? profile.mcpServers : agentMcpAssignment(GENERAL_PROFILE)?.servers;
+	const assigned = profile ? profile.mcpServers : generalServers();
 	const childTools = [
 		...profileTools(profile).split(","),
 		...localResearchTools(),

@@ -29,7 +29,7 @@ export interface Repair {
 const any = <T>(lists: readonly (readonly T[])[]): T[] => [...new Set(lists.flat())];
 
 /** The terms every store holds, as one vocabulary: known to any, completed or corrected from all. */
-export function storeVocabulary(cwd: string): { use<T>(run: (vocabulary: vocab.Vocabulary) => T): T } {
+function storeVocabulary(cwd: string): { use<T>(run: (vocabulary: vocab.Vocabulary) => T): T } {
 	const agent = sharedAgentDb();
 	// Backlog items and memories live in the workspace's own file (the machine file while workspace files are off).
 	const records = workspaceDb(cwd).agent.db;

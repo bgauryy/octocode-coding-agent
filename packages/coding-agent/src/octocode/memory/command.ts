@@ -6,6 +6,7 @@ import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { dismissReviews, pendingReviews } from "./db-pass/review-queue.ts";
 import type { DbPassOutcome } from "./db-pass/pass.ts";
 import { type MemoryFileSync, syncDeletedMemory, syncSavedMemory } from "./file/sync.ts";
+import { embeddingsCommand } from "./embeddings-command.ts";
 import { lastInjection, lastInjectionIds } from "./inject.ts";
 import { ADD_ROW, memoryDetailPage, memoryListPage, sectionOf } from "./page.ts";
 import { memoryLabel } from "./query.ts";
@@ -143,6 +144,7 @@ export function registerMemoryCommand(commands: Subcommands, deps: MemoryCommand
 					["auto", "automatic recall status"],
 					["last", "what was injected last"],
 					["review", "unused or stale memories"],
+					["embeddings", "semantic recall status"],
 				],
 				prefix,
 			),
@@ -176,6 +178,7 @@ async function run(args: string, ctx: CommandContext, store: MemoryStore, deps: 
 		});
 		return say(ctx, linked.length > 0 ? `${last}\n\n${linked.join("\n")}` : last, "info");
 	}
+	if (verb === "embeddings") return embeddingsCommand(rest, ctx);
 	if (verb === "add") return add(ctx, store, rest, deps);
 	if (verb === "review") return review(ctx, store, rest, deps);
 	if (verb === "search") {
@@ -191,7 +194,7 @@ async function run(args: string, ctx: CommandContext, store: MemoryStore, deps: 
 	}
 	if (verb === "" || verb === "list")
 		return browse(ctx, store, store.list("all", LIST_LIMIT), `Memories (recall ${autoStatus(deps)})`, deps);
-	return say(ctx, "Usage: /memory [search <q>|add|auto|last|review [days]]", "warning");
+	return say(ctx, "Usage: /memory [search <q>|add|auto|last|review [days]|embeddings]", "warning");
 }
 
 /**
@@ -251,14 +254,15 @@ async function add(ctx: CommandContext, store: MemoryStore, text: string, deps: 
 	const { title, body } = titleAndBody(text);
 	if (!ctx.hasUI) {
 		if (!text) return say(ctx, "Usage: /memory add <title> [— body]", "warning");
-		const { memory } = store.set({ title, body, author: USER_AUTHOR, sourceSession });
+		const { memory } = await store.whenReady(() => store.set({ title, body, author: USER_AUTHOR, sourceSession }));
 		return say(ctx, `Saved ${memoryLine(memory, 60)}${await fileNote(ctx, store, deps, undefined, memory)}`, "info");
 	}
 	const saved = await editUntilValid(
 		ctx,
 		"New memory",
 		memoryTemplate({ title, kind: "fact", keywords: "", scope: "workspace", body, pinned: false }),
-		(edited) => store.set({ ...parseTemplate(edited), author: USER_AUTHOR, sourceSession }).memory,
+		async (edited) =>
+			(await store.whenReady(() => store.set({ ...parseTemplate(edited), author: USER_AUTHOR, sourceSession }))).memory,
 	);
 	if (saved) say(ctx, `Saved ${memoryLine(saved, 60)}${await fileNote(ctx, store, deps, undefined, saved)}`, "info");
 }
@@ -268,14 +272,14 @@ async function editUntilValid<T>(
 	ctx: CommandContext,
 	title: string,
 	initial: string,
-	save: (edited: string) => T,
+	save: (edited: string) => T | Promise<T>,
 ): Promise<T | undefined> {
 	let text = initial;
 	for (;;) {
 		const edited = await ctx.ui.editor(title, text);
 		if (edited === undefined) return undefined;
 		try {
-			return save(edited);
+			return await save(edited);
 		} catch (error) {
 			if (!(error instanceof MemoryError)) throw error;
 			const next =
@@ -349,7 +353,7 @@ async function act(
 	if (action === "Delete") {
 		const question = `Delete ${label}?\n${memory.title}`;
 		if (!(await confirmAction((title, options) => ctx.ui.select(title, options), question, ["Delete"]))) return memory;
-		store.delete(memory.id, memory.updatedAt);
+		await store.whenReady(() => store.delete(memory.id, memory.updatedAt));
 		const note = await fileNote(ctx, store, deps, memory, undefined);
 		say(ctx, `${successNotice("Deleted", label, "Other memories are unchanged.")}${note}`, "info");
 		return undefined;
@@ -360,8 +364,12 @@ async function act(
 			ctx,
 			`Edit ${label}`,
 			memoryTemplate(memory),
-			(edited) =>
-				store.set({ ...parseTemplate(edited), id: memory.id, author: USER_AUTHOR }, undefined, memory.updatedAt).memory,
+			async (edited) =>
+				(
+					await store.whenReady(() =>
+						store.set({ ...parseTemplate(edited), id: memory.id, author: USER_AUTHOR }, undefined, memory.updatedAt),
+					)
+				).memory,
 		);
 		if (!updated) return memory;
 	} else {
@@ -369,7 +377,11 @@ async function act(
 			action === "Pin" || action === "Unpin"
 				? { pinned: action === "Pin" }
 				: { scope: memory.scope !== "global" ? "global" : "workspace" };
-		updated = store.set({ ...input, id: memory.id, author: USER_AUTHOR }, undefined, memory.updatedAt).memory;
+		updated = (
+			await store.whenReady(() =>
+				store.set({ ...input, id: memory.id, author: USER_AUTHOR }, undefined, memory.updatedAt),
+			)
+		).memory;
 	}
 	say(ctx, `Updated ${memoryLine(updated, 60)}${await fileNote(ctx, store, deps, memory, updated)}`, "info");
 	return updated;

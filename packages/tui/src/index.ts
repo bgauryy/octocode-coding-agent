@@ -168,6 +168,7 @@ export {
 	hasTmuxSession,
 	type MultiplexerId,
 	paneTarget,
+	primeTmuxCaches,
 	resetMultiplexerCache,
 	type TmuxExecOptions,
 	tmuxClientTermFeatures,
@@ -175,6 +176,7 @@ export {
 	tmuxExec,
 	tmuxGlobalOption,
 	tmuxPaneAllowsPassthrough,
+	tmuxPaneAllowsPassthroughAsync,
 	wrapTmuxPassthrough,
 } from "./multiplexer.ts";
 // Program status reporting (OSC 7501)

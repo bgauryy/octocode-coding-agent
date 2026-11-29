@@ -1,4 +1,4 @@
-import { execFile, spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
 
 export type MultiplexerId = "tmux" | "screen" | "zellij";
 
@@ -38,10 +38,15 @@ const NO_CLIENT_TTL_MS = 30_000;
 /** When each pane last had no attached client (`tmuxClientTerminalNames`). */
 const noClientAt = new Map<string, number>();
 
-/** Clears every cached tmux answer (tests). */
+/** Bumped by every reset: a query that started before one must not write its answer into the cleared caches. */
+let generation = 0;
+
+/** Clears every cached tmux answer (tests). Queries in flight are dropped, not kept. */
 export function resetMultiplexerCache(): void {
+	generation++;
 	for (const cache of Object.values(caches)) cache.clear();
 	noClientAt.clear();
+	pending.clear();
 }
 
 /** The pane `env` runs in (`TMUX_PANE`, which tmux sets in every pane), or undefined when it names none. */
@@ -61,22 +66,6 @@ function cacheKey(env: NodeJS.ProcessEnv): string {
 
 function childEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 	return env === process.env ? process.env : { ...process.env, ...pick(env, ["TMUX", "TMUX_PANE"]) };
-}
-
-/** Runs tmux and returns its stdout, or undefined on a missing binary, timeout or non-zero exit. Never throws. */
-function runTmux(args: string[], timeout: number, env: NodeJS.ProcessEnv): string | undefined {
-	try {
-		const result = spawnSync("tmux", args, {
-			encoding: "utf8",
-			timeout,
-			stdio: ["ignore", "pipe", "ignore"],
-			env: childEnv(env),
-		});
-		if (result.error || result.status !== 0) return undefined;
-		return result.stdout;
-	} catch {
-		return undefined;
-	}
 }
 
 export type TmuxExecOptions = {
@@ -121,26 +110,61 @@ function pick(env: NodeJS.ProcessEnv, keys: string[]): NodeJS.ProcessEnv {
 	return picked;
 }
 
-function memo<T>(cache: Map<string, T>, env: NodeJS.ProcessEnv, compute: () => T, keep = (_value: T) => true): T {
+const pending = new Map<string, Promise<void>>();
+
+/**
+ * The cached answer, or `fallback` while it is unknown. A miss starts one background query (never a blocking one) so
+ * a later call finds the answer; `primeTmuxCaches` awaits the same queries at startup.
+ */
+function peek<T>(
+	name: string,
+	cache: Map<string, T>,
+	env: NodeJS.ProcessEnv,
+	fallback: T,
+	fill: () => Promise<void>,
+): T {
 	const key = cacheKey(env);
 	const hit = cache.get(key);
 	if (hit !== undefined) return hit;
-	const value = compute();
-	if (keep(value)) cache.set(key, value);
-	return value;
+	void startFill(`${name}\0${key}`, fill);
+	return fallback;
+}
+
+function startFill(id: string, fill: () => Promise<void>): Promise<void> {
+	let running = pending.get(id);
+	if (!running) {
+		const started: Promise<void> = fill().finally(() => {
+			if (pending.get(id) === started) pending.delete(id);
+		});
+		running = started;
+		pending.set(id, running);
+	}
+	return running;
+}
+
+function fillPassthrough(env: NodeJS.ProcessEnv): Promise<void> {
+	const started = generation;
+	return tmuxQueryAsync(["show-options", "-Apqv", ...paneTargetArgs(env), "allow-passthrough"], env).then((out) => {
+		if (started !== generation) return;
+		const value = out?.trim().toLowerCase();
+		caches.passthrough.set(cacheKey(env), value !== undefined && (value === "" || value === "on" || value === "all"));
+	});
 }
 
 /**
  * Whether the pane lets escape sequences through tmux's DCS passthrough. tmux before 3.3 has no such option and prints
- * nothing, and passes them through; any other failure counts as not allowed.
+ * nothing, and passes them through; any other failure counts as not allowed. Never blocks: false until the background
+ * query (or `primeTmuxCaches`) has answered.
  */
 export function tmuxPaneAllowsPassthrough(env: NodeJS.ProcessEnv = process.env): boolean {
-	return memo(caches.passthrough, env, () => {
-		const out = runTmux(["show-options", "-Apqv", ...paneTargetArgs(env), "allow-passthrough"], QUERY_TIMEOUT_MS, env);
-		if (out === undefined) return false;
-		const value = out.trim().toLowerCase();
-		return value === "" || value === "on" || value === "all";
-	});
+	return peek("passthrough", caches.passthrough, env, false, () => fillPassthrough(env));
+}
+
+/** `tmuxPaneAllowsPassthrough` for an async caller: waits for the query on a cold cache instead of guessing. */
+export async function tmuxPaneAllowsPassthroughAsync(env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
+	const key = cacheKey(env);
+	if (!caches.passthrough.has(key)) await startFill(`passthrough\0${key}`, () => fillPassthrough(env));
+	return caches.passthrough.get(key) ?? false;
 }
 
 /** `Name 1.2` or `name(1.2)` to `name`. */
@@ -148,37 +172,36 @@ function terminalName(termtype: string): string {
 	return termtype.trim().split(/[\s(]/)[0]?.toLowerCase() ?? "";
 }
 
-/**
- * Emulator names of the attached client, best first: the XTVERSION name, then the `TERM` name. `[]` on error or with no
- * client attached; that answer is kept only for `NO_CLIENT_TTL_MS`, so a terminal that attaches later (a session started
- * detached) is found, and a detached session does not run this synchronous query for every notification.
- */
-export function tmuxClientTerminalNames(env: NodeJS.ProcessEnv = process.env): readonly string[] {
+function fillClientNames(env: NodeJS.ProcessEnv): Promise<void> {
 	const key = cacheKey(env);
-	const emptyAt = noClientAt.get(key);
-	if (emptyAt !== undefined && Date.now() - emptyAt < NO_CLIENT_TTL_MS) return [];
-	const names = clientTerminalNames(env);
-	if (names.length === 0) noClientAt.set(key, Date.now());
-	else noClientAt.delete(key);
-	return names;
+	const started = generation;
+	return tmuxQueryAsync(
+		["display-message", "-p", "#{client_termtype}\t#{client_termname}"],
+		env,
+		SLOW_QUERY_TIMEOUT_MS,
+	).then((out) => {
+		if (started !== generation) return;
+		const [termtype = "", termname = ""] = (out ?? "").replace(/\r?\n$/, "").split("\t");
+		const names =
+			out === undefined ? [] : [...new Set([terminalName(termtype), termname.trim().toLowerCase()].filter(Boolean))];
+		if (names.length === 0) {
+			noClientAt.set(key, Date.now());
+		} else {
+			noClientAt.delete(key);
+			caches.names.set(key, names);
+		}
+	});
 }
 
-function clientTerminalNames(env: NodeJS.ProcessEnv): readonly string[] {
-	return memo(
-		caches.names,
-		env,
-		() => {
-			const out = runTmux(
-				["display-message", "-p", "#{client_termtype}\t#{client_termname}"],
-				SLOW_QUERY_TIMEOUT_MS,
-				env,
-			);
-			if (out === undefined) return [];
-			const [termtype = "", termname = ""] = out.replace(/\r?\n$/, "").split("\t");
-			return [...new Set([terminalName(termtype), termname.trim().toLowerCase()].filter(Boolean))];
-		},
-		(names) => names.length > 0,
-	);
+/**
+ * Emulator names of the attached client, best first: the XTVERSION name, then the `TERM` name. `[]` while unknown, on
+ * error and with no client attached; the query runs in the background and never blocks. An empty answer is believed
+ * for `NO_CLIENT_TTL_MS`, so a terminal that attaches later (a session started detached) is found.
+ */
+export function tmuxClientTerminalNames(env: NodeJS.ProcessEnv = process.env): readonly string[] {
+	const emptyAt = noClientAt.get(cacheKey(env));
+	if (emptyAt !== undefined && Date.now() - emptyAt < NO_CLIENT_TTL_MS) return [];
+	return peek("names", caches.names, env, [], () => fillClientNames(env));
 }
 
 /**
@@ -196,14 +219,35 @@ export function tmuxGlobalOption(name: string, env: NodeJS.ProcessEnv = process.
 	return tmuxQueryAsync(["show", "-gv", name], env, SLOW_QUERY_TIMEOUT_MS).then((out) => out?.trim());
 }
 
-/** The attached client's `client_termfeatures`, split on commas. `[]` on error. */
-export function tmuxClientTermFeatures(env: NodeJS.ProcessEnv = process.env): readonly string[] {
-	return memo(caches.features, env, () => {
-		const out = runTmux(["display-message", "-p", "#{client_termfeatures}"], QUERY_TIMEOUT_MS, env);
-		if (out === undefined) return [];
-		return out
-			.split(",")
-			.map((feature) => feature.trim())
-			.filter(Boolean);
+function fillFeatures(env: NodeJS.ProcessEnv): Promise<void> {
+	const started = generation;
+	return tmuxQueryAsync(["display-message", "-p", "#{client_termfeatures}"], env).then((out) => {
+		if (started !== generation) return;
+		caches.features.set(
+			cacheKey(env),
+			(out ?? "")
+				.split(",")
+				.map((feature) => feature.trim())
+				.filter(Boolean),
+		);
 	});
+}
+
+/** The attached client's `client_termfeatures`, split on commas. `[]` on error and until the background query answers. */
+export function tmuxClientTermFeatures(env: NodeJS.ProcessEnv = process.env): readonly string[] {
+	return peek("features", caches.features, env, [], () => fillFeatures(env));
+}
+
+/**
+ * Asks tmux, without blocking, for every answer the synchronous getters above only read from cache. Call it once at
+ * startup inside tmux; it never rejects.
+ */
+export async function primeTmuxCaches(env: NodeJS.ProcessEnv = process.env): Promise<void> {
+	if (!hasTmuxSession(env)) return;
+	const key = cacheKey(env);
+	await Promise.all([
+		startFill(`passthrough\0${key}`, () => fillPassthrough(env)),
+		startFill(`names\0${key}`, () => fillClientNames(env)),
+		startFill(`features\0${key}`, () => fillFeatures(env)),
+	]);
 }

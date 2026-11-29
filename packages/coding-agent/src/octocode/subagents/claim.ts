@@ -1,5 +1,5 @@
 import { resolveLimits } from "../../core/limits.ts";
-import { configuredSubagentModels } from "./configured-models.ts";
+import { configuredSubagentModels, planToMeteredAllowed } from "./configured-models.ts";
 import type { AgentEnd } from "../team/panel/state.ts";
 import { randomUUID } from "node:crypto";
 import type { Api, Model } from "@octocodeai/octocode-ai";
@@ -73,7 +73,7 @@ export function reachableSeconds(
 /** The refusal for a resume while every slot is taken (a message is answered now; it does not wait for a slot). */
 export function subagentLimitError(active: Iterable<string>, limit: number): string {
 	const ids = [...active];
-	return `${ids.length} subagents are already running${ids.length ? ` (${ids.join(", ")})` : ""}; the limit is ${limit}. Wait for one to finish (background answers arrive as messages), pass the work to a running subagent with \`agent\` type \`message\`, or do it yourself. The limit is set by ${MAX_SUBAGENTS_ENV}.`;
+	return `${ids.length} subagents are already running${ids.length ? ` (${ids.join(", ")})` : ""}; the limit is ${limit}. Wait for one to finish (background answers arrive as messages), pass the work to a running subagent with \`sendMessage\`, or do it yourself. The limit is set by ${MAX_SUBAGENTS_ENV}.`;
 }
 
 /** State of one agent tool registration; a replaced session starts clean. */
@@ -229,7 +229,7 @@ export function planRun(
 		thinking: subagentThinking(),
 		configured: configuredSubagentModels(),
 		// A purpose prefers a model the user's subscription pays for; a background child skips a plan that forbids unattended use.
-		billing: registryBilling(ctx.modelRegistry, params.background === true),
+		billing: registryBilling(ctx.modelRegistry, params.background === true, planToMeteredAllowed()),
 	});
 	if ("error" in routed) throw new Error(routed.error);
 	if (unavailableParent && !routed.model) {

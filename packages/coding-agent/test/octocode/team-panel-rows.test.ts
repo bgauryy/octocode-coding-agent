@@ -101,7 +101,9 @@ describe("agents panel rows", () => {
 			const lines = widgetLines(team, "tidal-whale", NOW, theme, width);
 			expect(lines.every((line) => visibleWidth(line) <= width)).toBe(true);
 			for (const id of ["inky-kraken", "plucky-otter", "brave-squid"]) {
-				expect(rowOf(lines, id)).toMatch(new RegExp(`^ [├└] [⏺○] ${id} \\[(researcher|general)\\] +· [A-Z]`));
+				expect(rowOf(lines, id)).toMatch(
+					new RegExp(`^ [├└] [⏺○] ${id} +${id === "brave-squid" ? "" : "\\[researcher\\] +"}· [A-Z]`),
+				);
 				expect(rowOf(lines, id)).toMatch(new RegExp(` {2}4m49s · ${id === "plucky-otter" ? "74.4k" : "46.1k"} tok$`));
 				expect(rowOf(lines, id)).not.toMatch(/≈\$|local(Search|Fetch)/);
 				expect(detailOf(lines, id)).toMatch(/^ [│ ] {3}claude-sonnet-4-5/);

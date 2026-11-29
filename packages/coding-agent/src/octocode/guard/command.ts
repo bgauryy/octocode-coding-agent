@@ -23,7 +23,8 @@ import { badge, type Review } from "./types.ts";
  */
 
 const USAGE =
-	"Usage: /security [list [text]|show <id>|check|approve <id>|approve --all [--kind hooks,mcp,skills]|deny <id>|forget <id>]";
+	"Usage: /security [list [text]|show <id>|check|approve <id>|approve --all [--kind hooks,mcp,skills]|deny <id>|forget <id>]\n" +
+	"Bare /security opens the interactive page: Scan all, Approve all waiting, or Enter on an item to review it.";
 
 const enforced = (review: Review) => isWithheld(review) || review.word === "approved";
 
@@ -45,17 +46,37 @@ function sections(reviews: readonly Review[]): PageSection[] {
 
 /** One report page; resolves with the decision taken, or undefined for back. */
 async function reviewPage(ctx: CommandContext, review: Review): Promise<"approve" | "deny" | undefined> {
+	const grants = review.item.grants.join("; ");
 	const choice = await showCommandPage(ctx.ui, {
 		title: `Security · ${visible(review.item.label)}`,
-		notes: renderReport(review).split("\n"),
+		facts: [
+			{ label: "Rating", value: review.rating },
+			{ label: "State", value: badge(review) },
+		],
+		notes: [
+			...renderReport(review).split("\n"),
+			"",
+			review.word === "approved"
+				? "Already approved: it loads. Deny to turn it off, or close to keep it."
+				: review.word === "denied"
+					? "Denied: it stays off. Approve to load it, or close to keep it off."
+					: `Approve loads it with: ${grants}. Deny keeps it off.`,
+		],
 		sections: [
 			{
 				heading: "Decide",
 				rows: [
 					...(review.item.unreadable
 						? []
-						: [{ id: "approve", name: "Approve this exact content", keys: { a: "approve", d: "deny" } }]),
-					{ id: "deny", name: "Deny", keys: { d: "deny" } },
+						: [
+								{
+									id: "approve",
+									name: review.word === "approved" ? "Re-approve this exact content" : "Approve and load",
+									detail: review.rating === "CRITICAL" ? "Critical: confirm required" : undefined,
+									keys: { a: "approve", d: "deny" },
+								},
+							]),
+					{ id: "deny", name: "Deny (keep off)", keys: { d: "deny" } },
 				],
 			},
 		],
@@ -66,11 +87,38 @@ async function reviewPage(ctx: CommandContext, review: Review): Promise<"approve
 	if (verb !== "approve" && verb !== "deny") return undefined;
 	if (verb === "approve" && (review.rating === "HIGH" || review.rating === "CRITICAL")) {
 		const select = (title: string, options: string[]) => ctx.ui.select(title, options);
-		const grants = review.item.grants.join("; ");
 		if (!(await confirmAction(select, `Approve ${review.item.id} (${review.rating})? It gets: ${grants}`, ["Approve"])))
 			return undefined;
 	}
 	return verb;
+}
+
+/** The action rows at the top of the list page: bulk operations the user can pick without typing a verb. */
+function actionRows(reviews: readonly Review[]): PageRow[] {
+	const waiting = reviews.filter((review) => review.word !== "approved");
+	const approvable = waiting.filter((review) => review.rating !== "CRITICAL" && !review.item.unreadable);
+	return [
+		{
+			id: "@scan",
+			name: "Scan all",
+			detail: waiting.length
+				? `show findings for ${waiting.length} waiting item${waiting.length === 1 ? "" : "s"}, worst first`
+				: "every item is approved",
+			badge: waiting.length ? `${waiting.length} waiting` : "clear",
+			tone: waiting.length ? "warning" : "success",
+		},
+		{
+			id: "@approve-all",
+			name: "Approve all waiting",
+			detail: approvable.length
+				? `approve ${approvable.length} item${approvable.length === 1 ? "" : "s"} at current content${
+						approvable.length < waiting.length ? ` · ${waiting.length - approvable.length} need individual review` : ""
+					}`
+				: "nothing to approve",
+			badge: approvable.length ? `${approvable.length} ready` : "—",
+			tone: approvable.length ? "warning" : "muted",
+		},
+	];
 }
 
 /** The terminal page: the list, then a report per row; returns whether a decision changed what loads. */
@@ -80,26 +128,82 @@ async function page(ctx: CommandContext): Promise<boolean> {
 	for (;;) {
 		const reviews = refreshed(knownReviews());
 		const waiting = reviews.filter((review) => review.word !== "approved").length;
+		const notChecked = reviews.filter((review) => review.word === "not checked").length;
+		const approved = reviews.filter((review) => review.word === "approved").length;
+		const denied = reviews.filter((review) => review.word === "denied").length;
+		const flowNote = waiting
+			? `${waiting} item${waiting === 1 ? "" : "s"} not loading. Approve to load, deny to keep off. Decisions apply when you close this page.`
+			: changed
+				? "All items approved. Close to reload with your decisions."
+				: "Everything found is approved and loads.";
 		const choice = await showCommandPage(ctx.ui, {
 			title: "Security",
 			facts: [
-				{ label: "Not checked", value: String(reviews.filter((review) => review.word === "not checked").length) },
-				{ label: "Approved", value: String(reviews.filter((review) => review.word === "approved").length) },
-				{ label: "Denied", value: String(reviews.filter((review) => review.word === "denied").length) },
+				{ label: "Not checked", value: String(notChecked) },
+				{ label: "Approved", value: String(approved) },
+				{ label: "Denied", value: String(denied) },
 			],
-			notes: [waiting ? "Items that are not approved stay off." : "Nothing is waiting."],
-			sections: sections(reviews),
+			notes: [
+				flowNote,
+				...(changed ? ["You changed decisions this visit: closing reloads hooks, MCP servers and skills once."] : []),
+			],
+			sections: [{ heading: "Actions", rows: actionRows(reviews) }, ...sections(reviews)],
 			...(current ? { initialId: current } : {}),
 			enter: "review",
 		});
 		if (!choice) return changed;
 		current = choice.id;
+
+		if (choice.id === "@scan") {
+			await showCommandPage(ctx.ui, {
+				title: "Security · Scan all",
+				notes: checkTable(reviews).split("\n"),
+				sections: [],
+				nested: true,
+			});
+			continue;
+		}
+		if (choice.id === "@approve-all") {
+			const waitingReviews = sortReviews(reviews).filter((review) => review.word !== "approved");
+			const approvable = waitingReviews.filter((review) => review.rating !== "CRITICAL" && !review.item.unreadable);
+			if (approvable.length === 0) {
+				say(ctx, "Nothing to approve: every waiting item is Critical or was not read in full. Open it by its id.");
+				continue;
+			}
+			const select = (title: string, options: string[]) => ctx.ui.select(title, options);
+			const skipped = waitingReviews.length - approvable.length;
+			const confirmed = await confirmAction(
+				select,
+				`Approve ${approvable.length} item${approvable.length === 1 ? "" : "s"} at current content?${
+					skipped ? ` ${skipped} Critical/unreadable item${skipped === 1 ? "" : "s"} stay waiting.` : ""
+				} They load when you close this page.`,
+				["Approve all"],
+			);
+			if (!confirmed) continue;
+			const { lines, approved: count } = approveAll(reviews, parseKinds(undefined), "page");
+			say(ctx, lines.join("\n"));
+			if (count > 0) {
+				changed = true;
+				say(ctx, `${count} item${count === 1 ? "" : "s"} approved. Close this page to reload and load them.`);
+			}
+			continue;
+		}
+
 		const review = reviews.find((entry) => entry.item.id === choice.id);
 		if (!review) continue;
 		const verb = await reviewPage(ctx, review);
 		if (!verb) continue;
 		say(ctx, decideOne(review, verb, "page"));
-		changed ||= (verb === "approve") !== (review.word === "approved");
+		const nowChanged = (verb === "approve") !== (review.word === "approved");
+		changed ||= nowChanged;
+		if (nowChanged) {
+			say(
+				ctx,
+				verb === "approve"
+					? `${visible(review.item.label)} will load when you close this page.`
+					: `${visible(review.item.label)} stays off. Close to apply.`,
+			);
+		}
 	}
 }
 

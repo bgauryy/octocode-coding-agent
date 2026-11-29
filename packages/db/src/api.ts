@@ -60,6 +60,8 @@ export * as shellHistory from "./queries/shell-history.ts";
 export * as providerCooldowns from "./queries/provider-cooldowns.ts";
 export * as providerQuota from "./queries/provider-quota.ts";
 export type { ProviderQuota } from "./queries/provider-quota.ts";
+export * as providerPacing from "./queries/provider-pacing.ts";
+export type { PacingClaimInput, PacingClaimResult, PacingHints, PacingState } from "./queries/provider-pacing.ts";
 export * as providerThroughput from "./queries/provider-throughput.ts";
 export type {
 	ThroughputReserveInput,
@@ -68,6 +70,8 @@ export type {
 	ThroughputUsage,
 } from "./queries/provider-throughput.ts";
 export * as usageDaily from "./queries/usage-daily.ts";
+export * as itemMetrics from "./queries/item-metrics.ts";
+export type { ItemUsageFigures, ItemUsageRow, StateSpan, UsageBasis } from "./queries/item-metrics.ts";
 export type { UsageBilling, UsageDailyRow, UsageTotalRow } from "./queries/usage-daily.ts";
 export {
 	type AgentDb,

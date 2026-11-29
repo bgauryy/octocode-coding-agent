@@ -68,7 +68,7 @@ function Backlog({ index, params, setParams, ItemAction }: ViewProps) {
 										<a className="backlog-row-title" href={`#${item.ref}`}>
 											{item.title}
 										</a>
-										<CardMeta item={item} childrenDone={doneChildren(index, item)} showRef={false} />
+										<CardMeta item={item} childrenDone={doneChildren(index, item)} showRef={false} now={index.now} />
 										<CardMenu item={item} ItemAction={ItemAction} />
 									</li>
 								))}

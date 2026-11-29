@@ -142,13 +142,9 @@ export class ApplicationStream {
 								: ("completed" as const)
 							: ("running" as const),
 				};
-				next = {
-					...next,
-					...retainTranscript(next.messages, [
-						...tools.filter((previous) => previous.toolCallId !== tool.toolCallId),
-						tool,
-					]),
-				};
+				const updated = [...tools.filter((item) => item.toolCallId !== tool.toolCallId), tool];
+				// A known tool adds nothing to the transcript, so the retained window cannot change: only a new tool re-prunes.
+				next = { ...next, ...(previous ? { tools: updated } : retainTranscript(next.messages, updated)) };
 				break;
 			}
 			case "application.error":
@@ -265,7 +261,12 @@ function retainTranscript(source: readonly ApplicationMessage[], tools: readonly
 /** Match the host's retained window so a reconnect does not change which notices need paging. */
 function retainActivities(source: ApplicationActivity[], hasMoreActivities?: boolean) {
 	const activities = source.slice(-50);
-	while (activities.length > 1 && JSON.stringify(activities).length > 32768) activities.shift();
+	// The JSON length of the array: its items, a comma between them and the brackets. Sizes are measured once.
+	const sizes = activities.map((activity) => JSON.stringify(activity).length);
+	let bytes = sizes.reduce((sum, size) => sum + size, 0) + Math.max(0, sizes.length - 1) + 2;
+	let drop = 0;
+	while (activities.length - drop > 1 && bytes > 32768) bytes -= sizes[drop++] + 1;
+	activities.splice(0, drop);
 	return {
 		activities,
 		activityBefore: activities[0]?.id,

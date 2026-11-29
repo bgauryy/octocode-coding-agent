@@ -6,7 +6,7 @@ export default mergeConfig(
 	defineConfig({
 		test: {
 			environment: "node",
-			include: ["test/octocode/**/*.test.ts"],
+			include: ["test/octocode/**/*.test.ts", "test/design/**/*.test.ts"],
 			exclude: ["test/octocode/e2e*.test.ts", "test/octocode/*-chrome.test.ts"],
 			setupFiles: ["test/octocode/setup-env.ts"],
 			// Names the cause up front when the sibling Octocode MCP build cannot start; outcomes are unchanged.

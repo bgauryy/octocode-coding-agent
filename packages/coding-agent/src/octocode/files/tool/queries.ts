@@ -28,8 +28,8 @@ const Query = Type.Object({
 		description:
 			"edit: exact replacements; write: create or replace (existing file: read it first); delete: /rewind restores",
 	}),
-	path: Type.String(),
-	edits: Type.Optional(Type.Array(Edit, { description: "edit: non-overlapping, matched against the original" })),
+	path: Type.String({ description: "File path" }),
+	edits: Type.Optional(Type.Array(Edit, { description: "edit: non-overlapping" })),
 	content: Type.Optional(Type.String({ description: "write: complete file content" })),
 	fromAttachment: Type.Optional(Type.String({ description: "write: SHA-256 from received team mail" })),
 });

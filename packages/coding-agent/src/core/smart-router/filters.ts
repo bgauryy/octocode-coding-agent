@@ -32,6 +32,11 @@ export function billingOf(facts: Pick<CandidateFacts, "plan">): Billing {
 	return facts.plan?.billing === "plan" ? "plan" : "metered";
 }
 
+/** Whether moving to a model billed `to` would spend per token after a plan, which needs `allowPlanToMeteredEscalation`. */
+export function escalatesPlanToMetered(usedPlan: boolean, to: Billing, allowed: boolean | undefined): boolean {
+	return usedPlan && to === "metered" && !allowed;
+}
+
 /** What the request needs from a model. */
 export interface RequestNeeds {
 	/** A new image is pending, so the model must accept images. */
@@ -81,7 +86,8 @@ export function hardReject(
 		if (options.unattended && facts.plan?.unattended === false) return { reason: "plan-unattended" };
 	} else {
 		if (options.planOnly) return { reason: "plan-only" };
-		if (needs.usedPlan && !options.allowPlanToMeteredEscalation) return { reason: "plan-to-metered" };
+		if (escalatesPlanToMetered(needs.usedPlan, "metered", options.allowPlanToMeteredEscalation))
+			return { reason: "plan-to-metered" };
 	}
 	const room = contextRoom(facts.model, needs);
 	if (room === "tight") return { reason: "context" };

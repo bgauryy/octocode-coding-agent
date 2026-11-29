@@ -112,7 +112,6 @@ describe("built-in slash commands", () => {
 			"shutdown",
 			"handleProvidersCommand",
 			"handleModelCommand",
-			"handleModelsCommand",
 			"handleThinkingCommand",
 			"handleSessionCommand",
 		])
@@ -120,7 +119,7 @@ describe("built-in slash commands", () => {
 		recordPrompts(instance, effects);
 		instance.getSlashCommands = () => BUILTIN_SLASH_COMMANDS;
 		await instance.defaultEditor.onSubmit("/models");
-		expect(effects.splice(0)).toEqual(["handleModelsCommand"]);
+		expect(effects.splice(0)).toEqual(["handleProvidersCommand"]);
 		for (const removed of ["/thinking high", "/stats"]) await instance.defaultEditor.onSubmit(removed);
 		expect(effects).toEqual([]);
 		expect(instance.showWarning.mock.calls.map(([message]: [string]) => message)).toEqual(
@@ -168,7 +167,7 @@ describe("built-in slash commands", () => {
 		instance.handleProvidersCommand = vi.fn();
 		await instance.defaultEditor.onSubmit("/providers");
 		await instance.defaultEditor.onSubmit("/providers anthropic");
-		expect(instance.handleProvidersCommand.mock.calls).toEqual([[undefined], ["anthropic"]]);
+		expect(instance.handleProvidersCommand.mock.calls.map(([ref]: [unknown]) => ref)).toEqual([undefined, "anthropic"]);
 		await instance.defaultEditor.onSubmit("/agents");
 		expect(instance.showWarning).toHaveBeenCalledWith("/agents requires native features.");
 	});
@@ -327,24 +326,6 @@ describe("built-in slash commands", () => {
 
 	it("has no built-in /trust: the one command is the native one", () => {
 		expect(getBuiltinCommand("trust")).toBeUndefined();
-	});
-
-	it("keeps model cycling and the catalog reachable from the same manager", async () => {
-		const instance = mode();
-		instance.showModelsSelector = vi.fn();
-		instance.showSelectorDialog = vi
-			.fn()
-			.mockResolvedValueOnce("Model shortcuts — choose models for keyboard cycling")
-			.mockResolvedValueOnce("Model catalog — prices, capabilities and agent routing");
-		const catalog = vi.fn();
-		instance.session.featureHost.getRegisteredCommands = () => [
-			{ name: "modelsettings", sourceInfo: { owner: "native", path: "<inline:octocode>" }, handler: catalog },
-		];
-		instance.session.featureHost.getCommand = () => undefined;
-		await instance.defaultEditor.onSubmit("/modelsettings");
-		await instance.defaultEditor.onSubmit("/modelsettings");
-		expect(instance.showModelsSelector).toHaveBeenCalledOnce();
-		expect(catalog).toHaveBeenCalledOnce();
 	});
 
 	it("parses only slash commands without treating paths or prefixes as known actions", () => {

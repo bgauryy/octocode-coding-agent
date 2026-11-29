@@ -6,7 +6,7 @@ import type { PlanOptions, PlanState } from "../../core/plan-state.ts";
  */
 
 import type { AgentMessage, ThinkingLevel } from "@octocodeai/octocode-agent-core";
-import type { ImageContent } from "@octocodeai/octocode-ai";
+import type { PromptAttachment } from "@octocodeai/octocode-ai";
 import type { QueuedInputDisposition, SessionStats } from "../../core/agent-session.ts";
 import type { BashResult } from "../../core/bash-executor.ts";
 import type { CompactionResult } from "../../core/compaction/index.ts";
@@ -84,7 +84,7 @@ export class RpcClient {
 	 */
 	async prompt(
 		message: string,
-		images?: ImageContent[],
+		images?: PromptAttachment[],
 		streamingBehavior?: "steer" | "followUp",
 		options?: { waitForCompletion?: boolean; dispatchId?: string },
 	): Promise<RpcPromptDisposition> {
@@ -98,7 +98,7 @@ export class RpcClient {
 	/**
 	 * Queue a steering message to interrupt the agent mid-run.
 	 */
-	async steer(message: string, images?: ImageContent[]): Promise<QueuedInputDisposition> {
+	async steer(message: string, images?: PromptAttachment[]): Promise<QueuedInputDisposition> {
 		const response = await this.send({ type: "steer", message, images });
 		return this.getData<{ disposition: QueuedInputDisposition }>(response).disposition;
 	}
@@ -106,7 +106,7 @@ export class RpcClient {
 	/**
 	 * Queue a follow-up message to be processed after the agent finishes.
 	 */
-	async followUp(message: string, images?: ImageContent[]): Promise<QueuedInputDisposition> {
+	async followUp(message: string, images?: PromptAttachment[]): Promise<QueuedInputDisposition> {
 		const response = await this.send({ type: "follow_up", message, images });
 		return this.getData<{ disposition: QueuedInputDisposition }>(response).disposition;
 	}
@@ -369,7 +369,7 @@ export class RpcClient {
 	/**
 	 * Collect events through dispatched work completion. A timeout stops waiting, without aborting or replaying work.
 	 */
-	async promptAndWait(message: string, images?: ImageContent[], timeout = 60000): Promise<RpcEvent[]> {
+	async promptAndWait(message: string, images?: PromptAttachment[], timeout = 60000): Promise<RpcEvent[]> {
 		return promptAndCollect(this.connection, message, images, timeout);
 	}
 

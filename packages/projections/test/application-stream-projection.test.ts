@@ -62,3 +62,20 @@ it("keeps live tool calls between the surrounding messages through progress and 
 		"After",
 	]);
 });
+
+it("keeps the newest activities whose JSON stays within 32 KiB", () => {
+	const stream = new ApplicationStream();
+	stream.accept(frame(0, { type: "snapshot", snapshot }));
+	const activity = (id: string) => ({
+		id,
+		kind: "notice",
+		at: 0,
+		source: "live",
+		text: "t",
+		data: "x".repeat(10000),
+	});
+	for (const [index, id] of ["a", "b", "c", "d"].entries())
+		stream.accept(frame(index + 1, { type: "event", event: { type: "session.activity", activity: activity(id) } }));
+	expect(stream.snapshot?.activities?.map((item) => item.id)).toEqual(["b", "c", "d"]);
+	expect(stream.snapshot?.hasMoreActivities).toBe(true);
+});

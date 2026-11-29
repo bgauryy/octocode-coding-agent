@@ -1,4 +1,4 @@
-import type { ImageContent } from "@octocodeai/octocode-ai";
+import type { PromptAttachment } from "@octocodeai/octocode-ai";
 import type { RpcEvent } from "./types.ts";
 import type { RpcConnection } from "./connection.ts";
 
@@ -6,7 +6,7 @@ import type { RpcConnection } from "./connection.ts";
 export async function promptAndCollect(
 	connection: Pick<RpcConnection, "onEvent" | "send">,
 	message: string,
-	images: ImageContent[] | undefined,
+	images: PromptAttachment[] | undefined,
 	timeout: number,
 ): Promise<RpcEvent[]> {
 	const events: RpcEvent[] = [];

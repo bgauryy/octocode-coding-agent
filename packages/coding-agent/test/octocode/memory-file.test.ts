@@ -350,6 +350,16 @@ describe("MEMORY.md writer", () => {
 		expect(fs.readdirSync(path.dirname(ref.path)).sort()).toEqual(["MEMORY.md"]);
 	});
 
+	it("reports an untracked file in a repository as untracked, and asks git without blocking", async () => {
+		const repo = fs.realpathSync(tmp("memfile-untracked-repo-"));
+		git(repo, "init", "-q");
+		const ref = fileIn(repo);
+		fill(ref, 1);
+		const asked = trackedByGit(ref);
+		expect(asked).toBeInstanceOf(Promise);
+		expect(await asked).toBe(false);
+	});
+
 	it("refuses a git-tracked file and proposes the change as a diff", async () => {
 		const repo = fs.realpathSync(tmp("memfile-tracked-"));
 		git(repo, "init", "-q");
@@ -357,13 +367,13 @@ describe("MEMORY.md writer", () => {
 		fill(ref, 1);
 		fs.writeFileSync(path.join(path.dirname(ref.path), ".gitignore"), "");
 		git(repo, "add", "-f", ref.path);
-		expect(trackedByGit(ref)).toBe(true);
+		expect(await trackedByGit(ref)).toBe(true);
 		const before = fs.readFileSync(ref.path, "utf8");
 		const error = await updateMemoryFile(ref, [add("Proposed decision")]).catch((caught: unknown) => caught);
 		expect(error).toBeInstanceOf(MemoryFileTrackedError);
 		expect((error as MemoryFileTrackedError).diff).toContain("+- Proposed decision (agent ");
 		expect(fs.readFileSync(ref.path, "utf8")).toBe(before);
-		expect(trackedByGit(fileIn(fs.realpathSync(tmp("memfile-untracked-"))))).toBe(false);
+		expect(await trackedByGit(fileIn(fs.realpathSync(tmp("memfile-untracked-"))))).toBe(false);
 	});
 
 	it("refuses a file with content it cannot place, and writes nothing on a dry run", async () => {
@@ -395,6 +405,8 @@ describe("memory settings", () => {
 		expect(defaults).toEqual({
 			file: true,
 			autoUpdate: "auto",
+			embeddings: true,
+			embeddingModel: "Snowflake/snowflake-arctic-embed-s",
 			subagents: "workspace",
 			recall: "main",
 			reflection: true,

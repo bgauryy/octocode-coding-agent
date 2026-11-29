@@ -25,6 +25,12 @@ function model(overrides: Partial<Model<Api>>): Model<Api> {
 describe("generated cache flag table", () => {
 	const table = buildCacheFlagTable();
 
+	it("gives the healthcare variants of GPT-6 the explicit mode their base models take", () => {
+		for (const id of ["gpt-6-astra", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol"]) {
+			expect(table.openai[`${id}-healthcare`], id).toEqual({ explicitMode: true });
+		}
+	});
+
 	it("carries one flag set per documented model and host", () => {
 		expect(table.openai["gpt-5.6-sol"]).toEqual({ explicitMode: true });
 		expect(table.openai["gpt-5.4"]).toEqual({ longRetention: true });

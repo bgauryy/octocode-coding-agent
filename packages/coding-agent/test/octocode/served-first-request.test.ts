@@ -22,7 +22,9 @@ const CHILD_NATIVE_TOOLS = 10_900;
 const CEILINGS: Record<string, Omit<OwnCeilings, "loads">> = {
 	// skills: the octocode-code-review core skill (user request) measured 7,905.
 	main: {
-		system: 23_300,
+		// Measured 24,832 after user-requested main policy: the critical-thinking list, the closing-summary and askUser
+		// rules, the look-it-up rule and the secret-reading rule.
+		system: 25_100,
 		skills: 8_300,
 		// Thin declarations carry each field's allowed values, item bounds and required fields.
 		nativeTools: 19_750,

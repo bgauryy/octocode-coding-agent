@@ -144,7 +144,6 @@ async function fixture(where: Where) {
 					[
 						fauxToolCall("agent", {
 							reason: "Delegate the review",
-							type: "task",
 							profile,
 							goal: "Review the change",
 							task: "Review the change and report.",

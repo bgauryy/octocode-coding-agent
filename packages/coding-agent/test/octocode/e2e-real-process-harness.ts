@@ -8,6 +8,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { scriptedArgs } from "./e2e-calls.ts";
 import { tmp } from "./helpers.ts";
 
+/** A runtime notice the session adds as a user message after what was sent (for example the weak-tier routing note). */
+const SYSTEM_NOTICE = "[src system:";
+
 /**
  * Real CLI processes against a scripted OpenAI-compatible endpoint on loopback, in an isolated `HOME`: no network, no
  * credentials, no fake host. Nothing is faked but the model: the tool registry, the signal handlers, the child processes
@@ -111,7 +114,11 @@ export async function startEndpoint(): Promise<Endpoint> {
 				),
 				step,
 				toolResults: messages.filter((message) => message.role === "tool").map(text),
-				lastUserText: text(messages.findLast((message) => message.role === "user") ?? {}),
+				lastUserText: text(
+					messages.findLast((message) => message.role === "user" && !text(message).startsWith(SYSTEM_NOTICE)) ??
+						messages.findLast((message) => message.role === "user") ??
+						{},
+				),
 				messages: messages.map((message) => ({ role: message.role, text: text(message) })),
 			});
 			const results = messages.filter((message) => message.role === "tool").map(text);
@@ -237,8 +244,8 @@ export function sandbox(endpoint: Endpoint): Sandbox {
 		}),
 	);
 	// The scripted model answers many requests from one process: the product's per-session request window is off here
-	// (`request-rate.test.ts` covers it).
-	writeSettings({ home }, { sessionApiTurnPermission: "session", requestsPerMinute: 0 });
+	// (`request-rate.test.ts` covers it). Semantic recall is off so no run downloads its embedding model.
+	writeSettings({ home }, { sessionApiTurnPermission: "session", requestsPerMinute: 0, memory: { embeddings: false } });
 	const git = (...args: string[]) => execFileSync("git", args, { cwd: project, stdio: "ignore" });
 	git("init", "-q");
 	git("config", "user.email", "test@example.invalid");

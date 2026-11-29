@@ -41,7 +41,7 @@ const runnerRow = (state: RunnerState): string =>
 	`  ${GLYPH.live} ${state.id} · ${[
 		`${state.name}${state.version ? ` ${state.version}` : ""}`,
 		state.auth?.signedIn === false
-			? "signed out"
+			? (state.auth.note ?? "signed out")
 			: state.auth?.signedIn
 				? (state.auth.method ?? "signed in")
 				: state.checkedAt

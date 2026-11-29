@@ -17,7 +17,7 @@ import type { Ask } from "./asks.ts";
 import { EditLog } from "./edits.ts";
 import { EditingLeases } from "./store/editing.ts";
 import type { DeadLetter, Lease, LeaseConflict, LeaseRequest, Message, SendOptions } from "./model.ts";
-import { BUSY_MS, INBOX_BATCH_SIZE, LEASE_MS, PRUNE_INTERVAL_MS, QUICK_BUSY_MS } from "./store/limits.ts";
+import { BUSY_MS, INBOX_BATCH_SIZE, PRUNE_INTERVAL_MS, QUICK_BUSY_MS } from "./store/limits.ts";
 import {
 	claimMember,
 	memberTransaction,
@@ -36,16 +36,18 @@ import { asks, deadLetters, insertMessage, pending, pendingUrgent, recent, type 
 import {
 	conflictingLease,
 	liveLeases,
+	ownedKeys,
 	teamLeases,
 	refuseOverlap,
 	releaseLeases,
+	renewLeases,
 	resumeLeases,
 	writeLeases,
 } from "./store/leasing.ts";
 import { Presence } from "./store/presence.ts";
 import { MessageRefs } from "./store/refs.ts";
 import { memberWorkspace, Place } from "./store/place.ts";
-import { pathKey, teamScope, teamWorkspace } from "./store/workspace.ts";
+import { teamScope, teamWorkspace } from "./store/workspace.ts";
 import type { Member, Traffic } from "@octocodeai/octocode-contracts/team";
 
 /** Repository-wide roster and mail, with identified checkout-local edits and physical file reservations. */
@@ -132,6 +134,11 @@ export class TeamStore {
 	/** Moves whenever any process writes the database file (`dbStamp`): equal stamps mean a read would answer as it did. */
 	stamp(): string {
 		return dbStamp(this.file);
+	}
+
+	/** Moves when this team's agents, messages or deliveries are written, and not for any other write to the file. */
+	revision(): string {
+		return agents.revision(this.db, this.team);
 	}
 
 	/** Runs background work with a short busy wait, so a database held by another process never freezes this one. */
@@ -376,21 +383,13 @@ export class TeamStore {
 	 * them, and must lock them again.
 	 */
 	renew(owner: string, now = Date.now()): void {
-		this.agent.transaction(() => {
-			leases.dropLapsed(this.db, owner, now);
-			leases.extendOwner(this.db, owner, now + LEASE_MS);
-		});
+		this.agent.transaction(() => renewLeases(this.db, owner, now));
 		this.prune(now);
 	}
 
 	/** `kind:key` of every live lease the owner holds in this checkout. */
 	owned(owner: string, now = Date.now()): Set<string> {
-		const root = this.workspace;
-		return new Set(
-			this.leases(now)
-				.filter((lease) => lease.owner === owner)
-				.map((lease) => `${lease.kind}:${pathKey(root, lease.path)}`),
-		);
+		return ownedKeys(this.workspace, this.leases(now), owner);
 	}
 
 	/** Release the owner's reservations for the given paths, or all of them; returns how many were released. */

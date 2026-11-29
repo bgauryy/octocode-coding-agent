@@ -215,7 +215,7 @@ export function registerTurnSetup(
 			event.systemPromptOptions.sections.docs = "";
 			event.systemPromptOptions.sections.harnesses = "";
 		}
-		return notice ? { message: { customType: ROUTING_NOTICE_ID, content: notice, display: false } } : undefined;
+		return notice ? { message: { customType: ROUTING_NOTICE_ID, content: notice, display: true } } : undefined;
 	});
 
 	// The first prompt of a session names routes that run below the thinking level asked; a hidden message, so the prompt stays.
@@ -227,7 +227,7 @@ export function registerTurnSetup(
 					message: {
 						customType: WEAK_TIER_NOTICE_ID,
 						content: sourcedText(notice, harnessSource("routing")),
-						display: false,
+						display: true,
 					},
 				}
 			: undefined;
@@ -243,7 +243,7 @@ export function registerTurnSetup(
 		// It starts no turn, so it settles at once; a failure reaches the bus's error report.
 		if (notice)
 			await api.session.sendMessage(
-				{ customType: ROUTING_NOTICE_ID, content: sourcedText(notice, harnessSource("routing")), display: false },
+				{ customType: ROUTING_NOTICE_ID, content: sourcedText(notice, harnessSource("routing")), display: true },
 				{ triggerTurn: false },
 			);
 	});

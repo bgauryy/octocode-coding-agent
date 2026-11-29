@@ -56,11 +56,7 @@ describe("panel state", () => {
 			`${left}${" ".repeat(120 - visibleWidth(left) - visibleWidth(right))}${right}`;
 		// Idle rows draw ○: ⏺ means running only.
 		expect(lit).toBe("⏺");
-		const drawn = [
-			" 🦑 main-aaaaaa ○",
-			edge(` ├ ${lit} busy-aaaa [general]`, "1m"),
-			edge(" └ ○ rest-bbbb [general]", "1m"),
-		];
+		const drawn = [" 🦑 main-aaaaaa ○", edge(` ├ ${lit} busy-aaaa`, "1m"), edge(" └ ○ rest-bbbb", "1m")];
 		expect(rows).toEqual(drawn);
 		// The same rows at any later moment of the same second, with motion on: no frame to step.
 		expect(widgetLines(team, "main-aaaaaa", NOW + 250, theme, 120)).toEqual(drawn);
@@ -92,9 +88,9 @@ describe("panel state", () => {
 			`${left}${" ".repeat(120 - visibleWidth(left) - visibleWidth(right))}${right}`;
 		expect(lines).toEqual([
 			" 🦑 main-aaaaaa ○",
-			edge(` ├ ${lit} a-1111 [general]`, "1m"),
-			edge(` ├ ${lit} b-2222 [general]`, "1m"),
-			edge(" └ ○ c-3333 [general]", "59s"),
+			edge(` ├ ${lit} a-1111`, "1m"),
+			edge(` ├ ${lit} b-2222`, "1m"),
+			edge(" └ ○ c-3333", "59s"),
 			"     ↳ left",
 		]);
 	});

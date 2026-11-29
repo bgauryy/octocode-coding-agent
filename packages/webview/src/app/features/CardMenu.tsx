@@ -2,7 +2,7 @@ import type { SnapshotItem } from "@octocodeai/octocode-contracts/snapshot";
 import { type ComponentType, type CSSProperties, type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import { isEpic } from "../model/hierarchy.ts";
 import { targetTitle, useBoardFlow } from "./board-flow.tsx";
-import { currentTarget, type DropTarget } from "./board-dnd.ts";
+import type { DropTarget } from "./board-dnd.ts";
 
 /** The ⋯ menu of a card: Open, Move to…, Close…, Reopen… (done or closed), Implement and Copy ref. Writes only where the page may write. */
 export function CardMenu({
@@ -67,8 +67,12 @@ export function CardMenu({
 		action();
 	};
 	const epic = isEpic(item);
-	const here = currentTarget(item);
-	const moves: DropTarget[] = flow.targets.filter((target) => target !== "closed" && target !== here);
+	const here = flow.shownIn(item);
+	// QA is entered by the holder's done, never by a move; a card under review stays until the review ends.
+	const moves: DropTarget[] =
+		here === "qa"
+			? flow.targets.filter((target) => target === "done")
+			: flow.targets.filter((target) => target !== "closed" && target !== "qa" && target !== here);
 	const copy = () =>
 		navigator.clipboard
 			? navigator.clipboard.writeText(item.ref).then(

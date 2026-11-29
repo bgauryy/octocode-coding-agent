@@ -13,6 +13,9 @@ import { loadModelsDevClassifierModels } from "./generate-models/classifiers.ts"
 import { OPENCODE_EXCLUDED_MODEL_IDS, XAI_BUILTIN_EXCLUDED_MODEL_IDS } from "./generate-models/constants.ts";
 import { fetchAiGatewayModels, fetchOpenRouterModels } from "./generate-models/fetchers.ts";
 import { addDeepSeekAndAntLingModels, addMissingOpenAiModels } from "./generate-models/manual-models.ts";
+import { diffOverrides } from "./generate-models/override-diff.ts";
+import { writeProviderCatalog } from "./generate-models/provider-catalog-writer.ts";
+import { applyLifecycleMetadata } from "./generate-models/lifecycle.ts";
 import { applyImageInputMetadata, applyPromptCacheMetadata } from "./generate-models/metadata.ts";
 import { modelsDevLimits } from "../src/catalog/models-dev-fields.ts";
 import { loadModelsDevSource } from "./generate-models/models-dev-source.ts";
@@ -80,7 +83,12 @@ async function generateModels() {
 			),
 	);
 
+	const beforeCorrections = structuredClone(allModels);
 	applyUpstreamCorrections(allModels);
+	const overrides = diffOverrides(beforeCorrections, allModels);
+	console.log(`Hand-curated overrides changed ${overrides.length} values from models.dev:`);
+	for (const line of overrides) console.log(`  ${line}`);
+	if (upstream) writeProviderCatalog(upstream);
 	addMissingOpenAiModels(allModels);
 	addDeepSeekAndAntLingModels(allModels);
 	addMissingAliasModels(allModels);
@@ -95,6 +103,7 @@ async function generateModels() {
 				if (inputLimits) model.inputLimits = { ...model.inputLimits, ...inputLimits };
 			}
 		}
+		applyLifecycleMetadata(model, upstream?.[model.provider]?.models?.[model.id]);
 		applyOpenAICompletionsCompatMetadata(model);
 		applyAnthropicMessagesCompatMetadata(model);
 		applyModelsDevReasoningOptionMetadata(model);

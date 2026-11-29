@@ -39,22 +39,29 @@ export function anthropicSdkInput(
 	const messages = anthropicSdkMessages(model, context, options, inline, disablePreferredStrictTools);
 	const diagnostics = requestDiagnostics();
 	const longCache = anthropicSdkCache(model, context, options, messages, tools, diagnostics);
-	const disabled = model.reasoning && options.thinkingEnabled === false && model.thinkingLevelMap?.off !== null;
+	const betweenTools =
+		model.reasoning && options.thinkingEnabled === false && model.compat?.offThinkingType === "between_tools";
+	const disabled =
+		model.reasoning && options.thinkingEnabled === false && model.thinkingLevelMap?.off !== null && !betweenTools;
 	const thinks =
+		!betweenTools &&
 		model.reasoning &&
 		(options.thinkingEnabled === true || (options.thinkingEnabled === false && model.thinkingLevelMap?.off === null));
-	const managed = model.compat?.supportsMidConvoEffort === true && !disabled;
+	const managed = model.compat?.supportsMidConvoEffort === true && !disabled && !betweenTools;
 	const thinking = disabled
 		? { type: "disabled" }
-		: managed || (thinks && model.compat?.forceAdaptiveThinking === true)
-			? {
-					type: "adaptive",
-					display: options.thinkingDisplay ?? "summarized",
-					...(managed ? { blockBinding: { prefixMismatchBehavior: "drop_block" } } : {}),
-				}
-			: thinks
-				? { type: "enabled", budgetTokens: nonZeroOr(1024, options.thinkingBudgetTokens) }
-				: undefined;
+		: betweenTools
+			? // The SDK's thinking schema predates between_tools; augmentRequest writes the real value.
+				{ type: "adaptive" }
+			: managed || (thinks && model.compat?.forceAdaptiveThinking === true)
+				? {
+						type: "adaptive",
+						display: options.thinkingDisplay ?? "summarized",
+						...(managed ? { blockBinding: { prefixMismatchBehavior: "drop_block" } } : {}),
+					}
+				: thinks
+					? { type: "enabled", budgetTokens: nonZeroOr(1024, options.thinkingBudgetTokens) }
+					: undefined;
 	const choice = options.toolChoice;
 	const events = anthropicSdkEvents(model, options, longCache);
 	return {
@@ -64,6 +71,9 @@ export function anthropicSdkInput(
 			anthropic: {
 				...(thinking ? { thinking } : {}),
 				...(managed ? { effort: "high" } : thinks && options.effort ? { effort: options.effort } : {}),
+				...(betweenTools && options.effort && options.effort !== "xhigh" && options.effort !== "max"
+					? { effort: options.effort }
+					: {}),
 				toolStreaming: compat.supportsEagerToolInputStreaming,
 				...(typeof options.metadata?.user_id === "string" ? { metadata: { userId: options.metadata.user_id } } : {}),
 				...(model.compat?.allowedFallbackModels?.length
@@ -107,6 +117,7 @@ export function anthropicSdkInput(
 						display: options.thinkingDisplay ?? "summarized",
 					};
 				else if (disabled) body.thinking = { type: "disabled" };
+				else if (betweenTools) body.thinking = { type: "between_tools" };
 			} else delete body.thinking;
 			let version: string | null = "2023-06-01";
 			for (const headers of [model.headers, options.headers])

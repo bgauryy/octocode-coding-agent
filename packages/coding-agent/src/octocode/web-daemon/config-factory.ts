@@ -15,6 +15,7 @@ import { writeConfigSetting } from "./config-write.ts";
 import type { ConfigRoutes } from "./config-routes.ts";
 import { buildConfigSnapshot } from "./config-status.ts";
 import { runtimeSignIn, SignInManager } from "./credential-signin.ts";
+import { listResearchConfig, writeResearchConfig } from "./research-config.ts";
 import { refusalAuditor, writeConfigCredential } from "./credential-write.ts";
 import { listHarness, switchHarness } from "./harness-config.ts";
 import { previewHarness } from "./harness-preview.ts";
@@ -88,8 +89,8 @@ export function createConfigRoutes(options: ConfigFactoryOptions): {
 		testProviders: (command) => runProviderTest(command, { agentDir: getAgentDir(), env }),
 		signIn: (command) => signIns.handle(command),
 		harness: async (repo) => checkedHarness(await listHarness({ agentDir: getAgentDir(), cwd: repo?.root })),
-		previewHarness: async (id, repo) => {
-			const preview = await previewHarness(id, { agentDir: getAgentDir(), cwd: repo?.root });
+		previewHarness: async (id, repo, change) => {
+			const preview = await previewHarness(id, { agentDir: getAgentDir(), cwd: repo?.root }, change);
 			if (!Value.Check(HarnessPreviewSchema, preview)) throw new Error("The harness preview is invalid.");
 			return preview;
 		},
@@ -105,6 +106,8 @@ export function createConfigRoutes(options: ConfigFactoryOptions): {
 					await securityModule()
 				).actSecurity(command.id, command.action, { agentDir: getAgentDir(), cwd: repo?.root, guard: { env } }),
 			),
+		research: (repo) => listResearchConfig(repo),
+		writeResearch: (command, repo) => writeResearchConfig(command, repo),
 		runners: async () => checkedRunners(listRunnerRows({ agentDir: getAgentDir(), env })),
 		writeRunners: async (command) =>
 			checkedRunners(await actRunners(command, { agentDir: getAgentDir(), env, actor: actor(), audit })),

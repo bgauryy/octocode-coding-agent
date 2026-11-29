@@ -1,6 +1,7 @@
 import type {
 	AssistantMessage,
 	AssistantContent,
+	DocumentContent,
 	ImageContent,
 	Message,
 	StreamOptions,
@@ -12,7 +13,7 @@ import { createUsage } from "../../utils/assistant-message.ts";
 import { getSystemMessageText } from "../../utils/text.ts";
 import { estimateTokens } from "./messages.ts";
 
-function contentToText(content: string | Array<TextContent | ImageContent>): string {
+function contentToText(content: string | Array<TextContent | ImageContent | DocumentContent>): string {
 	if (typeof content === "string") {
 		return content;
 	}
@@ -21,7 +22,7 @@ function contentToText(content: string | Array<TextContent | ImageContent>): str
 			if (block.type === "text") {
 				return block.text;
 			}
-			return `[image:${block.mimeType}:${block.data.length}]`;
+			return `[${block.type}:${block.mimeType}:${block.data.length}]`;
 		})
 		.join("\n");
 }

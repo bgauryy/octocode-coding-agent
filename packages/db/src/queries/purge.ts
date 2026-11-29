@@ -3,6 +3,7 @@ import * as compactions from "./compactions.ts";
 import * as machineSamples from "./machine-samples.ts";
 import * as apiReceipts from "./api-receipts.ts";
 import * as itemHandoffs from "./item-handoffs.ts";
+import * as itemMetrics from "./item-metrics.ts";
 import * as openings from "./openings.ts";
 import * as pressureEpisodes from "./pressure-episodes.ts";
 import * as processSamples from "./process-samples.ts";
@@ -158,11 +159,13 @@ export function workspace(
 	inTransaction(db, () => {
 		for (const [table, n] of Object.entries(eraseRows(db, erased))) counts[table] = n;
 		withoutAuditGuards(db, () => run(db, WORKSPACE, counts, workspaceId, kept));
+		counts.item_usage = itemMetrics.purgeWorkspace(db, workspaceId);
 	});
 	for (const file of options.workspaceFiles ?? [])
 		inTransaction(file, () => {
 			for (const [table, n] of Object.entries(eraseRows(file, erased))) counts[table] = (counts[table] ?? 0) + n;
 			withoutAuditGuards(file, () => run(file, WORKSPACE.slice(0, -1), counts, workspaceId, kept));
+			counts.item_usage += itemMetrics.purgeWorkspace(file, workspaceId);
 		});
 	return counts;
 }
@@ -247,6 +250,7 @@ export function all(db: DatabaseSync, mirror: DatabaseSync, options: PurgeOption
 		counts.api_message_receipts = apiReceipts.clear(db);
 		counts.item_handoffs = itemHandoffs.clear(db);
 		counts.pressure_episodes = pressureEpisodes.clear(db);
+		counts.item_usage = itemMetrics.clear(db);
 	});
 	// A workspace file keeps its `workspaces` rows and lease links: they name no session there to check against.
 	for (const file of options.workspaceFiles ?? [])
@@ -254,6 +258,7 @@ export function all(db: DatabaseSync, mirror: DatabaseSync, options: PurgeOption
 			withoutAuditGuards(file, () => run(file, ALL.slice(0, -2), counts, kept));
 			counts.item_handoffs += itemHandoffs.clear(file);
 			counts.pressure_episodes += pressureEpisodes.clear(file);
+			counts.item_usage += itemMetrics.clear(file);
 		});
 	return counts;
 }
