@@ -5,7 +5,6 @@ import { userEvent } from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
 import type { ViewProps } from "../src/app/extension.ts";
-import { AttentionView } from "../src/app/features/AttentionView.tsx";
 import { BoardView } from "../src/app/features/BoardView.tsx";
 import { TableView } from "../src/app/features/TableView.tsx";
 import { TreeView } from "../src/app/features/TreeView.tsx";
@@ -81,14 +80,16 @@ describe("closed items in the list views", () => {
 		expect(screen.queryByText("Dropped idea")).toBeNull();
 	});
 
-	it("Attention leaves closed items out unless shown", async () => {
+	it("the board's attention chip leaves closed items out, shown or not", async () => {
 		const user = userEvent.setup();
-		render(<Page View={AttentionView} />);
+		render(<Page View={BoardView} initial={{ attention: "1" }} />);
 		expect(screen.getByText("Stale idle")).toBeInTheDocument();
-		// Closed items are done, so they are never idle; the toggle still appears because some exist.
+		expect(screen.queryByText("Open work")).toBeNull();
+		// Closed items are done, so they are never idle; showing them adds none to the attention list.
 		await user.click(toggle());
-		expect(screen.getByText("Stale idle")).toBeInTheDocument();
 		expect(toggle()).toHaveAttribute("aria-pressed", "true");
+		expect(screen.getByText("Stale idle")).toBeInTheDocument();
+		expect(screen.queryByText("Dropped idea")).toBeNull();
 	});
 
 	it("shows the same count on the board and in the table, hidden or shown", async () => {

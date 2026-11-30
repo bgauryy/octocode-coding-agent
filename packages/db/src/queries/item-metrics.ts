@@ -226,6 +226,71 @@ export function bySession(db: DatabaseSync, workspaceId: string, seq: number): M
 	return new Map(rows.map((row) => [String(row.session_id), figures(row)]));
 }
 
+const jsonList = (values: readonly (number | string)[]) => JSON.stringify(values);
+
+/** `byTask` for many items in one statement: item number → task number → spend; items with no spend are absent. */
+export function byTaskFor(
+	db: DatabaseSync,
+	workspaceId: string,
+	seqs: readonly number[],
+): Map<number, Map<number, ItemUsageFigures>> {
+	const result = new Map<number, Map<number, ItemUsageFigures>>();
+	if (seqs.length === 0 || !readable(db)) return result;
+	const rows = db
+		.prepare(
+			`SELECT item_seq, task_seq, ${FIGURES} FROM item_usage WHERE workspace_id = ? AND item_seq IN (SELECT value FROM json_each(?)) GROUP BY item_seq, task_seq`,
+		)
+		.all(workspaceId, jsonList(seqs));
+	for (const row of rows) {
+		const seq = num(row.item_seq);
+		(result.get(seq) ?? result.set(seq, new Map()).get(seq)!).set(num(row.task_seq), figures(row));
+	}
+	return result;
+}
+
+/** `bySession` for many items in one statement: item number → session id → spend; items with no spend are absent. */
+export function bySessionFor(
+	db: DatabaseSync,
+	workspaceId: string,
+	seqs: readonly number[],
+): Map<number, Map<string, ItemUsageFigures>> {
+	const result = new Map<number, Map<string, ItemUsageFigures>>();
+	if (seqs.length === 0 || !readable(db)) return result;
+	const rows = db
+		.prepare(
+			`SELECT item_seq, session_id, ${FIGURES} FROM item_usage WHERE workspace_id = ? AND item_seq IN (SELECT value FROM json_each(?)) GROUP BY item_seq, session_id`,
+		)
+		.all(workspaceId, jsonList(seqs));
+	for (const row of rows) {
+		const seq = num(row.item_seq);
+		(result.get(seq) ?? result.set(seq, new Map()).get(seq)!).set(String(row.session_id), figures(row));
+	}
+	return result;
+}
+
+const spanOf = (row: Row): StateSpan => ({
+	state: String(row.state),
+	assignee: typeof row.assignee === "string" ? row.assignee : undefined,
+	fromAt: num(row.from_at),
+	toAt: typeof row.to_at === "number" ? row.to_at : undefined,
+});
+
+/** `spans` for many items in one statement: row id → spans, oldest first; items without spans are absent. */
+export function spansFor(db: DatabaseSync, itemIds: readonly number[]): Map<number, StateSpan[]> {
+	const result = new Map<number, StateSpan[]>();
+	if (itemIds.length === 0 || !readable(db)) return result;
+	const rows = db
+		.prepare(
+			"SELECT item_id, state, assignee, from_at, to_at FROM backlog_state_spans WHERE item_id IN (SELECT value FROM json_each(?)) ORDER BY item_id, from_at, rowid",
+		)
+		.all(jsonList(itemIds));
+	for (const row of rows) {
+		const id = num(row.item_id);
+		(result.get(id) ?? result.set(id, []).get(id)!).push(spanOf(row));
+	}
+	return result;
+}
+
 /** The spans of the item with row id `itemId`, oldest first. */
 export function spans(db: DatabaseSync, itemId: number): StateSpan[] {
 	if (!readable(db)) return [];
@@ -234,12 +299,7 @@ export function spans(db: DatabaseSync, itemId: number): StateSpan[] {
 			"SELECT state, assignee, from_at, to_at FROM backlog_state_spans WHERE item_id = ? ORDER BY from_at, rowid",
 		)
 		.all(itemId)
-		.map((row) => ({
-			state: String(row.state),
-			assignee: typeof row.assignee === "string" ? row.assignee : undefined,
-			fromAt: num(row.from_at),
-			toAt: typeof row.to_at === "number" ? row.to_at : undefined,
-		}));
+		.map(spanOf);
 }
 
 /** When each item entered its current state, by row id: the age a board line shows. */

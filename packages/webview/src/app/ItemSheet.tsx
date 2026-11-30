@@ -1,7 +1,7 @@
 import type { LiveExtension } from "./extension.ts";
 import { ItemDetail, MissingItem } from "./features/ItemDetail.tsx";
 import type { indexBacklog } from "./model/backlog.ts";
-import { reportLinkHref } from "./model/reports.ts";
+import { agentDocHref } from "./model/docs.ts";
 import type { resolveRoute } from "./model/route.ts";
 import { navigate } from "./hooks.ts";
 import { Button, Skeleton, SkeletonLine } from "./ui/primitives.tsx";
@@ -85,7 +85,7 @@ export function ItemSheet({
 					}
 					activity={live && editable ? <live.ItemActivity item={item} /> : undefined}
 					tasks={live && editable && item.type !== "epic" ? <live.controls.ItemTasks item={item} /> : undefined}
-					reportHref={live ? reportLinkHref : undefined}
+					reportHref={live ? agentDocHref : undefined}
 				/>
 			) : (
 				<MissingItem refName={destination.kind === "item" ? destination.ref : "Item"} onClose={onClose} />

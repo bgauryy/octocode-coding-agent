@@ -290,6 +290,10 @@ export { type HorizontalViewportRow, renderHorizontalViewport } from "./layout/h
 export { CountdownTimer } from "./components/countdown-timer.ts";
 export { ThemedText } from "./components/themed-text.ts";
 export { type Header, Lines, type Row } from "./components/lines.ts";
-export { StreamingText } from "./components/markdown/streaming-text.ts";
+export {
+	type ResumableTransform,
+	StreamingText,
+	type StreamingTransform,
+} from "./components/markdown/streaming-text.ts";
 export { HighlightCache } from "./components/markdown/highlight-cache.ts";
 export { markPromptRows, Osc133ZoneMarker } from "./terminal/osc133-zone.ts";

@@ -1,7 +1,7 @@
 import type { SnapshotItem } from "@octocodeai/octocode-contracts/snapshot";
 import { useMemo } from "react";
 import type { ViewProps } from "../extension.ts";
-import { boardColumns, filterBoard, inQa, isBlocked, isReadyToStart } from "../model/backlog.ts";
+import { boardColumns, filterBoard, inQa, isBlocked, isReadyToStart, needsAttention } from "../model/backlog.ts";
 import { BoardIcon } from "../ui/icons.tsx";
 import { EmptyState } from "../ui/primitives.tsx";
 import { compact } from "./shared.tsx";
@@ -25,7 +25,7 @@ function Board({ index, params, setParams, ItemAction }: ViewProps) {
 	const { open, closed, counts } = useMemo(() => {
 		const shown = filterBoard(index, { ...params, closed: "show" });
 		// Each count follows the other filters, so it says how many cards its own filter would show.
-		const base = filterBoard(index, { ...params, ready: "", blocked: "", state: "" });
+		const base = filterBoard(index, { ...params, ready: "", blocked: "", state: "", attention: "" });
 		return {
 			open: shown.filter((it) => !it.closed),
 			closed: shown.filter((it) => it.closed),
@@ -33,6 +33,7 @@ function Board({ index, params, setParams, ItemAction }: ViewProps) {
 				ready: base.filter(isReadyToStart).length,
 				blocked: base.filter(isBlocked).length,
 				qa: base.filter((it) => inQa(it, index.now)).length,
+				attention: base.filter((it) => needsAttention(index, it)).length,
 			},
 		};
 	}, [index, params]);
@@ -41,6 +42,7 @@ function Board({ index, params, setParams, ItemAction }: ViewProps) {
 		{ key: "ready", on: "ready", count: counts.ready, label: "ready to start" },
 		{ key: "blocked", on: "1", count: counts.blocked, label: "blocked" },
 		{ key: "state", on: "qa", count: counts.qa, label: "in QA" },
+		{ key: "attention", on: "1", count: counts.attention, label: "need attention" },
 	] as const;
 	const showClosed = params.closed === "show";
 	const shownCount = open.length + (showClosed ? closed.length : 0);

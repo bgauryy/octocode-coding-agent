@@ -37,7 +37,7 @@ export const qaStartedAt = (item: Item): number | undefined => {
 	return typeof value === "number" ? value : undefined;
 };
 
-export function loadItemMetrics(store: BacklogStore, item: Item): ItemMetrics {
+function loadItemMetrics(store: BacklogStore, item: Item): ItemMetrics {
 	const { db } = store.agent;
 	const usage = itemMetrics.totals(db, store.repo, [item.seq]).get(item.seq);
 	const shared = itemMetrics.shared(db, store.repo, [item.seq]).get(item.seq);
@@ -56,7 +56,7 @@ export function loadItemMetrics(store: BacklogStore, item: Item): ItemMetrics {
  * The runs that worked on `item`, newest first: those started for it and those of sessions that booked requests to it
  * (a child handed the item later). Open runs carry their live usage.
  */
-export function itemRuns(store: BacklogStore, item: Item, metrics?: Pick<ItemMetrics, "bySession">): AgentRun[] {
+function itemRuns(store: BacklogStore, item: Item, metrics?: Pick<ItemMetrics, "bySession">): AgentRun[] {
 	const started = store.runs(item);
 	const known = new Set(started.map((run) => run.runId));
 	const sessions = [...(metrics?.bySession.keys() ?? [])];
@@ -64,6 +64,39 @@ export function itemRuns(store: BacklogStore, item: Item, metrics?: Pick<ItemMet
 		.forSessions(store.agent.db, store.repo, sessions)
 		.filter((run) => run.kind === "child" && !known.has(run.runId));
 	return [...started, ...others].sort((a, b) => b.startedAt - a.startedAt);
+}
+
+/**
+ * `itemRuns` for many items in two statements: the runs started for each of `items` and one read of the runs of every
+ * session in `bySession` (item number → that item's per-session spend), split back per item. Items without runs are absent.
+ */
+export function itemRunsFor(
+	store: BacklogStore,
+	items: readonly Item[],
+	bySession: ReadonlyMap<number, ReadonlyMap<string, ItemUsageFigures>>,
+): Map<number, AgentRun[]> {
+	const { db } = store.agent;
+	const started = agentRuns.forItems(
+		db,
+		store.repo,
+		items.map((item) => item.seq),
+	);
+	const sessions = new Set([...bySession.values()].flatMap((figures) => [...figures.keys()]));
+	const booked = new Map<string, AgentRun[]>();
+	for (const run of agentRuns.forSessions(db, store.repo, [...sessions]))
+		if (run.kind === "child" && run.sessionId)
+			(booked.get(run.sessionId) ?? booked.set(run.sessionId, []).get(run.sessionId)!).push(run);
+	const result = new Map<number, AgentRun[]>();
+	for (const item of items) {
+		const own = started.get(item.seq) ?? [];
+		const known = new Set(own.map((run) => run.runId));
+		const others = [...(bySession.get(item.seq)?.keys() ?? [])]
+			.flatMap((session) => booked.get(session) ?? [])
+			.filter((run) => !known.has(run.runId));
+		const runs = [...own, ...others].sort((a, b) => b.startedAt - a.startedAt);
+		if (runs.length) result.set(item.seq, runs);
+	}
+	return result;
 }
 
 /** The detail's `metrics` and `runs` options for `item` (`itemDetail`). */

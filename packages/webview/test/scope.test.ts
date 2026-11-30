@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { WORKSPACE_ROUTES } from "@octocodeai/octocode-contracts";
-import { pageScope, scopedRoute } from "../src/scope.ts";
+import { legacyScopeUrl, pageScope, scopedRoute, workspaceUrl } from "../src/scope.ts";
 
 it("keeps host routes unchanged when the page has no daemon scope", () => {
 	expect(pageScope("")).toBeUndefined();
@@ -20,4 +20,32 @@ it("ignores a scope that is not a plain identifier, so a query cannot reach anot
 		expect(pageScope(search), search).toBeUndefined();
 		expect(scopedRoute("/api/backlogs", search)).toBe("/api/backlogs");
 	}
+});
+
+it("reads a workspace scope from the path: /w/<id>/ maps to /r/<id>/api", () => {
+	expect(pageScope("/w/ws-1/")).toEqual({ kind: "repo", id: "ws-1" });
+	expect(pageScope("/w/ws-1")).toEqual({ kind: "repo", id: "ws-1" });
+	expect(scopedRoute(WORKSPACE_ROUTES.backlogs, "/w/ws-1/")).toBe("/r/ws-1/api/backlogs");
+	expect(scopedRoute(WORKSPACE_ROUTES.live, "/w/ws-1/s/abc/")).toBe("/s/abc/api/backlogs/live");
+	// A session launch keeps `/?s=`; it wins over a path that names no session.
+	expect(pageScope("/?s=abc")).toEqual({ kind: "session", id: "abc" });
+	for (const where of ["/w/", "/w/../", "/w/./", "/w/../x/", "/w/a%2Fb/", "/x/ws-1/", "/settings", "/w"]) {
+		expect(pageScope(where), where).toBeUndefined();
+	}
+});
+
+it("rewrites a legacy ?r= link to the workspace path and leaves other addresses alone", () => {
+	expect(legacyScopeUrl("/", "?r=ws-1", "#board")).toBe("/w/ws-1/#board");
+	expect(legacyScopeUrl("/", "?r=ws-1&x=1", "#B12")).toBe("/w/ws-1/?x=1#B12");
+	expect(legacyScopeUrl("/", "?s=abc", "#activity")).toBeUndefined();
+	expect(legacyScopeUrl("/", "?r=../etc", "")).toBeUndefined();
+	expect(legacyScopeUrl("/w/ws-1/", "?r=other", "")).toBeUndefined();
+});
+
+it("keeps the view and drops item and filter state when switching workspaces", () => {
+	expect(workspaceUrl("ws-2", "#table?state=todo&assignee=me")).toBe("/w/ws-2/#table");
+	expect(workspaceUrl("ws-2", "#B12")).toBe("/w/ws-2/#board");
+	expect(workspaceUrl("ws-2", "#new")).toBe("/w/ws-2/#board");
+	expect(workspaceUrl("ws-2", "")).toBe("/w/ws-2/#board");
+	expect(workspaceUrl("a b", "#docs")).toBe("/w/a%20b/#docs");
 });

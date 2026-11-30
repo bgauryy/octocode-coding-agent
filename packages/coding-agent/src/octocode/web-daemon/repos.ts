@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import type { DaemonRepo } from "@octocodeai/octocode-contracts/daemon";
-import { workspaces } from "../../../../db/src/api.ts";
+import { dbStamp, workspaces } from "../../../../db/src/api.ts";
 import { sharedAgentDb } from "../../storage/database.ts";
 import { registeredWorkspaceAgent } from "../../storage/workspace-database.ts";
 import { isCurrentWorkspace } from "../../storage/workspace.ts";
@@ -15,12 +15,34 @@ export interface RepoInfo {
 	sessions: number;
 }
 
+/** How long a repository list is reused while the catalog and the live sessions are unchanged (checkout moves show after it). */
+const SUMMARIES_TTL_MS = 5000;
+
+type CatalogRow = ReturnType<typeof workspaces.list>[number];
+
+/** The id of each Git checkout's main checkout (its group), from rows sharing a Git common directory. */
+function groupsOf(rows: readonly CatalogRow[]): Map<string, string> {
+	const byCommonDir = new Map<string, CatalogRow[]>();
+	for (const row of rows)
+		if (row.git) byCommonDir.set(row.git.commonDir, [...(byCommonDir.get(row.git.commonDir) ?? []), row]);
+	const groups = new Map<string, string>();
+	for (const members of byCommonDir.values()) {
+		const sorted = [...members].sort((a, b) => a.root.localeCompare(b.root) || a.id.localeCompare(b.id));
+		const main = sorted.find((row) => !row.git?.linkedWorktree) ?? sorted[0];
+		for (const row of members) groups.set(row.id, main.id);
+	}
+	return groups;
+}
+
 export class RepoCatalog {
 	private readonly env: NodeJS.ProcessEnv;
 	private readonly registry: SessionRegistry;
-	constructor(env: NodeJS.ProcessEnv, registry: SessionRegistry) {
+	private readonly now: () => number;
+	private cached: { key: string; at: number; list: DaemonRepo[] } | undefined;
+	constructor(env: NodeJS.ProcessEnv, registry: SessionRegistry, now: () => number = Date.now) {
 		this.env = env;
 		this.registry = registry;
+		this.now = now;
 	}
 
 	private live(): Map<string, RepoInfo> {
@@ -51,17 +73,41 @@ export class RepoCatalog {
 		return live;
 	}
 
+	/**
+	 * Every workspace in the catalog or with a live session, most sessions first. Reused for `SUMMARIES_TTL_MS` while the
+	 * machine file (the catalog) and the live sessions are unchanged, since each build checks every checkout on disk.
+	 */
 	summaries(): DaemonRepo[] {
 		const live = this.live();
+		let stamp = "";
+		try {
+			stamp = dbStamp(sharedAgentDb(this.env).file);
+		} catch {
+			// No stamp: the list is rebuilt below, and kept only for the time limit.
+		}
+		const key = `${stamp}|${[...live.values()].map((item) => `${item.id}:${item.sessions}:${item.name}`).join(",")}`;
+		const now = this.now();
+		if (this.cached && this.cached.key === key && now - this.cached.at < SUMMARIES_TTL_MS) return this.cached.list;
+		const list = this.build(live);
+		this.cached = { key, at: now, list };
+		return list;
+	}
+
+	private build(live: Map<string, RepoInfo>): DaemonRepo[] {
 		const entries = new Map<string, DaemonRepo>();
 		for (const item of live.values()) entries.set(item.id, { ...item, hasReports: false });
 		try {
-			for (const row of workspaces.list(sharedAgentDb(this.env).db)) {
+			const rows = workspaces.list(sharedAgentDb(this.env).db);
+			const groups = groupsOf(rows);
+			for (const row of rows) {
+				const group = groups.get(row.id);
 				entries.set(row.id, {
 					id: row.id,
 					name: row.name.slice(0, 256),
 					sessions: live.get(row.id)?.sessions ?? 0,
 					hasReports: fs.existsSync(workspaceAgentDir(row.root)) && isCurrentWorkspace(row),
+					...(group !== undefined ? { group } : {}),
+					...(row.git?.linkedWorktree ? { worktree: true as const } : {}),
 				});
 			}
 		} catch {

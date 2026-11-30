@@ -27,7 +27,7 @@ flowchart LR
 | `web.theme`  | `system`, `light`, `dark` | `system` | Page colours; the theme control in the page changes it.                                                                                                                                                                                                                  |
 | `web.sound`  | boolean                   | `false`  | A chime with each notification; the **Sound** toggle in the page changes it.                                                                                                                                                                                             |
 
-Run `/web` again to reopen a disconnected workspace. Over SSH, or on Linux with no display, `/web item` prints the address instead of opening a browser; VS Code and Cursor terminals turn it into a link their port forwarding resolves. With `OCTOCODE_OPEN_BROWSER=0`, `/web` prints it too. A printed address carries a one-time code: it opens the page once, within 5 minutes, then answers `401`, so the copy in your scrollback is soon spent or expired. Only the terminal shows the code; the copy of the notice that reaches the session's pages and the devices following it reads `[redacted]`. In fullscreen mode, backlog ids in tool results are links (see [terminal UI](tui.md#links-images-notifications)); a click runs `/web item <id>` with a fresh code.
+Run `/web` again to reopen a disconnected workspace. A page whose server is gone (the daemon stopped or restarted, or the fallback's session ended) stops retrying after a few failed attempts and says to reopen it with `/web`. Over SSH, or on Linux with no display, `/web item` prints the address instead of opening a browser; VS Code and Cursor terminals turn it into a link their port forwarding resolves. With `OCTOCODE_OPEN_BROWSER=0`, `/web` prints it too. A printed address carries a one-time code: it opens the page once, within 5 minutes, then answers `401`, so the copy in your scrollback is soon spent or expired. Only the terminal shows the code; the copy of the notice that reaches the session's pages and the devices following it reads `[redacted]`. In fullscreen mode, backlog ids in tool results are links (see [terminal UI](tui.md#links-images-notifications)); a click runs `/web item <id>` with a fresh code.
 
 ## Web daemon
 
@@ -35,23 +35,46 @@ Run `/web` again to reopen a disconnected workspace. Over SSH, or on Linux with 
 
 The daemon's process is `octocode-agent-web-<pid>`, and `/processes` lists it in every folder. `/web stop` ends it now: it gives up its address at once, so the next `/web` starts a new daemon, and closes its pages and published links within 30 seconds; sessions keep running. A script stops it with `kill <pid>`, the pid from `octocode remote list --json`. `/remote stop` only stops publishing. Scripts read the session list with [`octocode remote list --json`](remote.md#remote-list-output); the daemon's HTTP routes serve its page and are not an interface.
 
-If the daemon cannot start or this session cannot reach it, `/web` warns with the reason and opens the session's own server instead. That fallback page closes with its session.
+If the daemon cannot start or this session cannot reach it, `/web` warns with the reason and opens the session's own server instead. That fallback page opens with a one-time code too, and closes with its session.
 
-| Web daemon (default)                                                                                  | Session's own server (fallback)         |
-| ----------------------------------------------------------------------------------------------------- | --------------------------------------- |
-| One daemon for every session; keeps running after the launching session closes                        | One server per session; closes with it  |
-| Lists live sessions (blocked ones first), opens the current one, every repository's board and reports | That session and its repository's board |
-| Board edits from the launch page and control links, never view links                                  | Board edits from the launch page        |
-| Settings on the session's page and a Settings tab for every repository                                | Settings view for this repository       |
-| [`/remote`](remote.md) publishes it to another device                                                 | Not available                           |
+| Web daemon (default)                                                                                                                     | Session's own server (fallback)         |
+| ---------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
+| One daemon for every session; keeps running after the launching session closes                                                           | One server per session; closes with it  |
+| Lists live sessions (blocked ones first) and opens the current one; any workspace's board from the [switcher](#workspaces-and-addresses) | That session and its repository's board |
+| Board edits from the launch page and control links, never view links                                                                     | Board edits from the launch page        |
+| Machine Settings on the home page, and Settings on every workspace and session page                                                      | Settings view for this repository       |
+| [`/remote`](remote.md) publishes it to another device                                                                                    | Not available                           |
 
 Each listed session shows its activity light with the terminal footer's word, capitalized: **Working**, **Needs you**, **Compacting**, **Failed**, **Stopped**, **Idle** and the rest ([activity light](tui-design.md#activity-light)), the words `octocode remote list` prints. The session header shows the same light in its own words while the session works, waits or failed (for example **Running**, **Waiting for you**, **Stopped**) and nothing while it is idle.
 
 A board edit on either page is recorded the same way (you, on the web, under the session whose page sent it) and repaints the backlog counts in that session's footer; an edit on the daemon page repaints every attached session of that repository.
 
+### Workspaces and addresses
+
+Each workspace has its own address and its own board. The view and its filters stay in the part after `#`, so an address can be bookmarked and followed with the browser's back and forward buttons.
+
+| Address                         | Opens                                                                                |
+| ------------------------------- | ------------------------------------------------------------------------------------ |
+| `/`                             | The machine home: **Sessions** and the machine's **Settings**                        |
+| `/w/<id>/#board`                | One workspace's board; any other view works too, such as `/w/<id>/#table?state=todo` |
+| `/w/<id>/s/<session>/#activity` | One session of that workspace; the home's **Open session** links use this form       |
+| `/?s=<session>`                 | The session `/web` opened; the launch page keeps this form                           |
+| `/?r=<id>`                      | An older workspace link: the page rewrites it to `/w/<id>/` and keeps the view       |
+
+`<id>` is the workspace's id in the machine's workspace catalog. A page shows only the board of the workspace in its address: switching workspaces replaces the board, its live connection and any open form, so a board never mixes items from two workspaces.
+
+The workspace name at the top left of the header is the switcher. Click it or press `W` to open a search over every workspace the daemon knows:
+
+- **Pinned** comes first, then **Recent** (the last 8 workspaces you opened), then **All workspaces**. A Git worktree is listed under its main checkout as `main › worktree`.
+- Type to filter, move with the arrow keys, and press `Enter` to switch in place, or `⌘Enter` (`Ctrl+Enter`) to open the workspace in a new tab. `Escape` closes the list.
+- The star on a row pins or unpins it (up to 20 pins).
+- A switch keeps the current view and drops its filters and any open item, which belong to the previous workspace.
+
+The command palette (`⌘K` or `Ctrl+K`) lists the same workspaces as **Switch to …** entries. Pinned and recent workspaces are saved as `web.workspaces` in the global settings, because each app window starts with an empty browser profile. A page that may not save them, such as a [published](remote.md) view link, keeps its pins until the page closes.
+
 ### Settings page
 
-A session's page has a Settings view for that session and its repository, on the daemon and on the fallback server alike. The daemon's own Settings tab (no session) lists every repository. Choose a workspace at the bottom to see its trust and its own settings. Writes work from the page `/web` opened, not from a [published link](remote.md).
+Settings follow the page you are on, on the daemon and on the fallback server alike. A session's page shows that session and its workspace. A workspace page without a session shows that workspace's trust and its own settings file. The machine home's **Settings** shows only the machine's settings; open a workspace with the switcher to change its settings. Writes work from the page `/web` opened, not from a [published link](remote.md).
 
 | Panel                | Shows                                                                                                                           | Change it here                                                                                                                                                                                                       |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -71,7 +94,7 @@ The Security panel lists what `/security` lists and records decisions through th
 
 The Tools panel has one table for the native tools (every tool registered in the session, including the `mcp` tool) and one per enabled MCP server. Each row shows the tool's state, what decided it, and its pin ([what the states mean](configuration.md#tool-exposure)).
 
-- **State.** On a session's page the state is what that running session declared, and core native tools are listed as always direct; the daemon asks the session for it. On the daemon's own Settings tab no session answers: native tools show what a new session would declare, and a server lists only its pinned tools. A session from an older Octocode cannot answer either, so its page shows the same.
+- **State.** On a session's page the state is what that running session declared, and core native tools are listed as always direct; the daemon asks the session for it. On a Settings page with no session (the machine home or a workspace page) no session answers: native tools show what a new session would declare, and a server lists only its pinned tools. A session from an older Octocode cannot answer either, so its page shows the same.
 - **Pin.** Choose `Direct`, `Deferred` or, for an MCP tool, `Hidden`; `No pin` removes it. An MCP pin is saved as that tool's `toolExposure` entry in `mcp.json`, a native pin under `nativeToolExposure` in `settings.json`, in the global files or the trusted workspace's. Another tool's file (Claude Code, Codex, Cursor) is never changed: the pin is saved as an override in Octocode's own file.
 - **When it applies.** A pin applies from the next session. A running session keeps what it declared, because the declared tools are part of its cached prompt; the row then shows both, for example `Direct` with `Deferred from the next session`.
 
@@ -93,11 +116,11 @@ The Research tools panel lists every setting of the bundled research tools (`oct
 
 Earlier conversation and session updates show up to 100 cards at a time. **Older loaded** and **Newer loaded** move through the records already fetched; **Load earlier** fetches another page from the session. **Search loaded history** searches those fetched records, including pages currently out of view. Clear the search to return to your previous page. An `archive:…` or `transcript:…` anchor in a message opens the recorded text it names (author, time and **More** for long text) and reads as unavailable when the history is missing or expired; a view-only link can read it.
 
-In an interactive session, open **Commands** to search the same slash commands, aliases, extensions and skills as the terminal. Select a command, enter its arguments and choose **Run**. For example, run `/settings` to open its configuration picker. Use the dialog controls to select or cancel. Commands operate on the attached terminal session. Host actions such as copying use that machine’s clipboard. The local launch link grants access to Commands.
+In an interactive session, open **Terminal commands** from the command palette (`⌘K`, then **Go to Terminal commands**) to search the same slash commands, aliases, extensions and skills as the terminal. Select a command, enter its arguments and choose **Run**. For example, run `/settings` to open its configuration picker. Use the dialog controls to select or cancel. Commands operate on the attached terminal session. Host actions such as copying use that machine’s clipboard. The local launch link grants access to Terminal commands.
 
 A **Pending question** button appears in the session header when the agent asks for input. Open it from any tab, or answer directly on **Activity**.
 
-Other views: **Profiler** ([below](#profiler)), **Settings** ([below](#settings-page)) and **Audit** ([below](#audit-and-comments)). The header holds the repository, the tabs, what needs you, connection state, the command palette (`Ctrl+K` or `⌘K`), **New item**, and a **⋯** menu with theme, notifications, terminal and board statistics. The window title names the view and is prefixed by the number of items waiting for you.
+Other views: **Profiler** ([below](#profiler)), **Settings** ([below](#settings-page)) and **Audit** ([below](#audit-and-comments)). The header holds the [workspace switcher](#workspaces-and-addresses), the tabs, what needs you, connection state, the command palette (`Ctrl+K` or `⌘K`), **New item**, and a **⋯** menu with theme, notifications, terminal and board statistics. The window title names the view and is prefixed by the number of items waiting for you.
 
 ## Profiler
 
@@ -129,7 +152,7 @@ No browser is needed to diagnose a run. Use `octocode profile --insights` or `oc
 
 Columns: Backlog, To do, In progress, QA, Done, each with a count. QA holds in-progress items while their review runs and shows the round (`QA round 2/3`) and the last verdict. A card shows the title, a priority dot, tag chips, a task tally (`3/5`) with a bar, time in its state, tokens and cost (`12.3k tok · $0.42`), a `quick` badge for small items, dependency warnings and the assignee. The item detail adds time per state, spend per task and session, spend shared with other items as an upper bound (`+ up to $0.40 shared`), and its agent runs with duration and cost. Item rules and commands: [commands](commands.md) (`/backlog`) and the [entity model](https://github.com/bgauryy/octocodecode/blob/main/docs/ENTITIES.md).
 
-An item's **Work flow** shows its current stage, owner and blocking dependencies. Research and root-cause notes should name the trigger, mechanism, evidence and verification; unverified causes stay labelled hypotheses. Use evidence links for saved research and RFCs so the item opens the supporting report. Closing an unneeded item is distinct from completing it with verification.
+An item's **Work flow** shows its current stage, owner and blocking dependencies. Research and root-cause notes should name the trigger, mechanism, evidence and verification; unverified causes stay labelled hypotheses. Use evidence links for saved research and RFCs so the item opens the supporting document in [Docs](#docs-tab). Closing an unneeded item is distinct from completing it with verification.
 
 | To do this              | Do this                                                                                                                                                                      |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -137,9 +160,11 @@ An item's **Work flow** shows its current stage, owner and blocking dependencies
 | Reorder inside a column | Drop between two cards, or `Up`/`Down` while lifted. Columns list hand-ordered cards first by rank, then priority.                                                           |
 | Add an item             | **+ Add a card** under Backlog or To do (title only), or **New item**                                                                                                        |
 | Close or reopen         | **⋯** → **Close…** (kind, reason, the duplicate's target) or **Reopen…** (needs a note). Closed items sit in a collapsible **Closed** list; closing shows an **Undo** toast. |
-| Find work               | Search task fields, comments, notes and completions; filter by priority, type, assignee, tag or readiness; sort by priority or recent updates                                |
-| Other views             | **Backlog** (queue rows), **Table**, **Tree** (epic → item → task), **Attention**. Closed items stay hidden until **Show closed** is on.                                     |
+| Find work               | Search task fields, comments, notes and completions; filter by priority, type, assignee, tag, readiness or **Needs attention**; sort by priority or recent updates           |
+| Other views             | **Backlog** (queue rows), **Table**, **Tree** (epic → item → task). Closed items stay hidden until **Show closed** is on.                                                    |
 | Inspect an item         | Select it for details and history. **Actions** holds Edit, Correct result, Close…, Add task and Add comment. `Escape` returns to the previous view and filters.              |
+
+**Needs attention** shows stale claims (in progress, but the assignee is not a running session) and open items with no change or note for the workspace's idle period. The counts above the board (ready to start, blocked, in QA, need attention) follow the other filters, and each one toggles its filter. An old `#attention` link opens the board with **Needs attention** on.
 
 What a drop does: **In progress** checks the goal and reason and claims the item as you; **Done** opens the completion editor; moving a done or closed card back asks for a reopen note; an epic does not move because its state follows its items. A refused move snaps back with the reason.
 
@@ -199,5 +224,20 @@ The notices the terminal shows (a memory pass's summary, a cache warming cost, a
 The board's **Docs** tab (`#docs`) lists every Markdown file under the workspace's `.octocode/` folder (symbolic links skipped): RFCs, research, plans, reviews, the exported `backlog.md` and, when temporary files are enabled, handoffs under `.octocode/agent/temp/`. Each row shows the title (first heading), a kind from its top-level folder (`rfc`, `research`, `brainstorm`, `review`, `audit`, `plan`, `contract`, else `report`), the modified date, and `status` and `question` from flat front matter. Filter by kind, folder, title, path or status; `tmp/` appears only with **Include tmp/**, and `skills/` never. At most 1,000 documents are indexed; files over 512 KiB, dot-folders, `view/` and `node_modules/` are skipped.
 
 In a **trusted project** the tab also lists the workspace's git-tracked `*.md` files under **Repository docs (git-tracked)**. An untracked file, a path outside the repository or a symbolic link is refused. In an untrusted project no repository documents are listed and the tab says why.
+
+A document in a folder with several documents, such as an RFC with its appendices, lists them all above its text: choose one to read it. A link in an item to a file under `.octocode/agent/` opens that document here; a link to a folder lists that folder's documents.
+
+RFCs and research are Docs kinds, and needing attention is a board filter. Older links open the page that covers them:
+
+| Old link                                    | Opens                                                       |
+| ------------------------------------------- | ----------------------------------------------------------- |
+| `#rfc`                                      | `#docs?kind=rfc`                                            |
+| `#research`                                 | `#docs?kind=research`                                       |
+| `#rfc?id=<report>&file=<name>.md`           | That document in Docs                                       |
+| `#rfc?id=<report>`, `#research?id=<report>` | Docs filtered to that report's folder                       |
+| `#attention`                                | `#board?attention=1`, the board with **Needs attention** on |
+| `#commands`                                 | **Terminal commands** (no tab; open it from `⌘K`)           |
+
+On a workspace page without a session, the tabs are the board views, **Docs**, **Audit** and **Settings**; agent views need a running session.
 
 Documents render through a safe Markdown renderer. A backlog id such as `B52` links to its board item when it exists (not inside code or links). A ` ```mermaid ` block renders as a diagram with a type label, a source toggle and copy; the renderer loads only when a document with a diagram opens, from the host with no network source, and a diagram that fails to draw keeps its source visible with the first error line.

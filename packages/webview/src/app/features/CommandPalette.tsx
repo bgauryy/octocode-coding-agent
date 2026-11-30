@@ -4,11 +4,12 @@ import type { BacklogIndex } from "../model/backlog.ts";
 import type { IconProps } from "../ui/icons.tsx";
 import { SearchIcon } from "../ui/icons.tsx";
 import { cx, Kbd, StatusIcon } from "../ui/primitives.tsx";
+import { useWorkspaceSwitch, workspaceCommands } from "./WorkspaceSwitcher.tsx";
 
 export interface PaletteCommand {
 	id: string;
 	label: string;
-	group: "Actions" | "Views" | "Items";
+	group: "Actions" | "Views" | "Workspaces" | "Items";
 	hint?: string;
 	icon?: ReactNode;
 	keywords?: string;
@@ -76,7 +77,16 @@ export function CommandPalette({ commands, onClose }: { commands: readonly Palet
 	const listId = useId();
 	const [query, setQuery] = useState("");
 	const [active, setActive] = useState(0);
-	const results = useMemo(() => rankCommands(commands, query), [commands, query]);
+	const switcher = useWorkspaceSwitch();
+	// Workspaces go after actions and views, before items, so an empty query still shows them.
+	const all = useMemo(() => {
+		const workspaces = workspaceCommands(switcher);
+		if (!workspaces.length) return commands;
+		const items = commands.findIndex((command) => command.group === "Items");
+		const at = items < 0 ? commands.length : items;
+		return [...commands.slice(0, at), ...workspaces, ...commands.slice(at)];
+	}, [commands, switcher]);
+	const results = useMemo(() => rankCommands(all, query), [all, query]);
 	useModal(dialog, onClose, () => input.current);
 	const current = results[Math.min(active, results.length - 1)];
 	const activeId = current?.id;

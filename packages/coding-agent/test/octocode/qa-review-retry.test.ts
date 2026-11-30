@@ -77,7 +77,6 @@ describe("the QA review's scope", () => {
 		spawnAgent.mockResolvedValueOnce(valid);
 		await qaReviewer({} as never)({ ...request, files: ["a.ts"] }, fakeCtx({ cwd: "/tmp" }));
 		const task: string = spawnAgent.mock.calls[0][2].task;
-		expect(task).toContain("Judge only the item's own changes");
 		expect(task).toContain("against HEAD");
 	});
 

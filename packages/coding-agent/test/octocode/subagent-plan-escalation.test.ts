@@ -45,6 +45,17 @@ describe("a plan-billed child's fallback models", () => {
 	});
 });
 
+describe("a child of a plan-billed parent", () => {
+	it("stays on plan billing while a cheaper per-token model is configured", () => {
+		const planParent = m("kimi-coding", "kimi-k2", 2, 8);
+		for (const preferred of ["small", "medium"]) {
+			const route = routeModel({ preferred, available: [planParent, router], parent: planParent, billing: billing() });
+			const chosen = "error" in route ? undefined : route.model;
+			expect(chosen?.startsWith("openrouter/"), `${preferred}: ${chosen}`).not.toBe(true);
+		}
+	});
+});
+
 describe("bare model ids", () => {
 	const azure = m("azure", "gpt-5.5", 2, 8);
 	const openai = m("kimi-coding", "gpt-5.5", 2, 8);

@@ -1,12 +1,16 @@
 import type http from "node:http";
+import { normalizeWebWorkspaces, type WebWorkspacesPrefs } from "@octocodeai/octocode-contracts";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
+import { workspaces as catalog } from "../../../../db/src/api.ts";
 import { getAgentDir } from "../../config.ts";
 import { FileSettingsStorage } from "../../core/settings-manager/storage.ts";
+import { sharedAgentDb } from "../../storage/database.ts";
 import { readJsonBody } from "../shared/json-body.ts";
 
 type Reply = (status: number, body: unknown) => void;
-const MAX_BODY_BYTES = 1024;
+/** Room for a full recent and pinned list of catalog ids (UUIDs) beside the other preferences. */
+const MAX_BODY_BYTES = 4096;
 
 /**
  * Routes both web page servers (the user-level daemon and a session's own) answer the same way: the service worker
@@ -24,25 +28,53 @@ export interface WebPageAssets {
 const WEB_THEMES = ["system", "light", "dark"] as const;
 type WebTheme = (typeof WEB_THEMES)[number];
 
-/** What the page may keep on the host: `web.sound` (off unless turned on) and `web.theme` (system unless chosen), in the global settings file. */
+/**
+ * What the page may keep on the host, in the global settings file: `web.sound` (off unless turned on), `web.theme`
+ * (system unless chosen) and `web.workspaces` (remembered workspaces, registered ones only).
+ */
 export interface WebPrefs {
 	sound: boolean;
 	theme: WebTheme;
+	workspaces: WebWorkspacesPrefs;
 }
+
+/** A save: the fields given replace the stored ones; `workspaces` replaces only the lists it names. */
+type WebPrefsPatch = Partial<Omit<WebPrefs, "workspaces">> & { workspaces?: Partial<WebWorkspacesPrefs> };
 
 export interface WebPrefsStore {
 	read(): WebPrefs;
 	/** Throws when the settings file cannot be read or written; it never replaces a file that does not parse. */
-	write(patch: Partial<WebPrefs>): WebPrefs;
+	write(patch: WebPrefsPatch): WebPrefs;
 }
 
+const WorkspaceIds = Type.Array(Type.String());
 const WebPrefsSchema = Type.Object(
 	{
 		sound: Type.Optional(Type.Boolean()),
 		theme: Type.Optional(Type.Union(WEB_THEMES.map((theme) => Type.Literal(theme)))),
+		workspaces: Type.Optional(
+			Type.Object(
+				{ recent: Type.Optional(WorkspaceIds), pinned: Type.Optional(WorkspaceIds) },
+				{ additionalProperties: false },
+			),
+		),
 	},
 	{ additionalProperties: false, minProperties: 1 },
 );
+
+/**
+ * Whether `id` is a workspace in the machine catalog. When the catalog cannot be read, ids are kept: an outage must
+ * not erase the remembered lists, and the workspace routes still refuse an unregistered id.
+ */
+function registeredInCatalog(env: NodeJS.ProcessEnv): (id: string) => boolean {
+	return (id) => {
+		try {
+			return catalog.byId(sharedAgentDb(env).db, id) !== undefined;
+		} catch {
+			return true;
+		}
+	};
+}
 
 /** A settings-file problem whose message is safe to show the page: it names no path and quotes no content. */
 class SettingsFileError extends Error {}
@@ -63,37 +95,53 @@ function parsed(text: string | undefined): Record<string, unknown> {
 	return value as Record<string, unknown>;
 }
 
-function prefsOf(settings: Record<string, unknown>): WebPrefs {
+function prefsOf(settings: Record<string, unknown>, known: (id: string) => boolean): WebPrefs {
 	const web = settings.web;
-	const { sound, theme } = typeof web === "object" && web !== null ? (web as Record<string, unknown>) : {};
-	return { sound: sound === true, theme: WEB_THEMES.find((name) => name === theme) ?? "system" };
+	const { sound, theme, workspaces } = typeof web === "object" && web !== null ? (web as Record<string, unknown>) : {};
+	return {
+		sound: sound === true,
+		theme: WEB_THEMES.find((name) => name === theme) ?? "system",
+		workspaces: normalizeWebWorkspaces(workspaces, known),
+	};
 }
 
-/** The preferences in the global settings file, read and written through the settings storage's own lock. */
-export function settingsWebPrefs(agentDir: () => string = getAgentDir): WebPrefsStore {
+/**
+ * The preferences in the global settings file, read and written through the settings storage's own lock. `known`
+ * decides which workspace ids are still registered (the machine catalog unless given); others are dropped on read and
+ * on save.
+ */
+export function settingsWebPrefs(
+	agentDir: () => string = getAgentDir,
+	known: (id: string) => boolean = registeredInCatalog(process.env),
+): WebPrefsStore {
 	const storage = () => new FileSettingsStorage(agentDir(), agentDir());
 	return {
 		read() {
-			let prefs: WebPrefs = { sound: false, theme: "system" };
+			let prefs: WebPrefs | undefined;
 			storage().withLock(
 				"global",
 				(current) => {
-					prefs = prefsOf(parsed(current));
+					prefs = prefsOf(parsed(current), known);
 					return undefined;
 				},
 				{ readOnly: true },
 			);
-			return prefs;
+			return prefs ?? prefsOf({}, known);
 		},
 		write(patch) {
-			let prefs: WebPrefs = { sound: false, theme: "system" };
+			let prefs: WebPrefs | undefined;
 			storage().withLock("global", (current) => {
 				const settings = parsed(current);
 				const web = typeof settings.web === "object" && settings.web !== null ? settings.web : {};
-				prefs = { ...prefsOf(settings), ...patch };
-				return `${JSON.stringify({ ...settings, web: { ...web, ...patch } }, null, 2)}\n`;
+				const stored = prefsOf(settings, known);
+				const workspaces = patch.workspaces
+					? normalizeWebWorkspaces({ ...stored.workspaces, ...patch.workspaces }, known)
+					: stored.workspaces;
+				prefs = { ...stored, ...patch, workspaces };
+				const saved = patch.workspaces ? { ...patch, workspaces } : patch;
+				return `${JSON.stringify({ ...settings, web: { ...web, ...saved } }, null, 2)}\n`;
 			});
-			return prefs;
+			return prefs ?? prefsOf({}, known);
 		},
 	};
 }

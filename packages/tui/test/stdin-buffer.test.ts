@@ -8,7 +8,7 @@
 import assert from "node:assert";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { matchesKey } from "../src/keys/match.ts";
-import { PASTE_IDLE_TIMEOUT_MS, StdinBuffer } from "../src/stdin-buffer.ts";
+import { PASTE_IDLE_TIMEOUT_MS, PASTE_LOST_END_IDLE_TIMEOUTS, StdinBuffer } from "../src/stdin-buffer.ts";
 
 /** Per-key sequences as the buffer emits them: consecutive typed characters (code point >= U+0020, not DEL or C1) join. */
 function joinTyped(keys: string[]): string[] {
@@ -646,19 +646,31 @@ describe("StdinBuffer", () => {
 
 		it("ends a paste whose end marker never arrives, so typing works again", (t) => {
 			t.mock.timers.enable({ apis: ["setTimeout"] });
+			const lostEndMs = PASTE_IDLE_TIMEOUT_MS * PASTE_LOST_END_IDLE_TIMEOUTS;
 			processInput("\x1b[200~");
 			processInput("partial");
-			t.mock.timers.tick(PASTE_IDLE_TIMEOUT_MS - 1);
+			t.mock.timers.tick(lostEndMs - 1);
 			assert.deepStrictEqual(emittedPaste, []);
 			// More pasted text restarts the wait.
 			processInput(" text");
-			t.mock.timers.tick(PASTE_IDLE_TIMEOUT_MS - 1);
+			t.mock.timers.tick(lostEndMs - 1);
 			assert.deepStrictEqual(emittedPaste, []);
 			t.mock.timers.tick(1);
 			assert.deepStrictEqual(emittedPaste, ["partial text"]);
 
 			processInput("a");
 			assert.deepStrictEqual(emittedSequences, ["a"]);
+		});
+
+		it("keeps a paste that stalls past the idle timeout one paste: what follows is pasted, and Enter never fires", (t) => {
+			t.mock.timers.enable({ apis: ["setTimeout"] });
+			processInput("\x1b[200~first line\r");
+			t.mock.timers.tick(1500);
+			processInput("second line\r\nthird");
+			t.mock.timers.tick(1500);
+			processInput("\x1b[201~");
+			assert.deepStrictEqual(emittedPaste, ["first line\rsecond line\r\nthird"]);
+			assert.deepStrictEqual(emittedSequences, []);
 		});
 
 		it("keeps a paste whose start marker a slow read split, so its newline is not typed", (t) => {

@@ -1,15 +1,30 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { handleLinksCommand, handleSemanticCopy } from "../src/modes/interactive/reference-actions.ts";
+import type * as OpenTarget from "@octocodeai/octocode-common/open-target";
 import type * as ReferenceOpener from "../src/modes/interactive/reference-opener.ts";
 import { setItemLinkHandler } from "../src/octocode/shared/item-ref.ts";
 import { SearchableSelectorComponent } from "../src/modes/interactive/components/searchable-selector.ts";
 import { initTheme } from "../src/theme/theme.ts";
 
-const { clipboard, opener, selector } = vi.hoisted(() => ({
+const { clipboard, opener, selector, system } = vi.hoisted(() => ({
 	clipboard: vi.fn(),
 	opener: vi.fn(),
 	selector: vi.fn<(title: string, choices: string[]) => Promise<string | undefined>>(),
+	/** What the system opener was asked to start, as `[command, args]` per call. */
+	system: [] as Array<[string, string[]]>,
 }));
+vi.mock("@octocodeai/octocode-common/open-target", async (original) => {
+	const real = await original<typeof OpenTarget>();
+	const record = ({ command, args }: { command: string; args: string[] }) => {
+		system.push([command, args]);
+		return Promise.resolve();
+	};
+	return {
+		...real,
+		openTarget: (target: string) => record(real.openTargetCommand(target, "darwin", {})),
+		revealTarget: (file: string) => record(real.revealTargetCommand(file, "darwin", {})),
+	};
+});
 vi.mock("../src/modes/interactive/reference-picker.ts", () => ({
 	chooseReference: (_host: unknown, title: string, choices: string[]) => selector(title, choices),
 }));
@@ -103,6 +118,19 @@ describe("keyboard references and semantic copy", () => {
 			setItemLinkHandler(undefined);
 		}
 	});
+	it("reveals a file inside an app bundle without launching the bundle", async () => {
+		system.length = 0;
+		const ui = host("[setup](/work/Tool.app/setup.md)");
+		selector.mockImplementation(async (_title, choices) =>
+			choices.includes("Reveal parent folder") ? "Reveal parent folder" : choices[0],
+		);
+		await handleLinksCommand(ui, "");
+		expect(system.length).toBeGreaterThan(0);
+		// `open <bundle>` would launch it: nothing may be opened plainly whose target is the bundle.
+		for (const [command, args] of system)
+			expect(command === "open" && args.length === 1 && /\.app\/?$/.test(decodeURI(args[0] ?? ""))).toBe(false);
+	});
+
 	it("copies original code, plain text, Markdown and canonical references separately", async () => {
 		const source = "**Read** [guide](docs/a.md).\n\n```ts\nconst a = '**literal**';\n```";
 		const ui = host(source);

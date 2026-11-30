@@ -32,8 +32,31 @@ const LOOP_REPEAT_EVERY = 3;
 /** Identical outcomes in a row after which the same call is refused and the run ends. */
 export const LOOP_HALT_AT = 8;
 
+/** Recent top-level calls kept to find a failing cycle (`failingCycle`). */
+const CYCLE_WINDOW = 12;
+
+/**
+ * The period (2 or 3) of a cycle of different calls that failed with the same outcomes, repeated over the last `calls`
+ * entries of `history`, else undefined: a model alternating between failing calls never makes an identical streak.
+ */
+function failingCycle(history: readonly { key: string; failed: boolean }[], calls: number): number | undefined {
+	if (history.length < calls) return undefined;
+	const window = history.slice(-calls);
+	if (!window.every((entry) => entry.failed)) return undefined;
+	for (const period of [2, 3]) {
+		if (new Set(window.slice(0, period).map((entry) => entry.key)).size < 2) continue;
+		if (window.every((entry, index) => index < period || entry.key === window[index - period]?.key)) return period;
+	}
+	return undefined;
+}
+
 /** Tools whose repeated, identical calls are legitimate: messaging, questions and bookkeeping. */
-const EXEMPT = new Set(["agent", "askUser", "backlog", "backlogPlan", "coordinate", "sendMessage"]);
+const EXEMPT = new Set(["askUser", "backlog", "backlogPlan", "coordinate", "sendMessage"]);
+/**
+ * A delegation counts only while it fails: the same task again after a report is new work, and a resume continues a child.
+ * Its identity is the task and the profile, so a reworded goal does not hide a re-spawn of a task that keeps failing.
+ */
+const COUNTS_FAILURES_ONLY = "agent";
 /**
  * A shell command that waits (polling a job, a log, a port) is expected to repeat: `sleep`, `wait` or `watch` run as a
  * command (at the start or after `;`, `&&`, `||`, `|`), or `tail -f`. The words inside an argument do not count.
@@ -63,10 +86,25 @@ export function loopNote(tool: string, count: number, failed: boolean, at: LoopC
 export function loopCallKey(toolName: string, input: unknown): string | undefined {
 	if (EXEMPT.has(toolName)) return undefined;
 	const args = asRecord(input);
+	if (toolName === COUNTS_FAILURES_ONLY) return delegationKey(args);
 	if (toolName === "memory" && memoryMutation(args)) return undefined;
 	if (toolName === "bash" && typeof args.command === "string" && WAITING.test(args.command)) return undefined;
 	const key = argumentsKey(withoutReasons(args) as Record<string, unknown>);
 	return key ? `${toolName}\0${key}` : undefined;
+}
+
+/** An `agent` call's identity: its task and profile, each batch entry's too; none for a resume. */
+function delegationKey(args: Record<string, unknown>): string | undefined {
+	if (args.resume !== undefined) return undefined;
+	const entries = Array.isArray(args.tasks) ? args.tasks.map(asRecord) : undefined;
+	const key = argumentsKey({
+		task: args.task,
+		profile: args.profile,
+		...(entries
+			? { tasks: entries.map((entry) => ({ task: entry.task, profile: entry.profile ?? args.profile })) }
+			: {}),
+	});
+	return key ? `${COUNTS_FAILURES_ONLY}\0${key}` : undefined;
 }
 
 /** Deep on purpose, unlike `withoutReason` (top level only, so a tool still receives its nested per-query `reason`): identity ignores rewording anywhere. */
@@ -101,6 +139,8 @@ export function registerLoopGuard(api: FeatureSetup): Gate {
 		say(ctx, `Loop guard ended this run: ${previous} identical ${tool} calls with the same outcome.`, "error");
 		ctx.failRun("Stopped by the loop guard.");
 	};
+	/** The last top-level calls with their outcomes, for `failingCycle`. */
+	const history: Array<{ key: string; failed: boolean }> = [];
 	const counts = (ctx: Pick<FeatureContext, "model">): LoopCounts => limitsFor(api, ctx.model).loop ?? BUILT_IN;
 	const reset = () => {
 		calls.clear();
@@ -109,10 +149,22 @@ export function registerLoopGuard(api: FeatureSetup): Gate {
 		last = undefined;
 		lastFailed = false;
 		count = 0;
+		history.length = 0;
+	};
+	/** Ends a successful streak: what came between is progress. A failing streak survives what does not retry it. */
+	const progressed = () => {
+		if (lastFailed) return;
+		lastCall = undefined;
+		last = undefined;
+		count = 0;
 	};
 	api.bus.on("session_start", reset);
-	// A new prompt is new information: what follows is not a retry of what came before it.
-	api.bus.on("before_agent_start", reset);
+	api.bus.on("before_agent_start", (event) => {
+		// A user's prompt is new information: what follows is not a retry of what came before it. A wake (a timer, a report,
+		// mail) continues the work: a call that kept failing before it still counts, while a poll each wake repeats does not.
+		if (event.messageType === "custom") progressed();
+		else reset();
+	});
 	api.bus.on("tool_execution_start", async (event) => {
 		if (!event.parentToolCallId) calls.set(event.toolCallId, { key: loopCallKey(event.toolName, event.args) });
 	});
@@ -142,14 +194,10 @@ export function registerLoopGuard(api: FeatureSetup): Gate {
 		const call = calls.get(message.toolCallId);
 		calls.delete(message.toolCallId);
 		if (!call) return undefined;
-		if (!call.key) {
-			// Exempt bookkeeping may separate retries of a failing call without erasing that failure streak. A successful
-			// streak is different: any exempt call is new progress and starts the next comparison fresh.
-			if (!lastFailed) {
-				lastCall = undefined;
-				last = undefined;
-				count = 0;
-			}
+		if (!call.key || (message.toolName === COUNTS_FAILURES_ONLY && !message.isError)) {
+			// Exempt bookkeeping (or a delegation that reported) may separate retries of a failing call without erasing that
+			// failure streak. A successful streak is different: any exempt call is new progress and starts the next comparison fresh.
+			progressed();
 			return undefined;
 		}
 		const unchangedOf = !message.isError && isRecord(message.details) ? message.details.unchangedOf : undefined;
@@ -160,8 +208,21 @@ export function registerLoopGuard(api: FeatureSetup): Gate {
 		last = key;
 		lastFailed = message.isError;
 		lastCall = call.key;
+		history.push({ key, failed: message.isError });
+		if (history.length > CYCLE_WINDOW) history.shift();
 		// Unknown tools and schema-invalid arguments never reach tool_call. Their result still ends the run here.
 		const at = counts(ctx);
+		const period = failingCycle(history, at.haltAt);
+		if (period !== undefined) {
+			say(
+				ctx,
+				`Loop guard ended this run: the last ${at.haltAt} calls repeated a cycle of ${period} different calls that kept failing the same way.`,
+				"error",
+			);
+			ctx.failRun("Stopped by the loop guard.");
+			ctx.abort("internal");
+			return undefined;
+		}
 		if (!call.checked && count > at.haltAt && message.isError) {
 			halted(ctx, message.toolName, count - 1);
 			ctx.abort("internal");

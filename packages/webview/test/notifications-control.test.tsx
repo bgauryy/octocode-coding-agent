@@ -101,7 +101,7 @@ it("notifies once for a waiting approval while the window is not focused, and no
 		expect.objectContaining({
 			body: "Run rm?",
 			tag: expect.stringContaining("d2"),
-			data: { search: "", hash: "#activity" },
+			data: { path: "/", search: "", hash: "#activity" },
 		}),
 	);
 });

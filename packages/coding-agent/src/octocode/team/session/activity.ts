@@ -7,8 +7,15 @@ import type { Mail } from "../mail.ts";
 import type { Member } from "@octocodeai/octocode-contracts/team";
 import type { TeamStore } from "../store.ts";
 
-/** Refresh the agent's row at least this often so peers can tell it is alive (and its leases stay valid). */
+/** Refresh a working agent's row at least this often so peers can tell it is alive (and its leases stay valid). */
 export const HEARTBEAT_MS = 5_000;
+
+/**
+ * The refresh of an idle agent's row, whose status, line and counts do not change: every write moves the shared file, so
+ * every other process re-reads it. Well inside how long a silent agent stays on the panel (`panel/roster.ts`, 15 s), and
+ * inside `STALE_MS` and `LEASE_MS` (`store/limits.ts`).
+ */
+export const IDLE_HEARTBEAT_MS = 10_000;
 
 /** A changed activity line reaches the row this soon at the earliest: the panel follows a child within about a second. */
 export const LINE_FLUSH_MS = 500;
@@ -148,13 +155,15 @@ export class Activity {
 
 	/**
 	 * Writes the row when a status changed, when the activity line changed and `LINE_FLUSH_MS` passed since the last write,
-	 * or when `HEARTBEAT_MS` passed; whether it did. No timer: the delivery tick asks.
+	 * or when `HEARTBEAT_MS` passed (`IDLE_HEARTBEAT_MS` for an idle agent); whether it did. No timer: the delivery tick
+	 * asks. Touches the database only to write, and then without waiting for another process's lock (`TeamStore.quick`).
 	 */
 	heartbeat(db: TeamStore): boolean {
 		const since = Date.now() - this.savedAt;
 		const lineDue = this.lineChanged && since >= LINE_FLUSH_MS;
-		if (!this.statusChanged && !lineDue && since < HEARTBEAT_MS) return false;
-		this.flush(db);
+		const every = this.host.me()?.status === "idle" ? IDLE_HEARTBEAT_MS : HEARTBEAT_MS;
+		if (!this.statusChanged && !lineDue && since < every) return false;
+		db.quick(() => this.flush(db));
 		return true;
 	}
 }

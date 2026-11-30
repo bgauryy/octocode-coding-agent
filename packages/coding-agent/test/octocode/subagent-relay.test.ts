@@ -364,13 +364,13 @@ describe("subagent dialogs relayed to the parent", () => {
 			expect(dialogs.ask, request.id).toHaveBeenCalledTimes(1);
 			expect(result.answers[0]).toEqual(picked(request.id, "deny"));
 		}
-		// In full, a hook's ask does not ask.
+		// In full, a hook's ask still reaches the user.
 		const dialogs = ui();
 		await relay([shell("d6", {}, { reasons: ["hook.ask"], action: "shell" })], {
 			permission: parent("full").permission,
 			ui: dialogs,
 		});
-		expect(dialogs.ask).not.toHaveBeenCalled();
+		expect(dialogs.ask).toHaveBeenCalledTimes(1);
 	});
 
 	it("never answers a dialog whose header lacks the child's nonce, and never draws the header", async () => {

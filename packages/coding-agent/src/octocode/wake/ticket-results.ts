@@ -2,7 +2,7 @@ import { sharedClock } from "@octocodeai/octocode-common/clock";
 import type { FeatureSetup } from "../../core/features/index.ts";
 import { recordProblem } from "../../core/diagnostics-log.ts";
 import { workspaceDbWhenReady } from "../../storage/workspace-database.ts";
-import { type AgentDb, isBusy, withoutWaiting } from "../../../../db/src/api.ts";
+import { type AgentDb, dbStamp, isBusy, withoutWaiting } from "../../../../db/src/api.ts";
 import { EventSubscribers } from "../events/subscribers.ts";
 import { Tickets } from "../events/tickets.ts";
 import type { AgentEvent, PayloadEvent } from "../events/topics.ts";
@@ -29,6 +29,8 @@ class TicketResults {
 	private readonly stops: Array<() => void> = [];
 	private stopTimer: (() => void) | undefined;
 	private ticking: Promise<void> | undefined;
+	/** The database stamp taken before the last tick that found no pending ticket; undefined while one may be pending. */
+	private quietAt: string | undefined;
 	private readonly failed: (error: unknown) => void;
 
 	constructor(
@@ -52,13 +54,21 @@ class TicketResults {
 	/**
 	 * Expires overdue tickets, then delivers every result not yet delivered; calls overlap one at a time. The expiry
 	 * transaction runs only while some ticket is pending; the delivery is an indexed read from the stored offset, so a
-	 * ticket opened and settled between two ticks is still delivered.
+	 * ticket opened and settled between two ticks is still delivered. A tick that finds the file as it was before the last
+	 * tick that found no pending ticket runs no query: nothing can have been settled or opened since, and nothing expires.
 	 */
 	tick(): Promise<void> {
 		return (this.ticking ??= Promise.resolve()
 			.then(async () => {
-				if (this.tickets.anyPending()) this.expireIfUnlocked();
+				// Taken before the reads: a write that lands after it moves the stamp, so the next tick reads.
+				const stamp = dbStamp(this.agent.file);
+				if (stamp === this.quietAt) return;
+				this.quietAt = undefined;
+				const pending = this.tickets.anyPending();
+				if (pending) this.expireIfUnlocked();
 				await this.subscribers.pump();
+				// A pending ticket expires with time, not with a write: keep reading while one is pending.
+				if (!pending) this.quietAt = stamp;
 			})
 			.finally(() => {
 				this.ticking = undefined;

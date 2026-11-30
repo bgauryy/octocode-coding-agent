@@ -6,6 +6,7 @@ import { SearchIcon } from "../ui/icons.tsx";
 import { cx, Kbd } from "../ui/primitives.tsx";
 import { StateMark } from "../ui/StateMark.tsx";
 import { HeaderMenu } from "./HeaderMenu.tsx";
+import { WorkspaceSwitcher } from "./WorkspaceSwitcher.tsx";
 
 /** The shell's one 48 px row: brand, view tabs, then what waits on you, the palette, New item and the menu. */
 export function AppHeader({
@@ -46,7 +47,7 @@ export function AppHeader({
 				<span className="brand-sep" aria-hidden="true">
 					/
 				</span>
-				<h1>{index.repo}</h1>
+				<WorkspaceSwitcher name={index.repo} />
 			</div>
 			<Tabs views={views} current={current} saved={saved} badges={badges} />
 			<div className="header-actions">
@@ -108,26 +109,25 @@ function Tabs({
 	}, [current]);
 	return (
 		<nav ref={nav} className="tabs" aria-label="Views">
-			{views.map(({ name, label, Icon }) => (
-				<a
-					key={name}
-					href={hashFor(name, saved[name])}
-					className={cx("tab", name === current && "active")}
-					aria-current={name === current ? "page" : undefined}
-				>
-					<Icon />
-					{label}
-					{badges[name] ? " " : null}
-					{badges[name] ? (
-						<span
-							className={`tab-badge${name === "attention" ? " needs-attention" : ""}`}
-							title={name === "attention" ? `${badges[name]} need attention` : `${badges[name]} planned items`}
-						>
-							{badges[name]}
-						</span>
-					) : null}
-				</a>
-			))}
+			{views
+				.filter((view) => !view.hidden)
+				.map(({ name, label, Icon }) => (
+					<a
+						key={name}
+						href={hashFor(name, saved[name])}
+						className={cx("tab", name === current && "active")}
+						aria-current={name === current ? "page" : undefined}
+					>
+						<Icon />
+						{label}
+						{badges[name] ? " " : null}
+						{badges[name] ? (
+							<span className="tab-badge" title={`${badges[name]} planned items`}>
+								{badges[name]}
+							</span>
+						) : null}
+					</a>
+				))}
 		</nav>
 	);
 }

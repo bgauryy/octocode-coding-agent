@@ -447,10 +447,12 @@ describe("/api/admin/config/tools", () => {
 			expect(pinned.status).toBe(200);
 			expect(tool((await pinned.json()) as ToolExposureList, "native", name)?.pin).toBe("direct");
 		}
-		expect(readJson(globalSettings())).toEqual({ nativeToolExposure: { memory: "direct", notify: "direct" } });
+		expect(readJson(globalSettings())).toEqual({
+			nativeToolExposure: { memory: "direct", notify: "direct", codemode: "direct" },
+		});
 		const unpinned = await call(server.token, { kind: "native", tool: "notify", pin: null, scope: "global" });
 		expect(unpinned.status).toBe(200);
-		expect(readJson(globalSettings())).toEqual({ nativeToolExposure: { memory: "direct" } });
+		expect(readJson(globalSettings())).toEqual({ nativeToolExposure: { memory: "direct", codemode: "direct" } });
 	});
 
 	it("refuses a body that is not one pin", async () => {

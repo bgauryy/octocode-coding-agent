@@ -279,6 +279,17 @@ export function updateItem(
 				throw new BacklogError(
 					`${item.ref} is ongoing: its size is set before the claim. Release it to todo first, or ask the user.`,
 				);
+			// Priority and type decide the review too (`qaCoverage`): the holder of a claimed item (or its child) cannot lower
+			// its priority or change its type before its done. Raising it, and other sessions' re-prioritizing, stay open.
+			const holds = item.assignee === actor.id || (item.assignee !== undefined && actor.owners?.has(item.assignee));
+			const lowered = [
+				input.priority !== undefined && clampPriority(input.priority) > item.priority ? "priority" : undefined,
+				input.type !== undefined && input.type !== item.type ? "type" : undefined,
+			].filter((field) => field !== undefined);
+			if (lowered.length > 0 && item.state === "ongoing" && holds && auditActor(actor).kind !== "human")
+				throw new BacklogError(
+					`${item.ref} is ongoing and yours: its ${lowered.join(" and ")} ${lowered.length > 1 ? "were" : "was"} set before the claim and decide${lowered.length > 1 ? "" : "s"} its review. Release it to todo first, or ask the user.`,
+				);
 			const state = input.state ?? item.state;
 			if (!STATES.includes(state))
 				throw new BacklogError(`Unknown backlog state ${visibleControls(state)}: use ${STATES.join(", ")}.`);

@@ -8,7 +8,7 @@ import { carrySavedOutput } from "../../../../core/tools/bash/stored-result.ts";
 import { type Subcommands, say } from "../../../shared/commands.ts";
 import { envFlag, SUBAGENT_ENV } from "@octocodeai/octocode-common/env";
 import { runningWorkOf } from "../../../shared/running-work.ts";
-import { contentText, wholeSeconds } from "../../../shared/util.ts";
+import { contentText, sayIfLive, wholeSeconds } from "../../../shared/util.ts";
 import { BashJobs } from "../../../files/bash-jobs.ts";
 import { reapForegroundGroups } from "../../../files/bash-groups.ts";
 import { createReadHint } from "../../../files/read-hint.ts";
@@ -81,7 +81,7 @@ export function registerBashTool(
 		jobs,
 		() => current?.sessionManager?.getSessionId?.() ?? "standalone:bash",
 		() => closing,
-		(text) => current && say(current, text, "warning"),
+		(text) => !closing && sayIfLive(current, text, "warning"),
 	);
 	const showJobs = () => work.set("bash", jobWorkRows(jobs));
 	/** Jobs the model started with `wake: false`: a success of theirs is recorded as a digest and starts no turn. */

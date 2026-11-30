@@ -4,6 +4,7 @@ import { Value } from "typebox/value";
 import { DocFileSchema, REPO_DOC_PREFIX, type DocFile, type DocSummary } from "@octocodeai/octocode-contracts/docs";
 import { git } from "../../utils/git-run.ts";
 import { MAX_DOC_BYTES, summarize } from "./doc-summary.ts";
+import type { ListStamp } from "./list-etag.ts";
 import { isSymlink } from "./reports.ts";
 
 /** Authored documents live in `.octocode/`; the docs library lists them itself, so the repository listing leaves them out. */
@@ -53,6 +54,18 @@ export async function readRepoDocsIndex(root: string): Promise<DocSummary[]> {
 		}
 	}
 	return docs.sort((a, b) => (a.updated < b.updated ? 1 : a.updated > b.updated ? -1 : a.path.localeCompare(b.path)));
+}
+
+/** Adds the files `readRepoDocsIndex` would list to `stamp`, with `stat` alone. */
+export async function stampRepoDocs(root: string, stamp: ListStamp): Promise<void> {
+	for (const relative of await trackedMarkdown(root)) {
+		try {
+			const stat = fs.lstatSync(path.join(root, relative));
+			if (stat.isFile() && stat.size <= MAX_DOC_BYTES) stamp.file(stat);
+		} catch {
+			continue; // Tracked but deleted or unreadable: not listed.
+		}
+	}
 }
 
 /**

@@ -38,7 +38,7 @@ const RequestLimits = (description: string) =>
 	Type.Optional(Type.Object({ maxRequests: Count(0, description) }, { additionalProperties: false }));
 
 const RunLimits = RequestLimits(
-	"Model requests one run of the main session may make (prompt to stop): a note at this count, a stop at 1.5 times it. 0 turns it off. Default: off with a user present, 300 without. Read from the global settings file only.",
+	"Model requests the main session may make from one of the user's prompts until the next, runs that wakes start included: a note at this count, a stop at 1.5 times it. 0 turns it off. Default: off with a user present, 300 without. Read from the global settings file only.",
 );
 
 const SubagentLimits = RequestLimits(

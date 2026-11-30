@@ -230,7 +230,6 @@ describe("peer leases (agents-communication database, read-only)", () => {
 			expect(warnings).toHaveLength(1);
 			expect(warnings[0]).toContain(`schema version ${version}`);
 			expect(warnings[0]).toContain(`reads versions ${PEER_SCHEMA_VERSIONS.join(", ")}`);
-			expect(warnings[0]).toContain("path leases are not checked");
 			// Once the file is the version this reads, the next attempt uses it.
 			const fixed = new (loadSqlite().DatabaseSync)(file);
 			fixed.exec(`PRAGMA user_version=${PEER_SCHEMA_VERSION}`);

@@ -27,6 +27,23 @@ export function navigate(hash: string): void {
 	if (location.hash !== hash) location.hash = hash;
 }
 
+function subscribePath(onChange: () => void): () => void {
+	window.addEventListener("popstate", onChange);
+	return () => window.removeEventListener("popstate", onChange);
+}
+const readPath = () => `${location.pathname}${location.search}`;
+
+/** The page's path and query (`/w/abc/`), following back, forward and `pushPath`. The hash is `useHashRoute`'s. */
+export function usePagePath(): string {
+	return useSyncExternalStore(subscribePath, readPath, () => "/");
+}
+
+/** Moves to another page path in place (a workspace switch): one history entry, and `usePagePath` readers re-render. */
+export function pushPath(url: string): void {
+	history.pushState(null, "", url);
+	window.dispatchEvent(new PopStateEvent("popstate"));
+}
+
 /** Keep the hash in step with in-view filters without adding history entries or remounting the view. */
 export function replaceHash(name: string, params: Params): void {
 	try {

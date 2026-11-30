@@ -115,16 +115,13 @@ describe("fullscreen transcript", () => {
 		t.press(CTRL_HOME);
 		await t.until(async () => scrollTop() === 0 && (await shownAt("row-00")), "top of the transcript");
 
-		// Past the gesture gap (200 ms) the earlier wheel events no longer count, so the next one is an isolated notch on
-		// every terminal model (a closer one would be part of a spin and move more or fewer lines depending on the model).
-		await wait(250);
+		// How many lines a notch moves depends on the terminal's wheel model and on the gap to earlier events
+		// (`wheel-scroll.test.ts` pins those); here only the direction counts, so no real-time gap is needed.
 		t.press(wheelDown());
 		await t.until(async () => scrollTop() > 0 && (await shownAt("row-00")), "wheel scrolled down");
-		// An event in the other direction at least a notch (100 ms) later moves the same notch back, whatever the load:
-		// the view returns to where it started.
-		await wait(150);
+		const scrolledDown = scrollTop();
 		t.press(wheelUp());
-		await t.until(async () => scrollTop() === 0 && (await shownAt("row-00")), "wheel scrolled back up");
+		await t.until(() => scrollTop() < scrolledDown, "wheel scrolled back up");
 
 		t.press(CTRL_END);
 		await t.until(async () => has(await rows(), "row-79"), "back at the bottom");

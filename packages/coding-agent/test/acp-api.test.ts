@@ -135,7 +135,7 @@ it("exchanges API messages on an ACP session and refuses overlapping ACP work wi
 			(value) => ({ value }),
 			(error: unknown) => ({ error }),
 		);
-		await vi.waitFor(() => expect(model.requests).toHaveLength(1), { timeout: 10_000 });
+		await model.received(1);
 		await expect(prompt("must not interrupt the external turn"), diagnostics).rejects.toThrow();
 		model.release();
 		const result = await outcome;
@@ -161,7 +161,7 @@ it("exchanges API messages on an ACP session and refuses overlapping ACP work wi
 			key: "api-cancellation",
 			expectedSessionId: session.sessionId,
 		});
-		await vi.waitFor(() => expect(model.requests).toHaveLength(3), { timeout: 10_000 });
+		await model.received(3);
 		await connection.agent.notify(methods.agent.session.cancel, { sessionId: session.sessionId });
 		await expect(cancelled, diagnostics).resolves.toMatchObject({ stopReason: "aborted" });
 		expect(model.requests).toHaveLength(3);

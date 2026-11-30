@@ -3,6 +3,8 @@ export * from "./evidence.ts";
 export * from "./snapshot.ts";
 export * from "./team.ts";
 export * from "./workspace.ts";
+export * from "./web-prefs.ts";
+export * from "./daemon-access.ts";
 export * from "./protocol.ts";
 export * from "./profiler.ts";
 export * from "./application.ts";

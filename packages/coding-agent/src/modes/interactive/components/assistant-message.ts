@@ -204,6 +204,9 @@ export class AssistantMessageComponent extends Container {
 		if (received.complete) this.fullContent.forget(received.full);
 		this.lastMessage = message;
 		if (this.isStreaming !== isStreaming) {
+			// A finished reply is drawn again as Markdown and folds when long, so it can shrink above the screen: the screen
+			// then keeps the rows that scrolled away in scrollback instead of clearing it to write the transcript again.
+			if (this.isStreaming) this.contentOptions.keepScrollbackOnCollapse?.();
 			this.markdown.clear();
 			this.streamingStructureKey = undefined;
 		}

@@ -44,7 +44,10 @@ WorkspaceView.mountPage();</script>
 `;
 }
 
-/** The page the user-level daemon serves: live, with no data embedded; the scope (`?s=` or `?r=`) and token come from the URL. */
+/**
+ * The page the user-level daemon serves at every page path: live, with no data embedded. The scope comes from the URL
+ * (`/w/<id>/`, `/w/<id>/s/<session>/`, or the older `?s=` and `?r=`), and the token from the launch link.
+ */
 export function renderDaemonHtml(): string {
 	return renderBacklogHtml(
 		{ repo: "Octocode", generatedAt: 0, states: STATES, idleMs: 604800000, items: [] },

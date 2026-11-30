@@ -46,7 +46,6 @@ describe("Compaction accuracy, cut-points, ledger & clearing (TDD)", () => {
 			},
 		];
 		const note = boundaryNote(entries, "invisible-cut");
-		expect(note).toContain("Summarize only the conversation before");
 		expect(note).toContain("Build output verified");
 
 		const archivedEntries = [

@@ -24,7 +24,7 @@ export const NATIVE_PINNABLE_TOOLS = ["archive", "models", "backlogPlan", "confi
  * Native tools deferred only under `mcpExposure: "usage"` or by a `nativeToolExposure` setting, never by `recent`. With
  * `NATIVE_PINNABLE_TOOLS` they are the one list of tools the coding agent can defer.
  */
-export const NATIVE_USAGE_ONLY_TOOLS = ["memory", "notify"] as const;
+export const NATIVE_USAGE_ONLY_TOOLS = ["memory", "notify", "codemode"] as const;
 
 /**
  * Native tools a session leaves undeclared until first use (`onDemand`) when it would otherwise declare them deferred,
@@ -60,6 +60,7 @@ export const NATIVE_TOOL_TIERS: Readonly<Record<string, ToolTier>> = {
 	web: "core",
 	archive: "common",
 	backlogPlan: "common",
+	codemode: "common",
 	configuration: "common",
 	memory: "common",
 	models: "common",

@@ -107,9 +107,6 @@ describe("tool calls cut by the model's output limit", () => {
 		expect(results[0].isError).toBe(true);
 		expect(results[0].text).toContain("output limit (16000 tokens)");
 		expect(results[0].text).toContain("cut off after 14000 characters");
-		expect(results[0].text).toContain("smaller pieces");
-		// The old text asked for "complete arguments", which repeats the oversized call.
-		expect(results[0].text).not.toContain("complete arguments");
 	});
 
 	it("keeps every character the model sent on the persisted tool call", async () => {
@@ -152,7 +149,6 @@ describe("tool calls whose arguments are not valid JSON", () => {
 		expect(executed).toEqual([]);
 		expect(results[0].isError).toBe(true);
 		expect(results[0].text).toContain("2 unclosed brackets; it needs `]}` at the end");
-		expect(results[0].text).toContain("split it into several smaller calls");
 		expect(call.rawArguments).toBe(missingEnd);
 	});
 

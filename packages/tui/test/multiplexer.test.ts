@@ -89,8 +89,7 @@ describe("tmux queries through a fake tmux", () => {
 		tmuxPaneAllowsPassthrough(TMUX_ENV);
 		tmuxClientTerminalNames(TMUX_ENV);
 		tmuxClientTermFeatures(TMUX_ENV);
-		resetMultiplexerCache();
-		await new Promise((resolve) => setTimeout(resolve, 400));
+		await resetMultiplexerCache();
 		assert.equal(fake?.calls().length, 3, "the three queries ran");
 		assert.equal(tmuxPaneAllowsPassthrough(TMUX_ENV), false, "the stale answer was not cached");
 		assert.deepEqual(tmuxClientTerminalNames(TMUX_ENV), []);

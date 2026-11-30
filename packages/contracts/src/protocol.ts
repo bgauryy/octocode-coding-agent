@@ -23,8 +23,10 @@ export const WORKSPACE_ROUTES = {
 
 /**
  * The user-level daemon's own routes. Scoped copies of the workspace routes live under `scope.session + "/<id>"` and
- * `scope.repo + "/<repoId>"` (for example `/s/<id>/api/application`); the page itself is `GET /` and takes the scope as
- * `?s=<id>` or `?r=<repoId>`. No route takes a filesystem path.
+ * `scope.repo + "/<repoId>"` (for example `/s/<id>/api/application`). The page is one static document, served without
+ * a token and without checking any id at `GET /` and every page path in `DAEMON_PAGE_PATHS`: a workspace's page is
+ * `/w/<workspaceId>/` with the view in the hash (`/w/<id>/#board`, `/w/<id>/#B12`); `?s=<id>` and `?r=<repoId>` on `/`
+ * are the older scope form. No route takes a filesystem path.
  */
 export const DAEMON_ROUTES = {
 	health: "/api/health",
@@ -62,6 +64,21 @@ export const DAEMON_ROUTES = {
 	remote: "/api/admin/remote",
 	scope: { session: "/s", repo: "/r" },
 } as const;
+
+/**
+ * Page paths: `/` (machine home), `/w` (all workspaces), `/w/<workspaceId>/…` (one workspace, the view in the hash) and
+ * `/settings`.
+ */
+export const DAEMON_PAGE_PATHS = { home: "/", workspaces: "/w", settings: "/settings" } as const;
+
+/**
+ * Whether `pathname` is a page path. The daemon answers each with the same static page whatever id it names, so an
+ * unauthenticated request learns nothing about which workspaces exist.
+ */
+export function isDaemonPagePath(pathname: string): boolean {
+	const { home, workspaces, settings } = DAEMON_PAGE_PATHS;
+	return pathname === home || pathname === settings || pathname === workspaces || pathname.startsWith(`${workspaces}/`);
+}
 
 /** Workspace report folders under `.octocode/agent/`, mapped to their report kind. */
 export const REPORT_SOURCE_DIRS = {

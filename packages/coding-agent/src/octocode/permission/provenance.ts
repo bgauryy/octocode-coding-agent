@@ -11,10 +11,11 @@ import { workspaceRoot } from "../../utils/git-repository.ts";
 import { isRecord } from "@octocodeai/octocode-contracts/guards";
 import { archiveRead } from "../shared/archive-operation.ts";
 import { KeyTable } from "./key-table.ts";
+import { CommandIndex } from "./provenance/commands.ts";
 import { SHELL_TOOLS } from "./shell.ts";
 import { type AllowedSource, type CheckContext, type IgnorableScope, maskIgnorable } from "./provenance/ignorable.ts";
 import { untrustedResultOrigin } from "./result-origin.ts";
-import { atoms, capBytes, decoded, normalize, RUN, shingles, tokens } from "./provenance/keys.ts";
+import { atoms, capBytes, commandAtoms, decoded, normalize, RUN, shingles, tokens } from "./provenance/keys.ts";
 import { outsideShellRead } from "./provenance/shell-reads.ts";
 import { EXTERNAL_SEND, consequential, egress, leaves, str } from "./provenance/arguments.ts";
 
@@ -81,6 +82,7 @@ class Provenance {
 	private exposure = false;
 	/** Team mail attachments by SHA-256 → their source: a `fromAttachment` reference stands for the attached text. */
 	private readonly attachments = new Map<string, number>();
+	private readonly commands = new CommandIndex();
 	/** Children their own run reported as having read nothing untrusted: their reports are indexed as nothing. */
 	private readonly cleanChildren = new Set<string>();
 	private readonly workspaceRoot: (cwd: string) => string | undefined;
@@ -112,9 +114,10 @@ class Provenance {
 			for (const key of atoms(origin.label)) this.remember(key, 0, false);
 			// Echoed arguments were supplied before this result. Exclude only new taint; keep any earlier source.
 			const supplied = capBytes(leaves(event.input).join("\n"), this.maxBytes);
-			const echoed = new Set([...atoms(supplied), ...shingles(normalize(supplied))]);
+			const echoed = new Set([...atoms(supplied), ...commandAtoms(supplied), ...shingles(normalize(supplied))]);
 			const id = this.addSource(origin.kind, origin.label, false, origin.agent);
 			for (const key of atoms(text)) if (!echoed.has(key)) this.remember(key, id, false);
+			for (const key of commandAtoms(text)) if (!echoed.has(key)) this.commands.remember(key, id);
 			for (const key of shingles(normalize(text))) if (!echoed.has(key)) this.remember(key, id, true);
 		} else {
 			for (const key of atoms(text)) this.remember(key, 0, false);
@@ -175,6 +178,7 @@ class Provenance {
 		this.sources.clear();
 		this.cursors.clear();
 		this.attachments.clear();
+		this.commands.clear();
 		this.cleanChildren.clear();
 		this.exposure = false;
 		this.keys = undefined;
@@ -195,6 +199,9 @@ class Provenance {
 	): ProvenanceHit | undefined {
 		if (this.index.size === 0 && this.attachments.size === 0) return undefined;
 		const { cwd } = ctx;
+		const command = typeof input.command === "string" && SHELL_TOOLS.has(toolName) ? input.command : undefined;
+		const whole = command && this.commands.hit(command, (id) => this.sources.get(id), allowed, this.now());
+		if (whole) return { ...whole, why: `${whole.why}${SHELL_HINT}` };
 		for (const value of consequential(toolName, input, cwd, this.workspaceRoot)) {
 			const hit = this.untrustedIn(value, this.scope(ctx), allowed);
 			if (hit) return SHELL_TOOLS.has(toolName) ? { ...hit, why: `${hit.why}${SHELL_HINT}` } : hit;

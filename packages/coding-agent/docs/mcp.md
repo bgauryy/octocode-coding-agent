@@ -142,8 +142,8 @@ Add `--local` to enable for this workspace only. A same-named server in an Octoc
 The `octocode` server offers local, GitHub and package research tools to every agent except the `lean` role. It inherits your environment and reads `~/.octocode/.env` and `.octocoderc`. The agent supplies the workspace root and allowed paths.
 
 - GitHub cloning is enabled by default. Set `OCTOCODE_ENABLE_CLONE=false` to hide `ghCloneRepo`.
-- Set `OCTOCODE_SECURITY_CHECKS=true` to make `securityCheck` available for advisory lookups. Package name and version resolution through `artifactSearch` works independently.
-- Set `OCTOCODE_BETA=true` for graph tools. `clasify` appears when `OCTOCODE_CLASSIFICATION_API` is set.
+- Set `OCTOCODE_ENABLE_SECURITY=true` to make `securityCheck` available for advisory lookups. Package name and version resolution through `artifactSearch` works independently.
+- `clasify` appears when `OCTOCODE_TYPESAFE_KEY` is set.
 
 `freellama` runs [FreeLlama](https://github.com/bgauryy/FreeLlama) (`@octocodeai/freellama-mcp-server`), which picks, runs and manages local Ollama models. It is off until you turn it on, even where Ollama is installed; Octocode then installs the pinned package from npm on its first launch. A switch you save in `/harness` or `/settings` wins over `OCTOCODE_MCP_FREELLAMA`. Ollama must be running for its tools to work. It serves the main session only: a subagent never starts it (no tools, no instructions in its prompt), unless its profile's `tools` names `mcp__freellama__*` or its task's `mcp` list names `freellama`. Its tools are `onDemand`: the prompt lists each by name and trigger, and keeps its instructions out until the agent reads the server or one of its tools with the `mcp` tool.
 

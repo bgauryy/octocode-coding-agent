@@ -49,12 +49,22 @@ export function codeLanguage(code: Element): string | undefined {
 	return code.className.match(/^language-([\w+-]+)$/)?.[1];
 }
 
-/**
- * Parse, then sanitize to an allowlisted fragment: links are external-only and open in a new tab, the only class kept is
- * a code block's language (or highlight spans), and known languages are highlighted and sanitized again.
- */
+/** The options every page render parses with; streamed blocks lex and render with the same ones. */
+export function markdownOptions() {
+	return { ...marked.defaults, async: false as const, gfm: true };
+}
+
+/** Parse, then sanitize (`sanitizeMarkdownHtml`). */
 export function sanitizeMarkdown(source: string): DocumentFragment {
-	const fragment = DOMPurify.sanitize(marked.parse(source, { async: false, gfm: true }), {
+	return sanitizeMarkdownHtml(marked.parse(source, { async: false, gfm: true }));
+}
+
+/**
+ * Sanitize Markdown's HTML to an allowlisted fragment: links are external-only and open in a new tab, the only class
+ * kept is a code block's language (or highlight spans), and known languages are highlighted and sanitized again.
+ */
+export function sanitizeMarkdownHtml(html: string): DocumentFragment {
+	const fragment = DOMPurify.sanitize(html, {
 		ALLOWED_TAGS: MARKDOWN_TAGS.filter((tag) => tag !== "span"),
 		ALLOWED_ATTR: ["href", "title", "class", "start"],
 		ALLOW_DATA_ATTR: false,

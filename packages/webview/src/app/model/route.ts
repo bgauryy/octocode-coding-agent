@@ -45,9 +45,33 @@ export function hashFor(name: string, params: Params = {}): string {
 	return `#${name}${parts.length ? `?${parts.join("&")}` : ""}`;
 }
 
-/** Views that moved into another: an old link or bookmark lands on the panel that replaced it. */
-const MOVED: Record<string, { view: string; params: Params }> = {
-	agents: { view: "profiler", params: { panel: "overview" } },
+/** The folder under `.octocode/agent/` that held each kind of the retired RFC and Research views' reports. */
+const REPORT_FOLDERS: Record<string, string> = {
+	rfc: "octocode-rfc-generator",
+	research: "octocode-research",
+	brainstorm: "octocode-brainstorming",
+};
+
+/**
+ * Docs filters for an old RFC or Research link: a named report file opens in Docs, a whole report lists its folder,
+ * else the tab's kind.
+ */
+function reportDocsParams(tab: "rfc" | "research", { id, kind, file, ...rest }: Params): Params {
+	const docKind = kind && REPORT_FOLDERS[kind] ? kind : tab;
+	if (!id) return { kind: docKind, ...rest };
+	const folder = `${REPORT_FOLDERS[docKind]}/${id}/`;
+	return file ? { path: `${folder}${file}` } : { kind: docKind, q: folder };
+}
+
+/** Views that moved into another: an old link or bookmark lands on the view and filters that replaced it. */
+const MOVED: Record<string, { view: string; params: (params: Params) => Params }> = {
+	agents: { view: "profiler", params: (params) => ({ panel: "overview", ...params }) },
+	rfc: { view: "docs", params: (params) => reportDocsParams("rfc", params) },
+	research: { view: "docs", params: (params) => reportDocsParams("research", params) },
+	attention: { view: "board", params: (params) => ({ attention: "1", ...params }) },
+	// The machine home's sections, carried over by a switch from the home to a workspace.
+	sessions: { view: "board", params: () => ({}) },
+	repos: { view: "board", params: () => ({}) },
 };
 
 /** Profiler panels that merged into another: a link to the old one opens the panel that replaced it. */
@@ -69,7 +93,7 @@ export function resolveRoute(route: Route, views: readonly string[]): Destinatio
 	if (route.name === "new") return { kind: "new" };
 	const moved = MOVED[route.name];
 	if (moved && !views.includes(route.name) && views.includes(moved.view))
-		return { kind: "view", view: moved.view, params: { ...moved.params, ...route.params }, moved: true };
+		return { kind: "view", view: moved.view, params: moved.params(route.params), moved: true };
 	if (views.includes(route.name)) {
 		const panel = route.name === "profiler" ? movedProfilerPanel(route.params.panel) : undefined;
 		return panel

@@ -376,7 +376,7 @@ export class Permission {
 	allows(classes: readonly ActionClass[], reasons: readonly AskReason[]): boolean {
 		const kind = (each: ActionClass) => this.#kinds.has(each) && SPAWN_GRANTABLE.has(each);
 		const granted = (each: ActionClass) => decide(this.mode, each) === "allow" || kind(each);
-		return classes.every(granted) && !reasons.some((reason) => reasonAsks(this.mode, reason));
+		return classes.every(granted) && !reasons.some((reason) => reasonAsks(this.mode, reason, classes));
 	}
 
 	/** Records an audit entry a subagent sent (already validated by `childAuditEntry`): under its own name, in this session's log and tallies. */

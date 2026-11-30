@@ -129,6 +129,20 @@ describe("smart router billing policy", () => {
 	const plan: ProviderPlan = { billing: "plan", access: "direct", terms: "https://example.test" };
 	const planned = (m: Model<Api>, extra: Partial<ProviderPlan> = {}) => fact(m, { plan: { ...plan, ...extra } });
 
+	it("does not take a per-token model with no known price for the cheapest one", () => {
+		const unpriced = model("auto-router", { cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } });
+		expect(run({ facts: [fact(unpriced), fact(light), fact(mid), fact(heavy)] }).model.id).not.toBe("auto-router");
+	});
+
+	it("still routes to a local model that costs nothing", () => {
+		const local = model("qwen-local", {
+			reasoning: true,
+			baseUrl: "http://127.0.0.1:11434/v1",
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		});
+		expect(run({ facts: [fact(local), fact(light), fact(mid), fact(heavy)] }).model.id).toBe("qwen-local");
+	});
+
 	it("prefers a plan model over a cheaper per-token model", () => {
 		expect(run({ facts: [fact(light), planned(mid)] }).model.id).toBe("mid");
 	});

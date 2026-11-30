@@ -171,6 +171,8 @@ const ALLOWED: Record<string, string[]> = {
 	// `backlog`: a background job without an `item` links to the session's only ongoing item.
 	"native/tools/bash": ["shared", "render", "files", "wake", "team", "backlog"],
 	"native/tools/compact": ["shared", "render", "compaction"],
+	// The executor starts in the command sandbox (`permission/sandbox/opt-in.ts`) and its reads close credential paths.
+	"native/tools/codemode": ["shared", "render", "permission"],
 	"native/tools/configuration": ["shared", "render", "permission"],
 	"native/tools/coordinate": ["shared", "render", "team", "permission"],
 	"native/tools/file": ["shared", "render", "files", "permission", "tool-input"],

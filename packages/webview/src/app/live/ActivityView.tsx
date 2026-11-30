@@ -149,17 +149,26 @@ export function ActivityView({ index, params, setParams }: ViewProps) {
 }
 
 /** The current run's phase and elapsed time; renders nothing while the session is idle. */
-function LiveRun() {
-	const { application, run, tone } = useStore(
-		useLive().session,
-		useShallow((state) => ({ application: state.application, run: state.run, tone: state.status.tone })),
+export function LiveRun() {
+	const session = useLive().session;
+	// The phase, not the snapshot: a streamed delta replaces the snapshot but rarely changes what this line shows.
+	const phase = useStore(
+		session,
+		useShallow((state) => runPhase(state.application)),
 	);
-	const phase = runPhase(application);
+	const { jobStartedAt, run, tone } = useStore(
+		session,
+		useShallow((state) => ({
+			jobStartedAt: state.application?.jobStartedAt,
+			run: state.run,
+			tone: state.status.tone,
+		})),
+	);
 	return (
 		<RunIndicator
 			key={run ? "run" : phase.kind}
 			phase={phase}
-			startedAt={phase.kind === "job" ? application?.jobStartedAt : run?.startedAt}
+			startedAt={phase.kind === "job" ? jobStartedAt : run?.startedAt}
 			stale={tone !== "live"}
 		/>
 	);

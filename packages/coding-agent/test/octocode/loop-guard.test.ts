@@ -242,6 +242,52 @@ Model A`;
 		expect(noteOf(await call("web", { url: "u" }))).toContain("3 times");
 	});
 
+	it("ends a run that re-delegates the same failing task, whatever goal and reason it words", async () => {
+		const { call, before } = guard();
+		const spawn = { task: "Fix the failing test.", profile: "general-purpose" };
+		for (let i = 0; i < LOOP_HALT_AT; i++)
+			await call("agent", { ...spawn, goal: `Fix it, take ${i}`, reason: `try ${i}` }, `Subagent a-${i} failed`, {
+				isError: true,
+			});
+		expect(await before("agent", { ...spawn, goal: "Fix it once more" })).toMatchObject({
+			block: true,
+			terminate: true,
+		});
+	});
+
+	it("leaves a resume of a child, a different profile and a delegation that succeeds uncounted", async () => {
+		const { call, before } = guard();
+		const resume = { task: "Go on.", resume: "a-1" };
+		for (let i = 0; i < LOOP_HALT_AT + 2; i++) await call("agent", resume, "Subagent a-1 failed", { isError: true });
+		expect(await before("agent", resume)).toBeUndefined();
+		const spawn = { task: "Review the diff.", profile: "reviewer" };
+		for (let i = 0; i < LOOP_HALT_AT + 2; i++)
+			expect(await call("agent", spawn, "Subagent r-1 reported done")).toBeUndefined();
+		expect(await before("agent", spawn)).toBeUndefined();
+	});
+
+	it("keeps a failing streak through runs that wakes start, and starts again at a user's prompt", async () => {
+		const { call, before, fake, ctx } = guard();
+		const wake = () =>
+			fake.fire("before_agent_start", { messageType: "custom", message: { customType: "octocode-timer" } }, ctx);
+		for (let i = 0; i < LOOP_HALT_AT; i++) {
+			await call("web", { url: "u" }, "fetch failed", { isError: true });
+			await wake();
+		}
+		expect(await before("web", { url: "u" })).toMatchObject({ block: true, terminate: true });
+		await fake.fire("before_agent_start", { messageType: "user", prompt: "The site is up again." }, ctx);
+		expect(await before("web", { url: "u" })).toBeUndefined();
+	});
+
+	it("starts a successful streak again at a wake: a poll that each wake repeats is not a loop", async () => {
+		const { call, before, fake, ctx } = guard();
+		for (let i = 0; i < LOOP_HALT_AT + 2; i++) {
+			await call("bash", { command: "gh pr checks" }, "pending");
+			await fake.fire("before_agent_start", { messageType: "custom", message: { customType: "octocode-timer" } }, ctx);
+		}
+		expect(await before("bash", { command: "gh pr checks" })).toBeUndefined();
+	});
+
 	it("exempts only commands that wait, not every command that mentions a waiting word", async () => {
 		const { call } = guard();
 		for (let i = 0; i < 2; i++) await call("bash", { command: 'grep -rn "poll" src' });

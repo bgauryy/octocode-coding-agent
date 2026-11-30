@@ -111,6 +111,11 @@ The task sets headless=true or headless=false (visible). Each port keeps its own
 <environment>
 {{ENVIRONMENT}}
 </environment>
+
+<mcp_status>
+These MCP servers are not ready: their tools are missing or their calls fail until they connect. Use mcp to check status, connect or restart.
+- browser: failed
+</mcp_status>
 ```
 
 ## Tools
@@ -174,6 +179,6 @@ Schema: `{"type":"object","required":["action","reason"],"properties":{"reason":
 Queue questions or evidence to parent or teammates; runner mail waits. Also accepted: attach, forward, callback; a rejected call returns their schema.
 ```
 
-Schema: `{"type":"object","properties":{"reason":{"type":"string"},"to":{"type":"array","items":{"type":"string"},"description":"Agent id, role, \"parent\" (relays beyond) or \"all\", one or several; omit with replyTo"},"message":{"type":"string"},"item":{"type":"string","description":"Backlog item for the running child `to` (claimed if unclaimed)"},"replyRequired":{"type":"boolean","description":"true: ask for an answer, waking recipients; else FYI"},"delivery":{"type":"string","enum":["next","wake"],"description":"wake (default): wakes an idle named agent; next: read at its next step. Not wake with to: all"},"replyTo":{"type":"integer","description":"Message # answered: wakes the asker, closes its ask"}},"required":["reason"]}`
+Schema: `{"type":"object","properties":{"reason":{"type":"string"},"to":{"type":"array","items":{"type":"string"},"description":"Agent id, role, \"parent\" (relays beyond) or \"all\", one or several; omit with replyTo"},"message":{"type":"string"},"replyRequired":{"type":"boolean","description":"true: ask for an answer, waking recipients; else FYI"},"delivery":{"type":"string","enum":["next","wake"],"description":"wake (default): wakes an idle named agent; next: read at its next step. Not wake with to: all"},"replyTo":{"type":"integer","description":"Message # answered: wakes the asker, closes its ask"}},"required":["reason"]}`
 
 ### {{MCP_TOOLS}}

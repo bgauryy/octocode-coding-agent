@@ -6,10 +6,10 @@ import { ask } from "../../../ask/ask.ts";
 import { askUserResult } from "../../../ask/decode.ts";
 import { timedTool } from "../../../render/rows.ts";
 import { toolHeader } from "../../../render/tool.ts";
-import { clip } from "../../../shared/text.ts";
+import { clip, plural } from "../../../shared/text.ts";
 import { textResult } from "../../../shared/util.ts";
 import { formatAnswers } from "../ask-user/tool.ts";
-import { type RenderParams, PROCEED_ID, displayOf, questionsOf } from "./compile.ts";
+import { type RenderParams, type TableShown, PROCEED_ID, displayOf, questionsOf, tableShown } from "./compile.ts";
 
 const parameters = Type.Object({
 	type: StringEnum(["status", "table", "confirm", "form"]),
@@ -27,6 +27,20 @@ const parameters = Type.Object({
 	),
 	permission: Type.Optional(Type.Boolean()),
 });
+
+/** What a status or table shows: a table the bounds cut says by how much, since the user never saw the rest. */
+function shownResult(call: RenderParams) {
+	if (call.type !== "table") return textResult("Shown.");
+	const shown = tableShown(call.rows);
+	const cuts = [
+		shown.rows.shown < shown.rows.total ? `${shown.rows.shown} of ${shown.rows.total} rows` : "",
+		shown.columns.shown < shown.columns.total ? `${shown.columns.shown} of ${shown.columns.total} columns` : "",
+	].filter(Boolean);
+	const clipped = shown.clippedCells > 0 ? `${plural(shown.clippedCells, "cell")} clipped` : "";
+	const parts = [cuts.length > 0 ? `cut to ${cuts.join(" and ")}` : "", clipped].filter(Boolean);
+	const text = parts.length === 0 ? "Shown." : `Shown, ${parts.join("; ")}: the user did not see the rest.`;
+	return textResult<TableShown>(text, shown);
+}
 
 /**
  * The main session's `render` tool: a status or table drawn in the transcript, and a confirm or form asked through the
@@ -52,7 +66,7 @@ export function registerRender(api: FeatureSetup, options: { isSubagent: boolean
 						"render needs the user's screen and this session has none (print or headless): say it in your reply, and ask a question in text only if it cannot wait.",
 					);
 				const questions = questionsOf(call);
-				if (questions.length === 0) return textResult("Shown.");
+				if (questions.length === 0) return shownResult(call);
 				const result = askUserResult(questions, await ask(ctx, questions, signal ? { signal } : {}));
 				const accepted = result.answers.find((entry) => entry.question === questions.at(-1)?.question);
 				const needsAccept = call.type === "confirm" || call.permission === true;

@@ -15,6 +15,7 @@ import {
 import { workspaceAgentDir } from "../shared/home.ts";
 import { redactData } from "@octocodeai/octocode-common/sanitize";
 import { cutText } from "@octocodeai/octocode-common/text";
+import { ListStamp, notModified } from "./list-etag.ts";
 
 /** Folders the report renderer itself treats as scratch or build output, so the board does not list them. */
 const SKIPPED_FOLDERS = new Set(["tmp", "view", "node_modules"]);
@@ -168,7 +169,39 @@ function scanReports(root: string): ScannedReport[] {
 	return reports.sort((a, b) => (a.summary.updated < b.summary.updated ? 1 : -1)).slice(0, MAX_REPORTS);
 }
 
-type Reply = (status: number, body: unknown) => void;
+/** The report list's weak ETag, from `stat` alone over the folders and files `scanReports` reads. */
+function reportsListEtag(root: string): string {
+	const stamp = new ListStamp();
+	for (const sourceDir of Object.keys(REPORT_SOURCE_DIRS)) {
+		const source = path.join(workspaceAgentDir(root), sourceDir);
+		if (isSymlink(source)) continue;
+		let folders: fs.Dirent[];
+		try {
+			folders = fs.readdirSync(source, { withFileTypes: true });
+			stamp.folder(fs.statSync(source));
+		} catch {
+			continue; // No reports of this kind in this workspace yet.
+		}
+		for (const entry of folders) {
+			if (!entry.isDirectory() || !isReportFolder(entry.name)) continue;
+			const folder = path.join(source, entry.name);
+			try {
+				stamp.folder(fs.statSync(folder));
+				for (const name of fs.readdirSync(folder)) {
+					const file = path.join(folder, name);
+					if (!name.endsWith(".md") || isSymlink(file)) continue;
+					const stat = fs.statSync(file);
+					if (stat.isFile() && stat.size <= MAX_REPORT_FILE_BYTES) stamp.file(stat);
+				}
+			} catch {
+				continue; // Skipped by the scan as well.
+			}
+		}
+	}
+	return stamp.etag();
+}
+
+type Reply = (status: number, body: unknown, headers?: Record<string, string>) => void;
 
 /**
  * The reports' read-only routes, called only after the loopback host, origin and bearer capability have been checked.
@@ -181,7 +214,10 @@ export function handleReportsRequest(req: IncomingMessage, url: URL, repoRoot: s
 		return true;
 	}
 	if (url.pathname === WORKSPACE_ROUTES.reports) {
-		reply(200, redactData(readReportsIndex(repoRoot)));
+		// Taken before the scan: a change in between costs one more full answer, never a stale list.
+		const etag = reportsListEtag(repoRoot);
+		if (notModified(req, etag)) reply(304, undefined, { etag });
+		else reply(200, redactData(readReportsIndex(repoRoot)), { etag });
 		return true;
 	}
 	const id = url.searchParams.get("id") ?? "";

@@ -7,6 +7,8 @@ import { qaItemContext } from "./qa-context.ts";
 import { linkedPullRequest, qaNote, type QaReviewer } from "./qa-gate.ts";
 import { sendBackOf } from "./qa-send-back.ts";
 import { qaVerification } from "./receipts.ts";
+import { runBacklog } from "./tool-run.ts";
+import { oneWrite } from "./tool-support.ts";
 
 /** The topic a review owed because no reviewer could start is recorded under. */
 const UNAVAILABLE_TOPIC = "qa.unavailable";
@@ -49,10 +51,25 @@ function settled(completion: Completion): NonNullable<Parameters<Backlog["store"
 }
 
 /**
+ * Sends another session's item back to todo, unassigned, with the review's note: the session whose `done` ran the rerun
+ * did not do that work, so it must not become its holder.
+ */
+function releaseOf(backlog: Backlog, signal?: AbortSignal): (ref: string, note: string) => Promise<void> {
+	return (ref, note) =>
+		oneWrite(() =>
+			backlog.store.transactionWhenReady(
+				() => runBacklog(backlog, { op: "update", id: ref, state: "todo", note }, { subagent: false, word: "done" }),
+				signal,
+			),
+		).then(() => undefined);
+}
+
+/**
  * Called when a reviewer has just started and answered: reviews the items whose review is owed, oldest first and one at a
  * time (at most `OWED_PER_START`). A Ready verdict records the review on the item and clears the debt; any other verdict
- * sends the item back like an ordinary QA failure. Stops at the first review that cannot run. Returns the lines to show
- * the caller, empty when nothing was owed.
+ * sends the item back like an ordinary QA failure when this session completed it, and to todo, unassigned, when another
+ * session did. Stops at the first review that cannot run. Returns the lines to show the caller, empty when
+ * nothing was owed.
  */
 export async function reviewOwed(
 	backlog: Backlog,
@@ -64,6 +81,7 @@ export async function reviewOwed(
 	const owed = owedItems(backlog).filter((item) => item.ref !== skip);
 	const lines: string[] = [];
 	const sendBack = sendBackOf(backlog, signal);
+	const release = releaseOf(backlog, signal);
 	for (const item of owed.slice(0, OWED_PER_START)) {
 		signal?.throwIfAborted();
 		const completion = item.completions.at(-1)!;
@@ -95,9 +113,14 @@ export async function reviewOwed(
 				signal,
 			);
 			lines.push(`${item.ref}: owed QA review ran, Ready`);
-		} else {
+		} else if (completion.actor === backlog.actor.id) {
 			await sendBack(item.ref, note);
 			lines.push(`${item.ref}: owed QA review ran, ${word}: the item was reopened (see its note)`);
+		} else {
+			await release(item.ref, note);
+			lines.push(
+				`${item.ref}: owed QA review ran, ${word}: another session completed it, so it went back to todo, unassigned (see its note)`,
+			);
 		}
 	}
 	if (owed.length > OWED_PER_START)

@@ -236,7 +236,10 @@ export function resolveTierChoice(
 		return band.at(-1)?.ref;
 	};
 	const planned = fresh.filter(onPlan);
-	const model = (planned.length > 0 ? choose(planned) : undefined) ?? choose(fresh.filter(cheaper));
+	// A child of a plan-billed parent stays on plan billing unless the settings allow per-token escalation: a cheaper
+	// per-token model would turn a flat-rate session into a bill nobody chose.
+	const metered = onPlan(top) && billing.allowPlanToMeteredEscalation !== true ? [] : fresh.filter(cheaper);
+	const model = (planned.length > 0 ? choose(planned) : undefined) ?? choose(metered);
 	return { model, guessed: false };
 }
 

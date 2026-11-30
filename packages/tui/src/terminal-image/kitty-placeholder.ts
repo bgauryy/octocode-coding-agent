@@ -39,8 +39,12 @@ export function kittyPlaceholderRows(imageId: number, columns: number, rows: num
 	return Array.from({ length: rows }, (_, row) => kittyPlaceholderRow(imageId, row, columns));
 }
 
-// A placeholder row starts with the cell run, after optional styling or indentation.
-const PLACEHOLDER_LINE_PATTERN = /^(?:\x1b\[[0-9;:]*m| )*\u{10eeee}/u;
+/**
+ * A placeholder row starts with the cell run in the image id's foreground colour, as `kittyPlaceholderRow` writes it,
+ * after optional styling or indentation. The colour sequence makes it structural: sanitized text carries no escape
+ * sequence, so a row of text holding U+10EEEE never reads as an image row (which would skip width clipping).
+ */
+const PLACEHOLDER_LINE_PATTERN = /^(?:\x1b\[[0-9;:]*m| )*\x1b\[38;2;\d{1,3};\d{1,3};\d{1,3}m\u{10eeee}/u;
 
 /** Whether a line starts with placeholder cells. */
 export function isKittyPlaceholderLine(line: string): boolean {

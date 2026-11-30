@@ -202,7 +202,8 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; color: var(--tex
 .doc-body { max-width: 860px; }
 .diagram { margin: 12px 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
 .diagram-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; }
-.diagram-canvas { overflow: auto; text-align: center; }
+/* A diagram's own CSS (a classDef with position: fixed) stays in its box: paint containment clips it there. */
+.diagram-canvas { overflow: auto; contain: paint; text-align: center; }
 .diagram-canvas svg { max-width: 100%; height: auto; }
 .diagram-source { margin: 0; padding: 12px; max-height: 480px; overflow: auto; border-radius: var(--radius-sm); background: var(--surface-2); font-size: var(--fs-xs); white-space: pre-wrap; overflow-wrap: anywhere; }
 .diagram-error { margin: 0 0 8px; color: var(--danger); font-size: var(--fs-sm); }

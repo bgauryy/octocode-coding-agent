@@ -60,6 +60,17 @@ export class Delivery {
 	private wakeHandedAt: number | undefined;
 	/** The user was told about the current stuck wake. */
 	private wakeReported = false;
+	/**
+	 * The database stamp taken before the last full pass. A tick that finds it unmoved has nothing new to read, so it runs
+	 * no query; a pass that wrote (a heartbeat, an acknowledgement) moved it, so the next tick reads once more, which also
+	 * catches another process's write that landed during that pass.
+	 */
+	private passStamp: string | undefined;
+	/**
+	 * Work the stamp cannot show: a batch was handed over, refused or rejected (the inbox offers the rest, or the same batch,
+	 * on the next tick), or the database refused to record what the model saw. The next tick runs a full pass.
+	 */
+	private pending = false;
 
 	private readonly host: DeliveryHost;
 	private readonly mail: Mail;
@@ -78,14 +89,17 @@ export class Delivery {
 
 	/**
 	 * Two-phase delivery: hand what is waiting to Octocode (the inbox records it once the model sees it), then the heartbeat.
-	 * `stepEnded`: called at the end of a step that ran tools, with the next request about to be made.
+	 * `stepEnded`: called at the end of a step that ran tools, with the next request about to be made. A tick that finds the
+	 * database unchanged since the last pass, with nothing left over from it, runs no query (`quiet`).
 	 */
 	deliver(db: TeamStore | undefined, stepEnded = false): void {
 		const me = this.host.id();
 		if (!me || !db) return;
 		this.checkIn.begin();
 		try {
-			db.quick(() => this.deliverNow(db));
+			const stamp = db.stamp();
+			if (stepEnded || this.failedTicks > 0 || this.pending || stamp !== this.passStamp) this.pass(db, stamp);
+			else this.quiet(db, stamp);
 			this.failedTicks = 0;
 		} catch (error) {
 			// A locked or closed database is retried on the next tick; say so once if it lasts long enough for leases to lapse.
@@ -93,6 +107,30 @@ export class Delivery {
 				this.mail.notice(renderPrompt("notices/mail/team-db-unavailable.md", { error: errorMessage(error) }));
 		}
 		if (stepEnded) this.sendCheckIn(db, me);
+	}
+
+	/** Every step of delivery against the database; `stamp` was read before it. `beaten`: this tick's heartbeat is written. */
+	private pass(db: TeamStore, stamp: string, beaten = false): void {
+		const moved = stamp !== this.passStamp;
+		this.pending = false;
+		// A pass that throws leaves no stamp: the next tick reads again.
+		this.passStamp = undefined;
+		db.quick(() => this.deliverNow(db, beaten, moved));
+		this.passStamp = stamp;
+	}
+
+	/**
+	 * A tick with nothing new in the database: no other process wrote, so there is no mail, relay or member change to read.
+	 * Only what needs no read runs. A heartbeat that comes due still writes (`Activity.heartbeat` touches the database only
+	 * then), and a full pass follows it: retiring dead members and dead letters ride the heartbeat.
+	 */
+	private quiet(db: TeamStore, stamp: string): void {
+		if (this.host.heartbeat(db)) {
+			this.pass(db, stamp, true);
+			return;
+		}
+		if (!this.host.headless() && this.host.ctx()?.isIdle()) this.mail.settled();
+		this.checkWake();
 	}
 
 	/** Fails open: a busy database or an unreadable setting costs this ping, and the next step tries again. */
@@ -123,6 +161,7 @@ export class Delivery {
 			db.quick(() => this.inbox.seen(db, me, ids));
 		} catch {
 			// Busy database: the inbox keeps the ids and records them on the next tick.
+			this.pending = true;
 		}
 	}
 
@@ -133,9 +172,12 @@ export class Delivery {
 		this.wakeHandedAt = undefined;
 		this.wakeReported = false;
 		this.pace.reset();
+		this.passStamp = undefined;
+		this.pending = false;
 	}
 
-	private deliverNow(db: TeamStore): void {
+	/** `moved`: the database changed since the last pass, so a recipient may have left with this agent's mail unread. */
+	private deliverNow(db: TeamStore, beaten: boolean, moved: boolean): void {
 		const id = this.host.id();
 		if (!id) return;
 		const ctx = this.host.ctx();
@@ -155,10 +197,13 @@ export class Delivery {
 			);
 		}
 		this.checkWake();
-		if (this.host.heartbeat(db)) {
-			// Members whose process is gone are retired at every heartbeat, not only at the minute's prune, so the senders of
-			// their unread mail hear within a heartbeat (this agent in this same tick).
-			db.sweep(Date.now(), true);
+		const beat = beaten || this.host.heartbeat(db);
+		// Members whose process is gone are retired at every heartbeat, not only at the minute's prune, so the senders of
+		// their unread mail hear within a heartbeat (this agent in this same tick).
+		if (beat) db.sweep(Date.now(), true);
+		// Whoever retires a recipient (it left, or a sweep found it gone) writes its dead letters: the sender hears at its
+		// first pass after that write.
+		if (beat || moved) {
 			this.mail.reportDeadLetters(
 				db,
 				id,
@@ -175,6 +220,8 @@ export class Delivery {
 	 * refusing keeps the mail in the inbox, which offers it again on the next tick together with whatever arrived meanwhile.
 	 */
 	private handOver(db: TeamStore, me: string, batch: Message[], onRejected: () => void): boolean {
+		// Handed or refused, the inbox has more to do on the next tick (the rest of a backlog, or this batch again).
+		this.pending = true;
 		const ctx = this.host.ctx();
 		const idle = ctx?.isIdle() === true;
 		const waking = batch.filter((message) => message.wake);
@@ -186,6 +233,7 @@ export class Delivery {
 		const rejected = () => {
 			if (counted !== undefined) this.pace.undo(counted);
 			onRejected();
+			this.pending = true;
 		};
 		const handed = this.mail.deliver(batch, this.host.parentId(), ctx, rejected);
 		if (handed && idle && waking.length > 0) {

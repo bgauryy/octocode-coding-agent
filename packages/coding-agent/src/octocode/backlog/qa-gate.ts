@@ -76,7 +76,7 @@ const RISKY_STATUSES: readonly string[] = ["failed", "not_run"];
 const DOC_FILE = /\.(?:md|mdx|markdown|txt|rst|adoc)$/i;
 
 /** Whether any of `files` is code (anything but documentation). */
-export const touchesCode = (files: readonly string[]): boolean => files.some((file) => !DOC_FILE.test(file));
+const touchesCode = (files: readonly string[]): boolean => files.some((file) => !DOC_FILE.test(file));
 
 /** The words a reply uses for a verification status. */
 const STATUS_WORDS: Record<string, string> = {
@@ -145,8 +145,9 @@ function refusal(ref: string, review: QaVerdictReview, round: QaRound | undefine
 	const { verdict } = review.verdict;
 	const found = `${review.verdict.findings.length ? `\n${bullets(review.verdict.findings)}` : ""}${contextLines(review.verdict)}`;
 	const cost = `(${review.model}, $${review.cost.toFixed(4)})`;
-	// The send-back note bumped the item's version: a retry with the version read before the review would be refused as stale.
-	const now = version === undefined ? "" : ` The item is now at version ${version}: pass that, or none.`;
+	// The send-back note bumped the item's version: a retry with the version read before the review would be refused as
+	// stale. `backlog` does not declare `version` (`tool-schema.ts`), so the refusal never asks for one: it says to leave it out.
+	const now = version === undefined ? "" : ` Retry without a version (the item is now at version ${version}).`;
 	const left = round
 		? round.n < round.cap
 			? ` This was QA round ${round.n} of ${round.cap}.`

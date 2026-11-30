@@ -3,6 +3,10 @@ import type { ServerResponse } from "node:http";
 
 export type Reply = (status: number, body: unknown, headers?: Record<string, string>) => void;
 
+/**
+ * JSON answers the browser never stores: a list that carries an `etag` is revalidated by the page itself, which sends
+ * `If-None-Match` and gets a bodiless 304 while the list is unchanged.
+ */
 export function replier(res: ServerResponse): Reply {
 	return (status, body, headers) => {
 		if (res.headersSent) return;
@@ -12,7 +16,7 @@ export function replier(res: ServerResponse): Reply {
 			"cache-control": "no-store",
 			"x-content-type-options": "nosniff",
 		});
-		res.end(JSON.stringify(body));
+		res.end(status === 304 ? undefined : JSON.stringify(body));
 	};
 }
 

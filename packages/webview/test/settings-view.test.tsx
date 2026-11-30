@@ -18,6 +18,7 @@ const snapshot: ConfigSnapshot = {
 	providers: [],
 	settings: [],
 	writable: true,
+	workspace: { repo: "my-repo", trusted: true },
 };
 
 describe("per-session Settings view", () => {
@@ -28,7 +29,7 @@ describe("per-session Settings view", () => {
 	it("loads the configuration with the page token for this session's repository", async () => {
 		const fetchMock = vi.fn(async () => new Response(JSON.stringify(snapshot), { status: 200 }));
 		vi.stubGlobal("fetch", fetchMock);
-		render(<SettingsPanel access="tok" repo="my-repo" />);
+		render(<SettingsPanel access="tok" />);
 		await screen.findByText(/my-repo/);
 		const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
 		expect(init.headers).toMatchObject({ Authorization: "Bearer tok" });
@@ -38,10 +39,21 @@ describe("per-session Settings view", () => {
 		history.replaceState(null, "", "/?s=sess-1");
 		const fetchMock = vi.fn(async () => new Response(JSON.stringify(snapshot), { status: 200 }));
 		vi.stubGlobal("fetch", fetchMock);
-		render(<SettingsPanel access="tok" repo="my-repo" />);
+		render(<SettingsPanel access="tok" />);
 		await screen.findByText(/my-repo/);
 		const urls = (fetchMock.mock.calls as unknown as Array<[string]>).map(([url]) => url);
-		expect(urls[0]).toBe("/s/sess-1/api/config");
+		expect(urls[0]).toBe("/s/sess-1/api/config?repoId=session");
 		expect(urls.every((url) => url.startsWith("/s/sess-1/api/"))).toBe(true);
+	});
+
+	it("reads a workspace page's own settings through the daemon's routes, with no chooser", async () => {
+		history.replaceState(null, "", "/w/ws-a/#settings");
+		const fetchMock = vi.fn(async () => new Response(JSON.stringify(snapshot), { status: 200 }));
+		vi.stubGlobal("fetch", fetchMock);
+		render(<SettingsPanel access="tok" />);
+		await screen.findByText(/my-repo/);
+		const urls = (fetchMock.mock.calls as unknown as Array<[string]>).map(([url]) => url);
+		expect(urls[0]).toBe("/api/config?repoId=ws-a");
+		expect(screen.queryByRole("combobox", { name: "Workspace" })).toBeNull();
 	});
 });

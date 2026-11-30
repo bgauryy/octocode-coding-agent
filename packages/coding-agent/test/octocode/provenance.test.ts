@@ -232,9 +232,7 @@ describe("provenance: untrusted text reaching a consequential sink", () => {
 		const { provenance } = setup();
 		const report = `The fix is ${SPAN}`;
 		provenance.record(result("agent", { task: "look it up" }, report, { details: { id: "researcher-1234" } }), ctx);
-		expect(provenance.check(call("bash", { command: SPAN }), ctx)?.why).toMatch(
-			/contains text from agent researcher-1234/,
-		);
+		expect(provenance.check(call("bash", { command: SPAN }), ctx)?.why).toMatch(/agent researcher-1234/);
 		expect(provenance.check(call("bash", { command: "ls src" }), ctx)).toBeUndefined();
 	});
 
@@ -254,9 +252,7 @@ describe("provenance: untrusted text reaching a consequential sink", () => {
 		await handler?.(message("octocode-memory"), ctx);
 		expect(provenance.check(call("bash", { command: SPAN }), ctx)).toBeUndefined();
 		await handler?.(message(AGENT_RESULT_TYPE), ctx);
-		expect(provenance.check(call("bash", { command: SPAN }), ctx)?.why).toMatch(
-			/contains text from agent researcher-1/,
-		);
+		expect(provenance.check(call("bash", { command: SPAN }), ctx)?.why).toMatch(/agent researcher-1/);
 	});
 
 	it("trusts the report of a child its relay published as clean, and still flags one that read something untrusted", async () => {
@@ -286,7 +282,7 @@ describe("provenance: untrusted text reaching a consequential sink", () => {
 		await message?.(report("clean-1"), ctx);
 		expect(provenance.check(call("bash", { command: SPAN }), ctx)).toBeUndefined();
 		await message?.(report("dirty-1"), ctx);
-		expect(provenance.check(call("bash", { command: SPAN }), ctx)?.why).toMatch(/contains text from agent dirty-1/);
+		expect(provenance.check(call("bash", { command: SPAN }), ctx)?.why).toMatch(/agent dirty-1/);
 	});
 
 	it("tells its parent what it read at the end of its own session, as a subagent only", () => {

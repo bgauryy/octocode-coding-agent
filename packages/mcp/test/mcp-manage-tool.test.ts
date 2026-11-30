@@ -178,9 +178,6 @@ describe("mcp tool contract", () => {
 		>;
 		expect(properties.intent.enum).toEqual(["list", "tools", "resources", "read", "restart", "stop"]);
 		expect(properties.config).toBeUndefined();
-		expect(properties.server.description).toBe(
-			"Required for server operations. Omit for list or to inspect a named native tool, only one listed as loaded on demand.",
-		);
 		for (const intent of ["tools", "resources", "read", "restart", "stop"])
 			await expect(run({ intent })).rejects.toThrow(/Name the server in the server field[^]*Servers: docs\./);
 		await expect(run({ intent: "list" })).resolves.toBeDefined();

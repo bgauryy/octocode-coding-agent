@@ -36,7 +36,7 @@ export function createWorkspaceStore(storage?: SessionDraftStorage) {
 	return createStore<WorkspaceState>()((set) => ({
 		drafts: sessionDrafts.read(),
 		requests: {},
-		setRequest: (key, request) => set((state) => ({ requests: { ...state.requests, [key]: request } })),
+		setRequest: (key, request) => set((state) => ({ requests: retainRequests(state.requests, key, request) })),
 		setDraft: (key, draft) => {
 			sessionDrafts.write(key, draft);
 			set((state) => {
@@ -68,6 +68,30 @@ export function createWorkspaceStore(storage?: SessionDraftStorage) {
 		setPaused: (paused) =>
 			set((state) => ({ paused, displayedEvents: paused ? state.displayedEvents : (state.snapshot?.events ?? []) })),
 	}));
+}
+
+const REQUEST_LIMIT = 100;
+/**
+ * The requests with `request` written last. Keys name a control and the item version it acted on, so they accumulate
+ * as a tab works; past the limit the least recently written go, except a request still being sent, whose control
+ * waits for its answer.
+ */
+function retainRequests(
+	requests: Record<string, WorkspaceRequest>,
+	key: string,
+	request: WorkspaceRequest,
+): Record<string, WorkspaceRequest> {
+	const next = { ...requests };
+	delete next[key];
+	next[key] = request;
+	let excess = Object.keys(next).length - REQUEST_LIMIT;
+	for (const [name, value] of Object.entries(next)) {
+		if (excess <= 0) break;
+		if (name === key || value.status === "sending") continue;
+		delete next[name];
+		excess--;
+	}
+	return next;
 }
 
 /**

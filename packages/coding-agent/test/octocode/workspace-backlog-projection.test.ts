@@ -65,13 +65,13 @@ describe("cached backlog volatile projection", () => {
 		expect(projection.refresh(20_000)).toBeUndefined();
 	});
 
-	it("keeps the writer's own holder live and replaces cached owners after a database change", () => {
-		const load = vi.fn(() => board([item("B1", { assignee: "self", assigneeLive: true })]));
-		const lives = vi.fn(() => false);
-		const projection = new BacklogProjection(load, lives, "self");
+	it("replaces cached owners after a database change", () => {
+		const load = vi.fn(() => board([item("B1", { assignee: "old", assigneeLive: true })]));
+		const lives = vi.fn(() => true);
+		const projection = new BacklogProjection(load, lives);
 		projection.read(0);
 		expect(projection.refresh(2000)).toBeUndefined();
-		expect(lives).not.toHaveBeenCalled();
+		lives.mockReturnValue(false);
 		load.mockReturnValue(board([item("B1", { assignee: "new", assigneeLive: true })]));
 		projection.read(3000);
 		expect(projection.refresh(5000)?.items[0].assigneeLive).toBe(false);

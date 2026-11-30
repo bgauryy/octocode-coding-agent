@@ -114,5 +114,10 @@ export function literalPolicy(policy: SandboxPolicy): SandboxPolicy {
 	const allowWrite = policy.allowWrite.flatMap((pattern) =>
 		WILDCARD.test(pattern) ? literalPaths(pattern, "allow", denied).filter((file) => !denied(file)) : [pattern],
 	);
-	return { allowWrite: [...new Set(allowWrite)], denyWrite, denyRead: policy.denyRead };
+	return {
+		allowWrite: [...new Set(allowWrite)],
+		denyWrite,
+		denyRead: policy.denyRead,
+		...(policy.allowRead ? { allowRead: policy.allowRead } : {}),
+	};
 }

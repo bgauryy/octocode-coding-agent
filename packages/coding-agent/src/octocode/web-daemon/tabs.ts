@@ -5,12 +5,10 @@ import type { ApplicationConnection, ApplicationCursor } from "@octocodeai/octoc
 import type { WorkspaceServerEvent } from "@octocodeai/octocode-contracts/protocol";
 import { sharedClock } from "@octocodeai/octocode-common/clock";
 import { redactData } from "@octocodeai/octocode-common/sanitize";
-import { agentDbStamp } from "../../storage/database.ts";
-import { backlogSnapshot } from "../backlog/snapshot.ts";
 import { pumpApplicationFrames } from "../workspace/application-stream.ts";
 import { ownOrigin, readHello } from "../workspace/page-access.ts";
 import { readerStalled } from "../workspace/socket-pressure.ts";
-import { BacklogProjection } from "../workspace/backlog-projection.ts";
+import { BoardFeed, storeBoard, type BoardReader } from "../workspace/board-feed.ts";
 import type { AttachClient } from "./attach-client.ts";
 import { tokenAccess, type DaemonTokens, type TokenAccess } from "./http-util.ts";
 import type { RepoCatalog, RepoInfo } from "./repos.ts";
@@ -38,6 +36,8 @@ interface Tab {
 	connection?: ApplicationConnection;
 	/** Stops this tab's profiler frames. */
 	profilerOff?: () => void;
+	/** This tab's place in the board feed, once it was sent its first board. */
+	board?: BoardReader;
 }
 
 interface WorkspaceRefresh {
@@ -49,7 +49,7 @@ interface WorkspaceRefresh {
 /**
  * The browser tabs of the daemon. One authenticated hello per socket (token, protocol, optional cursor), then the
  * repository's board and, for a session scope, that session's workspace and application stream. One timer per daemon
- * watches the database stamp (a stat of each database file); a snapshot is built only after the stamp moved.
+ * drives the board feed (one board per workspace, rebuilt only after its own revision moved) and the session workspaces.
  */
 export class TabHub {
 	private readonly sockets = new WebSocketServer({ noServer: true, maxPayload: 1024, perMessageDeflate: false });
@@ -58,30 +58,27 @@ export class TabHub {
 	private readonly tokens: DaemonTokens;
 	private readonly origin: () => string;
 	private readonly catalog: RepoCatalog;
-	private readonly env: NodeJS.ProcessEnv;
 	private readonly activity: () => void;
 	private readonly accepting: () => boolean;
-	private stamp: string;
 	private stopTimer: (() => void) | undefined;
 	private lastWorkspace = new Map<string, { revision: string | null; text: string }>();
 	private readonly workspaceRefreshes = new Map<string, WorkspaceRefresh>();
-	private readonly backlogs = new Map<string, BacklogProjection>();
+	private readonly boards = new BoardFeed();
 
 	constructor(options: {
 		tokens: DaemonTokens;
 		origin: () => string;
 		catalog: RepoCatalog;
-		env: NodeJS.ProcessEnv;
+		/** Not read: each board is watched through its own workspace's store. */
+		env?: NodeJS.ProcessEnv;
 		activity: () => void;
 		accepting: () => boolean;
 	}) {
 		this.tokens = options.tokens;
 		this.origin = options.origin;
 		this.catalog = options.catalog;
-		this.env = options.env;
 		this.activity = options.activity;
 		this.accepting = options.accepting;
-		this.stamp = agentDbStamp(this.env);
 	}
 
 	get count(): number {
@@ -142,8 +139,7 @@ export class TabHub {
 				this.activity();
 				const id = scope.session?.id;
 				if (id && ![...this.tabs].some((other) => other.scope.session?.id === id)) this.lastWorkspace.delete(id);
-				const key = this.backlogKey(scope);
-				if (![...this.tabs].some((other) => this.backlogKey(other.scope) === key)) this.backlogs.delete(key);
+				if (tab.board) this.boards.leave(tab.board);
 			}
 		});
 		socket.on("message", (data, binary) => {
@@ -166,11 +162,7 @@ export class TabHub {
 	}
 
 	private async begin(tab: Tab, cursor: ApplicationCursor | undefined): Promise<void> {
-		// Nothing watched the database while no tab was open: the first tab's snapshot is the new baseline.
-		if (this.tabs.size <= 1) this.stamp = agentDbStamp(this.env);
-		const cache = new Map<string, string>();
-		for (const other of this.tabs)
-			if (this.backlogKey(other.scope) === this.backlogKey(tab.scope)) this.sendBacklog(other, cache);
+		this.joinBoard(tab);
 		const session = tab.scope.session;
 		if (!session) return;
 		// The workspace read and the transcript stream are independent: a slow read must not hold the stream back.
@@ -206,42 +198,29 @@ export class TabHub {
 		tab.socket.send(JSON.stringify(event));
 	}
 
-	private backlogKey(scope: TabScope): string {
-		return `${scope.repo.id}|${scope.session?.id ?? ""}`;
+	/** Sends `tab` its workspace's board and keeps sending it changes until the tab closes. */
+	private joinBoard(tab: Tab): void {
+		if (tab.board) return;
+		const { repo, session } = tab.scope;
+		const reader: BoardReader = {
+			workspace: repo.id,
+			self: session?.id,
+			send: (text) => {
+				if (tab.socket.readyState !== WebSocket.OPEN) return;
+				if (readerStalled(tab.socket)) return tab.socket.terminate();
+				tab.socket.send(text);
+			},
+			end: () => tab.socket.terminate(),
+		};
+		this.boards.join(reader, () => storeBoard(this.catalog.store(repo.id), repo.name));
+		// A tab that closed before its first board ran its close handler already: it must not stay in the feed.
+		if (this.tabs.has(tab)) tab.board = reader;
+		else this.boards.leave(reader);
 	}
 
-	private projectionFor(scope: TabScope): BacklogProjection {
-		const key = this.backlogKey(scope);
-		let projection = this.backlogs.get(key);
-		if (!projection) {
-			const store = this.catalog.store(scope.repo.id);
-			projection = new BacklogProjection(
-				(now) => backlogSnapshot(store, scope.repo.name, now, scope.session?.id),
-				(id) => store.liveHolder(id, true) !== undefined,
-				scope.session?.id,
-			);
-			this.backlogs.set(key, projection);
-		}
-		return projection;
-	}
-
-	private snapshotFor(scope: TabScope): string {
-		return JSON.stringify({
-			type: "snapshot",
-			data: this.projectionFor(scope).read(),
-		} satisfies WorkspaceServerEvent);
-	}
-
-	private sendBacklog(tab: Tab, cache?: Map<string, string>): void {
-		const key = this.backlogKey(tab.scope);
-		let text = cache?.get(key);
-		if (text === undefined) {
-			text = this.snapshotFor(tab.scope);
-			cache?.set(key, text);
-		}
-		if (tab.socket.readyState !== WebSocket.OPEN) return;
-		if (readerStalled(tab.socket)) return tab.socket.terminate();
-		tab.socket.send(text);
+	/** After a board write to workspace `repoId`: its open tabs get the new board now instead of at the next tick. */
+	boardWritten(repoId: string): void {
+		this.boards.written(repoId);
 	}
 
 	/** Coalesces overlapping requests for one session; snapshots reach its tabs in read order. */
@@ -283,39 +262,7 @@ export class TabHub {
 
 	private check(): void {
 		if (this.tabs.size === 0) return;
-		const stamp = agentDbStamp(this.env);
-		if (stamp !== this.stamp) {
-			this.stamp = stamp;
-			const cache = new Map<string, string>();
-			for (const tab of this.tabs) {
-				try {
-					this.sendBacklog(tab, cache);
-				} catch {
-					tab.socket.terminate();
-				}
-			}
-		} else {
-			const updates = new Map<string, string | undefined>();
-			for (const tab of this.tabs) {
-				try {
-					const key = this.backlogKey(tab.scope);
-					if (!updates.has(key)) {
-						const data = this.backlogs.get(key)?.refresh();
-						updates.set(
-							key,
-							data ? JSON.stringify({ type: "snapshot", data } satisfies WorkspaceServerEvent) : undefined,
-						);
-					}
-					const text = updates.get(key);
-					if (text && tab.socket.readyState === WebSocket.OPEN) {
-						if (readerStalled(tab.socket)) tab.socket.terminate();
-						else tab.socket.send(text);
-					}
-				} catch {
-					tab.socket.terminate();
-				}
-			}
-		}
+		this.boards.tick();
 		const sessions = new Set([...this.tabs].flatMap((tab) => (tab.scope.session ? [tab.scope.session.id] : [])));
 		// A slow session cannot delay another session or the next database tick. Per-session refreshes stay bounded.
 		for (const id of sessions) void this.workspaceChanged(id).catch(() => undefined);
@@ -331,7 +278,7 @@ export class TabHub {
 		this.stopTimer = undefined;
 		for (const socket of this.sockets.clients) socket.terminate();
 		this.pending.clear();
-		this.backlogs.clear();
+		this.boards.clear();
 		this.sockets.close();
 	}
 }

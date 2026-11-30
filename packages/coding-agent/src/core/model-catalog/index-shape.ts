@@ -126,18 +126,33 @@ function field<K extends string, V>(key: K, value: V | undefined): { [P in K]?: 
 	return value === undefined ? {} : ({ [key]: value } as { [P in K]?: V });
 }
 
+/**
+ * Whether every rate of a listed price (its tiers' too) is a price: a finite number, never negative. A listing with a
+ * negative rate is malformed, so it has no price at all; a zero is the listing's (merge decides what it may replace).
+ */
+export function isPrice(cost: NonNullable<CatalogModel["cost"]>): boolean {
+	const rates = [cost, ...(cost.tiers ?? [])].flatMap(({ input, output, cacheRead, cacheWrite }) => [
+		input,
+		output,
+		cacheRead ?? 0,
+		cacheWrite ?? 0,
+	]);
+	return rates.every((rate) => Number.isFinite(rate) && rate >= 0);
+}
+
 function price(raw: Partial<ModelsDevModel>): CatalogModel["cost"] {
 	const cost = isRecord(raw.cost) ? raw.cost : undefined;
 	const input = finite(cost?.input);
 	const output = finite(cost?.output);
 	if (!cost || input === undefined || output === undefined) return undefined;
-	return {
+	const listed: NonNullable<CatalogModel["cost"]> = {
 		input,
 		output,
 		...field("cacheRead", finite(cost.cache_read)),
 		...field("cacheWrite", finite(cost.cache_write)),
 		...field("tiers", Array.isArray(cost.tiers) ? getModelsDevCost(raw.cost).tiers : undefined),
 	};
+	return isPrice(listed) ? listed : undefined;
 }
 
 function entry(raw: Partial<ModelsDevModel>): CatalogModel {
@@ -215,7 +230,9 @@ export function lookup(catalog: Catalog | undefined, provider: string, id: strin
  * model (an Ollama `gpt-oss:20b`, priced 0 by Octocode) must not borrow a cloud price through its bare id.
  */
 export function listedCost(catalog: Catalog | undefined, provider: string, id: string): CatalogModel["cost"] {
-	return catalog?.providers?.includes(provider) ? lookup(catalog, provider, id)?.cost : undefined;
+	const cost = catalog?.providers?.includes(provider) ? lookup(catalog, provider, id)?.cost : undefined;
+	// An index saved by an earlier Octocode may hold a negative rate: it is no price.
+	return cost && isPrice(cost) ? cost : undefined;
 }
 
 /** `provider`'s listing as entries by id; undefined when models.dev lists no such provider or the index predates listings. */

@@ -16,7 +16,7 @@ const COLUMN_HINTS: Record<BoardColumnKey, string> = {
 	done: "Finished work and recorded results",
 };
 /** Done shows its newest cards; older ones fold behind a button so a long history does not stretch the board. */
-export const DONE_SHOWN = 20;
+const DONE_SHOWN = 20;
 
 /** The `limit` newest done cards (by completion), in the column's order; every card when fewer. */
 function newestDone(items: readonly SnapshotItem[], limit: number): SnapshotItem[] {

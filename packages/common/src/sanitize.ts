@@ -24,20 +24,21 @@ const BIDI_FORMATTING = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u206f]/gu;
  * Invisible characters that can smuggle text past a reader: Unicode tags (U+E0000–E007F), zero-width space and
  * non-joiner, word joiner and invisible operators (U+2060–2064), the soft hyphen (U+00AD), the combining grapheme joiner
  * (U+034F), the Khmer inherent vowels (U+17B4–17B5), the Mongolian free variation selectors and vowel separator
- * (U+180B–180E), the braille blank (U+2800), the Hangul fillers (U+3164, U+FFA0), the BOM, a zero-width joiner unless it
+ * (U+180B–180E), the braille blank (U+2800), the Hangul fillers (U+3164, U+FFA0), the BOM, the Kitty image placeholder
+ * (U+10EEEE: under tmux a terminal draws a row of them as an image), a zero-width joiner unless it
  * joins two emoji (👩‍💻 keeps its ZWJ), and a variation selector (U+FE00–FE0F, U+E0100–E01EF) unless it directly follows
  * a character it is meant to modify (an emoji, a Han ideograph, a digit, `#` or `*`): a run of them hides data.
  */
 const INVISIBLE =
 	// biome-ignore lint/suspicious/noMisleadingCharacterClass: Intentional literal fixture or exact Unicode character matching.
 	// oxlint-disable-next-line no-misleading-character-class -- each escaped code point (combining marks, selectors, skin tones) is matched on its own; still reported with the u and v flags
-	/[\u00ad\u034f\u17b4\u17b5\u180b-\u180e\u200b\u200c\u2060-\u2064\u2800\u3164\uffa0\ufeff\u{e0000}-\u{e007f}]|(?<![\p{Extended_Pictographic}\p{Script=Han}\p{Nd}#*\u{1f3fb}-\u{1f3ff}])[\ufe00-\ufe0f\u{e0100}-\u{e01ef}]|(?<!\p{Extended_Pictographic}[\u{1f3fb}-\u{1f3ff}\ufe0f]?)\u200d|\u200d(?!\p{Extended_Pictographic})/gu;
+	/[\u00ad\u034f\u17b4\u17b5\u180b-\u180e\u200b\u200c\u2060-\u2064\u2800\u3164\uffa0\ufeff\u{e0000}-\u{e007f}\u{10eeee}]|(?<![\p{Extended_Pictographic}\p{Script=Han}\p{Nd}#*\u{1f3fb}-\u{1f3ff}])[\ufe00-\ufe0f\u{e0100}-\u{e01ef}]|(?<!\p{Extended_Pictographic}[\u{1f3fb}-\u{1f3ff}\ufe0f]?)\u200d|\u200d(?!\p{Extended_Pictographic})/gu;
 
 /** Anything `sanitizeTerminalText` or `visibleControls` may change: most output holds none of it. */
 const NEEDS_CLEANING =
 	// biome-ignore lint/suspicious/noMisleadingCharacterClass: Intentional literal fixture or exact Unicode character matching.
 	// oxlint-disable-next-line no-misleading-character-class -- each escaped code point (combining marks, selectors, skin tones) is matched on its own; still reported with the u and v flags
-	/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u034f\u061c\u17b4\u17b5\u180b-\u180e\u200b-\u200f\u202a-\u202e\u2028\u2029\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\uffa0\ufeff\u{e0000}-\u{e007f}\u{e0100}-\u{e01ef}]/u;
+	/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u034f\u061c\u17b4\u17b5\u180b-\u180e\u200b-\u200f\u202a-\u202e\u2028\u2029\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\uffa0\ufeff\u{e0000}-\u{e007f}\u{e0100}-\u{e01ef}\u{10eeee}]/u;
 /**
  * Every character `visibleControls` makes visible: the controls (a CR not followed by LF; CRLF stays), bidi formatting,
  * invisible characters and line/paragraph separators.

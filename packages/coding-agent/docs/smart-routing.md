@@ -37,7 +37,7 @@ A model with an unknown context window is used only when no model with a known w
 
 ### Billing
 
-Providers without declared plan facts count as per-token. A plan model costs nothing per request and ranks first. After the session has used a plan model, per-token models stay excluded unless `allowPlanToMeteredEscalation` is set in global settings, so a plan outage never turns into a silent bill; the router retries the plan model instead. Project and per-run settings cannot enable this escalation.
+Providers without declared plan facts count as per-token. A plan model costs nothing per request and ranks first. A per-token model with no known price (every rate zero, as for a router that bills whichever model it picks, or a catalog gap) is unknown, not free: it ranks after every priced model. A model served from this machine (a loopback base URL) may really cost nothing and ranks by its price. A subagent of a plan-billed session stays on plan models in the same way. After the session has used a plan model, per-token models stay excluded unless `allowPlanToMeteredEscalation` is set in global settings, so a plan outage never turns into a silent bill; the router retries the plan model instead. Project and per-run settings cannot enable this escalation.
 
 ### Task difficulty and effort
 

@@ -11,6 +11,7 @@ Permission modes decide what Octocode asks before an action; they do not limit w
 | A subagent's shell commands                                   | the same as `bash` commands; each child reads the same global setting     | The policy follows the child's role: read-only and isolated children write less ([policy](#the-policy))                   |
 | Command hooks                                                 | the hook entry sets `"sandbox": true`, whatever `sandbox.mode` says       | Not started where the sandbox cannot start, nor for a PowerShell hook; the hook counts as failed and `failClosed` decides |
 | Stdio MCP servers                                             | the server entry sets `"sandbox": true`, whatever `sandbox.mode` says     | Not started where the sandbox cannot start                                                                                |
+| The [`codemode`](tools.md#codemode) script runner             | always, whatever `sandbox.mode` says                                      | Writes nothing and reads only its own install: no home folder, no workspace. A script's `bash` calls are sandboxed as `bash` commands |
 
 Opted-in hooks and MCP servers get the same policy as a `bash` command started in their folder and never run unsandboxed. Before a session starts, nothing can answer a network question, so an opted-in server started then reaches loopback only.
 

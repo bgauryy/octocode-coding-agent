@@ -2,10 +2,27 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type * as ConfigModule from "../../src/config.ts";
 import { SettingsManager } from "../../src/core/settings-manager.ts";
 import { resolveAgents } from "../../src/octocode/harness-agents/resolve.ts";
 import { childCatalog, childMcpDefer, generalServers } from "../../src/octocode/subagents/general-defaults.ts";
 import { GENERAL_PROFILE, loadProfiles, profileTools } from "../../src/octocode/subagents/profiles.ts";
+
+// The public skill collection comes from the installed `octocode-mcp` package, so its contents differ per machine.
+// The test pins a collection of its own; every other skill source is native to the repo or lives under the temp root.
+const PINNED_COLLECTION = [
+	"octocode-clean-agentic-code",
+	"octocode-debugging",
+	"octocode-documentation",
+	"octocode-engineer",
+	"octocode-research",
+	"octocode-test-plan",
+];
+const pinned = vi.hoisted(() => ({ dir: undefined as string | undefined }));
+vi.mock("../../src/config.ts", async (importOriginal) => ({
+	...(await importOriginal<typeof ConfigModule>()),
+	getOctocodeSkillsDir: () => pinned.dir,
+}));
 
 const GOLDEN = path.join(import.meta.dirname, "fixtures", "bundled-agents.golden.json");
 
@@ -13,6 +30,14 @@ let root: string;
 beforeEach(() => {
 	root = fs.mkdtempSync(path.join(os.tmpdir(), "harness-shadow-"));
 	fs.mkdirSync(path.join(root, "work"), { recursive: true });
+	pinned.dir = path.join(root, "collection");
+	for (const name of PINNED_COLLECTION) {
+		fs.mkdirSync(path.join(pinned.dir, name), { recursive: true });
+		fs.writeFileSync(
+			path.join(pinned.dir, name, "SKILL.md"),
+			`---\nname: ${name}\ndescription: Pinned stand-in for ${name}.\n---\n\n# ${name}\n`,
+		);
+	}
 	vi.stubEnv("OCTOCODE_OFFLINE", "1");
 });
 afterEach(() => {

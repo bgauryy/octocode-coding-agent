@@ -6,7 +6,9 @@ import { beforeEach, expect, it, vi } from "vitest";
 import type { DocSummary } from "@octocodeai/octocode-contracts/docs";
 import { DocsView } from "../src/app/live/DocsView.tsx";
 import { indexBacklog } from "../src/app/model/backlog.ts";
-import { diagramLabel, filterDocs, groupDocs, splitBacklogRefs } from "../src/app/model/docs.ts";
+import type { SnapshotItem } from "@octocodeai/octocode-contracts/snapshot";
+import { ItemDetail } from "../src/app/features/ItemDetail.tsx";
+import { agentDocHref, diagramLabel, filterDocs, groupDocs, splitBacklogRefs } from "../src/app/model/docs.ts";
 import { snapshotItem } from "./helpers.ts";
 
 const { docs, docFile, mermaidScript, mermaid, loadMermaid, live } = vi.hoisted(() => {
@@ -138,6 +140,42 @@ it("shows the source when the renderer cannot be loaded, and never loads it for 
 	render(<Harness start={{ path: rfc.path }} />);
 	expect((await screen.findByRole("alert")).textContent).toContain("Could not load the diagram renderer");
 	expect(document.querySelector(".diagram-source")!.textContent).toContain("graph TD");
+});
+
+it("lists the other documents of a report folder beside the open one", async () => {
+	const appendix: DocSummary = { ...rfc, path: "octocode-rfc-generator/voice/appendix.md", title: "Appendix" };
+	docs.mockResolvedValue({ docs: [audit, rfc, appendix], truncated: false, tmp: false });
+	docFile.mockResolvedValue({ path: rfc.path, markdown: "# Voice" });
+	render(<Harness start={{ path: rfc.path }} />);
+	const nav = await screen.findByRole("navigation", { name: "Report documents" });
+	expect(screen.getByRole("link", { name: "RFC.md" })).toHaveAttribute("aria-current", "page");
+	await userEvent.click(screen.getByRole("link", { name: "appendix.md" }));
+	await waitFor(() => expect(docFile).toHaveBeenLastCalledWith(appendix.path, false, expect.anything()));
+	expect(nav.textContent).not.toContain("findings.md");
+});
+
+it("opens a linked .octocode/agent document in Docs, and a report folder as a filtered list", () => {
+	expect(agentDocHref(".octocode/agent/octocode-rfc-generator/voice/RFC.md")).toBe(
+		"#docs?path=octocode-rfc-generator%2Fvoice%2FRFC.md",
+	);
+	expect(agentDocHref("/repo/.octocode/agent/octocode-research/callers/brief.md")).toBe(
+		"#docs?path=octocode-research%2Fcallers%2Fbrief.md",
+	);
+	expect(agentDocHref("./.octocode/agent/octocode-brainstorming/angles/")).toBe(
+		"#docs?q=octocode-brainstorming%2Fangles%2F",
+	);
+	expect(agentDocHref(".octocode/agent/tmp/notes.md")).toBe("#docs?path=tmp%2Fnotes.md&tmp=1");
+	expect(agentDocHref("src/app/App.tsx")).toBeUndefined();
+	expect(agentDocHref(".octocode/agent/../secrets.md")).toBeUndefined();
+	const reportPath = ".octocode/agent/octocode-rfc-generator/voice/RFC.md";
+	const item: SnapshotItem = snapshotItem("B1", {
+		links: [{ relation: "derived_from", target: { resource: "files", repositoryKey: "repo", path: reportPath } }],
+	});
+	render(<ItemDetail item={item} index={index} onClose={() => {}} reportHref={agentDocHref} />);
+	expect(screen.getByRole("link", { name: new RegExp(reportPath.replaceAll(".", "\\.")) })).toHaveAttribute(
+		"href",
+		"#docs?path=octocode-rfc-generator%2Fvoice%2FRFC.md",
+	);
 });
 
 it("filters, groups, splits ids and labels diagrams", () => {

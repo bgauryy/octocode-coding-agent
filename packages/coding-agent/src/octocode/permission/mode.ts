@@ -24,11 +24,12 @@ export const runsUnasked = (mode: PermissionMode): boolean => mode === "full" ||
 export const actionWhy = (action: ActionClass): string => MATRIX[action].why;
 
 /**
- * Reasons tighten a call. They are not action classes and never a session grant. A provenance hit, a hook ask and a
- * profile that declares permissions ask in manual and workspace; full runs them and records the reason; so does a read of Octocode's credential store (`credential.read`). A source policy's
- * ask, an agent's save of a global or pinned memory, and a read of another tool's credential store (`credential.vendor`,
- * which comes with `credential.read`) ask in every mode: the one exception to "full asks nothing" among reads, since
- * those tokens are another program's sign-in. A reason forces
+ * Reasons tighten a call. They are not action classes and never a session grant. A provenance hit and a profile that
+ * declares permissions ask in manual and workspace; full runs them and records the reason (a provenance hit on a
+ * destructive or exfiltrating call still asks: `PROVENANCE_ASKS_IN_FULL`); so does a read of Octocode's credential store
+ * (`credential.read`). A hook's ask, a source policy's ask, an agent's save of a global or pinned memory, and a read of
+ * another tool's credential store (`credential.vendor`, which comes with `credential.read`) ask in every mode but
+ * bypass: a hook or a rule that asks is a request for a person's yes, and those tokens are another program's sign-in. A reason forces
  * one ask on the call's effect. It does not replace that effect, and a session grant of the effect does not answer it.
  */
 export const ASK_REASONS = [
@@ -49,14 +50,30 @@ const REASON_RULES: Record<AskReason, [Rule, Rule, Rule]> = {
 	"memory.wide": ["ask", "ask", "ask"],
 	"credential.read": ["ask", "ask", "allow"],
 	"credential.vendor": ["ask", "ask", "ask"],
-	"hook.ask": ["ask", "ask", "allow"],
+	"hook.ask": ["ask", "ask", "ask"],
 	provenance: ["ask", "ask", "allow"],
 	"profile.permissions": ["ask", "ask", "allow"],
 };
 
-/** Whether `reason` forces an ask in `mode`. */
-export function reasonAsks(mode: PermissionMode, reason: AskReason): boolean {
-	return mode !== "bypass" && REASON_RULES[reason][PERMISSION_MODES.indexOf(mode)] === "ask";
+/**
+ * Effects a provenance hit asks about even in `full`: text from outside the workspace reaching a call that destroys
+ * data or moves it out of the user's reach. `full` runs injected text everywhere else and records it; here a yes is the
+ * last line between a hostile page and the user's files or secrets. `bypass` still runs them.
+ */
+const PROVENANCE_ASKS_IN_FULL: ReadonlySet<ActionClass> = new Set([
+	"shell.destructive",
+	"mcp.destructive",
+	"file.outside",
+	"upload.outside",
+	"message.external",
+]);
+
+/** Whether `reason` forces an ask in `mode` for a call whose effects are `classes`. */
+export function reasonAsks(mode: PermissionMode, reason: AskReason, classes: readonly ActionClass[] = []): boolean {
+	if (mode === "bypass") return false;
+	if (reason === "provenance" && mode === "full" && classes.some((each) => PROVENANCE_ASKS_IN_FULL.has(each)))
+		return true;
+	return REASON_RULES[reason][PERMISSION_MODES.indexOf(mode)] === "ask";
 }
 
 /** The least permissive mode in which none of `reasons` ask: full. */

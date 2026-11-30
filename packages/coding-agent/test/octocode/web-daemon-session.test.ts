@@ -11,6 +11,7 @@ import type { WorkspaceRuntime } from "../../src/octocode/workspace/runtime.ts";
 import { webCommand } from "../../src/octocode/workspace/command.ts";
 import { fakeCtx, fakeHost } from "./fake-host.ts";
 import { fakeSession, isolatedEnv } from "./web-daemon-fixture.ts";
+import { followDoor } from "./launch-door-helper.ts";
 
 const entry = fileURLToPath(new URL("../../src/octocode/web-daemon/entry.ts", import.meta.url));
 const resolver = pathToFileURL(fileURLToPath(new URL("../../scripts/source-resolver.ts", import.meta.url))).href;
@@ -122,17 +123,17 @@ describe("/web with the daemon", () => {
 		const launch = new URLSearchParams(new URL(record.url).hash.slice(1)).get("access")!;
 		expect(opened[0]).not.toContain(launch);
 		const door = await fetch(opened[0], { redirect: "manual" });
-		expect(door.status).toBe(303);
+		expect(door.status).toBe(200);
 		expect((await fetch(opened[0], { redirect: "manual" })).status).toBe(401);
-		const url = new URL(door.headers.get("location")!, new URL(record.url).origin);
+		const { to: url, access } = await followDoor(door);
 		expect(url.origin).toBe(new URL(record.url).origin);
 		expect(url.pathname).toBe("/");
 		expect(url.searchParams.get("s")).toBe(id);
-		const fragment = new URLSearchParams(url.hash.slice(1));
-		expect(fragment.get("view")).toBe("board");
-		expect(fragment.get("access")).toBe(new URLSearchParams(new URL(record.url).hash.slice(1)).get("access"));
+		expect(url.hash).toBe("#board");
+		expect(url.href).not.toContain(launch);
+		expect(access).toBe(launch);
 		const sessions = await fetch(url.origin + "/api/sessions", {
-			headers: { Authorization: `Bearer ${fragment.get("access")}` },
+			headers: { Authorization: `Bearer ${access}` },
 		});
 		expect((await sessions.json()).sessions).toEqual([expect.objectContaining({ id, attached: true })]);
 		// A second /web reuses the same daemon.

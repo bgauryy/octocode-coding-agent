@@ -50,11 +50,12 @@ interface BashSpawnContext {
 type BashSpawnHook = (context: BashSpawnContext) => BashSpawnContext;
 
 /**
- * The environment a bash command runs with: the shell environment, with the OCTOCODE_* session variables set from `ctx`
- * and never inherited from the parent process.
+ * The environment a bash command runs with: the shell environment of the session's folder (`ctx.cwd`, else `cwd`: its
+ * project's models.json names keys too), with the OCTOCODE_* session variables set from `ctx` and never inherited from
+ * the parent process.
  */
-export function bashSessionEnv(ctx: FeatureContext | undefined): NodeJS.ProcessEnv {
-	const env = { ...getShellEnv() };
+export function bashSessionEnv(ctx: FeatureContext | undefined, cwd?: string): NodeJS.ProcessEnv {
+	const env = { ...getShellEnv(ctx?.cwd ?? cwd) };
 	delete env.OCTOCODE_SESSION_ID;
 	delete env.OCTOCODE_SESSION_FILE;
 	delete env.OCTOCODE_PROVIDER;

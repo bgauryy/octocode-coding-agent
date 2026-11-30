@@ -1,7 +1,11 @@
 import type { ImageProtocol } from "../terminal-image/types.ts";
 import { getKittyImagePlacementRows } from "../terminal-image/kitty-metadata.ts";
 import { deleteAllKittyPlacements, isImageLine } from "../terminal-image.ts";
-import { BEGIN_SYNCHRONIZED_OUTPUT, END_SYNCHRONIZED_OUTPUT } from "../terminal/sequences.ts";
+import {
+	BEGIN_SYNCHRONIZED_OUTPUT,
+	END_SYNCHRONIZED_OUTPUT,
+	FORCED_EXIT_SEQUENCE_RESET,
+} from "../terminal/sequences.ts";
 import { DISABLE_AUTOWRAP, DISABLE_MOUSE, ENABLE_AUTOWRAP, EXIT_ALT_SCREEN } from "./constants.ts";
 import { mapRowsReusing } from "../tui/row-arrays.ts";
 import { eraseAndWriteRow } from "../tui/row-text.ts";
@@ -270,9 +274,12 @@ export function buildAltScreenStop(deleteImages: string, mouseEnabled: boolean):
 	return `${BEGIN_SYNCHRONIZED_OUTPUT}${deleteImages}${mouseEnabled ? DISABLE_MOUSE : ""}${ENABLE_AUTOWRAP}${END_SYNCHRONIZED_OUTPUT}`;
 }
 
-/** What a process that ends without stopping the UI must still write: mouse off, autowrap on, leave the alternate screen, show the cursor. */
+/**
+ * What a process that ends without stopping the UI must still write: any sequence a cut-off frame left open ended, mouse
+ * off, autowrap on, leave the alternate screen, show the cursor.
+ */
 export function buildAltScreenForcedExit(mouseEnabled: boolean): string {
-	return `${mouseEnabled ? DISABLE_MOUSE : ""}${ENABLE_AUTOWRAP}${EXIT_ALT_SCREEN}\x1b[?25h`;
+	return `${FORCED_EXIT_SEQUENCE_RESET}${mouseEnabled ? DISABLE_MOUSE : ""}${ENABLE_AUTOWRAP}${EXIT_ALT_SCREEN}\x1b[?25h`;
 }
 
 /** Leave the alternate screen and print the final document into the normal screen's scrollback. */

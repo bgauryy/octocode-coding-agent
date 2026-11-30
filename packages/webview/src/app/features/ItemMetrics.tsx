@@ -49,7 +49,7 @@ export function ItemBadges({ item: it, now }: { item: SnapshotItem; now: number 
 }
 
 /** A thin bar and `3/5`: the steps done of those not dropped. */
-export function StepProgress({ item }: { item: SnapshotItem }) {
+function StepProgress({ item }: { item: SnapshotItem }) {
 	const steps = stepProgress(item);
 	if (!steps) return null;
 	return (
@@ -154,7 +154,7 @@ export function TimeAndSpend({ item, now }: { item: SnapshotItem; now: number })
 					))}
 				</ul>
 			)}
-			{(spend || metrics?.shared) && (
+			{(spend ?? metrics?.shared) && (
 				<p className="spend-line">
 					{spend ? (
 						<span title={spendTitle(spend)}>

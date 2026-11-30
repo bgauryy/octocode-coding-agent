@@ -19,11 +19,12 @@ export function BacklogFilters({ index, params, setParams, shown }: ViewProps & 
 		tag = "",
 		sort = "",
 		closed = "",
+		attention = "",
 	} = params;
 	const assignees = useMemo(() => distinct(index.items, (item) => (item.assignee ? [item.assignee] : [])), [index]);
 	const tags = useMemo(() => distinct(index.items, (item) => item.tags), [index]);
 	const update = (patch: Record<string, string>) =>
-		setParams(compact({ q, p, type, ready, blocked, state, assignee, tag, sort, closed, ...patch }));
+		setParams(compact({ q, p, type, ready, blocked, state, assignee, tag, sort, closed, attention, ...patch }));
 	return (
 		<Toolbar label="Board filters">
 			<SearchField
@@ -55,12 +56,21 @@ export function BacklogFilters({ index, params, setParams, shown }: ViewProps & 
 			<Button
 				size="sm"
 				className="toggle"
+				aria-pressed={attention === "1"}
+				title="Stale claims, and open items with no update for a while"
+				onClick={() => update({ attention: attention ? "" : "1" })}
+			>
+				Needs attention
+			</Button>
+			<Button
+				size="sm"
+				className="toggle"
 				aria-pressed={closed === "show"}
 				onClick={() => update({ closed: closed ? "" : "show" })}
 			>
 				Show closed
 			</Button>
-			{Boolean(q || p || type || ready || blocked || state || assignee || tag) && (
+			{Boolean(q || p || type || ready || blocked || state || assignee || tag || attention) && (
 				<Button
 					variant="ghost"
 					size="sm"

@@ -126,6 +126,38 @@ describe("item usage", () => {
 	});
 });
 
+describe("batched reads", () => {
+	it("return what the per-item reads return, keyed by item, without creating tables", () => {
+		const before = agent.db.prepare("SELECT count(*) AS n FROM sqlite_schema").get()!.n;
+		expect(itemMetrics.bySessionFor(agent.db, "w1", [1, 2])).toEqual(new Map());
+		expect(itemMetrics.byTaskFor(agent.db, "w1", [1, 2])).toEqual(new Map());
+		expect(itemMetrics.spansFor(agent.db, [1, 2])).toEqual(new Map());
+		expect(agent.db.prepare("SELECT count(*) AS n FROM sqlite_schema").get()!.n).toBe(before);
+
+		itemMetrics.ensure(agent.db);
+		const ids = [item(1, 1000), item(2, 1000), item(3, 1000)];
+		move(ids[0] ?? 0, "ongoing", "s1", 2000);
+		itemMetrics.add(agent.db, [
+			usage({ taskSeq: 4 }),
+			usage({ taskSeq: 5, sessionId: "s2", cost: 1 }),
+			usage({ itemSeq: 2, cost: 7 }),
+			usage({ itemSeq: 0, basis: "unattributed", held: "B1", cost: 9 }),
+		]);
+		const seqs = [1, 2, 3];
+		const sessions = itemMetrics.bySessionFor(agent.db, "w1", seqs);
+		const tasks = itemMetrics.byTaskFor(agent.db, "w1", seqs);
+		const spans = itemMetrics.spansFor(agent.db, ids);
+		for (const [index, seq] of seqs.entries()) {
+			const id = ids[index] ?? 0;
+			expect(sessions.get(seq) ?? new Map()).toEqual(itemMetrics.bySession(agent.db, "w1", seq));
+			expect(tasks.get(seq) ?? new Map()).toEqual(itemMetrics.byTask(agent.db, "w1", seq));
+			expect(spans.get(id) ?? []).toEqual(itemMetrics.spans(agent.db, id));
+		}
+		expect(sessions.has(3)).toBe(false);
+		expect(sessions.has(0)).toBe(false);
+	});
+});
+
 describe("agent runs for an item", () => {
 	const run = (id: string, over: Record<string, string | number | null> = {}) => {
 		const row = {
@@ -164,6 +196,17 @@ describe("agent runs for an item", () => {
 		expect(ended).toMatchObject({ runId: "old", cost: 0.5 });
 		expect(ended?.live).toBeUndefined();
 		expect(agentRuns.forSessions(agent.db, "w1", ["old-s"]).map((each) => each.runId)).toEqual(["old"]);
+	});
+
+	it("reads the runs of many items at once, the same as one item at a time", () => {
+		run("a", { backlog_seq: 1, started_at: 1000 });
+		run("b", { backlog_seq: 1, started_at: 3000, ended_at: 4000 });
+		run("c", { backlog_seq: 2, started_at: 2000, ended_at: 2500 });
+		member("a", 0.3);
+		const batched = agentRuns.forItems(agent.db, "w1", [1, 2, 3]);
+		for (const seq of [1, 2, 3]) expect(batched.get(seq) ?? []).toEqual(agentRuns.forItem(agent.db, "w1", seq));
+		expect(batched.get(1)?.map((each) => each.runId)).toEqual(["b", "a"]);
+		expect(batched.has(3)).toBe(false);
 	});
 
 	it("leaves a deleted run's spend on its item, once, when retention deletes it", () => {

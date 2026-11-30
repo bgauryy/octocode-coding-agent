@@ -12,11 +12,13 @@ import { DaemonHealthSchema, DaemonStatusSchema } from "@octocodeai/octocode-con
 import { Value } from "typebox/value";
 import { mermaidScript } from "@octocodeai/octocode-webview";
 import { sharedAgentDb } from "../../src/storage/database.ts";
+import { workspaces } from "../../../db/src/api.ts";
 import { startAttachServer, type AttachEndpoint } from "../../src/octocode/web-daemon/attach-server.ts";
 import { daemonPage } from "../../src/octocode/web-daemon/build.ts";
 import { LaunchCodes } from "../../src/octocode/web-daemon/launch-code.ts";
 import { startDaemonServer, type DaemonServer } from "../../src/octocode/web-daemon/server.ts";
 import { fakeSession, frame, isolatedEnv } from "./web-daemon-fixture.ts";
+import { followDoor } from "./launch-door-helper.ts";
 
 const cleanup: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
@@ -118,7 +120,7 @@ describe("daemon HTTP rules", () => {
 		expect((await get(`/api/sessions`, { headers: { Authorization: `Basic ${server.token}` } })).status).toBe(401);
 	});
 
-	it("opens the page once from a code the launch token alone can issue, with the token only in the redirect's fragment", async () => {
+	it("opens the page once from a code the launch token alone can issue, handing the token over in session storage", async () => {
 		const { get, authed, server, origin } = await daemon();
 		expect((await get("/api/admin/launch-code", { method: "POST" })).status).toBe(401);
 		expect(
@@ -132,12 +134,13 @@ describe("daemon HTTP rules", () => {
 		const { code } = (await (await authed("/api/admin/launch-code", { method: "POST" })).json()) as { code: string };
 		expect(code).not.toContain(server.token);
 		const door = await fetch(`${origin}/open/${code}?s=sess-1&view=activity`, { redirect: "manual" });
-		expect(door.status).toBe(303);
+		expect(door.status).toBe(200);
 		expect(door.headers.get("cache-control")).toBe("no-store");
-		const target = new URL(door.headers.get("location")!, origin);
+		const { to: target, access } = await followDoor(door);
+		expect(target.origin).toBe(origin);
 		expect(target.pathname + target.search).toBe("/?s=sess-1");
-		expect(new URLSearchParams(target.hash.slice(1)).get("access")).toBe(server.token);
-		expect(new URLSearchParams(target.hash.slice(1)).get("view")).toBe("activity");
+		expect(access).toBe(server.token);
+		expect(target.hash).toBe("#activity");
 		// Used once, it is gone; a made-up one never worked.
 		expect((await fetch(`${origin}/open/${code}`, { redirect: "manual" })).status).toBe(401);
 		expect((await fetch(`${origin}/open/nope`, { redirect: "manual" })).status).toBe(401);
@@ -145,16 +148,19 @@ describe("daemon HTTP rules", () => {
 
 	it("ignores a session or view in the door's query that a page should not be given", async () => {
 		const { authed, origin } = await daemon();
-		const { code } = (await (await authed("/api/admin/launch-code", { method: "POST" })).json()) as { code: string };
-		const door = await fetch(
-			`${origin}/open/${code}?s=${encodeURIComponent('"><x')}&view=${encodeURIComponent("a&b")}`,
-			{
+		const door = async () => {
+			const { code } = (await (await authed("/api/admin/launch-code", { method: "POST" })).json()) as { code: string };
+			return fetch(`${origin}/open/${code}?s=${encodeURIComponent('"><x')}&view=${encodeURIComponent("a&b")}`, {
 				redirect: "manual",
-			},
-		);
-		const target = new URL(door.headers.get("location")!, origin);
+			});
+		};
+		const { to: target } = await followDoor(await door());
 		expect(target.search).toBe("");
-		expect(new URLSearchParams(target.hash.slice(1)).get("view")).toBeNull();
+		expect(target.hash).toBe("#board");
+		// A browser with blocked storage gets the token in the fragment, and still no session or view it should not have.
+		const { to: fallback } = await followDoor(await door(), { blockedStorage: true });
+		expect(fallback.search).toBe("");
+		expect(new URLSearchParams(fallback.hash.slice(1)).get("view")).toBeNull();
 	});
 
 	it("ends a code nobody used", () => {
@@ -221,6 +227,35 @@ describe("daemon HTTP rules", () => {
 		expect(drained()).toBe(1);
 	});
 
+	it("serves the same page bytes for workspace and settings paths, for any id and without a token", async () => {
+		const { get } = await daemon();
+		const home = await (await get("/")).text();
+		for (const path of ["/w", "/w/", `/w/${REPO_KEY}/`, "/w/not-registered/", "/w/x/s/y/", "/settings"]) {
+			const page = await get(path);
+			expect(page.status, path).toBe(200);
+			expect(page.headers.get("content-security-policy"), path).toMatch(/default-src 'none'/);
+			expect(await page.text(), path).toBe(home);
+		}
+		for (const path of ["/wx", "/settings/x", "/w/../api/sessions"])
+			expect((await get(path)).status, path).not.toBe(200);
+	});
+
+	it("answers 404 for an unregistered workspace on the API and the socket", async () => {
+		const { authed, origin, server } = await daemon();
+		const unknown = "0b5f1f2e-0000-4000-8000-000000000000";
+		for (const route of [`/r/${unknown}/api/backlogs`, `/r/${unknown}/api/reports`])
+			expect((await authed(route)).status, route).toBe(404);
+		const status = await new Promise<number>((resolve) => {
+			const socket = new WebSocket(`ws://127.0.0.1:${server.port}/r/${unknown}/api/backlogs/live`, {
+				headers: { Origin: origin },
+			});
+			socket.on("unexpected-response", (_request, response) => resolve(response.statusCode ?? 0));
+			socket.on("open", () => resolve(101));
+			socket.on("error", () => undefined);
+		});
+		expect(status).toBe(404);
+	});
+
 	it("names no path in any route: unknown scopes and traversal are 404", async () => {
 		const { authed } = await daemon();
 		for (const route of [
@@ -269,6 +304,43 @@ describe("daemon with attached sessions and repositories", () => {
 		]);
 		const repos = await (await authed("/api/repos")).json();
 		expect(repos.repos).toEqual([expect.objectContaining({ id: REPO_KEY, name: "demo", sessions: 1 })]);
+	});
+
+	it("names the workspace in every board snapshot, over HTTP and the socket", async () => {
+		const { authed, server, origin } = await attached();
+		expect((await (await authed(`/r/${REPO_KEY}/api/backlogs`)).json()).workspaceId).toBe(REPO_KEY);
+		expect((await (await authed("/s/sess-1/api/backlogs")).json()).workspaceId).toBe(REPO_KEY);
+		const socket = new WebSocket(`ws://127.0.0.1:${server.port}/r/${REPO_KEY}/api/backlogs/live`, {
+			headers: { Origin: origin },
+		});
+		cleanup.push(() => socket.terminate());
+		const snapshot = new Promise<any>((resolve) =>
+			socket.on("message", (data) => {
+				const packet = JSON.parse(String(data));
+				if (packet.type === "snapshot") resolve(packet.data);
+			}),
+		);
+		await new Promise<void>((resolve) => socket.on("open", () => resolve()));
+		socket.send(JSON.stringify({ token: server.token, protocolVersion: 1 }));
+		expect((await snapshot).workspaceId).toBe(REPO_KEY);
+	});
+
+	it("groups worktrees of one repository under its main checkout, with no path in the list", async () => {
+		const { authed, env } = await attached();
+		const db = sharedAgentDb(env).db;
+		const commonDir = "/work/demo/.git";
+		const main = { id: "aaaaaaaa-0000-4000-8000-000000000001", name: "main", root: "/work/main", binding: "m" };
+		const tree = { id: "aaaaaaaa-0000-4000-8000-000000000002", name: "feature", root: "/work/feature", binding: "f" };
+		workspaces.register(db, { ...tree, git: { commonDir, linkedWorktree: true } });
+		workspaces.register(db, { ...main, git: { commonDir, linkedWorktree: false } });
+		// The catalog changed: the list shows it at once.
+		const repos = (await (await authed("/api/repos")).json()).repos as Array<Record<string, unknown>>;
+		const byId = new Map(repos.map((repo) => [repo.id, repo]));
+		expect(byId.get(main.id)).toMatchObject({ group: main.id });
+		expect(byId.get(main.id)?.worktree).toBeUndefined();
+		expect(byId.get(tree.id)).toMatchObject({ group: main.id, worktree: true });
+		expect(byId.get(REPO_KEY)?.group).toBeUndefined();
+		expect(JSON.stringify(repos)).not.toContain(commonDir);
 	});
 
 	it("proxies session commands through the attach endpoint (board writes: web-daemon-board-write.test.ts)", async () => {

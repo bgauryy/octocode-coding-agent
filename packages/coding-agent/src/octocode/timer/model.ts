@@ -99,7 +99,7 @@ export function timerFields(
 			throw new Error("maxRuns counts wakes of every or of on with once: false; a listener wakes once.");
 		const timing = conditionTiming(condition);
 		const interval = every ?? (timing.watched ? timing.safetyMs : timing.pollMs) / 1000;
-		if (interval < MIN_CHECK_SECONDS) throw new Error(`every with until is at least ${MIN_CHECK_SECONDS} seconds.`);
+		if (interval < MIN_CHECK_SECONDS) throw new Error(`on: every is at least ${MIN_CHECK_SECONDS} seconds.`);
 		const deadlineAt = now + (deadline ?? DEFAULT_UNTIL_DEADLINE_SECONDS) * 1000;
 		return {
 			...base,
@@ -118,7 +118,9 @@ export function timerFields(
 	}
 	if (every !== undefined) {
 		if (every < MIN_EVERY_SECONDS)
-			throw new Error(`every is at least ${MIN_EVERY_SECONDS} seconds; to be notified of a condition, add until.`);
+			throw new Error(
+				`every is at least ${MIN_EVERY_SECONDS} seconds; to be notified of a condition, use op: on with an event.`,
+			);
 		return {
 			...base,
 			kind: "every",
@@ -128,9 +130,10 @@ export function timerFields(
 			...(deadline !== undefined ? { deadlineAt: now + deadline * 1000 } : {}),
 		};
 	}
-	if (after === undefined) throw new Error("set needs after (one wake), every (repeating) or until (a condition).");
+	if (after === undefined)
+		throw new Error("set needs after (one wake) or every (repeating); for a condition, use op: on with an event.");
 	if (input.maxRuns !== undefined || deadline !== undefined)
-		throw new Error("maxRuns and deadline bound every or until; a request with only after notifies once.");
+		throw new Error("maxRuns and deadline bound every or on; a request with only after notifies once.");
 	return { ...base, kind: "once", dueAt: now + after * 1000 };
 }
 

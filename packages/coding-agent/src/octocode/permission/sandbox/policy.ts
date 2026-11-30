@@ -21,6 +21,8 @@ export interface SandboxPolicy {
 	allowWrite: string[];
 	denyWrite: string[];
 	denyRead: string[];
+	/** Re-opens reads inside a `denyRead` region; a `denyRead` entry more specific than it stays closed. */
+	allowRead?: string[];
 }
 
 /**
@@ -72,7 +74,7 @@ const TOKEN_FOLDERS = ["web", HOME_NAMES.api, "child-credentials"];
  * `shell.unsandboxed`, which asks. Each path is listed as given and with symlinks resolved, so a linked home or agent
  * directory stays covered.
  */
-function credentialPaths(): string[] {
+export function credentialPaths(): string[] {
 	const octocodeHome = getOctocodeHome();
 	const stores = [...new Set([getAgentDir(), octocodeHome, ...getPiConfigDirs()])];
 	const paths = [
@@ -194,5 +196,26 @@ export function sandboxPolicy(cwd: string, { setting, mode, env }: SandboxContex
 		allowWrite: [...new Set([root, ...sharedWrites(env), ...git.allow])],
 		denyWrite: [...claudeDefaultDenyWrite(), ...protectedPaths(root), ...git.deny],
 		denyRead: credentialPaths(),
+	};
+}
+
+/**
+ * The `codemode` executor's policy (`native/tools/codemode/executor.ts`): it writes nothing and reads only what it
+ * needs to start, `readable` (its own install and Node's), never the credential paths. The home folder is closed, and
+ * so is the workspace unless the executor's own files live in it (a source checkout): the executor's scripts read files
+ * through the host, which checks each path, so a script that escaped the Wasm sandbox finds neither the user's files
+ * nor the workspace's here. `cwd` is the session's working folder.
+ */
+export function executorPolicy(cwd: string, readable: readonly string[]): SandboxPolicy {
+	const folder = real(path.resolve(cwd));
+	const root = workspaceRoot(folder) ?? folder;
+	const allowRead = [...new Set(readable.map((dir) => real(path.resolve(dir))))];
+	const holdsExecutor = allowRead.some((dir) => isUnderPath(dir, root) || isUnderPath(root, dir));
+	const home = os.homedir();
+	return {
+		allowWrite: [],
+		denyWrite: claudeDefaultDenyWrite(),
+		denyRead: [...new Set([...credentialPaths(), home, real(home), ...(holdsExecutor ? [] : [root])])],
+		allowRead,
 	};
 }

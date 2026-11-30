@@ -111,9 +111,9 @@ describe("ConfigView", () => {
 		expect(await screen.findByText("Trusted")).toBeInTheDocument();
 	});
 
-	it("says when there is no workspace", async () => {
+	it("says when there is no workspace, and where to choose one", async () => {
 		renderView(async () => ({ ...snapshot, workspace: undefined }));
-		expect(await screen.findByText(/No workspace selected/)).toBeInTheDocument();
+		expect(await screen.findByText(/Machine settings only\. Open a workspace with the switcher/)).toBeInTheDocument();
 	});
 
 	it("points to the terminal when no provider has a credential", async () => {

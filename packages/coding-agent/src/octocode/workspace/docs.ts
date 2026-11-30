@@ -17,8 +17,9 @@ import { redactData } from "@octocodeai/octocode-common/sanitize";
 import { AGENT_FOLDERS } from "../../storage/agent-layout.ts";
 import { workspaceAgentDir } from "../shared/home.ts";
 import { docKind, MAX_DOC_BYTES, summarize } from "./doc-summary.ts";
+import { ListStamp, notModified } from "./list-etag.ts";
 import { isSymlink } from "./reports.ts";
-import { readRepoDocFile, readRepoDocsIndex } from "./repo-docs.ts";
+import { readRepoDocFile, readRepoDocsIndex, stampRepoDocs } from "./repo-docs.ts";
 
 /**
  * Never listed as authored documents: Octocode's state and checkouts inside `.octocode/agent/`, and the repository
@@ -44,9 +45,15 @@ function skipped(top: string, includeTmp: boolean): boolean {
 	return EXCLUDED_TOP.has(top) || (SCRATCH_TOPS.has(top) && !includeTmp);
 }
 
-/** The Markdown under `.octocode/agent/` (reports, the backlog export, `MEMORY.md`) and optional scratch, newest first. Skip symbolic links. */
-export function readDocsIndex(root: string, includeTmp = false): DocsIndex {
-	const docs: DocSummary[] = [];
+interface DocsVisitor {
+	/** A listable Markdown file within the size bound. */
+	file(file: string, relative: string, stat: fs.Stats): void;
+	/** A folder the walk read. */
+	folder?(stat: fs.Stats): void;
+}
+
+/** Walks the listable Markdown under `.octocode/agent/`; true when the file bound cut the walk short. Skip symbolic links. */
+function walkDocs(root: string, includeTmp: boolean, visit: DocsVisitor): boolean {
 	let seen = 0;
 	let capped = false;
 	const walk = (directory: string, relativeDir: string, depth: number): void => {
@@ -54,6 +61,7 @@ export function readDocsIndex(root: string, includeTmp = false): DocsIndex {
 		let entries: fs.Dirent[];
 		try {
 			entries = fs.readdirSync(directory, { withFileTypes: true });
+			visit.folder?.(fs.statSync(directory));
 		} catch {
 			return;
 		}
@@ -73,17 +81,28 @@ export function readDocsIndex(root: string, includeTmp = false): DocsIndex {
 				capped = true;
 				return;
 			}
+			let stat: fs.Stats;
 			try {
-				const stat = fs.statSync(file);
-				if (stat.size > MAX_DOC_BYTES) continue;
-				const doc = summarize(file, relative, stat.size, stat.mtime);
-				if (doc) docs.push(doc);
+				stat = fs.statSync(file);
 			} catch {
 				continue;
 			}
+			if (stat.size <= MAX_DOC_BYTES) visit.file(file, relative, stat);
 		}
 	};
 	walk(workspaceAgentDir(root), "", 0);
+	return capped;
+}
+
+/** The Markdown under `.octocode/agent/` (reports, the backlog export, `MEMORY.md`) and optional scratch, newest first. Skip symbolic links. */
+export function readDocsIndex(root: string, includeTmp = false): DocsIndex {
+	const docs: DocSummary[] = [];
+	const capped = walkDocs(root, includeTmp, {
+		file(file, relative, stat) {
+			const doc = summarize(file, relative, stat.size, stat.mtime);
+			if (doc) docs.push(doc);
+		},
+	});
 	docs.sort((a, b) => (a.updated < b.updated ? 1 : a.updated > b.updated ? -1 : a.path.localeCompare(b.path)));
 	const index: DocsIndex = {
 		docs: docs.slice(0, MAX_DOCS),
@@ -126,7 +145,21 @@ export function readDocFile(root: string, relativePath: string, includeTmp = fal
 	}
 }
 
-type Reply = (status: number, body: unknown) => void;
+/**
+ * The Docs list's weak ETag, from `stat` alone: what `docsIndexWithRepo` would list changes only when a counted file,
+ * a walked folder, the scratch opt-in or the trust answer does.
+ */
+async function docsListEtag(root: string, includeTmp: boolean, trusted: boolean): Promise<string> {
+	const stamp = new ListStamp();
+	walkDocs(root, includeTmp, {
+		file: (_file, _relative, stat) => stamp.file(stat),
+		folder: (stat) => stamp.folder(stat),
+	});
+	if (trusted) await stampRepoDocs(root, stamp);
+	return stamp.etag(includeTmp ? "tmp" : "", trusted ? "repo" : "");
+}
+
+type Reply = (status: number, body: unknown, headers?: Record<string, string>) => void;
 
 /** The authored index plus, for a trusted project, its git-tracked Markdown. An untrusted project runs no git and is reported as hidden. */
 async function docsIndexWithRepo(root: string, includeTmp: boolean, trusted: boolean): Promise<DocsIndex> {
@@ -172,10 +205,18 @@ export async function handleDocsRequest(
 	}
 	const includeTmp = url.searchParams.get("tmp") === "1";
 	if (route === DOCS_ROUTES.index) {
-		const index = repoRoot
-			? await docsIndexWithRepo(repoRoot, includeTmp, trusted(repoRoot))
-			: { docs: [], truncated: false, tmp: false };
-		reply(200, redactData(index));
+		if (!repoRoot) {
+			reply(200, { docs: [], truncated: false, tmp: false });
+			return true;
+		}
+		// The tag is taken before the listing, so a change in between yields a stale tag (one more full answer), never a stale list.
+		const repoTrusted = trusted(repoRoot);
+		const etag = await docsListEtag(repoRoot, includeTmp, repoTrusted);
+		if (notModified(req, etag)) {
+			reply(304, undefined, { etag });
+			return true;
+		}
+		reply(200, redactData(await docsIndexWithRepo(repoRoot, includeTmp, repoTrusted)), { etag });
 		return true;
 	}
 	const requested = url.searchParams.get("path") ?? "";

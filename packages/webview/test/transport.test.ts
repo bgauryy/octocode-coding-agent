@@ -296,3 +296,85 @@ it("forwards a valid profiler frame to the observer and ignores a malformed one"
 	expect(observer.profiler).toHaveBeenLastCalledWith(eventsOnly);
 	client.close();
 });
+
+const board = (workspaceId?: string) => ({
+	type: "snapshot",
+	data: { repo: "r", generatedAt: 1, states: [], idleMs: 1, items: [], ...(workspaceId ? { workspaceId } : {}) },
+});
+
+it("drops a board snapshot from another workspace than the page's scope", () => {
+	vi.stubGlobal("location", { origin: "http://127.0.0.1:8080", pathname: "/w/ws-b/", search: "" });
+	const { client, observer, socket } = connection();
+	expect(socket.url).toBe("ws://127.0.0.1:8080/r/ws-b/api/backlogs/live");
+	socket.receive(board("ws-a"));
+	expect(observer.backlogs).not.toHaveBeenCalled();
+	socket.receive(board("ws-b"));
+	expect(observer.backlogs).toHaveBeenCalledTimes(1);
+	// A host from before the field sends no id: the scoped route already bound it.
+	socket.receive(board());
+	expect(observer.backlogs).toHaveBeenCalledTimes(2);
+	client.close();
+});
+
+it("keeps a session page on the workspace its first board named", () => {
+	vi.stubGlobal("location", { origin: "http://127.0.0.1:8080", pathname: "/", search: "?s=abc" });
+	const { client, observer, socket } = connection();
+	socket.receive(board("ws-a"));
+	socket.receive(board("ws-b"));
+	socket.receive(board("ws-a"));
+	expect(observer.backlogs).toHaveBeenCalledTimes(2);
+	expect(observer.backlogs.mock.calls.map(([value]) => value.workspaceId)).toEqual(["ws-a", "ws-a"]);
+	client.close();
+});
+
+it("reconnects to the scope it was opened for after the address moved to another workspace", () => {
+	const place = { origin: "http://127.0.0.1:8080", pathname: "/w/ws-a/", search: "" };
+	vi.stubGlobal("location", place);
+	const { client, socket } = connection();
+	place.pathname = "/w/ws-b/";
+	socket.close(1006);
+	vi.advanceTimersByTime(500);
+	expect(Socket.instances).toHaveLength(2);
+	expect(Socket.instances[1].url).toBe("ws://127.0.0.1:8080/r/ws-a/api/backlogs/live");
+	client.close();
+});
+
+/** A socket to a closed port: it fails before it ever opens, as the browser reports a refused connection. */
+const refuse = (socket: Socket) => socket.close(1006);
+
+it("stops reconnecting to a server that is gone and leaves the page in a final state", () => {
+	const { client, observer } = connection();
+	let attempts = 0;
+	while (attempts < 50 && Socket.instances.length > attempts) {
+		refuse(Socket.instances[attempts++]);
+		vi.advanceTimersByTime(10_000);
+	}
+	expect(attempts).toBeLessThanOrEqual(10);
+	vi.advanceTimersByTime(60 * 60_000);
+	expect(Socket.instances).toHaveLength(attempts);
+	expect(connectionTone(observer.status.mock.lastCall![0])).toBe("error");
+	expect(client.connected).toBe(false);
+	client.close();
+});
+
+it("counts only failures in a row: a server that answered starts the count again", () => {
+	const { client } = connection();
+	const failAll = (count: number) => {
+		for (let index = 0; index < count; index++) {
+			refuse(Socket.instances.at(-1)!);
+			vi.advanceTimersByTime(10_000);
+		}
+	};
+	failAll(4);
+	const reached = Socket.instances.at(-1)!;
+	reached.onopen?.();
+	reached.close(1006);
+	vi.advanceTimersByTime(10_000);
+	failAll(4);
+	const before = Socket.instances.length;
+	vi.advanceTimersByTime(10_000);
+	refuse(Socket.instances.at(-1)!);
+	vi.advanceTimersByTime(10_000);
+	expect(Socket.instances.length).toBeGreaterThan(before);
+	client.close();
+});

@@ -19,6 +19,7 @@ import { agentSurface } from "./native/tools/agent/tool.ts";
 import { runningApiInstances } from "./api/register.ts";
 import { registerAskUser } from "./native/tools/ask-user/tool.ts";
 import { registerRender } from "./native/tools/render/tool.ts";
+import { registerCodemode } from "./native/tools/codemode/tool.ts";
 import { registerConfigurationTool } from "./native/tools/configuration/tool.ts";
 import { composeBacklog } from "./compose-backlog.ts";
 import { composedLater } from "./compose-later.ts";
@@ -40,6 +41,7 @@ import { agentNameOf } from "./shared/agent-name.ts";
 import { externalIdentity, registerExternal } from "./external/register.ts";
 import { applyBashEnvironmentSetting } from "./files/bash-env.ts";
 import { applySessionSandbox } from "./permission/sandbox/apply.ts";
+import { closeOptInSandboxes } from "./permission/sandbox/opt-in.ts";
 import { registerBashTool } from "./native/tools/bash/tool.ts";
 import { jobLinks } from "./backlog/job-links.ts";
 import { Checkpoints } from "./files/checkpoint.ts";
@@ -256,6 +258,7 @@ export default function octocode(host: FeatureSetup): void {
 		);
 		registerAskUser(api, (id) => team.readMessage(id, team.id ?? ""));
 		registerRender(api, { isSubagent });
+		registerCodemode(api, () => later.get("sourcePolicy"));
 		registerConfigurationTool(api, { permission, isSubagent });
 		registerTerminal(api);
 		agents = registerAgentTool(api, {
@@ -388,6 +391,8 @@ export default function octocode(host: FeatureSetup): void {
 		commands,
 	});
 	api.bus.on("session_shutdown", async () => closeArchive());
+	// With `sandbox.mode` off nothing else stops the sandbox that codemode and opted-in processes started.
+	api.bus.on("session_shutdown", closeOptInSandboxes);
 	// Register each native command once, after every feature has supplied its handler.
 	commands.register(api);
 }

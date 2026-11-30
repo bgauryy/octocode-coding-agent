@@ -194,9 +194,10 @@ export function baseEnv(fx: Fixture): NodeJS.ProcessEnv {
 		...(fx.served ? { OCTOCODE_MCP_RECENT_TOOLS: JSON.stringify(childInUseTools(SERVED_RECENT_TOOLS)) } : {}),
 		// The octocode-mcp server lists `securityCheck` and `clasify` only when the user's home enables them, and the
 		// fixture home is empty. A real session declares both: opt in so the capture lists the same tools. The listing
-		// makes no call; the API host is a placeholder that is never contacted.
-		OCTOCODE_SECURITY_CHECKS: "1",
-		OCTOCODE_CLASSIFICATION_API: "https://classification.example.invalid",
+		// makes no call; the key and host are placeholders that are never contacted.
+		OCTOCODE_ENABLE_SECURITY: "1",
+		OCTOCODE_TYPESAFE_KEY: "capture-placeholder",
+		OCTOCODE_TYPESAFE_HOST: "https://classification.example.invalid",
 	};
 }
 

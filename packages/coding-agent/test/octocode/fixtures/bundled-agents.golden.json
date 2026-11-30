@@ -325,8 +325,6 @@
 			],
 			"skills": {
 				"listed": [
-					"octocode-brainstorming",
-					"octocode-chrome-devtools",
 					"octocode-clasify",
 					"octocode-clean-agentic-code",
 					"octocode-code-review",
@@ -335,17 +333,11 @@
 					"octocode-debugging",
 					"octocode-documentation",
 					"octocode-engineer",
-					"octocode-generate",
 					"octocode-github-research",
 					"octocode-local-research",
-					"octocode-messages-proxy",
 					"octocode-output",
-					"octocode-pr-review",
-					"octocode-rfc-generator",
-					"octocode-roast",
-					"octocode-scraping",
+					"octocode-research",
 					"octocode-security-review",
-					"octocode-skills",
 					"octocode-test-plan",
 					"resume-external-harness"
 				],

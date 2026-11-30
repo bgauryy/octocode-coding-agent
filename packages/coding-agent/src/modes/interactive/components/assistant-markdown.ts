@@ -12,7 +12,7 @@ import {
 import type { MarkdownTransformer } from "../../../core/features/types.ts";
 import { STOPPED_COLOR } from "../../../octocode/render/types.ts";
 import { theme } from "../../../theme/theme.ts";
-import { createMarkdownTransform } from "./markdown-transform.ts";
+import { createMarkdownTransform, createStreamingMarkdownTransform } from "./markdown-transform.ts";
 import { interruptedText, isAbortWording } from "./reasoning-label.ts";
 
 interface Options {
@@ -53,14 +53,13 @@ export class AssistantMarkdown {
 
 function create(text: string, options: Options): Block {
 	const { thinking, streaming } = options;
-	const transform = createMarkdownTransform(
-		thinking ? "assistant-thinking" : "assistant",
-		streaming,
-		options.transformers,
-	);
+	const messageType = thinking ? "assistant-thinking" : "assistant";
+	const transform = createMarkdownTransform(messageType, streaming, options.transformers);
 	if (streaming) {
 		const style = thinking ? (line: string) => options.theme.italic(theme.fg("thinkingText", line)) : undefined;
-		return new StreamingText(text, options.padding, style, transform, options.transformers.length === 0);
+		// Only the lines added since the last frame are transformed, unless a transformer can only take the whole reply.
+		const added = createStreamingMarkdownTransform(messageType, options.transformers);
+		return new StreamingText(text, options.padding, style, added ?? transform);
 	}
 	return new Markdown(
 		text,

@@ -4,12 +4,14 @@ import { renderPrompt } from "../core/prompt-template.ts";
 import { billingFacts, meteredCost } from "../core/usage-totals.ts";
 import type { Gate } from "./permission/judge.ts";
 import { say } from "./shared/commands.ts";
+import { withDialog } from "./shared/locks.ts";
 import { limitsFor } from "./compaction/limits.ts";
 import { publishUserNotice } from "./shared/user-notice.ts";
 import { hardLimit } from "./subagents/budget.ts";
 
 /**
- * The main session's bounds on one run (a prompt until the agent stops) and on what the session spends.
+ * The main session's bounds on one run (a prompt until the agent stops) and on what the session spends. A run that a wake
+ * starts (a timer, a report, mail) continues the one its prompt started: its requests count toward the same limit.
  *
  * Requests: one per assistant reply. At `limits.run.maxRequests` the next tool result carries a note; at 1.5 times it
  * the next tool call is refused and the run ends, unless a user is present and says to go on, which grants the limit
@@ -53,7 +55,9 @@ export function registerRunBudget(api: FeatureSetup, isSubagent: boolean): Gate 
 		spent = 0;
 		counted = 0;
 	});
-	api.bus.on("before_agent_start", resetRun);
+	api.bus.on("before_agent_start", (event) => {
+		if (event.messageType !== "custom") resetRun();
+	});
 	const tellOnce = (ctx: FeatureContext, key: string, text: string) => {
 		const entries = ctx.sessionManager.getEntries();
 		if (noticeLines(entries).some((line) => line.kind === "spend_limit" && line.key === key)) return;
@@ -115,12 +119,20 @@ export function registerRunBudget(api: FeatureSetup, isSubagent: boolean): Gate 
 		const hard = hardLimit(limit) + granted;
 		if (limit <= 0 || requests < hard) return undefined;
 		if (event.early) return { defer: true };
+		// Asked like every other dialog, one at a time; an abort closes it unanswered, which keeps the stop.
+		const signal = ctx.signal;
 		const goOn =
 			ctx.hasUI &&
-			(await ctx.ui.confirm(
-				"Request budget reached",
-				`This run has made ${requests} model requests (limits.run.maxRequests is ${limit}). Let it go on for ${limit} more?`,
-			));
+			(await withDialog(
+				() =>
+					ctx.ui.confirm(
+						"Request budget reached",
+						`This run has made ${requests} model requests (limits.run.maxRequests is ${limit}). Let it go on for ${limit} more?`,
+						signal ? { signal } : undefined,
+					),
+				signal,
+			)) &&
+			!signal?.aborted;
 		if (goOn) {
 			granted += limit;
 			noted = false;

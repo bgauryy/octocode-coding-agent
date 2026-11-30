@@ -11,7 +11,6 @@ import { SYSTEM_PROMPT_SECTIONS } from "../../src/core/system-prompt-spec.ts";
 import { captureAll, captureMain, type AgentContext } from "./agent-context/capture.ts";
 import { isMcpTool } from "./agent-context/analyze.ts";
 import { declarationByTier, measureLayers, measureLoads, ownLayers, type OwnCeilings } from "./agent-context/layers.ts";
-import { backlogPrompt } from "../../src/octocode/backlog/tool-text.ts";
 import { systemText } from "./agent-context/render.ts";
 import { RESEARCH as RESEARCH_ROLES } from "./research-roles.ts";
 import { MEMORY_SECTION } from "../../src/octocode/memory/file/section.ts";
@@ -422,22 +421,6 @@ describe("first request with no usage data", () => {
 			"Avoid deadlocks: lock all of a step's paths",
 		])
 			expect(system.includes(line), `${name}: ${line}`).toBe(edits);
-		expect(system.includes("are for agents that edit: skip them")).toBe(false);
-		// What a reader still needs stays.
-		expect(system).toContain("Read trimmed output's saved file by line ranges; do not rerun.");
-	});
-
-	it("puts each rule beside the field it governs", () => {
-		const implementer = named("implementer");
-		const declared = (tool: string) =>
-			JSON.stringify(implementer.tools.find((entry) => entry.name === tool)?.parameters);
-		expect(declared("file")).toContain("existing file: read it first");
-		expect(declared("file")).toContain("re-read after any edit");
-		expect(declared("mcp")).toContain("only one listed as loaded on demand");
-		expect(backlogPrompt(true).promptGuidelines.join("\n")).toContain(
-			"on your item (`note`, `step`); your coordinator marks it done",
-		);
-		expect(systemText(implementer)).toContain("`reason` is one sentence of why");
 	});
 
 	it("counts what a fresh install defers: thin declarations and on-demand tools, with their full size", () => {

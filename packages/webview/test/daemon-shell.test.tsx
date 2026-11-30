@@ -72,8 +72,17 @@ describe("DaemonShell", () => {
 	it("titles the tab after the shown section", async () => {
 		render(<DaemonShell access="tok" />);
 		expect(document.title).toBe("Sessions · Octocode");
+		location.hash = "#settings";
+		await waitFor(() => expect(document.title).toBe("Settings · Octocode"));
+	});
+
+	it("offers Sessions and Settings; workspaces are chosen in the header switcher, and an old #repos link shows Sessions", async () => {
 		location.hash = "#repos";
-		await waitFor(() => expect(document.title).toBe("Backlogs · Octocode"));
+		render(<DaemonShell access="tok" />);
+		const tabs = within(screen.getByRole("navigation", { name: "Sections" }));
+		expect(tabs.getAllByRole("link").map((link) => link.textContent)).toEqual(["Sessions", "Settings"]);
+		expect(document.title).toBe("Sessions · Octocode");
+		expect(await screen.findAllByRole("link", { name: /^Open octo-repo session / })).toHaveLength(3);
 	});
 
 	it.each([false, true])("reports whether the live session list was truncated (%s)", async (truncated) => {
@@ -119,7 +128,7 @@ describe("DaemonShell", () => {
 	it("lists live sessions with a link that opens that session's own live view", async () => {
 		render(<DaemonShell access="tok" />);
 		const links = await screen.findAllByRole("link", { name: /^Open octo-repo session / });
-		expect(links[0]).toHaveAttribute("href", "/?s=sess%20one#activity");
+		expect(links[0]).toHaveAttribute("href", "/w/r1/s/sess%20one/#activity");
 		expect(links.map((link) => link.getAttribute("aria-label"))).toEqual([
 			"Open octo-repo session sess one",
 			"Open octo-repo session blocked",
@@ -138,16 +147,6 @@ describe("DaemonShell", () => {
 		expect(screen.getByText("Needs you").closest(".badge")?.querySelector(".mark-waiting")).not.toBeNull();
 		expect(screen.getByText("Working").closest(".badge")?.querySelector(".mark-running")).not.toBeNull();
 		expect(requests.every((request) => request.auth === "Bearer tok")).toBe(true);
-	});
-
-	it("shows each repository's read-only board and its reports when it has any", async () => {
-		location.hash = "#repos";
-		render(<DaemonShell access="tok" />);
-		const first = (await screen.findByText("octo-repo")).closest("li")!;
-		expect(within(first).getByRole("link", { name: "Board" })).toHaveAttribute("href", "/?r=r1#board");
-		expect(within(first).getByRole("link", { name: "Reports" })).toHaveAttribute("href", "/?r=r1#rfc");
-		const idle = screen.getByText("idle-repo").closest("li")!;
-		expect(within(idle).queryByRole("link", { name: "Reports" })).toBeNull();
 	});
 
 	it("mounts the read-only Settings view from the daemon's configuration route", async () => {
@@ -204,8 +203,9 @@ describe("DaemonShell", () => {
 			value: { provider: "openai", model: "gpt-5" },
 		});
 
-		await userEvent.selectOptions(await screen.findByRole("combobox", { name: "Workspace" }), "r1");
-		await waitFor(() => expect(calls.some((call) => call.url === "/api/config?repoId=r1")).toBe(true));
+		// Machine settings only: a workspace's settings live on that workspace's Settings view.
+		expect(screen.queryByRole("combobox", { name: "Workspace" })).toBeNull();
+		expect(calls.some((call) => call.url.includes("repoId="))).toBe(false);
 	});
 
 	it("shows a session that needs a restart, and says when a list was cut short", async () => {
@@ -232,9 +232,6 @@ describe("DaemonShell", () => {
 		render(<DaemonShell access="tok" />);
 		expect(await screen.findByText(/restart it to connect/)).toBeInTheDocument();
 		expect(screen.getByText("Not connected")).toBeInTheDocument();
-		location.hash = "#repos";
-		render(<DaemonShell access="tok" />);
-		expect(await screen.findByText(/Showing the first 1 repositories/)).toBeInTheDocument();
 	});
 
 	it("says what to do when no session is attached, and reports a failed list", async () => {
@@ -248,7 +245,6 @@ describe("DaemonShell", () => {
 			"fetch",
 			vi.fn(async () => new Response(JSON.stringify({ error: "Reopen /web" }), { status: 401 })),
 		);
-		location.hash = "#repos";
 		render(<DaemonShell access="bad" />);
 		expect(await screen.findAllByRole("alert")).not.toHaveLength(0);
 	});
@@ -264,9 +260,9 @@ describe("daemonLive", () => {
 			);
 		}
 		expect(daemonLive(live, { kind: "repo", id: "r" }).views.map((view) => view.name)).toEqual([
-			"rfc",
-			"research",
+			"docs",
 			"audit",
+			"settings",
 		]);
 	});
 });

@@ -5,7 +5,7 @@ import type { ItemMetrics } from "./metrics.ts";
 import { stepsCell } from "./progress-bar.ts";
 
 /** `$0.296` under a dollar, `$1.24` above; `+` when part of it came from a model without pricing. */
-export const runMoney = (cost: number, unpriced: boolean): string =>
+const runMoney = (cost: number, unpriced: boolean): string =>
 	`$${cost.toFixed(cost < 1 ? 3 : 2)}${unpriced ? "+" : ""}`;
 
 /** Time in each state, current first then the flow's order, with the claim-to-done lead time. */
@@ -38,7 +38,7 @@ export function timeLine(
 }
 
 /** `412k fresh tok (88% cached) · 63 req`: fresh tokens (input, output, cache writes) and the share read from cache. */
-export function tokensText(usage: ItemUsageFigures): string {
+function tokensText(usage: ItemUsageFigures): string {
 	const fresh = usage.input + usage.output + usage.cacheWrite;
 	const cached = cachedPercent(usage.cacheRead, usage.input + usage.cacheRead + usage.cacheWrite);
 	const req = usage.requests ? ` · ${usage.requests} req` : "";

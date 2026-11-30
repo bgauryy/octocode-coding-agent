@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import type { Snapshot } from "@octocodeai/octocode-contracts/snapshot";
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/app/App.tsx";
@@ -95,6 +95,35 @@ describe("backlog planning", () => {
 			window.dispatchEvent(new HashChangeEvent("hashchange"));
 		});
 		expect(screen.getByRole("combobox", { name: "Sort items" })).toHaveValue("updated");
+	});
+
+	it("lands an old #attention link on the board's attention chip, which shows stale and idle items with their count", async () => {
+		const user = userEvent.setup();
+		const stale = snapshotItem("B7", {
+			title: "Ghost claim",
+			state: "ongoing",
+			assignee: "ghost",
+			assigneeLive: false,
+		});
+		const idle = snapshotItem("B8", { title: "Forgotten idea", updatedAt: 1 });
+		const board = {
+			...snapshot,
+			generatedAt: 200_000,
+			items: [...snapshot.items.map((it) => ({ ...it, updatedAt: 199_000 })), stale, idle],
+		};
+		history.replaceState(null, "", "#attention");
+		render(<App backlog={createBacklogStore(board)} live={null} />);
+		await waitFor(() => expect(location.hash).toBe("#board?attention=1"));
+		expect(screen.queryByRole("link", { name: /^Attention/ })).toBeNull();
+		const chip = screen.getByRole("button", { name: "Needs attention" });
+		expect(chip).toHaveAttribute("aria-pressed", "true");
+		expect(screen.getByRole("button", { name: "2 need attention" })).toHaveAttribute("aria-pressed", "true");
+		expect(screen.getByRole("link", { name: "Ghost claim" })).toBeInTheDocument();
+		expect(screen.getByRole("link", { name: "Forgotten idea" })).toBeInTheDocument();
+		expect(screen.queryByRole("link", { name: "Fix navigation" })).toBeNull();
+		await user.click(chip);
+		expect(location.hash).toBe("#board");
+		expect(screen.getByRole("link", { name: "Fix navigation" })).toBeInTheDocument();
 	});
 
 	it("searches canonical comments even without mirrored legacy notes and sorts consistently", () => {

@@ -380,8 +380,14 @@ it("navigates every offline view and renders hostile item content as literal tex
 	);
 	pages.push(dom);
 	const document = dom.window.document;
-	for (const name of ["table", "tree", "attention", "board"]) {
-		dom.window.location.hash = `#${name}`;
+	// The retired Attention view lands on the board's attention filter.
+	for (const [hash, name] of [
+		["#table", "table"],
+		["#tree", "tree"],
+		["#attention", "board"],
+		["#board", "board"],
+	]) {
+		dom.window.location.hash = hash;
 		dom.window.dispatchEvent(new dom.window.HashChangeEvent("hashchange"));
 		await vi.waitFor(() =>
 			expect(document.querySelector("nav a[aria-current=page]")?.getAttribute("href")).toContain(`#${name}`),

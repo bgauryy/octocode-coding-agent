@@ -3,7 +3,11 @@ import { type MermaidArt, render, type Span } from "grok-mermaid";
 import type { MarkdownTransformer } from "../../../core/features/types.ts";
 import type { MermaidRenderingMode } from "../../../core/settings-manager.ts";
 import type { Theme } from "../../../theme/theme.ts";
-import { trustedMarkdownTransformer } from "./markdown-transform.ts";
+import {
+	streamingMarkdownTransformer,
+	trustedMarkdownTransformer,
+	unchangedWhileStreaming,
+} from "./markdown-transform.ts";
 
 const markdownParser = new Marked();
 /**
@@ -90,7 +94,7 @@ function themedLines(art: MermaidArt, theme: Theme): string[] {
  * the theme's colours, which sanitizing would strip.
  */
 export function createMermaidMarkdownTransformer(options: MermaidTransformerOptions): MarkdownTransformer {
-	return trustedMarkdownTransformer((markdown, context) => {
+	const transformer = trustedMarkdownTransformer((markdown, context) => {
 		const mode = options.getMode();
 		if (
 			mode === "off" ||
@@ -121,4 +125,5 @@ export function createMermaidMarkdownTransformer(options: MermaidTransformerOpti
 			})
 			.join("");
 	});
+	return streamingMarkdownTransformer(transformer, unchangedWhileStreaming);
 }

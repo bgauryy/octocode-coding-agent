@@ -33,7 +33,9 @@ export class FakeSocket {
 	onopen?: () => void;
 	onclose?: (event: { code: number }) => void;
 	onerror?: () => void;
-	constructor() {
+	readonly url: string;
+	constructor(url = "") {
+		this.url = url;
 		FakeSocket.instances.push(this);
 	}
 	send() {}

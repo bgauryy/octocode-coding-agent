@@ -24,19 +24,19 @@ export const SESSION_ACTIVITY_BY_COLUMN = "activity_by TEXT";
 export const WORKSPACE_DB_KEY_COLUMN = "db_key TEXT";
 
 /** `backlog.size`: `quick` for an item the coordinator marked small (one `done`, lighter QA); NULL is a standard item. */
-export const BACKLOG_SIZE_COLUMN = "size TEXT CHECK(size IS NULL OR size IN ('quick'))";
+const BACKLOG_SIZE_COLUMN = "size TEXT CHECK(size IS NULL OR size IN ('quick'))";
 
 /**
  * `backlog.qa_started_at`: when the QA review now running inside the holder's `done` began; NULL when none runs. The
  * item stays `ongoing` meanwhile: releasers read this marker (`isUnderReview`) and leave the item alone.
  */
-export const BACKLOG_QA_STARTED_COLUMN = "qa_started_at INTEGER";
+const BACKLOG_QA_STARTED_COLUMN = "qa_started_at INTEGER";
 
 /** `backlog.qa_round`: how many reviews started during the current claim; a new claim clears it. NULL: none yet. */
-export const BACKLOG_QA_ROUND_COLUMN = "qa_round INTEGER";
+const BACKLOG_QA_ROUND_COLUMN = "qa_round INTEGER";
 
 /** `backlog.qa_verdict`: the last review's verdict during the current claim; NULL when none gave one. */
-export const BACKLOG_QA_VERDICT_COLUMN = "qa_verdict TEXT";
+const BACKLOG_QA_VERDICT_COLUMN = "qa_verdict TEXT";
 
 /** A nullable column added to a table after its file's schema version shipped. */
 export interface AddedColumn {

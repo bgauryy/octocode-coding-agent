@@ -95,7 +95,7 @@ export function registerTerminal(api: FeatureSetup, options: { agentDir?: string
 		const settings = {
 			...completion(),
 			cwd: started.cwd,
-			env: getShellEnv(),
+			env: getShellEnv(started.cwd),
 			trusted: () => ctx?.isProjectTrusted() ?? false,
 		};
 		if (service) service.update(settings);

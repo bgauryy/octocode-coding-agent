@@ -52,6 +52,13 @@ export const DaemonRepoSchema = Type.Object(
 		name: Type.String({ maxLength: 256 }),
 		sessions: Type.Integer({ minimum: 0 }),
 		hasReports: Type.Boolean(),
+		/**
+		 * An opaque key shared by the checkouts of one Git repository (the main checkout's id), so a list can nest
+		 * worktrees under it. Absent outside Git or before the catalog has seen the checkout's Git directory.
+		 */
+		group: Type.Optional(Text(64)),
+		/** Set on a linked Git worktree; each worktree keeps its own board. */
+		worktree: Type.Optional(Type.Literal(true)),
 	},
 	{ additionalProperties: false },
 );

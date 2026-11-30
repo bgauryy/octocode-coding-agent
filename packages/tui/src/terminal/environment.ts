@@ -76,7 +76,10 @@ export function resolveEscapeTimeoutMs(env: NodeJS.ProcessEnv = process.env): nu
 	return resolveTimeoutMs(env, "OCTOCODE_TUI_ESC_TIMEOUT", DEFAULT_ESCAPE_TIMEOUT_MS, DEFAULT_SSH_ESCAPE_TIMEOUT_MS);
 }
 
-/** How long a bracketed paste may go without input before it is emitted without its end marker. */
+/**
+ * How long a bracketed paste may go without input before it has stalled; it stays a paste, and is emitted without its
+ * end marker after `PASTE_LOST_END_IDLE_TIMEOUTS` times as long.
+ */
 export function resolvePasteTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
 	return resolveTimeoutMs(env, "OCTOCODE_TUI_PASTE_TIMEOUT", PASTE_IDLE_TIMEOUT_MS, DEFAULT_SSH_PASTE_TIMEOUT_MS);
 }

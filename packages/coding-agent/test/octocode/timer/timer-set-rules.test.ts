@@ -17,6 +17,6 @@ describe("timer set rules", () => {
 
 	it("refuses maxRuns on an until timer and on a lone after", () => {
 		expect(() => set({ note: "n", until: { command: "true" }, maxRuns: 2 })).toThrow("maxRuns counts wakes of every");
-		expect(() => set({ note: "n", after: 60, maxRuns: 2 })).toThrow("maxRuns and deadline bound every or until");
+		expect(() => set({ note: "n", after: 60, maxRuns: 2 })).toThrow("maxRuns and deadline bound every or on");
 	});
 });

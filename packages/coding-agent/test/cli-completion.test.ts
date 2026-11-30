@@ -88,7 +88,6 @@ it("shows unattended delegation and persistent RPC examples in help", async () =
 			expect(parsed.unknownFlags).toEqual([]);
 			expect(parsed.diagnostics).toEqual([]);
 		}
-		expect(text).toMatch(/keep stdin open/i);
 		expect(text).toMatch(/--trust\b/u);
 	} finally {
 		log.mockRestore();

@@ -56,6 +56,8 @@ export async function handleFatalRuntimeError(
 	}
 	stopThemeWatcher();
 	host.stop("transcript");
+	// The restore that stopping queued (leave the alternate screen, show the cursor, modes off) reaches the shell first.
+	await host.ui.terminal.drainOutput?.();
 	process.exit(1);
 }
 

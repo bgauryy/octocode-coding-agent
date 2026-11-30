@@ -26,6 +26,10 @@ if (only === "--version" || only === "-v") {
 } else if (args[0] === "remote") {
 	const { runRemoteCli } = await import("./octocode/remote/cli.ts");
 	process.exitCode = await runRemoteCli(args.slice(1));
+} else if (args[0] === "__codemode-executor") {
+	// The codemode tool's sandboxed script runner (`octocode/native/tools/codemode/executor.ts`); not a user command.
+	const { runCodemodeExecutor } = await import("./octocode/native/tools/codemode/executor.ts");
+	await runCodemodeExecutor();
 } else if (args[0] === "__web-daemon") {
 	// The detached user-level web daemon (`/web` and `/remote` start it); not a user command.
 	const { runWebDaemon } = await import("./octocode/web-daemon/main.ts");

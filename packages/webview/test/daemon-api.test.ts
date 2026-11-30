@@ -138,6 +138,12 @@ it("refuses a malformed answer and reports the call's own failure text", async (
 	await expect(api.saveCredential({} as never)).rejects.toThrow("Invalid settings response");
 	await expect(api.saveProvider({} as never)).rejects.toThrow("Invalid settings response");
 	await expect(api.saveSetting({} as never)).rejects.toThrow("Invalid settings response");
+	// A settings snapshot also carries `settings`; without `diagnostics` it is not a research list.
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async () => ({ ok: true, status: 200, json: async () => snapshot("config") })),
+	);
+	await expect(api.research()).rejects.toThrow("Invalid research settings response");
 });
 
 it("places every settings route under the page's scope and leaves the daemon's own routes alone", async () => {

@@ -168,7 +168,7 @@ describe("Permission.check", () => {
 		).toBe(false);
 	});
 
-	it("runs provenance and hook hits in full without a dialog, and records both reasons with the call", async () => {
+	it("runs a provenance hit in full without a dialog, asks for a hook's ask, and records both reasons", async () => {
 		const { permission, ctx, fake } = setup({ env: { [PERMISSION_ENV]: "full" } });
 		let opened = 0;
 		ctx.ui.select = async () => {
@@ -193,8 +193,9 @@ describe("Permission.check", () => {
 				what: ["rm build"],
 				grant: { key: "k", label: "this" },
 			}),
-		).toEqual({ allowed: true, via: "mode", lasts: "call" });
-		expect(opened).toBe(0);
+		).toMatchObject({ allowed: true });
+		// A hook that asks wants a person's yes, in full too.
+		expect(opened).toBe(1);
 		expect(fake.entries.map((entry) => entry.data)).toEqual([
 			expect.objectContaining({
 				action: "shell",
@@ -203,13 +204,7 @@ describe("Permission.check", () => {
 				via: "mode",
 				mode: "full",
 			}),
-			expect.objectContaining({
-				action: "shell",
-				reasons: ["hook.ask", "provenance"],
-				allowed: true,
-				via: "mode",
-				mode: "full",
-			}),
+			expect.objectContaining({ action: "shell", reasons: ["hook.ask", "provenance"], allowed: true, mode: "full" }),
 		]);
 	});
 

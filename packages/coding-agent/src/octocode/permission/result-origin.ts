@@ -1,7 +1,7 @@
 import { isRecord } from "@octocodeai/octocode-contracts/guards";
 import { isMcpToolName } from "@octocodeai/octocode-common/mcp-names";
 import { commandNames, SHELL_TOOLS } from "./shell.ts";
-import { NETWORK } from "./provenance/network.ts";
+import { FORGE_CLIS, NETWORK } from "./provenance/network.ts";
 import { URL_PATTERN } from "./provenance/keys.ts";
 
 const str = (value: unknown): string | undefined => (typeof value === "string" && value !== "" ? value : undefined);
@@ -40,11 +40,22 @@ export function untrustedResultOrigin(
 		if (!isRecord(details) || details.intent !== "read") return undefined;
 		return ["mcp read", str(details.server), str(details.uri)].filter(Boolean).join(" ");
 	}
+	if (toolName === "codemode") {
+		// Octocode's own host writes these origins from the nested calls that ran (`native/tools/codemode/tool.ts`); a
+		// script cannot write `details`.
+		const origins =
+			isRecord(details) && Array.isArray(details.untrusted)
+				? details.untrusted.filter((origin): origin is string => typeof origin === "string")
+				: [];
+		return origins.length > 0 ? `codemode, from ${origins.slice(0, 3).join(", ")}` : undefined;
+	}
 	if (SHELL_TOOLS.has(toolName)) {
 		if (options.requireRan !== false && (!isRecord(details) || typeof details.output !== "string")) return undefined;
 		const command = str(args?.command);
 		if (!command) return undefined;
-		const program = commandNames(command).find((name) => NETWORK.has(name.toLowerCase()));
+		const program = commandNames(command).find(
+			(name) => NETWORK.has(name.toLowerCase()) || FORGE_CLIS.has(name.toLowerCase()),
+		);
 		if (!program) return undefined;
 		return [toolName, program, command.match(URL_PATTERN)?.[0]].filter(Boolean).join(" ");
 	}

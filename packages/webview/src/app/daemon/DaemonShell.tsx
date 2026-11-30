@@ -1,4 +1,4 @@
-import type { DaemonRepo, DaemonSession } from "@octocodeai/octocode-contracts/daemon";
+import type { DaemonSession } from "@octocodeai/octocode-contracts/daemon";
 import { useEffect, useMemo, useState } from "react";
 import { ConfigView } from "../config/ConfigView.tsx";
 import { useHashRoute } from "../hooks.ts";
@@ -7,11 +7,13 @@ import { activity } from "@octocodeai/octocode-projections";
 import { ACTIVITY_BADGE_TONE } from "../live/model.ts";
 import { StateMark } from "../ui/StateMark.tsx";
 import { Badge, Button, cx, EmptyState, RelativeTime, Skeleton, SkeletonLine } from "../ui/primitives.tsx";
+import { WorkspaceSwitcher } from "../features/WorkspaceSwitcher.tsx";
+import { workspacePath } from "../../scope.ts";
 import { createDaemonApi } from "./api.ts";
 
+/** The machine home's sections; a workspace is opened from the header's switcher (an old `#repos` link shows Sessions). */
 const TABS = [
 	{ name: "sessions", label: "Sessions" },
-	{ name: "repos", label: "Backlogs" },
 	{ name: "settings", label: "Settings" },
 ] as const;
 const REFRESH_MS = 3000;
@@ -103,7 +105,7 @@ function SessionRow({ session, now }: { session: DaemonSession; now: number }) {
 			</div>
 			<a
 				className="btn"
-				href={`/?s=${encodeURIComponent(session.id)}#activity`}
+				href={`${workspacePath(session.repoId)}s/${encodeURIComponent(session.id)}/#activity`}
 				aria-label={`Open ${session.repoName} session ${session.id}`}
 			>
 				Open session
@@ -112,31 +114,9 @@ function SessionRow({ session, now }: { session: DaemonSession; now: number }) {
 	);
 }
 
-function RepoRow({ repo }: { repo: DaemonRepo }) {
-	const base = `/?r=${encodeURIComponent(repo.id)}`;
-	return (
-		<li className="daemon-row">
-			<div className="daemon-row-main daemon-row-title">
-				<strong>{repo.name}</strong>
-				{repo.sessions > 0 ? <Badge tone="success">{repo.sessions} live</Badge> : <Badge>no session</Badge>}
-			</div>
-			<span className="daemon-actions">
-				<a className="btn" href={`${base}#board`}>
-					Board
-				</a>
-				{repo.hasReports ? (
-					<a className="btn" href={`${base}#rfc`}>
-						Reports
-					</a>
-				) : null}
-			</span>
-		</li>
-	);
-}
-
 /**
- * The user-level daemon's home: live sessions (each opens its own live view), the read-only backlog of every repository,
- * and the read-only Settings page. It holds no authority; sessions keep execution and permissions.
+ * The user-level daemon's home: live sessions (each opens its own live view) and the machine's Settings; the header's
+ * workspace switcher opens any workspace's board. It holds no authority; sessions keep execution and permissions.
  */
 export function DaemonShell({ access }: { access: string }) {
 	const api = useMemo(() => createDaemonApi(access), [access]);
@@ -152,7 +132,6 @@ export function DaemonShell({ access }: { access: string }) {
 		document.title = `${current.label} · Octocode`;
 	}, [current.label]);
 	const sessions = usePolled(api.sessions);
-	const repos = usePolled(api.repos);
 	const now = sessions.status === "ready" ? sessions.at : 0;
 	return (
 		<div className="shell daemon-shell">
@@ -165,7 +144,7 @@ export function DaemonShell({ access }: { access: string }) {
 							<span className="brand-sep" aria-hidden="true">
 								/
 							</span>
-							<span className="muted">Web workspace</span>
+							<WorkspaceSwitcher name="Web workspace" />
 						</div>
 					</div>
 					<nav className="tabs" aria-label="Sections">
@@ -209,19 +188,6 @@ export function DaemonShell({ access }: { access: string }) {
 							</>
 						)}
 					</List>
-				) : tab === "repos" ? (
-					<List state={repos} count={(value) => value.repos.length} empty="No repositories have a backlog yet.">
-						{(value) => (
-							<>
-								{value.repos.map((repo) => (
-									<RepoRow key={repo.id} repo={repo} />
-								))}
-								{value.truncated ? (
-									<li className="daemon-row muted">Showing the first {value.repos.length} repositories.</li>
-								) : null}
-							</>
-						)}
-					</List>
 				) : (
 					<ConfigView
 						load={api.config}
@@ -237,7 +203,6 @@ export function DaemonShell({ access }: { access: string }) {
 						runners={runnersApi}
 						tools={toolsApi}
 						research={researchApi}
-						repos={repos.status === "ready" ? repos.value.repos : undefined}
 					/>
 				)}
 				<p className="muted daemon-note">

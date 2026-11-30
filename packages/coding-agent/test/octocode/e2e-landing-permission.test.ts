@@ -166,9 +166,6 @@ describe("git merge in the main checkout, on the default branch, in full mode", 
 		expect(head(worktree)).toBe(worktreeHead);
 		const refusal = resultsOf(endpoint, steps);
 		expect(refusal).toContain("Not run, needs approval: the worktree merge (git merge feature)");
-		expect(refusal).toContain("no one can be asked here");
-		expect(refusal).toContain("in the main checkout");
-		expect(refusal).toContain("this worktree and its branch are as they were");
 		expect(refusal).toContain("`/worktree merge <branch>`");
 	});
 });

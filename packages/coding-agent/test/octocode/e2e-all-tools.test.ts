@@ -110,12 +110,56 @@ const answers = (step: Step, ...expected: (string | RegExp)[]): Case => ({
 	},
 });
 
+/** `codemode` is declared only where its executor's sandbox starts (`native/tools/codemode/tool.ts`): macOS, or Linux with bwrap. */
+const CODEMODE_HOST =
+	process.platform === "darwin" ||
+	(process.platform === "linux" &&
+		(() => {
+			try {
+				execFileSync("sh", ["-c", "command -v bwrap"], { stdio: "ignore" });
+				return true;
+			} catch {
+				return false;
+			}
+		})());
+
+const CODEMODE: { ok: Case[]; fail: Case[] } = {
+	ok: [
+		{
+			// One call reads a workspace file, computes, and runs a nested bash call whose result the script uses.
+			step: call("codemode", {
+				code: 'const src = await fs.read("src/math.ts"); const r = await tools.bash({ command: "echo codemode-nested" }); print(JSON.stringify({ add: src.includes("export function addNumbers"), sum: [1, 2, 3].reduce((a, b) => a + b, 0), out: r.output.trim(), code: r.exit_code }));',
+			}),
+			check(result, box) {
+				expect(result).toContain('{"add":true,"sum":6,"out":"codemode-nested","code":0}');
+				// The script reads through the host and cannot write: nothing new lands in the project.
+				expect(fs.existsSync(path.join(box.project, "codemode-nested"))).toBe(false);
+			},
+		},
+	],
+	fail: [
+		{
+			step: call("codemode", { code: 'print(await fs.read("/etc/passwd"));' }),
+			check(result) {
+				expect(result).toMatch(/outside the workspace/);
+				expect(result).not.toMatch(/root:/);
+			},
+		},
+		answers(
+			call("codemode", { code: 'print("before-throw"); throw new Error("script-own-error");' }),
+			"before-throw",
+			"script-own-error",
+		),
+	],
+};
+
 // The report starts with its outcome word, as a child's report must; without one the harness asks the child for it.
 const CHILD_REPORT = "done: child-report-text";
 const CHILD: Step[] = [call("bash", { command: "echo from-child" }), { text: CHILD_REPORT }];
 
 /** The native tools, each with what proves a real effect or answer and what a failing call must say. */
 const NATIVE: Record<string, { ok: Case[]; fail: Case[] }> = {
+	...(CODEMODE_HOST ? { codemode: CODEMODE } : {}),
 	bash: {
 		ok: [
 			{

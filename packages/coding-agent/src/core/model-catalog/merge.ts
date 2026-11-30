@@ -1,6 +1,6 @@
 import type { Api, Model } from "@octocodeai/octocode-ai";
 import { modelsDevInput, modelsDevLimits } from "@octocodeai/octocode-ai/catalog/models-dev-fields";
-import type { CatalogListings, CatalogModel } from "./index-shape.ts";
+import { type CatalogListings, type CatalogModel, isPrice } from "./index-shape.ts";
 
 /**
  * Catalog updates: what the models.dev index changes in the bundled catalog of one provider, in one place.
@@ -9,7 +9,8 @@ import type { CatalogListings, CatalogModel } from "./index-shape.ts";
  *   ids the generator left out. A provider it does not name only has deprecations flagged, from its own listing.
  * - Bundled wins for wiring (api, baseUrl, compat, headers, auth): only price, limits and flags change.
  * - Price and limits change only for a named provider, and only when the listing changed after the bundled data was
- *   taken. A zero or missing listed price never replaces the bundled one.
+ *   taken. A listed price is one only when every rate is a non-negative number and input and output are both above
+ *   zero; a missing one, or one that zeroes a rate the bundled price charges, never replaces the bundled price.
  * - A listing marked `deprecated` flags the model; it stays listed.
  * - A new model is added for a named provider only when the generator did not leave its id out, it calls tools, is a
  *   chat model answering in text, has a price, and a bundled model of the same family is listed under the same id: it
@@ -104,8 +105,18 @@ const priceAndLimits = ({ cost, contextWindow, maxTokens, inputLimits }: Model<A
 		inputLimits?.maxInputTokens,
 	]);
 
-/** A listed price that prices something: zero or missing rates are no price. */
-const positive = (cost: CatalogModel["cost"]) => (cost && cost.input + cost.output > 0 ? cost : undefined);
+/**
+ * A listed price that prices a chat model: every rate a price (`isPrice`: an index saved earlier may hold a negative
+ * one), input and output both charged. A plan that lists 0, or a listing that prices one side only, is no price.
+ */
+const priced = (cost: CatalogModel["cost"]) =>
+	cost && isPrice(cost) && cost.input > 0 && cost.output > 0 ? cost : undefined;
+
+const RATES = ["input", "output", "cacheRead", "cacheWrite"] as const;
+
+/** `cost`, unless it zeroes a rate the bundled price charges: then the bundled price stays whole. */
+const keepsCharges = (cost: CatalogModel["cost"], bundled: Model<Api>["cost"]) =>
+	cost && !RATES.some((rate) => bundled[rate] > 0 && cost[rate] === 0) ? cost : undefined;
 
 function repriced(model: Model<Api>, listed: CatalogModel, cost: CatalogModel["cost"]): Model<Api> | undefined {
 	const { inputLimits: _old, ...rest } = model;
@@ -162,7 +173,7 @@ export function catalogUpdates(
 	if (!listing) return { replaced, added, flags };
 	const prices = source?.prices ? listings?.(source.prices) : undefined;
 	/** The price of a listed id: the price listing's entry of that id first (as the generator prices it), else its own. */
-	const priceOf = (id: string, listed: CatalogModel) => positive(prices?.[id]?.cost ?? listed.cost);
+	const priceOf = (id: string, listed: CatalogModel) => priced(prices?.[id]?.cost ?? listed.cost);
 	const since = source ? bundledSource?.generatedAt : undefined;
 	const changed = (id: string, listed: CatalogModel) =>
 		since !== undefined && Math.max(time(listed.lastUpdated) || 0, time(prices?.[id]?.lastUpdated) || 0) > since;
@@ -180,7 +191,7 @@ export function catalogUpdates(
 		}
 		const flag: CatalogUpdate = listed.status === "deprecated" ? { deprecated: true } : {};
 		if (changed(model.id, listed)) {
-			const next = repriced(model, listed, priceOf(model.id, listed));
+			const next = repriced(model, listed, keepsCharges(priceOf(model.id, listed), model.cost));
 			if (next) {
 				replaced.set(model.id, next);
 				flag.repriced = true;

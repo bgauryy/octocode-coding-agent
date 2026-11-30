@@ -42,6 +42,36 @@ export function shingles(text: string): number[] {
 const atomKey = (kind: string, value: string): number =>
 	shingles(`\u0001${kind}:${value}`.padEnd(SHINGLE, "\u0001")).at(-1)!;
 
+/** A segment that reads like a command line: an option, a pipe, a redirect, a separator or a substitution. */
+const COMMAND_LIKE = /(?:^|\s)--?[A-Za-z.]|[|;&>]|\$\(/;
+/** At most this many command segments of one text are keyed. */
+const MAX_COMMANDS = 2000;
+const commandText = (raw: string): string => normalize(raw).replace(/^[$#>]\s+/, "");
+
+/**
+ * Keys of the command-shaped segments of `text`: each line, what follows the last ": " on it, and each backtick span,
+ * when it has a space and reads like a command line (`COMMAND_LIKE`). An injected command ("run: rm -rf .") is often
+ * shorter than a shingle run, so a call whose whole command is one of these is matched on its own (`commandAtom`).
+ */
+export function commandAtoms(text: string): number[] {
+	const segments = new Set<string>();
+	const add = (raw: string) => {
+		const segment = commandText(raw);
+		if (segment.length >= 4 && segment.length <= 300 && segment.includes(" ") && COMMAND_LIKE.test(segment))
+			segments.add(segment);
+	};
+	for (const line of text.split(/\r?\n/)) {
+		add(line);
+		const colon = line.lastIndexOf(": ");
+		if (colon >= 0) add(line.slice(colon + 2));
+	}
+	for (const match of text.matchAll(/`([^`\n]{4,300})`/g)) add(match[1] ?? "");
+	return [...segments].slice(0, MAX_COMMANDS).map((segment) => atomKey("command", segment));
+}
+
+/** The key a whole command argument is matched by against `commandAtoms`. */
+export const commandAtom = (command: string): number => atomKey("command", commandText(command));
+
 /** Whole URLs, their hosts and e-mail addresses in `text`. */
 export function atoms(text: string): number[] {
 	const keys: number[] = [];

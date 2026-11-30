@@ -1,6 +1,7 @@
 import { activeRates, type ModelCost, type Usage } from "@octocodeai/octocode-ai";
 import { createEmptyUsage } from "@octocodeai/octocode-ai/utils/assistant-message";
 import type { FeatureContext } from "../../core/features/index.ts";
+import { say } from "./commands.ts";
 import { truncateHead } from "../../core/tools/index.ts";
 import { formatBytes } from "@octocodeai/octocode-common/bytes";
 import { asRecord, errorMessage, isRecord } from "@octocodeai/octocode-contracts/guards";
@@ -148,6 +149,23 @@ const STALE_SESSION = "stale after session replacement";
 /** Whether `error` says a session context is stale (Octocode gives no error class for it). */
 export function isStaleSessionError(error: unknown): boolean {
 	return errorMessage(error).includes(STALE_SESSION);
+}
+
+/**
+ * `say` for a late notice through a context captured earlier, such as a background job's warning. A reload or session
+ * switch replaces that context (its getters then throw); the notice has no session to show in and is dropped.
+ */
+export function sayIfLive(
+	ctx: Pick<FeatureContext, "hasUI" | "ui"> | undefined,
+	text: string,
+	level: "info" | "warning" | "error" = "info",
+): void {
+	if (!ctx) return;
+	try {
+		say(ctx, text, level);
+	} catch (error) {
+		if (!isStaleSessionError(error)) throw error;
+	}
 }
 
 export function emptyUsage(): Usage {

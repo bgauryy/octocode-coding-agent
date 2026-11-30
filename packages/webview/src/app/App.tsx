@@ -5,7 +5,6 @@ import { AppHeader } from "./features/AppHeader.tsx";
 import { ItemSheet } from "./ItemSheet.tsx";
 import { ThemeToggle } from "./features/ThemeToggle.tsx";
 import { useTheme } from "./theme.ts";
-import { AttentionView } from "./features/AttentionView.tsx";
 import { BacklogView } from "./features/BacklogView.tsx";
 import { BoardView } from "./features/BoardView.tsx";
 import { buildCommands, CommandPalette, type PaletteCommand } from "./features/CommandPalette.tsx";
@@ -14,10 +13,10 @@ import { TreeView } from "./features/TreeView.tsx";
 import { BoardSkeleton } from "./features/ViewSkeleton.tsx";
 import { DesignGallery } from "./design/DesignGallery.tsx";
 import { hasOpenModal, navigate, replaceHash, useHashRoute, useHotkeys } from "./hooks.ts";
-import { attention, indexBacklog } from "./model/backlog.ts";
+import { indexBacklog } from "./model/backlog.ts";
 import { NEEDS_YOU_PANEL_ID, type NeedsYou, titleWithCount } from "./model/needs-you.ts";
 import { hashFor, type Params, resolveRoute } from "./model/route.ts";
-import { AlertIcon, BoardIcon, PlusIcon, PulseIcon, TableIcon, TerminalIcon, TreeIcon } from "./ui/icons.tsx";
+import { BoardIcon, PlusIcon, PulseIcon, TableIcon, TerminalIcon, TreeIcon } from "./ui/icons.tsx";
 import { RichTextContext } from "./ui/LongText.tsx";
 import { Button } from "./ui/primitives.tsx";
 import { StateMark } from "./ui/StateMark.tsx";
@@ -27,7 +26,6 @@ const BASE_VIEWS: readonly ViewDefinition[] = [
 	{ name: "backlog", label: "Backlog", Icon: TableIcon, Component: BacklogView },
 	{ name: "table", label: "Table", Icon: TableIcon, Component: TableView },
 	{ name: "tree", label: "Tree", Icon: TreeIcon, Component: TreeView },
-	{ name: "attention", label: "Attention", Icon: AlertIcon, Component: AttentionView },
 	{ name: "design", label: "Design", Icon: PulseIcon, Component: DesignGallery },
 ];
 
@@ -95,7 +93,12 @@ function Shell({
 	const movedTo =
 		destination.kind === "view" && destination.moved ? hashFor(destination.view, destination.params) : undefined;
 	useEffect(() => {
-		if (movedTo) history.replaceState(null, "", movedTo);
+		if (!movedTo) return;
+		try {
+			history.replaceState(null, "", movedTo);
+		} catch {
+			// A browser that refuses (a saved board opened from a file): the view still shows, the address stays.
+		}
 	}, [movedTo]);
 
 	// Adjust navigation state while rendering when the hash names a different view or filters (React's derived-state pattern).
@@ -187,13 +190,10 @@ function Shell({
 		return buildCommands(index, views, navigate, actions);
 	}, [index, views, live, editable, needs, answerWaiting]);
 
-	const badges = useMemo(() => {
-		const { claims, idle } = attention(index);
-		return {
-			attention: new Set([...claims, ...idle]).size,
-			backlog: index.items.filter((item) => item.state === "backlog" || item.state === "todo").length,
-		};
-	}, [index]);
+	const badges = useMemo(
+		() => ({ backlog: index.items.filter((item) => item.state === "backlog" || item.state === "todo").length }),
+		[index],
+	);
 
 	const View = current.Component;
 	const sheetOpen = destination.kind !== "view" && (destination.kind === "item" || editable);

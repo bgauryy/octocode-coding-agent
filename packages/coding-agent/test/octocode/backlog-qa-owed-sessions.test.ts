@@ -1,0 +1,101 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { closeSharedAgentDb } from "../../../db/src/api.ts";
+import { registerBacklog } from "../../src/octocode/backlog/index.ts";
+import type { QaReview, QaReviewer } from "../../src/octocode/backlog/qa-gate.ts";
+import { BacklogStore } from "../../src/octocode/backlog/store.ts";
+import { Subcommands } from "../../src/octocode/shared/commands.ts";
+import { workspaceDb } from "../../src/storage/workspace-database.ts";
+import { backlogToolName } from "./backlog-fixture.ts";
+import { fakeCtx, fakeHost } from "./fake-host.ts";
+
+/**
+ * An owed review that one session's `done` reruns for another session's item: the real tool and store, and a reviewer
+ * stand-in that answers by item and records what it reviewed. Asserted on who holds which item afterwards.
+ */
+vi.mock("../../src/octocode/subagents/small-call.ts", () => ({ smallModelLabel: () => "anthropic/haiku" }));
+
+let tmp: string;
+let saved: string | undefined;
+beforeEach(() => {
+	tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "octo-qa-owed-")));
+	saved = process.env.OCTOCODE_AGENT_DB;
+	process.env.OCTOCODE_AGENT_DB = path.join(tmp, "home", "octocode.db");
+});
+afterEach(() => {
+	closeSharedAgentDb();
+	if (saved === undefined) delete process.env.OCTOCODE_AGENT_DB;
+	else process.env.OCTOCODE_AGENT_DB = saved;
+	fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+const ready: QaReview = { verdict: { verdict: "Ready", summary: "fine", findings: [] }, model: "m", cost: 0 };
+const changes: QaReview = {
+	verdict: { verdict: "Changes required", summary: "incomplete", findings: ["src/a.ts:1 still wrong"] },
+	model: "m",
+	cost: 0,
+};
+
+/** Answers each item's reviews in turn from `script`, recording every ref it was asked to review. */
+function scriptedReviewer(script: Record<string, QaReview[]>) {
+	const reviewed: string[] = [];
+	const reviewer: QaReviewer = async (request) => {
+		reviewed.push(request.ref);
+		return script[request.ref]?.shift() ?? ready;
+	};
+	return { reviewer, reviewed };
+}
+
+function workspace(reviewer: QaReviewer) {
+	const fake = fakeHost({ backlog: { qa: "all" } });
+	registerBacklog(fake.api, { commands: new Subcommands(), isSubagent: false, review: reviewer });
+	const cwd = path.join(tmp, "repo");
+	fs.mkdirSync(cwd, { recursive: true });
+	const session = (id: string) => {
+		const base = fakeCtx({ cwd, idle: false });
+		const ctx = { ...base, sessionManager: { ...base.sessionManager, getSessionId: () => id } };
+		return async (params: Record<string, unknown>) => {
+			try {
+				await fake.tools
+					.get(backlogToolName(params.op))
+					.execute("id", { reason: "test", ...params }, undefined, undefined, ctx);
+				return true;
+			} catch {
+				return false;
+			}
+		};
+	};
+	const store = () => new BacklogStore(() => workspaceDb(cwd).agent, workspaceDb(cwd).workspace.id);
+	return { session, store };
+}
+
+const ITEM = { type: "bug", priority: "p1", state: "todo", goal: "The crash is gone", why: "Users lose work" };
+const COMPLETION = { summary: "fixed it", verification: "passed: ran the repro", files: ["src/a.ts"] };
+
+describe("an owed QA rerun of another session's item", () => {
+	it("does not hand the item to the session whose done ran the rerun, nor block that done", async () => {
+		const { reviewer, reviewed } = scriptedReviewer({
+			B1: [{ unavailable: "the reviewer could not start: down" }, changes],
+			B2: [ready],
+		});
+		const { session, store } = workspace(reviewer);
+		const holder = session("session-holder");
+		const other = session("session-other");
+		expect(await holder({ op: "add", items: [{ title: "Crash on save", ...ITEM }] })).toBe(true);
+		expect(await holder({ op: "claim", id: "B1" })).toBe(true);
+		expect(await holder({ op: "done", id: "B1", completion: COMPLETION })).toBe(true);
+		expect(store().get("B1")?.completions.at(-1)?.qa).toBe("owed");
+
+		expect(await other({ op: "add", items: [{ title: "Crash on load", ...ITEM }] })).toBe(true);
+		expect(await other({ op: "claim", id: "B2" })).toBe(true);
+		expect(await other({ op: "done", id: "B2", completion: COMPLETION })).toBe(true);
+
+		expect(reviewed).toEqual(["B1", "B2", "B1"]);
+		expect(store().get("B2")?.state).toBe("done");
+		const sentBack = store().get("B1")!;
+		expect(sentBack.state).not.toBe("done");
+		expect(sentBack.assignee).not.toBe("session-other");
+	});
+});

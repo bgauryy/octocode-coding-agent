@@ -13,8 +13,12 @@ const EXIT_ALT_SCREEN = "\x1b[?1049l";
 const PUSH_TITLE = "\x1b[22;0t";
 const POP_TITLE = "\x1b[23;0t";
 
-function run(how: string, env: NodeJS.ProcessEnv = {}): { output: string; status: number | null } {
-	const result = spawnSync(process.execPath, [CHILD, how], {
+function run(
+	how: string,
+	env: NodeJS.ProcessEnv = {},
+	screen: "alt" | "main" = "alt",
+): { output: string; status: number | null } {
+	const result = spawnSync(process.execPath, [CHILD, how, screen], {
 		encoding: "utf8",
 		timeout: 15000,
 		env: { ...process.env, ...env },
@@ -41,7 +45,24 @@ function assertRestored(output: string): void {
 	assert.ok(output.lastIndexOf("\x1b[<u") < output.lastIndexOf(EXIT_ALT_SCREEN), "flags popped before leaving");
 }
 
+/** What the child writes before exiting mid-frame (`exit-restore-child.ts`). */
+const MID_FRAME = "\x1b[?2026h\x1b[1;31m\x1b]8;;https://example.com\x1b\\link\x1b]0;unterminated title";
+/** Cancel the open sequence, end the open string, reset the style, close the hyperlink, end synchronized output. */
+const SEQUENCE_RESET = "\x18\x1b\\\x1b[0m\x1b]8;;\x1b\\\x1b[?2026l";
+
 describe("terminal restore on process exit", () => {
+	for (const screen of ["alt", "main"] as const) {
+		it(`starts the restore after a frame cut off mid-write with a sequence reset (${screen} screen)`, () => {
+			const { output, status } = run("mid-frame", {}, screen);
+			assert.strictEqual(status, 0);
+			const cut = output.lastIndexOf(MID_FRAME);
+			assert.ok(cut >= 0, "the partial frame was written");
+			const restore = output.slice(cut + MID_FRAME.length);
+			assert.ok(restore.startsWith(SEQUENCE_RESET), `restore starts ${JSON.stringify(restore.slice(0, 24))}`);
+			assert.ok(restore.includes("\x1b[?2004l"), "and goes on to restore the modes");
+		});
+	}
+
 	it("restores the terminal when the process calls process.exit() without stopping the UI", () => {
 		const { output, status } = run("exit");
 		assert.strictEqual(status, 0);

@@ -167,6 +167,7 @@
 			"registerWakeRetry@octocode/wake-retry.ts",
 			"registerTimers@octocode/timer/register.ts",
 			"registerNativeSessionLifecycle@octocode/session-lifecycle.ts",
+			"octocode@octocode/index.ts",
 			"octocode@octocode/index.ts"
 		],
 		"session_start": [

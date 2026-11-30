@@ -20,6 +20,13 @@ export type FeedEvent = WorkspaceEvent & {
 	thoughtMs?: number;
 };
 
+/** When a row first appeared: the id it keeps, its time, and on the first answer of a run its thinking time. */
+interface Arrival {
+	id: number;
+	at: number;
+	thoughtMs?: number;
+}
+
 /** Stable row identities and authoritative content for live updates, snapshots and history pages. */
 export class ApplicationProjection {
 	run: { id: string; startedAt: number } | undefined;
@@ -29,6 +36,8 @@ export class ApplicationProjection {
 	private readonly tools = new Map<string, FeedEvent>();
 	private readonly errors = new Map<string, FeedEvent>();
 	private readonly activities = new Map<string, FeedEvent>();
+	/** The rows of the last observed frame by kind and source id, with what they keep from the frame they appeared in. */
+	private arrivals = new Map<string, Arrival>();
 	/**
 	 * The source objects each message and tool row was built from. The stream replaces only the message or tool an event
 	 * changed, so a row whose sources are the same objects is reused without rebuilding or serializing it: the work per
@@ -37,12 +46,18 @@ export class ApplicationProjection {
 	private readonly sources = new WeakMap<FeedEvent, readonly unknown[]>();
 	private nextId = -1;
 
-	update(snapshot: ApplicationSnapshot | undefined, at: number): FeedEvent[] {
+	/**
+	 * Record what depends on when a frame arrived: a run's start, and the id, time and thinking time of each row that
+	 * appears. It builds no rows, so a view calls it for every frame and `update` once per repaint; the rows then carry
+	 * the same ids and times as if `update` had run on every frame.
+	 */
+	observe(snapshot: ApplicationSnapshot | undefined, at: number): void {
 		if (snapshot?.sessionId !== this.sessionId) {
 			this.messages.clear();
 			this.tools.clear();
 			this.errors.clear();
 			this.activities.clear();
+			this.arrivals.clear();
 			this.sessionId = snapshot?.sessionId;
 			this.run = undefined;
 		}
@@ -51,6 +66,39 @@ export class ApplicationProjection {
 			this.run = runId ? { id: runId, startedAt: at } : undefined;
 			this.answered = false;
 		}
+		const previous = this.arrivals;
+		const arrivals = new Map<string, Arrival>();
+		const toolIds = new Set((snapshot?.tools ?? []).map((tool) => tool.toolCallId));
+		for (const message of snapshot?.messages ?? []) {
+			if (!shownMessage(message, toolIds)) continue;
+			const key = `message:${message.id}`;
+			const known = previous.get(key);
+			if (known) {
+				arrivals.set(key, known);
+				continue;
+			}
+			let thoughtMs: number | undefined;
+			if (this.run && !this.answered && message.role === "assistant") {
+				thoughtMs = at - this.run.startedAt;
+				this.answered = true;
+			}
+			arrivals.set(key, {
+				id: this.nextId--,
+				at: message.timestamp ?? at,
+				...(thoughtMs !== undefined ? { thoughtMs } : {}),
+			});
+		}
+		const arrive = (key: string, time: number) =>
+			arrivals.set(key, previous.get(key) ?? { id: this.nextId--, at: time });
+		for (const tool of snapshot?.tools ?? []) arrive(`tool:${tool.toolCallId}`, at);
+		for (const error of snapshot?.errors ?? []) arrive(`error:${error.id}`, at);
+		for (const activity of shownActivities(snapshot)) arrive(`activity:${activity.id}`, activity.at);
+		this.arrivals = arrivals;
+	}
+
+	update(snapshot: ApplicationSnapshot | undefined, at: number): FeedEvent[] {
+		this.observe(snapshot, at);
+		const arrival = (key: string): Arrival => this.arrivals.get(key) ?? { id: this.nextId--, at };
 		const availableTools = snapshot?.tools ?? [];
 		const toolIds = new Set(availableTools.map((tool) => tool.toolCallId));
 		const toolsById = new Map(availableTools.map((tool) => [tool.toolCallId, tool]));
@@ -58,34 +106,25 @@ export class ApplicationProjection {
 		const linked = new Set<string>();
 		const messages = new Map<string, FeedEvent>();
 		for (const message of snapshot?.messages ?? []) {
-			if (!applicationMessageDisplayed(message)) continue;
-			if (message.role === "toolResult" && message.toolCallId !== undefined && toolIds.has(message.toolCallId))
-				continue;
+			if (!shownMessage(message, toolIds)) continue;
 			const references = new Set(
 				message.content?.flatMap((block) => (block.type === "toolCall" ? [block.toolCallId] : [])),
 			);
 			const tools = relatedTools(graph, references);
+			for (const tool of tools) linked.add(tool.toolCallId);
 			const sources = [snapshot?.sessionId, message, ...tools];
 			const previous = this.messages.get(message.id);
 			if (previous && sameSources(this.sources.get(previous), sources)) {
-				for (const tool of tools) linked.add(tool.toolCallId);
 				messages.set(message.id, previous);
 				continue;
 			}
-			const text = message.text;
-			if (!text.trim() && !message.content?.length && !message.errorMessage && !isInterrupted(message.status)) continue;
-			for (const tool of tools) linked.add(tool.toolCallId);
+			const { id, at: first, thoughtMs } = arrival(`message:${message.id}`);
 			const status = message.status ?? (message.complete ? "completed" : "streaming");
-			let thoughtMs = previous?.thoughtMs;
-			if (!previous && this.run && !this.answered && message.role === "assistant") {
-				thoughtMs = at - this.run.startedAt;
-				this.answered = true;
-			}
 			const next: FeedEvent = {
-				id: previous?.id ?? this.nextId--,
-				at: previous?.at ?? message.timestamp ?? at,
+				id,
+				at: first,
 				type: "message",
-				text,
+				text: message.text,
 				sessionId: snapshot?.sessionId,
 				message,
 				...(tools.length ? { tools } : {}),
@@ -112,9 +151,10 @@ export class ApplicationProjection {
 				tools.set(tool.toolCallId, previous);
 				continue;
 			}
+			const { id, at: first } = arrival(`tool:${tool.toolCallId}`);
 			const next: FeedEvent = {
-				id: previous?.id ?? this.nextId--,
-				at: previous?.at ?? at,
+				id,
+				at: first,
 				type: tool.status === "running" ? "tool.start" : "tool.result",
 				text: `${tool.toolName}\n${tool.text}`,
 				sessionId: snapshot?.sessionId,
@@ -133,12 +173,12 @@ export class ApplicationProjection {
 		}
 		const errors = new Map<string, FeedEvent>();
 		for (const error of snapshot?.errors ?? []) {
-			const previous = this.errors.get(error.id);
+			const { id, at: first } = arrival(`error:${error.id}`);
 			errors.set(
 				error.id,
-				unchanged(previous, {
-					id: previous?.id ?? this.nextId--,
-					at: previous?.at ?? at,
+				unchanged(this.errors.get(error.id), {
+					id,
+					at: first,
 					type: "application.error",
 					text: `Content unavailable\n${error.message}`,
 					outcome: "failed",
@@ -147,17 +187,11 @@ export class ApplicationProjection {
 			);
 		}
 		const activities = new Map<string, FeedEvent>();
-		// A notice that repeats a saved line (a memory pass says what it changed, and records it) is that line once.
-		const saved = new Set(
-			(snapshot?.activities ?? []).flatMap((activity) => (activity.source === "session" ? [activity.text] : [])),
-		);
-		for (const activity of snapshot?.activities ?? []) {
-			if (activity.source === "live" && activity.kind === APPLICATION_NOTICE_KIND && saved.has(activity.text)) continue;
-			const previous = this.activities.get(activity.id);
+		for (const activity of shownActivities(snapshot)) {
 			activities.set(
 				activity.id,
-				unchanged(previous, {
-					id: previous?.id ?? this.nextId--,
+				unchanged(this.activities.get(activity.id), {
+					id: arrival(`activity:${activity.id}`).id,
 					at: activity.at,
 					type: "session.activity",
 					text: activity.text,
@@ -191,8 +225,34 @@ export class ApplicationProjection {
 	}
 }
 
+/** The previous row when the rebuilt one has the same content; a streamed delta changes the text and skips the compare. */
 function unchanged(previous: FeedEvent | undefined, next: FeedEvent): FeedEvent {
-	return previous && JSON.stringify(previous) === JSON.stringify(next) ? previous : next;
+	if (!previous || previous.text !== next.text) return next;
+	return JSON.stringify(previous) === JSON.stringify(next) ? previous : next;
+}
+
+/**
+ * Whether a message makes a row: shown at all, not the result of a call that has its own tool row, and with something
+ * to show.
+ */
+function shownMessage(message: ApplicationMessage, toolIds: ReadonlySet<string>): boolean {
+	if (!applicationMessageDisplayed(message)) return false;
+	if (message.role === "toolResult" && message.toolCallId !== undefined && toolIds.has(message.toolCallId))
+		return false;
+	return Boolean(
+		message.text.trim() || message.content?.length || message.errorMessage || isInterrupted(message.status),
+	);
+}
+
+/** The activities that make rows: a notice that repeats a saved line (a memory pass says what it changed, and records
+ * it) is that line once. */
+function shownActivities(snapshot: ApplicationSnapshot | undefined): ApplicationActivity[] {
+	const all = snapshot?.activities ?? [];
+	const saved = new Set(all.flatMap((activity) => (activity.source === "session" ? [activity.text] : [])));
+	return all.filter(
+		(activity) =>
+			!(activity.source === "live" && activity.kind === APPLICATION_NOTICE_KIND && saved.has(activity.text)),
+	);
 }
 
 function sameSources(previous: readonly unknown[] | undefined, next: readonly unknown[]): boolean {

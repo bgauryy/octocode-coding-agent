@@ -225,7 +225,13 @@ export function registerSendMessageTool(
 			details,
 		);
 	};
-	registerTool(
+	// Only a session that starts children hands one an item (`handAndSend`): any other is not offered a field it refuses.
+	const register: typeof registerTool = (tool) => {
+		const { properties } = asRecord(tool.parameters);
+		if (!hand && isRecord(properties)) Reflect.deleteProperty(properties, "item");
+		return registerTool(tool);
+	};
+	register(
 		timedTool({
 			name: "sendMessage",
 			label: "Send message",

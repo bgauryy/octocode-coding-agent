@@ -173,22 +173,14 @@ describe("Add MCP form", () => {
 			writable: true,
 			...(id ? { workspace: { repo: id, trusted: true } } : {}),
 		}));
-		render(
-			<ConfigView
-				load={load}
-				addMcp={addMcp}
-				mcpAddStatus={available}
-				repos={[
-					{ id: "a", name: "A" },
-					{ id: "b", name: "B" },
-				]}
-			/>,
+		const view = (repoId: string) => (
+			<ConfigView load={load} addMcp={addMcp} mcpAddStatus={available} repoId={repoId} />
 		);
+		const { rerender } = render(view("b"));
 		await screen.findByRole("button", { name: "Add MCP" });
 		await open();
 		fill("Name", "old-draft");
-		const selector = screen.getByRole("combobox", { name: /workspace/i });
-		fireEvent.change(selector, { target: { value: "a" } });
+		rerender(view("a"));
 		await waitFor(() => expect(load).toHaveBeenCalledWith("a"));
 		await waitFor(() => expect(screen.queryByLabelText("Name")).toBeNull());
 		expect(addMcp).not.toHaveBeenCalled();

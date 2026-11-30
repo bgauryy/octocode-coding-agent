@@ -13,7 +13,7 @@ import { bearer } from "./access.ts";
 import { isProfileUpdate } from "./profiler-guards.ts";
 import { ApplicationStream } from "@octocodeai/octocode-projections";
 import { requestJson } from "./request.ts";
-import { scopedRoute } from "./scope.ts";
+import { pageScope, scopedRoute } from "./scope.ts";
 
 interface Observer {
 	application(stream: ApplicationStream, frame: ApplicationFrame): void;
@@ -28,6 +28,11 @@ interface Observer {
  * that the page says the session keeps dropping it (an error) rather than showing a skeleton that never finishes.
  */
 const SILENT_CLOSE_LIMIT = 3;
+/**
+ * Attempts in a row that never opened (nothing listens at the address) before the page stops: a restarted daemon or an
+ * ended session serves elsewhere with a new token, so this tab can never connect again and must be reopened.
+ */
+const UNREACHABLE_LIMIT = 6;
 
 /** Transport lifecycle belongs to the view: closing a connection never sends abort. */
 export class BrowserConnection {
@@ -38,12 +43,29 @@ export class BrowserConnection {
 	private authenticated = false;
 	/** Connections in a row that closed before delivering a frame. */
 	private silentCloses = 0;
+	/** Connections in a row that closed without ever opening. */
+	private unreachable = 0;
 	private delay = 500;
 	private readonly token: string;
 	private readonly observer: Observer;
+	/** The scope's routes, read once: a reconnect after the address moved to another workspace stays on this one. */
+	private readonly liveRoute = scopedRoute(WORKSPACE_ROUTES.live);
+	private readonly applicationRoute = scopedRoute(WORKSPACE_ROUTES.application);
+	/** The workspace whose boards this connection shows: the page's workspace scope, else the first board's. */
+	private workspaceId: string | undefined;
 	constructor(token: string, observer: Observer) {
 		this.token = token;
 		this.observer = observer;
+		const scope = pageScope();
+		this.workspaceId = scope?.kind === "repo" ? scope.id : undefined;
+	}
+
+	/** False for a board of another workspace: a late message must never paint this page with another board. */
+	private ownBoard(snapshot: Snapshot): boolean {
+		const id: unknown = snapshot.workspaceId;
+		if (typeof id !== "string") return true;
+		this.workspaceId ??= id;
+		return id === this.workspaceId;
 	}
 	get connected(): boolean {
 		return !this.closed && this.authenticated && this.socket?.readyState === WebSocket.OPEN;
@@ -57,11 +79,12 @@ export class BrowserConnection {
 			return;
 		clearTimeout(this.timer);
 		this.authenticated = false;
-		const socket = new WebSocket(location.origin.replace(/^http/, "ws") + scopedRoute(WORKSPACE_ROUTES.live));
+		const socket = new WebSocket(location.origin.replace(/^http/, "ws") + this.liveRoute);
 		this.socket = socket;
 		let retiring = false;
 		// A resync retires the socket after the server answered; it must not count as a close before any frame.
 		let resynced = false;
+		let opened = false;
 		const retire = (code?: number) => {
 			if (socket !== this.socket || this.closed) return;
 			retiring = true;
@@ -70,6 +93,7 @@ export class BrowserConnection {
 		};
 		socket.onopen = () => {
 			if (socket !== this.socket || this.closed || retiring) return;
+			opened = true;
 			socket.send(
 				JSON.stringify({
 					token: this.token,
@@ -130,15 +154,21 @@ export class BrowserConnection {
 			) {
 				this.authenticated = true;
 				this.delay = 500;
-				this.observer.backlogs(message.data as unknown as Snapshot);
+				const board = message.data as unknown as Snapshot;
+				if (this.ownBoard(board)) this.observer.backlogs(board);
 			}
 		};
 		socket.onclose = (event) => {
 			if (this.closed || socket !== this.socket) return;
 			// A connection that delivered a frame resets the count; one closed before any frame adds to it.
 			this.silentCloses = this.authenticated || resynced ? 0 : this.silentCloses + 1;
+			this.unreachable = opened ? 0 : this.unreachable + 1;
 			this.socket = undefined;
 			this.authenticated = false;
+			if (this.unreachable >= UNREACHABLE_LIMIT) {
+				this.observer.status("The workspace server is gone. Reopen the page with /web in a running terminal.");
+				return;
+			}
 			this.observer.status(
 				event.code === 1008
 					? "Access or protocol expired — reopen /web. Showing last received state."
@@ -160,7 +190,7 @@ export class BrowserConnection {
 			throw new Error("Session changed. Reopen the command before sending.");
 		const epoch = this.stream.cursor?.epoch;
 		if (!epoch) throw new Error("Session state is refreshing. Wait for the connection before sending.");
-		const result = await requestJson(scopedRoute(WORKSPACE_ROUTES.application), {
+		const result = await requestJson(this.applicationRoute, {
 			method: "POST",
 			headers: { ...bearer(this.token), "Content-Type": "application/json" },
 			body: JSON.stringify(command),

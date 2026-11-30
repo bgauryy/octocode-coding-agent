@@ -1,4 +1,5 @@
 import { processLifetime } from "@octocodeai/octocode-common/process-lifetime";
+import { signalExitCode } from "../../termination-signals.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { drainDbWriters } from "../../../storage/database.ts";
 import { onHighlightLanguagesLoaded } from "../../../utils/syntax-highlight.ts";
@@ -93,7 +94,10 @@ export function handleCtrlD(host: LifecycleHost): void {
  * Stops the TUI before emitting shutdown events so feature UI cleanup cannot
  * repaint the final frame while the process is exiting.
  */
-export async function shutdown(host: LifecycleHost, options?: { fromSignal?: boolean }): Promise<void> {
+export async function shutdown(
+	host: LifecycleHost,
+	options?: { fromSignal?: boolean; exitCode?: number },
+): Promise<void> {
 	if (!host.uiStore.getState().beginShutdown()) return;
 	// Stopping the terminal UI releases the last handles that keep the event loop alive, while the dispose still waits on
 	// unref'd ones (the database writer worker, the session API server, job and child handles). Without a ref'd timer Node
@@ -107,7 +111,10 @@ export async function shutdown(host: LifecycleHost, options?: { fromSignal?: boo
 	}
 }
 
-async function teardownAndExit(host: LifecycleHost, options?: { fromSignal?: boolean }): Promise<void> {
+async function teardownAndExit(
+	host: LifecycleHost,
+	options?: { fromSignal?: boolean; exitCode?: number },
+): Promise<void> {
 	// Keep signal handlers registered until terminal cleanup has completed.
 	// `signal-exit` checks the listener list during the same SIGTERM/SIGHUP
 	// dispatch and re-sends the signal if only its own listeners remain.
@@ -127,7 +134,8 @@ async function teardownAndExit(host: LifecycleHost, options?: { fromSignal?: boo
 		host.stop();
 		await host.ui.terminal.drainOutput?.();
 		await drainDbWriters();
-		process.exit(0);
+		// The signal's conventional code (143 for SIGTERM), as the headless modes exit: a supervisor reads it as a stop.
+		process.exit(options.exitCode ?? 0);
 	}
 
 	// Interactive quit (Ctrl+D, Ctrl+C, /quit, feature shutdown()). Stop the
@@ -244,7 +252,7 @@ export function registerSignalHandlers(host: LifecycleHost): void {
 			// turns into an exit once the same dispose has stopped the children.
 			// Subagents are left to the graceful stop (report, worktree save); the exit hook kills any still running.
 			killTrackedDetachedChildren({ sparingGraceful: true });
-			void host.shutdown({ fromSignal: true });
+			void host.shutdown({ fromSignal: true, exitCode: signalExitCode(signal) });
 		};
 		process.prependListener(signal, handler);
 		host.signalCleanupHandlers.push(() => process.off(signal, handler));

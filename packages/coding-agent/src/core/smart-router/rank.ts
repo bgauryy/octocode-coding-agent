@@ -6,11 +6,27 @@ const EXPECTED_OUTPUT_TOKENS = 1500;
 const MIN_SAMPLES = 5;
 const UNRELIABLE_BELOW = 0.8;
 
-/** USD estimate for one request. A flat-rate plan costs nothing per request. */
+/** Hosts of a model that runs on this machine: such a model may really cost nothing. */
+const LOOPBACK = /^(?:localhost|127(?:\.\d{1,3}){3}|\[?::1\]?|0\.0\.0\.0)$/i;
+
+function local(candidate: Candidate): boolean {
+	try {
+		return LOOPBACK.test(new URL(candidate.model.baseUrl).hostname);
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * USD estimate for one request. A flat-rate plan costs nothing per request. A per-token model elsewhere with no price
+ * (all rates zero: a router that bills the model it picks, or a catalog gap) is unknown, not free: it ranks after every
+ * priced model, so it is chosen only when nothing priced qualifies.
+ */
 function requestCost(candidate: Candidate, inputTokens: number, stats: ModelStatistics | undefined): number {
 	if (candidate.billing === "plan") return 0;
 	if (stats?.costPerRequestUsd !== undefined && stats.costPerRequestUsd >= 0) return stats.costPerRequestUsd;
 	const { input, output } = candidate.model.cost;
+	if (input <= 0 && output <= 0 && !local(candidate)) return Number.POSITIVE_INFINITY;
 	return (inputTokens * input + EXPECTED_OUTPUT_TOKENS * output) / 1_000_000;
 }
 

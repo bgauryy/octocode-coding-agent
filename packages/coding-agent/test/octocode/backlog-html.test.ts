@@ -11,12 +11,12 @@ import { KeybindingsManager } from "../../src/core/keybindings.ts";
 import { closeSharedAgentDb } from "../../../db/src/api.ts";
 import { sharedAgentDb } from "../../src/storage/database.ts";
 import { embeddedJson, renderBacklogHtml } from "@octocodeai/octocode-webview";
-import { redactSecrets } from "@octocodeai/octocode-common/sanitize";
 import { type Snapshot, STATES } from "@octocodeai/octocode-contracts/snapshot";
 import { registerBacklog } from "../../src/octocode/backlog/index.ts";
 import { backlogSnapshot } from "../../src/octocode/backlog/snapshot.ts";
 import { Subcommands } from "../../src/octocode/shared/commands.ts";
 import { fakeCtx, fakeHost, theme } from "./fake-host.ts";
+import { followDoor } from "./launch-door-helper.ts";
 
 const SECRET = `ghp_${"a1B2c3D4e5".repeat(4)}`;
 const NOW = Date.UTC(2026, 9, 15, 12, 0, 0);
@@ -292,18 +292,22 @@ describe("/backlog html", () => {
 		await t.command.handler("web", ctx);
 		const url = new URL(open.mock.calls[0][0]);
 		expect(url.hostname).toBe("127.0.0.1");
-		expect(url.hash).toMatch(/^#access=/);
 		expect((await fetch(url.origin)).status).toBe(200);
 		// `/backlog` runs `/web backlogs`: the same page and the same words.
-		expect(new URLSearchParams(url.hash.slice(1)).get("view")).toBe("board");
+		expect(url.searchParams.get("view")).toBe("board");
 		expect(ctx.ui.notes.at(-1)?.message).toContain("Opened the web workspace at");
-		// The address holds the server's token: the terminal shows it, and the copy of the notice the session's pages and an
-		// attached daemon's tabs (a view link's included) receive is redacted.
-		const token = new URLSearchParams(url.hash.slice(1)).get("access")!;
+		// The browser gets a one-time code, which hands the page the server's token once; the notice holds neither.
+		const door = await fetch(url, { redirect: "manual" });
+		const { to, access: token } = await followDoor(door);
+		expect(token).toBeTruthy();
+		expect(to.origin).toBe(url.origin);
+		expect(to.hash).toBe("#board");
+		expect(to.href).not.toContain(token);
+		expect(url.href).not.toContain(token);
+		expect((await fetch(url, { redirect: "manual" })).status).toBe(401);
 		const said = ctx.ui.notes.at(-1)!.message;
-		expect(said).toContain(`#access=${token}`);
-		expect(redactSecrets(said)).not.toContain(token);
-		expect(redactSecrets(said)).toContain("#access=[redacted]");
+		expect(said).not.toContain(token);
+		expect(said).not.toContain(url.pathname);
 		await t.fire("session_shutdown", {}, ctx);
 		await expect(fetch(url.origin)).rejects.toThrow();
 	});
@@ -316,17 +320,26 @@ describe("/backlog html", () => {
 			await Promise.all([t.commands.get("web")!.handler("", ctx), t.command.handler("web", ctx)]);
 			const urls = open.mock.calls.map(([url]) => new URL(url));
 			expect(urls[0].origin).toBe(urls[1].origin);
-			expect(urls.map((url) => new URLSearchParams(url.hash.slice(1)).get("view"))).toEqual(["activity", "board"]);
-			expect(urls.every((url) => !url.search)).toBe(true);
+			expect(urls.map((url) => url.searchParams.get("view"))).toEqual(["activity", "board"]);
+			expect(urls.every((url) => !url.hash)).toBe(true);
 			await t.commands.get("web")!.handler("backlogs", ctx);
-			expect(open.mock.calls[2][0]).toBe(urls[1].href);
+			// The same page again, through a new one-time code.
+			const again = new URL(open.mock.calls[2][0]);
+			expect(again.origin).toBe(urls[1].origin);
+			expect(again.searchParams.get("view")).toBe("board");
+			expect(again.pathname).not.toBe(urls[1].pathname);
 			await t.commands.get("web")!.handler("unknown", ctx);
 			expect(open).toHaveBeenCalledTimes(3);
 			expect(ctx.ui.notes.at(-1)?.message).toBe("Usage: /web [backlogs | item <id>]");
+			const tokenOf = async (door: URL) => (await followDoor(await fetch(door, { redirect: "manual" }))).access;
+			const before = await tokenOf(urls[0]);
 			await t.fire("session_start", {}, ctx);
 			await expect(fetch(urls[0].origin)).rejects.toThrow();
 			await t.commands.get("web")!.handler("", ctx);
-			expect(new URL(open.mock.calls[3][0]).hash).not.toBe(urls[0].hash);
+			// A new session starts a new server with its own token.
+			const after = await tokenOf(new URL(open.mock.calls[3][0]));
+			expect(after).toBeTruthy();
+			expect(after).not.toBe(before);
 		} finally {
 			await t.fire("session_shutdown", {}, ctx);
 		}

@@ -298,7 +298,7 @@
     },
     "referenceOpener": {
       "type": "string",
-      "description": "How file references and /diff --editor open: \"auto\" uses the IDE whose terminal runs Octocode, else the first of code, cursor, code-insiders, codium, zed or subl on PATH, else the system default app for the file (open, xdg-open); over SSH or on Linux without a display, the prompt editor; \"editor\" uses the prompt editor (externalEditor, VISUAL, EDITOR); any other value is the command to run. Code-family editors, Zed and Sublime Text open beside the session; other editors take the terminal until they exit.",
+      "description": "How file references and /diff --editor open: \"auto\" uses the IDE whose terminal runs Octocode, else the first of code, cursor, code-insiders, codium, zed or subl on PATH, else the system default app for the file (open, xdg-open), which never runs a script, app or installer: on macOS it opens as text or is shown in Finder, elsewhere its folder opens; over SSH or on Linux without a display, the prompt editor; \"editor\" uses the prompt editor (externalEditor, VISUAL, EDITOR); any other value is the command to run. Code-family editors, Zed and Sublime Text open beside the session; other editors take the terminal until they exit.",
       "default": "auto"
     },
     "shellPath": {
@@ -339,7 +339,7 @@
       "properties": {
         "inheritProviderKeys": {
           "type": "boolean",
-          "description": "Keep provider API keys (`OPENAI_API_KEY`, `HF_TOKEN`…) and provider tokens (`AWS_BEARER_TOKEN_BEDROCK`, `OPENAI_CUSTOM_HEADERS`) in the environment of bash commands. Off by default: a command's output reaches the model, and a build script or an injected command can read its environment. `GH_TOKEN` and other tool tokens are not provider keys and stay either way. A nested `octocode` still signs in through `auth.json`. Read from the global settings file; a project file cannot turn it on. Takes effect for new sessions.",
+          "description": "Keep provider API keys (`OPENAI_API_KEY`, `HF_TOKEN`…) and provider tokens (`AWS_BEARER_TOKEN_BEDROCK`, `OPENAI_CUSTOM_HEADERS`) in the environment of bash commands and command hooks. Off by default: a command's output reaches the model, and a build script or an injected command can read its environment. A variable a provider in any models.json names counts as a key; `PATH`, `HOME` and the other variables a shell needs are never removed. `GH_TOKEN` and other tool tokens are not provider keys and stay either way. A nested `octocode` still signs in through `auth.json`. Read from the global settings file; a project file cannot turn it on. Takes effect for new sessions.",
           "default": false
         },
         "spillMaxBytes": {
@@ -504,7 +504,7 @@
           ]
         }
       },
-      "description": "Pins a deferrable native tool (archive, models, backlogPlan, configuration; memory and wait under \"usage\" only): \"direct\" always declares its full schema, \"deferred\" declares its description and top-level fields (types, the few values a field allows, required fields) only. Unpinned, the tool is deferred under mcpExposure \"recent\" until this working directory calls it, and always under \"usage\"; it is direct otherwise. A deferred tool stays callable, and a call its schema rejects returns the schema. Where the model adds tools after the cached prompt and the agent has the `mcp` tool, an unpinned archive or models (and memory in a subagent) that would be deferred is on demand instead, unless the \"usage\" promotion snapshot names it: listed in the prompt, declared after its first call or a read with the `mcp` tool."
+      "description": "Pins a deferrable native tool (archive, models, backlogPlan, configuration; memory, notify and codemode under \"usage\" only): \"direct\" always declares its full schema, \"deferred\" declares its description and top-level fields (types, the few values a field allows, required fields) only. Unpinned, the tool is deferred under mcpExposure \"recent\" until this working directory calls it, and always under \"usage\"; it is direct otherwise. A deferred tool stays callable, and a call its schema rejects returns the schema. Where the model adds tools after the cached prompt and the agent has the `mcp` tool, an unpinned archive or models (and memory in a subagent) that would be deferred is on demand instead, unless the \"usage\" promotion snapshot names it: listed in the prompt, declared after its first call or a read with the `mcp` tool."
     },
     "research": {
       "type": "object",
@@ -1904,7 +1904,7 @@
             "maxRequests": {
               "type": "integer",
               "minimum": 0,
-              "description": "Model requests one run of the main session may make (prompt to stop): a note at this count, a stop at 1.5 times it. 0 turns it off. Default: off with a user present, 300 without. Read from the global settings file only."
+              "description": "Model requests the main session may make from one of the user's prompts until the next, runs that wakes start included: a note at this count, a stop at 1.5 times it. 0 turns it off. Default: off with a user present, 300 without. Read from the global settings file only."
             }
           },
           "additionalProperties": false
@@ -2007,7 +2007,7 @@
                     "maxRequests": {
                       "type": "integer",
                       "minimum": 0,
-                      "description": "Model requests one run of the main session may make (prompt to stop): a note at this count, a stop at 1.5 times it. 0 turns it off. Default: off with a user present, 300 without. Read from the global settings file only."
+                      "description": "Model requests the main session may make from one of the user's prompts until the next, runs that wakes start included: a note at this count, a stop at 1.5 times it. 0 turns it off. Default: off with a user present, 300 without. Read from the global settings file only."
                     }
                   },
                   "additionalProperties": false

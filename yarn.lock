@@ -1281,6 +1281,7 @@ __metadata:
     minimatch: "npm:^11"
     octocode-mcp: "link:../../../octocode/packages/octocode-mcp"
     proper-lockfile: "npm:^4.1.2"
+    quickjs-wasi: "npm:3.7.0"
     semver: "npm:^7.8.6"
     shx: "npm:^0.4.0"
     smol-toml: "npm:^1.9.1"
@@ -6120,6 +6121,13 @@ __metadata:
   version: 1.2.3
   resolution: "queue-microtask@npm:1.2.3"
   checksum: 10c0/900a93d3cdae3acd7d16f642c29a642aea32c2026446151f0778c62ac089d4b8e6c986811076e1ae180a694cedf077d453a11b58ff0a865629a4f82ab558e102
+  languageName: node
+  linkType: hard
+
+"quickjs-wasi@npm:3.7.0":
+  version: 3.7.0
+  resolution: "quickjs-wasi@npm:3.7.0"
+  checksum: 10c0/2f4a2dcb6865661d82e29eea21b682f0b1f5cc2c94626a5e4f62e877e32e78bbf5d50ef83da308ce938fcf3bd4bcd59326c4afc638f40713509da97928faf474
   languageName: node
   linkType: hard
 

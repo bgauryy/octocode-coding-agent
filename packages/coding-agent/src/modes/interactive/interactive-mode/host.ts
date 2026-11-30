@@ -135,7 +135,7 @@ export interface InteractiveModeMethods
 	showQueueManager(focus?: "first" | "last"): boolean;
 	showTreeSelector(initialSelectedId?: string): void;
 	showUserMessageSelector(): void;
-	shutdown(options?: { fromSignal?: boolean }): Promise<void>;
+	shutdown(options?: { fromSignal?: boolean; exitCode?: number }): Promise<void>;
 	stop(fullscreenExitOutput?: FullscreenExitOutput): void;
 	stopInteractiveTui(fullscreenExitOutput: FullscreenExitOutput): void;
 	suggestBugReport(): void;

@@ -26,6 +26,7 @@ function fakeHost(
 		env,
 		platform: options.platform ?? "darwin",
 		isExecutable: (file) => executables.has(file),
+		isDirectory: () => false,
 		findOnPath: (name) => options.onPath?.[name],
 		readText: (file) => options.files?.[file],
 	};

@@ -240,9 +240,21 @@ describe("backlog list filters", () => {
 		const { fake } = setup();
 		const tool = fake.tools.get("backlogPlan");
 		const properties = tool.parameters.properties as Record<string, { description?: string }>;
-		const filters = ["states", "query", "ids", "ofType", "underEpic", "touchingPaths", "sort", "limit", "offset"];
+		// `blocked: false` is the ready filter the done reply points to, so it stays declared.
+		const filters = [
+			"states",
+			"query",
+			"ids",
+			"ofType",
+			"underEpic",
+			"touchingPaths",
+			"blocked",
+			"sort",
+			"limit",
+			"offset",
+		];
 		// The rare filters are accepted, not declared, so every request carries a shorter declaration.
-		const rare = ["inTitle", "dependingOn", "priorityAtLeast", "anyTag", "derivedFrom", "blocked", "since"];
+		const rare = ["inTitle", "dependingOn", "priorityAtLeast", "anyTag", "derivedFrom", "since"];
 		// A filter is named for what it matches; only the ones a name cannot explain carry a description.
 		for (const field of ["states", "query", "limit"]) expect(properties[field].description, field).toBeTruthy();
 		for (const field of ["assignee", ...rare]) expect(properties).not.toHaveProperty(field);

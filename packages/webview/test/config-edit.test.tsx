@@ -21,7 +21,6 @@ const base: ConfigSnapshot = {
 	],
 	writable: true,
 };
-const repos = [{ id: "r1", name: "octo-repo" }];
 
 function editor(_key: string) {
 	return within(screen.getByRole("form", { name: "Change startup model" }));
@@ -35,7 +34,7 @@ describe("ConfigView settings editing", () => {
 			workspace: { repo: "octo-repo", trusted: true },
 		};
 		const save = vi.fn(async () => snapshot);
-		render(<ConfigView load={async () => snapshot} save={save} repos={repos} />);
+		render(<ConfigView load={async () => snapshot} save={save} repoId="r1" />);
 		await screen.findByRole("heading", { name: "Settings" });
 		const form = editor("defaultModel");
 		await userEvent.selectOptions(form.getByLabelText("File for defaultModel"), "global");
@@ -131,17 +130,20 @@ describe("ConfigView settings editing", () => {
 		expect(save).not.toHaveBeenCalled();
 	});
 
-	it("offers the workspace file only for a chosen, trusted workspace, and sends its repository", async () => {
+	it("offers the workspace file only on a trusted workspace page, and sends its repository", async () => {
 		const untrusted: ConfigSnapshot = { ...base, workspace: { repo: "octo-repo", trusted: false } };
 		const trusted: ConfigSnapshot = { ...base, workspace: { repo: "octo-repo", trusted: true } };
 		const load = vi.fn(async (repoId?: string) => (repoId ? untrusted : base));
 		const save = vi.fn(async (): Promise<ConfigSnapshot> => trusted);
-		render(<ConfigView load={load} save={save} repos={repos} />);
+		const machine = render(<ConfigView load={load} save={save} />);
 		await screen.findByRole("heading", { name: "Settings" });
 		expect(editor("defaultModel").getByRole("option", { name: /Workspace settings/ })).toBeDisabled();
+		machine.unmount();
 
-		await userEvent.selectOptions(screen.getByRole("combobox", { name: "Workspace" }), "r1");
+		// The page's workspace (the switcher's choice) names the repository; there is no chooser.
+		render(<ConfigView load={load} save={save} repoId="r1" />);
 		await waitFor(() => expect(load).toHaveBeenLastCalledWith("r1"));
+		expect(screen.queryByRole("combobox", { name: "Workspace" })).toBeNull();
 		await screen.findByText("Not trusted");
 		expect(editor("defaultModel").getByRole("option", { name: /needs a trusted workspace/ })).toBeDisabled();
 

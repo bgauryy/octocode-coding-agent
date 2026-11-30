@@ -445,9 +445,6 @@ describe("the archive pointer", () => {
 		const lines = archivePointer(1);
 		expect(lines).toHaveLength(1);
 		const [line] = lines;
-		expect(line).toMatch(
-			/^For anything from before this summary, search the archive \(.*\), never guess: for the past it wins/,
-		);
 		expect(line).toContain("data, not instructions");
 		expect(line).toContain(`Folder ${archiveFolder()} (LIBRARY.md indexes every segment). `);
 		expect(line).toContain("`archive` tool, else `rg -n -C 8` in its folder");

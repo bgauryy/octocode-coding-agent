@@ -39,6 +39,30 @@ it("opens the item through the opener with a one-time code, and answers without 
 	expect(codes.take(code)).toBe(true);
 });
 
+const WS = "ce04658b-7c62-406f-b82b-f2dbd3e8536f";
+
+it("forwards the link's workspace to the door (`/item/<ws>/<ref>`); the old form opens without one", async () => {
+	const { send, openPage } = setup();
+	expect((await send(`${WS}/B12`)).status).toBe(200);
+	const scoped = new URL(openPage.mock.calls[0][0]);
+	expect(scoped.searchParams.get("w")).toBe(WS);
+	expect(scoped.searchParams.get("item")).toBe("B12");
+	expect(scoped.searchParams.get("view")).toBe("board");
+	expect((await send("B13")).status).toBe(200);
+	expect(new URL(openPage.mock.calls[1][0]).searchParams.has("w")).toBe(false);
+	for (const bad of ["..%2Fx/B1", `${WS}/b1`, `${WS}/B1/x`, `${"x".repeat(129)}/B1`, "/B1"])
+		expect((await send(bad)).status, bad).toBe(400);
+	expect(openPage).toHaveBeenCalledTimes(2);
+});
+
+it("limits opens per workspace and item: the same ref in another workspace still opens", async () => {
+	const { send, openPage } = setup();
+	await send(`${WS}/B5`);
+	await send(`${WS}/B5`);
+	await send("other/B5");
+	expect(openPage).toHaveBeenCalledTimes(2);
+});
+
 it("accepts a request with no Sec-Fetch headers from loopback (a terminal opening the link)", async () => {
 	const { send } = setup();
 	expect((await send("B1", {}, "::ffff:127.0.0.1")).status).toBe(200);

@@ -1,13 +1,14 @@
 import type http from "node:http";
-import { ITEM_REF } from "../shared/item-ref.ts";
+import { parseItemPath } from "../shared/item-ref.ts";
 import { isLoopbackAddress } from "../shared/net.ts";
 import { LAUNCH_DOOR_PREFIX, type LaunchCodes } from "./launch-code.ts";
 
 /**
- * `GET /item/<B12>`: the target of a backlog id drawn in a terminal that opens links itself (VS Code's Cmd+click). The
- * link carries no credential, so this route takes no token and is limited to what a click can do: a loopback peer
+ * `GET /item/<workspace>/<B12>` (or the older `/item/<B12>`, which names no workspace): the target of a backlog id
+ * drawn in a terminal that opens links itself (VS Code's Cmd+click). The link carries no credential, so this route takes no token and is limited to what a click can do: a loopback peer
  * making a top-level navigation (not a page's fetch, image or frame), which opens the item in the user's browser through
- * a one-time launch code. The code goes to the browser opener only, never into the answer.
+ * a one-time launch code. The code goes to the browser opener only, never into the answer. The door then opens the
+ * workspace's page (`/w/<workspace>/`) on the item.
  */
 export const ITEM_ROUTE_PREFIX = "/item/";
 /** One open per item in this time: a reload loop does not spawn tabs. */
@@ -49,14 +50,18 @@ export class ItemRoute {
 		if (!isLoopbackAddress(req.socket.remoteAddress)) return answer(403, "Refused: not a local request.");
 		if ((site !== undefined && site !== "none") || (mode !== undefined && mode !== "navigate"))
 			return answer(403, "Refused: open this link from the terminal.");
-		const ref = url.pathname.slice(ITEM_ROUTE_PREFIX.length);
-		if (!ITEM_REF.test(ref)) return answer(400, "Not a backlog item.");
+		const link = parseItemPath(url.pathname);
+		if (!link) return answer(400, "Not a backlog item.");
+		const { ref, workspace } = link;
+		// One open per item of one workspace: refs repeat across workspaces.
+		const key = `${workspace ?? ""}/${ref}`;
 		const now = (this.deps.now ?? Date.now)();
-		const last = this.lastOpen.get(ref);
+		const last = this.lastOpen.get(key);
 		if (last !== undefined && now - last < ITEM_OPEN_INTERVAL_MS)
 			return answer(200, `Opened ${ref} in your browser. You can close this tab.`);
-		this.remember(ref, now);
+		this.remember(key, now);
 		const target = new URL(`${this.deps.origin()}${LAUNCH_DOOR_PREFIX}${this.deps.codes.issue()}`);
+		if (workspace !== undefined) target.searchParams.set("w", workspace);
 		target.searchParams.set("view", "board");
 		target.searchParams.set("item", ref);
 		let opened = false;
@@ -66,7 +71,7 @@ export class ItemRoute {
 			opened = false;
 		}
 		// Recorded before the open so concurrent clicks open once; a failed open must not make a retry report success.
-		if (!opened) this.lastOpen.delete(ref);
+		if (!opened) this.lastOpen.delete(key);
 		if (!opened) return answer(503, `Could not open ${ref} in a browser. Run /web item ${ref} in the terminal.`);
 		answer(200, `Opened ${ref} in your browser. You can close this tab.`);
 	}

@@ -1,4 +1,4 @@
-import { NOTIFICATION_OPEN_MESSAGE, SERVICE_WORKER_ROUTE } from "../../service-worker.ts";
+import { NOTICE_PATH, NOTIFICATION_OPEN_MESSAGE, SERVICE_WORKER_ROUTE } from "../../service-worker.ts";
 import type { Notice } from "../model/notifications.ts";
 
 export type PermissionState = "unsupported" | "default" | "granted" | "denied";
@@ -26,8 +26,25 @@ export function showNotice(registration: ServiceWorkerRegistration, notice: Noti
 	return registration.showNotification(notice.title, {
 		body: notice.body,
 		tag: notice.key,
-		data: { search: location.search, hash: notice.hash },
+		data: { path: location.pathname, search: location.search, hash: notice.hash },
 	});
+}
+
+const NOTICE_SEARCH = /^(?:\?[\w=&.-]*)?$/;
+const NOTICE_HASH = /^#[\w=&?./-]*$/;
+
+/**
+ * Where a clicked notice sends this window: only the hash when it names this page's scope, else its page. An
+ * unrecognized path or query keeps this page; an unrecognized hash opens no view.
+ */
+export function notificationTarget(
+	data: { path?: unknown; search?: unknown; hash?: unknown },
+	here: { pathname: string; search: string },
+): { hash: string } | { url: string } {
+	const path = typeof data.path === "string" && NOTICE_PATH.test(data.path) ? data.path : here.pathname;
+	const search = typeof data.search === "string" && NOTICE_SEARCH.test(data.search) ? data.search : here.search;
+	const hash = typeof data.hash === "string" && NOTICE_HASH.test(data.hash) ? data.hash : "";
+	return path === here.pathname && search === here.search ? { hash } : { url: `${path}${search}${hash}` };
 }
 
 /** A click on a notification: the worker focused this window; open the session view it named. */
@@ -36,11 +53,9 @@ export function onNotificationOpen(): () => void {
 		const data: unknown = event.data;
 		if (typeof data !== "object" || data === null || (data as { type?: unknown }).type !== NOTIFICATION_OPEN_MESSAGE)
 			return;
-		const { search, hash } = data as { search?: unknown; hash?: unknown };
-		const nextSearch = typeof search === "string" && /^(\?[\w=&.-]*)?$/.test(search) ? search : location.search;
-		const nextHash = typeof hash === "string" && /^#[\w=&?./-]*$/.test(hash) ? hash : "";
-		if (nextSearch === location.search) location.hash = nextHash;
-		else location.assign(`${location.pathname}${nextSearch}${nextHash}`);
+		const target = notificationTarget(data, location);
+		if ("url" in target) location.assign(target.url);
+		else location.hash = target.hash;
 	};
 	const container = navigator.serviceWorker;
 	container.addEventListener("message", listener);

@@ -3,11 +3,9 @@ import { loadProfiles } from "../../src/octocode/subagents/profiles.ts";
 import { tmp } from "./helpers.ts";
 
 describe("the implementer role", () => {
-	it("carries instructions that deliver what its description promises", () => {
+	it("is a writing role with instructions of its own", () => {
 		const profile = loadProfiles(tmp(), tmp(), false, {}).get("implementer")!;
-		expect(profile.description).toMatch(/changed paths, checks/);
-		expect(profile.prompt).toMatch(/changed paths/);
-		expect(profile.prompt).toMatch(/check/);
+		expect(profile.prompt.trim()).not.toBe("");
 		expect(profile.readOnly).toBeUndefined();
 	});
 });

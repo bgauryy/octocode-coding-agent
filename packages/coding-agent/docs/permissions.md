@@ -37,7 +37,7 @@ An invalid `OCTOCODE_PERMISSION` starts in `manual` and says so once (a notice i
 
 Raw browser CDP commands, including `cdp` steps inside a `run` plan, ask for `browser.cookies`: they can execute arbitrary browser code or access cookies. This includes apparently harmless CDP reads; the permission gate does not inspect programs to guess their effects. Dismissing the dialog stops the whole call before any plan step runs. Ordinary typed DOM actions, extraction, snapshots and protocol/schema discovery keep their existing permissions. One cookie-access approval can cover the session; profiles cannot grant it.
 
-Also asking in every mode, `full` included, and refused where nobody can be asked: source-policy asks, an agent's save of a global or pinned memory, and a read of another coding agent's credential store ([below](#credential-files)). Hook asks, provenance hits, credential-file reads and the peer-session git ask ask only in `manual` and `workspace`; in `full` they run and are recorded.
+Also asking in every mode, `full` included, and refused where nobody can be asked: hook asks, source-policy asks, an agent's save of a global or pinned memory, and a read of another coding agent's credential store ([below](#credential-files)). Provenance hits, credential-file reads and the peer-session git ask ask only in `manual` and `workspace`; in `full` they run and are recorded, except a provenance hit on a destructive shell or MCP call, a write outside the workspace, an upload or an external message, which asks in `full` too.
 
 ### Start mode, `bypass` and mode changes
 
@@ -269,16 +269,16 @@ The role alone decides a read: a call's arguments belong to the server and are n
 
 ### Provenance
 
-A tripwire for prompt injection: text from an untrusted source that reappears in a consequential call asks (in `manual` and `workspace`; `full` records it).
+A tripwire for prompt injection: text from an untrusted source that reappears in a consequential call asks (in `manual` and `workspace`; `full` records it, and asks only when the call is destructive, writes outside the workspace, uploads or messages outside).
 
 | Source                                                                                      | Treated as                                                                                                                                                                           |
 | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Every MCP result, network program output (`curl`, `wget`, `ssh`…), a subagent's report      | Untrusted                                                                                                                                                                            |
+| Every MCP result, network program output (`curl`, `wget`, `ssh`…), `gh` and `glab` output, a subagent's report | Untrusted                                                                                                                                                                 |
 | Tools a trusted entry declares `reader` or `search`: text from workspace paths              | Trusted; a path outside the workspace makes it private (a later web request or network command repeating it is a hit); a cursor page takes its origin from the page that returned it |
 | A shell read of a file outside the workspace (`cat ~/.ssh/config`)                          | Private                                                                                                                                                                              |
 | Team mail from another agent, and the text of each attachment it references                 | Untrusted; a `fromAttachment` write of that attachment into a consequential path is a hit even unread; a message you typed is trusted                                                |
 | A subagent whose harness reports it read nothing untrusted (signed with the child's secret) | Clean; its report is trusted                                                                                                                                                         |
-| `gh`, `git clone`/`fetch`, package managers, `docker pull`, `python -c`, `node -e` output   | Not untrusted (a known limit of a text tripwire, not a safety claim)                                                                                                                 |
+| `git clone`/`fetch`, package managers, `docker pull`, `python -c`, `node -e` output         | Not untrusted (a known limit of a text tripwire, not a safety claim)                                                                                                                 |
 
 Consequential: every MCP call's arguments, an `agent` call (a `message` as a `task`), a subagent's task, and text written into an instruction file a later session loads (`AGENTS.override.md`, `AGENTS.md`, `AGENTS.MD`, `CLAUDE.md`). Echoes of supplied arguments, an existing workspace path, the working folder, a model id, or what the task itself said are no hit. Output a background `bash` job delivers is indexed like a foreground result (only the tail the report carries). A provenance ask from one subagent offers **Allow text from `<agent>` for this session**, revoked with other grants.
 

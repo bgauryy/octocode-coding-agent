@@ -101,6 +101,7 @@ const TOOL_NAMES: ReadonlyArray<readonly [string, string]> = [
 	["sendMessage", "Message a teammate, the parent or another process"],
 	["askUser", "Ask structured questions"],
 	["skill", "Load a listed skill's instructions"],
+	["codemode", "Run a JavaScript script over workspace files and tool calls (main session)"],
 	["compact", "Ask for the conversation to be summarized (main session)"],
 	["models", "Show the session model, providers and the models a task can run on (main session)"],
 	["mcp", "Inspect, stop or restart MCP servers"],

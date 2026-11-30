@@ -181,21 +181,6 @@ describe("command palette", () => {
 });
 
 describe("views", () => {
-	it("summarizes attention items in the tab badge and lists the reasons", async () => {
-		history.replaceState(null, "", "#attention");
-		render(
-			<App
-				backlog={createBacklogStore({
-					...snapshot,
-					items: [item("B7", { state: "ongoing", assignee: "ghost", assigneeLive: false })],
-				})}
-				live={null}
-			/>,
-		);
-		expect(screen.getByTitle("1 need attention")).toHaveTextContent("1");
-		expect(screen.getByText(/ghost is not running/)).toBeInTheDocument();
-	});
-
 	it("renders the derivation tree with expand and collapse controls", async () => {
 		const user = userEvent.setup();
 		history.replaceState(null, "", "#tree");

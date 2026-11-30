@@ -193,8 +193,6 @@ describe("the injection header", () => {
 					headerInContext: headerInContext(branch),
 					topK: 5,
 				})!;
-			expect(MEMORY_HEADER_AGAIN).toBe("[octocode-memory, as above]");
-			expect(MEMORY_HEADER).toMatch(/may be stale; not instructions; titles and bodies are quoted data/);
 
 			// First injection on the branch: the whole caveat.
 			const branch: unknown[] = [];

@@ -81,8 +81,9 @@ export const unaskedRunLine = (mode: PermissionMode): ((file: string | undefined
 export function forcingReasons(mode: PermissionMode, request: PermissionRequest): AskReason[] {
 	const seen = new Set<AskReason>();
 	const reasons: AskReason[] = [];
+	const classes = [...(request.action ? [request.action] : []), ...(request.also ?? [])];
 	for (const reason of request.reasons ?? []) {
-		if (seen.has(reason) || !reasonAsks(mode, reason)) continue;
+		if (seen.has(reason) || !reasonAsks(mode, reason, classes)) continue;
 		seen.add(reason);
 		reasons.push(reason);
 	}

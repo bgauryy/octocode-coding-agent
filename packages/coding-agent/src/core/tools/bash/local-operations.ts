@@ -48,7 +48,7 @@ function createLocalShellOperations(
 				throw new Error(`Working directory does not exist: ${cwd}\nCannot execute ${shellName} commands.`);
 			}
 
-			const child = await spawnShell(shellConfig, command, { cwd, env: env ?? getShellEnv(), unsandboxed });
+			const child = await spawnShell(shellConfig, command, { cwd, env: env ?? getShellEnv(cwd), unsandboxed });
 			if (child.pid) trackDetachedChildPid(child.pid);
 			let timedOut = false;
 			let timeoutHandle: NodeJS.Timeout | undefined;

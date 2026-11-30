@@ -121,6 +121,13 @@ export function applyEntities(
 			throw new BacklogError(
 				`An agent closes an item only with a check that passed, ran or does not apply, not ${c.verification.status}: keep ${before.ref} ongoing, add a note saying what failed, and close it after a passing check.`,
 			);
+		// A correction belongs to the session that completed the item, or to the user: another session's done would
+		// replace a reviewed record without a review.
+		const completedBy = before.completions.at(-1)?.actor;
+		if (before.state === "done" && actor.kind !== "human" && completedBy !== undefined && completedBy !== actor.id)
+			throw new BacklogError(
+				`${before.ref} is done, completed by another session: add a note with what you found, or ask the user to reopen it.`,
+			);
 		if (before.state === "done" && c.replaces !== latest)
 			throw new BacklogError(
 				`${before.ref} is done: a correction replaces the latest completion, ${latest}; omit completion.replaces or set it to ${latest}, with a new operationKey.`,

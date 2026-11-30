@@ -1,6 +1,6 @@
 import { storedSecret } from "@octocodeai/octocode-common/sanitize";
 import { type AgentRun, type ItemUsageFigures, itemMetrics } from "../../../../db/src/api.ts";
-import { itemRuns } from "./metrics.ts";
+import { itemRunsFor } from "./metrics.ts";
 import { refuseExportSecrets } from "./export-secrets.ts";
 import { IDLE_MS } from "./release.ts";
 import { queuedItems } from "../shared/queued-items.ts";
@@ -42,7 +42,7 @@ const runOf = (run: AgentRun): ItemRun => ({
 const byKey = <K>(figures: ReadonlyMap<K, ItemUsageFigures>, key: (from: K) => string) =>
 	figures.size ? Object.fromEntries([...figures].map(([from, value]) => [key(from), spendOf(value)])) : undefined;
 
-/** Every item's time and spend: totals in one statement for all, spans, splits and runs per item. */
+/** Every item's time and spend: one statement each for totals, shared spend, spans, splits and runs. */
 function loadSnapshotMetrics(store: BacklogStore, items: readonly Item[]): Map<string, SnapshotItemMetrics> {
 	const { db } = store.agent;
 	const seqs = items.map((item) => item.seq);
@@ -52,17 +52,25 @@ function loadSnapshotMetrics(store: BacklogStore, items: readonly Item[]): Map<s
 		db,
 		items.map((item) => item.rowId),
 	);
+	const spent = items.filter((item) => totals.has(item.seq)).map((item) => item.seq);
+	const sessions = itemMetrics.bySessionFor(db, store.repo, spent);
+	const tasks = itemMetrics.byTaskFor(db, store.repo, spent);
+	const spans = itemMetrics.spansFor(
+		db,
+		items.map((item) => item.rowId),
+	);
+	const runsOf = itemRunsFor(store, items, sessions);
 	const result = new Map<string, SnapshotItemMetrics>();
 	for (const item of items) {
 		const spend = totals.get(item.seq);
-		const bySession = spend ? itemMetrics.bySession(db, store.repo, item.seq) : new Map<string, ItemUsageFigures>();
-		const byTask = spend ? byKey(itemMetrics.byTask(db, store.repo, item.seq), (seq) => `T${seq}`) : undefined;
-		const runs = itemRuns(store, item, { bySession }).map(runOf);
+		const bySession = sessions.get(item.seq) ?? new Map<string, ItemUsageFigures>();
+		const byTask = spend ? byKey(tasks.get(item.seq) ?? new Map(), (seq) => `T${seq}`) : undefined;
+		const runs = (runsOf.get(item.seq) ?? []).map(runOf);
 		const metrics: SnapshotItemMetrics = {
 			...(spend ? { spend: spendOf(spend) } : {}),
 			...(shared.has(item.seq) ? { shared: shared.get(item.seq) } : {}),
 			...(since.has(item.rowId) ? { since: since.get(item.rowId) } : {}),
-			spans: itemMetrics.spans(db, item.rowId).map((span) => ({
+			spans: (spans.get(item.rowId) ?? []).map((span) => ({
 				state: span.state,
 				...(span.assignee ? { assignee: span.assignee } : {}),
 				fromAt: span.fromAt,
@@ -173,6 +181,7 @@ export function backlogSnapshot(store: BacklogStore, repo: string, now: number, 
 	const metrics = loadSnapshotMetrics(store, items);
 	const snapshot: Snapshot = {
 		repo,
+		workspaceId: store.repo,
 		generatedAt: now,
 		states: STATES,
 		idleMs: IDLE_MS,

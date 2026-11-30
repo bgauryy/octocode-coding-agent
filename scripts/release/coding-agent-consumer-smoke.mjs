@@ -21,7 +21,7 @@ if (mcpExecutable) {
 					OCTOCODE_HOME: process.env.HOME,
 					WORKSPACE_ROOT: process.env.HOME,
 					OCTOCODE_ENABLE_CLONE: "true",
-					OCTOCODE_SECURITY_CHECKS: "true",
+					OCTOCODE_ENABLE_SECURITY: "true",
 				},
 			}),
 		);

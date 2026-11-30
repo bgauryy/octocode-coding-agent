@@ -5,7 +5,7 @@ import { shownState } from "./hierarchy.ts";
 import { ago, span } from "./format.ts";
 
 /** How long an In progress card may sit before it is marked as aging. */
-export const AGING_MS = 24 * 3_600_000;
+const AGING_MS = 24 * 3_600_000;
 
 /** A token count: `950`, `1.2k`, `12.3k`, `412k`, `1.3M`. */
 export function compactTokens(count: number): string {

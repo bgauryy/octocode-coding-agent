@@ -1,4 +1,5 @@
 import { spawnRegistered } from "./registered-spawn.ts";
+import { SHELL_ESSENTIALS } from "./shell-essentials.ts";
 import { accessSync, constants } from "node:fs";
 import { delimiter, join, win32 } from "node:path";
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
@@ -7,6 +8,7 @@ import { processLifetime } from "@octocodeai/octocode-common/process-lifetime";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { builtinProviders } from "@octocodeai/octocode-ai/providers/all";
 import { getAgentDir, getBinDir, providerFallbackDirs } from "../config.ts";
+import { projectModelsPaths } from "../core/model-config/project.ts";
 import { modelsEnvKeyNames } from "../core/models-json-keys.ts";
 import { activeCommandSandbox, rememberLaunch } from "./command-sandbox.ts";
 import { adoptTree, prepareTree, signalTree } from "./process-tree.ts";
@@ -274,15 +276,15 @@ export function setShellKeepsProviderKeys(keep: boolean): void {
 }
 
 /**
- * The environment every shell command starts from: this process's, with the `setShellPathEntries` folders and then
- * Octocode's `bin` first on the path, and without the
- * provider API keys it found, including those custom providers in `models.json` name, and provider tokens that are no API
- * key (`PROVIDER_TOKEN_ENV_VARS`: Bedrock's bearer token) (`bash.inheritProviderKeys` keeps them). A command's output reaches the model and a build
- * script reads its environment, while the session itself already holds what it needs. Same-user `auth.json` reads remain
- * possible, so this is defence in depth, as `web-daemon/spawn-env.ts` is for the daemon and the MCP transport's filter for
- * servers. A tool's own token (`GH_TOKEN`) is the user's tool working, and stays.
+ * The environment every shell command (and command hook) started in `cwd` starts from: this process's, with the
+ * `setShellPathEntries` folders and then Octocode's `bin` first on the path, and without the provider API keys it found,
+ * including those custom providers in a `models.json` name (the project's in `cwd` too), and provider tokens that are no
+ * API key (`PROVIDER_TOKEN_ENV_VARS`: Bedrock's bearer token) (`bash.inheritProviderKeys` keeps them). A command's output
+ * reaches the model and a build script reads its environment, while the session itself already holds what it needs.
+ * Same-user `auth.json` reads remain possible, so this is defence in depth, as `web-daemon/spawn-env.ts` is for the daemon
+ * and the MCP transport's filter for servers. A tool's own token (`GH_TOKEN`) is the user's tool working, and stays.
  */
-export function getShellEnv(): NodeJS.ProcessEnv {
+export function getShellEnv(cwd: string = process.cwd()): NodeJS.ProcessEnv {
 	const pathKey = Object.keys(process.env).find((key) => key.toLowerCase() === "path") ?? "PATH";
 	const currentPath = process.env[pathKey] ?? "";
 	const pathEntries = currentPath.split(delimiter).filter(Boolean);
@@ -290,23 +292,28 @@ export function getShellEnv(): NodeJS.ProcessEnv {
 	const updatedPath = [...missing, currentPath].filter(Boolean).join(delimiter);
 
 	const env: NodeJS.ProcessEnv = { ...process.env, [pathKey]: updatedPath };
-	if (!keepProviderKeys) for (const name of [...providerKeyNames(env), ...PROVIDER_TOKEN_ENV_VARS]) delete env[name];
+	if (!keepProviderKeys)
+		for (const name of [...providerKeyNames(env, cwd), ...PROVIDER_TOKEN_ENV_VARS]) delete env[name];
 	return env;
 }
 
 /**
- * The provider API-key variables set in `env`: every built-in provider's, and those custom providers in `models.json`
- * name. The one list behind the shell's removal above and the environment an external ACP agent starts with.
+ * The provider API-key variables set in `env`: every built-in provider's, and those custom providers in a `models.json`
+ * name, the project's in `cwd` included. The one list behind the shell's removal above and the environment an external
+ * ACP agent starts with.
  */
-export function providerKeyNames(env: NodeJS.ProcessEnv): string[] {
+export function providerKeyNames(env: NodeJS.ProcessEnv, cwd: string = process.cwd()): string[] {
 	const names = new Set<string>();
 	for (const provider of builtinProviders())
 		for (const name of findEnvKeys(provider.id, env as Record<string, string>) ?? []) names.add(name);
 	// A custom provider's key comes from the variable its `apiKey` or a header names (`$NAME`), in every models.json
-	// the session merges: Octocode's own, then the read-only legacy and Pi folders.
-	for (const dir of [getAgentDir(), ...providerFallbackDirs()])
-		for (const name of modelsEnvKeyNames(join(dir, "models.json"))) names.add(name);
-	return [...names];
+	// the session merges: Octocode's own, the read-only legacy and Pi folders, and the project's (an approved
+	// project-only provider sends that variable). The project's is read whatever the folder's trust, which this module
+	// does not know: leaving a variable out of a command only narrows what the command gets.
+	const global = [getAgentDir(), ...providerFallbackDirs()].map((dir) => join(dir, "models.json"));
+	for (const file of [...global, ...projectModelsPaths(cwd, true)])
+		for (const name of modelsEnvKeyNames(file)) names.add(name);
+	return [...names].filter((name) => !SHELL_ESSENTIALS.has(name));
 }
 
 /**

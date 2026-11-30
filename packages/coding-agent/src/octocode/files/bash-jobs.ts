@@ -72,7 +72,7 @@ export class BashJobs {
 		asked: number | undefined,
 		onExit: (job: BashJob, exit: JobExit) => void,
 		{
-			env = bashSessionEnv(undefined),
+			env = bashSessionEnv(undefined, cwd),
 			shell: settings = {},
 			maxLogBytes = MAX_JOB_LOG_BYTES,
 			verification,

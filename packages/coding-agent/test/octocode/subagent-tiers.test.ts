@@ -231,7 +231,6 @@ describe("per-task skills", () => {
 	it("are named for the skill tool to load first, or inlined whole for a lean child", () => {
 		const snapshot = captureSkillResourceSnapshot(skills());
 		const listed = taskSkillText(snapshot, false);
-		expect(listed).toContain("Load these skills with the `skill` tool");
 		expect(listed).toContain("alpha");
 		expect(listed).not.toContain("BODY_alpha");
 		const inlined = taskSkillText(snapshot, true);

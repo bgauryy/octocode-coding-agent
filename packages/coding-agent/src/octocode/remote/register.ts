@@ -1,7 +1,8 @@
 import type { FeatureSetup, CommandContext, FeatureContext } from "../../core/features/index.ts";
 import type { Subcommands } from "../shared/commands.ts";
 import { registerSessionAttach } from "../web-daemon/attach-register.ts";
-import { setItemDaemonOrigin, setItemLinkHandler } from "../shared/item-ref.ts";
+import { setItemDaemonOrigin, setItemLinkHandler, setItemWorkspace } from "../shared/item-ref.ts";
+import { readWorkspaceIdentity } from "../../storage/workspace.ts";
 import { attachedDaemon, daemonOpener } from "../web-daemon/open.ts";
 import { findWebDaemon, stopWebDaemon } from "../web-daemon/launcher.ts";
 import type { NativeToolsLive } from "../web-daemon/tool-exposure.ts";
@@ -45,6 +46,12 @@ export function registerWebCommands(
 	let context: FeatureContext | undefined;
 	api.bus.on("session_start", (_event, ctx) => {
 		context = ctx;
+		// Drawn item ids name this session's workspace, so a click opens that workspace's board.
+		try {
+			setItemWorkspace(readWorkspaceIdentity(ctx.cwd)?.id);
+		} catch {
+			setItemWorkspace(undefined);
+		}
 		// A daemon already running (another session started it) is where drawn item ids link to.
 		void findWebDaemon().then(
 			(daemon) => setItemDaemonOrigin(daemon?.origin),

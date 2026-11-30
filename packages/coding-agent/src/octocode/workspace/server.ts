@@ -14,12 +14,13 @@ import {
 	settingsWebPrefs,
 	type WebPrefsStore,
 } from "../browser/page-routes.ts";
+import { LAUNCH_CODE_ROUTE, LAUNCH_DOOR_PREFIX, LaunchCodes, openDoor } from "../browser/launch-code.ts";
 import {
 	WorkspaceCommandSchema,
 	WORKSPACE_ROUTES,
 	type WorkspaceServerEvent,
 } from "@octocodeai/octocode-contracts/protocol";
-import { STATES, type Snapshot } from "@octocodeai/octocode-contracts/snapshot";
+import { STATES } from "@octocodeai/octocode-contracts/snapshot";
 import { randomBytes } from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -41,7 +42,10 @@ import { workspaceChanges, type RevisedWorkspace } from "./revision.ts";
 import { readerStalled } from "./socket-pressure.ts";
 import type { SessionConfig } from "./session-config-port.ts";
 import { handleEvidenceRequest, localEvidence } from "./evidence-route.ts";
-import { BacklogProjection } from "./backlog-projection.ts";
+import { BoardFeed, storeBoard, type BoardReader } from "./board-feed.ts";
+
+/** The feed key of this server's only board. */
+const BOARD = "board";
 
 /** A loopback board with a per-launch capability; the general session API stays browser-inaccessible. */
 export async function startWorkspaceWeb(
@@ -53,9 +57,10 @@ export async function startWorkspaceWeb(
 	sessionConfig?: SessionConfig,
 ): Promise<BacklogWeb> {
 	const token = randomBytes(32).toString("hex");
-	// The page's address carries it (`url`), and `/web` says that address in a notice the session's pages and an attached
-	// daemon's tabs (a view link's included) receive: registered, every redacted copy reads `[redacted]`.
+	// The address carries it (`url`) for this process and its session's others; a browser gets a one-time code instead
+	// (`launch-code.ts`). Registered, every redacted copy of a notice that held it reads `[redacted]`.
 	registerSecretValue(token);
+	const launchCodes = new LaunchCodes();
 	const page = () =>
 		renderBacklogHtml(
 			{ repo: backlog.repoName, generatedAt: Date.now(), states: STATES, idleMs: 604800000, items: [] },
@@ -91,35 +96,34 @@ export async function startWorkspaceWeb(
 		}
 	};
 	const authorized = (value: string) => sameSecret(token, value);
-	let revision = backlog.store.backlogRevision;
-	const projection = new BacklogProjection(
-		(now) => backlogSnapshot(backlog.store, backlog.repoName, now, backlog.session),
-		(id) => backlog.store.liveHolder(id, true) !== undefined,
-		backlog.session,
-	);
-	const snapshot = () => projection.read();
-	const snapshotText = (data: Snapshot) => JSON.stringify({ type: "snapshot", data } satisfies WorkspaceServerEvent);
-	const sendSnapshot = (socket: WebSocket, text: string) => {
-		if (readerStalled(socket)) return socket.terminate();
-		if (socket.readyState === WebSocket.OPEN) socket.send(text);
+	const boards = new BoardFeed();
+	const boardReaders = new Map<WebSocket, BoardReader>();
+	const joinBoard = (socket: WebSocket) => {
+		const reader: BoardReader = {
+			workspace: BOARD,
+			self: backlog.session,
+			send: (text) => {
+				if (readerStalled(socket)) return socket.terminate();
+				if (socket.readyState === WebSocket.OPEN) socket.send(text);
+			},
+			end: () => socket.terminate(),
+		};
+		boardReaders.set(socket, reader);
+		boards.join(reader, () => storeBoard(backlog.store, backlog.repoName));
+	};
+	const leaveBoard = (socket: WebSocket) => {
+		const reader = boardReaders.get(socket);
+		if (!reader) return;
+		boardReaders.delete(socket);
+		boards.leave(reader);
 	};
 	const sendWorkspace = (socket: WebSocket) => {
 		if (!workspace || socket.readyState !== WebSocket.OPEN) return;
 		if (readerStalled(socket)) return socket.terminate();
 		socket.send(JSON.stringify({ type: "workspace", data: workspace.snapshot() } satisfies WorkspaceServerEvent));
 	};
-	const broadcast = (data?: Snapshot) => {
-		if (!authenticated.size) return;
-		if (!data) revision = backlog.store.backlogRevision;
-		const text = snapshotText(data ?? snapshot());
-		for (const socket of authenticated) {
-			try {
-				sendSnapshot(socket, text);
-			} catch {
-				socket.terminate();
-			}
-		}
-	};
+	/** After a write: every open page gets the new board now. */
+	const boardWritten = () => boards.written(BOARD);
 	// One profiler subscription while a page is connected: a finished request of a listed agent goes to every page.
 	let stopProfiler: (() => void) | undefined;
 	const profilerLive = () => {
@@ -177,8 +181,11 @@ export async function startWorkspaceWeb(
 			if (req.method === "GET" && req.url === "/") return servePage(res, page(), csp);
 			// Static code like the page: no token, but the host and origin checks above still apply.
 			if (serveServiceWorker(req, req.url ?? "", res, WEB_PAGE_ASSETS)) return;
+			if (req.method === "GET" && req.url?.startsWith(LAUNCH_DOOR_PREFIX))
+				return openDoor(new URL(req.url, origin), launchCodes, token, res, reply);
 			if (!authorized(bearerOf(req)))
 				return reply(401, { error: "Reopen /web to connect to the Octocode web workspace." });
+			if (req.method === "POST" && req.url === LAUNCH_CODE_ROUTE) return reply(200, { code: launchCodes.issue() });
 			if (req.url === WORKSPACE_ROUTES.application && !workspace?.application)
 				return reply(503, { error: "Application controls are unavailable in this session." });
 			if (req.url === WORKSPACE_ROUTES.workspace && !workspace)
@@ -250,14 +257,14 @@ export async function startWorkspaceWeb(
 				if (!Value.Check(WorkspaceCommandSchema, input)) return reply(400, { error: "Invalid workspace command" });
 				const receipt = await workspace!.execute(input);
 				if (receipt.status === "accepted") notifyChanged();
-				broadcast();
+				boardWritten();
 				workspaceUpdates();
 				return reply(200, { receipt });
 			}
 			const outcome = await applyBoardWrite(backlog.store, input, backlog.session);
 			if (!outcome.ok) return reply(400, { error: outcome.error });
 			notifyChanged();
-			broadcast();
+			boardWritten();
 			reply(200, outcome.result);
 		};
 		void handle().catch((error: unknown) =>
@@ -288,7 +295,7 @@ export async function startWorkspaceWeb(
 			client.on("close", () => {
 				clearTimeout(timeout);
 				authenticated.delete(client);
-				if (!authenticated.size) projection.clear();
+				leaveBoard(client);
 				profilerIdle();
 				applicationStreams.get(client)?.close();
 				applicationStreams.delete(client);
@@ -303,8 +310,7 @@ export async function startWorkspaceWeb(
 				authenticated.add(client);
 				profilerLive();
 				try {
-					revision = backlog.store.backlogRevision;
-					sendSnapshot(client, snapshotText(snapshot()));
+					joinBoard(client);
 					sendWorkspace(client);
 					void streamApplication(client, cursor).catch(() => client.terminate());
 				} catch {
@@ -319,14 +325,7 @@ export async function startWorkspaceWeb(
 			if (!authenticated.size) return;
 			try {
 				workspaceUpdates();
-				const next = backlog.store.backlogRevision;
-				if (next !== revision) {
-					revision = next;
-					broadcast();
-				} else {
-					const volatile = projection.refresh();
-					if (volatile) broadcast(volatile);
-				}
+				boards.tick();
 			} catch {
 				for (const socket of authenticated) socket.terminate();
 			}
@@ -361,6 +360,7 @@ export async function startWorkspaceWeb(
 			new Promise<void>((resolve) => {
 				closed = true;
 				stopUpdates();
+				boards.clear();
 				stopProfiler?.();
 				unsubscribe?.();
 				workspace?.close();

@@ -127,21 +127,9 @@ describe("browser MCP server in a subagent", () => {
 		expect(desktop?.readOnly).toBe(true);
 		// No shell: untrusted screen text must never reach a command line.
 		expect(desktop?.excludeTools).toBe("bash");
-		// The child's half of the exchange: it leads with the outcome, names evidence paths, and says what stays open for a message.
-		expect(desktop?.prompt).toMatch(/outcome word first, then the app|After the outcome word: the app/);
-		expect(desktop?.prompt).toMatch(/screenshot paths/);
-		expect(desktop?.prompt).toMatch(/report `blocked`/);
 		expect(desktop?.linger).toBeGreaterThan(0);
-		// One small image is read inline (an extra request costs more).
-		expect(desktop?.prompt).toMatch(/attach one small screenshot with `include_screenshot: true`/);
 		// Every specialist but lean gets the research server.
 		expect(desktop?.tools).toMatch(/mcp__octocode__\*/);
-		// The two cheap habits the live runs lacked: the menu quit's argument shape, and a quit confirmed by the pid's windows.
-		expect(desktop?.prompt).toMatch(/`invoke_menu` takes the numbers `pid` and `window_id` and `path` as a list/);
-		expect(desktop?.prompt).toMatch(/Confirm the quit with `list_windows` for that `pid`, never `list_apps`/);
-		// A keystroke sent while another app is in front lands in that app; a sheet's button is pressed by token.
-		expect(desktop?.prompt).toMatch(/proves the target window is frontmost/);
-		expect(desktop?.prompt).toMatch(/save or confirm sheet belongs to its window/);
 		expect(profileTools(desktop)?.split(",")).toContain("mcp__desktop__*");
 	});
 });

@@ -3,7 +3,12 @@ import { accessSync, constants, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { findOnPath } from "@octocodeai/octocode-common/find-on-path";
 import { detectIde } from "@octocodeai/octocode-common/terminal-host";
-import { openTargetCommand } from "@octocodeai/octocode-common/open-target";
+import {
+	isMacPackage,
+	launchesWhenOpened,
+	openTargetCommand,
+	revealTargetCommand,
+} from "@octocodeai/octocode-common/open-target";
 import { splitConfigWords } from "../../configuration/command.ts";
 
 /**
@@ -37,6 +42,7 @@ export interface OpenerHost {
 	env: Env;
 	platform: NodeJS.Platform;
 	isExecutable(file: string): boolean;
+	isDirectory(file: string): boolean;
 	findOnPath(name: string): string | undefined;
 	readText(file: string): string | undefined;
 }
@@ -71,6 +77,14 @@ function executable(file: string): boolean {
 	}
 }
 
+function directory(file: string): boolean {
+	try {
+		return statSync(file).isDirectory();
+	} catch {
+		return false;
+	}
+}
+
 function readText(file: string): string | undefined {
 	try {
 		return readFileSync(file, "utf8");
@@ -84,6 +98,7 @@ export function defaultOpenerHost(): OpenerHost {
 		env: process.env,
 		platform: process.platform,
 		isExecutable: executable,
+		isDirectory: directory,
 		findOnPath: (name) => findOnPath(name, process.env),
 		readText,
 	};
@@ -177,15 +192,43 @@ export function resolveReferenceOpener(
 /** How long a system opener may run before it counts as started: `open` and most `xdg-open` handlers exit at once. */
 const SYSTEM_OPEN_WAIT_MS = 3000;
 
+/** How the system opener shows a file: with its default app, as text in the default text editor, or in its folder. */
+export type SystemOpenShows = "app" | "text" | "folder";
+
+/**
+ * The program and arguments the system opener starts for `file`. A file its default app would run or install (a
+ * script, a program, an installer, a shortcut, an app bundle: `launchesWhenOpened`, a POSIX executable bit, a macOS
+ * bundle directory) is never handed to it: macOS opens a script or program as text (`open -t`) and reveals a bundle
+ * or installer in Finder (`open -R`); other systems open the file's folder.
+ */
+function systemOpenInvocation(
+	file: string,
+	host: Pick<OpenerHost, "env" | "platform" | "isExecutable" | "isDirectory">,
+): EditorInvocation & { shows: SystemOpenShows } {
+	const macBundle = host.platform === "darwin" && (host.isDirectory(file) || isMacPackage(file));
+	// Windows has no executable bit: `X_OK` holds for every file there, so its extensions decide.
+	const runs =
+		macBundle ||
+		launchesWhenOpened(file, host.platform, host.env) ||
+		(host.platform !== "win32" && host.isExecutable(file));
+	if (!runs) return { ...openTargetCommand(file, host.platform, host.env), shows: "app" };
+	if (host.platform === "darwin" && !macBundle) return { command: "open", args: ["-t", file], shows: "text" };
+	return { ...revealTargetCommand(file, host.platform, host.env), shows: "folder" };
+}
+
 /**
  * Opens `file` with the system's default app for it (`open`, `xdg-open`, the Windows URL handler), detached, without
- * a shell. Rejects when the opener cannot start or exits with a failure, as `open` does for a file type no app
- * claims; on macOS that file then opens in the default text editor (`open -t`).
+ * a shell, unless that app would run it (`systemOpenInvocation`). Rejects when the opener cannot start or exits with a
+ * failure, as `open` does for a file type no app claims; on macOS that file then opens in the default text editor
+ * (`open -t`). Resolves with how the file was shown.
  */
 export async function openFileWithSystem(
 	file: string,
-	options: { spawn?: typeof spawn; host?: Pick<OpenerHost, "env" | "platform"> } = {},
-): Promise<void> {
+	options: {
+		spawn?: typeof spawn;
+		host?: Pick<OpenerHost, "env" | "platform" | "isExecutable" | "isDirectory">;
+	} = {},
+): Promise<SystemOpenShows> {
 	const host = options.host ?? defaultOpenerHost();
 	const run = (command: string, args: string[]) =>
 		new Promise<number | null>((resolve, reject) => {
@@ -208,10 +251,11 @@ export async function openFileWithSystem(
 			});
 			child.unref();
 		});
-	const { command, args } = openTargetCommand(file, host.platform, host.env);
+	const { command, args, shows } = systemOpenInvocation(file, host);
 	let code = await run(command, args);
-	if (code !== 0 && host.platform === "darwin") code = await run(command, ["-t", file]);
+	if (code !== 0 && host.platform === "darwin" && shows === "app") code = await run(command, ["-t", file]);
 	if (code !== 0) throw new Error(`${path.basename(command)} found no app for this file (exit ${code ?? "signal"})`);
+	return shows;
 }
 
 /**

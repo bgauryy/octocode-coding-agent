@@ -10,12 +10,15 @@ export class BacklogProjection {
 	private nextIdle = Infinity;
 	private readonly load: (now: number) => Snapshot;
 	private readonly lives: (id: string) => boolean;
-	private readonly self: string | undefined;
 
-	constructor(load: (now: number) => Snapshot, lives: (id: string) => boolean, self?: string) {
+	constructor(load: (now: number) => Snapshot, lives: (id: string) => boolean) {
 		this.load = load;
 		this.lives = lives;
-		this.self = self;
+	}
+
+	/** The board last read or refreshed; undefined before the first read and after `clear`. */
+	get current(): Snapshot | undefined {
+		return this.value;
 	}
 
 	/** Release retained board text when its last reader leaves. */
@@ -44,7 +47,7 @@ export class BacklogProjection {
 		if (now >= this.nextProbe) {
 			this.nextProbe = now + LIVENESS_MS;
 			for (const [id, before] of this.owners) {
-				const after = id === this.self || this.lives(id);
+				const after = this.lives(id);
 				if (before !== after) changed = true;
 				this.owners.set(id, after);
 			}

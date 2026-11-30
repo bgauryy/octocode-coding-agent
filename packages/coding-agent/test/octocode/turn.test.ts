@@ -262,8 +262,6 @@ describe("the lean main policy", () => {
 	it("is chosen for a 32k-window model: the lean rules for the user's session, no delegation, children or skill list", async () => {
 		const { first, after, withheld } = await request(model("tiny-32k", 32_768));
 		expect(filled(first)).toEqual(["lean"]);
-		expect(first.lean).toContain("Work on the user's request yourself");
-		expect(first.lean).not.toMatch(/You are a subagent|coordinator|reserved for you/);
 		expect(after.children ?? "").toBe("");
 		expect(withheld, "the skill tool lists no skills").toBe(true);
 	});

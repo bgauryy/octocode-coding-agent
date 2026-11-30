@@ -5,6 +5,7 @@ import {
 	type DocKind,
 	type DocSummary,
 } from "@octocodeai/octocode-contracts/docs";
+import { hashFor } from "./route.ts";
 
 export const DOC_KIND_LABELS: Record<DocKind, string> = {
 	rfc: "RFCs",
@@ -39,6 +40,29 @@ export function groupDocs(docs: readonly DocSummary[]): DocGroup[] {
 		for (const doc of docs) if (doc.kind === kind) topics.set(doc.topic, [...(topics.get(doc.topic) ?? []), doc]);
 		return topics.size ? [{ kind, topics: [...topics].map(([topic, list]) => ({ topic, docs: list })) }] : [];
 	});
+}
+
+/** A path under `.octocode/agent/` with plain segments: the document (`….md`) or folder a link names. */
+const AGENT_DOC = /^(?:.*\/)?\.octocode\/agent\/((?:[^/?#.][^/?#]*\/)*(?:[^/?#.][^/?#]*\.md|))$/i;
+
+/**
+ * Where a link to a saved `.octocode/agent/` file opens: that document in Docs, or a folder (a multi-file report) as
+ * the Docs list filtered to it; undefined for any other path. A `tmp/` document asks for tmp/ to be listed.
+ */
+export function agentDocHref(linkPath: string): string | undefined {
+	const relative = AGENT_DOC.exec(linkPath.trim())?.[1];
+	if (relative === undefined || relative === "") return undefined;
+	const tmp = relative.startsWith("tmp/") ? "1" : "";
+	return relative.endsWith("/") ? hashFor("docs", { q: relative, tmp }) : hashFor("docs", { path: relative, tmp });
+}
+
+/** The documents in the open document's folder, itself included, by name: a multi-file report read side by side. */
+export function folderDocs(docs: readonly DocSummary[], path: string): DocSummary[] {
+	const folder = path.slice(0, path.lastIndexOf("/") + 1);
+	if (!folder) return [];
+	return docs
+		.filter((doc) => doc.path.startsWith(folder) && !doc.path.slice(folder.length).includes("/"))
+		.sort((a, b) => a.path.localeCompare(b.path));
 }
 
 /** The workspace-relative path a reader knows: a repository document's carries a namespace prefix the host needs. */

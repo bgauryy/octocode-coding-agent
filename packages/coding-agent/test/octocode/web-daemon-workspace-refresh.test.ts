@@ -107,7 +107,7 @@ describe("daemon tab start", () => {
 			tabs: Set<Record<string, any>>;
 			begin(tab: unknown, cursor: undefined): Promise<void>;
 		};
-		(internal as unknown as { sendBacklog: () => void }).sendBacklog = () => {};
+		(internal as unknown as { joinBoard: () => void }).joinBoard = () => {};
 		const tab = [...internal.tabs][0];
 		tab.scope.session.client.application = { connect };
 		tab.scope.session.client.profiler = { onUpdate: () => () => {}, subscribe: async () => {} };

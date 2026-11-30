@@ -10,6 +10,7 @@ import { withBuiltInRenderers } from "../../../octocode/files/built-in-renderers
 import { itemTitle, withItemTitlesInMarkdown } from "../../../octocode/render/item-titles.ts";
 import { ensurePngTranscoder as ensureSharedPngTranscoder } from "../../../utils/image-convert.ts";
 import { LongResponse } from "../components/long-response.ts";
+import { type StreamingMarkdownTransform, streamingMarkdownTransformer } from "../components/markdown-transform.ts";
 import { STATE_COLOR } from "../../../theme/status.ts";
 import { getMarkdownTheme, theme } from "../../../theme/theme.ts";
 import type { ThemeColor } from "../../../theme/theme-tokens.ts";
@@ -75,9 +76,54 @@ export function getRegisteredToolDefinition(host: DisplayHost, toolName: string)
 	);
 }
 
+/** The code fence rule of `withItemTitlesInMarkdown`: a run of three or more backticks or tildes opens or closes one. */
+const FENCE = /^\s{0,3}(`{3,}|~{3,})/;
+
+/**
+ * Item titles for a reply that is still streaming: each finished line is titled once, with what the lines before it
+ * set (the IDs already titled, an open code fence), so a frame titles only the lines it added. The result is the same
+ * as titling the whole reply.
+ */
+function streamingItemTitles(): StreamingMarkdownTransform {
+	const titled = new Set<string>();
+	/** The marker of the code fence that the finished lines left open. */
+	let fence: string | undefined;
+	const decorate = (markdown: string, mentioned?: Set<string>): string => {
+		// An ID titled in an earlier line has had its first mention. One given a title here has it now.
+		const titleOf = (ref: string) => {
+			if (titled.has(ref)) return undefined;
+			const title = itemTitle(ref);
+			if (title) mentioned?.add(ref);
+			return title;
+		};
+		if (fence === undefined) return withItemTitlesInMarkdown(markdown, titleOf);
+		// The open fence's marker line in front keeps these lines inside it; the marker line is not returned.
+		const decorated = withItemTitlesInMarkdown(`${fence}\n${markdown}`, titleOf);
+		return decorated.slice(decorated.indexOf("\n") + 1);
+	};
+	return {
+		commit(lines, context) {
+			if (context.messageType !== "assistant") return lines;
+			const mentioned = new Set<string>();
+			const decorated = decorate(lines, mentioned);
+			for (const ref of mentioned) titled.add(ref);
+			for (const line of lines.split("\n")) {
+				const marker = FENCE.exec(line)?.[1];
+				if (marker && fence === undefined) fence = marker;
+				else if (marker && marker[0] === fence?.[0] && marker.length >= fence.length) fence = undefined;
+			}
+			return decorated;
+		},
+		peek: (line, context) => (context.messageType === "assistant" ? decorate(line) : line),
+	};
+}
+
 /** A backlog ID in a reply is drawn with its title (`B12 “Title”`) at its first mention; the stored reply is unchanged. */
-const itemTitleTransformer: MarkdownTransformer = (markdown, context) =>
-	context.messageType === "assistant" ? withItemTitlesInMarkdown(markdown, itemTitle) : markdown;
+const itemTitleTransformer: MarkdownTransformer = streamingMarkdownTransformer(
+	(markdown, context) =>
+		context.messageType === "assistant" ? withItemTitlesInMarkdown(markdown, itemTitle) : markdown,
+	streamingItemTitles,
+);
 
 export function getMarkdownTransformers(host: DisplayHost): MarkdownTransformer[] {
 	return [itemTitleTransformer, host.mermaidMarkdownTransformer];

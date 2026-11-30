@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ListSkeleton } from "../features/ViewSkeleton.tsx";
 import type { ViewProps } from "../extension.ts";
 import { plural } from "../model/format.ts";
-import { DOC_KIND_LABELS, displayDocPath, filterDocs, groupDocs, splitDocSources } from "../model/docs.ts";
+import { DOC_KIND_LABELS, displayDocPath, filterDocs, folderDocs, groupDocs, splitDocSources } from "../model/docs.ts";
 import { hashFor } from "../model/route.ts";
 import { Badge, Button, EmptyState } from "../ui/primitives.tsx";
 import { DocBody } from "./DocBody.tsx";
@@ -49,9 +49,12 @@ export function DocsView({ params, setParams, index }: ViewProps) {
 				key={`${params.path}:${includeTmp}`}
 				path={params.path}
 				doc={selected}
+				siblings={docs ? folderDocs(docs, params.path) : []}
+				params={params}
 				includeTmp={includeTmp}
 				index={index}
 				onBack={() => setParams({ ...params, path: "" })}
+				onOpen={(next) => setParams({ ...params, path: next })}
 			/>
 		);
 	return (
@@ -207,12 +210,19 @@ function DocRow({ doc, params }: { doc: DocSummary; params: ViewProps["params"] 
 function DocumentPage({
 	path,
 	doc,
+	siblings,
+	params,
 	includeTmp,
 	index,
 	onBack,
+	onOpen,
 }: {
 	path: string;
 	doc: DocSummary | undefined;
+	onOpen: (path: string) => void;
+	/** The documents of the open one's folder, itself included; more than one makes a report with several files. */
+	siblings: readonly DocSummary[];
+	params: ViewProps["params"];
 	includeTmp: boolean;
 	index: ViewProps["index"];
 	onBack: () => void;
@@ -262,6 +272,24 @@ function DocumentPage({
 				</p>
 				{doc?.question ? <p className="muted">{doc.question}</p> : null}
 			</header>
+			{siblings.length > 1 ? (
+				<nav className="report-files" aria-label="Report documents">
+					{siblings.map((entry) => (
+						<a
+							key={entry.path}
+							className="btn"
+							href={hashFor("docs", { ...params, path: entry.path })}
+							aria-current={entry.path === path ? "page" : undefined}
+							onClick={(event) => {
+								event.preventDefault();
+								onOpen(entry.path);
+							}}
+						>
+							{entry.path.slice(entry.path.lastIndexOf("/") + 1)}
+						</a>
+					))}
+				</nav>
+			) : null}
 			{!document ? (
 				<ListSkeleton label={`Loading ${path}`} rows={6} />
 			) : "error" in document ? (

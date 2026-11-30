@@ -1,7 +1,7 @@
 import type { Snapshot, SnapshotItem } from "@octocodeai/octocode-contracts/snapshot";
 import { describe, expect, it } from "vitest";
 import {
-	attention,
+	needsAttention,
 	backlogStats,
 	blocks,
 	buildTree,
@@ -51,6 +51,34 @@ describe("route", () => {
 		expect(resolveRoute(parseHash("#new"), views)).toEqual({ kind: "new" });
 		expect(resolveRoute(parseHash("#table?q=x"), views)).toEqual({ kind: "view", view: "table", params: { q: "x" } });
 		expect(resolveRoute(parseHash("#agents"), views)).toEqual({ kind: "view", view: "board", params: {} });
+	});
+	it("lands retired views on the page that replaced them: Docs kinds and the board's attention chip", () => {
+		const views = ["board", "docs"];
+		const moved = (hash: string) => resolveRoute(parseHash(hash), views);
+		expect(moved("#rfc")).toEqual({ kind: "view", view: "docs", params: { kind: "rfc" }, moved: true });
+		expect(moved("#research")).toEqual({ kind: "view", view: "docs", params: { kind: "research" }, moved: true });
+		expect(moved("#attention")).toEqual({ kind: "view", view: "board", params: { attention: "1" }, moved: true });
+		expect(moved("#attention?closed=show")).toEqual({
+			kind: "view",
+			view: "board",
+			params: { attention: "1", closed: "show" },
+			moved: true,
+		});
+		// A bookmarked report document opens that file in Docs; a whole report lists its folder.
+		expect(moved("#rfc?id=voice&kind=rfc&file=RFC.md")).toEqual({
+			kind: "view",
+			view: "docs",
+			params: { path: "octocode-rfc-generator/voice/RFC.md" },
+			moved: true,
+		});
+		expect(moved("#research?id=angles&kind=brainstorm")).toEqual({
+			kind: "view",
+			view: "docs",
+			params: { kind: "brainstorm", q: "octocode-brainstorming/angles/" },
+			moved: true,
+		});
+		// Without the page that replaced it, an old view falls back to the board.
+		expect(resolveRoute(parseHash("#rfc"), ["board"])).toEqual({ kind: "view", view: "board", params: {} });
 	});
 	it("reads a launch fragment once and never keeps the token in the hash", () => {
 		expect(readLaunch("#access=secret&view=activity")).toEqual({ access: "secret", hash: "#activity" });
@@ -125,10 +153,13 @@ describe("backlog", () => {
 		expect(tree.roots[0].children[0].children).toEqual([]);
 		expect(buildTree(index).alone.map((it) => it.ref)).toEqual(["B1", "B2", "B3", "B6"]);
 	});
-	it("surfaces stale claims and idle work, oldest first", () => {
-		const result = attention(index);
-		expect(result.claims.map((it) => it.ref)).toEqual(["B1"]);
-		expect(result.idle.map((it) => it.ref)).toEqual(["B1", "B2", "B3"]);
+	it("marks stale claims and idle work as needing attention", () => {
+		expect(index.items.filter((it) => needsAttention(index, it)).map((it) => it.ref)).toEqual(["B1", "B2", "B3"]);
+		expect(
+			filterBoard(index, { attention: "1" })
+				.map((it) => it.ref)
+				.sort(),
+		).toEqual(["B1", "B2", "B3"]);
 	});
 	it("derives relationships and summary statistics", () => {
 		expect(originChain(index, index.byRef.get("B4")!)).toEqual(["B6", "B5"]);

@@ -51,6 +51,8 @@ export interface ViewDefinition {
 	label: string;
 	Icon: ComponentType<IconProps>;
 	Component: ComponentType<ViewProps>;
+	/** Reached from the command palette and links only; it has no tab. */
+	hidden?: boolean;
 }
 
 export interface EditorProps {

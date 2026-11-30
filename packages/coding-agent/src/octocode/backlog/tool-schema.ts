@@ -29,10 +29,11 @@ export interface LinkArgument {
  * tool mode can constrain them. The store still validates each field against the strict `EntityFieldsSchema` (which
  * names the failing path).
  *
- * `version` is declared on `backlog` and on a `backlogPlan` entry: the version the caller read (`get` and the index
- * show it), refused when the item changed since. Accepted beyond the declaration (`undeclaredEntityFields`): the stored
- * form of `completion`, and the older forms of a link (a reference object as `target`, a null for the unused one of
- * `target` and `resource`).
+ * `version` is the version the caller read (`get` and the index show it), refused when the item changed since. It is
+ * declared on a `backlogPlan` entry only: `backlog` accepts it beyond its declaration, so nothing `backlog` replies may
+ * ask the model to pass one (a QA refusal says to retry without it). Also accepted beyond the declaration
+ * (`undeclaredEntityFields`): the stored form of `completion`, and the older forms of a link (a reference object as
+ * `target`, a null for the unused one of `target` and `resource`).
  */
 
 /** The link relations and the resources a link may name besides a path, URL or item. */

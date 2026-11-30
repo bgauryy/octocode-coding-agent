@@ -265,6 +265,22 @@ export function forItem(db: DatabaseSync, workspaceId: string, seq: number): Age
 	).map(decodeLive);
 }
 
+/** `forItem` for many items in one statement: item number → its runs, newest first; items without runs are absent. */
+export function forItems(db: DatabaseSync, workspaceId: string, seqs: readonly number[]): Map<number, AgentRun[]> {
+	const result = new Map<number, AgentRun[]>();
+	if (seqs.length === 0) return result;
+	const rows = db
+		.prepare(
+			`${LIVE_RUNS} WHERE r.backlog_workspace = ? AND r.backlog_seq IN (SELECT value FROM json_each(?)) ORDER BY r.started_at DESC, r.rowid DESC`,
+		)
+		.all(workspaceId, JSON.stringify(seqs)) as Row[];
+	for (const row of rows) {
+		const seq = num(row.backlog_seq);
+		(result.get(seq) ?? result.set(seq, []).get(seq)!).push(decodeLive(row));
+	}
+	return result;
+}
+
 /** The runs of `workspaceId` whose session is one of `sessionIds` (a child that worked on an item it was not started for), newest first, live usage included. */
 export function forSessions(db: DatabaseSync, workspaceId: string, sessionIds: readonly string[]): AgentRun[] {
 	if (sessionIds.length === 0) return [];

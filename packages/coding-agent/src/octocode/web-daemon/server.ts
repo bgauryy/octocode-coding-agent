@@ -12,7 +12,7 @@ import {
 	type DaemonHealth,
 	type DaemonStatus,
 } from "@octocodeai/octocode-contracts/daemon";
-import { DAEMON_ROUTES, WORKSPACE_ROUTES } from "@octocodeai/octocode-contracts/protocol";
+import { DAEMON_ROUTES, isDaemonPagePath, WORKSPACE_ROUTES } from "@octocodeai/octocode-contracts/protocol";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { livePageHeaderPolicy, WEB_PAGE_ASSETS, WEB_PREFS_ROUTE } from "@octocodeai/octocode-webview";
 import {
@@ -90,7 +90,7 @@ export interface DaemonServerOptions {
 	writeTools?: ConfigRoutes["writeTools"];
 	/** Records a credential request refused before it reached `writeCredential`; see `ConfigRoutes.auditRefused`. */
 	auditRefused?: ConfigRoutes["auditRefused"];
-	/** Opens a page in the user's browser for `GET /item/<id>`; false when no browser could open. Without it that route is not served. */
+	/** Opens a page in the user's browser for `GET /item/<workspace>/<id>` and `/item/<id>`; false when no browser could open. Without it that route is not served. */
 	openPage?: (url: string) => Promise<boolean>;
 	/** Asked by `POST /api/admin/drain`. */
 	onDrain: () => void;
@@ -183,7 +183,6 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<D
 		tokens,
 		origin: () => origin,
 		catalog,
-		env: options.env,
 		activity: notify,
 		accepting: () => !state.draining,
 	});
@@ -215,17 +214,18 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<D
 	// The page's own script and the Mermaid text its docs view runs inline; the rest of the policy is the page's own.
 	const webPrefs = options.webPrefs ?? settingsWebPrefs();
 	const csp = livePageHeaderPolicy(page.scriptHash);
-
-	// A board edit from the page repaints the footer counts of every session of that repository, as an edit on the
-	// session's own server does.
-	const boardWritten = (repoId: string) => () => registry.boardChanged(repoId);
+	// A board edit from the page repaints the repository's session footers and reaches its other tabs at once.
+	const boardWritten = (repoId: string) => () => {
+		registry.boardChanged(repoId);
+		tabs.boardWritten(repoId);
+	};
 
 	const handle = async (req: http.IncomingMessage, res: http.ServerResponse, reply: Reply) => {
 		if (!ownHost(req, origin) || !ownOrigin(req, origin))
 			return reply(403, { error: "The Octocode web workspace accepts requests only from its own local address." });
 		const url = requestUrl(req.url, origin);
 		if (!url) return reply(400, { error: "Bad request target" });
-		if (req.method === "GET" && url.pathname === "/") return servePage(res, page.html, csp);
+		if (req.method === "GET" && isDaemonPagePath(url.pathname)) return servePage(res, page.html, csp);
 		if (serveServiceWorker(req, url.pathname, res, WEB_PAGE_ASSETS)) return;
 		if (req.method === "GET" && url.pathname.startsWith(LAUNCH_DOOR_PREFIX))
 			return openDoor(url, launchCodes, tokens.launch, res, reply);

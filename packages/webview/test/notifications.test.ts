@@ -1,7 +1,8 @@
 import type { ApplicationSnapshot } from "@octocodeai/octocode-contracts";
 import type { WorkspaceEvent } from "@octocodeai/octocode-contracts/workspace";
 import vm from "node:vm";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { notificationTarget } from "../src/app/live/notify.ts";
 import { NoticeTracker, shouldNotify } from "../src/app/model/notifications.ts";
 import { SERVICE_WORKER_JS } from "../src/index.ts";
 
@@ -129,5 +130,56 @@ describe("service worker source", () => {
 		expect(() => new vm.Script(SERVICE_WORKER_JS)).not.toThrow();
 		expect(SERVICE_WORKER_JS).toContain("notificationclick");
 		expect(SERVICE_WORKER_JS).not.toMatch(/fetch\(|importScripts|https?:\/\//);
+	});
+
+	async function click(data: unknown): Promise<string> {
+		const listeners: Record<string, (event: unknown) => void> = {};
+		const openWindow = vi.fn(async (_url: string) => undefined);
+		const self = {
+			addEventListener: (type: string, listener: (event: unknown) => void) => (listeners[type] = listener),
+			location: { origin: "http://127.0.0.1:9000" },
+			registration: { scope: "http://127.0.0.1:9000/" },
+			clients: { matchAll: async () => [], openWindow, claim: async () => undefined },
+		};
+		new vm.Script(SERVICE_WORKER_JS).runInNewContext({ self, URL });
+		let done: Promise<unknown> = Promise.resolve();
+		listeners.notificationclick({
+			notification: { close() {}, data },
+			waitUntil: (work: Promise<unknown>) => (done = work),
+		});
+		await done;
+		return openWindow.mock.calls[0][0];
+	}
+
+	it("opens the workspace path the notice came from when no window is left", async () => {
+		expect(await click({ path: "/w/ws-b/", search: "", hash: "#activity" })).toBe(
+			"http://127.0.0.1:9000/w/ws-b/#activity",
+		);
+		expect(await click({ search: "?s=abc", hash: "#activity" })).toBe("http://127.0.0.1:9000/?s=abc#activity");
+		// Only a same-origin workspace path: anything else opens the root.
+		expect(await click({ path: "//evil.example/", search: "", hash: "#x" })).toBe("http://127.0.0.1:9000/#x");
+	});
+});
+
+describe("notification click in an open window", () => {
+	const here = { pathname: "/w/ws-a/", search: "" };
+	it("changes only the hash when the notice belongs to this page's scope", () => {
+		expect(notificationTarget({ path: "/w/ws-a/", search: "", hash: "#activity" }, here)).toEqual({
+			hash: "#activity",
+		});
+	});
+
+	it("navigates to the notice's workspace path when it is another scope", () => {
+		expect(notificationTarget({ path: "/w/ws-b/", search: "", hash: "#activity" }, here)).toEqual({
+			url: "/w/ws-b/#activity",
+		});
+		expect(notificationTarget({ path: "/", search: "?s=abc", hash: "#activity" }, here)).toEqual({
+			url: "/?s=abc#activity",
+		});
+	});
+
+	it("stays on this page for a path or hash it does not recognize", () => {
+		expect(notificationTarget({ path: "//evil.example/", search: "", hash: "#x" }, here)).toEqual({ hash: "#x" });
+		expect(notificationTarget({ path: "/w/ws-a/", hash: "javascript:1" }, here)).toEqual({ hash: "" });
 	});
 });

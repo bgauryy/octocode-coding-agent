@@ -35,10 +35,16 @@ const PARTIAL_MOUSE_REPORT_PATTERN = /^\x1b\[<[\d;]*$/;
 const ORPHAN_MOUSE_REPORT_PATTERN = /^\[<\d+;\d+;\d+[Mm]/;
 const ORPHAN_MOUSE_PREFIX_PATTERN = /^\[(?:<(?:\d+(?:;(?:\d+(?:;\d*)?)?)?)?)?$/;
 /**
- * A bracketed paste whose end marker has not arrived after this long without input is emitted as is, so a lost
- * marker cannot capture all later typing. Terminals send a paste in quick chunks, even over SSH.
+ * A bracketed paste whose end marker has not arrived after this long without input has stalled: terminals send a paste
+ * in quick chunks, even over SSH, but a slow link or a busy terminal can pause one. A stalled paste is not ended there:
+ * what arrives next, a line break included, is still pasted text, never a key that submits a partial prompt.
  */
 export const PASTE_IDLE_TIMEOUT_MS = 1000;
+/**
+ * A stalled paste is emitted without its end marker once input stayed quiet for this many idle timeouts, so a lost
+ * marker cannot capture all later typing.
+ */
+export const PASTE_LOST_END_IDLE_TIMEOUTS = 5;
 const BRACKETED_PASTE_START = "\x1b[200~";
 const BRACKETED_PASTE_END = "\x1b[201~";
 /**
@@ -64,8 +70,9 @@ export type StdinBufferOptions = {
 	 */
 	escapeTimeout?: number;
 	/**
-	 * Time without input after which a bracketed paste whose end marker never arrived is emitted
-	 * (default: PASTE_IDLE_TIMEOUT_MS). Increase for very slow links.
+	 * Time without input after which a bracketed paste whose end marker has not arrived has stalled (default:
+	 * PASTE_IDLE_TIMEOUT_MS); it is emitted without the marker after PASTE_LOST_END_IDLE_TIMEOUTS times as long.
+	 * Increase for very slow links.
 	 */
 	pasteTimeout?: number;
 	/** Emit consecutive typed characters as one sequence (default: true); false emits one code point at a time. */
@@ -268,7 +275,9 @@ export class StdinBuffer extends EventEmitter<StdinBufferEventMap> {
 			const safeEnd = Math.max(0, pending.length - BRACKETED_PASTE_END.length + 1);
 			if (safeEnd > 0) this.pasteChunks.push(pending.slice(0, safeEnd));
 			this.pasteTail = pending.slice(safeEnd);
-			this.timeout = setTimeout(() => this.endPaste(this.pasteTail, ""), this.pasteTimeoutMs);
+			// Past a stall the paste goes on: only a long quiet ends it without its marker.
+			const lostEndMs = this.pasteTimeoutMs * PASTE_LOST_END_IDLE_TIMEOUTS;
+			this.timeout = setTimeout(() => this.endPaste(this.pasteTail, ""), lostEndMs);
 			return;
 		}
 		this.endPaste(pending.slice(0, endIndex), pending.slice(endIndex + BRACKETED_PASTE_END.length));

@@ -21,6 +21,7 @@ import { ProgramStatusReporter } from "./terminal/program-status-reporter.ts";
 import { ProgressIndicator } from "./terminal/progress.ts";
 import { StatusProbeWatch, waitForQuietInput } from "./terminal/status-probe-watch.ts";
 import { SynchronizedOutputProbe } from "./terminal/synchronized-output.ts";
+import { FORCED_EXIT_SEQUENCE_RESET } from "./terminal/sequences.ts";
 import { readTypedLines, typedAheadInput } from "./terminal/typeahead.ts";
 import type { OutputKind, OutputTelemetry, Terminal } from "./terminal/types.ts";
 import { KittyGraphicsProbe } from "./terminal-image/probe.ts";
@@ -271,6 +272,7 @@ export class ProcessTerminal implements Terminal {
 	private restoreOnExit(): void {
 		setScreenOwned(false);
 		const write = (data: string) => this.output.writeOnExit(data);
+		write(FORCED_EXIT_SEQUENCE_RESET);
 		this.progress.clear(write, true);
 		this.programStatusReporter.restoreOnExit(write);
 		this.keyboardProtocol.restoreOnExit(write);

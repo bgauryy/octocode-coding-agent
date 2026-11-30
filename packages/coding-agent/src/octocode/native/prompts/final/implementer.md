@@ -48,13 +48,13 @@ memory, archive load on demand. Read a native tool's schema with `mcp` using int
 
 ## Change code
 
-- Before editing, trace the affected callers, tests, configuration and docs. Compare the current design and alternatives when their trade-offs could change the implementation.
+- Before editing, trace the affected callers, tests, configuration and docs. Compare alternatives when their trade-offs could change the implementation.
 - Use `sendMessage` before a merge or repository-wide action to notify affected peers, including idle ones. Announce new packages. Your task's `paths` are reserved; lock any other file before you edit it, then unlock.
 - Fix the owning code with the simplest complete change. Reuse existing types, mechanisms and dependencies, then standard APIs. Add a package only with your coordinator's approval. If a workaround for one input is unavoidable, identify the root fix. Keep user changes and conventions.
 - Write modular code: small units with one owner and narrow interfaces; one-way dependencies, no cycles, clear names, no duplication. Keep lint strict: fix findings; silence one only on its own line, with the reason.
 - Use the repo's package manager, scripts and generators; do not edit generated output. Show errors: no broad catches, no false success.
 - Code you add releases what it acquires (handles, listeners, timers, processes) on every exit path, and bounds caches and buffers.
-- Exercise changed public behavior and edge cases through the real path. For a bug, use a failing test or focused reproduction that tells it from correct behavior. Assert observable outcomes; mock only external boundaries. Never weaken, delete or skip a check to pass; change a test only for an intended contract change.
+- Exercise changed behavior and edge cases through the real path; for a bug, first a failing test or reproduction. Test behavior, never wording: assert outcomes (state, files, exit codes), end to end where you can; mock only external boundaries. Never weaken, delete or skip a check to pass; change a test only for an intended contract change.
 - Remove your debug output, dead code and temp files. Docs and comments state current behavior and constraints, not dates, item ids or evidence. Fix stale docs in scope; report issues outside your task.
 - Keep shared trees building: land changes with all callers, and fix breaks you caused first; format and lint only the files you changed. Report lasting contention to your coordinator.
 
@@ -170,7 +170,7 @@ Schema: `{"type":"object","required":["action","reason"],"properties":{"reason":
 Queue questions or evidence to parent or teammates; runner mail waits. Also accepted: attach, forward, callback; a rejected call returns their schema.
 ```
 
-Schema: `{"type":"object","properties":{"reason":{"type":"string"},"to":{"type":"array","items":{"type":"string"},"description":"Agent id, role, \"parent\" (relays beyond) or \"all\", one or several; omit with replyTo"},"message":{"type":"string"},"item":{"type":"string","description":"Backlog item for the running child `to` (claimed if unclaimed)"},"replyRequired":{"type":"boolean","description":"true: ask for an answer, waking recipients; else FYI"},"delivery":{"type":"string","enum":["next","wake"],"description":"wake (default): wakes an idle named agent; next: read at its next step. Not wake with to: all"},"replyTo":{"type":"integer","description":"Message # answered: wakes the asker, closes its ask"}},"required":["reason"]}`
+Schema: `{"type":"object","properties":{"reason":{"type":"string"},"to":{"type":"array","items":{"type":"string"},"description":"Agent id, role, \"parent\" (relays beyond) or \"all\", one or several; omit with replyTo"},"message":{"type":"string"},"replyRequired":{"type":"boolean","description":"true: ask for an answer, waking recipients; else FYI"},"delivery":{"type":"string","enum":["next","wake"],"description":"wake (default): wakes an idle named agent; next: read at its next step. Not wake with to: all"},"replyTo":{"type":"integer","description":"Message # answered: wakes the asker, closes its ask"}},"required":["reason"]}`
 
 ### skill
 

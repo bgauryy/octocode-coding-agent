@@ -21,13 +21,18 @@ import { unsupportedOutput } from "./profiles.ts";
 import { asRecord, isRecord } from "@octocodeai/octocode-contracts/guards";
 import { runCommandHook } from "./command.ts";
 import { runSandboxedCommandHook } from "./sandboxed.ts";
+import { getShellEnv } from "../../utils/shell.ts";
 
 /** Context a hook may add to the conversation, as in the native host. */
 export const HOOK_CONTEXT_MAX_BYTES = 16 * 1024;
 /** Claude Code caps each `additionalContext`, `systemMessage` and plain stdout string at 10,000 characters (hooks reference, "Add context for Claude"). */
 export const CLAUDE_HOOK_CONTEXT_MAX = 10_000;
 
-/** Sends JSON on stdin; argv hooks spawn directly, otherwise commands use the shell. Spawn failures become results. */
+/**
+ * Sends JSON on stdin; argv hooks spawn directly, otherwise commands use the shell. Spawn failures become results. A hook
+ * starts from the shell's environment (`getShellEnv`): without the provider keys a shell command does not get either
+ * (`bash.inheritProviderKeys` keeps them), plus `env` and a plugin's own variables.
+ */
 export function runHook(
 	hook: HookHandler,
 	input: Record<string, unknown>,
@@ -42,7 +47,7 @@ export function runHook(
 	if (hook.type === "mcp_tool") return runMcpHook(hook, input, signal, mcp);
 	if (hook.type === "prompt") return runPromptHook(hook, input, signal, evaluate);
 	const environment: NodeJS.ProcessEnv = {
-		...process.env,
+		...getShellEnv(cwd),
 		...env,
 		...(hook.plugin
 			? {

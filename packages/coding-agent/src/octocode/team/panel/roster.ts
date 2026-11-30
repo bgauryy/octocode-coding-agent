@@ -46,7 +46,7 @@ export function keepRows(tree: PanelEntry[], limit: number, now: number): PanelE
 	return tree.filter((_, index) => keep.has(index));
 }
 
-/** An agent whose heartbeat (every 5 s) stopped this long ago is killed or hung: it leaves the panel. */
+/** An agent whose heartbeat (every 5 s while working, 10 s idle) stopped this long ago is killed or hung: it leaves the panel. */
 const UNRESPONSIVE_MS = 15_000;
 
 /**

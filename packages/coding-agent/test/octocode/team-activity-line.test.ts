@@ -3,7 +3,12 @@ import path from "node:path";
 import { visibleWidth } from "@octocodeai/octocode-tui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Member } from "@octocodeai/octocode-contracts/team";
-import { HEARTBEAT_MS, LINE_FLUSH_MS, Activity as RowActivity } from "../../src/octocode/team/session/activity.ts";
+import {
+	HEARTBEAT_MS,
+	IDLE_HEARTBEAT_MS,
+	LINE_FLUSH_MS,
+	Activity as RowActivity,
+} from "../../src/octocode/team/session/activity.ts";
 import { ActivityHold, THINKING_HOLD_MS } from "../../src/octocode/team/panel/hold.ts";
 import { AgentsView, widgetLines } from "../../src/octocode/team/panel.ts";
 import type { Team } from "../../src/octocode/team/session.ts";
@@ -40,7 +45,8 @@ describe("a child's activity line reaches its row throttled", () => {
 	function rowActivity() {
 		const me = member("kid-0001");
 		const save = vi.fn(() => true);
-		const db = { save, renew: vi.fn() } as never;
+		// `quick`: the heartbeat writes without waiting for another process's lock.
+		const db = { save, renew: vi.fn(), quick: <T>(work: () => T): T => work() } as never;
 		const activity = new RowActivity({
 			me: () => me,
 			db: () => db,
@@ -80,6 +86,21 @@ describe("a child's activity line reaches its row throttled", () => {
 		activity.idle();
 		expect(activity.heartbeat(db)).toBe(true);
 		expect(save).toHaveBeenCalledTimes(1);
+	});
+
+	it("refreshes an idle agent's unchanged row every IDLE_HEARTBEAT_MS, and a working one's every HEARTBEAT_MS", () => {
+		const { activity, db, save, me } = rowActivity();
+		me.status = "idle";
+		vi.advanceTimersByTime(IDLE_HEARTBEAT_MS - 1);
+		expect(activity.heartbeat(db)).toBe(false);
+		vi.advanceTimersByTime(1);
+		expect(activity.heartbeat(db)).toBe(true);
+		expect(save).toHaveBeenCalledTimes(1);
+		activity.started();
+		expect(activity.heartbeat(db)).toBe(true);
+		vi.advanceTimersByTime(HEARTBEAT_MS);
+		expect(activity.heartbeat(db)).toBe(true);
+		expect(save).toHaveBeenCalledTimes(3);
 	});
 
 	it("clearing the line is a change too", () => {

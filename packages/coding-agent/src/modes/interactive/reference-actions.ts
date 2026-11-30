@@ -1,5 +1,3 @@
-import { dirname } from "node:path";
-import { pathToFileURL } from "node:url";
 import { setImmediate } from "node:timers/promises";
 import {
 	markdownCodeBlocks,
@@ -9,7 +7,7 @@ import {
 } from "@octocodeai/octocode-tui";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { sanitizeTerminalText } from "@octocodeai/octocode-common/sanitize";
-import { openTarget } from "@octocodeai/octocode-common/open-target";
+import { revealTarget } from "@octocodeai/octocode-common/open-target";
 import { copyToClipboard } from "../../utils/clipboard.ts";
 import { openItemLink } from "../../octocode/shared/item-ref.ts";
 import { locationText, openReference, referenceLocation, type ReferenceHost } from "./reference-opener.ts";
@@ -107,7 +105,8 @@ export async function handleLinksCommand(host: ActionHost, args: string): Promis
 	else if (action === "Copy location" && location) await copy(host, locationText(location), "file location");
 	else if (action === "Copy path" && location) await copy(host, location.path, "file path");
 	else if (action === "Reveal parent folder" && location)
-		await openTarget(pathToFileURL(dirname(location.path)).href).catch((error: unknown) =>
+		// Revealed, not opened: a folder that is an app bundle would launch.
+		await revealTarget(location.path).catch((error: unknown) =>
 			host.showError(`Could not reveal the folder: ${errorMessage(error)}`),
 		);
 }

@@ -437,25 +437,17 @@ describe("permission gate", () => {
 		expect(choices[0]).toContain("Deny");
 	});
 
-	it("runs a hook ask in full without a dialog and records the reason, headless too", async () => {
-		const full = setup("full");
+	it("asks about a hook's ask in every mode but bypass, and refuses it where nobody can answer", async () => {
+		for (const mode of ["full", "workspace"] as const) {
+			const headless = setup(mode, { hasUI: false });
+			const refused = await headless.gate(call("bash", { command: "ls" }), headless.ctx, {
+				ask: "Hook says check this",
+			});
+			expect(refused, mode).toMatchObject({ block: true });
+		}
+		const full = setup("full", { selects: ["Allow once"] });
 		expect(await full.gate(call("bash", { command: "ls" }), full.ctx, { ask: "Hook says check this" })).toBeUndefined();
-		expect(full.asked).toEqual([]);
-		expect(full.fake.entries.map((entry) => entry.data)).toEqual([
-			expect.objectContaining({ action: "shell", reasons: ["hook.ask"], allowed: true, via: "mode" }),
-		]);
-		const headless = setup("full", { hasUI: false });
-		expect(
-			await headless.gate(call("bash", { command: "ls" }), headless.ctx, { ask: "Hook says check this" }),
-		).toBeUndefined();
-		// Workspace still asks for it, and without anyone to ask the call is refused.
-		const strict = setup("workspace", { hasUI: false });
-		const refused = await strict.gate(call("bash", { command: "ls" }), strict.ctx, { ask: "Hook says check this" });
-		expect(refused).toMatchObject({
-			block: true,
-			reason: expect.stringMatching(/the shell command \(ls\)[\s\S]*no one can be asked here/),
-		});
-		expect(String(refused?.reason)).toContain("--permission-mode full");
+		expect(full.asked).toHaveLength(1);
 	});
 
 	it("runs a provenance hit in full, including headless, and asks in workspace and manual", async () => {
@@ -482,13 +474,13 @@ describe("permission gate", () => {
 		});
 	});
 
-	it("records a hook ask and a provenance hit together in full, without asking", async () => {
-		const full = setup("full", { hit: "contains text from web x (now)" });
+	it("asks once in full for a hook's ask that comes with a provenance hit, recording both reasons", async () => {
+		const full = setup("full", { selects: ["Allow once"], hit: "contains text from web x (now)" });
 		expect(await full.gate(call("bash", { command: "ls" }), full.ctx, { ask: "Hook says check this" })).toBeUndefined();
-		expect(full.asked).toEqual([]);
-		expect(full.fake.entries.map((entry) => entry.data)).toEqual([
-			expect.objectContaining({ action: "shell", reasons: ["provenance", "hook.ask"], allowed: true, via: "mode" }),
-		]);
+		expect(full.asked).toHaveLength(1);
+		expect(full.fake.entries.map((entry) => entry.data)).toContainEqual(
+			expect.objectContaining({ action: "shell", reasons: ["provenance", "hook.ask"], allowed: true }),
+		);
 	});
 
 	it("asks for MCP in manual and uses ordinary MCP policy in workspace", async () => {

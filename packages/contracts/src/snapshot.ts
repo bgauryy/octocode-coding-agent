@@ -163,6 +163,11 @@ export interface SnapshotItem {
 /** The whole backlog of one repository as the HTML page embeds it: every item in every state, with every note. */
 export interface Snapshot {
 	repo: string;
+	/**
+	 * The workspace catalog id the board belongs to (`/w/<id>/`, `/r/<id>/api`). Every host sets it; a page drops a
+	 * snapshot whose id is not its own scope's. Every board the host builds sets it; optional for hand-built snapshots.
+	 */
+	workspaceId?: string;
 	generatedAt: number;
 	states: readonly State[];
 	idleMs: number;

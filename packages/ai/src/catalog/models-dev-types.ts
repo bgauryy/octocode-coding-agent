@@ -4,7 +4,7 @@
  */
 
 /** Any JSON-serializable value. */
-export type ModelsDevJsonValue =
+type ModelsDevJsonValue =
 	| string
 	| number
 	| boolean
@@ -13,16 +13,7 @@ export type ModelsDevJsonValue =
 	| ModelsDevJsonValue[];
 
 /** Effort values a model's `effort` option accepts; `null` means reasoning can be disabled explicitly. */
-export type ModelsDevReasoningEffort =
-	| null
-	| "none"
-	| "minimal"
-	| "low"
-	| "medium"
-	| "high"
-	| "xhigh"
-	| "max"
-	| "default";
+type ModelsDevReasoningEffort = null | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "default";
 
 /** How reasoning can be configured for a model: a toggle, a named effort or a token budget. */
 export type ModelsDevReasoningOption =
@@ -31,7 +22,7 @@ export type ModelsDevReasoningOption =
 	| { type: "budget_tokens"; min?: number; max?: number };
 
 /** Price in USD per million tokens. */
-export interface ModelsDevPrice {
+interface ModelsDevPrice {
 	input: number;
 	output: number;
 	reasoning?: number;
@@ -42,13 +33,13 @@ export interface ModelsDevPrice {
 }
 
 /** A model's price, with the context-size tiers that change it. */
-export interface ModelsDevModelCost extends ModelsDevPrice {
+interface ModelsDevModelCost extends ModelsDevPrice {
 	/** @deprecated models.dev keeps it for older readers; `tiers` holds the exact threshold. */
 	context_over_200k?: ModelsDevPrice;
 	tiers?: (ModelsDevPrice & { tier: { type: "context"; size: number } })[];
 }
 
-export type ModelsDevModality = "text" | "audio" | "image" | "video" | "pdf";
+type ModelsDevModality = "text" | "audio" | "image" | "video" | "pdf";
 
 /** A model as one provider offers it, with that provider's price and limits. */
 export interface ModelsDevSdkModel {

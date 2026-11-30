@@ -45,6 +45,23 @@ it.skipIf(process.platform === "win32")(
 	},
 );
 
+it.skipIf(process.platform === "win32")(
+	"shares one ps per interval across pollers started apart, and runs none once every poller stopped",
+	async () => {
+		const first = pollDescendants(process.pid);
+		await vi.advanceTimersByTimeAsync(500);
+		const second = pollDescendants(1);
+		await vi.advanceTimersByTimeAsync(10_500);
+		// Ticks at 0, 1.1 s … 9.9 s and 11 s: one table read each, however many pollers want it.
+		expect(ps.spawns).toBeLessThanOrEqual(11);
+		await first.stop();
+		await second.stop();
+		const stopped = ps.spawns;
+		await vi.advanceTimersByTimeAsync(10_000);
+		expect(ps.spawns).toBe(stopped);
+	},
+);
+
 it.skipIf(process.platform === "win32")("coalesces hurry reads while a slow ps is still running", async () => {
 	const poller = pollDescendants(process.pid);
 	await vi.advanceTimersByTimeAsync(0);

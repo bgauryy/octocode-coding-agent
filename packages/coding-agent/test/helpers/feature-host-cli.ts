@@ -114,6 +114,8 @@ export interface ModelServer {
 	url: string;
 	/** The request bodies the model received, newest last. */
 	requests: unknown[];
+	/** Settles once the model has received `count` requests in all: a wait the test timeout bounds, with no poll. */
+	received(count: number): Promise<void>;
 	/** From now on a request is received but not answered until `release()`; a request the client aborts is dropped. */
 	hold(): void;
 	release(): void;
@@ -135,6 +137,15 @@ const chunk = (delta: Record<string, unknown>, finish: string | null) =>
  */
 export async function startModelServer(script: readonly ScriptedReply[]): Promise<ModelServer> {
 	const requests: unknown[] = [];
+	const waiters = new Set<{ count: number; arrived: () => void }>();
+	const record = (body: unknown) => {
+		requests.push(body);
+		for (const waiter of waiters)
+			if (requests.length >= waiter.count) {
+				waiters.delete(waiter);
+				waiter.arrived();
+			}
+	};
 	let next = 0;
 	let held: PromiseWithResolvers<void> | undefined;
 	const server: Server = createServer((request, response) => {
@@ -142,9 +153,9 @@ export async function startModelServer(script: readonly ScriptedReply[]): Promis
 		request.on("data", (part) => body.push(part));
 		request.on("end", async () => {
 			try {
-				requests.push(JSON.parse(Buffer.concat(body).toString() || "null"));
+				record(JSON.parse(Buffer.concat(body).toString() || "null"));
 			} catch {
-				requests.push(null);
+				record(null);
 			}
 			const gate = held?.promise;
 			if (gate) {
@@ -186,6 +197,8 @@ export async function startModelServer(script: readonly ScriptedReply[]): Promis
 	return {
 		url: `http://127.0.0.1:${address.port}/v1`,
 		requests,
+		received: (count) =>
+			requests.length >= count ? Promise.resolve() : new Promise<void>((arrived) => waiters.add({ count, arrived })),
 		hold: () => {
 			held ??= Promise.withResolvers<void>();
 		},

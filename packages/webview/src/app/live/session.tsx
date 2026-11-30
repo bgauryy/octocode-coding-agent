@@ -1,13 +1,5 @@
 import type { ApplicationSnapshot } from "@octocodeai/octocode-contracts";
-import {
-	REPORT_KINDS,
-	type BacklogCommand,
-	type BacklogMutation,
-	type ReportFile,
-	type ReportSummary,
-	type ReportsIndex,
-	WORKSPACE_ROUTES,
-} from "@octocodeai/octocode-contracts/protocol";
+import { type BacklogCommand, type BacklogMutation, WORKSPACE_ROUTES } from "@octocodeai/octocode-contracts/protocol";
 import type { BacklogTask } from "@octocodeai/octocode-contracts/backlogs";
 import type { BacklogAudit, Snapshot, SnapshotItem } from "@octocodeai/octocode-contracts/snapshot";
 import type {
@@ -41,7 +33,6 @@ import {
 	mergeEvents,
 	settleToolStarts,
 } from "./model.ts";
-import { isRecord } from "@octocodeai/octocode-contracts/guards";
 
 interface SessionState {
 	historyRevision: number;
@@ -104,54 +95,7 @@ function createApi(access: string) {
 				{ headers: authorization, signal },
 				"Could not load audit",
 			),
-		reports: async (signal?: AbortSignal): Promise<ReportsIndex> => {
-			const value = await requestJson(
-				scopedRoute(WORKSPACE_ROUTES.reports),
-				{ headers: authorization, signal },
-				"Could not load reports",
-			);
-			if (!isRecord(value) || !Array.isArray(value.reports) || !value.reports.every(isReportSummary))
-				throw new Error("Invalid reports response");
-			return value as unknown as ReportsIndex;
-		},
-		reportFile: async (
-			id: string,
-			kind: ReportSummary["kind"],
-			file: string,
-			signal?: AbortSignal,
-		): Promise<ReportFile> => {
-			const value = await requestJson(
-				`${scopedRoute(WORKSPACE_ROUTES.reports)}/file?${new URLSearchParams({ id, kind, name: file })}`,
-				{
-					headers: authorization,
-					signal,
-				},
-				"Could not load the report",
-			);
-			if (
-				!isRecord(value) ||
-				value.id !== id ||
-				value.kind !== kind ||
-				value.file !== file ||
-				typeof value.markdown !== "string"
-			)
-				throw new Error("Invalid report file response");
-			return value as unknown as ReportFile;
-		},
 	};
-}
-
-function isReportSummary(value: unknown): value is ReportSummary {
-	return (
-		isRecord(value) &&
-		typeof value.id === "string" &&
-		typeof value.kind === "string" &&
-		REPORT_KINDS.includes(value.kind as ReportSummary["kind"]) &&
-		typeof value.title === "string" &&
-		typeof value.updated === "string" &&
-		Array.isArray(value.files) &&
-		value.files.every((entry) => isRecord(entry) && typeof entry.name === "string" && typeof entry.bytes === "number")
-	);
 }
 
 type LiveApi = ReturnType<typeof createApi>;
@@ -257,13 +201,14 @@ export function LiveProvider({
 				.getState()
 				.accept({ ...merged, events: interner.intern(latestProgress(settleToolStarts(merged.events))) });
 		};
-		// The newest application state that has not reached the session store yet. Every frame is projected at once, so
-		// first-seen times (thinking time, row order) stay exact; only the store update, and the React work it starts,
-		// waits for the next animation frame.
-		let pending: { application: ApplicationSnapshot | undefined } | undefined;
+		// The newest application state that has not reached the session store yet. Every frame records its arrival in the
+		// projection, so first-seen times (thinking time, row order) stay exact; building the rows, the store update and
+		// the React work it starts wait for the next animation frame.
+		let pending: { application: ApplicationSnapshot | undefined; at: number } | undefined;
 		const publish = frameScheduler(() => {
 			const next = pending;
 			pending = undefined;
+			if (next) projected = projection.update(next.application, next.at);
 			publishNow(next ? next.application?.sessionId : live.session.getState().application?.sessionId);
 			if (next) live.session.setState({ application: next.application, run: projection.run });
 		});
@@ -291,7 +236,7 @@ export function LiveProvider({
 			application: (stream, frame) => {
 				const reset = frame.type === "snapshot" || (frame.type === "event" && frame.event.type === "session.reset");
 				const application = stream.snapshot;
-				projected = projection.update(application, stream.at);
+				projection.observe(application, stream.at);
 				if (application && domain.sessionId !== application.sessionId) {
 					domain =
 						pendingDomain?.sessionId === application.sessionId
@@ -303,11 +248,12 @@ export function LiveProvider({
 					application !== undefined && live.workspace.getState().snapshot?.sessionId !== application.sessionId;
 				if (!reset && !switching) {
 					// Token deltas and tool progress coalesce into one store update per frame.
-					pending = { application };
+					pending = { application, at: stream.at };
 					publish.schedule();
 					return;
 				}
 				pending = undefined;
+				projected = projection.update(application, stream.at);
 				if (reset) live.session.setState((state) => ({ historyRevision: state.historyRevision + 1 }));
 				if (switching) {
 					// Clear the previous session's drafts before its replacement composer becomes available.

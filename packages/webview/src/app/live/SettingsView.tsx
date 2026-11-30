@@ -2,25 +2,30 @@ import { useMemo } from "react";
 import { takeAccess } from "../../access.ts";
 import { ConfigView } from "../config/ConfigView.tsx";
 import { createDaemonApi } from "../daemon/api.ts";
-import { scopedRoute } from "../../scope.ts";
+import { pageScope, scopedRoute } from "../../scope.ts";
 import type { ViewProps } from "../extension.ts";
 
-/** The id the host resolves to this session's repository; it is the only workspace the page offers. */
+/** The id a session's host resolves to that session's repository. */
 const SESSION_REPO_ID = "session";
 
 /**
- * Provider sources, credentials with sign-in, provider switches, default model, Harness switches and tool pins for this
- * session. On the web daemon's page for a session the routes carry that session (`/s/<id>/...`), so the Tools panel
- * shows what the running session declares; on the session's own server they are the plain routes.
+ * Provider sources, credentials with sign-in, provider switches, default model, Harness switches and tool pins, with
+ * the page's own workspace. On the web daemon's page for a session the routes carry that session (`/s/<id>/...`), so
+ * the Tools panel shows what the running session declares; on a workspace page without a session they are the daemon's
+ * own routes with that workspace's id; on the session's own server they are the plain routes.
  */
-export function SettingsPanel({ access, repo, section }: { access: string; repo: string; section?: string }) {
-	const api = useMemo(() => createDaemonApi(access, (route) => scopedRoute(route)), [access]);
+export function SettingsPanel({ access, section }: { access: string; section?: string }) {
+	const scope = pageScope();
+	const workspace = scope?.kind === "repo" ? scope.id : undefined;
+	const api = useMemo(
+		() => (workspace ? createDaemonApi(access) : createDaemonApi(access, (route) => scopedRoute(route))),
+		[access, workspace],
+	);
 	const harness = useMemo(() => ({ list: api.harness, set: api.setHarness, preview: api.previewHarness }), [api]);
 	const security = useMemo(() => ({ list: api.security, act: api.decideSecurity }), [api]);
 	const runners = useMemo(() => ({ list: api.runners, act: api.actRunners }), [api]);
 	const tools = useMemo(() => ({ list: api.tools, pin: api.pinTool }), [api]);
 	const research = useMemo(() => ({ list: api.research, change: api.changeResearch }), [api]);
-	const repos = useMemo(() => [{ id: SESSION_REPO_ID, name: repo }], [repo]);
 	return (
 		<ConfigView
 			load={api.config}
@@ -36,12 +41,12 @@ export function SettingsPanel({ access, repo, section }: { access: string; repo:
 			runners={runners}
 			tools={tools}
 			research={research}
-			repos={repos}
+			repoId={workspace ?? SESSION_REPO_ID}
 			section={section}
 		/>
 	);
 }
 
-export function SettingsView({ index, params }: ViewProps) {
-	return <SettingsPanel access={takeAccess()} repo={index.repo} section={params.section} />;
+export function SettingsView({ params }: ViewProps) {
+	return <SettingsPanel access={takeAccess()} section={params.section} />;
 }

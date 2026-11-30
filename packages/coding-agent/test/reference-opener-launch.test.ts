@@ -1,10 +1,11 @@
+import type * as ChildProcess from "node:child_process";
 import { EventEmitter } from "node:events";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { OpenerHost } from "../src/modes/interactive/reference-launcher.ts";
 
 const { spawn, release } = vi.hoisted(() => ({ spawn: vi.fn(), release: vi.fn() }));
 vi.mock("node:child_process", async (importOriginal) => ({
-	...(await importOriginal<typeof import("node:child_process")>()),
+	...(await importOriginal<typeof ChildProcess>()),
 	spawn,
 }));
 vi.mock("../src/utils/foreground-child.ts", () => ({ holdTerminalForChild: () => release }));
@@ -26,6 +27,7 @@ const vscode: OpenerHost = {
 	},
 	platform: "darwin",
 	isExecutable: (file) => file === CODE,
+	isDirectory: () => false,
 	findOnPath: () => undefined,
 	readText: () => undefined,
 };

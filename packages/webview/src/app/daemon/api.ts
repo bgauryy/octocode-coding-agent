@@ -68,7 +68,8 @@ function toolList(value: unknown): ToolExposureList {
 }
 
 function researchList(value: unknown): ResearchConfigList {
-	if (!isRecord(value) || !Array.isArray(value.settings)) throw new Error("Invalid research settings response");
+	if (!isRecord(value) || !Array.isArray(value.settings) || !Array.isArray(value.diagnostics))
+		throw new Error("Invalid research settings response");
 	return value as ResearchConfigList;
 }
 

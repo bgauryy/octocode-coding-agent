@@ -50,7 +50,7 @@ const SENT_BACK = /^QA (?:Changes required|Verification incomplete) \(/;
  * The findings of the newest review that sent `item` back during its current claim, read from that review's note (its
  * bullet lines right after the head); empty when none did.
  */
-export function previousFindings(backlog: Backlog, item: Item): string[] {
+function previousFindings(backlog: Backlog, item: Item): string[] {
 	if (!item.review?.round) return [];
 	const since = item.startedAt ?? 0;
 	const note = backlog.store
@@ -111,7 +111,7 @@ export async function reviewBeforeDone(
 }
 
 /** What the gate decides for this completion (`qaCoverage`): a review, or the reason none runs. */
-export function qaDecision(item: Item, completion: unknown, mode: QaMode): QaCoverage {
+function qaDecision(item: Item, completion: unknown, mode: QaMode): QaCoverage {
 	if (completion === undefined) return { review: false, reason: "QA: not required (no completion)" };
 	const given = completionInput(completion);
 	return qaCoverage(

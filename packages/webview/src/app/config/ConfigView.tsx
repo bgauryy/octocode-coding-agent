@@ -167,35 +167,11 @@ function Providers({
 	);
 }
 
-function Workspace({
-	workspace,
-	repos,
-	repoId,
-	onRepo,
-}: {
-	workspace: ConfigSnapshot["workspace"];
-	repos?: readonly { id: string; name: string }[];
-	repoId?: string;
-	onRepo: (id: string | undefined) => void;
-}) {
+function Workspace({ workspace }: { workspace: ConfigSnapshot["workspace"] }) {
 	return (
 		<section className="panel" aria-labelledby="config-workspace">
 			<div className="panel-header">
 				<h2 id="config-workspace">Workspace</h2>
-				{repos && repos.length > 0 && (
-					<select
-						aria-label="Workspace"
-						value={repoId ?? ""}
-						onChange={(event) => onRepo(event.target.value || undefined)}
-					>
-						<option value="">None (global settings only)</option>
-						{repos.map((repo) => (
-							<option key={repo.id} value={repo.id}>
-								{repo.name}
-							</option>
-						))}
-					</select>
-				)}
 			</div>
 			<div className="config-row">
 				{workspace ? (
@@ -214,7 +190,9 @@ function Workspace({
 						)}
 					</>
 				) : (
-					<p className="muted">No workspace selected: only global settings are shown.</p>
+					<p className="muted">
+						Machine settings only. Open a workspace with the switcher to see its trust and settings file.
+					</p>
 				)}
 			</div>
 		</section>
@@ -246,8 +224,8 @@ export interface ConfigViewProps {
 	tools?: ToolsApi;
 	/** Lists and changes the octocode-mcp research settings; used only when the host says the connection is `writable`. */
 	research?: ResearchApi;
-	/** Repositories that can be chosen as the workspace whose trust and settings file are shown. */
-	repos?: readonly { id: string; name: string }[];
+	/** The workspace whose trust and settings file are shown: the page's own (the switcher chooses it); none shows only machine settings. */
+	repoId?: string;
 	/** The panel to scroll to once loaded (`#settings?section=providers`). */
 	section?: string;
 }
@@ -272,12 +250,11 @@ export function ConfigView(props: ConfigViewProps) {
 		mcpAddStatus,
 		tools,
 		research,
-		repos,
+		repoId,
 		section,
 	} = props;
 	const [state, setState] = useState<LoadState>({ status: "loading" });
 	const [attempt, setAttempt] = useState(0);
-	const [repoId, setRepoId] = useState<string | undefined>();
 	const key = `${attempt}:${repoId ?? ""}`;
 	// The latest `load`, so a parent that passes a new function on each render does not refetch.
 	const loader = useRef(load);
@@ -394,7 +371,7 @@ export function ConfigView(props: ConfigViewProps) {
 			<SecurityPanel api={snapshot.writable ? security : undefined} repoId={repoId} reloadKey={key} />
 			<ToolsPanel api={snapshot.writable ? tools : undefined} repoId={repoId} reloadKey={key} />
 			<ResearchPanel api={snapshot.writable ? research : undefined} repoId={repoId} reloadKey={key} />
-			<Workspace workspace={snapshot.workspace} repos={repos} repoId={repoId} onRepo={setRepoId} />
+			<Workspace workspace={snapshot.workspace} />
 		</div>
 	);
 }

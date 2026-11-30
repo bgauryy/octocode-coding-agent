@@ -50,12 +50,38 @@ export function questionsOf(params: RenderParams): Question[] {
 	return [...fields, ...accept];
 }
 
+/** One cell on one line, at most `max` characters. Unknown: cells are model output, unvalidated. */
+const cellText = (cell: unknown, max = MAX_CELL): string => clip(String(cell).replace(/\s+/g, " "), max);
+
+/** What a drawn table holds of the rows it was given: its rows below the header, its columns and its clipped cells. */
+export interface TableShown {
+	rows: { shown: number; total: number };
+	columns: { shown: number; total: number };
+	clippedCells: number;
+}
+
+/** How much of `rows` the table shows: at most `MAX_ROWS` rows below the header, `MAX_COLUMNS` columns, `MAX_CELL` characters a cell. */
+export function tableShown(rows: readonly (readonly string[])[] | undefined): TableShown {
+	const all = rows ?? [];
+	const kept = all.slice(0, MAX_ROWS + 1);
+	const total = Math.max(0, ...all.map((row) => row.length));
+	return {
+		rows: { shown: Math.max(0, kept.length - 1), total: Math.max(0, all.length - 1) },
+		columns: { shown: Math.min(total, MAX_COLUMNS), total },
+		clippedCells: kept.reduce(
+			(sum, row) =>
+				sum +
+				row.slice(0, MAX_COLUMNS).filter((cell) => cellText(cell) !== cellText(cell, Number.MAX_SAFE_INTEGER)).length,
+			0,
+		),
+	};
+}
+
 /** A table as aligned plain text, bounded: the first row is the header, followed by a rule. */
 function tableText(rows: readonly (readonly string[])[] | undefined): string {
 	const cells = (rows ?? [])
 		.slice(0, MAX_ROWS + 1)
-		// oxlint-disable-next-line typescript/no-unnecessary-type-conversion -- cells are model output, unvalidated
-		.map((row) => row.slice(0, MAX_COLUMNS).map((cell) => clip(String(cell).replace(/\s+/g, " "), MAX_CELL)));
+		.map((row) => row.slice(0, MAX_COLUMNS).map((cell) => cellText(cell)));
 	const widths = Array.from({ length: Math.max(0, ...cells.map((row) => row.length)) }, (_, at) =>
 		Math.max(...cells.map((row) => (row[at] ?? "").length)),
 	);

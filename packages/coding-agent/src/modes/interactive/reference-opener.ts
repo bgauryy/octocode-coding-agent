@@ -15,6 +15,7 @@ import {
 	resolveReferenceOpener,
 	type EditorInvocation,
 	type OpenerHost,
+	type SystemOpenShows,
 } from "./reference-launcher.ts";
 import type { TUI } from "@octocodeai/octocode-tui";
 
@@ -83,6 +84,13 @@ export function locationInvocation(
 	return { command: program, args };
 }
 
+/** The status after the system opener showed a file; a file its default app would run is never opened with it. */
+const SYSTEM_OPEN_STATUS: Record<SystemOpenShows, string> = {
+	app: "Opened with the default app",
+	text: "Opened as text, since its default app would run it",
+	folder: "Showed in its folder, since its default app would run it",
+};
+
 export interface ReferenceHost {
 	ui: TUI;
 	/** `getExternalEditorCommand` is the prompt editor; `getReferenceOpener` is the `referenceOpener` setting. */
@@ -136,9 +144,10 @@ export async function openReference(
 			openerHost,
 		);
 		if (opener.source === "system") {
-			await openFileWithSystem(assertEditorPath(location.path), { host: openerHost });
+			const shows = await openFileWithSystem(assertEditorPath(location.path), { host: openerHost });
 			const line = location.line ? ` (go to line ${location.line})` : "";
-			host.showStatus(`Opened with the default app: ${sanitizeTerminalText(location.path)}${line}`);
+			const how = SYSTEM_OPEN_STATUS[shows];
+			host.showStatus(`${how}: ${sanitizeTerminalText(location.path)}${shows === "folder" ? "" : line}`);
 			return;
 		}
 		const invocation = locationInvocation(opener.command, opener.args, location);

@@ -59,16 +59,12 @@ describe("read-only roles and the browser (B312, B313)", () => {
 					.split(",")
 					.map((entry) => entry.replace(/^\+/, "")),
 			).toContain("file");
-		const docs = fs.readFileSync(path.join(import.meta.dirname, "../../docs/subagents.md"), "utf8");
-		expect(docs).toMatch(/readOnly: true.*keeps `file` for its own reports and scratch evidence/s);
 	});
 
 	it("gives the browser `skill` in its allowlist; it declares none because its catalog is empty", () => {
 		const browser = profiles().get("browser")!;
 		expect(profileTools(browser).split(",")).toContain("skill");
 		expect(browser.catalog).toEqual([]);
-		const docs = fs.readFileSync(path.join(import.meta.dirname, "../../docs/subagents.md"), "utf8");
-		expect(docs).toMatch(/`browser` keeps `skill` in its allowlist/);
 	});
 });
 

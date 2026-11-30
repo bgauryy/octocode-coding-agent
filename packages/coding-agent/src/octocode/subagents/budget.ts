@@ -243,12 +243,12 @@ export class RunningBudgets {
 		const budget = this.running.get(id);
 		if (!budget) {
 			const ids = [...this.running.keys()];
-			return `${id} is not running as a subagent you started: it has not started yet, or it finished or was stopped. A grant raises a running child; continue a finished one with \`agent\` type \`task\` and \`resume: ${id}\`. Running: ${ids.join(", ") || "none"}.`;
+			return `${id} is not running as a subagent you started: it has not started yet, or it finished or was stopped. A grant raises a running child; continue a finished one: call \`agent\` with \`task\` and \`resume: ${id}\`. Running: ${ids.join(", ") || "none"}.`;
 		}
 		if (!budget.usage) return `${id} has no request limit: its budget is off, so there is nothing to raise.`;
 		return (
 			budget.grant(requests) ??
-			`${id} is not running: the budget has just stopped it. Continue it with \`agent\` type \`task\` and \`resume: ${id}\`.`
+			`${id} is not running: the budget has just stopped it. Continue it: call \`agent\` with \`task\` and \`resume: ${id}\`.`
 		);
 	}
 }

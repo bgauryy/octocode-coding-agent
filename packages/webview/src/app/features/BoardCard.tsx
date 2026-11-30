@@ -28,7 +28,7 @@ export function CardMeta({
 	/** False where the steps show as a bar elsewhere (the board card's footer). */
 	showSteps?: boolean;
 	/** The snapshot time: with it, an item whose review runs shows its QA round. */
-	now?: number;
+	now: number;
 }) {
 	const comments = it.comments?.length ?? it.notes.filter((note) => note.kind === "note").length;
 	const steps = showSteps ? stepProgress(it) : undefined;
@@ -58,7 +58,7 @@ export function CardMeta({
 					)}
 				</ul>
 			)}
-			<ItemBadges item={it} now={now ?? Date.now()} />
+			<ItemBadges item={it} now={now} />
 			{steps && (
 				<span className="chip" title="Steps done">
 					<span className="visually-hidden">Steps: </span>

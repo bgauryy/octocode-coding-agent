@@ -237,6 +237,7 @@
 			"registerEditor@octocode/ui/editor.ts",
 			"registerOctocodeCli@octocode/cli/command.ts",
 			"registerWorktreeFooter@octocode/worktrees/footer.ts",
+			"registerCodemode@octocode/native/tools/codemode/tool.ts",
 			"registerTerminal@octocode/terminal/register.ts",
 			"registerAgentTool@octocode/subagents/tool.ts",
 			"registerFooter@octocode/ui/footer.ts",
@@ -266,6 +267,7 @@
 			"registerWakeRetry@octocode/wake-retry.ts",
 			"registerTimers@octocode/timer/register.ts",
 			"registerNativeSessionLifecycle@octocode/session-lifecycle.ts",
+			"octocode@octocode/index.ts",
 			"octocode@octocode/index.ts"
 		],
 		"session_start": [
@@ -464,6 +466,7 @@
 		"sendMessage",
 		"askUser",
 		"render",
+		"codemode",
 		"configuration",
 		"agent",
 		"models",

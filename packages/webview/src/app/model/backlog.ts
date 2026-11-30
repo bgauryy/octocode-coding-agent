@@ -140,6 +140,8 @@ interface BoardFilters {
 	sort?: string;
 	/** `show`: closed items stay on the board, in their own column; they are hidden by default. */
 	closed?: string;
+	/** Any value: only items that need attention, a stale claim or no update for `idleMs`. */
+	attention?: string;
 }
 export function filterBoard(index: BacklogIndex, filters: BoardFilters): SnapshotItem[] {
 	return index.items
@@ -153,7 +155,8 @@ export function filterBoard(index: BacklogIndex, filters: BoardFilters): Snapsho
 				(!filters.assignee || it.assignee === filters.assignee) &&
 				(!filters.ready || isReadyToStart(it)) &&
 				(!filters.blocked || isBlocked(it)) &&
-				(filters.state !== "qa" || inQa(it, index.now)),
+				(filters.state !== "qa" || inQa(it, index.now)) &&
+				(!filters.attention || needsAttention(index, it)),
 		)
 		.sort((a, b) => {
 			// A hand-ordered card comes before one that was never ordered; the "updated" sort ignores the manual order.
@@ -249,11 +252,9 @@ export function buildTree(index: BacklogIndex): { roots: TreeNode[]; alone: Snap
 		alone: forest.filter((entry) => !entry.children.length && entry.item.type !== "epic").map((entry) => entry.item),
 	};
 }
-export function attention(index: BacklogIndex): { claims: SnapshotItem[]; idle: SnapshotItem[] } {
-	return {
-		claims: index.items.filter(isStale),
-		idle: index.items.filter((it) => isIdle(index, it)).sort((a, b) => a.updatedAt - b.updatedAt),
-	};
+/** A stale claim (in progress, its assignee not running) or an open item with no update for `idleMs`. */
+export function needsAttention(index: BacklogIndex, it: SnapshotItem): boolean {
+	return isStale(it) || isIdle(index, it);
 }
 
 /** The `from` ancestry, oldest first, stopping at a missing item or a cycle. */
@@ -292,6 +293,6 @@ export function backlogStats(index: BacklogIndex): BacklogStats {
 		byPriority,
 		medianCycle: median(cycles),
 		cycles: cycles.length,
-		attention: index.items.filter((it) => isStale(it) || isIdle(index, it)).length,
+		attention: index.items.filter((it) => needsAttention(index, it)).length,
 	};
 }

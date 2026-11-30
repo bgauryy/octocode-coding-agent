@@ -41,12 +41,17 @@ const noClientAt = new Map<string, number>();
 /** Bumped by every reset: a query that started before one must not write its answer into the cleared caches. */
 let generation = 0;
 
-/** Clears every cached tmux answer (tests). Queries in flight are dropped, not kept. */
-export function resetMultiplexerCache(): void {
+/**
+ * Clears every cached tmux answer (tests). Queries in flight are dropped, not kept; the promise settles once they have
+ * finished, so a caller can check that none of them wrote an answer.
+ */
+export function resetMultiplexerCache(): Promise<void> {
 	generation++;
 	for (const cache of Object.values(caches)) cache.clear();
 	noClientAt.clear();
+	const dropped = [...pending.values()];
 	pending.clear();
+	return Promise.allSettled(dropped).then(() => undefined);
 }
 
 /** The pane `env` runs in (`TMUX_PANE`, which tmux sets in every pane), or undefined when it names none. */

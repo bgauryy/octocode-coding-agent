@@ -1,4 +1,3 @@
-import fs from "node:fs";
 import { sharedClock } from "@octocodeai/octocode-common/clock";
 import type {
 	ProfileAgent,
@@ -22,8 +21,8 @@ import { readTranscript } from "./transcript-read.ts";
 import { toChromeTrace, type ChromeTrace } from "./trace.ts";
 import { agentRow, deriveRequests, type ProfilerMember } from "./derive.ts";
 import { withContext, type AgentContext } from "./context.ts";
-import { parseTranscript, prepare, type Prepared } from "./entries.ts";
-import { SessionCodec } from "../../core/session-manager/codec.ts";
+import type { Prepared } from "./entries.ts";
+import { parseIdOf, TranscriptCache } from "./transcript-cache.ts";
 import { reportToStderr } from "@octocodeai/octocode-common/stderr";
 
 /** What a server needs from the profiler; both /web servers (and the daemon, through the attach protocol) use it. */
@@ -74,69 +73,8 @@ export interface ProfilerSource {
 
 /** How often a subscribed profiler checks the transcripts of its agents (a stat each, reading only what was appended). */
 const POLL_MS = 1000;
-/** A transcript larger than this is listed without requests instead of being held in memory. */
-const MAX_BYTES = 256 * 1024 * 1024;
 /** Live frames sent per agent and check; older unseen requests stay available through the route. */
 const MAX_FRAMES = 5;
-
-interface Parsed {
-	size: number;
-	mtimeMs: number;
-	/** Bytes of `size` that ended in a newline: appended text is parsed from here. */
-	offset: number;
-	prepared: Prepared;
-	/** Has read the lines up to `offset`, so appended lines stored against them read whole. */
-	codec: SessionCodec;
-}
-
-/**
- * Parses transcripts once per file state: a file that only grew is read from where the last parse stopped, an
- * unchanged one is not read at all, so repeated polls cost a stat each.
- */
-class TranscriptCache {
-	private readonly files = new Map<string, Parsed>();
-
-	load(file: string): Prepared | undefined {
-		let stat: fs.Stats;
-		try {
-			stat = fs.statSync(file);
-		} catch {
-			this.files.delete(file);
-			return undefined;
-		}
-		if (stat.size > MAX_BYTES) return undefined;
-		const known = this.files.get(file);
-		if (known && known.size === stat.size && known.mtimeMs === stat.mtimeMs) return known.prepared;
-		const grown = known !== undefined && stat.size > known.offset;
-		const start = grown ? known.offset : 0;
-		let text: string;
-		try {
-			const fd = fs.openSync(file, "r");
-			try {
-				const buffer = Buffer.alloc(stat.size - start);
-				fs.readSync(fd, buffer, 0, buffer.length, start);
-				text = buffer.toString("utf8");
-			} finally {
-				fs.closeSync(fd);
-			}
-		} catch {
-			this.files.delete(file);
-			return undefined;
-		}
-		const complete = text.lastIndexOf("\n") + 1;
-		const codec = grown ? known.codec : new SessionCodec();
-		const entries = [...(grown ? known.prepared.entries : []), ...parseTranscript(text.slice(0, complete), codec)];
-		const prepared = prepare(entries);
-		this.files.set(file, {
-			size: stat.size,
-			mtimeMs: stat.mtimeMs,
-			offset: start + Buffer.byteLength(text.slice(0, complete)),
-			prepared,
-			codec,
-		});
-		return prepared;
-	}
-}
 
 /** The analysis of one session: agents, requests, timeline, insights and trace over the same transcripts and traffic. */
 export function createProfiler(
@@ -187,9 +125,24 @@ export function createProfiler(
 		now: Date.now(),
 	});
 
+	/** What a check derives its frames from: each listed member's row and parsed transcript, and the traffic states. */
+	const inputsOf = (rows: ReturnType<typeof listed>, traffic: Traffic[]): string =>
+		[
+			...rows.map(({ base, prepared }) => `${JSON.stringify(base)}#${prepared ? parseIdOf(prepared) : 0}`),
+			...traffic.map(
+				(message) =>
+					`${message.id}:${message.state}:${message.deliveredAt ?? ""}:${message.dropped?.length ?? 0}:${(message.deliveries ?? []).map((each) => each.state).join("/")}`,
+			),
+		].join("\n");
+	/** The inputs of the last check that derived frames: an equal check would derive none. */
+	let derivedFrom: string | undefined;
+
 	const frames = (): ProfileUpdate[] => {
 		const rows = listed();
 		const traffic = source.traffic();
+		// Rows, events and messages are derived from these alone (never from the clock), so unchanged inputs give no frame.
+		const inputs = inputsOf(rows, traffic);
+		if (inputs === derivedFrom) return [];
 		const now = Date.now();
 		const { events, messages } = allEvents({
 			sessionId: source.sessionId,
@@ -240,6 +193,8 @@ export function createProfiler(
 				});
 			});
 		}
+		// Only a check that completed: one that failed is derived again from the same inputs.
+		derivedFrom = inputs;
 		return updates;
 	};
 
@@ -336,6 +291,7 @@ export function createProfiler(
 				shown.clear();
 				knownEvents.clear();
 				knownMessages.clear();
+				derivedFrom = undefined;
 				primed = false;
 				tick();
 				timer ??= sharedClock.subscribe(() => tick(), { everyMs: POLL_MS });

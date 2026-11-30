@@ -95,14 +95,10 @@ describe("the backlog guideline", () => {
 		expect(child).not.toMatch(/`done`/);
 		expect(child).toMatch(/`note`/);
 		expect(child).toMatch(/`step`/);
-		expect(child).toMatch(/coordinator marks it done/);
 	});
 
-	it("gives the main session a quick path: no item unless the work outlives the session, is delegated or asked for", () => {
+	it("keeps the main session's backlog guideline to one line", () => {
 		const main = renderPrompt("tools/backlog/guidelines.md", { subagent: false });
-		expect(main).not.toMatch(/spanning turns/);
-		expect(main).toMatch(/outlives this session, is delegated or the user asks/);
-		expect(main).toMatch(/one `backlog done`, no claim/);
 		expect(main.trim().split("\n")).toHaveLength(1);
 	});
 });

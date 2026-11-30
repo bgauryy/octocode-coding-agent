@@ -24,6 +24,27 @@ export function requestJson<T = unknown>(
 	return request(url, options, fallback, async (response) => (await response.json()) as T);
 }
 
+/** A JSON read revalidated against `etag`: `undefined` when the host answers 304 Not Modified, else the value and its new tag. */
+export function requestJsonIfChanged<T = unknown>(
+	url: string,
+	etag: string | undefined,
+	options: RequestInit = {},
+	fallback = "Request failed",
+): Promise<{ value: T; etag: string | undefined } | undefined> {
+	const headers = new Headers(options.headers);
+	if (etag) headers.set("If-None-Match", etag);
+	return request(
+		url,
+		{ ...options, headers },
+		fallback,
+		async (response) =>
+			response.status === 304
+				? undefined
+				: { value: (await response.json()) as T, etag: response.headers.get("etag") ?? undefined },
+		etag !== undefined,
+	);
+}
+
 /** A file download under the same bound, sign-in message and error text as a JSON read. */
 export function requestBlob(url: string, options: RequestInit = {}, fallback = "Request failed"): Promise<Blob> {
 	return request(url, options, fallback, (response) => response.blob());
@@ -34,6 +55,7 @@ async function request<T>(
 	options: RequestInit,
 	fallback: string,
 	read: (response: Response) => Promise<T>,
+	conditional = false,
 ): Promise<T> {
 	const controller = new AbortController();
 	const cancel = () => controller.abort(options.signal?.reason);
@@ -46,7 +68,7 @@ async function request<T>(
 	try {
 		const response = await fetch(url, { ...options, signal: controller.signal });
 		if (response.status === 401) throw new Error(SIGN_IN_MESSAGE);
-		if (!response.ok) throw await failure(response, fallback);
+		if (!response.ok && !(conditional && response.status === 304)) throw await failure(response, fallback);
 		return await read(response);
 	} catch (error) {
 		if (controller.signal.aborted) throw controller.signal.reason;

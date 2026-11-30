@@ -105,7 +105,7 @@ export const RetrySettingsSchema = Type.Object({
 			]),
 			{
 				description:
-					'Failure classes that move the turn to the next fallback model: `usage` (quota, plan or billing limit), `credential` (refused key or sign-in), `model` (unavailable for the account), `outage` (outlasted its retries), `rate-limit` (outlasted its retries; normally only waited out).',
+					"Failure classes that move the turn to the next fallback model: `usage` (quota, plan or billing limit), `credential` (refused key or sign-in), `model` (unavailable for the account), `outage` (outlasted its retries), `rate-limit` (outlasted its retries; normally only waited out).",
 				default: SETTINGS_DEFAULTS.retry.fallbackOn,
 			},
 		),

@@ -7,12 +7,14 @@ import { snapshotItem } from "./helpers.ts";
 
 describe("an item an agent is queued to start", () => {
 	it("shows who is queued on the card", () => {
-		render(<CardMeta item={snapshotItem("B14", { queuedBy: "nimble-kelp", blockedBy: ["B12"] })} childrenDone={0} />);
+		render(
+			<CardMeta item={snapshotItem("B14", { queuedBy: "nimble-kelp", blockedBy: ["B12"] })} childrenDone={0} now={0} />,
+		);
 		expect(screen.getByText("queued: nimble-kelp")).toBeTruthy();
 	});
 
 	it("shows no queued badge without a queued agent", () => {
-		render(<CardMeta item={snapshotItem("B14")} childrenDone={0} />);
+		render(<CardMeta item={snapshotItem("B14")} childrenDone={0} now={0} />);
 		expect(screen.queryByText(/queued:/)).toBeNull();
 	});
 
