@@ -61,6 +61,33 @@ describe.skipIf(process.platform === "win32")("watchMainThread", () => {
 		}
 	}, 40_000);
 
+	test("notes a short stall with a stack, and its end with the blocked time", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "octocode-stall-"));
+		const notePath = join(dir, "stalls.jsonl");
+		try {
+			const ended = await run(
+				`const stop = watchMainThread({ limitMs: 60000, shortMs: 500, beatMs: 100, notePath: ${JSON.stringify(notePath)} });\n` +
+					`setTimeout(() => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000), 300);\n` +
+					`setTimeout(() => { stop(); process.exit(0); }, 6000);`,
+			);
+			expect(ended).toMatchObject({ code: 0, signal: null });
+			const lines = readFileSync(notePath, "utf8")
+				.trim()
+				.split("\n")
+				.map((l) => JSON.parse(l));
+			expect(lines.map((l) => l.action)).toEqual(["stalled", "recovered"]);
+			expect(lines[0].blockedMs).toBeGreaterThanOrEqual(500);
+			expect(lines[1].blockedMs).toBeGreaterThanOrEqual(2500);
+			expect(lines[1].blockedMs).toBeLessThan(5000);
+			if (process.platform === "darwin") {
+				expect(lines[0].stack).toEqual(expect.any(String));
+				expect(lines[0].stack.length).toBeLessThanOrEqual(4096);
+			}
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	}, 40_000);
+
 	test("leaves a process alone while its main thread keeps running, and stops when told to", async () => {
 		const ended = await run(
 			`const stop = watchMainThread({ limitMs: 1500 });\nsetTimeout(() => { stop(); process.exit(0); }, 4000);`,

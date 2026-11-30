@@ -2,10 +2,10 @@ import { randomUUID } from "node:crypto";
 import { errorMessage, isRecord } from "@octocodeai/octocode-contracts/guards";
 import { visibleControls } from "@octocodeai/octocode-common/sanitize";
 import type { FeatureContext } from "../../core/features/index.ts";
-import { ApiClient } from "../api/client.ts";
+import { ApiCallError, ApiClient } from "../api/client.ts";
 import { issueTicket, ownInstance } from "../api/identity.ts";
 import { probeInstances } from "../api/probe.ts";
-import { CLIENT_MARGIN_MS, PREPARING, SEND_REPLY_MS, WAIT_MS, WAITING_FOR_USER } from "../api/protocol.ts";
+import { CLIENT_MARGIN_MS, ERR, PREPARING, SEND_REPLY_MS, WAIT_MS, WAITING_FOR_USER } from "../api/protocol.ts";
 import { ticketTarget } from "../api/registry-integrity.ts";
 import { TITLE_PREFIX } from "../shared/process-title.ts";
 import { apiDir, describeInstance, type InstanceRecord, listInstances, selectInstance } from "../api/registry.ts";
@@ -295,6 +295,9 @@ export class Peers {
 			});
 		} catch (error) {
 			ticket.release();
+			// The receiver answered with a refusal: it caches that per key, so the same text must ask again under a new one.
+			// A timeout means the message was delivered, and a failure without an answer may have been: both keep the key.
+			if (error instanceof ApiCallError && error.code !== ERR.timeout) this.keys.delete(`${memo}\0${text}`);
 			throw sendFailure(label, error);
 		}
 		// The receiver answered: the same text sent again is a new message, not a retry.

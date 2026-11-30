@@ -15,6 +15,7 @@ import { processStartTime } from "../shared/process.ts";
 import { STATUS } from "../shared/status.ts";
 import { isStaleSessionError } from "../shared/util.ts";
 import { wakeGateOf } from "../wake/gate.ts";
+import { registerRepeatedWork } from "./attention/repeated-work.ts";
 import { machineRuleId } from "./attention/rules.ts";
 import { type Attention, monitorLedgerOf } from "./ledger.ts";
 import { type MachineAlert, MachineRules, type MachineRule, type Reading } from "./rules.ts";
@@ -238,4 +239,6 @@ export function registerMonitor(api: FeatureSetup, options: MonitorOptions): voi
 	});
 
 	api.bus.on("session_shutdown", stop);
+	// A subagent's work is its parent's to make reusable.
+	if (!options.isSubagent) registerRepeatedWork(api);
 }

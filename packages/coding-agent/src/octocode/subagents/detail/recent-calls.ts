@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { cutText } from "@octocodeai/octocode-common/text";
-import { loadSessionFile } from "../../../core/session-manager/file-reader.ts";
+import { readTailRecords } from "../../../core/session-manager/tail-reader.ts";
 import { formatAgo } from "../../shared/format.ts";
 
 /** Tool calls the agent page lists. */
@@ -43,17 +43,22 @@ function shortArgs(args: unknown): string {
 export function recentCalls(dir: string, sessionId: string, limit = RECENT_CALLS_SHOWN): RecentCall[] {
 	const file = transcriptFile(dir, sessionId);
 	if (!file) return [];
-	const calls: RecentCall[] = [];
-	for (const entry of loadSessionFile(file).entries) {
-		if (entry.type !== "message") continue;
-		const message = (entry as { message?: { role?: string; content?: unknown; timestamp?: number } }).message;
-		if (message?.role !== "assistant" || !Array.isArray(message.content)) continue;
-		const stamp = Date.parse((entry as { timestamp?: string }).timestamp ?? "");
-		for (const part of message.content as Array<Record<string, unknown>>) {
-			if (part.type === "toolCall" && typeof part.name === "string")
-				calls.push({ name: part.name, args: shortArgs(part.arguments), at: Number.isNaN(stamp) ? 0 : stamp });
+	const collect = (entries: readonly object[]): RecentCall[] => {
+		const calls: RecentCall[] = [];
+		for (const entry of entries) {
+			if ((entry as { type?: string }).type !== "message") continue;
+			const message = (entry as { message?: { role?: string; content?: unknown } }).message;
+			if (message?.role !== "assistant" || !Array.isArray(message.content)) continue;
+			const stamp = Date.parse((entry as { timestamp?: string }).timestamp ?? "");
+			for (const part of message.content as Array<Record<string, unknown>>) {
+				if (part.type === "toolCall" && typeof part.name === "string")
+					calls.push({ name: part.name, args: shortArgs(part.arguments), at: Number.isNaN(stamp) ? 0 : stamp });
+			}
 		}
-	}
+		return calls;
+	};
+	// Only fields a line stores whole are read (role, timestamp, toolCall parts), so the tail needs no codec.
+	const calls = collect(readTailRecords(file, (records) => collect(records).length >= limit));
 	return calls.slice(-limit).reverse();
 }
 

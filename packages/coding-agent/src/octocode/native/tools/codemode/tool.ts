@@ -12,6 +12,7 @@ import { type CallAnswer, CodemodeExecutors, type CodemodeOutcome, quickjsWasmPa
 import { CODEMODE_LIMITS } from "./protocol.ts";
 import { findOnPath } from "@octocodeai/octocode-common/find-on-path";
 import type { ToolInvocation } from "../../../../core/features/types.ts";
+import { CodemodBlocks, checkBlockName } from "./blocks.ts";
 import { type ReadRule, workspaceFiles } from "./reader.ts";
 
 /**
@@ -44,7 +45,19 @@ const RESULT_CHARS = 30_000;
 
 const parameters = Type.Object({
 	code: Type.String({ description: "Async function body: `await`, `return`" }),
-	timeout_ms: Type.Optional(Type.Integer({ minimum: 100, maximum: CODEMODE_LIMITS.maxTimeoutMs })),
+	input: Type.Optional(Type.Any({ description: "JSON bound to `input` in the script; a saved block reads it too" })),
+	use: Type.Optional(
+		Type.Array(Type.String(), {
+			description: "Saved blocks to define as `await name(input)`; list them with `blocks()`",
+		}),
+	),
+	save_as: Type.Optional(Type.String({ description: "On success, save this script as a block; it reads `input`" })),
+	description: Type.Optional(Type.String({ description: "With save_as: one line saying what the block does" })),
+	timeout_ms: Type.Optional(
+		Type.Integer({
+			description: `Deadline in ms, nested calls included: ${CODEMODE_LIMITS.minTimeoutMs} to ${CODEMODE_LIMITS.maxTimeoutMs}, default ${CODEMODE_LIMITS.defaultTimeoutMs}`,
+		}),
+	),
 });
 
 interface CodemodeDetails {
@@ -68,6 +81,19 @@ function nestedAnswer(name: string, outcome: AgentToolCallOutcome): CallAnswer {
 	const text = outcome.result.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n");
 	if (outcome.isError) return { ok: false, error: text || `${name} failed` };
 	return { ok: true, value: text };
+}
+
+/** The text of a nested result: an MCP envelope's text blocks, else the value as JSON. */
+function pageText(value: unknown): string {
+	const blocks = (value as { content?: unknown } | null)?.content;
+	if (Array.isArray(blocks))
+		return blocks
+			.map((block) => {
+				const text = (block as { text?: unknown } | null)?.text;
+				return typeof text === "string" ? text : "";
+			})
+			.join("\n");
+	return shown(value);
 }
 
 function shown(value: unknown): string {
@@ -132,21 +158,61 @@ export function registerCodemode(
 			effect: { kind: "read" },
 			promptSnippet: renderPrompt("tools/codemode/snippet.md"),
 			description:
-				"JavaScript with only `fs.read|readJson|list|exists` (workspace) and `await tools.<name>(args)`; `print`. For loops, fan-out, filtering, `node -e`/`jq` work; one call: use the tool; builds: `bash`.",
+				"JavaScript with only `fs.read|readJson|list|exists` (workspace) and `await tools.<name>(args)` (full names, `ALL_TOOLS`; calls and `fs` are async); `print`. Helpers: `json(r)` unwraps an MCP result, `paged(name,args,max)` follows `next` cursors, `describe(name)`/`search(words)` show tool schemas, `blocks()` lists saved blocks; `input` is the script's argument; `save_as` keeps a script as a block, `use` loads blocks. For loops, fan-out, filtering, `node -e`/`jq` work; one call: use the tool; builds: `bash`.",
 			parameters,
 			async execute(_id, params, signal, _onUpdate, ctx) {
-				const { code, timeout_ms } = params;
+				const { code: body, timeout_ms, use, save_as, description: blockNote, input } = params;
+				const store = new CodemodBlocks(ctx.cwd);
+				const saveProblem = save_as === undefined ? undefined : checkBlockName(save_as);
+				if (saveProblem) return { content: [{ type: "text", text: saveProblem }], details: {}, isError: true };
+				const defined = store.definitions(use ?? []);
+				if ("missing" in defined)
+					return {
+						content: [{ type: "text", text: `no saved block is named ${defined.missing}; \`blocks()\` lists them` }],
+						details: {},
+						isError: true,
+					};
+				const code = `const input = ${JSON.stringify(input ?? null)};${defined.source ? `\n${defined.source}` : ""}\n${body}`;
+				const open = new Set<string>();
 				executors ??= new CodemodeExecutors(ctx.cwd, wasm);
 				const tools = ctx.tools.map((tool) => tool.name).filter((name) => !NOT_FROM_SCRIPTS.has(name));
 				const callable = new Set(tools);
 				const files = workspaceFiles(ctx.cwd, readRule);
 				const untrusted = new Set<string>();
 				const outcome = await executors.run(
-					{ code, tools, timeoutMs: timeout_ms ?? CODEMODE_LIMITS.defaultTimeoutMs },
+					{
+						code,
+						tools,
+						timeoutMs: Math.max(timeout_ms ?? CODEMODE_LIMITS.defaultTimeoutMs, CODEMODE_LIMITS.minTimeoutMs),
+					},
 					async (name, args, callSignal): Promise<CallAnswer> => {
 						if (name === "fs.read") return { ok: true, value: files.read(args) };
 						if (name === "fs.list") return { ok: true, value: files.list(args) };
 						if (name === "fs.exists") return { ok: true, value: files.exists(args) };
+						if (name === "meta.blocks") return { ok: true, value: store.list() };
+						if (name === "meta.describe" || name === "meta.search") {
+							const entries = ctx.tools.filter((tool) => callable.has(tool.name));
+							if (name === "meta.describe") {
+								const found = entries.find((tool) => tool.name === (args as { name?: string }).name);
+								return found
+									? {
+											ok: true,
+											value: { name: found.name, description: found.description, parameters: found.parameters },
+										}
+									: { ok: false, error: `no callable tool is named ${(args as { name?: string }).name}` };
+							}
+							const words = ((args as { query?: string }).query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+							const hits = entries.filter((tool) => {
+								const hay = `${tool.name} ${tool.description}`.toLowerCase();
+								return words.every((word) => hay.includes(word));
+							});
+							return {
+								ok: true,
+								value: hits
+									.slice(0, 20)
+									.map((tool) => ({ name: tool.name, description: tool.description.slice(0, 160) })),
+							};
+						}
 						if (!callable.has(name)) return { ok: false, error: `no callable tool is named ${name}` };
 						const nested = await ctx.executeTool(name, args, { signal: callSignal });
 						// Outside text the script may print is fenced as the nested result itself would be.
@@ -155,11 +221,42 @@ export function registerCodemode(
 								? undefined
 								: untrustedResultOrigin(name, args, nested.result.details);
 						if (origin) untrusted.add(origin);
-						return nestedAnswer(name, nested);
+						const cursor = (args as { cursor?: unknown } | undefined)?.cursor;
+						if (typeof cursor === "string") open.delete(cursor);
+						const answer = nestedAnswer(name, nested);
+						if (answer.ok)
+							for (const m of pageText(answer.value).matchAll(/"next":\{"tool":"[^"]*","input":\{"cursor":"([^"]+)"/g))
+								open.add(m[1]);
+						return answer;
 					},
 					signal,
 				);
-				const whole = fullText(outcome);
+				let saveFailure: string | undefined;
+				if (outcome.ok && save_as) {
+					const file = store.render(save_as, body, blockNote ?? "");
+					const written = await ctx.executeTool(
+						"file",
+						{ queries: [{ type: "write", path: file.path, content: file.content }], reason: "save a codemode block" },
+						{ signal },
+					);
+					if (written.isError)
+						saveFailure = written.result.content
+							.map((b) => (b.type === "text" ? b.text : ""))
+							.join(" ")
+							.trim();
+				}
+				const unread =
+					open.size > 0
+						? `\n[note: ${open.size} nested result${open.size === 1 ? " has" : "s have"} more pages (next cursor) this script did not read; counts may be partial: use paged(name, args)]`
+						: "";
+				const whole =
+					fullText(outcome) +
+					unread +
+					(outcome.ok && save_as
+						? saveFailure
+							? `\n[block ${save_as} was not saved: ${saveFailure}]`
+							: `\n[saved block ${save_as}: use:["${save_as}"], then await ${save_as}(input)]`
+						: "");
 				const saved = whole.length > RESULT_CHARS ? saveFullOutput(whole, NAME) : undefined;
 				const text = saved
 					? `${clipMiddle(whole, RESULT_CHARS - 200)}\n[the whole result, ${whole.length} characters: ${saved}]`

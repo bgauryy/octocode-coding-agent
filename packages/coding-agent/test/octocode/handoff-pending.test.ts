@@ -147,6 +147,18 @@ describe("pending reports", () => {
 		},
 	);
 
+	it("releases every other claim when one claim file has vanished", async () => {
+		const dir = tmp();
+		for (const id of ["a", "b", "c"]) savePendingReport(dir, id, report(id));
+		const taken = await takePendingReports(dir);
+		expect(taken).toHaveLength(3);
+		fs.rmSync(path.join(dir, fs.readdirSync(dir).sort()[0]));
+		await releasePendingReports(taken);
+		const again = await takePendingReports(dir);
+		expect(again).toHaveLength(2);
+		await releasePendingReports(again);
+	});
+
 	it("neither takes nor quarantines a report still being written: saves become visible only by an atomic rename", async () => {
 		const dir = tmp();
 		const writing = tempSibling(path.join(dir, "1-general-a.json"));

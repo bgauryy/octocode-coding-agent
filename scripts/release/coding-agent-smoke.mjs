@@ -3,6 +3,7 @@ import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSyn
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { embeddingRuntimeSupported, smokeTestEmbeddings } from "./embedding-smoke.mjs";
 import { nativeResolverEntry } from "./local-dependencies.mjs";
 
 /** The directory of a dependency as the installed package resolves it at run time. A release's `exports` may hide its package.json, so look through the lookup paths. */
@@ -114,6 +115,9 @@ export function smokeTestCodingAgent(directory, runtime = process.execPath, { st
 				if (!bin || !existsSync(join(siblingDir, bin))) throw new Error(`Installed ${kind} executable is missing`);
 				execFileSync(runtime, [join(siblingDir, bin), "--help"], options);
 			}
+			// Semantic recall's runtime ships as an installed dependency, outside the bundle: it must load and run here.
+			if (embeddingRuntimeSupported()) console.log(smokeTestEmbeddings(packageDir, runtime, env));
+			else console.log(`Embedding runtime: none for ${process.platform}-${process.arch}; recall uses word search`);
 		}
 	} finally {
 		rmSync(entry, { force: true });

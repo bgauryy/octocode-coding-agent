@@ -42,6 +42,20 @@ export const RETRY_MS = 1;
  */
 export const MAIN_THREAD_WAIT_MS = 250;
 
+/**
+ * How long an asynchronous waiter (`transactionWhenReady`, the team store's `patiently`) keeps retrying a peer's write
+ * lock, sleeping on a timer between tries. Independent of the connection's own `busy_timeout`, which is short on the
+ * main thread.
+ */
+export const PATIENT_BUSY_MS = 5000;
+
+/**
+ * The `busy_timeout` a connection on this thread may use for `ms`: on the main thread, which also draws the screen, at
+ * most `MAIN_THREAD_WAIT_MS`, so no synchronous statement freezes input while another process writes. Workers and child
+ * processes' worker threads keep `ms`; a longer wait on the main thread goes through `transactionWhenReady`.
+ */
+export const threadBusyMs = (ms: number): number => (isMainThread ? Math.min(ms, MAIN_THREAD_WAIT_MS) : ms);
+
 /** This connection's `busy_timeout`: how long a statement may wait for another connection's lock. */
 export const busyTimeout = (db: Sqlite.DatabaseSync): number =>
 	num((db.prepare("PRAGMA busy_timeout").get() as Row | undefined)?.timeout);

@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { openDatabase } from "../src/db.ts";
 import { closeSharedConnections, prepareSharedDatabase, sharedDatabase } from "../src/db-shared.ts";
 import { AgentDbError } from "../src/schema.ts";
-import { busyTimeout, isBusy } from "../src/sqlite.ts";
+import { busyTimeout, isBusy, MAIN_THREAD_WAIT_MS } from "../src/sqlite.ts";
 import { tmp } from "./helpers.ts";
 
 afterEach(closeSharedConnections);
@@ -59,8 +59,8 @@ describe("asynchronous shared database preparation", () => {
 				await release();
 				const agent = await pending;
 				expect(sharedDatabase(files)).toBe(agent);
-				expect(busyTimeout(agent.db)).toBe(5000);
-				if (kind === "mirror") expect(busyTimeout(agent.mirror.db)).toBe(5000);
+				expect(busyTimeout(agent.db)).toBe(MAIN_THREAD_WAIT_MS);
+				if (kind === "mirror") expect(busyTimeout(agent.mirror.db)).toBe(MAIN_THREAD_WAIT_MS);
 				else expect(fs.existsSync(files.mirrorFile)).toBe(false);
 			} finally {
 				await release();
@@ -74,11 +74,11 @@ describe("asynchronous shared database preparation", () => {
 		const [first, second] = await Promise.all([prepareSharedDatabase(files), prepareSharedDatabase(files)]);
 		expect(first).toBe(second);
 		expect(fs.existsSync(files.mirrorFile)).toBe(false);
-		expect(busyTimeout(first.mirror.db)).toBe(5000);
+		expect(busyTimeout(first.mirror.db)).toBe(MAIN_THREAD_WAIT_MS);
 		const independent = openDatabase(files);
 		try {
 			expect(independent).not.toBe(first);
-			expect(busyTimeout(independent.db)).toBe(5000);
+			expect(busyTimeout(independent.db)).toBe(MAIN_THREAD_WAIT_MS);
 		} finally {
 			independent.close();
 		}

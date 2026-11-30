@@ -147,13 +147,18 @@ export function permissionGate(options: PermissionGateOptions) {
 		reasons: (state) => {
 			const { event, input, hit, prior, request } = state;
 			const credential = credentialAsk(credentialHit(event.toolName, input, state.ctx.cwd), granted);
+			// A step's ask the person already answered for the session (`askGrant`) asks no more.
+			const stepAsk = prior?.ask && !(prior.askGrant && granted(prior.askGrant)) ? prior : undefined;
 			const reasons: AskReason[] = [
 				...(hit ? (["provenance"] as const) : []),
-				...(prior?.ask ? (["hook.ask"] as const) : []),
+				// Outside text in a memory save (a `set`: `provenance/arguments.ts`) reaches every later session, a workspace
+				// note's title as a MEMORY.md line: it asks in `full` too, as a global or pinned save does.
+				...(hit && event.toolName === "memory" ? (["memory.wide"] as const) : []),
+				...(stepAsk ? [stepAsk.askReason ?? "hook.ask"] : []),
 				...(credential?.reasons ?? []),
 			];
-			const reason = [hit?.why, prior?.ask, credential?.reason].filter(Boolean).join("\n");
-			const grant = hit?.agent ? sourceGrant(hit.agent) : credential?.grant;
+			const reason = [hit?.why, stepAsk?.ask, credential?.reason].filter(Boolean).join("\n");
+			const grant = hit?.agent ? sourceGrant(hit.agent) : (stepAsk?.askGrant ?? credential?.grant);
 			state.call =
 				reasons.length > 0
 					? {

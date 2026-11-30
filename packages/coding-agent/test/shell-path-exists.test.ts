@@ -1,7 +1,7 @@
 import type * as ChildProcess from "node:child_process";
 import type * as Fs from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getPowerShellConfig, getShellConfig } from "../src/utils/shell.ts";
+import { clearShellConfigs, getPowerShellConfig, getShellConfig } from "../src/utils/shell.ts";
 
 const { accessSyncMock, spawnSyncMock } = vi.hoisted(() => ({
 	accessSyncMock: vi.fn(),
@@ -29,6 +29,8 @@ function stubPlatform(platform: string) {
 }
 
 beforeEach(() => {
+	// Each case stubs a different `which` under the same environment: resolve afresh.
+	clearShellConfigs();
 	vi.stubEnv("ProgramFiles", undefined);
 	vi.stubEnv("ProgramFiles(x86)", undefined);
 	accessSyncMock.mockReset();

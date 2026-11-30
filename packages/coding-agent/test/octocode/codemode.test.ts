@@ -169,6 +169,38 @@ describe.skipIf(!sandboxHost)("codemode scripts in the sandboxed executor", () =
 		return { ok: false as const, error: `no callable tool is named ${name}` };
 	};
 
+	it("names the likely tool and the callable list when a script calls an unknown one", async () => {
+		executors ??= new CodemodeExecutors(workspace, wasm!);
+		const out = await executors.run(
+			{ code: "await tools.Search({ q: 'x' })", tools: ["mcp__x__search"], timeoutMs: 10_000 },
+			answer,
+		);
+		expect(out).toMatchObject({ ok: false });
+		expect(JSON.stringify(out)).toContain("did you mean tools.mcp__x__search");
+	});
+
+	it("unwraps MCP results with json() and follows cursors with paged()", async () => {
+		executors ??= new CodemodeExecutors(workspace, wasm!);
+		const pages: Record<string, unknown> = {
+			first: { n: 1, next: { tool: "page", input: { cursor: "c2" } } },
+			c2: { n: 2 },
+		};
+		const out = await executors.run(
+			{
+				code: "const p = await paged('page', { q: 1 }); return [p.length, p.map((x) => x.n), json('plain text')]",
+				tools: ["page"],
+				timeoutMs: 10_000,
+			},
+			async (_name, args) => ({
+				ok: true as const,
+				value: {
+					content: [{ type: "text", text: JSON.stringify(pages[(args as { cursor?: string }).cursor ?? "first"]) }],
+				},
+			}),
+		);
+		expect(out).toMatchObject({ ok: true, value: [2, [1, 2], "plain text"] });
+	});
+
 	it("runs scripts that read files and call tools, warm after the first", async () => {
 		executors = new CodemodeExecutors(workspace, wasm!);
 		const first = await executors.run(

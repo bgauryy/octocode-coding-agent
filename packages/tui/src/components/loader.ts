@@ -119,11 +119,17 @@ export class Loader extends Text {
 	protected updateDisplay(): void {
 		const renderedFrame = this.getRenderedIndicator();
 		const indicator = renderedFrame.length > 0 ? `${renderedFrame} ` : "";
-		this.setText(`${indicator}${this.messageColorFn(this.message)}`);
+		const text = `${indicator}${this.messageColorFn(this.message)}`;
+		// A tick that shows the same frame (reduced motion, a hidden indicator) neither clears the line cache nor repaints.
+		if (text === this.shownText) return;
+		this.shownText = text;
+		this.setText(text);
 		if (this.ui) {
 			this.ui.requestRender();
 		}
 	}
+
+	private shownText: string | undefined;
 }
 
 trackRenderChanges(Loader.prototype);

@@ -139,6 +139,46 @@ export function isReserved(host: ReservationHost, absolute: string, kind: LeaseK
 	return host.peerLeases().conflict(absolute, kind) !== undefined;
 }
 
+/**
+ * The live reservations held outside this agent's own tree (itself and the subagents it started, at any depth): every
+ * holder, and why the first is held. A subagent's paths were delegated by this agent, so they are not a peer's work.
+ */
+export function outsideReservation(host: ReservationHost): { holders: string[]; text: string } | undefined {
+	const holders = new Set<string>();
+	let text: string | undefined;
+	try {
+		const db = host.existing();
+		const self = host.me()?.id ?? host.chosenId() ?? USER_SENDER;
+		if (db) {
+			const mine = new Set([self]);
+			const members = db.list();
+			for (let grew = true; grew;) {
+				grew = false;
+				for (const member of members) {
+					if (!member.parentId || !mine.has(member.parentId) || mine.has(member.id)) continue;
+					mine.add(member.id);
+					grew = true;
+				}
+			}
+			for (const lease of db.leases()) {
+				if (mine.has(lease.owner) || !db.conflict(lease.path, self, lease.kind)) continue;
+				holders.add(lease.owner);
+				text ??= describeReservation({ lease }, lease.path) ?? lease.path;
+			}
+		}
+	} catch (error) {
+		if (host.collaborating())
+			return { holders: ["team database"], text: describeReservation({ error: dbFailure(error) }, "") ?? "" };
+	}
+	// Another tool's agent: keyed by its lease owner, not the name it chose.
+	const peer = host.peerLeases().any();
+	if (peer) {
+		holders.add(`${visibleControls(peer.name)} (${peer.owner})`);
+		text ??= describeReservation({ peer }, peer.path) ?? peer.path;
+	}
+	return text === undefined ? undefined : { holders: [...holders].sort(), text };
+}
+
 function anyReservationText(host: ReservationHost): string | undefined {
 	try {
 		const db = host.existing();

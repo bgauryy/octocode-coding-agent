@@ -3,7 +3,7 @@ import type { State, BacklogAudit } from "@octocodeai/octocode-contracts/snapsho
 import { storedText } from "@octocodeai/octocode-common/sanitize";
 import { textResult } from "../shared/util.ts";
 import type { Backlog } from "./context.ts";
-import { itemHead, itemLine } from "./format.ts";
+import { itemHead, itemLine, writtenLine } from "./format.ts";
 import { BacklogError } from "./item.ts";
 import { refuseUnchecked } from "./merge-gate.ts";
 import { endedNotice } from "./graph-notice.ts";
@@ -11,7 +11,7 @@ import { PRIORITIES } from "./store.ts";
 import { epicCompletion, splitIds } from "./tool-arguments.ts";
 import { getResult } from "./tool-get.ts";
 import { withEvidence } from "./receipts.ts";
-import { staleAudit } from "./stale-audit.ts";
+import { staleConflict } from "./stale-audit.ts";
 import { entities, keyed, replayText } from "./tool-support.ts";
 
 /**
@@ -78,12 +78,7 @@ function updated(
 		return store.update(id, input, backlog.actor);
 	} catch (error) {
 		if (!(error instanceof BacklogError) || !error.current) throw error;
-		const { ref, version } = error.current;
-		const audit = input.version === undefined ? "" : staleAudit(backlog, error.current, input.version);
-		const message = audit
-			? `${ref} changed elsewhere (now version ${version}).${audit}`
-			: `${ref} changed elsewhere (now version ${version}): get it, then retry.`;
-		throw new BacklogError(message, error.current);
+		throw new BacklogError(staleConflict(backlog, error.current, input.version), error.current);
 	}
 }
 
@@ -139,7 +134,7 @@ export function runBacklog(backlog: Backlog, args: RunParams, options: RunOption
 			},
 			actor,
 		);
-		return textResult(`Added ${itemLine(item, actor.id, actor.owners)}`, { item });
+		return textResult(`Added ${writtenLine(item)}`, { item });
 	}
 	if (!params.id?.trim())
 		throw new Error(

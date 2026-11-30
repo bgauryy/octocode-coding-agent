@@ -53,7 +53,7 @@ export const MemorySettingsProperties = {
 				embeddingModel: Type.Optional(
 					Type.String({
 						description:
-							"The Hugging Face feature-extraction model that embeds text for recall (ONNX weights, int8 used). Vectors of another model are ignored, so a change re-embeds in the background.",
+							"The Hugging Face feature-extraction model that embeds text for recall; it needs an int8 ONNX file at `onnx/model_quantized.onnx`. Its query and passage prefixes and pooling follow its model family. `/memory embeddings models` lists the recommended ones. Vectors of another model are ignored, so a change re-embeds in the background.",
 						default: defaults.embeddingModel,
 					}),
 				),

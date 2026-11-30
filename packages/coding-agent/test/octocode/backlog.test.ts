@@ -378,7 +378,7 @@ describe("backlog tool", () => {
 					},
 				],
 			}),
-		).toBe("Added B1 [backlog p1] Add memory tool #mem");
+		).toBe("Added B1 [backlog p1] v1");
 		await t.text({ op: "add", items: [{ why: "Required work", title: "Accepted", goal: "it works", state: "todo" }] });
 		expect(await t.text({ op: "list" })).toBe("B2 [todo p2] Accepted\nB1 [backlog p1] Add memory tool #mem");
 		expect(await t.text({ op: "claim", id: "B1", note: "starting" })).toMatch(/^Updated B1 \[ongoing p1\] v\d+$/);
@@ -537,7 +537,7 @@ describe("backlog tool", () => {
 					},
 				],
 			}),
-		).toBe("Added B3 [backlog p2] follow-up");
+		).toBe("Added B3 [backlog p2] v1");
 		expect(workspaceStore(sub.cwd).get("B3")!.createdBy).toBe("agent:general-1");
 		// A proposal takes no note, and the parent has not claimed it, so the hint points at plan, not a later update.
 		await expect(
@@ -717,7 +717,7 @@ describe("backlog tool", () => {
 		await t.text({ op: "add", items: [{ why: "Required work", title: "Root task", goal: "it works", state: "todo" }] });
 		expect(
 			await t.text({ op: "add", items: [{ why: "Required work", title: "Follow-up", goal: "it works", from: "B1" }] }),
-		).toBe("Added B2 [backlog p2] Follow-up (from B1)");
+		).toBe("Added B2 [backlog p2] v1 (from B1)");
 		const root = await t.text({ op: "get", id: "B1" });
 		expect(root).toContain("Derived items (1):\n- B2 [backlog p2] Follow-up (from B1)");
 		const child = await t.text({ op: "get", id: "B2", changes: true });
@@ -746,7 +746,7 @@ describe("backlog tool", () => {
 					},
 				],
 			}),
-		).toBe("Added B3 [backlog p2] Found while working (from B1)");
+		).toBe("Added B3 [backlog p2] v1 (from B1)");
 		await expect(sub.call({ op: "edit", items: [{ id: "B1", from: "B3" }] })).rejects.toThrow(
 			/only the state and notes/,
 		);
@@ -1212,7 +1212,7 @@ describe("backlog fields: where, why, evidence, plan", () => {
 	it("adds with every field through the tool; get shows Done when, Where, Why, Evidence, Plan, then times and notes; list stays one line", async () => {
 		const t = setup();
 		expect(await t.text({ op: "add", items: [{ title: "Path search", ...FIELDS, state: "todo" }] })).toBe(
-			"Added B1 [todo p2] Path search",
+			"Added B1 [todo p2] v1",
 		);
 		await t.text({ op: "note", id: "B1", note: "looked at it" });
 		const detail = await t.text({ op: "get", id: "B1" });

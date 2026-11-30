@@ -90,8 +90,21 @@ function findExecutableOnPath(executable: string): string | null {
  * 1. User-specified shellPath
  * 2. On Windows: Git Bash in known locations, then bash on PATH
  * 3. On Unix: /bin/bash, then bash on PATH, then fallback to sh
+ * Kept per input (path, platform, `PATH`, program folders), so a bash call repeats no blocking `which`; a throw is not kept.
  */
 export function getShellConfig(customShellPath?: string): ShellConfig {
+	const { env, platform } = process;
+	const key = [customShellPath ?? "", platform, env.PATH, env.ProgramFiles, env["ProgramFiles(x86)"]].join("\0");
+	const config = shellConfigs.get(key) ?? resolveShellConfig(customShellPath);
+	if (shellConfigs.size >= 16) shellConfigs.clear();
+	if (config.shell !== "sh") shellConfigs.set(key, config); // not `sh`: bash installed later on PATH is found
+	return config;
+}
+const shellConfigs = new Map<string, ShellConfig>();
+/** Forgets resolved shells: the next call looks the shell up again (after a shell is installed, or in tests). */
+export const clearShellConfigs = (): void => shellConfigs.clear();
+
+function resolveShellConfig(customShellPath?: string): ShellConfig {
 	// 1. Check user-specified shell path
 	if (customShellPath) {
 		if (shellPathExists(customShellPath)) {

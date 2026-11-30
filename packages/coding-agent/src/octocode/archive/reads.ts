@@ -120,7 +120,22 @@ const DEFAULT_RECORDS = 10;
 /** Records per source a listing of every source (the overview) returns without `limit`. */
 export const OVERVIEW_RECORDS = 5;
 /** Characters of a search hit's text shown before its id points to the rest (`get`). */
-const HIT_CHARS = 800;
+const HIT_CHARS = 300;
+/** Characters of a hit's excerpt that precede its first match. */
+const HIT_LEAD = 80;
+/** Compaction hits a search returns without `limit`: each is a whole summary, so a few matches cost the most. */
+const DEFAULT_COMPACTION_HITS = 5;
+
+/** A hit's excerpt: `HIT_CHARS` of `text` starting just before the first match of `regex` or `words`, else at its start. */
+function hitExcerpt(text: string, regex: RegExp | undefined, words: readonly string[]): string {
+	const lower = text.toLowerCase();
+	const at = [regex ? text.search(regex) : -1, ...words.map((word) => lower.indexOf(word))]
+		.filter((index) => index >= 0)
+		.sort((a, b) => a - b)[0];
+	const start = at === undefined ? 0 : Math.max(0, at - HIT_LEAD);
+	const end = start + HIT_CHARS;
+	return `${start > 0 ? "… " : ""}${text.slice(start, end)}${end < text.length ? "… (get by id)" : ""}`;
+}
 
 const firstLine = (text: string | null | undefined): string =>
 	(text ?? "")
@@ -251,10 +266,21 @@ export async function readRecords(
 	const all = params.source === "all" || !params.source;
 	const listing = !params.query?.trim() && !params.keywords?.trim();
 	// The default listing of every source is an overview: fewer records of each.
-	const limit = Math.min(
-		MAX_RECORDS,
-		Math.max(1, Math.floor(params.limit ?? (all && listing ? OVERVIEW_RECORDS : DEFAULT_RECORDS))),
-	);
+	const limitFor = (source: string) =>
+		Math.min(
+			MAX_RECORDS,
+			Math.max(
+				1,
+				Math.floor(
+					params.limit ??
+						(all && listing
+							? OVERVIEW_RECORDS
+							: source === "compactions" && !listing
+								? DEFAULT_COMPACTION_HITS
+								: DEFAULT_RECORDS),
+				),
+			),
+		);
 	const agent = sharedAgentDb();
 	const bound = workspaceDb(cwd);
 	const scope = {
@@ -276,6 +302,7 @@ export async function readRecords(
 	for (const source of selected) {
 		signal?.throwIfAborted();
 		if (!SOURCES.includes(source)) continue;
+		const limit = limitFor(source);
 		let before = cursor[source]?.seq ?? Number.MAX_SAFE_INTEGER;
 		let after = cursor[source]?.after;
 		if (before === 0 || remaining === 0) continue;
@@ -330,9 +357,7 @@ export async function readRecords(
 		// The index holds only sessions with a compaction; the history part counts every session with files.
 		const label = source === "sessions" ? "sessions with a compaction" : source;
 		const shown = filtered
-			? matches.map(
-					(row) => `${row.id}\n${row.text.slice(0, HIT_CHARS)}${row.text.length > HIT_CHARS ? "… (get by id)" : ""}`,
-				)
+			? matches.map((row) => `${row.id}\n${hitExcerpt(row.text, regex, words)}`)
 			: matches.map((row) => row.line);
 		groups.push(
 			filtered

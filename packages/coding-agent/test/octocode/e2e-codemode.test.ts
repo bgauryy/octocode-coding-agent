@@ -45,6 +45,42 @@ describe.runIf(process.platform === "darwin")("codemode in a session", () => {
 		expect(returned(result.text)).toEqual({ src: "export const answer = 41;", out: "nested-42", code: 0 });
 	});
 
+	it("saves a script as a block and a later script uses it", async () => {
+		const session = await headless({ env: { OCTOCODE_PERMISSION: "full" } });
+		const saved = await runScript(session, "return input.n * 2", {
+			input: { n: 4 },
+			save_as: "double",
+			description: "doubles n",
+		});
+		expect(saved.isError).toBe(false);
+		expect(saved.text).toContain("saved block double");
+		const second = await runScript(
+			session,
+			"print(JSON.stringify({ v: await double({ n: 21 }), list: await blocks() }))",
+			{ use: ["double"] },
+		);
+		expect(returned(second.text)).toEqual({ v: 42, list: [{ name: "double", description: "doubles n" }] });
+		const missing = await runScript(session, "return 1", { use: ["ghost"] });
+		expect(missing.isError).toBe(true);
+	});
+
+	it("does not save a block when the permission mode refuses the write", async () => {
+		const session = await headless({ env: { OCTOCODE_PERMISSION: "manual" } });
+		const result = await runScript(session, "return 1", { save_as: "nope", description: "x" });
+		expect(result.text).toContain("was not saved");
+		const check = await runScript(session, "print(JSON.stringify(await blocks()))");
+		expect(returned(check.text)).toEqual([]);
+	});
+
+	it("describes and searches the callable tools", async () => {
+		const session = await headless({ env: { OCTOCODE_PERMISSION: "full" } });
+		const result = await runScript(
+			session,
+			'const d = await describe("bash"); const s = await search("bash"); print(JSON.stringify({ name: d.name, hasParams: !!d.parameters, found: s.some((t) => t.name === "bash") }));',
+		);
+		expect(returned(result.text)).toEqual({ name: "bash", hasParams: true, found: true });
+	});
+
 	it("gives a script the exit code of a nested command that failed, instead of throwing", async () => {
 		const session = await headless({ env: { OCTOCODE_PERMISSION: "full" } });
 		const result = await runScript(

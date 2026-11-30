@@ -51,7 +51,17 @@ function estimateWithBranch(
 	branchNewestFirst: () => Iterable<SessionEntry>,
 	model: TokenModel | undefined,
 ): ContextUsageEstimate {
-	const estimate = estimateContextTokens(projection.messages, model);
+	// Sizes from the first pass, reused when usage turns out unusable.
+	const sizes = new Map<AgentMessage, number>();
+	const sizeOf = (message: AgentMessage): number => {
+		let size = sizes.get(message);
+		if (size === undefined) {
+			size = estimateTokens(message, model);
+			sizes.set(message, size);
+		}
+		return size;
+	};
+	const estimate = estimateContextTokensWith(projection.messages, sizeOf, { staleUsage: "none" });
 	if (estimate.lastUsageIndex !== null) {
 		let projectedMessageIndex = 0;
 		let usageEntryId: string | undefined;
@@ -68,9 +78,9 @@ function estimateWithBranch(
 	}
 
 	const currentSystem = getCurrentSystemMessage(projection.messages);
-	let tokens = currentSystem ? estimateTokens(currentSystem, model) : 0;
+	let tokens = currentSystem ? sizeOf(currentSystem) : 0;
 	for (const message of projection.messages) {
-		if (message.role !== "system") tokens += estimateTokens(message, model);
+		if (message.role !== "system") tokens += sizeOf(message);
 	}
 	return { tokens, usageTokens: 0, trailingTokens: tokens, lastUsageIndex: null };
 }

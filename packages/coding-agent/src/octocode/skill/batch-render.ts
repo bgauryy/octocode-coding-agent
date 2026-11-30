@@ -36,6 +36,7 @@ function batchOf(details: unknown): SkillBatchDetails {
 function batchSummary(details: unknown): string {
 	const { skills, refused } = batchOf(details);
 	if (skills.length === 1 && refused.length === 0) return skillLoadSummary(skills[0]);
+	if (skills.length === 0 && refused.length === 0) return "already loaded";
 	const lines = skills.reduce((sum, skill) => sum + skill.lines, 0);
 	return [
 		plural(skills.length, "skill"),

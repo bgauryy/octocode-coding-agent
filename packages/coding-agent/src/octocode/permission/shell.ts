@@ -47,5 +47,4 @@ export function simpleCommand(command: string): string | undefined {
 	return trimmed !== "" && parts.length === 1 && bodies.length === 0 ? trimmed : undefined;
 }
 
-/** The tools that run a shell command: Octocode's `bash` and `powershell`. */
-export const SHELL_TOOLS: ReadonlySet<string> = new Set(["bash", "powershell"]);
+export { SHELL_TOOLS } from "../shared/shell-tools.ts";

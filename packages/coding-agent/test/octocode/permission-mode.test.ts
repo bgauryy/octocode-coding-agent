@@ -58,6 +58,8 @@ const REASONS: Record<AskReason, [string, string, string]> = {
 	// Another tool's credential store: the deliberate exception to "full asks nothing" among reads.
 	"credential.vendor": ["ask", "ask", "ask"],
 	"hook.ask": ["ask", "ask", "ask"],
+	// A script while another agent holds a reservation: `full` runs it.
+	"reservation.runner": ["ask", "ask", "allow"],
 	provenance: ["ask", "ask", "allow"],
 	"profile.permissions": ["ask", "ask", "allow"],
 };

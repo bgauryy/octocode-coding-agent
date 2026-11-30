@@ -586,10 +586,24 @@ describe("permission gate", () => {
 		expect(manual.asked[0]).not.toContain("read.outside");
 
 		const headless = setup("workspace", { hasUI: false, hit: "contains text from web x (now)" });
-		const refused = await headless.gate(call("memory", { op: "set", title: "t" }), headless.ctx);
-		expect(String(refused?.reason)).toMatch(/this call \(memory /);
+		const refused = await headless.gate(call("read", { path: "src/a.ts" }), headless.ctx);
+		expect(String(refused?.reason)).toMatch(/this call \(read /);
 		expect(String(refused?.reason)).toContain("--permission-mode full");
 		expect(String(refused?.reason)).not.toContain("--permission-mode workspace");
+	});
+
+	it("asks even in full for outside text saved as a memory, which every later session receives", async () => {
+		const full = setup("full", { hasUI: false, hit: "contains text from web x (now)" });
+		const refused = await full.gate(call("memory", { op: "set", title: "t" }), full.ctx);
+		expect(refused?.block).toBe(true);
+		expect(String(refused?.reason)).toMatch(/this call \(memory /);
+		expect(String(refused?.reason)).not.toContain("--permission-mode full");
+		const asked = setup("full", { selects: ["Allow once"], hit: "contains text from web x (now)" });
+		expect(await asked.gate(call("memory", { op: "set", title: "t" }), asked.ctx)).toBeUndefined();
+		expect(asked.asked).toHaveLength(1);
+		// Without outside text a workspace note runs in full without a question.
+		const plain = setup("full", { hasUI: false });
+		expect(await plain.gate(call("memory", { op: "set", title: "t" }), plain.ctx)).toBeUndefined();
 	});
 
 	it("never treats the home folder as the workspace: a session started in ~ asks for changes and reads there, and full still allows", async () => {

@@ -90,7 +90,7 @@ export class TeamStore {
 
 		this.db = agent.db;
 		this.edits = new EditLog(agent.db, leaseWorkspace.id);
-		this.editing = new EditingLeases(agent.db, this.edits, (id, at) => this.retireOwner(id, at));
+		this.editing = new EditingLeases(agent.db, this.edits, (id, at) => this.retireOwner(id, at), this);
 		this.callbacks = new TicketHandle(agent, leaseWorkspace.id);
 		this.refs = new MessageRefs(
 			agent.db,
@@ -172,6 +172,7 @@ export class TeamStore {
 	 * this process was stalled) is inserted again. False when another process holds the id.
 	 */
 	save(member: Member): boolean {
+		this.editing.flush();
 		this.prune(member.updatedAt);
 		return this.agent.transaction(() => saveMember(this.db, this.team, this.memberWorkspace, member, this.lifecycle));
 	}

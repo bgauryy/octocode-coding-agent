@@ -1,6 +1,6 @@
 import type * as Fs from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getShellConfig } from "../src/utils/shell.ts";
+import { clearShellConfigs, getShellConfig } from "../src/utils/shell.ts";
 
 vi.mock("node:fs", async (importOriginal) => ({
 	...(await importOriginal<typeof Fs>()),
@@ -10,6 +10,8 @@ vi.mock("node:fs", async (importOriginal) => ({
 const platformDescriptor = Object.getOwnPropertyDescriptor(process, "platform")!;
 
 beforeEach(() => {
+	// Each case stubs a different filesystem under the same environment: resolve afresh.
+	clearShellConfigs();
 	Object.defineProperty(process, "platform", { configurable: true, value: "win32" });
 });
 

@@ -78,6 +78,33 @@ describe("skill tool", () => {
 		expect(tool.defaultActive).not.toBe(false);
 	});
 
+	it("answers a repeat load briefly while the earlier load is in context, and loads fully again once it is not", async () => {
+		const f = fixtures();
+		const { call, ctx } = setup(f.snapshot);
+		const first = await call("alpha");
+		const inContext = (text: string) => ({
+			entries: [
+				{
+					sourceEntry: { id: "e1" },
+					messages: [{ role: "toolResult", toolName: "skill", content: [{ type: "text", text }] }],
+				},
+			],
+			messages: [],
+		});
+		(ctx.sessionManager as { buildSessionProjection: unknown }).buildSessionProjection = () =>
+			inContext(first.content[0].text);
+		const repeat = await call("alpha");
+		expect(repeat.content[0].text).toContain("alpha");
+		expect(repeat.content[0].text).not.toContain("BODY_alpha");
+		expect(repeat.content[0].text.length).toBeLessThan(first.content[0].text.length / 2);
+		// After compaction the projection no longer holds the block: the skill loads whole again.
+		(ctx.sessionManager as { buildSessionProjection: unknown }).buildSessionProjection = () => ({
+			entries: [],
+			messages: [],
+		});
+		expect((await call("alpha")).content[0].text).toContain("BODY_alpha");
+	});
+
 	it("accepts the forms a user types: /skill:name, skill:name and another case", async () => {
 		const { call } = setup(fixtures().snapshot);
 		for (const name of ["/skill:alpha", "skill:alpha", "ALPHA", " alpha "])

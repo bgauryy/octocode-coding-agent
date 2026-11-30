@@ -4,12 +4,8 @@ import { textResultDisplay } from "../../../render/display.ts";
 import path from "node:path";
 import { StringEnum } from "@octocodeai/octocode-ai";
 import { Type } from "typebox";
-import type {
-	FeatureSetup,
-	FeatureContext,
-	ToolCallEvent,
-	ToolCallEventResult,
-} from "../../../../core/features/index.ts";
+import type { FeatureSetup, FeatureContext, ToolCallEvent } from "../../../../core/features/index.ts";
+import type { GateVerdict } from "../../../permission/judge.ts";
 import { reservationPath, resolveToolPath } from "../../../shared/home.ts";
 import { resultBlock, toolHeader } from "../../../render/tool.ts";
 import { storedText } from "@octocodeai/octocode-common/sanitize";
@@ -36,7 +32,7 @@ import {
 	INTERPRETER_HELD,
 	NOT_CHECKED_HELD,
 	opaqueRunner,
-	OPAQUE_RUNNER_ASK,
+	opaqueRunnerAsk,
 	POWERSHELL_HELD,
 } from "../../../team/tools/held-text.ts";
 import { namedReservation } from "../../../team/tools/named-reservation.ts";
@@ -99,10 +95,7 @@ export function registerCollab(
 		shellCommands?: ShellParse;
 	} = {},
 ): {
-	reservationGate: (
-		event: ToolCallEvent,
-		ctx: FeatureContext,
-	) => Promise<(ToolCallEventResult & { ask?: string }) | undefined>;
+	reservationGate: (event: ToolCallEvent, ctx: FeatureContext) => Promise<GateVerdict | undefined>;
 } {
 	registerMessageRenderer(api, team);
 	registerCoordinateTool(api, team, options);
@@ -117,10 +110,7 @@ export function registerCollab(
 	// The `file` tool checks each of its queries itself (one held path fails one change, not the whole batch); this covers `bash` and every other tool that declares its writes.
 	// A `..` after a symlink stays in the path (`reservationPath`): the shell reads it past the link, not before it.
 	const refusal = (file: string, cwd: string) => team.reservation(reservationPath(cwd, file), file);
-	const reservationGate = async (
-		event: ToolCallEvent,
-		ctx: FeatureContext,
-	): Promise<(ToolCallEventResult & { ask?: string }) | undefined> => {
+	const reservationGate = async (event: ToolCallEvent, ctx: FeatureContext): Promise<GateVerdict | undefined> => {
 		if (event.toolName === "file") return undefined;
 		const input: Record<string, unknown> = isRecord(event.input) ? { ...event.input } : {};
 		// No parse names the paths a PowerShell command writes: while another agent holds a reservation, only one that reads runs.
@@ -162,8 +152,11 @@ export function registerCollab(
 				markConfined(event.toolCallId);
 			}
 		}
-		if (command !== undefined && held && opaqueRunner(command) && !options.shellReadOnly?.(command))
-			return { ask: OPAQUE_RUNNER_ASK(held) };
+		const outside =
+			command !== undefined && held && opaqueRunner(command) && !options.shellReadOnly?.(command)
+				? team.outsideReservation()
+				: undefined;
+		if (outside) return opaqueRunnerAsk(outside);
 		// Any other tool: the files its declared effect names (Pi's `write` and `edit` from an extension, a native writer).
 		const files =
 			command !== undefined

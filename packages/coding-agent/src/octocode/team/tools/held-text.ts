@@ -90,8 +90,25 @@ function blank(body: string, keepSubstitutions: boolean): string {
 /** Whether `command` runs a package script, `make`, a shell script file or a program path (`OPAQUE_RUNNER_PATTERN`) outside quoted data. */
 export const opaqueRunner = (command: string): boolean => OPAQUE_RUNNER_PATTERN.test(blankData(command));
 /** The question asked before an opaque runner starts while another agent holds a reservation (`held` names the holder and path). */
-export const OPAQUE_RUNNER_ASK = (held: string): string =>
+const OPAQUE_RUNNER_ASK = (held: string): string =>
 	`This command runs a script or program whose writes cannot be checked against reservations, and another agent holds one: it may change a reserved file. ${held}`;
+
+/**
+ * The ask for an opaque runner while `holders` hold reservations. A yes for the session covers later runs while the same
+ * holders hold them: the grant is keyed by the whole set, so a holder it did not cover asks again.
+ */
+export const opaqueRunnerAsk = ({ holders, text }: { holders: readonly string[]; text: string }) => {
+	const names = [...new Set(holders)].sort().join(", ");
+	return {
+		ask: OPAQUE_RUNNER_ASK(text),
+		askReason: "reservation.runner" as const,
+		askGrant: {
+			key: names,
+			label: `scripts while ${names} ${holders.length === 1 ? "holds" : "hold"} reservations`,
+			reason: "reservation.runner" as const,
+		},
+	};
+};
 
 /** A formatter run over the whole repository while reservations are held: it rewrites files outside them. */
 export const REPO_WIDE_FORMAT_HELD =

@@ -12,6 +12,8 @@ const IN_USE_MS = 10_000;
 interface Parsed {
 	size: number;
 	mtimeMs: number;
+	/** The file's identity: a replaced file (written aside, renamed over) has another one. */
+	ino: number;
 	/** Bytes of `size` that ended in a newline: appended text is parsed from here. */
 	offset: number;
 	prepared: Prepared;
@@ -55,13 +57,13 @@ export class TranscriptCache {
 		}
 		const now = Date.now();
 		const known = this.files.get(file);
-		if (known && known.size === stat.size && known.mtimeMs === stat.mtimeMs) {
+		if (known && known.size === stat.size && known.mtimeMs === stat.mtimeMs && known.ino === stat.ino) {
 			known.usedAt = now;
 			this.files.delete(file);
 			this.files.set(file, known);
 			return known.prepared;
 		}
-		const grown = known !== undefined && stat.size > known.offset;
+		const grown = known !== undefined && known.ino === stat.ino && stat.size > known.offset;
 		const start = grown ? known.offset : 0;
 		let text: string;
 		try {
@@ -85,6 +87,7 @@ export class TranscriptCache {
 		const parsed: Parsed = {
 			size: stat.size,
 			mtimeMs: stat.mtimeMs,
+			ino: stat.ino,
 			offset: start + Buffer.byteLength(text.slice(0, complete)),
 			prepared,
 			codec,

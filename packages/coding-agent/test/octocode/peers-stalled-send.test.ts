@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { FeatureContext } from "../../src/core/features/index.ts";
 import { EventLog } from "../../src/octocode/api/events.ts";
 import { ownInstance, publishOwnInstance } from "../../src/octocode/api/identity.ts";
-import { PREPARING, SEND_REPLY_MS } from "../../src/octocode/api/protocol.ts";
+import { ERR, PREPARING, RpcError, SEND_REPLY_MS } from "../../src/octocode/api/protocol.ts";
 import {
 	apiDir,
 	ensurePrivateDir,
@@ -112,5 +112,42 @@ it("uses a new key for the same text once the first send was answered", async ()
 	const { send } = sender();
 	await send("hello");
 	await send("hello");
+	expect(received[1].key).not.toBe(received[0].key);
+});
+
+it("asks again with a new key after the receiver refused the message", async () => {
+	const socket = socketPath(apiDir(), "oc-slow");
+	const received: Record<string, unknown>[] = [];
+	const server = new ApiServer(
+		async (method, params) => {
+			if (method !== "message.send") return undefined;
+			received.push(params);
+			if (received.length === 1) throw new RpcError(ERR.invalidRequest, "the user denied it");
+			return { id: "m", queued: "turn" };
+		},
+		new EventLog(),
+		"token",
+	);
+	await server.listenUnix(socket);
+	closing = async () => {
+		await server.close();
+		removeSocket(socket);
+	};
+	writeFileSync(
+		join(instancesDir(apiDir()), "oc-slow.json"),
+		JSON.stringify({
+			id: "oc-slow",
+			pid: process.ppid,
+			name: "octocode-agent-main-slow",
+			cwd: "/w",
+			startedAt: 1,
+			protocol: 1,
+			socket,
+		}),
+	);
+	const { send } = sender();
+	await expect(send("hello")).rejects.toThrow(/denied/);
+	await send("hello");
+	expect(received).toHaveLength(2);
 	expect(received[1].key).not.toBe(received[0].key);
 });

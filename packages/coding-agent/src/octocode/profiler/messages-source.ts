@@ -1,4 +1,3 @@
-import fs from "node:fs";
 import type { Member } from "@octocodeai/octocode-contracts/team";
 import type { Db } from "../../../../db/src/api.ts";
 import type { CommandContext } from "../../core/features/index.ts";
@@ -9,8 +8,9 @@ import { teamFeedSource } from "../team/feed-read.ts";
 import type { Team } from "../team/session.ts";
 import type { MessagesData } from "../team/messages/page.ts";
 import { teamScope } from "../team/store/workspace.ts";
-import { parseTranscript, prepare } from "./entries.ts";
+import { prepare } from "./entries.ts";
 import { internalNotices, transcriptNear } from "./notices.ts";
+import { TranscriptCache } from "./transcript-cache.ts";
 import { projectEntry } from "./transcript-read.ts";
 import { memberTranscript } from "./transcripts.ts";
 
@@ -29,26 +29,19 @@ export interface MessagesSources {
 	ownId?: string;
 }
 
-/** A transcript parsed once while its file is unchanged. */
-class TranscriptCache {
-	private readonly parsed = new Map<string, { stamp: string; value: ReturnType<typeof prepare> }>();
-
-	/** A session's file is written with its first message: before that its transcript is empty, not an error. */
-	read(file: string): ReturnType<typeof prepare> {
-		const stat = fs.statSync(file, { throwIfNoEntry: false });
-		if (!stat) return prepare([]);
-		const stamp = `${stat.mtimeMs}:${stat.size}`;
-		const cached = this.parsed.get(file);
-		if (cached?.stamp === stamp) return cached.value;
-		const value = prepare(parseTranscript(fs.readFileSync(file, "utf8")));
-		this.parsed.set(file, { stamp, value });
-		return value;
-	}
+/**
+ * Transcripts read incrementally (an appended file parses only its new lines) with a byte cap, so a poll of a long,
+ * growing session costs a stat and its new lines instead of a full synchronous re-read on the main thread. A session's
+ * file is written with its first message: before that (or past the size cap) its transcript is empty, not an error.
+ */
+function transcripts(): { read(file: string): ReturnType<typeof prepare> } {
+	const cache = new TranscriptCache();
+	return { read: (file) => cache.load(file) ?? prepare([]) };
 }
 
 /** The page's ports: the feed (notices read only when asked) and the transcript reader. */
 export function messagesPorts(sources: MessagesSources): MessagesData {
-	const cache = new TranscriptCache();
+	const cache = transcripts();
 	const fileOf = (id: string, sessionId?: string): string | undefined =>
 		(id === sources.ownId ? sources.ownFile?.() : undefined) ??
 		memberTranscript(sources.db, { id, ...(sessionId ? { sessionId } : {}) }, sources.machine);

@@ -18,7 +18,8 @@ export async function deleteSessionFile(
 	const header = readSessionHeaderForDiscovery(sessionPath);
 	// Try `trash` first (if installed)
 	const trashArgs = sessionPath.startsWith("-") ? ["--", sessionPath] : [sessionPath];
-	const trashResult = spawnSync("trash", trashArgs, { encoding: "utf-8" });
+	// Bounded: a `trash` that stalls (a Finder prompt, a slow volume) falls back to unlink instead of freezing the process.
+	const trashResult = spawnSync("trash", trashArgs, { encoding: "utf-8", timeout: 10_000, killSignal: "SIGKILL" });
 
 	const getTrashErrorHint = (): string | null => {
 		const parts: string[] = [];

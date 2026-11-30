@@ -41,6 +41,7 @@ export const ASK_REASONS = [
 	"memory.wide",
 	"credential.read",
 	"credential.vendor",
+	"reservation.runner",
 ] as const;
 export type AskReason = (typeof ASK_REASONS)[number];
 
@@ -51,6 +52,8 @@ const REASON_RULES: Record<AskReason, [Rule, Rule, Rule]> = {
 	"credential.read": ["ask", "ask", "allow"],
 	"credential.vendor": ["ask", "ask", "ask"],
 	"hook.ask": ["ask", "ask", "ask"],
+	// A script whose writes cannot be checked while another agent holds a reservation: one yes per holder lasts the session.
+	"reservation.runner": ["ask", "ask", "allow"],
 	provenance: ["ask", "ask", "allow"],
 	"profile.permissions": ["ask", "ask", "allow"],
 };

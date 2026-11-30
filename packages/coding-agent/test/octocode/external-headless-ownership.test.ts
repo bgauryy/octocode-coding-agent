@@ -168,3 +168,25 @@ process.stdin.on("end", () => setTimeout(() => process.exit(0), 1500));
 		}
 	},
 );
+
+it("settles with the finished reply when the CLI prints its final turn and then does not exit", async () => {
+	const cwd = tmp("octocode-headless-linger-");
+	const script = `
+process.stdout.write(JSON.stringify({ type: "item.completed", item: { id: "i", type: "agent_message", text: "finished" } }) + "\\n");
+process.stdout.write(JSON.stringify({ type: "turn.completed", usage: { input_tokens: 1, cached_input_tokens: 0, output_tokens: 1 } }) + "\\n");
+setInterval(() => undefined, 1000);
+`;
+	const reply = await headlessTurn({
+		runner: "codex",
+		command: process.execPath,
+		args: ["-e", script, "--"],
+		cwd,
+		sessionCwd: cwd,
+		text: "task",
+		signal: AbortSignal.timeout(20_000),
+		onActivity: () => undefined,
+		awake: () => undefined,
+		exitGraceMs: 200,
+	});
+	expect(reply.text).toBe("finished");
+}, 25_000);

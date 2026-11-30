@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { codeReadTool, createReadHint, READ_HINT_LIMIT } from "../../src/octocode/files/read-hint.ts";
+import { codeReadTool, createReadHint, READ_HINT_REPEAT } from "../../src/octocode/files/read-hint.ts";
 import { publishRoles, RESEARCH, RESEARCH_ENTRY } from "./fake-research-roles.ts";
 
 const cwd = "/work/repo";
@@ -88,14 +88,22 @@ describe("createReadHint", () => {
 	afterAll(() => publishRoles([]));
 	const active = () => ["bash", RESEARCH.reader, RESEARCH.search];
 
-	it("names the research server's tools by role, then stops at the per-session limit", () => {
+	it("names the research server's tools by role, once per session, then every REPEAT-th repeat", () => {
 		const hint = createReadHint(active);
-		for (let i = 0; i < READ_HINT_LIMIT; i++)
-			expect(hint("rg foo", cwd, "s1")).toBe(
-				// The research route keeps quick exact lookups in the shell (`shared/research-routes.md`), so the hint names the tools without forbidding bash.
-				"Hint: search source with `mcp__research__search_code`, as the research server routes it; quick exact lookups (a known spelling, a line range) stay in the shell.",
-			);
+		// The research route keeps quick exact lookups in the shell (`shared/research-routes.md`), so the hint names the tools without forbidding bash.
+		expect(hint("rg foo", cwd, "s1")).toBe(
+			"Hint: search source with `mcp__research__search_code`, as the research server routes it; quick exact lookups (a known spelling, a line range) stay in the shell.",
+		);
+		const shown = Array.from({ length: READ_HINT_REPEAT * 2 }, () => hint("rg foo", cwd, "s1")).filter(Boolean);
+		expect(shown).toHaveLength(2);
+	});
+
+	it("keeps a different hint and a different session independent", () => {
+		const hint = createReadHint(active);
+		hint("rg foo", cwd, "s1");
 		expect(hint("rg foo", cwd, "s1")).toBeUndefined();
+		expect(hint("cat src/a.ts", cwd, "s1")).toContain("read source");
+		expect(hint("rg foo", cwd, "s2")).toContain("search source");
 	});
 
 	it("routes a print to the reader and a search to the search tools, as the research server routes", () => {
@@ -125,18 +133,18 @@ describe("createReadHint", () => {
 			expect(hint(command, cwd, "s1"), command).toBeUndefined();
 		expect(hint("rg foo src", cwd, "s1")).toContain(`\`${RESEARCH.search}\``);
 		expect(hint("sed -n '1,5p' src/a.ts", cwd, "s1")).toContain(`\`${RESEARCH.reader}\``);
-		expect(hint("cat src/a.ts; tail x.log", cwd, "s1")).toContain(`\`${RESEARCH.reader}\``);
+		expect(createReadHint(active)("cat src/a.ts; tail x.log", cwd, "s1")).toContain(`\`${RESEARCH.reader}\``);
 	});
 
 	it("does not count a command it does not hint on", () => {
 		const hint = createReadHint(active);
-		for (let i = 0; i < READ_HINT_LIMIT + 2; i++) expect(hint("yarn test", cwd, "s1")).toBeUndefined();
+		for (let i = 0; i < READ_HINT_REPEAT + 2; i++) expect(hint("yarn test", cwd, "s1")).toBeUndefined();
 		expect(hint("cat a.ts", cwd, "s1")).toContain(`\`${RESEARCH.reader}\``);
 	});
 
 	it("starts over for a new session", () => {
 		const hint = createReadHint(active);
-		for (let i = 0; i < READ_HINT_LIMIT; i++) hint("rg foo", cwd, "s1");
+		hint("rg foo", cwd, "s1");
 		expect(hint("rg foo", cwd, "s2")).toContain(`\`${RESEARCH.search}\``);
 	});
 

@@ -4,6 +4,7 @@
 
 import { spawn } from "node:child_process";
 import os from "node:os";
+import { StringDecoder } from "node:string_decoder";
 import { waitForChildProcess } from "@octocodeai/octocode-common/child-process";
 import { leadsProcessGroup, trackDetachedChildPid, untrackDetachedChildPid } from "../utils/shell.ts";
 
@@ -17,6 +18,8 @@ export interface ExecOptions {
 	timeout?: number;
 	/** Working directory */
 	cwd?: string;
+	/** Most bytes kept per stream (default 10 MiB): stdout keeps its first bytes, stderr its last. */
+	maxBytes?: number;
 }
 
 /**
@@ -27,6 +30,53 @@ export interface ExecResult {
 	stderr: string;
 	code: number;
 	killed: boolean;
+	/** True when a stream exceeded `maxBytes` and part of its output was dropped. */
+	truncated: boolean;
+}
+
+/** Default per-stream output cap. */
+const DEFAULT_EXEC_MAX_BYTES = 10 * 1024 * 1024;
+
+/** Keeps the first `max` bytes of a stream as text; a character the cap would split is dropped whole. */
+function headCapture(max: number) {
+	const decoder = new StringDecoder("utf8");
+	let text = "";
+	let bytes = 0;
+	let truncated = false;
+	return {
+		push(chunk: Buffer) {
+			const room = max - bytes;
+			if (chunk.length > room) truncated = true;
+			if (room <= 0) return;
+			const part = chunk.length > room ? chunk.subarray(0, room) : chunk;
+			bytes += part.length;
+			text += decoder.write(part);
+		},
+		result: () => ({ text, truncated }),
+	};
+}
+
+/** Keeps the last `max` bytes of a stream as text; a character cut at the start is dropped whole. */
+function tailCapture(max: number) {
+	const chunks: Buffer[] = [];
+	let bytes = 0;
+	let truncated = false;
+	return {
+		push(chunk: Buffer) {
+			chunks.push(chunk);
+			bytes += chunk.length;
+			while (chunks.length > 1 && bytes - chunks[0].length >= max) bytes -= chunks.shift()!.length;
+			if (bytes > max) truncated = true;
+		},
+		result: () => {
+			let all = Buffer.concat(chunks);
+			if (all.length > max) all = all.subarray(all.length - max);
+			let start = 0;
+			// Skip continuation bytes of a character the cut began inside.
+			if (truncated) while (start < all.length && (all[start] & 0xc0) === 0x80) start++;
+			return { text: new StringDecoder("utf8").write(all.subarray(start)), truncated };
+		},
+	};
 }
 
 /** How long a process told to stop gets before it is forced. */
@@ -64,8 +114,14 @@ export async function execCommand(
 		const pid = proc.pid;
 		if (group && pid) trackDetachedChildPid(pid);
 
-		let stdout = "";
-		let stderr = "";
+		const maxBytes = options?.maxBytes ?? DEFAULT_EXEC_MAX_BYTES;
+		const out = headCapture(maxBytes);
+		const err = tailCapture(maxBytes);
+		const collected = () => {
+			const o = out.result();
+			const e = err.result();
+			return { stdout: o.text, stderr: e.text, truncated: o.truncated || e.truncated };
+		};
 		let killed = false;
 		let timeoutId: NodeJS.Timeout | undefined;
 		// `proc.killed` only says a signal was sent, so the escalation asks whether the process really ended.
@@ -123,11 +179,11 @@ export async function execCommand(
 		}
 
 		proc.stdout?.on("data", (data) => {
-			stdout += data.toString();
+			out.push(data);
 		});
 
 		proc.stderr?.on("data", (data) => {
-			stderr += data.toString();
+			err.push(data);
 		});
 
 		// Wait for process termination without hanging on inherited stdio handles
@@ -142,7 +198,7 @@ export async function execCommand(
 				if (options?.signal) {
 					options.signal.removeEventListener("abort", killProcess);
 				}
-				resolve({ stdout, stderr, code: code ?? signalExitCode(proc.signalCode), killed });
+				resolve({ ...collected(), code: code ?? signalExitCode(proc.signalCode), killed });
 			})
 			.catch((error: unknown) => {
 				if (timeoutId) clearTimeout(timeoutId);
@@ -151,7 +207,8 @@ export async function execCommand(
 				}
 				// The process never ran or could not be waited for: why is the only output there is.
 				const why = error instanceof Error ? error.message : String(error);
-				resolve({ stdout, stderr: stderr ? `${stderr}\n${why}` : why, code: 1, killed });
+				const got = collected();
+				resolve({ ...got, stderr: got.stderr ? `${got.stderr}\n${why}` : why, code: 1, killed });
 			});
 	});
 }

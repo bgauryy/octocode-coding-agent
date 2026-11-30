@@ -141,7 +141,9 @@ describe("backlog add with items", () => {
 
 	it("leaves the single add unchanged", async () => {
 		const { backlog } = setup();
-		expect(await backlog({ op: "add", items: [{ title: "solo", ...ready }] })).toMatch(/^Added .*solo/);
+		expect(await backlog({ op: "add", items: [{ title: "solo", ...ready }] })).toMatch(
+			/^Added B\d+ \[backlog p2\] v1$/,
+		);
 		await expect(backlog({ op: "add", items: [{ title: "x", goal: "g" }] })).rejects.toThrow(/add needs why/);
 	});
 });

@@ -6,7 +6,7 @@ import { createUiStore, type UiStore } from "../src/modes/interactive/state/stor
 
 type SignalContext = {
 	signalCleanupHandlers: Array<() => void>;
-	shutdown: (options?: { fromSignal?: boolean }) => Promise<void>;
+	shutdown: (options?: { fromSignal?: boolean; exitCode?: number }) => Promise<void>;
 	uiStore: UiStore;
 	unregisterSignalHandlers: () => void;
 	emergencyTerminalExit: () => never;
@@ -71,7 +71,7 @@ describe("interactive mode signals", () => {
 
 		deliver(signal);
 
-		expect(context.shutdown).toHaveBeenCalledWith({ fromSignal: true });
+		expect(context.shutdown).toHaveBeenCalledWith({ fromSignal: true, exitCode: signal === "SIGINT" ? 130 : 143 });
 	});
 
 	test("the signal listeners are removed on unregister", () => {
@@ -97,7 +97,7 @@ describe("interactive mode signals", () => {
 		deliver("SIGCONT");
 		expect(context.ui.start).toHaveBeenCalledTimes(1);
 		deliver("SIGINT");
-		expect(context.shutdown).toHaveBeenCalledWith({ fromSignal: true });
+		expect(context.shutdown).toHaveBeenCalledWith({ fromSignal: true, exitCode: 130 });
 	});
 
 	test("a SIGTERM while suspended still shuts down", () => {
@@ -108,7 +108,7 @@ describe("interactive mode signals", () => {
 		lifecycle.handleCtrlZ(createFakeHost(context));
 		deliver("SIGTERM");
 
-		expect(context.shutdown).toHaveBeenCalledWith({ fromSignal: true });
+		expect(context.shutdown).toHaveBeenCalledWith({ fromSignal: true, exitCode: 143 });
 		deliver("SIGCONT");
 	});
 

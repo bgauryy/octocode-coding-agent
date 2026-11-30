@@ -73,7 +73,7 @@ const TOOLS: Record<string, ToolConfig> = {
 function commandExists(cmd: string): boolean {
 	if (findOnPath(cmd) !== undefined) return true;
 	try {
-		const result = spawnSync(cmd, ["--version"], { stdio: "pipe" });
+		const result = spawnSync(cmd, ["--version"], { stdio: "pipe", timeout: 5000, killSignal: "SIGKILL" });
 		// Check for ENOENT error (command not found)
 		return result.error === undefined || result.error === null;
 	} catch {
@@ -193,7 +193,8 @@ function formatSpawnFailure(result: SpawnSyncReturns<Buffer>): string {
 }
 
 function runExtractionCommand(command: string, args: string[]): string | null {
-	const result = spawnSync(command, args, { stdio: "pipe" });
+	// Bounded: a stalled extraction (a slow volume, a prompt) fails instead of freezing the process.
+	const result = spawnSync(command, args, { stdio: "pipe", timeout: 60_000, killSignal: "SIGKILL" });
 	if (!result.error && result.status === 0) {
 		return null;
 	}

@@ -33,6 +33,7 @@ import { BatchAbortedError } from "../../../shared/batch.ts";
 import { backlogPlanPrompt } from "../../../backlog/tool-text.ts";
 import { addSteps, stepGoals } from "../../../backlog/plan-steps.ts";
 import { itemHead } from "../../../backlog/format.ts";
+import { staleConflict } from "../../../backlog/stale-audit.ts";
 import { textResult } from "../../../shared/util.ts";
 
 type Write = "add" | "edit";
@@ -214,8 +215,7 @@ export function registerBacklogPlanTool(
 	function stepsTarget(backlog: Backlog, id: string | undefined, version: number | undefined) {
 		const item = id ? backlog.store.get(id) : undefined;
 		if (!item) throw new Error(id ? `No backlog item ${id}.` : 'edit needs an id, e.g. "B12".');
-		if (version !== undefined && version !== item.version)
-			throw new Error(`${item.ref} changed elsewhere (now version ${item.version}): get it, then retry.`);
+		if (version !== undefined && version !== item.version) throw new Error(staleConflict(backlog, item, version));
 		return textResult(`Updated ${itemHead(item)} v${item.version}`, { item });
 	}
 }

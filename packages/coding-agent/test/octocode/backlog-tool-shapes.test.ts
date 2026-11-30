@@ -76,7 +76,7 @@ describe("B: lists and objects sent as JSON text", () => {
 	it("parses the items of an add and of an edit once", async () => {
 		const { text } = await setup();
 		const items = JSON.stringify([{ title: "From text", goal: "g", why: "w" }]);
-		expect(await text({ op: "add", items })).toMatch(/^Added B4 \[backlog p2\] From text/);
+		expect(await text({ op: "add", items })).toMatch(/^Added B4 \[backlog p2\] v1/);
 		const edits = JSON.stringify([{ id: "B1", note: "via text" }]);
 		expect(await text({ op: "edit", items: edits })).toMatch(/^Updated B1 /);
 		expect(await text({ op: "get", id: "B1" })).toContain("via text");
@@ -106,6 +106,14 @@ describe("B: lists and objects sent as JSON text", () => {
 		expect(item).toMatch(/#x/);
 	});
 
+	it("answers an add with the item's head and version, without echoing the title or tags the caller sent", async () => {
+		const { text } = await setup();
+		const reply = await text({ op: "add", title: "A distinctive title", tags: ["distinct"], goal: "g", why: "w" });
+		expect(reply).toMatch(/^Added B\d+ \[backlog p\d\] v\d+$/);
+		expect(reply).not.toContain("distinctive");
+		expect(reply).not.toContain("distinct");
+	});
+
 	it("parses a completion sent as JSON text", async () => {
 		const { text } = await setup();
 		await text({ op: "claim", id: "B1" });
@@ -118,7 +126,7 @@ describe("F: item fields written beside op instead of inside an entry", () => {
 	it("reads them as the one entry when there is no items, and refuses a title or id beside items", async () => {
 		const { text } = await setup();
 		expect(await text({ op: "add", title: "Flat", goal: "g", why: "w", priority: "p1" })).toBe(
-			"Added B4 [backlog p1] Flat",
+			"Added B4 [backlog p1] v1",
 		);
 		expect(await text({ op: "edit", id: "B4", tags: ["flat"] })).toMatch(/^Updated B4 \[backlog p1\] v\d+$/);
 		await expect(text({ op: "add", title: "x", items: [{ title: "y", goal: "g", why: "w" }] })).rejects.toThrow(

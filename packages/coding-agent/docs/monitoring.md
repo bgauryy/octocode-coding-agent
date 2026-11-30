@@ -164,6 +164,7 @@ Only the sampling session decides whether a threshold tripped; it files the aler
 | `monitor.gpuPercent`             | `95`     | GPU utilization; above `100` turns it off                                         |
 | `monitor.stuckJobMinutes`        | `15`     | silent, idle background job; `0` turns it off                                     |
 | `monitor.contextBands`           | `[0.9]`  | shares of the room before compaction, each above 0 and below 1; `[]` turns it off |
+| `monitor.repeatedWorkCalls`      | `5`      | runs of one command shape before a reusable form is suggested; `0` turns it off   |
 | `monitor.checkInSeconds`         | `300`    | seconds without a message before a subagent is asked; `0` turns it off            |
 | `monitor.idleAgentMinutes`       | `5`      | minutes a working agent may make no progress; `0` turns it off                    |
 | `monitor.stalledItemMinutes`     | `20`     | minutes a delegated item may make no progress; `0` turns it off                   |
@@ -185,6 +186,7 @@ The monitor also owns the nudges about a session's own work. A wake is listed as
 | `load`, `memory`, `swap`, `gpu` | each machine sample                                  | wake for the session whose processes cause it; other sessions: footer mark and ledger only     | `monitor.loadPerCore`, `monitor.memoryAvailablePercent`, `monitor.swapPercent`, `monitor.gpuPercent` |
 | `job`                           | each machine sample                                  | wake                                                                                           | `monitor.stuckJobMinutes`                                                                            |
 | `context`                       | turn end                                             | note, once per band until a compaction                                                         | `monitor.contextBands`                                                                               |
+| `repeated-work`                 | turn end, main session                               | note, once per command shape, at most twice a session; the agent proposes and you approve      | `monitor.repeatedWorkCalls` |
 | `check-in`                      | between a subagent's steps                           | note to the subagent                                                                           | `monitor.checkInSeconds`                                                                             |
 | `idle-agent`                    | once a minute, in the agent responsible for it       | parent: wake within the wake pace, else a note; main session: note to itself and a footer mark | `monitor.idleAgentMinutes`                                                                           |
 | `compaction-prewarm`            | each compaction cycle                                | ledger and one warning to the user; the model is not told                                      | none                                                                                                 |

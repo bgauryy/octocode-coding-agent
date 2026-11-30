@@ -10,7 +10,7 @@ import type { Lease, OpenQuestion, SendOptions } from "./model.ts";
 import { type EndReason, settleReason } from "./session/end-reason.ts";
 import { claimName, joinAtStart } from "./session/membership.ts";
 import { endWithParent, namedParent, watchParentProcess } from "./session/parent.ts";
-import { isReserved, lockPaths, reservationText, unlockPaths } from "./session/reservations.ts";
+import { isReserved, lockPaths, outsideReservation, reservationText, unlockPaths } from "./session/reservations.ts";
 import { repoWideFormat } from "./repo-wide-format.ts";
 import { REPO_WIDE_FORMAT_HELD } from "./tools/held-text.ts";
 import * as refs from "./session/references.ts";
@@ -297,6 +297,11 @@ export class Team extends TeamState {
 	/** Why the file may not be changed (another agent's reservation, in this team or in agents-communication; our lapsed one; or an unreadable team database), or undefined; with no file, any reservation another agent holds. */
 	reservation(absolute: string | undefined, display: string): string | undefined {
 		return reservationText(this.reservationHost(), absolute, display);
+	}
+
+	/** Reservations held outside this agent and the subagents it started, with their holders (`outsideReservation`). */
+	outsideReservation(): { holders: string[]; text: string } | undefined {
+		return outsideReservation(this.reservationHost());
 	}
 
 	/** Who changed which file recently, once the database exists; throws when it is unusable. */

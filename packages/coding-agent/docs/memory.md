@@ -46,7 +46,7 @@ flowchart LR
   F --> P["next session's system prompt"]
 ```
 
-A session reads both files when it builds its first request and keeps that text for the whole session, so the cached prompt stays the same while another session changes a file. After a compaction it reads them again and uses the new text when a file changed. The global file comes first, then the workspace file; a header says the notes are data, that `AGENTS.md` and your current words win, and that workspace notes beat global ones. A subagent gets the workspace file only (`memory.subagents`), and a lean subagent gets none. A line that looks like a secret is left out of the prompt, and a session with a screen says so.
+A session reads both files when it builds its first request and keeps that text for the whole session, so the cached prompt stays the same while another session changes a file. After a compaction it reads them again and uses the new text when a file changed, or when `memory.file` or `memory.subagents` now names other files (turning `memory.file` off takes both out of the prompt there). The global file comes first, then the workspace file; a header says the notes are data, that `AGENTS.md` and your current words win, and that workspace notes beat global ones. A subagent gets the workspace file only (`memory.subagents`), and a lean subagent gets none. A line that looks like a secret is left out of the prompt, and a session with a screen says so.
 
 ### How the files learn
 
@@ -103,44 +103,85 @@ Background spend with `autoUpdate` `"auto"` and `reflection` on, in a session wi
 
 ## Semantic recall (embeddings)
 
-Word search (BM25) finds a record when it shares a word with the query. Embeddings add recall by meaning: "login flow" finds a note about "the OAuth callback redirect". A small model turns each archive passage, transcript message, compaction summary, memory and backlog item into a 384-number vector, and a search embeds only its query and adds the nearest vectors as one more ranked list, merged with the word results by reciprocal rank fusion. A record found both ways ranks higher.
+Word search (BM25) finds a record when it shares a word with the query. Embeddings add recall by meaning: "login flow" finds a note about "the OAuth callback redirect". A small model turns each archive passage, transcript message, compaction summary, memory and backlog item into a vector (384 numbers with the default model), and a search embeds only its query and adds the nearest vectors as one more ranked list, merged with the word results by reciprocal rank fusion. A record found both ways ranks higher.
 
-- **Local and private.** The runtime (`@huggingface/transformers` on `onnxruntime-node`) ships with Octocode. The model (34 MB) downloads once from Hugging Face on first use, in the background, with a one-line notice: `Downloading embedding model (34 MB)…`, then `Embedding model ready: recall now also matches by meaning.` Text is embedded on this machine and never sent anywhere; only the model file is downloaded. It is cached in `models/` beside the database, shared by every workspace.
+- **Local and private.** The runtime (`@huggingface/transformers` on `onnxruntime-node`) ships with Octocode. The model downloads once from Hugging Face on first use, in the background, with a one-line notice: `Downloading embedding model Snowflake/snowflake-arctic-embed-s (34 MB)…`, then `Embedding model ready: recall now also matches by meaning.` Text is embedded on this machine and never sent anywhere; only the model file is downloaded. It is cached in `models/` beside the database, shared by every workspace.
 - **Per workspace.** Vectors are stored in the transcript database with their workspace (and a memory's scope) and a search scores only its own workspace's vectors. Erasing a session or purging removes its vectors. A deleted note or item stops appearing at once and its vector is removed by the next background pass.
 - **Background only.** New passages and summaries are embedded shortly after a segment is written, transcript messages after a finished turn (at most every two minutes; turns that end inside that window are embedded when it closes, or at the next session start if Octocode exits first), and the rest by a pass after session start. Nothing embeds on the query path except the query text.
 - **Fallback.** Until vectors exist, when the model cannot load (offline, a failed download, a platform without the runtime) or when `memory.embeddings` is `false`, recall is word search alone and fully works. When it falls back for a failure Octocode says so once per session (`Semantic recall is off for now: <reason>. …`); with the setting off it says nothing. A failed model is retried after five minutes.
-- **Status.** `/memory embeddings` shows whether it is on, the runtime, the model and whether it is downloaded, the vectors in this workspace, the backfill progress and the last failure.
-- **Turn off or remove.** `/settings set memory.embeddings false`; delete the `models/` folder beside the database to free the 34 MB (it downloads again if you turn embeddings back on).
+- **Status.** `/memory embeddings` shows whether it is on, the runtime, the model, its size and whether it is downloaded, the vectors in this workspace, the backfill progress and the last failure. `/memory embeddings models` lists the recommended models ([switching models](#switching-models)).
+- **Turn off or remove.** `/settings set memory.embeddings false`; delete the `models/` folder beside the database to free the download (it downloads again if you turn embeddings back on).
 
-### Platforms
+### Installing
 
-The embedding runtime ships builds for macOS (Apple silicon), Linux (x64 and arm64) and Windows (x64 and arm64). Installing Octocode adds about 470 MB for it. On Intel Macs and musl-based Linux such as Alpine, the runtime has no build: Octocode installs and runs as usual, `/memory embeddings` shows `Runtime: unsupported on <platform>-<arch>`, one notice says so, and recall uses word search.
+Nothing is installed by hand:
+
+- **The runtime** (`@huggingface/transformers` on `onnxruntime-node`) is an ordinary dependency that `npm install` puts beside Octocode, not part of Octocode's own bundle: its native code cannot be bundled. The background worker that embeds loads it on first use, so a session that never embeds never loads it. It adds about 470 MB to the install.
+- **The model** downloads on first use, as above, into `models/` beside the database; every workspace shares it.
+
+The runtime ships builds for macOS (Apple silicon), Linux (x64 and arm64) and Windows (x64 and arm64). On Intel Macs and musl-based Linux such as Alpine it has no build: Octocode installs and runs as usual, `/memory embeddings` shows `Runtime: unsupported on <platform>-<arch>`, one notice says so, and recall uses word search.
+
+**Linux x64:** during `npm install`, `onnxruntime-node` also downloads its CUDA 12 add-on from NuGet, Microsoft's package feed, outside npm. Octocode embeds on the CPU and never uses it. Offline, behind a proxy that blocks NuGet, or to save the space, skip that download:
+
+```bash
+ONNXRUNTIME_NODE_INSTALL=skip npm install -g @octocodeai/octocode-agent
+```
+
+If the download fails, the whole install fails; set the variable and install again.
+
+### Switching models
+
+1. `/memory embeddings models` lists the recommended models with their download size and languages, and marks the one in use.
+2. `/settings set memory.embeddingModel <id>` switches, in the global or the project settings (a project value wins).
+3. The new model downloads in the background with the notice above. The passes that run after each turn then embed this workspace's records for it, and `/memory embeddings` shows the progress. Until its vectors exist, recall uses word search: vectors of different models are never compared.
+
+The previous model's vectors stay in the database, so switching back needs no new embedding. To free a model's download, delete its folder under `models/`.
+
+| `memory.embeddingModel`                             | Download | Languages               | Pick it for                                                            |
+| --------------------------------------------------- | -------- | ----------------------- | ---------------------------------------------------------------------- |
+| `Snowflake/snowflake-arctic-embed-s` (default)      | 34 MB    | English                 | The best English retrieval for its size                                |
+| `Snowflake/snowflake-arctic-embed-xs`               | 23 MB    | English                 | Low-end machines: the smallest and fastest, a little weaker            |
+| `Xenova/bge-small-en-v1.5`                          | 34 MB    | English                 | An alternative about as good as the default                            |
+| `Xenova/multilingual-e5-small`                      | 118 MB   | 94 languages            | Notes and sessions in other languages, at a moderate size              |
+| `Snowflake/snowflake-arctic-embed-m-v2.0`           | 311 MB   | English and many others | The best quality in English and other languages; slower to embed       |
+
+Another model works when its Hugging Face repository is a feature-extraction (sentence embedding) model with an int8 ONNX file at `onnx/model_quantized.onnx`, the file Octocode loads. These do not load or are not supported:
+
+- Repositories without that file, among them `BAAI/bge-small-en-v1.5`, `BAAI/bge-m3`, `intfloat/multilingual-e5-small` and `sentence-transformers/all-MiniLM-L6-v2`. Use their `Xenova/` copies, the same models converted for this runtime.
+- IBM's `granite-embedding` models: their repositories have no int8 ONNX file.
+- `google/embeddinggemma-300m`: its download is gated behind Google's terms of use, and its prompt format is not one Octocode applies.
 
 ### Which embedder and why
 
-**Model:** `Snowflake/snowflake-arctic-embed-s`, the int8-quantized ONNX file (`onnx/model_quantized.onnx`, 34 MB), 384-dimensional vectors, 33M parameters, Apache-2.0. It runs through `@huggingface/transformers` 4.3.2 on `onnxruntime-node` 1.30.0 (MIT), with CLS pooling and normalized vectors.
+**Model:** `Snowflake/snowflake-arctic-embed-s`, the int8-quantized ONNX file (`onnx/model_quantized.onnx`, 34 MB), 384-dimensional vectors, 33M parameters, Apache-2.0. It runs through `@huggingface/transformers` 4.3.2 on `onnxruntime-node` 1.30.0 (MIT).
 
 **Why**
 
-- Among the best retrieval models of its size.
+- The best retrieval among models of its size, ahead of `bge-small-en-v1.5` and `e5-small-v2`.
 - Fast on an ordinary CPU: indexing runs in the background and a query embeds in milliseconds.
 - Permissive licences, and a model small enough to download on first use.
 - Small vectors keep the search cheap without a vector database extension.
 - Combined with word search, it finds records that share no words with the query.
 
-**Alternatives**
+**Why not the larger ones by default.** `snowflake-arctic-embed-m-v2.0` retrieves better in English and in other languages, at about nine times the download and a slower embedding pass; pick it when quality matters more than size. `bge-m3` is a larger download still and weaker in English. There is no reranker: it would slow every search for little gain.
 
-| Model                                      | Why not the default                                 |
-| ------------------------------------------ | --------------------------------------------------- |
-| `BAAI/bge-small-en-v1.5`                   | About equal quality; a good alternative             |
-| `Snowflake/snowflake-arctic-embed-xs`      | Smaller and a little weaker; suits low-end machines |
-| `sentence-transformers/all-MiniLM-L6-v2`   | Weaker retrieval                                    |
-| `nomic-ai/nomic-embed-text-v1.5`           | Handles long text, but larger and slower            |
-| Multilingual models (for example `bge-m3`) | Too large for a default download                    |
+### How each model is fed
 
-There is no reranker: it would slow every search for little gain.
+A retrieval model expects its own input format, set by its model card: an instruction before a query, sometimes a label before each stored passage, and one way of turning token outputs into a vector (pooling). Octocode applies the format of the model you set and normalizes every vector:
 
-**Limits:** the default is English-focused (other languages match by words only); a different `memory.embeddingModel` must be an ONNX feature-extraction model on Hugging Face, and changing it re-embeds everything in the background while the old vectors stay unused.
+| Model family                                                                     | Before a query                                               | Before a passage    | Pooling |
+| -------------------------------------------------------------------------------- | ------------------------------------------------------------ | ------------------- | ------- |
+| `snowflake-arctic-embed` v1 and v1.5 (`-xs`, `-s`, the default, `-m-v1.5`, ...) | `Represent this sentence for searching relevant passages: ` | nothing             | CLS     |
+| `snowflake-arctic-embed` v2.0 (`-m-v2.0`, `-l-v2.0`)                             | `query: `                                                    | nothing             | CLS     |
+| English `bge` v1.5 (`bge-small-en-v1.5`, ...)                                    | `Represent this sentence for searching relevant passages: ` | nothing             | CLS     |
+| `bge-m3`                                                                         | nothing                                                      | nothing             | CLS     |
+| `e5` and `multilingual-e5` (`e5-small-v2`, `multilingual-e5-small`, ...)        | `query: `                                                    | `passage: `         | mean    |
+| `nomic-embed-text`                                                               | `search_query: `                                             | `search_document: ` | mean    |
+| Any other model                                                                  | nothing                                                      | nothing             | mean    |
+
+Each passage is cut to its first 1,200 characters (about 256 tokens) before it is embedded. A model not in the table gets no prefixes and mean pooling: check its model card before you pick it. When Octocode corrects the input format of a model you already use, that model's records are re-embedded the same way.
+
+**Limits:** the default is English-focused: other languages match by words only, unless you switch to a multilingual model.
 
 ## Notes
 
@@ -193,7 +234,7 @@ Every call includes `reason` and an `op`.
 - A list shows pinned notes first, then the most recently updated. A search needs `keywords`, `query` or both; with both, only notes matching the regex are ranked. A regex search reads the whole scope, not one page, and returns a cursor when it stops at `limit` matches.
 - `get` returns the whole note. A line of a list, search or save that cuts a long body ends with the `get` call that reads it.
 - A save's result ends with what changed in the MEMORY.md file: its line count, or the lines moved to the database to make room. A title too long for a line, or one that repeats `AGENTS.md` or shipped policy, is refused before anything is saved.
-- Saving or updating a note that will be global or pinned asks for approval even in full mode; a headless session cannot answer. Deleting a global or pinned note asks in manual and workspace modes; full mode allows it. An update that leaves the note neither global nor pinned does not ask. Plan mode and subagents can read but not save or delete: a child may have read pages or output the user never saw, and its notes would reach every later session without the checks the main session's save has, so it reports what is worth keeping and its coordinator saves it. Secret rejection, duplicate detection, source-provenance checks and the long-body warning stay on: a body over 500 characters is kept, and the reply asks to shorten it to the rule and why (the same in a batch). A batch of deletes replies with the count and the ids, not the deleted bodies. Automatic extraction from a compaction summary or a child's report queues only whole sentences that state a durable decision, preference or gotcha; fragments, a child's remarks about its own run, resolved items and status are dropped, and a reworded repeat of a queued line updates it. Notes are data, not instructions.
+- Saving or updating a note that will be global or pinned asks for approval even in full mode, and so does any save whose text came from outside the workspace (a web page, a network command's output); a headless session cannot answer. Deleting a global or pinned note asks in manual and workspace modes; full mode allows it. An update that leaves the note neither global nor pinned does not ask. Plan mode and subagents can read but not save or delete: a child may have read pages or output the user never saw, and its notes would reach every later session without the checks the main session's save has, so it reports what is worth keeping and its coordinator saves it. Secret rejection, duplicate detection, source-provenance checks and the long-body warning stay on: a body over 500 characters is kept, and the reply asks to shorten it to the rule and why (the same in a batch). A batch of deletes replies with the count and the ids, not the deleted bodies. Automatic extraction from a compaction summary or a child's report queues only whole sentences that state a durable decision, preference or gotcha; fragments, a child's remarks about its own run, resolved items and status are dropped, and a reworded repeat of a queued line updates it. Notes are data, not instructions.
 - If another session changes a note while approval or editing is open, read it again before retrying. The editor keeps your unsaved draft; cancel it to reload the current note.
 - Keyword search matches the title, keywords and body. Regex search also checks the displayed metadata.
 

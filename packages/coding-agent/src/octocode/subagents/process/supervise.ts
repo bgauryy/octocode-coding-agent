@@ -26,6 +26,7 @@ import { reportDir } from "./session.ts";
 import { savedNotices, StderrTail } from "./stderr.ts";
 import { ChildWatchdog } from "./watchdog.ts";
 import { ChildShutdown } from "./shutdown.ts";
+import { withStartSlot } from "./start-gate.ts";
 import { hint } from "./caller-hint.ts";
 
 /** What `runChild` prepared before the spawn: the CLI, the request history, and the files the child reads. */
@@ -40,8 +41,13 @@ interface PreparedChild {
 	resources: ChildResourceFiles;
 }
 
-/** Spawns the child and supervises it to its report (`runChild` owns the files around it). */
+/** Spawns the child at its turn of the start gate (`withStartSlot`) and supervises it to its report. */
 export function superviseChild(run: ChildRun, prepared: PreparedChild): Promise<SubagentOutcome> {
+	return withStartSlot(run.signal, (started) => spawnChild(run, prepared, started));
+}
+
+/** `started` gives the start slot back: called when the child is ready, stopped, failed or gone. */
+function spawnChild(run: ChildRun, prepared: PreparedChild, started: () => void): Promise<SubagentOutcome> {
 	const { task, args, cwd, profile, identity, signal, onProgress, onSpawn, host } = run;
 	if (signal?.aborted) return Promise.reject(new Error("Subagent cancelled"));
 	const limits = run.limits ?? WATCHDOG;
@@ -141,6 +147,7 @@ export function superviseChild(run: ChildRun, prepared: PreparedChild): Promise<
 		// helpers like a Chrome the child launched) then happens before the parent can exit, not on a timer lost with it.
 		const abort = () => {
 			stopped = true;
+			started();
 			hint(run.workingChanged);
 			host?.budgets?.remove(identity.id, budget);
 			relay.cancelAll();
@@ -209,6 +216,7 @@ export function superviseChild(run: ChildRun, prepared: PreparedChild): Promise<
 		const handleLine = (line: string) => {
 			const event = parseEvent(line);
 			if (!event) return;
+			if (event.type === "rpc_ready") started();
 			const before = state.progressAt;
 			for (const effect of reduceEvent(state, event, limits, Date.now())) perform(effect);
 			if (state.progressAt !== before) stamp(state.progressAt);
@@ -293,6 +301,7 @@ export function superviseChild(run: ChildRun, prepared: PreparedChild): Promise<
 			return true;
 		};
 		child.on("error", (error) => {
+			started();
 			gone = true;
 			hint(run.exited);
 			hint(run.workingChanged);
@@ -300,6 +309,7 @@ export function superviseChild(run: ChildRun, prepared: PreparedChild): Promise<
 			if (finish()) reject(error);
 		});
 		child.on("exit", (code, exitSignal) => {
+			started();
 			onExit?.();
 			gone = true;
 			hint(run.exited);

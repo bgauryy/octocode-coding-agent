@@ -144,7 +144,7 @@ export function registerMemoryCommand(commands: Subcommands, deps: MemoryCommand
 					["auto", "automatic recall status"],
 					["last", "what was injected last"],
 					["review", "unused or stale memories"],
-					["embeddings", "semantic recall status"],
+					["embeddings", "semantic recall status; `embeddings models` lists the models"],
 				],
 				prefix,
 			),

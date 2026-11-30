@@ -9,7 +9,7 @@ import { createFakeHost } from "./interactive-mode-host.ts";
 
 type SignalContext = {
 	signalCleanupHandlers: Array<() => void>;
-	shutdown: (options?: { fromSignal?: boolean }) => Promise<void>;
+	shutdown: (options?: { fromSignal?: boolean; exitCode?: number }) => Promise<void>;
 	unregisterSignalHandlers: () => void;
 };
 
@@ -64,7 +64,7 @@ describe("a foreground child owns Ctrl+C", () => {
 
 		release();
 		deliver("SIGINT");
-		expect(ctx.shutdown).toHaveBeenCalledWith({ fromSignal: true });
+		expect(ctx.shutdown).toHaveBeenCalledWith({ fromSignal: true, exitCode: 130 });
 	});
 
 	test("a SIGTERM while a child holds the terminal still shuts down", () => {
@@ -73,7 +73,7 @@ describe("a foreground child owns Ctrl+C", () => {
 
 		deliver("SIGTERM");
 
-		expect(ctx.shutdown).toHaveBeenCalledWith({ fromSignal: true });
+		expect(ctx.shutdown).toHaveBeenCalledWith({ fromSignal: true, exitCode: 143 });
 	});
 
 	test("nested holds keep the guard until the last release, and a second release does nothing", () => {

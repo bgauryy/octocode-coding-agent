@@ -66,12 +66,21 @@ export class SkillBatch {
 
 	readonly refused: SkillRefusal[] = [];
 
-	static run(catalog: SkillCatalog, requests: readonly string[], session: { id: string; cwd: string }): SkillBatch {
+	/** Requested skills whose complete text the conversation still holds: named, not sent again. */
+	readonly held: { name: string; location: string }[] = [];
+
+	/** `inContext` holds the files of the skills the model's context shows whole (`shownSkillBlocks`); those are not loaded again. */
+	static run(
+		catalog: SkillCatalog,
+		requests: readonly string[],
+		session: { id: string; cwd: string },
+		inContext: ReadonlySet<string> = new Set(),
+	): SkillBatch {
 		const batch = new SkillBatch();
 		const all = catalog.refresh({ allowStale: false });
 		const listing = SkillListing.of(all);
 		const byFile = new Map(all.map((entry) => [entry.file, entry]));
-		for (const request of requests) batch.serve(catalog, request, all, listing, byFile, session);
+		for (const request of requests) batch.serve(catalog, request, all, listing, byFile, session, inContext);
 		return batch;
 	}
 
@@ -82,6 +91,7 @@ export class SkillBatch {
 		listing: SkillListing,
 		byFile: ReadonlyMap<string, CatalogSkill>,
 		session: { id: string; cwd: string },
+		inContext: ReadonlySet<string>,
 	): void {
 		const listed = listing.find(request);
 		const entry = listed ? byFile.get(listed.path) : undefined;
@@ -112,6 +122,11 @@ export class SkillBatch {
 			return;
 		}
 		if (this.loaded.some((done) => done.details.location === entry.file)) return;
+		if (inContext.has(entry.file)) {
+			if (!this.held.some((done) => done.location === entry.file))
+				this.held.push({ name: entry.skill.name, location: entry.file });
+			return;
+		}
 		try {
 			const { block, details } = loadSkill(entry, session.id, session.cwd);
 			this.loaded.push({ block, details });
@@ -124,9 +139,14 @@ export class SkillBatch {
 		}
 	}
 
-	/** The model's reply: each loaded block, then one line per refusal. */
+	/** The model's reply: each loaded block, a line for the skills it already holds, then one line per refusal. */
 	get text(): string {
-		return [...this.loaded.map((entry) => entry.block), ...this.refused.map((entry) => entry.message)].join("\n\n");
+		const held = this.held.map(
+			(entry) => `Skill "${entry.name}" is already loaded in this conversation; its instructions above still apply.`,
+		);
+		return [...this.loaded.map((entry) => entry.block), ...held, ...this.refused.map((entry) => entry.message)].join(
+			"\n\n",
+		);
 	}
 
 	get details(): SkillBatchDetails {

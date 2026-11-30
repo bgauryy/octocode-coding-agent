@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { buildBaseOptions } from "../src/api/simple-options.ts";
-import type { AssistantMessage, Model, Usage } from "../src/types.ts";
+import type { AssistantMessage, JsonObject, Model, Usage } from "../src/types.ts";
 import {
 	CHARS_PER_TOKEN,
 	charsPerToken,
@@ -153,5 +153,32 @@ describe("characters per token by model family", () => {
 		expect(charsPerToken({ id: "gpt-6.1-sol" }, "floor")).toBe(4.9);
 		expect(charsPerToken({ id: "deepseek-v4-flash" }, "floor")).toBe(4);
 		expect(charsPerToken(undefined, "floor")).toBe(4.9);
+	});
+});
+
+describe("tool call argument size", () => {
+	function callMessage(args: JsonObject): AssistantMessage {
+		return {
+			...createAssistant(1, 0),
+			content: [{ type: "toolCall", id: "c1", name: "file", arguments: args }],
+		};
+	}
+
+	it("serializes each arguments object once and matches a fresh object of equal content", () => {
+		const args = { path: "a.ts", edits: [{ old: "x", new: "y" }] };
+		const spy = vi.spyOn(JSON, "stringify");
+		const first = estimateMessageTokens(callMessage(args));
+		const second = estimateMessageTokens(callMessage(args));
+		const serializedArgs = spy.mock.calls.filter(([value]) => value === args).length;
+		spy.mockRestore();
+		expect(serializedArgs).toBe(1);
+		expect(second).toBe(first);
+		expect(estimateMessageTokens(callMessage(structuredClone(args)))).toBe(first);
+	});
+
+	it("measures a new arguments object after the previous one was replaced", () => {
+		const short = estimateMessageTokens(callMessage({ a: "x" }));
+		const long = estimateMessageTokens(callMessage({ a: "x".repeat(500) }));
+		expect(long).toBeGreaterThan(short);
 	});
 });

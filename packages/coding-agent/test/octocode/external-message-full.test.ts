@@ -45,20 +45,42 @@ describe("full mode never leaves a remote agent waiting on a prompt", () => {
 		);
 	});
 
-	it("lets a subagent in full run a call with a provenance hit, a profile ask and an outside write, unasked and audited", async () => {
+	it("lets a subagent in full run a workspace change with a provenance hit and a profile ask, unasked and audited", async () => {
 		const { permission, ctx, audited } = session({ mode: "full", hasUI: false, isSubagent: true });
 		const verdict = await permission.check(ctx, {
-			action: "file.outside",
+			action: "file.workspace",
 			title: "Write this file?",
-			what: ["/etc/example"],
-			reasons: ["provenance", "hook.ask", "profile.permissions"],
+			what: ["src/example.ts"],
+			reasons: ["provenance", "profile.permissions"],
 			reason: "contains text from agent c1 (1m ago)",
 		});
 		expect(verdict).toMatchObject({ allowed: true, via: "mode" });
-		expect(audited().find((entry) => entry.action === "file.outside")).toMatchObject({
+		expect(audited().find((entry) => entry.action === "file.workspace")).toMatchObject({
 			allowed: true,
-			reasons: expect.arrayContaining(["provenance", "hook.ask", "profile.permissions"]),
+			reasons: expect.arrayContaining(["provenance", "profile.permissions"]),
 		});
+	});
+
+	it("refuses, never waits, when outside text reaches an outside write or a hook asks, with nobody to ask", async () => {
+		for (const request of [
+			{
+				action: "file.outside" as const,
+				title: "Write this file?",
+				what: ["/etc/example"],
+				reasons: ["provenance" as const],
+				reason: "contains text from agent c1 (1m ago)",
+			},
+			{
+				action: "file.workspace" as const,
+				title: "Write?",
+				what: ["a.ts"],
+				reasons: ["hook.ask" as const],
+				reason: "a hook asks",
+			},
+		]) {
+			const { permission, ctx } = session({ mode: "full", hasUI: false, isSubagent: true });
+			expect(await permission.check(ctx, request)).toMatchObject({ allowed: false });
+		}
 	});
 
 	it("keeps asking, even in full, for the invariants the permissions page names", async () => {

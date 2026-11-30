@@ -3,10 +3,13 @@ import { currentToolRoles } from "../../../../mcp/src/api.ts";
 import { OCTOCODE_DIR } from "../shared/home.ts";
 
 /**
- * Hints a session can receive, a subagent too: enough to reach the model, too few to become noise. A subagent that got
- * every read hint ignored nearly all of them, so more hints only add context.
+ * A given hint reaches a session once, and again only on every `READ_HINT_REPEAT`th repeat of the same misuse: a hint the model
+ * already saw and ignored only adds context.
  */
-export const READ_HINT_LIMIT = 3;
+export const READ_HINT_REPEAT = 10;
+
+/** Sessions whose hint counts are kept at once; the oldest is forgotten first. */
+const SESSIONS_KEPT = 64;
 
 /** The research role that replaces each read command: a search role finds, the reader role prints known lines. */
 type ReadRole = "search" | "reader";
@@ -213,25 +216,27 @@ const hintText = (role: ReadRole, tools: readonly string[]): string =>
 	`Hint: ${role === "reader" ? "read" : "search"} source with ${tools.map((tool) => `\`${tool}\``).join(" or ")}, as the research server routes it; quick exact lookups (a known spelling, a line range) stay in the shell.`;
 
 /**
- * One line for a tool result after a successful read, at most `READ_HINT_LIMIT` times per session and only while the research
- * server's tools for that read (by their roles) are declared. It lands in the conversation, never in the cached prompt,
- * and it never blocks the read.
+ * One line for a tool result after a successful read, once per distinct hint and session (then every `READ_HINT_REPEAT`th
+ * repeat), and only while the research server's tools for that read (by their roles) are declared. It lands in the
+ * conversation, never in the cached prompt, and it never blocks the read.
  */
 export function createReadHint(
 	active: () => readonly string[],
 ): (command: string, cwd: string, session: string) => string | undefined {
-	let current = "";
-	let given = 0;
+	const seen = new Map<string, Map<string, number>>();
 	return (command, cwd, session) => {
-		if (session !== current) {
-			current = session;
-			given = 0;
-		}
-		if (given >= READ_HINT_LIMIT) return undefined;
 		const role = codeReadTool(command, cwd);
 		const tools = role ? researchTools(role, active()) : [];
 		if (!role || tools.length === 0) return undefined;
-		given += 1;
-		return hintText(role, tools);
+		const text = hintText(role, tools);
+		let counts = seen.get(session);
+		if (!counts) {
+			counts = new Map();
+			seen.set(session, counts);
+			if (seen.size > SESSIONS_KEPT) seen.delete(seen.keys().next().value as string);
+		}
+		const repeats = counts.get(text) ?? 0;
+		counts.set(text, repeats + 1);
+		return repeats % READ_HINT_REPEAT === 0 ? text : undefined;
 	};
 }

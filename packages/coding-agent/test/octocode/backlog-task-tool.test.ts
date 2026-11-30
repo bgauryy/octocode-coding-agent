@@ -186,7 +186,7 @@ describe("backlog tools over stored steps", () => {
 			/Unknown item type task/,
 		);
 		expect(await t.backlog({ op: "add", items: [{ title: "New", type: "feature", ...READY }] })).toBe(
-			"Added B1 [backlog p2] New",
+			"Added B1 [backlog p2] v1",
 		);
 		expect(t.store().get("B1")!.type).toBe("feature");
 		expect(await t.backlog({ op: "edit", items: [{ id: "B1", type: "bug" }] })).not.toContain("Note:");

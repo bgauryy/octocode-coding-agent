@@ -39,6 +39,7 @@ import { TeamStore } from "../../src/octocode/team/store.ts";
 import { fakePermission, theme, asSetup } from "./fake-host.ts";
 import { tmp } from "./helpers.ts";
 import { FileGuard } from "../../src/octocode/files/tool/guard.ts";
+import { IDLE_HEARTBEAT_MS } from "../../src/octocode/team/session/activity.ts";
 
 const member = (id: string, extra: Partial<Member> = {}): Member => ({
 	id,
@@ -997,11 +998,12 @@ describe("Team safety", () => {
 			const raw = new DatabaseSync(workspaceDb(cwd, env).agent.file);
 			raw.exec("UPDATE leases SET expires_at = 1");
 			raw.close();
-			vi.advanceTimersByTime(6_000);
+			// An idle agent writes its row (and checks its leases) every IDLE_HEARTBEAT_MS.
+			vi.advanceTimersByTime(IDLE_HEARTBEAT_MS + 1_000);
 			const notices = log.filter((entry) => entry.message.content.includes("lapsed"));
 			expect(notices).toHaveLength(1);
 			expect(notices[0].message.content).toContain("Your reservation on src/a.ts lapsed");
-			vi.advanceTimersByTime(6_000);
+			vi.advanceTimersByTime(IDLE_HEARTBEAT_MS + 1_000);
 			expect(log.filter((entry) => entry.message.content.includes("lapsed"))).toHaveLength(1);
 			expect(main.reservation(target, "src/a.ts")).toMatch(/lapsed; lock it again/);
 			// A peer takes the path: the file tool refuses on the peer's lease.

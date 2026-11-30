@@ -131,7 +131,7 @@ describe("beginImmediate", () => {
 		}
 		expect(Math.min(...lags)).toBeGreaterThanOrEqual(-2);
 		expect(Math.max(...lags)).toBeLessThan(30);
-		expect(timeout(agent.db)).toBe(5000);
+		expect(timeout(agent.db)).toBe(MAIN_THREAD_WAIT_MS);
 	});
 
 	it("fails with the same SQLITE_BUSY as SQLite's own wait once a lock outlasts the budget", async () => {
@@ -155,8 +155,17 @@ describe("beginImmediate", () => {
 		expect(isBusy(error)).toBe(true);
 		expect(ms).toBeGreaterThanOrEqual(MAIN_THREAD_WAIT_MS - 5);
 		expect(ms).toBeLessThan(MAIN_THREAD_WAIT_MS + 400);
-		expect(timeout(agent.db)).toBe(5000);
+		expect(timeout(agent.db)).toBe(MAIN_THREAD_WAIT_MS);
 		expect(agent.db.isTransaction).toBe(false);
+	});
+
+	it("bounds an autocommit write on the main thread by MAIN_THREAD_WAIT_MS, not the 5 s open wait", async () => {
+		const agent = agentDb();
+		agent.db.exec("CREATE TABLE IF NOT EXISTS stall_probe (n INTEGER)");
+		await holdLock(10_000);
+		const { error, ms } = failure(() => agent.db.exec("INSERT INTO stall_probe VALUES (1)"));
+		expect(isBusy(error)).toBe(true);
+		expect(ms).toBeLessThan(MAIN_THREAD_WAIT_MS + 400);
 	});
 
 	it("lets transactionWhenReady outwait a long lock while the event loop keeps running", async () => {

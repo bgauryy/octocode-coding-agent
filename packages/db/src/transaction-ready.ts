@@ -1,11 +1,12 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import type { AgentDb } from "./db.ts";
-import { busyTimeout, isBusy, RETRY_MS, withBusyTimeout } from "./sqlite.ts";
+import { busyTimeout, isBusy, PATIENT_BUSY_MS, RETRY_MS, withBusyTimeout } from "./sqlite.ts";
 
 /** Wait for a peer's write lock without blocking this thread; work must be synchronous and is never replayed once entered. */
 export async function transactionWhenReady<T>(agent: AgentDb, work: () => T, signal?: AbortSignal): Promise<T> {
 	signal?.throwIfAborted();
-	const deadline = performance.now() + busyTimeout(agent.db);
+	// The connection's own wait is short on the main thread; this one sleeps on a timer, so it may wait longer.
+	const deadline = performance.now() + Math.max(busyTimeout(agent.db), PATIENT_BUSY_MS);
 	let failure: Error | undefined;
 	for (;;) {
 		signal?.throwIfAborted();

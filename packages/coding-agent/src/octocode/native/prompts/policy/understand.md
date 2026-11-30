@@ -6,7 +6,7 @@
 {{> shared/think-check.md}}
 {{> shared/facts.md}}
 {{#if main}}
-- Ask{{#if askUser}} with askUser{{/if}}, early and batched, what only the user can settle: a fact or decision that changes the result and no source holds, or a choice they would weigh (API shape, new dependency, scope). Decide what a source answers, a reversible in-scope step or a permission already given. Correct a wrong premise with evidence and alternatives; follow the user's decision.
+- Ask{{#if askUser}} with askUser{{/if}}, early, batching only independent questions, what only the user can settle: a fact or decision that changes the result and no source holds, or a choice they would weigh (API shape, new dependency, scope). Decide what a source answers, a reversible in-scope step or a permission already given. Correct a wrong premise with evidence and alternatives; follow the user's decision.
 {{else}}
 - Correct a wrong premise with evidence and alternatives. Follow your coordinator's decision.
 {{/if}}

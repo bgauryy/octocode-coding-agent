@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { closeSharedAgentDb } from "../../../db/src/api.ts";
 import type { Member } from "@octocodeai/octocode-contracts/team";
 import { workspaceDb } from "../../src/storage/workspace-database.ts";
@@ -154,6 +154,36 @@ describe("team store on a busy database", () => {
 			await expect(patiently(store, () => store.save(member("inky")), abort.signal)).rejects.toThrow("stopped");
 		} finally {
 			other.exec("COMMIT");
+			store.close();
+			other.close();
+		}
+	});
+
+	it("declares an edit without waiting for another process's write lock, and records it at the next heartbeat", () => {
+		const cwd = tmp();
+		fs.mkdirSync(path.join(cwd, ".git"));
+		const file = path.join(tmp(), "team.sqlite");
+		const store = TeamStore.open(cwd, file);
+		const other = new DatabaseSync(workspaceFile(cwd, file));
+		const edited = path.join(cwd, "a.ts");
+		const editing = () =>
+			other.prepare("SELECT COUNT(*) AS n FROM leases WHERE owner = 'inky' AND reason = 'editing'").get();
+		try {
+			store.save(member("inky"));
+			other.exec("BEGIN IMMEDIATE");
+			const quick = vi.spyOn(store, "quick");
+			try {
+				expect(() => store.editing.declareWithoutWaiting("inky", edited)).not.toThrow();
+				// Run with no busy wait (`quick`), not the connection's wait: the edit already landed.
+				expect(quick).toHaveBeenCalledTimes(1);
+			} finally {
+				other.exec("COMMIT");
+				quick.mockRestore();
+			}
+			expect(editing()).toEqual({ n: 0 });
+			store.save(member("inky"));
+			expect(editing()).toEqual({ n: 1 });
+		} finally {
 			store.close();
 			other.close();
 		}

@@ -11,7 +11,7 @@ import { recordProblem } from "../../core/diagnostics-log.ts";
 import { reportSweep } from "./sweep-report.ts";
 import { SpendScan } from "../shared/spend.ts";
 import { currentSessionId } from "../shared/home.ts";
-import { workspaceDb } from "../../storage/workspace-database.ts";
+import { workspaceDb, workspaceDbWhenReady } from "../../storage/workspace-database.ts";
 import { expandHint, plural } from "../shared/text.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import {
@@ -265,7 +265,8 @@ export function registerSessions(api: FeatureSetup, options: SessionsOptions): v
 			const sessionDir = ctx.sessionManager.getSessionDir?.();
 			const dir = sessionDir ? path.resolve(sessionDir) : undefined;
 			// One transaction: a bind that succeeds with no start would leave a row without the pid that marks it running.
-			const workspaceId = workspaceDb(ctx.cwd).workspace.id;
+			// A first start registers the workspace: that write waits for another process's lock on a timer too.
+			const workspaceId = (await workspaceDbWhenReady(ctx.cwd)).workspace.id;
 			await transactionWhenReady(sessions.agent, () => {
 				sessionRows.bind(sessions.agent.db, id, workspaceId);
 				sessions.start(id, dir);

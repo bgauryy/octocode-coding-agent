@@ -93,7 +93,9 @@ export function timerFields(
 	};
 	if (input.cron !== undefined || input.tz !== undefined)
 		return cronFields(input, now, deadline, base, owner.sessionUsd ?? 0);
-	if (!condition && input.once !== undefined) throw new Error("once belongs to on: set wakes by time.");
+	// A timer's own `once` says what its time already does (`after` wakes once, `every` repeats): only a contradiction is refused.
+	if (!condition && input.once !== undefined && input.once === (every !== undefined))
+		throw new Error("every repeats and after wakes once: drop once, or use op: on to wait for an event.");
 	if (condition) {
 		if (input.maxRuns !== undefined && input.once !== false)
 			throw new Error("maxRuns counts wakes of every or of on with once: false; a listener wakes once.");

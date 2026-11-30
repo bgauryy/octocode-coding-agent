@@ -58,6 +58,9 @@ describe("notify takes the shapes models send", () => {
 		["set with an event", { op: "set", event: "agent.ended", filter: { agent: "x" } }],
 		["agent from the filter alone", { op: "on", filter: { agent: "x" } }],
 		["command alone", { op: "on", filter: { command: "test -f a" } }],
+		// What `set` does anyway: one wake after the delay, or repeats of `every`.
+		["set after with once: true", { op: "set", after: 600, once: true }],
+		["set every with once: false", { op: "set", every: 60, once: false }],
 	])("sets a wait for %s", async (_name, args) => {
 		const t = setup([]);
 		try {
@@ -93,10 +96,13 @@ describe("notify takes the shapes models send", () => {
 		}
 	});
 
-	it("still refuses a set with no time", async () => {
+	it("still refuses a set with no time, and a once that contradicts its time", async () => {
 		const t = setup([]);
 		try {
 			await expect(t.run({ op: "set" })).rejects.toThrow(/set needs after/);
+			await expect(t.run({ op: "set", every: 60, once: true })).rejects.toThrow(/every repeats/);
+			await expect(t.run({ op: "set", after: 60, once: false })).rejects.toThrow(/every repeats/);
+			expect(t.active()).toBe(0);
 		} finally {
 			t.close();
 		}

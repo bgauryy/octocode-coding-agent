@@ -37,7 +37,7 @@ An invalid `OCTOCODE_PERMISSION` starts in `manual` and says so once (a notice i
 
 Raw browser CDP commands, including `cdp` steps inside a `run` plan, ask for `browser.cookies`: they can execute arbitrary browser code or access cookies. This includes apparently harmless CDP reads; the permission gate does not inspect programs to guess their effects. Dismissing the dialog stops the whole call before any plan step runs. Ordinary typed DOM actions, extraction, snapshots and protocol/schema discovery keep their existing permissions. One cookie-access approval can cover the session; profiles cannot grant it.
 
-Also asking in every mode, `full` included, and refused where nobody can be asked: hook asks, source-policy asks, an agent's save of a global or pinned memory, and a read of another coding agent's credential store ([below](#credential-files)). Provenance hits, credential-file reads and the peer-session git ask ask only in `manual` and `workspace`; in `full` they run and are recorded, except a provenance hit on a destructive shell or MCP call, a write outside the workspace, an upload or an external message, which asks in `full` too.
+Also asking in every mode, `full` included, and refused where nobody can be asked: hook asks, source-policy asks, an agent's save of a global or pinned memory, and a read of another coding agent's credential store ([below](#credential-files)). Provenance hits, credential-file reads and the peer-session git ask ask only in `manual` and `workspace`; in `full` they run and are recorded, except a provenance hit on a destructive shell or MCP call, a write outside the workspace, an upload, an external message or a memory save (its note reaches every later session), which asks in `full` too.
 
 ### Start mode, `bypass` and mode changes
 
@@ -309,6 +309,8 @@ Team reservations ([native features](tools.md#file-mutation-guarantees)) bind `f
 | Redirects, `tee`, `rm`, `mv`, `cp`, `sed -i`, a sed `w` file, `git format-patch -o`, `git archive -o`, a path spelled through a variable the line sets to a literal | `> $FILE` with `FILE` unset in the line, a script, `sed -f`, `git checkout .` |
 
 While another agent holds any reservation, `bash` also refuses commands whose writes cannot be named. The refusal names the reservation and the fix.
+
+A script or program run (`yarn test`, `npx vitest`, `make`, `bash build.sh`) asks instead, because it may write a reserved file. Reservations held by this session's own subagents never ask, since you delegated those paths. Answer **for this session** to stop asking about that holder; `full` mode runs it without asking.
 
 ```mermaid
 flowchart LR

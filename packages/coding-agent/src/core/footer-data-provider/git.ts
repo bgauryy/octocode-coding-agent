@@ -55,6 +55,9 @@ export function resolveBranchWithGitSync(repoDir: string): string | null {
 		cwd: repoDir,
 		encoding: "utf8",
 		stdio: ["ignore", "pipe", "ignore"],
+		// The footer asks while rendering: a hung git (network filesystem, fsmonitor) must not freeze the terminal.
+		timeout: 2000,
+		killSignal: "SIGKILL",
 		...OFF_TERMINAL,
 	});
 	const branch = result.status === 0 ? result.stdout.trim() : "";

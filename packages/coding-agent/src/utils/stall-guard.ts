@@ -41,22 +41,84 @@ export function endIfStalled<T>(run: () => T, ms: number = TERMINAL_RESTORE_STAL
 /** How long the main thread of a session may stay blocked before the session is ended. */
 export const MAIN_THREAD_STALL_MS = 120_000;
 
+/** How long the main thread may miss its beat before the stall is noted, though the session goes on. */
+export const SHORT_STALL_MS = 2_000;
+
 /** How often the main thread reports that it runs, and the watch checks. */
 const BEAT_MS = 1_000;
 
 /**
  * The watch thread. The main thread counts up in `beat[0]`; a count that stands still for `limitMs` means it is
  * blocked. A tick of this thread that comes late itself means the whole process was stopped (Ctrl+Z) or the machine
- * slept: that time is not counted. Before ending the process it appends one line to `notePath`, the only trace a
- * blocked process can leave.
+ * slept: that time is not counted. It appends a line to `notePath` when a beat is missing for `shortMs` (and one when beats resume),
+ * and one before ending the process, each with the main thread's native stack where the platform gives it: the only
+ * trace a blocked process can leave.
  */
 const WATCH = `
 const { workerData } = require("node:worker_threads");
-const { appendFileSync } = require("node:fs");
+const { appendFileSync, readFileSync, writeFileSync, statSync, existsSync } = require("node:fs");
+const { spawnSync } = require("node:child_process");
 const beat = new Int32Array(workerData.shared);
 let seen = Atomics.load(beat, 0);
 let since = Date.now();
 let ticked = since;
+let stalled = false;
+
+// The main thread's top frames: macOS samples the process, Linux reads the kernel's view of the thread. Unreadable: omitted.
+function captureStack() {
+	try {
+		if (process.platform === "darwin") {
+			const out = spawnSync("sample", [String(process.pid), "1", "-mayDie"], { encoding: "utf8", timeout: workerData.sampleTimeoutMs, maxBuffer: 8 * 1024 * 1024 });
+			if (typeof out.stdout !== "string") return undefined;
+			const lines = out.stdout.split("\\n");
+			const start = lines.findIndex((l) => l.startsWith("Call graph:"));
+			if (start < 0) return undefined;
+			const isThread = (l) => /^\\s+\\d+ Thread_\\d+/.test(l);
+			const heads = [];
+			for (let i = start + 1; i < lines.length; i++) {
+				if (isThread(lines[i])) heads.push(i);
+				else if (lines[i].startsWith("Total number in stack")) { heads.push(i); break; }
+			}
+			let from = heads.findIndex((i) => lines[i].includes("main-thread"));
+			if (from < 0) from = 0;
+			if (heads[from] === undefined) return undefined;
+			const end = heads[from + 1] ?? lines.length;
+			const block = lines.slice(heads[from], end).filter(Boolean);
+			// The blocked call is at the leaf of the heaviest branch: keep the header and the deepest lines.
+			return [block[0], ...block.slice(1).slice(-(workerData.stackLines - 1))].join("\\n").slice(0, workerData.stackBytes);
+		}
+		if (process.platform === "linux") {
+			for (const file of ["/proc/" + process.pid + "/task/" + process.pid + "/stack", "/proc/" + process.pid + "/wchan"]) {
+				try {
+					const text = readFileSync(file, "utf8").trim();
+					if (text) return (file.endsWith("wchan") ? "wchan: " : "") + text.slice(0, workerData.stackBytes);
+				} catch {}
+			}
+		}
+	} catch {}
+	return undefined;
+}
+
+// Keeps the note file bounded: past the size cap only its last lines stay.
+function note(fields) {
+	if (!workerData.notePath) return;
+	try {
+		try {
+			if (statSync(workerData.notePath).size > workerData.noteMaxBytes) {
+				const lines = readFileSync(workerData.notePath, "utf8").split("\\n").filter(Boolean);
+				writeFileSync(workerData.notePath, lines.slice(-workerData.noteKeepLines).join("\\n") + "\\n", { mode: 0o600 });
+			}
+		} catch {}
+		appendFileSync(workerData.notePath, JSON.stringify({
+			time: new Date().toISOString(),
+			pid: process.pid,
+			title: process.title,
+			cwd: workerData.cwd,
+			...fields,
+		}) + "\\n", { mode: 0o600 });
+	} catch {}
+}
+
 // A raw timer: this source runs in a worker thread, which cannot reach the main thread's shared clock.
 setInterval(() => {
 	const now = Date.now();
@@ -65,23 +127,30 @@ setInterval(() => {
 	const count = Atomics.load(beat, 0);
 	if (count !== seen) {
 		seen = count;
+		if (stalled) {
+			stalled = false;
+			note({ blockedMs: now - since, action: "recovered" });
+		}
 		since = now;
 		return;
 	}
-	if (now - since < workerData.limitMs) return;
-	if (workerData.notePath) {
-		try {
-			appendFileSync(workerData.notePath, JSON.stringify({
-				time: new Date(now).toISOString(),
-				pid: process.pid,
-				title: process.title,
-				cwd: workerData.cwd,
-				blockedMs: now - since,
-				action: "ended the process: its main thread was blocked",
-			}) + "\\n", { mode: 0o600 });
-		} catch {}
+	const blocked = now - since;
+	if (blocked >= workerData.limitMs) {
+		const stack = captureStack();
+		note({
+			blockedMs: Date.now() - since,
+			action: "ended the process: its main thread was blocked",
+			...(stack ? { stack } : {}),
+		});
+		process.kill(process.pid, "SIGKILL");
 	}
-	process.kill(process.pid, "SIGKILL");
+	if (!stalled && blocked >= workerData.shortMs) {
+		stalled = true;
+		const stack = captureStack();
+		note({ blockedMs: blocked, action: "stalled", ...(stack ? { stack } : {}) });
+		// Sampling held this thread too: that is not a stopped process.
+		ticked = Date.now();
+	}
 }, workerData.beatMs);
 `;
 
@@ -93,7 +162,9 @@ setInterval(() => {
  * children run on. Ended, it is seen as gone: its children stop (`team/session/parent.ts`) and its registration is
  * reaped. Nothing is watched under a debugger, where a paused main thread is intended.
  */
-export function watchMainThread(options: { limitMs?: number; notePath?: string } = {}): () => void {
+export function watchMainThread(
+	options: { limitMs?: number; shortMs?: number; beatMs?: number; notePath?: string } = {},
+): () => void {
 	if (inspectorUrl()) return () => undefined;
 	let watch: Worker;
 	const shared = new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT);
@@ -104,7 +175,13 @@ export function watchMainThread(options: { limitMs?: number; notePath?: string }
 			...OWN_OUTPUT,
 			workerData: {
 				shared,
-				beatMs: BEAT_MS,
+				beatMs: options.beatMs ?? BEAT_MS,
+				shortMs: options.shortMs ?? SHORT_STALL_MS,
+				sampleTimeoutMs: 4_000,
+				stackLines: 40,
+				stackBytes: 4_096,
+				noteMaxBytes: 256 * 1024,
+				noteKeepLines: 200,
 				limitMs: options.limitMs ?? MAIN_THREAD_STALL_MS,
 				notePath: options.notePath,
 				cwd: process.cwd(),
@@ -115,8 +192,9 @@ export function watchMainThread(options: { limitMs?: number; notePath?: string }
 	}
 	watch.unref();
 	const beat = new Int32Array(shared);
+	const beatMs = options.beatMs ?? BEAT_MS;
 	// oxlint-disable-next-line no-restricted-globals -- the beat proves the main thread's loop turns, for a watcher in a worker thread: it needs its own timer
-	const timer = setInterval(() => Atomics.add(beat, 0, 1), BEAT_MS);
+	const timer = setInterval(() => Atomics.add(beat, 0, 1), beatMs);
 	timer.unref();
 	return () => {
 		clearInterval(timer);

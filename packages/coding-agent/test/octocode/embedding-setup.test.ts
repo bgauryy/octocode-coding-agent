@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { registerMemoryCommand } from "../../src/octocode/memory/command.ts";
 import { REAL_EMBEDDER_ENV, useEmbedder } from "../../src/octocode/history/vectors/embedder.ts";
-import { modelCacheDir } from "../../src/octocode/history/vectors/models.ts";
+import { EMBEDDING_MODELS, modelCacheDir } from "../../src/octocode/history/vectors/models.ts";
 import { announceFallback, resetAnnouncement } from "../../src/octocode/history/vectors/notice.ts";
 import { useVectorSettings } from "../../src/octocode/history/vectors/settings.ts";
 import {
@@ -58,7 +58,7 @@ describe("the model download line", () => {
 		noteDownloadFinished();
 		noteDownloadFinished();
 		expect(notes(ctx)).toEqual([
-			"Downloading embedding model (34 MB)…",
+			"Downloading embedding model Snowflake/snowflake-arctic-embed-s (34 MB)…",
 			"Embedding model ready: recall now also matches by meaning.",
 		]);
 		const cached = fakeCtx({ cwd: root });
@@ -139,6 +139,37 @@ describe("/memory embeddings", () => {
 	it("rejects an unknown word with its usage", async () => {
 		const ctx = fakeCtx({ cwd: root });
 		await run("install", ctx);
-		expect(notes(ctx).join("\n")).toContain("Usage: /memory embeddings [status]");
+		expect(notes(ctx).join("\n")).toContain("Usage: /memory embeddings [status|models]");
+	});
+
+	it("after a switch, reports the chosen model and its own download size, and says how to switch again", async () => {
+		useVectorSettings(() => ({ memory: { embeddingModel: "Snowflake/snowflake-arctic-embed-m-v2.0" } }));
+		const ctx = fakeCtx({ cwd: root });
+		await run("", ctx);
+		const text = notes(ctx).join("\n");
+		expect(text).toContain("Model: Snowflake/snowflake-arctic-embed-m-v2.0 (311 MB, not downloaded yet)");
+		expect(text).toContain("/settings set memory.embeddingModel");
+		expect(text).toContain("/memory embeddings models");
+	});
+
+	it("gives no size for a model outside the list instead of a wrong one", async () => {
+		useVectorSettings(() => ({ memory: { embeddingModel: "someone/custom-embedder" } }));
+		const ctx = fakeCtx({ cwd: root });
+		await run("", ctx);
+		expect(notes(ctx).join("\n")).toContain("Model: someone/custom-embedder (not downloaded yet)");
+	});
+
+	it("lists every recommended model with its size, marks the one in use, and names the command that switches", async () => {
+		useVectorSettings(() => ({ memory: { embeddingModel: "Snowflake/snowflake-arctic-embed-xs" } }));
+		const ctx = fakeCtx({ cwd: root });
+		await run("models", ctx);
+		const lines = notes(ctx).join("\n").split("\n");
+		const listed = EMBEDDING_MODELS.map((model) => lines.find((line) => line.includes(model.id)));
+		expect(listed.every((line) => line !== undefined)).toBe(true);
+		for (const [at, model] of EMBEDDING_MODELS.entries()) expect(listed[at]).toContain(`${model.mb} MB`);
+		expect(lines.filter((line) => line.includes("(in use)"))).toEqual([
+			expect.stringContaining("snowflake-arctic-embed-xs"),
+		]);
+		expect(lines.join("\n")).toContain("/settings set memory.embeddingModel <id>");
 	});
 });

@@ -1,5 +1,5 @@
 import path from "node:path";
-import { type Db, leases } from "../../../../../db/src/api.ts";
+import { type Db, isBusy, leases } from "../../../../../db/src/api.ts";
 import type { EditLog } from "../edits.ts";
 import { LEASE_MS } from "./limits.ts";
 import { canonicalIn, pathKey } from "./workspace.ts";
@@ -23,10 +23,18 @@ export class EditingLeases {
 	/** The checkout and its registered id, as the edit log knows them. */
 	private readonly edits: EditLog;
 	private readonly retireOwner: (owner: string, now: number) => boolean;
-	constructor(db: Db, edits: EditLog, retireOwner: (owner: string, now: number) => boolean) {
+	/** Runs work with no busy wait (`TeamStore.quick`). */
+	private readonly store: { quick<T>(work: () => T): T };
+	constructor(
+		db: Db,
+		edits: EditLog,
+		retireOwner: (owner: string, now: number) => boolean,
+		store: { quick<T>(work: () => T): T },
+	) {
 		this.db = db;
 		this.edits = edits;
 		this.retireOwner = retireOwner;
+		this.store = store;
 	}
 
 	private root: string | undefined;
@@ -57,6 +65,37 @@ export class EditingLeases {
 			now,
 			now + LEASE_MS,
 		);
+	}
+
+	/** Edits declared while another process held the write lock, by `owner\0file`: written by `flush`. */
+	private readonly pending = new Map<string, { owner: string; file: string }>();
+
+	/**
+	 * `declare` without waiting for another process's write lock: the edit already landed, so a busy database keeps the
+	 * declaration for the next `flush` (the store's heartbeat) instead of freezing the terminal. Other errors throw.
+	 */
+	declareWithoutWaiting(owner: string, file: string): void {
+		const key = `${owner}\0${file}`;
+		try {
+			this.store.quick(() => this.declare(owner, file));
+			this.pending.delete(key);
+		} catch (error) {
+			if (!isBusy(error)) throw error;
+			this.pending.set(key, { owner, file });
+		}
+	}
+
+	/** Writes the declarations a busy database deferred; one still busy stays for the next flush. */
+	flush(): void {
+		for (const [key, { owner, file }] of this.pending) {
+			try {
+				this.store.quick(() => this.declare(owner, file));
+			} catch (error) {
+				if (isBusy(error)) return;
+				throw error;
+			}
+			this.pending.delete(key);
+		}
 	}
 
 	/**

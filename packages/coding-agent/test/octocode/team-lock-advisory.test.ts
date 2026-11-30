@@ -150,12 +150,28 @@ describe("the reservation gate for package scripts", () => {
 				"cd a && yarn && echo ok",
 			]) {
 				const { verdict } = await run("s1", command);
-				expect(verdict, command).toMatchObject({ ask: expect.stringContaining("packages/a/src/x.ts") });
+				// One yes covers the session for this holder, and `full` runs it: a reason of its own, not a hook's per-call ask.
+				expect(verdict, command).toMatchObject({
+					ask: expect.stringContaining("packages/a/src/x.ts"),
+					askReason: "reservation.runner",
+					askGrant: { key: expect.any(String), reason: "reservation.runner" },
+				});
 				expect((verdict as { block?: boolean }).block).toBeUndefined();
 			}
 			for (const command of ["echo hi", "yarn --version", "git status", "env", "echo yarnish", "grep -r bash src"]) {
 				const { verdict } = await run("s2", command);
 				expect(verdict, command).toBeUndefined();
+			}
+			// Two holders: the grant names both, so a yes for one does not cover the other.
+			const third = await make();
+			try {
+				await third.fake.tools
+					.get("coordinate")
+					.execute("t", { action: "lock", paths: ["packages/c/z.ts"], reason: "r" }, undefined, undefined, third.ctx);
+				const both = (await run("s4", "yarn build")).verdict as { askGrant: { key: string } };
+				expect(both.askGrant.key.split(", ")).toHaveLength(2);
+			} finally {
+				await third.fake.emit("session_shutdown", {}, third.ctx);
 			}
 			// The holder's own run is not asked about.
 			const ownVerdict = await owner.reservationGate(
@@ -163,6 +179,27 @@ describe("the reservation gate for package scripts", () => {
 				owner.ctx,
 			);
 			expect(ownVerdict).toBeUndefined();
+			// A run of the holder's own subagent is not asked about either: the parent delegated those paths.
+			const parent = await make();
+			try {
+				await owner.fake.tools
+					.get("coordinate")
+					.execute("u", { action: "unlock", reason: "r" }, undefined, undefined, owner.ctx);
+				parent.team.join();
+				const reserved = await parent.team.childLeases.reserve({ id: "kid-1", role: "implementer", goal: "g" }, [
+					"packages/b/src/y.ts",
+				]);
+				expect(reserved.ok).toBe(true);
+				const childRun = await parent.reservationGate(
+					{ toolName: "bash", toolCallId: "p", input: { command: "yarn build" } } as never,
+					parent.ctx,
+				);
+				expect(childRun).toBeUndefined();
+				// Another agent still meets it.
+				expect((await run("s3", "yarn build")).verdict).toMatchObject({ askReason: "reservation.runner" });
+			} finally {
+				await parent.fake.emit("session_shutdown", {}, parent.ctx);
+			}
 		} finally {
 			await owner.fake.emit("session_shutdown", {}, owner.ctx);
 			await peer.fake.emit("session_shutdown", {}, peer.ctx);

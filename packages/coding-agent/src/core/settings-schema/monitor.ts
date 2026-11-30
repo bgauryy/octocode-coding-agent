@@ -16,6 +16,7 @@ export const MONITOR_DEFAULTS = {
 	idleAgentMinutes: 5,
 	stalledItemMinutes: 20,
 	idleItemGraceMinutes: 10,
+	repeatedWorkCalls: 5,
 } as const;
 
 /** How a pressure rule runs: `off` evaluates nothing, `shadow` records and publishes without waking and acts on nothing, `on` acts. */
@@ -99,6 +100,11 @@ export const MonitorSettingsProperties = {
 				idleAgentMinutes: number(
 					"Minutes a working agent may make no progress (no model reply or tool event) before the agent responsible for it is told, once per silence: a subagent's parent, or a main session itself (a note and a footer mark). Checked once a minute; an agent waiting on the user, its children or its jobs is excused, and nothing is stopped. 0 turns it off.",
 					MONITOR_DEFAULTS.idleAgentMinutes,
+					0,
+				),
+				repeatedWorkCalls: number(
+					"Times the same command shape may run in a main session before the agent is told, once per shape, to propose a reusable form to the user (a memory procedure, script, saved codemode block, skill or MCP tool). 0 turns it off.",
+					MONITOR_DEFAULTS.repeatedWorkCalls,
 					0,
 				),
 				stalledItemMinutes: number(

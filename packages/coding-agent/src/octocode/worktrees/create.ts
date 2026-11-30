@@ -20,6 +20,8 @@ export interface WorktreeInfo {
 	created: boolean;
 	/** What `.worktreeinclude` carried over (empty on reuse). */
 	include: IncludeResult;
+	/** Steps after creation that failed (trust record, include copy); the worktree itself exists. */
+	warnings?: string[];
 }
 
 /**
@@ -66,9 +68,28 @@ export async function ensureWorktree(cwd: string, name: string, ask?: WorktreeTr
 	} catch (error) {
 		throw new Error(`Could not create worktree "${name}": ${errorMessage(error)}`, { cause: error });
 	}
-	await recordTrust();
-	const include = await copyIncluded(repo.checkout, target);
-	return { name, main: repo.main, path: target, branch, created: true, include };
+	// The worktree exists now: a failing step is reported beside the success, not by failing the call.
+	const warnings: string[] = [];
+	try {
+		await recordTrust();
+	} catch (error) {
+		warnings.push(`could not record folder trust for ${target} (${errorMessage(error)})`);
+	}
+	let include: IncludeResult = none;
+	try {
+		include = await copyIncluded(repo.checkout, target);
+	} catch (error) {
+		warnings.push(`could not copy .worktreeinclude files (${errorMessage(error)})`);
+	}
+	return {
+		name,
+		main: repo.main,
+		path: target,
+		branch,
+		created: true,
+		include,
+		...(warnings.length ? { warnings } : {}),
+	};
 }
 
 /** One line saying what `ensureWorktree` did. */
@@ -76,5 +97,6 @@ export function describeWorktree(info: WorktreeInfo): string {
 	const verb = info.created ? "Created" : "Using existing";
 	const copied = info.include.copied.length;
 	const extra = copied > 0 ? `; copied ${copied} file${copied === 1 ? "" : "s"} from .worktreeinclude` : "";
-	return `${verb} worktree ${info.name} (${info.branch ? `branch ${info.branch}` : "detached HEAD"}) at ${info.path}${extra}`;
+	const warned = info.warnings?.length ? `; warning: ${info.warnings.join("; ")}` : "";
+	return `${verb} worktree ${info.name} (${info.branch ? `branch ${info.branch}` : "detached HEAD"}) at ${info.path}${extra}${warned}`;
 }

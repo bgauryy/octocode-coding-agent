@@ -91,6 +91,22 @@ export function calculateContextTokens(usage: Usage): number {
 	return usage.totalTokens || usage.input + usage.output + usage.cacheRead + usage.cacheWrite;
 }
 
+/**
+ * Serialized length of each tool call's arguments object. Streaming replaces `arguments` with a freshly parsed object
+ * and the loop validates a private copy, so an object's content does not change after it is first measured.
+ */
+const argumentChars = new WeakMap<object, number>();
+
+function toolCallArgumentChars(args: unknown): number {
+	if (typeof args !== "object" || args === null) return safeJsonStringify(args).length;
+	let chars = argumentChars.get(args);
+	if (chars === undefined) {
+		chars = safeJsonStringify(args).length;
+		argumentChars.set(args, chars);
+	}
+	return chars;
+}
+
 function safeJsonStringify(value: unknown): string {
 	try {
 		return JSON.stringify(value) ?? "undefined";
@@ -142,7 +158,7 @@ export function estimateMessageTokens(message: Message, model?: TokenModel): num
 		} else if (block.type === "thinking") {
 			chars += block.thinking.length;
 		} else if (block.type === "toolCall") {
-			chars += block.name.length + safeJsonStringify(block.arguments).length;
+			chars += block.name.length + toolCallArgumentChars(block.arguments);
 		} else if (block.type === "image" || block.type === "media") {
 			images++;
 		} else if (block.type === "resource") {

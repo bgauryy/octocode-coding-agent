@@ -15,6 +15,8 @@ export const CODEMODE_LIMITS = {
 	/** A longer line from the child ends its script: no tool argument or output is that large. */
 	maxLineChars: 32 * 1024 * 1024,
 	defaultTimeoutMs: 30_000,
+	/** A shorter `timeout_ms` is raised to this: the schema states the range, strict sampling cannot enforce a minimum. */
+	minTimeoutMs: 100,
 	maxTimeoutMs: 300_000,
 	/** QuickJS's own allocator limit. */
 	heapBytes: 64 * 1024 * 1024,

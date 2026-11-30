@@ -5,6 +5,8 @@ import { displayText, textResultDisplay } from "../../../render/display.ts";
 import { resultBlock, resultText } from "../../../render/tool.ts";
 import { timedTool, timingOf } from "../../../render/rows.ts";
 import { oneLine } from "../../../shared/text.ts";
+import { contextMessages } from "../../../shared/context-messages.ts";
+import { shownSkillBlocks } from "../../../shared/skill-blocks.ts";
 import { textResult } from "../../../shared/util.ts";
 import { SkillBatch, requestedSkills } from "../../../skill/batch.ts";
 import { batchDisplay, batchHeader, batchResult } from "../../../skill/batch-render.ts";
@@ -41,9 +43,18 @@ export function registerSkillTool(api: FeatureSetup, existing?: SkillCatalog): S
 				signal?.throwIfAborted();
 				const requests = requestedSkills(params);
 				if (requests.length === 0) throw new Error("skill needs the names of listed skills.");
-				const batch = SkillBatch.run(catalog, requests, { id: ctx.sessionManager.getSessionId(), cwd: ctx.cwd });
-				// Nothing loaded: the call fails, naming every refusal.
-				if (batch.loaded.length === 0) throw new Error(batch.text);
+				// The model's context starts at the last compaction, so a skill held there is still readable; one before it is not.
+				const inContext = new Set(
+					[...shownSkillBlocks(contextMessages(ctx).map((entry) => entry.message))].map((block) => block[2]),
+				);
+				const batch = SkillBatch.run(
+					catalog,
+					requests,
+					{ id: ctx.sessionManager.getSessionId(), cwd: ctx.cwd },
+					inContext,
+				);
+				// Nothing loaded or already held: the call fails, naming every refusal.
+				if (batch.loaded.length === 0 && batch.held.length === 0) throw new Error(batch.text);
 				return textResult(batch.text, batch.details);
 			},
 			display(input) {

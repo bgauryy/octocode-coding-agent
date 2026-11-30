@@ -67,20 +67,29 @@ export interface HeadlessOptions {
 	setup?: (paths: { root: string; cwd: string; home: string; outside: string }) => void;
 	/** Opt into AGENTS.md files or supply the complete skill fixture (`<name>/SKILL.md` under each folder). Omit skillPaths to use normal discovery. */
 	resources?: { contextFiles?: boolean; skillPaths?: string[] };
+	/**
+	 * A later session of an earlier one's repository, homes and database (that session's `root`): a new session, or the
+	 * earlier session's file reopened (`resume`, a `sessionFile` of a `persist` session), as `--resume` does.
+	 */
+	reuse?: { root: string; resume?: string };
+	/** Keep the session in a file under `<root>/sessions` (its `sessionFile`), so a later session can resume it. */
+	persist?: boolean;
 }
 
 export async function headless(options: HeadlessOptions = {}) {
-	const root = fs.realpathSync(tmp("octocode-e2e-behavior-"));
+	const root = options.reuse?.root ?? fs.realpathSync(tmp("octocode-e2e-behavior-"));
 	const cwd = path.join(root, "project");
 	const home = path.join(root, "home");
 	const outside = path.join(root, "outside");
-	for (const dir of [cwd, home, outside]) fs.mkdirSync(dir, { recursive: true });
-	fs.mkdirSync(path.join(cwd, ".octocode"), { recursive: true });
-	fs.writeFileSync(path.join(cwd, ".octocode", "settings.json"), "{}");
-	fs.writeFileSync(path.join(cwd, "app.ts"), "export const answer = 41;\n");
-	const git = (...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" });
-	git("init", "-q", "-b", "main");
-	git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "init");
+	if (!options.reuse) {
+		for (const dir of [cwd, home, outside]) fs.mkdirSync(dir, { recursive: true });
+		fs.mkdirSync(path.join(cwd, ".octocode"), { recursive: true });
+		fs.writeFileSync(path.join(cwd, ".octocode", "settings.json"), "{}");
+		fs.writeFileSync(path.join(cwd, "app.ts"), "export const answer = 41;\n");
+		const git = (...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" });
+		git("init", "-q", "-b", "main");
+		git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "init");
+	}
 	options.setup?.({ root, cwd, home, outside });
 
 	// The extension reads the environment when the session starts: change the same object, never replace it.
@@ -127,12 +136,17 @@ export async function headless(options: HeadlessOptions = {}) {
 		...(options.resources?.skillPaths ? { noSkills: true, additionalSkillPaths: options.resources.skillPaths } : {}),
 	});
 	await resourceLoader.reload();
+	const sessionDir = path.join(root, "sessions");
 	const { session } = await createTestSession({
 		cwd,
 		agentDir: path.join(root, "agent"),
 		resourceLoader,
 		settingsManager,
-		sessionManager: SessionManager.inMemory(cwd),
+		sessionManager: options.reuse?.resume
+			? SessionManager.open(options.reuse.resume, sessionDir)
+			: options.persist
+				? SessionManager.create(cwd, sessionDir)
+				: SessionManager.inMemory(cwd),
 	});
 	sessions.push(session);
 	await session.bindFeatures({ mode: "json", shutdownHandler: () => undefined } as never);
@@ -157,6 +171,18 @@ export async function headless(options: HeadlessOptions = {}) {
 		await session.prompt(prompt);
 		return turns.slice(start);
 	};
+	/** Compacts now, the summary call answered with `summary`; returns the requests the compaction made. */
+	const compact = async (summary: string) => {
+		const asked: TranscriptContext[] = [];
+		faux.setResponses(
+			Array.from({ length: 4 }, (): Reply => (context) => {
+				asked.push(context);
+				return fauxAssistantMessage(summary);
+			}),
+		);
+		await session.compact();
+		return asked;
+	};
 	/** The permission audit entries this session recorded. */
 	const audit = () =>
 		session.sessionManager
@@ -166,5 +192,5 @@ export async function headless(options: HeadlessOptions = {}) {
 					? [entry.data as { action: string; allowed: boolean; via: string; mode: string }]
 					: [],
 			);
-	return { root, cwd, home, outside, run, session, audit, contexts, requestOptions };
+	return { root, cwd, home, outside, run, compact, session, audit, contexts, requestOptions };
 }

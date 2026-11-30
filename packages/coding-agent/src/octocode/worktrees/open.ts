@@ -56,8 +56,14 @@ export async function openInTmux(
 		say(ctx, `Could not open a tmux ${placement.placement} (${errorMessage(error)}). Run: ${run}`, "warning");
 		return;
 	}
-	if (deps.opener) recordTmuxOpening(opened.id, deps.opener(), { env, db: deps.openings });
 	say(ctx, `Opened Octocode in tmux ${opened.placement} ${opened.id} (${run})`);
+	if (deps.opener) {
+		try {
+			recordTmuxOpening(opened.id, deps.opener(), { env, db: deps.openings });
+		} catch (error) {
+			say(ctx, `Opened, but could not record who opened it (${errorMessage(error)}).`, "warning");
+		}
+	}
 }
 
 /** `window`, `pane`, `pane right` or `pane down` → the placement; undefined when the words are anything else. */

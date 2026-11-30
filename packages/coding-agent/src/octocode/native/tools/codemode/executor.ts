@@ -34,6 +34,36 @@ const PRELUDE = `(() => {
 	const request = (name, args) => call(name, JSON.stringify(args === undefined ? {} : args));
 	const tools = {};
 	for (const name of names) tools[name] = (args) => request(name, args);
+	// An unknown name fails with the likely tool and the full list, not a bare "not a function".
+	const guarded = new Proxy(Object.freeze(tools), {
+		get(target, key) {
+			if (typeof key !== "string" || key in target || key === "then") return target[key];
+			const lower = key.toLowerCase();
+			const near = names.filter((name) => name.toLowerCase().split("__").pop() === lower || name.toLowerCase().includes(lower));
+			return () => {
+				throw new Error("tools." + key + " does not exist" + (near.length ? "; did you mean tools." + near[0] + "?" : "") + " Callable: " + names.join(", "));
+			};
+		},
+	});
+	// An MCP tool answers {content:[{text}]}: json() unwraps it to the parsed JSON, or the text when it is not JSON.
+	const json = (result) => {
+		const text = typeof result === "string" ? result
+			: Array.isArray(result?.content) ? result.content.map((block) => block?.text ?? "").join("\\n") : undefined;
+		if (text === undefined) return result;
+		try { return JSON.parse(text); } catch { return text; }
+	};
+	// Calls a paged tool, then follows its next.input.cursor up to max pages; returns the parsed pages.
+	const paged = async (name, args = {}, max = 10) => {
+		const pages = [];
+		let next = args;
+		for (let i = 0; i < max && next; i++) {
+			const page = json(await guarded[name](next));
+			pages.push(page);
+			const cursor = page?.next?.input?.cursor;
+			next = cursor ? { cursor } : undefined;
+		}
+		return pages;
+	};
 	const fs = Object.freeze({
 		read: (path) => request("fs.read", { path: String(path) }),
 		readJson: async (path) => JSON.parse(await request("fs.read", { path: String(path) })),
@@ -41,7 +71,12 @@ const PRELUDE = `(() => {
 		exists: (path) => request("fs.exists", { path: String(path) }),
 	});
 	Object.defineProperties(globalThis, {
-		tools: { value: Object.freeze(tools) },
+		tools: { value: guarded },
+		json: { value: json },
+		paged: { value: paged },
+		describe: { value: (name) => request("meta.describe", { name: String(name) }) },
+		search: { value: (query) => request("meta.search", { query: String(query) }) },
+		blocks: { value: () => request("meta.blocks", {}) },
 		ALL_TOOLS: { value: Object.freeze([...names]) },
 		fs: { value: fs },
 		print: { value: print },

@@ -27,6 +27,7 @@ flowchart LR
 | [Backlog and archive](backlog-and-archive.md) | Track work items; read and profile earlier sessions                                      |
 | [Monitoring](monitoring.md)                   | Watch activity, jobs, notifications, load, cost and logs                                 |
 | [Glossary](GLOSSARY.md)                       | Look up coordinator, subagent, team, worktree agent and other terms                      |
+| [Codemode](codemode.md)                       | Run one script that calls many tools and keeps only what it prints                       |
 | [Memory](memory.md)                           | Keep notes that later sessions reuse                                                     |
 | [Troubleshooting](troubleshooting.md)         | Fix install, sign-in, trust, rate-limit, VS Code and Windows problems                    |
 

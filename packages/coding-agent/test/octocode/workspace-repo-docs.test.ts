@@ -57,7 +57,7 @@ function repo(): { root: string; outside: string } {
 async function call(root: string, route: string, trusted: boolean) {
 	let answer: { status: number; body: any } | undefined;
 	const handled = await handleDocsRequest(
-		{ method: "GET" } as IncomingMessage,
+		{ method: "GET", headers: {} } as IncomingMessage,
 		new URL(route, "http://127.0.0.1"),
 		root,
 		(status, body) => (answer = { status, body }),

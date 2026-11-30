@@ -249,7 +249,8 @@ describe("backlog html page", () => {
 		expect(script).toContain("JSON.parse");
 		expect(script).toContain("getElementById");
 		// Every view and the deep link are present.
-		for (const view of ["Board", "Table", "Tree", "Attention", "hashchange", "idleMs", "assigneeLive"])
+		// "Needs attention" is the board's filter of stale and idle items (it replaced an Attention view).
+		for (const view of ["Board", "Table", "Tree", "Needs attention", "hashchange", "idleMs", "assigneeLive"])
 			expect(script, view).toContain(view);
 	});
 });

@@ -23,7 +23,7 @@ import { readMemoryFile } from "./writer.ts";
  * The `memory` system-prompt section: the global MEMORY.md, then the repository's, in the session tier after
  * `project_context`. It is read when a session's first request is built and kept for the session, so the cached prefix
  * stays byte-identical while the files change; a compaction, which rebuilds the messages anyway, reads them again and
- * takes the new text only when a file changed.
+ * takes the new text only when a file, or the set of files the settings name, changed.
  */
 
 export const MEMORY_SECTION = "memory";
@@ -100,9 +100,19 @@ interface Snapshot {
 }
 
 /**
+ * Whether `next` differs from `current`: another set of files (`memory.file` or `memory.subagents` changed, a checkout
+ * became trusted) or a file whose text changed.
+ */
+const filesChanged = (current: Snapshot, next: Snapshot): boolean =>
+	next.files.length !== current.files.length ||
+	next.files.some(
+		(file, index) => file.ref.path !== current.files[index]?.ref.path || file.sha !== current.files[index]?.sha,
+	);
+
+/**
  * Keeps the `memory` section of each session: read at its first request, frozen, and read again after a compaction,
- * replaced only when a file's SHA changed. A main session with a screen is told about lines left out whenever a
- * snapshot is taken into use.
+ * replaced only when a file's SHA or the set of files changed (`filesChanged`). A main session with a screen is told
+ * about lines left out whenever a snapshot is taken into use.
  */
 export function registerMemorySection(
 	api: Pick<FeatureSetup, "bus" | "settings">,
@@ -149,7 +159,7 @@ export function registerMemorySection(
 		const current = snapshot;
 		if (!current || current.session !== ctx.sessionManager.getSessionId()) return;
 		const next = await take(ctx);
-		if (next.files.some((file, index) => file.sha !== current.files[index]?.sha)) adopt(next, ctx);
+		if (filesChanged(current, next)) adopt(next, ctx);
 	});
 
 	// What the session's prompt already carries, so recall from the database does not send it again.

@@ -13,14 +13,15 @@ For a read-only review, go directly to [verification](references/verification.md
 
 ## Choose the smallest useful change
 
-| Need                                                       | Prefer                                                                                                            |
-| ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| Existing tool or skill already solves it                   | Reuse it; explain the route.                                                                                      |
-| Repeatable instructions, decisions or repository knowledge | A custom skill; use octocode-skills before authoring or refining it.                                              |
-| Deterministic repeated operation                           | An existing script or command; add MCP only when a typed, discoverable tool interface earns its maintenance cost. |
-| Reusable executable operations across sessions or agents   | A local MCP server, with a companion skill only when a workflow needs guidance beyond its tool contract.          |
-| An existing capability is wrong, redundant or obsolete     | Propose refinement, consolidation, disabling or removal with affected consumers and rollback.                     |
-| A single task or a timed job                               | Complete the task or use the existing scheduler; recurrence alone does not justify a server.                      |
+| Need                                                                   | Prefer                                                                                                                                                                                                                                                         |
+| ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Existing tool or skill already solves it                               | Reuse it; explain the route.                                                                                                                                                                                                                                   |
+| Repeatable instructions, decisions or repository knowledge             | A custom skill; use octocode-skills before authoring or refining it.                                                                                                                                                                                           |
+| A repeated multi-tool lookup or filter inside one session or workspace | A saved codemode block: run the script with `codemode` `save_as` and `description`, reuse it with `use`; `blocks()` lists them. Kept in `.octocode/agent/codemods/`; promote to a skill or MCP tool only when other agents or sessions need a typed interface. |
+| Deterministic repeated operation                                       | An existing script or command; add MCP only when a typed, discoverable tool interface earns its maintenance cost.                                                                                                                                              |
+| Reusable executable operations across sessions or agents               | A local MCP server, with a companion skill only when a workflow needs guidance beyond its tool contract.                                                                                                                                                       |
+| An existing capability is wrong, redundant or obsolete                 | Propose refinement, consolidation, disabling or removal with affected consumers and rollback.                                                                                                                                                                  |
+| A single task or a timed job                                           | Complete the task or use the existing scheduler; recurrence alone does not justify a server.                                                                                                                                                                   |
 
 ## Plan and apply a change
 

@@ -128,7 +128,7 @@ describe("MCP tools declared for a user-owned server", () => {
 		"declares every tool the server lists directly in the %s session, with no tool_search",
 		async (role) => {
 			const declared = await declaredTools(role, fixture());
-			expect(declared).not.toContain("codemode");
+			// Declared by their own names, not behind a search tool (the native `codemode` tool sits beside them).
 			expect(declared).not.toContain("tool_search");
 			expect(ownTools(declared)).toEqual(expect.arrayContaining(FIXTURE_TOOLS));
 		},

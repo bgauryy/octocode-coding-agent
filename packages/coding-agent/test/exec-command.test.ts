@@ -20,7 +20,30 @@ describe.skipIf(process.platform === "win32")("execCommand", () => {
 			node("console.log('out'); console.error('err'); process.exit(3)"),
 			process.cwd(),
 		);
-		expect(result).toEqual({ stdout: "out\n", stderr: "err\n", code: 3, killed: false });
+		expect(result).toEqual({ stdout: "out\n", stderr: "err\n", code: 3, killed: false, truncated: false });
+	});
+
+	it("caps each stream: stdout keeps its head, stderr its tail, no character is split", async () => {
+		const result = await execCommand(
+			process.execPath,
+			node("process.stdout.write('héllo'.repeat(100)); process.stderr.write('a'.repeat(50) + 'é'.repeat(50) + 'END')"),
+			process.cwd(),
+			{ maxBytes: 8 },
+		);
+		expect(result.truncated).toBe(true);
+		// 'héllo' is 6 bytes: 8 bytes end inside the next 'é', which is dropped whole.
+		expect(result.stdout).toBe("hélloh");
+		expect(result.stderr.endsWith("END")).toBe(true);
+		expect(result.stderr).not.toContain("\uFFFD");
+		expect(Buffer.byteLength(result.stderr)).toBeLessThanOrEqual(8);
+		expect(result.stdout).not.toContain("\uFFFD");
+	});
+
+	it("does not flag output within the cap", async () => {
+		const result = await execCommand(process.execPath, node("process.stdout.write('abcd')"), process.cwd(), {
+			maxBytes: 4,
+		});
+		expect(result).toMatchObject({ stdout: "abcd", truncated: false });
 	});
 
 	it("keeps why a command could not start", async () => {

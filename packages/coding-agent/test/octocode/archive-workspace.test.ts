@@ -289,6 +289,29 @@ it("uses the full memory index and summary corpus for keyword search, including 
 	expect(found.text).toMatch(/^sessions with a compaction: 1 match in 1 record searched/);
 });
 
+it("shows a compaction search hit around its match, in a short excerpt, and few hits by default", async () => {
+	const db = sharedAgentDb();
+	const filler = "## Goal\nLong background prose about unrelated planning. ".repeat(40);
+	for (let i = 0; i < 12; i++)
+		saveCompaction(
+			db,
+			root,
+			"session-a",
+			{ ...entry, id: `wide-${i}`, summary: `${filler}\nThe deploy token rotates at zq-needle-${i}.\n${filler}` },
+			{ detail: null },
+		);
+	const found = await readRecords(root, { source: "compactions", op: "search", query: "zq-needle" });
+	expect(found.text).toContain("zq-needle-");
+	expect(found.hits).toBeLessThanOrEqual(5);
+	const perHit = found.text.length / found.hits;
+	expect(perHit).toBeLessThan(450);
+	const one = await readRecords(root, { source: "compactions", op: "search", query: "zq-needle-11", limit: 1 });
+	expect(one.text).toContain("zq-needle-11");
+	// An explicit limit still returns that many.
+	const ten = await readRecords(root, { source: "compactions", op: "search", query: "zq-needle", limit: 10 });
+	expect(ten.hits).toBe(10);
+});
+
 it("repairs archive files in their workspace when another home or workspace is active", async () => {
 	const db = sharedAgentDb();
 	const env = { ...process.env, OCTOCODE_HOME: path.join(root, "alternate-home"), OCTOCODE_CLEANUP_DAYS: "1" };

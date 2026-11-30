@@ -70,6 +70,13 @@ describe("a stale version refusal explains the change", () => {
 			(e: Error) => e.message,
 		);
 		expect(planned).toContain(`Retry with version ${now}.`);
+		// Adding steps to a stale version says what changed too, not only "get it, then retry".
+		const steps = await call({ op: "edit", items: [{ id: "B1", steps: ["Check it"], version: stale }] }).catch(
+			(e: Error) => e.message,
+		);
+		expect(steps).toContain(`Since version ${stale}`);
+		expect(steps).toContain(`Retry with version ${now}.`);
+		expect(store().tasks.list({ item: "B1" })).toHaveLength(0);
 	});
 
 	it("caps the list at the latest eight entries", async () => {

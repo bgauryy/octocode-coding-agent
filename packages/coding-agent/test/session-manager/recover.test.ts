@@ -58,6 +58,19 @@ describe("session repair after a torn final record", () => {
 		expect(() => manager.appendMessage({ role: "user", content: "z", timestamp: 5 })).not.toThrow();
 	});
 
+	it("keeps a complete final record that only lacks its newline", () => {
+		const { file, intact } = tornSession();
+		writeFileSync(
+			file,
+			`${intact}{"type":"custom","customType":"x","id":"whole","parentId":null,"timestamp":"2026-01-01T00:00:00Z"}`,
+		);
+		const repair = repairSessionFile(file);
+		expect(repair).toMatchObject({ file, removedBytes: 0 });
+		const after = readFileSync(file, "utf8");
+		expect(after.endsWith('"whole","parentId":null,"timestamp":"2026-01-01T00:00:00Z"}\n')).toBe(true);
+		expect(after.startsWith(intact)).toBe(true);
+	});
+
 	it("does nothing when the tail is complete, and never overwrites an earlier backup", () => {
 		const { file, intact } = tornSession();
 		expect(repairSessionFile(file)?.backup).toBe(`${file}.bak`);

@@ -155,7 +155,13 @@ export async function releasePendingReports(reports: readonly Report[]): Promise
 	for (const report of reports) {
 		const claim = claims.get(report);
 		if (!claim) continue;
-		await fsp.rename(claim.claim, claim.file);
+		// Each claim goes back on its own: one that vanished meanwhile must not leave the others held.
+		try {
+			await fsp.rename(claim.claim, claim.file);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+				process.stderr.write(`Could not release a saved subagent report claim: ${claim.claim}\n`);
+		}
 		claims.delete(report);
 	}
 }

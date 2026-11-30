@@ -35,6 +35,8 @@ export async function rejectTrackedWorkspaceState(cwd: string, tree: string): Pr
 }
 
 const DEFAULT_MAX_BUFFER = 16 * 1024 * 1024;
+/** Deadline of a call that names none: long enough for a local merge or worktree add, short of a stalled command. */
+const DEFAULT_TIMEOUT_MS = 120_000;
 
 export interface GitOptions {
 	/** Variables added to the process environment (e.g. `GIT_INDEX_FILE`, `GIT_OPTIONAL_LOCKS`). */
@@ -72,16 +74,18 @@ export class GitError extends Error {
 }
 
 /**
- * Runs `git args` in `cwd` with no terminal prompt (`GIT_TERMINAL_PROMPT=0`), the fsmonitor hook off and a 16 MB output buffer. Resolves to
- * stdout without trailing whitespace; rejects with a `GitError`.
+ * Runs `git args` in `cwd` with no terminal prompt (`GIT_TERMINAL_PROMPT=0`), no optional lock (a read such as `status`
+ * never holds `index.lock` against the user's own git), the fsmonitor hook off, a 16 MB output buffer and a deadline
+ * (`DEFAULT_TIMEOUT_MS` unless `timeoutMs` names one). Resolves to stdout without trailing whitespace; rejects with a `GitError`.
  */
 export async function git(cwd: string, args: readonly string[], options: GitOptions = {}): Promise<string> {
 	try {
 		const { stdout } = await execFileAsync("git", [...NO_FSMONITOR, ...args], {
 			cwd,
 			maxBuffer: options.maxBuffer ?? DEFAULT_MAX_BUFFER,
-			env: { ...process.env, ...options.env, GIT_TERMINAL_PROMPT: "0" },
-			...(options.timeoutMs ? { timeout: options.timeoutMs } : {}),
+			env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", ...options.env, GIT_TERMINAL_PROMPT: "0" },
+			// 0 or no deadline: the default, never an unbounded call.
+			timeout: options.timeoutMs !== undefined && options.timeoutMs > 0 ? options.timeoutMs : DEFAULT_TIMEOUT_MS,
 			...(options.signal ? { signal: options.signal } : {}),
 			windowsHide: true,
 		});

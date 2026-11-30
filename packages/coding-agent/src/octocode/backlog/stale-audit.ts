@@ -16,6 +16,16 @@ const brief = (value: unknown, width: number) =>
 
 type Row = { at: number; text: string };
 
+/**
+ * The refusal of a write that named `version` of an item now at `current`: what changed since, so the caller can retry
+ * without a `get`; without a version (a conflict the caller did not pin) only where to read it.
+ */
+export function staleConflict(backlog: Backlog, current: Item, version: number | undefined): string {
+	const audit = version === undefined ? "" : staleAudit(backlog, current, version);
+	const head = `${current.ref} changed elsewhere (now version ${current.version})`;
+	return audit ? `${head}.${audit}` : `${head}: get it, then retry.`;
+}
+
 function changeRow(event: BacklogAudit): Row | undefined {
 	const before = event.before as Record<string, unknown> | null;
 	const after = event.after as Record<string, unknown> | null;
@@ -33,7 +43,7 @@ function changeRow(event: BacklogAudit): Row | undefined {
  * caller's version (audit rows of the item whose version is newer, and the newest notes for the versions they leave
  * unexplained, QA verdicts included), the newest few, so the caller can retry without a `get`.
  */
-export function staleAudit(backlog: Backlog, current: Item, version: number): string {
+function staleAudit(backlog: Backlog, current: Item, version: number): string {
 	const { store } = backlog;
 	const events = store.audit(current.ref, 100).filter((event) => {
 		const stamp = (event.after as { version?: unknown } | null)?.version;

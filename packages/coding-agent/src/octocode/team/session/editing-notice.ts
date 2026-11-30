@@ -31,7 +31,7 @@ export function declareEditing(host: ReservationHost, absolute: string): string 
 	const me = host.me();
 	if (!me) return undefined;
 	try {
-		host.store().editing.declare(me.id, absolute);
+		host.store().editing.declareWithoutWaiting(me.id, absolute);
 		return undefined;
 	} catch (error) {
 		return `Could not record that this session edits ${absolute}: ${dbFailure(error)}.`;

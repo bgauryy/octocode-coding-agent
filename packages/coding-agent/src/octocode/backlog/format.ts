@@ -55,6 +55,15 @@ export function itemLine(item: Item, self?: string, parents?: ReadonlySet<string
 	return `${itemHead(item)} ${visibleControls(item.title)}${tags}${parent}${fromText(item)}${waitText(item, marks)}${holder(item, self, parents)}${workers}${stale}`;
 }
 
+/**
+ * A write's reply: the head, the version a later write's `version` needs, and what the store resolved (the parent, the
+ * origin); not the title and tags the caller just sent.
+ */
+export function writtenLine(item: Item): string {
+	const parent = item.parentId ? ` ⊂${item.parentId}` : "";
+	return `${itemHead(item)} v${item.version}${parent}${fromText(item)}`;
+}
+
 /** `B14 [ongoing p1 bug]`: the ref, state, priority and type (unless feature) every item line opens with. */
 export function itemHead(item: Item): string {
 	const type = item.type === "feature" ? "" : ` ${item.type}`;

@@ -1,4 +1,6 @@
 import type { FeatureContext, ToolCallEvent, ToolCallEventResult } from "../../core/features/index.ts";
+import type { AskReason } from "./mode.ts";
+import type { SourceGrant } from "./request.ts";
 
 /**
  * The order in which a tool call is judged: two ordered, named step tables. The first step that decides wins; a step
@@ -8,7 +10,16 @@ import type { FeatureContext, ToolCallEvent, ToolCallEventResult } from "../../c
  */
 
 /** A gate's result: a block, or an `ask` a later gate turns into a question (PreToolUse `permissionDecision: "ask"`). */
-export type GateVerdict = ToolCallEventResult & { ask?: string; rewritten?: true };
+/**
+ * `ask` is a step's request for a person's yes: a hook's per-call ask unless the step names its own `askReason`, with
+ * an `askGrant` a yes can remember for the session.
+ */
+export type GateVerdict = ToolCallEventResult & {
+	ask?: string;
+	askReason?: AskReason;
+	askGrant?: SourceGrant;
+	rewritten?: true;
+};
 
 export type Gate = (event: ToolCallEvent, ctx: FeatureContext, prior?: GateVerdict) => Promise<GateVerdict | undefined>;
 
@@ -75,7 +86,7 @@ export async function judge(
 			const reserved = await options.audited(options.invariants)(event, ctx);
 			if (reserved?.block) return reserved;
 		}
-		if (verdict?.ask) prior = { ask: verdict.ask };
+		if (verdict?.ask) prior = { ask: verdict.ask, askReason: verdict.askReason, askGrant: verdict.askGrant };
 	}
 	return undefined;
 }

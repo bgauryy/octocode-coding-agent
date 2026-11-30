@@ -89,7 +89,7 @@ describe("backlog add by a subagent", () => {
 		expect(store.add({ ...finished, title: "Stored", createdBy: `agent:${actor.id}` }, actor).state).toBe("backlog");
 		expect(
 			await child.call("backlog", { op: "add", items: [{ title: "Follow-up", ...READY, state: "todo" }] }),
-		).toMatch(/^Added B2 \[backlog p2\] Follow-up/);
+		).toMatch(/^Added B2 \[backlog p2\] v1/);
 	});
 });
 

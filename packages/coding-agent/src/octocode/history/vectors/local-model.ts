@@ -56,7 +56,8 @@ export async function embedLocal(
 ): Promise<Float32Array[]> {
 	const extractor = await load(model, cacheDir, loadRuntime);
 	const traits = traitsOf(model);
-	const input = texts.map((text) => (kind === "query" ? `${traits.queryPrefix}${text}` : text));
+	const prefix = kind === "query" ? traits.queryPrefix : traits.passagePrefix;
+	const input = texts.map((text) => `${prefix}${text}`);
 	const out = await extractor(input, { pooling: traits.pooling, normalize: true });
 	const dim = out.dims[out.dims.length - 1];
 	return input.map((_, at) => out.data.slice(at * dim, (at + 1) * dim));

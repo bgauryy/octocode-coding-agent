@@ -92,6 +92,28 @@ describe("the memory prompt section", () => {
 		expect(await sectionFor(false, process.env, { memory: { file: false } })).toBe("");
 	});
 
+	it("leaves the files out after a compaction once memory.file is turned off, and takes them back when it is on", async () => {
+		writeWorkspace("## Decisions\n- The TUI stays the default renderer (user 2026-11-18)\n");
+		const settings: Record<string, unknown> = {};
+		const fake = fakeHost(settings);
+		registerMemorySection(fake.api, { isSubagent: false });
+		const ctx = fakeCtx({ cwd });
+		const sectionNow = async () => {
+			const event = startEvent();
+			await fake.fire("before_agent_start", event, ctx);
+			return event.systemPromptOptions.sections[MEMORY_SECTION] ?? "";
+		};
+		expect(await sectionNow()).toContain("The TUI stays the default renderer");
+		settings.memory = { file: false };
+		// The session's text stays as it was until a compaction rebuilds the messages.
+		expect(await sectionNow()).toContain("The TUI stays the default renderer");
+		await fake.fire("session_compact", { willRetry: false }, ctx);
+		expect(await sectionNow()).toBe("");
+		settings.memory = { file: true };
+		await fake.fire("session_compact", { willRetry: false }, ctx);
+		expect(await sectionNow()).toContain("The TUI stays the default renderer");
+	});
+
 	it("reads the workspace file at .octocode/agent/MEMORY.md", async () => {
 		const ref = workspaceMemoryFile(cwd);
 		expect(ref.path).toBe(path.join(ref.root, ".octocode", "agent", "MEMORY.md"));

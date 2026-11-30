@@ -66,7 +66,12 @@ export interface HeadlessTurnInput {
 	onActivity(line: string): void;
 	onStart?(pid: number): void;
 	awake(): void;
+	/** How long a CLI that has sent its final turn may stay running before its tree is stopped (default `EXIT_GRACE_MS`). */
+	exitGraceMs?: number;
 }
+
+/** A CLI that sent its final turn and does not exit within this is stopped; its parsed reply stands. */
+const EXIT_GRACE_MS = 5_000;
 
 /** The most of stderr kept for a failure message: the tail says why it exited. */
 const STDERR_TAIL = 8 * 1024;
@@ -161,6 +166,7 @@ async function runHeadlessTurn(
 	const descendants = pollDescendants(child.pid);
 	let closing: Promise<void> | undefined;
 	let onAbort: (() => void) | undefined;
+	let grace: NodeJS.Timeout | undefined;
 	try {
 		return await new Promise<HeadlessReply>((resolve, reject) => {
 			onAbort = () => reject(abortError(input.signal));
@@ -193,8 +199,18 @@ async function runHeadlessTurn(
 				// Readings turn frequent, and one more runs before the input closes, so the CLI's late helpers are known when it exits.
 				descendants.hurry();
 				closing = descendants.snapshot().then(() => void child.stdin.end());
+				// A CLI that stays up after its final turn must not hold the finished reply until the idle limit.
+				grace = setTimeout(() => {
+					try {
+						resolve(parser.reply(0, stderr));
+					} catch (error) {
+						reject(error);
+					}
+				}, input.exitGraceMs ?? EXIT_GRACE_MS);
+				grace.unref();
 			});
 			child.once("close", (code) => {
+				clearTimeout(grace);
 				try {
 					resolve(parser.reply(code, stderr));
 				} catch (error) {
@@ -203,6 +219,7 @@ async function runHeadlessTurn(
 			});
 		});
 	} finally {
+		clearTimeout(grace);
 		if (onAbort) input.signal.removeEventListener("abort", onAbort);
 		await stopTree(child.pid, KILL_GRACE_MS, await descendants.stop());
 		child.stdin.destroy();

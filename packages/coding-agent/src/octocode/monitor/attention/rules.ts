@@ -29,6 +29,7 @@ export const ATTENTION_RULES = [
 	{ id: "gpu", trigger: "machine sample", delivery: "wake or ledger", settings: ["monitor.gpuPercent"] },
 	{ id: "job", trigger: "machine sample", delivery: "wake", settings: ["monitor.stuckJobMinutes"] },
 	{ id: "context", trigger: "turn end", delivery: "note", settings: ["monitor.contextBands"] },
+	{ id: "repeated-work", trigger: "turn end", delivery: "note", settings: ["monitor.repeatedWorkCalls"] },
 	{
 		id: "check-in",
 		trigger: "between a child's steps",

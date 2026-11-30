@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { privateDir } from "../../common/src/file-mode.ts";
-import { beginImmediate, loadSqlite } from "./sqlite.ts";
+import { beginImmediate, loadSqlite, threadBusyMs } from "./sqlite.ts";
 import * as agentEvents from "./queries/agent-events.ts";
 import { AgentDbError, COORDINATION_FILE, type FileKind, prepareSchema, WORKSPACE_FILE } from "./schema.ts";
 import * as meta from "./queries/meta.ts";
@@ -326,7 +326,8 @@ function connect(
 		db.exec(`PRAGMA busy_timeout=${waitMs}; PRAGMA foreign_keys=ON;`);
 		const { fts } = prepareSchema(db, target, transaction, kind, takesStep);
 		db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;");
-		if (waitMs !== 5000) db.exec("PRAGMA busy_timeout=5000");
+		// Opening and migrating waited `waitMs`; statements from here on wait at most a frame on the main thread.
+		db.exec(`PRAGMA busy_timeout=${threadBusyMs(5000)}`);
 		tighten(target);
 		let open = true;
 		return {
