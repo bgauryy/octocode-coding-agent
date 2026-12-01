@@ -1,11 +1,14 @@
 import { randomUUID } from "node:crypto";
 import type {
+	ApplicationCommand,
+	ApplicationConnection,
 	ApplicationCursor,
 	ApplicationEvent,
 	ApplicationFrame,
+	ApplicationReceipt,
 	ApplicationSnapshot,
 } from "@octocodeai/octocode-contracts";
-import { createApplicationFrame, createFrameQueue, type ApplicationFramePayload, type ReplayBuffer } from "./frames.ts";
+import { createApplicationFrame, createFrameQueue, ReplayBuffer, type ApplicationFramePayload } from "./frames.ts";
 import { ApplicationWire, type StreamHint } from "./wire.ts";
 
 /** The frames one application service broadcasts: cursor (epoch and sequence), the replay buffer it fills, wire encoding and connected sinks. */
@@ -23,7 +26,7 @@ export class ApplicationFrameStream {
 	private readonly sessionId: () => string;
 	private readonly replay: ReplayBuffer;
 
-	constructor(sessionId: () => string, replay: ReplayBuffer) {
+	constructor(sessionId: () => string, replay: ReplayBuffer = new ReplayBuffer()) {
 		this.sessionId = sessionId;
 		this.replay = replay;
 	}
@@ -108,6 +111,25 @@ export class ApplicationFrameStream {
 		this.sinks.add(push);
 		this.closes.add(close);
 		return connection;
+	}
+
+	openConnection(options: {
+		cursor?: ApplicationCursor;
+		snapshot: () => ApplicationSnapshot;
+		isCurrentSession: () => boolean;
+		execute: (command: ApplicationCommand) => Promise<ApplicationReceipt>;
+	}): ApplicationConnection {
+		const connection = this.connect(options.cursor, options.snapshot);
+		const { close } = connection;
+		return {
+			[Symbol.asyncIterator]: () => connection.iterator,
+			close,
+			execute: (command) => {
+				if (connection.isClosed() || !options.isCurrentSession())
+					return Promise.reject(new Error("Connection closed or session changed"));
+				return options.execute(command);
+			},
+		};
 	}
 
 	closeConnections(): void {

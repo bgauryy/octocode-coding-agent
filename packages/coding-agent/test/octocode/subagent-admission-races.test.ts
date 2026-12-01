@@ -63,6 +63,8 @@ vi.mock("../../src/octocode/subagents/process/env.ts", async (original) => ({
 vi.mock("../../src/octocode/subagents/process/handoff-files.ts", () => ({
 	prepareChildResourceFiles: mocks.resources,
 	removeChildResourceFiles: mocks.removeResources,
+	prepareChildResourceFilesAsync: mocks.resources,
+	removeChildResourceFilesAsync: mocks.removeResources,
 }));
 
 function gate<T>() {

@@ -169,6 +169,7 @@ const CASES: Record<string, Case> = {
 			);
 		},
 	},
+	warnings: { args: "text", check: says(/No warnings\.|⚠|✗/) },
 	// Bare `/backlog` prints the board in the transcript and names how to open it in the terminal.
 	backlog: { check: says(/The backlog is empty\. Add an item: \/backlog add <title>[\s\S]*\/backlog tui/) },
 	// Terminal commands that open a picker or menu.

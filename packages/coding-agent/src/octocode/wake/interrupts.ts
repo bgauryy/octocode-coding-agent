@@ -15,6 +15,8 @@ export interface HeldSend {
 export const asRegular = (events: readonly AgentEvent[]): AgentEvent[] =>
 	events.map((event) => (event.kind === "agent.message" ? { ...event, interrupt: false } : event));
 
+const MAX_RELEASE_FAILURES = 3;
+
 /**
  * The stop an urgent send asks for, when no event loop is attached to make it: the session's own stop, the sends held
  * until the run it stopped has settled, and the signal that ends a wait at the end of that run.
@@ -25,6 +27,7 @@ export class Interrupts {
 	/** A step was running when the stop was asked for: only then do the held messages say one was stopped. */
 	private ranStep = false;
 	private waiting = new AbortController();
+	private failures = new WeakMap<HeldSend, number>();
 
 	/** The session whose run an urgent send may stop; the latest binding wins. */
 	bind(session: SessionStop): void {
@@ -69,7 +72,7 @@ export class Interrupts {
 
 	/**
 	 * Hands each held send to `deliver` in order, the last one asking for the turn the settle continues with; a throw keeps
-	 * that send and the ones behind it for the next try. True when an urgent send stopped the run and nothing is held any
+	 * that send and the ones behind it for the next try, up to three failures of one send, then it is rejected. True when an urgent send stopped the run and nothing is held any
 	 * more: also when the attached loop made the stop and holds the send itself, so the wait signal is reset either way.
 	 */
 	release(deliver: (send: HeldSend, stopped: boolean, last: boolean) => void): boolean {
@@ -82,7 +85,14 @@ export class Interrupts {
 			const send = this.held[0];
 			try {
 				deliver(send, this.ranStep, this.held.length === 1);
-			} catch {
+			} catch (error) {
+				// A send that keeps failing is given up on, so its sender is not left waiting for a receipt that cannot come.
+				const failures = (this.failures.get(send) ?? 0) + 1;
+				this.failures.set(send, failures);
+				if (failures >= MAX_RELEASE_FAILURES) {
+					this.held.shift();
+					send.done.reject(error);
+				}
 				return false;
 			}
 			this.held.shift();

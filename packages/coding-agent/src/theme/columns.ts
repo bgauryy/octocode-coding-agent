@@ -1,4 +1,8 @@
-import { padToWidth, truncateToWidth as truncateStyled, visibleWidth } from "@octocodeai/octocode-tui";
+import {
+	padToWidth,
+	truncateToWidth as truncateStyled,
+	visibleWidth,
+} from "@octocodeai/octocode-common/terminal-width";
 
 /**
  * Text laid out in columns for a width, shared by every command that prints a table or a label/value list as plain

@@ -1,5 +1,5 @@
 import { toolProgressFraction, toolProgressText, type ApplicationToolProgress } from "@octocodeai/octocode-contracts";
-import { Container, Spacer, Text, VisualLinePreview } from "@octocodeai/octocode-tui";
+import type { Container } from "../host/types.ts";
 import { visibleControls } from "@octocodeai/octocode-common/sanitize";
 import { hostRender, hostUi } from "../host.ts";
 import type { McpToolRenderers } from "../host/types.ts";
@@ -38,12 +38,12 @@ function progressMeter(progress: ApplicationToolProgress): string {
 
 /** The result row of an MCP tool: a progress meter while it runs, then its output (JSON coloured), previewed until expanded. */
 export const renderMcpResult: NonNullable<McpToolRenderers["renderResult"]> = (result, options, theme, context) => {
-	const component = (context.lastComponent as Container | undefined) ?? new Container();
+	const component = (context.lastComponent as Container | undefined) ?? hostUi().container();
 	component.clear();
 	// A running call that reports progress shows a meter; its text update says the same in words.
 	if (context.isPartial && result.progress) {
-		component.addChild(new Spacer(1));
-		component.addChild(new Text(theme.fg("muted", progressMeter(result.progress)), 0, 0));
+		component.addChild(hostUi().spacer(1));
+		component.addChild(hostUi().text(theme.fg("muted", progressMeter(result.progress)), 0, 0));
 		return component;
 	}
 	const output = hostRender().getTextOutput(result, context.showImages).trim();
@@ -63,22 +63,21 @@ export const renderMcpResult: NonNullable<McpToolRenderers["renderResult"]> = (r
 			.split("\n")
 			.map((line) => theme.fg(context.isError ? "error" : "toolOutput", line))
 			.join("\n");
-	component.addChild(new Spacer(1));
+	component.addChild(hostUi().spacer(1));
 	if (options.expanded) {
-		component.addChild(new Text(styled, 0, 0));
+		component.addChild(hostUi().text(styled, 0, 0));
 	} else {
 		// Limit wrapped lines, not logical ones: MCP results are often one long JSON line.
 		component.addChild(
-			new VisualLinePreview({
+			hostUi().linePreview({
 				text: styled,
 				maxVisualLines: OUTPUT_PREVIEW_LINES,
-				keep: "start",
 				formatHint: (hidden) =>
 					`${theme.fg("muted", `... (${hidden} more lines,`)} ${hostUi().keyHint("app.tools.expand", "to expand")}${theme.fg("muted", ")")}`,
 			}),
 		);
 		const fullOutputPath = (result.details as McpToolDetails | undefined)?.fullOutputPath;
-		if (fullOutputPath) component.addChild(new Text(theme.fg("muted", `Full output: ${fullOutputPath}`), 0, 0));
+		if (fullOutputPath) component.addChild(hostUi().text(theme.fg("muted", `Full output: ${fullOutputPath}`), 0, 0));
 	}
 	return component;
 };

@@ -135,8 +135,8 @@ export async function approveFetch(
 	let target: URL;
 	try {
 		target = new URL(url);
-	} catch {
-		return { private: false };
+	} catch (error) {
+		throw new Error(`cannot fetch "${url}": not a valid URL`, { cause: error });
 	}
 	// The host is resolved once for both checks, within the fetch's own time limit. The permission prompt waits on the
 	// user and is outside it.

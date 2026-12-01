@@ -1,4 +1,4 @@
-import { truncateToWidth, visibleWidth } from "@octocodeai/octocode-tui/text";
+import { truncateToWidth, visibleWidth } from "@octocodeai/octocode-tui";
 import type { Theme } from "../../../theme/theme.ts";
 
 export type FooterPaint = Pick<Theme, "fg" | "bold">;

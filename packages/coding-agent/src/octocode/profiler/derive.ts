@@ -36,6 +36,8 @@ const MINIMUM_CACHEABLE: Array<[RegExp, number]> = [
 	[/claude-(opus-5|fable-5|mythos-5|(opus|sonnet|haiku)-5[-.]5)/i, 512],
 	[/claude-(opus-4[-.][56]|haiku-4[-.]5)/i, 4096],
 	[/claude-(mythos-preview|opus-4[-.]7|3([-.]5)?-haiku|haiku-3)/i, 2048],
+	[/gemini-[34](?:$|[.-])/i, 4096],
+	[/gemini-2\.5(?:$|[.-])/i, 2048],
 ];
 
 export function minCacheableTokens(model: string): number {

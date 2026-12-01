@@ -33,7 +33,8 @@ function recordNotice(message: string, level: "warning" | "error"): void {
  */
 export function registerWebNotices(api: FeatureSetup): void {
 	api.bus.on("ui_notice", async (event, ctx) => {
-		if (event.level === "warning" || event.level === "error") recordNotice(event.message, event.level);
+		if (!event.reported && (event.level === "warning" || event.level === "error"))
+			recordNotice(event.message, event.level);
 		portOf(ctx)?.publishNotice(event.message, event.level);
 	});
 	api.bus.on("model_stall", async (event, ctx) => {

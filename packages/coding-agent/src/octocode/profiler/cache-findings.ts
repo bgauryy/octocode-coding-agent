@@ -58,10 +58,11 @@ function startedAt(prepared: Prepared, k: number): number {
  * Whether the cache request `before` left had expired when request `k` started. Checked before any expected cause: a
  * compaction or thinking change after a long gap reads nothing because the entries expired, not because it lost them.
  */
-function outlived(prepared: Prepared, k: number, before: number, reason: string): boolean {
+function outlived(prepared: Prepared, k: number, before: number, reason: string, idleOverrideMs?: number): boolean {
 	if (/idle/.test(reason)) return true;
 	const lifetime = cacheLifetimeMs(prepared, before);
-	return lifetime !== undefined && startedAt(prepared, k) - startedAt(prepared, before) >= lifetime;
+	const idleMs = idleOverrideMs ?? startedAt(prepared, k) - startedAt(prepared, before);
+	return lifetime !== undefined && idleMs >= lifetime;
 }
 
 /**
@@ -80,12 +81,24 @@ function rewriteFindings(lane: Lane, prepared: Prepared): ProfileFinding[] {
 	const found: ProfileFinding[] = [];
 	const usageAt = (k: number) => asRecord(messageAt(prepared, k).usage);
 	let rewrites = 0;
-	for (let k = 1; k < prepared.requests.length && rewrites < MAX_REWRITE_FINDINGS; k++) {
-		const before = prepared.previous[k];
-		if (before === undefined) continue;
+	let cacheSeen = false;
+	for (let k = 0; k < prepared.requests.length && rewrites < MAX_REWRITE_FINDINGS; k++) {
 		const usage = usageAt(k);
+		const ownCached = num(usage.cacheRead) + num(usage.cacheWrite) > 0;
+		if (k === 0) {
+			cacheSeen = ownCached;
+			continue;
+		}
+		const before = prepared.previous[k];
+		if (before === undefined) {
+			cacheSeen = cacheSeen || ownCached;
+			continue;
+		}
+		const beforeUsage = usageAt(before);
+		const beforeCached = num(beforeUsage.cacheRead) + num(beforeUsage.cacheWrite);
+		cacheSeen = cacheSeen || beforeCached > 0 || ownCached;
 		const resent = num(usage.input) + num(usage.cacheWrite);
-		const held = num(usageAt(before).cacheRead) + num(usageAt(before).cacheWrite);
+		const held = beforeCached > 0 ? beforeCached : cacheSeen ? num(beforeUsage.input) : 0;
 		if (num(usage.cacheRead) >= held * 0.5 || resent < REWRITE_MIN_TOKENS) continue;
 		const evidence = [{ agentId: lane.id, request: k }];
 		const [request] = deriveRequests(prepared.entries, { agentId: lane.id, after: k - 1, limit: 1, prepared });
@@ -94,7 +107,7 @@ function rewriteFindings(lane: Lane, prepared: Prepared): ProfileFinding[] {
 		const expected = expectedCause(prepared, k, before);
 		const switched = expected?.includes(" switch (") === true;
 		// A model or provider switch misses whatever the age; any other miss after the lifetime ran out is an expiry.
-		if (!switched && outlived(prepared, k, before, reason)) {
+		if (!switched && outlived(prepared, k, before, reason, request?.idleMs)) {
 			const idleMs = request?.idleMs ?? startedAt(prepared, k) - startedAt(prepared, before);
 			found.push({
 				id: `${lane.id}:idle:${k}`,

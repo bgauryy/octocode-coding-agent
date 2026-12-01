@@ -131,21 +131,16 @@ describe("the reservation gate for package scripts", () => {
 				"npm run lint",
 				"pnpm test",
 				"make all",
-				"bash scripts/x.sh",
-				"./build.sh",
 				"cd a && yarn build",
 				"NODE_ENV=prod yarn build",
 				"env yarn build",
 				"time make all",
-				"nohup bash x.sh",
 				"sudo make install",
 				"npx turbo run build",
 				'bash -c "yarn build"',
 				"sudo -u x make",
 				"time -p make",
 				"env -i yarn build",
-				"bash -e build.sh",
-				"sh -x x.sh",
 				"yarn",
 				"cd a && yarn && echo ok",
 			]) {
@@ -157,6 +152,14 @@ describe("the reservation gate for package scripts", () => {
 					askGrant: { key: expect.any(String), reason: "reservation.runner" },
 				});
 				expect((verdict as { block?: boolean }).block).toBeUndefined();
+			}
+			// Direct shell script runs are confined (blocked) rather than asked while another agent holds a reservation.
+			for (const command of ["bash scripts/x.sh", "./build.sh", "nohup bash x.sh", "bash -e build.sh", "sh -x x.sh"]) {
+				const { verdict } = await run("s1", command);
+				expect(verdict, command).toMatchObject({
+					block: true,
+					reason: expect.stringContaining("packages/a/src/x.ts"),
+				});
 			}
 			for (const command of ["echo hi", "yarn --version", "git status", "env", "echo yarnish", "grep -r bash src"]) {
 				const { verdict } = await run("s2", command);

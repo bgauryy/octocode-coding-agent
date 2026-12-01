@@ -142,7 +142,7 @@ export class LiveLoop<C> implements SessionSignals {
 				this.loop.handOver();
 			};
 			// EventLoop takes the handoff before this callback, so a stop also drains arrivals during that handoff.
-			if (this.handoff) void this.handoff.then(stop, () => undefined);
+			if (this.handoff) void this.handoff.then(stop, stop);
 			else stop();
 			return;
 		}

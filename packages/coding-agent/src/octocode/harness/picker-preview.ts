@@ -1,5 +1,5 @@
 import type { KeybindingsManager } from "@octocodeai/octocode-tui";
-import { truncateToWidth, wrapTextWithAnsi } from "@octocodeai/octocode-tui/text";
+import { truncateToWidth, wrapTextWithAnsi } from "@octocodeai/octocode-tui";
 import { sanitizeTerminalText } from "@octocodeai/octocode-common/sanitize";
 import type { Theme } from "../../theme/theme.ts";
 import { shortcutText } from "../shared/keys.ts";

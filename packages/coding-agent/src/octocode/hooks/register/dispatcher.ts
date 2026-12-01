@@ -258,9 +258,11 @@ export function createDispatcher(options: DispatcherOptions): {
 		dispatch,
 		reportFailure,
 		async stop() {
-			controller.abort();
-			await Promise.allSettled(active);
+			// A dispatch that starts while the active ones wind down gets the fresh signal, not the aborted one.
+			const stopping = controller;
 			controller = new AbortController();
+			stopping.abort();
+			await Promise.allSettled(active);
 		},
 	};
 }

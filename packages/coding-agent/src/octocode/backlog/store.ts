@@ -17,6 +17,7 @@ import {
 	archivedAudits,
 	events,
 	type NewEvent,
+	recordAnchors,
 	transactionWhenReady,
 } from "../../../../db/src/api.ts";
 import { agentDbWriter } from "../../storage/database.ts";
@@ -120,6 +121,21 @@ export class BacklogStore {
 
 	private get db() {
 		return this.agentDb().db;
+	}
+
+	/** Records normalized workspace-relative `path:line` anchors for `ref` (`record_anchors`, store `'backlog'`). */
+	upsertAnchors(ref: string, anchors: readonly string[]): void {
+		recordAnchors.upsert(this.db, this.repo, "backlog", ref, anchors, this.now());
+	}
+
+	/** Stored `path:line` anchors for `ref`. */
+	anchorsOf(ref: string): string[] {
+		return recordAnchors.forRecord(this.db, this.repo, "backlog", ref);
+	}
+
+	/** Batch lookup of stored `path:line` anchors for `refs`. */
+	anchorsByRefs(refs: readonly string[]): Map<string, string[]> {
+		return recordAnchors.byRecordIds(this.db, this.repo, "backlog", refs);
 	}
 
 	/** Appends an event of this workspace to the durable event log (hooks and the web view read it); a repeated dedupe key is not appended twice. */
@@ -258,7 +274,11 @@ export class BacklogStore {
 	 */
 	releaseEnded(actor: Actor): string[] {
 		const items = this.list({ states: ["ongoing"] }).items;
-		const hours = Math.round(RELEASE_AFTER_MS / 3_600_000);
+		const minutes = Math.round(RELEASE_AFTER_MS / 60_000);
+		const idleSpan =
+			minutes >= 60 && minutes % 60 === 0
+				? `${minutes / 60} ${minutes === 60 ? "hour" : "hours"}`
+				: `${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
 		const released: string[] = [];
 		for (const item of releasable(items, this.marks(items, actor.id, actor.owners), this.now())) {
 			try {
@@ -267,7 +287,7 @@ export class BacklogStore {
 					{
 						state: "todo",
 						version: item.version,
-						note: `Returned to todo: holder ${item.assignee} ended and the claim sat idle for over ${hours} hours.`,
+						note: `Returned to todo: holder ${item.assignee} ended and the claim sat idle for over ${idleSpan}.`,
 					},
 					actor,
 				);

@@ -12,7 +12,10 @@ import { STOP_CONTINUE_CAP, STOP_CONTINUE_RUN_CAP } from "./register/types.ts";
 import { asRecord, isRecord } from "@octocodeai/octocode-contracts/guards";
 
 /** Concurrent background hook processes allowed per session across all protocols; extras queue in arrival order. */
-export const MAX_BACKGROUND_HOOKS = 8;
+const MAX_BACKGROUND_HOOKS = 8;
+/** Launches waiting for a free slot, and context chunks waiting for the next turn; the oldest chunks go first. */
+const MAX_QUEUED_HOOKS = 256;
+const MAX_PENDING_CONTEXT = 256;
 
 function codexContext(event: HookEvent, stdout: string, warn: (message: string) => void): string | undefined {
 	const value = parseJson(stdout);
@@ -54,6 +57,10 @@ export function registerBackgroundHooks(api: FeatureSetup) {
 	let consecutiveRewakes = 0;
 	let runRewakes = 0;
 	let pending: string[] = [];
+	const addPending = (text: string): void => {
+		pending.push(text);
+		if (pending.length > MAX_PENDING_CONTEXT) pending.splice(0, pending.length - MAX_PENDING_CONTEXT);
+	};
 	const reset = async (shutdown: boolean) => {
 		closed = true;
 		queue.length = 0;
@@ -135,7 +142,7 @@ export function registerBackgroundHooks(api: FeatureSetup) {
 							}
 							if (result.code !== 0 || result.timedOut) return;
 							const context = codexContext(event, result.stdout, warn);
-							if (context) pending.push(capContext(limitCodexContext(context, hook.additionalContextLimit)));
+							if (context) addPending(capContext(limitCodexContext(context, hook.additionalContextLimit)));
 							return;
 						}
 						if (hook.asyncRewake && result.code === 2) {
@@ -148,7 +155,7 @@ export function registerBackgroundHooks(api: FeatureSetup) {
 										`Background asyncRewake hook reached continuation cap (${STOP_CONTINUE_CAP}); queuing feedback passively`,
 									);
 								}
-								if (reason) pending.push(capContext(`Background hook feedback:\n${reason}`));
+								if (reason) addPending(capContext(`Background hook feedback:\n${reason}`));
 								return;
 							}
 							consecutiveRewakes++;
@@ -159,7 +166,7 @@ export function registerBackgroundHooks(api: FeatureSetup) {
 						if (hook.asyncRewake && result.code === 0) consecutiveRewakes = 0;
 						if (result.code !== 0) return;
 						const context = backgroundContext(result.stdout);
-						if (context) pending.push(capContext(context));
+						if (context) addPending(capContext(context));
 					})
 					.catch(() => undefined)
 					.finally(() => {
@@ -169,8 +176,10 @@ export function registerBackgroundHooks(api: FeatureSetup) {
 					});
 				active.add(task);
 			};
-			if (running >= MAX_BACKGROUND_HOOKS) queue.push(launch);
-			else launch();
+			if (running >= MAX_BACKGROUND_HOOKS) {
+				if (queue.length < MAX_QUEUED_HOOKS) queue.push(launch);
+				else warn(`Background hook queue is full (${MAX_QUEUED_HOOKS}); dropping a hook run`);
+			} else launch();
 		},
 	};
 }

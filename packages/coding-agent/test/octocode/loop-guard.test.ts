@@ -294,4 +294,47 @@ Model A`;
 		expect(noteOf(await call("bash", { command: 'grep -rn "poll" src' }))).toContain("3 times");
 		for (let i = 0; i < 4; i++) expect(await call("bash", { command: "npm run build && sleep 5" })).toBeUndefined();
 	});
+
+	it("persists an identical failing streak across custom and non-user wake turns until LOOP_HALT_AT", async () => {
+		const { call, before, fake, ctx } = guard();
+		for (let i = 0; i < LOOP_HALT_AT; i++) {
+			await call("web", { url: "https://down.example" }, "connection refused", { isError: true });
+			await fake.fire(
+				"before_agent_start",
+				i % 2 === 0
+					? { messageType: "custom", message: { customType: "octocode-job" } }
+					: { type: "before_agent_start" },
+				ctx,
+			);
+		}
+		expect(await before("web", { url: "https://down.example" })).toMatchObject({ block: true, terminate: true });
+		await fake.fire("before_agent_start", { messageType: "user", prompt: "try again now" }, ctx);
+		expect(await before("web", { url: "https://down.example" })).toBeUndefined();
+	});
+
+	it("persists an alternating 2-call failing cycle across custom and non-user wake turns until LOOP_HALT_AT", async () => {
+		const { call, fake, ctx } = guard();
+		const failed: string[] = [];
+		let aborted = 0;
+		ctx.failRun = (reason: string) => void failed.push(reason);
+		ctx.abort = () => {
+			aborted++;
+		};
+		for (let i = 0; i < LOOP_HALT_AT; i++) {
+			const tool = i % 2 === 0 ? "web" : "bash";
+			const args = i % 2 === 0 ? { url: "https://a.example" } : { command: "false" };
+			await call(tool, args, "failed", { isError: true });
+			if (i < LOOP_HALT_AT - 1) {
+				await fake.fire(
+					"before_agent_start",
+					i % 2 === 0
+						? { messageType: "custom", message: { customType: "octocode-timer" } }
+						: { type: "before_agent_start" },
+					ctx,
+				);
+			}
+		}
+		expect(failed).toEqual(["Stopped by the loop guard."]);
+		expect(aborted).toBe(1);
+	});
 });

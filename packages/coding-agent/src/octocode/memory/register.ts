@@ -135,6 +135,7 @@ export function registerMemory(
 				seen: new Set([...unchangedIds(store, earlier.injected), ...fileMemberIds(store, section.lineKeys())]),
 				headerInContext: earlier.headerInContext,
 				topK: options.isSubagent ? SUBAGENT_TOP_K : TOP_K,
+				cwd: ctx.cwd,
 				...(contextWindow ? { contextWindow } : {}),
 				// A subagent gets pinned memories of the one `memory.subagentPinnedKind` (default `preference`) within the same
 				// pinned budget; other pinned kinds stay out, and it reads those with the `memory` tool.

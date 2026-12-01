@@ -18,17 +18,34 @@ import type { McpFeatureState } from "./state.ts";
  * that connected later.
  */
 export function reportProblems(state: McpFeatureState, ctx: McpContext, only?: readonly McpServer[]): void {
-	const lines = only ? [] : state.configErrors.map((error) => `config: ${error}`);
+	if (!ctx.hasUI) return;
+	const problems: Array<{ id: string; title: string; detail: string[] }> = [];
+	if (!only)
+		for (const error of state.configErrors) {
+			const [title = "", ...detail] = error.split("\n").filter((line) => line.trim());
+			problems.push({ id: `mcp:config:${title.slice(0, 80)}`, title: `config: ${title}`, detail });
+		}
 	for (const server of only ?? state.servers) {
 		const connectionState = server.connection?.state;
-		if (connectionState === "needs-auth" || connectionState === "failed")
-			lines.push(`${server.entry.name}: ${describeState(server)}`);
+		if (connectionState !== "needs-auth" && connectionState !== "failed") {
+			ctx.ui.resolveWarning?.(`mcp:${server.entry.name}`);
+			continue;
+		}
+		const [title = "", ...detail] = `${server.entry.name}: ${describeState(server)}`
+			.split("\n")
+			.filter((l) => l.trim());
+		problems.push({ id: `mcp:${server.entry.name}`, title, detail });
 	}
-	if (lines.length === 0 || !ctx.hasUI) return;
-	ctx.ui.notify(
-		`MCP servers need attention:\n${lines.map((line) => `  ${line}`).join("\n")}\nRun /mcp to fix.`,
-		"warning",
-	);
+	// One registry entry per problem, so a late failure updates the startup summary instead of adding a block.
+	for (const { id, title, detail } of problems)
+		ctx.ui.notify(`MCP: ${[title, ...detail].join(" ")}. Run /mcp to fix.`, "warning", {
+			id,
+			source: "mcp",
+			severity: "error",
+			title,
+			detail,
+			fix: { command: "/mcp" },
+		});
 }
 
 export function formatStatus(state: McpFeatureState): string {

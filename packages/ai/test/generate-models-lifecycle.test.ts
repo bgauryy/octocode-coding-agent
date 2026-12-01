@@ -73,15 +73,26 @@ describe("applyLifecycleMetadata", () => {
 
 	it("marks models the vendor retired but models.dev still lists as current", () => {
 		for (const [provider, id] of [
-			["google", "gemini-4-hydrogen"],
-			["google", "gemini-4-neon"],
-			["google-vertex", "gemini-4-neon"],
+			["google", "gemini-2.5-pro"],
+			["google", "gemini-2.5-flash"],
+			["google-vertex", "gemini-2.5-pro"],
+			["google-vertex", "gemini-2.5-flash"],
 			["anthropic", "claude-opus-4-5"],
 			["anthropic", "claude-opus-4-5-20251101"],
 		] as const) {
 			const model = chat(provider, id);
 			applyLifecycleMetadata(model, listing(id));
 			expect(model.status, `${provider}/${id}`).toBe("deprecated");
+		}
+		for (const [provider, id] of [
+			["google", "gemini-4-neon"],
+			["google", "gemini-4-hydrogen"],
+			["google-vertex", "gemini-4-neon"],
+			["google-vertex", "gemini-4-hydrogen"],
+		] as const) {
+			const model = chat(provider, id);
+			applyLifecycleMetadata(model, listing(id));
+			expect(model.status, `${provider}/${id}`).toBeUndefined();
 		}
 	});
 

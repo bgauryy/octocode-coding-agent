@@ -14,14 +14,7 @@ import { combineUsage } from "../usage-totals.ts";
 import { generateTurnPrefixSummary } from "./bounded-summary.ts";
 import { boundSummary } from "./summary-budget.ts";
 import { ledgerDetails, type LiftedBullet } from "./ledger.ts";
-import {
-	type CompactionPlanner,
-	type CompactionPreparation,
-	type CompactionSettings,
-	createCompactionPlanner,
-	type PrepareOptions,
-	prepareCompaction,
-} from "./planner.ts";
+import { type CompactionPreparation, type CompactionSettings, prepareCompaction } from "./planner.ts";
 import { compactionThresholdTokens, DEFAULT_SUMMARY_CHARS, inputRoomTokens, replyFloorTokens } from "./settings.ts";
 import { generateSummaryWithUsage } from "./summarization.ts";
 import type { SummaryFocus } from "./summary-focus.ts";
@@ -29,14 +22,7 @@ import { withTurnContext } from "./summary-format.ts";
 import type { CompactionResult } from "./types.ts";
 import { computeFileLists, formatFileOperations } from "./utils.ts";
 
-export {
-	type CompactionPlanner,
-	type CompactionPreparation,
-	type CompactionSettings,
-	createCompactionPlanner,
-	type PrepareOptions,
-	prepareCompaction,
-};
+export { type CompactionPreparation, type CompactionSettings, prepareCompaction };
 
 // Token calculation
 // ============================================================================

@@ -1,4 +1,4 @@
-import { GLYPH } from "@octocodeai/octocode-tui/text";
+import { GLYPH } from "@octocodeai/octocode-tui";
 import { textResultDisplay } from "../../../render/display.ts";
 import { renderPrompt } from "../../../../core/prompt-template.ts";
 import { StringEnum } from "@octocodeai/octocode-ai";

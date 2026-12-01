@@ -1,4 +1,4 @@
-import { Key, type KeyId } from "@octocodeai/octocode-tui";
+import { Key, type KeyId } from "@octocodeai/octocode-common/terminal-types";
 import { type TSchemaOptions, Type } from "typebox";
 import { escapeRegExp } from "@octocodeai/octocode-common/regexp";
 

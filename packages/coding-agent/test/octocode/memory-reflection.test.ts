@@ -376,6 +376,22 @@ describe("reflection at session end", () => {
 			small: scripted(JSON.stringify({ workspace: [], defects: [{ title: item.title, trigger: "refused again" }] })),
 		}).fire("session_shutdown", { reason: "quit" }, ctxWith(correction(), "s2"));
 		expect(board.list({}).total).toBe(1);
+		// A reworded title with the same error signature files nothing new either.
+		await setup({
+			small: scripted(
+				JSON.stringify({
+					workspace: [],
+					defects: [
+						{
+							title: "History search rejects mixed fields",
+							trigger: "again",
+							signature: "keywords and path cannot be combined",
+						},
+					],
+				}),
+			),
+		}).fire("session_shutdown", { reason: "quit" }, ctxWith(correction(), "s3"));
+		expect(board.list({}).total).toBe(1);
 	});
 
 	it("backs a reflection's line with a note the memory tool finds and deletes, and the line leaves the file", async () => {

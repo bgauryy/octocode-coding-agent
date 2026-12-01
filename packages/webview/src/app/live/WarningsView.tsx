@@ -26,7 +26,7 @@ const STYLE = `
 const isWebLink = (url: string) => /^https?:\/\//i.test(url);
 
 function Fix({ fix }: { fix: NonNullable<WarningEntry["fix"]> }) {
-	const [copied, setCopied] = useState(false);
+	const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
 	return (
 		<div className="warning-fix">
 			{fix.command && (
@@ -35,10 +35,18 @@ function Fix({ fix }: { fix: NonNullable<WarningEntry["fix"]> }) {
 					<Button
 						aria-label={`Copy ${fix.command}`}
 						onClick={() => {
-							void navigator.clipboard?.writeText(fix.command ?? "").then(() => setCopied(true));
+							const clipboard = navigator.clipboard;
+							if (!clipboard?.writeText) {
+								setCopyState("failed");
+								return;
+							}
+							void clipboard.writeText(fix.command ?? "").then(
+								() => setCopyState("copied"),
+								() => setCopyState("failed"),
+							);
 						}}
 					>
-						{copied ? "Copied" : "Copy"}
+						{copyState === "copied" ? "Copied" : copyState === "failed" ? "Copy failed" : "Copy"}
 					</Button>
 				</>
 			)}
@@ -54,6 +62,15 @@ function Fix({ fix }: { fix: NonNullable<WarningEntry["fix"]> }) {
 	);
 }
 
+function detailRows(lines: readonly string[]): { key: string; line: string }[] {
+	const counts = new Map<string, number>();
+	return lines.map((line) => {
+		const next = (counts.get(line) ?? 0) + 1;
+		counts.set(line, next);
+		return { key: `${next}:${line}`, line };
+	});
+}
+
 function Entry({ entry, tone }: { entry: WarningEntry; tone: string }) {
 	return (
 		<li className={`warning-entry ${tone}${entry.resolved ? " warning-resolved" : ""}`}>
@@ -64,8 +81,8 @@ function Entry({ entry, tone }: { entry: WarningEntry; tone: string }) {
 			</div>
 			{entry.detail.length > 0 && (
 				<ul className="warning-detail">
-					{entry.detail.map((line, index) => (
-						<li key={index}>{line}</li>
+					{detailRows(entry.detail).map(({ key, line }) => (
+						<li key={key}>{line}</li>
 					))}
 				</ul>
 			)}
@@ -114,9 +131,7 @@ export function WarningsView(_props: ViewProps) {
 					{error}
 				</p>
 			)}
-			{entries && shown.length === 0 && !error && (
-				<EmptyState icon={<CheckIcon size={20} />} title="No warnings" />
-			)}
+			{entries && shown.length === 0 && !error && <EmptyState icon={<CheckIcon size={20} />} title="No warnings" />}
 			{GROUPS.map(({ severity, label, tone }) => {
 				const group = shown.filter((entry) => entry.severity === severity);
 				if (group.length === 0) return null;
@@ -135,8 +150,8 @@ export function WarningsView(_props: ViewProps) {
 			})}
 			{resolved > 0 && (
 				<label>
-					<input type="checkbox" checked={showResolved} onChange={(event) => setShowResolved(event.target.checked)} /> Show
-					resolved ({resolved})
+					<input type="checkbox" checked={showResolved} onChange={(event) => setShowResolved(event.target.checked)} />{" "}
+					Show resolved ({resolved})
 				</label>
 			)}
 		</div>

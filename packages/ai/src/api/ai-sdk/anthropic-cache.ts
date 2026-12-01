@@ -106,17 +106,19 @@ export function anthropicSdkCache(
 		const tool = tools[names[sharedEnd > 0 ? sharedEnd - 1 : names.length - 1]];
 		if (tool) markWith(tool, instructions);
 	}
+	const firstNonSystem = messages.findIndex((message) => message.role !== "system");
 	let tailIndex = messages.length - 1;
 	while (tailIndex >= 0 && messages[tailIndex].role === "system" && messages[tailIndex].content === "") tailIndex--;
-	const tail = messages[tailIndex];
-	if (history && plan.history > 0 && markTail(tail, history)) {
+	const tail = firstNonSystem >= 0 && tailIndex >= firstNonSystem ? messages[tailIndex] : undefined;
+	if (history && plan.history > 0 && tail && markTail(tail, history)) {
 		ttls.add(history.ttl ?? "5m");
 		if (plan.history > 1) {
 			let assistant = tailIndex - 1;
-			while (assistant >= 0 && messages[assistant].role !== "assistant") assistant--;
+			while (assistant >= firstNonSystem && messages[assistant].role !== "assistant") assistant--;
 			let previous = assistant - 1;
-			while (previous >= 0 && messages[previous].role === "system" && messages[previous].content === "") previous--;
-			if (previous >= 0 && markTail(messages[previous], history)) ttls.add(history.ttl ?? "5m");
+			while (previous >= firstNonSystem && messages[previous].role === "system" && messages[previous].content === "")
+				previous--;
+			if (previous >= firstNonSystem && markTail(messages[previous], history)) ttls.add(history.ttl ?? "5m");
 		}
 	}
 	return ttls.size === 1 && ttls.has("1h");

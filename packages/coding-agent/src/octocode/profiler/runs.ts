@@ -55,12 +55,13 @@ export const catalogFiles = (db: Db): Map<string, string> =>
 export function endedRuns(
 	database: () => { db: Db; file: string },
 	sessionId: string,
-	machine: () => { db: Db } = database,
+	machine: () => { db: Db; file?: string } = database,
 ) {
 	let cached: { stamp: string; runs: SessionRuns; files?: Map<string, string> } | undefined;
 	const current = () => {
 		const { db, file } = database();
-		const stamp = dbStamp(file);
+		const machineFile = machine().file;
+		const stamp = machineFile && machineFile !== file ? `${dbStamp(file)}\0${dbStamp(machineFile)}` : dbStamp(file);
 		if (cached?.stamp !== stamp) cached = { stamp, runs: sessionRuns(db, sessionId) };
 		return { db, state: cached };
 	};

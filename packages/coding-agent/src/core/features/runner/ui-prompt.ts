@@ -12,6 +12,7 @@
 
 import { randomUUID } from "node:crypto";
 import { checkedReplies, type Question } from "@octocodeai/octocode-contracts";
+import { getWarningRegistry } from "../../application/warnings.ts";
 import { inputOrigin } from "../../input-origin.ts";
 import type { AskView, SessionUI, DialogOptions, UIPromptKind } from "../types.ts";
 import type { RunnerEmitEvent } from "./types.ts";
@@ -67,9 +68,18 @@ export class UIPromptTracker {
 		const hostAsk = ui.ask?.bind(ui);
 		return {
 			...ui,
-			notify: (message, type) => {
-				ui.notify(message, type);
-				this.emitUIPromptEvent({ type: "ui_notice", message, level: type ?? "info" });
+			notify: (message, type, warning) => {
+				if (warning) getWarningRegistry().report(warning);
+				ui.notify(message, type, warning);
+				this.emitUIPromptEvent({
+					type: "ui_notice",
+					message,
+					level: type ?? "info",
+					...(warning ? { reported: true as const } : {}),
+				});
+			},
+			resolveWarning: (id: string) => {
+				getWarningRegistry().resolve(id);
 			},
 			// A host that draws questions itself: tracked so a remote client sees them and answers by reply.
 			...(hostAsk

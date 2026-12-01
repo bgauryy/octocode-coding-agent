@@ -1,0 +1,28 @@
+[package]
+name = "octocode-core-policy"
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+autobins = false
+autotests = false
+description = "Per-agent isolated FileGuard, 8-step GATE_STEPS judge, read-only role guard, provenance, and secret scrubber"
+
+[lib]
+doctest = false
+
+[dependencies]
+octocode-core-contracts = { path = "../octocode-core-contracts" }
+hex = { workspace = true }
+regex = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

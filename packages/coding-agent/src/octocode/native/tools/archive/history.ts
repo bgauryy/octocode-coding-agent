@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { loadRustCoreNapi } from "../../../../core/rust-core/napi-bridge.ts";
 import { listHistory } from "../../../history/list.ts";
 import path from "node:path";
 import { Type } from "typebox";
@@ -85,20 +86,43 @@ export function pattern(query: string): RegExp {
 	}
 }
 
-/** `files` limited to those changed since `since`; session selection happens before files are collected. */
-function narrowFiles(files: HistoryFile[], params: ArchiveParams): HistoryFile[] {
-	let kept = files;
-	if (params.since?.trim() && !params.errors) {
-		const from = Date.parse(sinceTime(params.since.trim()));
-		kept = kept.filter((file) => {
-			try {
-				return fs.statSync(file.file).mtimeMs >= from;
-			} catch {
-				return false;
-			}
+const NO_SCAN_LIMIT = 0xffffffff;
+
+/** The files changed since `from` (ms), by the native directory scan; `undefined` when the addon is absent, throws, or cannot see every file. */
+async function recentByScan(files: HistoryFile[], from: number): Promise<HistoryFile[] | undefined> {
+	const addon = loadRustCoreNapi();
+	if (!addon?.scanSessionFiles || !files.every((file) => /\.(jsonl|md)$/.test(file.file))) return undefined;
+	try {
+		const dirs = [...new Set(files.map((file) => path.dirname(file.file)))];
+		const scans = await Promise.all(dirs.map((dir) => addon.scanSessionFiles(dir, from, NO_SCAN_LIMIT)));
+		const recent = new Set(scans.flatMap((entries) => entries.map((entry) => entry.path)));
+		return files.filter((file) => recent.has(path.join(path.dirname(file.file), path.basename(file.file))));
+	} catch {
+		return undefined;
+	}
+}
+
+async function narrowFiles(files: HistoryFile[], params: { since?: string; errors?: boolean }): Promise<HistoryFile[]> {
+	if (!params.since?.trim() || params.errors) return files;
+	const from = Date.parse(sinceTime(params.since.trim()));
+	const scanned = Number.isNaN(from) ? undefined : await recentByScan(files, from);
+	if (scanned) return scanned;
+	const recent: HistoryFile[] = [];
+	for (let at = 0; at < files.length; at += 64) {
+		const batch = files.slice(at, at + 64);
+		const times = await Promise.all(
+			batch.map((file) =>
+				fs.promises.stat(file.file).then(
+					(stat) => stat.mtimeMs,
+					() => Number.NEGATIVE_INFINITY,
+				),
+			),
+		);
+		batch.forEach((file, index) => {
+			if ((times[index] ?? Number.NEGATIVE_INFINITY) >= from) recent.push(file);
 		});
 	}
-	return kept;
+	return recent;
 }
 
 /** What a bounded search read and how it goes on, so a short result is never taken for a complete one. */
@@ -250,7 +274,7 @@ export function createHistoryTool() {
 					pages: read.pages,
 				} satisfies ArchiveDetails);
 			}
-			let files: HistoryFile[] = narrowFiles(historyFiles(selected), params);
+			let files: HistoryFile[] = await narrowFiles(historyFiles(selected), params);
 			if (target !== undefined) {
 				const under = filesUnder(files, target);
 				const inScope =
@@ -365,13 +389,8 @@ export function createHistoryTool() {
 			return toolHeader(theme, context, "Archive", what, { lines });
 		},
 		renderResult(result, _options, theme, context) {
-			const text = contentText(result.content);
-			const [head = "", ...rest] = text.split("\n");
-			return resultBlock(theme, context, {
-				summary: head,
-				body: rest.join("\n").trim(),
-				...timingOf(result.details),
-			});
+			const [head = "", ...rest] = contentText(result.content).split("\n");
+			return resultBlock(theme, context, { summary: head, body: rest.join("\n").trim(), ...timingOf(result.details) });
 		},
 	});
 }

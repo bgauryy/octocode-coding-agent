@@ -20,6 +20,7 @@ import { onTestFinished } from "vitest";
 import { AuthStorage } from "../../../src/core/auth-storage.ts";
 import { ModelRuntime } from "../../../src/core/model-runtime.ts";
 import { SessionManager } from "../../../src/core/session-manager.ts";
+import { SettingsManager } from "../../../src/core/settings-manager.ts";
 import { nativeTo, wireRequest, type Wire, type WireCase } from "../../../../ai/test/cache-matrix/wire.ts";
 import { createTestSession } from "../../helpers/session.ts";
 import { createTestResourceLoader } from "../../utilities.ts";
@@ -125,6 +126,23 @@ export async function lightSessions() {
 			});
 			return fauxAssistantMessage(text);
 		};
+	async function open(manager: SessionManager, modelId?: string) {
+		const settingsManager = SettingsManager.inMemory({ retry: { enabled: false } });
+		// Keep almost nothing as recent history, so a short conversation has something to compact.
+		const policy = settingsManager.getCompactionSettings();
+		settingsManager.getCompactionSettings = () => ({ ...policy, keepRecentTokens: 1 });
+		const { session } = await createTestSession({
+			cwd: dir,
+			agentDir: dir,
+			modelRuntime: runtime,
+			sessionManager: manager,
+			settingsManager,
+			resourceLoader: createTestResourceLoader(),
+			...(modelId ? { model: faux.getModel(modelId) } : {}),
+		});
+		onTestFinished(() => session.dispose());
+		return session;
+	}
 	/** Opens `manager` on `modelId` (the first model by default) and prompts once. */
 	async function prompt(
 		manager: SessionManager,
@@ -133,22 +151,25 @@ export async function lightSessions() {
 		modelId?: string,
 	) {
 		faux.setResponses([reply(`answer to ${text}`)]);
-		const { session } = await createTestSession({
-			cwd: dir,
-			agentDir: dir,
-			modelRuntime: runtime,
-			sessionManager: manager,
-			resourceLoader: createTestResourceLoader(),
-			...(modelId ? { model: faux.getModel(modelId) } : {}),
-		});
-		onTestFinished(() => session.dispose());
+		const session = await open(manager, modelId);
 		await session.prompt(text, images ? { images } : undefined);
 	}
+	/** Compacts `manager`'s history; returns how many requests the summary took, so callers can skip them. */
+	async function compact(manager: SessionManager) {
+		const before = recorded.length;
+		// The history summary and, when a turn is split, the turn-prefix summary.
+		faux.setResponses([reply("## Goal\nSummary of the earlier turns."), reply("## Goal\nSummary of the turn prefix.")]);
+		const session = await open(manager);
+		await session.compact();
+		return recorded.splice(before).length;
+	}
+	/** `manager`'s session file opened again from disk, as a resume does. */
+	const resume = (manager: SessionManager) => SessionManager.open(manager.getSessionFile()!, sessions, dir);
 	const create = () => SessionManager.create(dir, sessions);
 	/** A fork of `parent`'s current history, opened as its own session. */
 	const fork = (parent: SessionManager) => {
 		const source = SessionManager.open(parent.getSessionFile()!, sessions, dir);
 		return SessionManager.open(source.createBranchedSession(source.getLeafId()!)!, sessions, dir);
 	};
-	return { recorded, prompt, create, fork, dir };
+	return { recorded, prompt, compact, create, fork, resume, dir };
 }

@@ -288,8 +288,9 @@ function describeBedrock(payload: Record_, measure: Measure): RequestTrace {
 		);
 	}
 	const system = Array.isArray(payload.system) ? payload.system : [];
-	system.forEach((block, index) => {
-		if (!isCachePoint(block)) layers.push(layer(measure, "system", block, { index }));
+	let systemIndex = 0;
+	for (const block of system) {
+		if (!isCachePoint(block)) layers.push(layer(measure, "system", block, { index: systemIndex++ }));
 		else if (layers.at(-1)?.kind === "system") {
 			control ??= block.cachePoint as Record_;
 			// A copy, not an edit: the layer may be the previous request's (`PayloadLayerMemo`).
@@ -298,7 +299,7 @@ function describeBedrock(payload: Record_, measure: Measure): RequestTrace {
 				...marked(block.cachePoint as Record_, MARKER_DEFAULT_TTL),
 			};
 		}
-	});
+	}
 	const messages = Array.isArray(payload.messages) ? payload.messages : [];
 	messages.forEach((message, index) => {
 		const role = isRecord(message) && typeof message.role === "string" ? message.role : undefined;
@@ -314,6 +315,27 @@ function describeBedrock(payload: Record_, measure: Measure): RequestTrace {
 	return { layers, ...(cacheMode ? { cacheMode } : {}) };
 }
 
+function describeGoogle(payload: Record_, measure: Measure): RequestTrace {
+	const layers: RequestLayer[] = [];
+	const tools = Array.isArray(payload.tools) ? payload.tools : [];
+	if (tools.length > 0) layers.push(layer(measure, "tools", tools));
+	const system = payload.systemInstruction;
+	if (isRecord(system) && Array.isArray(system.parts)) {
+		system.parts.forEach((part, index) => {
+			layers.push(layer(measure, "system", part, { index }));
+		});
+	} else if (typeof system === "string" && system.length > 0) {
+		layers.push(layer(measure, "system", system, { index: 0 }));
+	}
+	const contents = Array.isArray(payload.contents) ? payload.contents : [];
+	contents.forEach((content, index) => {
+		const role = isRecord(content) && typeof content.role === "string" ? content.role : undefined;
+		layers.push(layer(measure, "message", content, { ...(role ? { role } : {}), index }));
+	});
+	const cacheMode = typeof payload.cachedContent === "string" && payload.cachedContent ? "cachedContent" : "implicit";
+	return { layers, cacheMode };
+}
+
 function describe(api: Api, payload: Record_, measure: Measure): RequestTrace | undefined {
 	switch (api) {
 		case "anthropic-messages":
@@ -326,6 +348,9 @@ function describe(api: Api, payload: Record_, measure: Measure): RequestTrace | 
 			return describeOpenAi(payload, "messages", measure);
 		case "bedrock-converse-stream":
 			return describeBedrock(payload, measure);
+		case "google-generative-ai":
+		case "google-vertex":
+			return describeGoogle(payload, measure);
 		default:
 			return undefined;
 	}

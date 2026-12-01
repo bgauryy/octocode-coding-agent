@@ -363,6 +363,7 @@ export class Agent {
 				// failure is reported first, as a failed run, not an aborted one. Calls that honour the abort end before idle.
 				abortController.abort();
 				await settleAbandonedTools(run.abandoned);
+				run.abandoned.length = 0;
 			}
 		} finally {
 			if (run.abandoned.length > 0) await settleAbandonedTools(run.abandoned);

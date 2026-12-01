@@ -5,7 +5,7 @@
 import type { Api, Model } from "@octocodeai/octocode-ai";
 import { modelSizeClass, SIZE_RANK, type SizeClass } from "../octocode/subagents/size-class.ts";
 import { bedrockModelAccess } from "../core/bedrock-model-access.ts";
-import { fuzzyFilter } from "@octocodeai/octocode-tui";
+import { fuzzyFilter } from "@octocodeai/octocode-common/terminal-text";
 import { cliStyle } from "../utils/cli-style.ts";
 import { formatNoApiKeyFoundMessage, formatNoModelsAvailableMessage } from "../core/auth-guidance.ts";
 import { APP_NAME } from "../config.ts";

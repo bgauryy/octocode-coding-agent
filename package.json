@@ -7,6 +7,7 @@
 		".octocode/mcp/harness-audit"
 	],
 	"scripts": {
+		"dev": "node packages/coding-agent/dist/bundle/cli.js",
 		"start": "node --import ./packages/coding-agent/scripts/source-resolver.ts ./packages/coding-agent/src/cli.ts",
 		"clean": "yarn workspaces foreach --all --exclude @octocodeai/octocode-monorepo run clean",
 		"build": "yarn run generate:models && yarn run build:offline",

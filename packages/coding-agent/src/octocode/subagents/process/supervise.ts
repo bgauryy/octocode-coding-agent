@@ -139,7 +139,7 @@ function spawnChild(run: ChildRun, prepared: PreparedChild, started: () => void)
 		const leave = () => {
 			phase.cleanup(
 				shutdown.closeInput().then(() => {
-					phase.leave(report.hasReport ? SETTLED_EXIT_MS : undefined, () => phase.stop(stopTreeNow));
+					phase.leave(SETTLED_EXIT_MS, () => phase.stop(stopTreeNow));
 				}),
 			);
 		};

@@ -4,6 +4,10 @@ import { BacklogError, type Actor, type BacklogStore, type Item } from "./store.
 /** The note a graceful exit leaves on each item it returns; the same text is how a resume recognises it. */
 const exitNote = (session: string) => `Returned to todo: holder ${session} ended. Resuming ${session} restores it.`;
 
+/** Prefix of the note `store.releaseEnded` writes when returning a dead holder's idle claim to todo. */
+const endedReleasePrefix = (session: string) =>
+	`Returned to todo: holder ${session} ended and the claim sat idle for over `;
+
 /** Todo items read, most recently updated first, to find what an exit released: a released item has not been touched since. */
 const RESTORE_SCAN = 200;
 
@@ -29,10 +33,12 @@ export function releaseOwn(store: BacklogStore, actor: Actor, now: number = Date
 	return released;
 }
 
-/** Whether nothing touched `item` after the exit of `session` released it: its newest note is that release and it was the last change. */
+/** Whether nothing touched `item` after `session` ended and its claim was returned (gracefully or by dead-holder release). */
 function untouchedSinceExit(store: BacklogStore, item: Item, session: string): boolean {
 	const latest = store.notes(item, 1)[0];
-	return item.state === "todo" && latest?.text === exitNote(session) && latest.at === item.updatedAt;
+	const fromSessionExit =
+		latest?.text === exitNote(session) || (latest?.text.startsWith(endedReleasePrefix(session)) ?? false);
+	return item.state === "todo" && fromSessionExit && latest.at === item.updatedAt;
 }
 
 /**

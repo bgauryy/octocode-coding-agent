@@ -1,0 +1,21 @@
+[package]
+name = "octocode-core-contracts"
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+autobins = false
+autotests = false
+description = "Wire and domain contracts for the Octocode Rust agentic core, session codec, pool, and Node TUI RPC"
+
+[lib]
+doctest = false
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

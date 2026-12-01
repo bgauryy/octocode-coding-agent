@@ -2,7 +2,7 @@ import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
 import { registeredWorkspaceDb } from "../../../storage/workspace-database.ts";
 import { BacklogError } from "../../backlog/item.ts";
-import { SIGNATURE_EVIDENCE } from "../../backlog/signature.ts";
+import { SIGNATURE_EVIDENCE, signaturesOf } from "../../backlog/signature.ts";
 import { BacklogStore } from "../../backlog/store.ts";
 import type { MemoryStore } from "../store.ts";
 import { MEMORY_LINE_MAX_CHARS } from "./format.ts";
@@ -60,7 +60,7 @@ const backlogOf = (store: MemoryStore, env: NodeJS.ProcessEnv): BacklogStore | u
 const OPEN = ["backlog", "todo", "ongoing"] as const;
 
 /**
- * Files `defect` as a proposed item and returns its ref, or the ref of an open item with the same title (one item per
+ * Files `defect` as a proposed item and returns its ref, or the ref of an open item with the same title or error signature (one item per
  * defect). Without a workspace there is no board and nothing is filed. A refused item (a secret in the text) is returned
  * as `refused`, not thrown, so the pass's other changes still apply.
  */
@@ -71,7 +71,11 @@ export function proposeDefect(
 ): { ref: string } | { refused: string } | undefined {
 	const board = backlogOf(store, context.env);
 	if (!board) return undefined;
-	const existing = board.list({ states: OPEN, title: defect.title }).items[0];
+	const existing =
+		board.list({ states: OPEN, title: defect.title }).items[0] ??
+		(defect.signature
+			? board.list({ states: OPEN, limit: 200 }).items.find((item) => signaturesOf(item).includes(defect.signature!))
+			: undefined);
 	if (existing) return { ref: existing.ref };
 	try {
 		const item = board.add({

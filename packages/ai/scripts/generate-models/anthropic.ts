@@ -3,7 +3,7 @@ import {
 	ANTHROPIC_ALLOWED_FALLBACK_MODELS,
 	EAGER_TOOL_INPUT_STREAMING_UNSUPPORTED_ANTHROPIC_MODELS,
 } from "./constants.ts";
-import { claudeModel } from "../../src/utils/model-family.ts";
+import { claudeModel, rejectsAnthropicTemperature } from "../../src/utils/model-family.ts";
 import { mergeThinkingLevelMap } from "./thinking-levels.ts";
 
 /** Anthropic Messages compat: effort, thinking and fallback metadata by model and provider. */
@@ -67,19 +67,7 @@ export function isAnthropicAdaptiveThinkingModel(modelId: string): boolean {
 }
 
 export function isAnthropicTemperatureUnsupportedModel(modelId: string): boolean {
-	const id = modelId.toLowerCase();
-	return (
-		id.includes("opus-4-7") ||
-		id.includes("opus-4.7") ||
-		id.includes("opus-4-8") ||
-		id.includes("opus-4.8") ||
-		id.includes("opus-5") ||
-		id.includes("opus.5") ||
-		id.includes("sonnet-5-5") ||
-		id.includes("sonnet-5.5") ||
-		id.includes("haiku-5-5") ||
-		id.includes("haiku-5.5")
-	);
+	return rejectsAnthropicTemperature(modelId);
 }
 
 export function mergeAnthropicMessagesCompat(model: Model<Api>, compat: AnthropicMessagesCompat): void {

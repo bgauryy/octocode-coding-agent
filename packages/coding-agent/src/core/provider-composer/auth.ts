@@ -7,14 +7,18 @@ import {
 	type OAuthAuth,
 	type Provider,
 	type ProviderHeaders,
-	resolveConfigValueOrThrowAsync,
-	resolveHeadersOrThrowAsync,
 } from "@octocodeai/octocode-ai";
 import type { ModelsJsonProvider } from "../model-config.ts";
-import { clearConfigValueCache, getConfigValueEnvVarNames, isCommandConfigValue } from "../config-value.ts";
+import {
+	clearConfigValueCache,
+	getConfigValueEnvVarNames,
+	isCommandConfigValue,
+	resolveConfigValueOrThrowAsync,
+	resolveHeadersOrThrowAsync,
+} from "../config-value.ts";
 import { configuredKey, configuredKeyAvailable, configuredKeyStatus, resolveConfiguredKey } from "./configured-key.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
-import { registerAuthSecrets, registerNamedSecrets, registerResolvedSecret } from "../secret-redaction.ts";
+import { registerAuthSecrets } from "../secret-redaction.ts";
 import { type AuthStatus, credentialSourceLabel, type FeatureOAuthConfig, type ProviderConfigInput } from "./types.ts";
 
 function adaptOAuth(config: FeatureOAuthConfig): OAuthAuth {
@@ -66,30 +70,6 @@ export function configuredHeaders(
 ): Record<string, string> | undefined {
 	if (!config?.headers && !feature?.headers) return undefined;
 	return { ...config?.headers, ...feature?.headers };
-}
-
-async function resolveSecretOrThrowAsync(
-	config: string,
-	description: string,
-	env?: Record<string, string>,
-): Promise<string> {
-	const value = await resolveConfigValueOrThrowAsync(config, description, env);
-	registerResolvedSecret(value);
-	return value;
-}
-
-async function resolveSecretHeadersOrThrowAsync(
-	headers: Record<string, string> | undefined,
-	description: string,
-	env?: Record<string, string>,
-): Promise<Record<string, string> | undefined> {
-	const resolved = await resolveHeadersOrThrowAsync(headers, description, env);
-	for (const [name, value] of Object.entries(resolved ?? {})) {
-		const raw = headers?.[name] ?? "";
-		if (raw.startsWith("!") || raw.includes("$")) registerResolvedSecret(value);
-		else registerNamedSecrets({ [name]: value });
-	}
-	return resolved;
 }
 
 async function configContextEnv(
@@ -165,7 +145,7 @@ export function composeApiKeyAuth(
 				const resolved: { key: string; source?: string; renew?: () => void } =
 					"value" in configured
 						? {
-								key: await resolveSecretOrThrowAsync(
+								key: await resolveConfigValueOrThrowAsync(
 									configured.value,
 									description,
 									await configContextEnv([configured.value], input.ctx),
@@ -184,7 +164,7 @@ export function composeApiKeyAuth(
 			if (!result) return undefined;
 			const explicitEnv = { ...input.credential?.env, ...result.env };
 			const headerEnv = await configContextEnv(Object.values(rawHeaders ?? {}), input.ctx, explicitEnv);
-			const headers = await resolveSecretHeadersOrThrowAsync(rawHeaders, `provider "${providerId}"`, headerEnv);
+			const headers = await resolveHeadersOrThrowAsync(rawHeaders, `provider "${providerId}"`, headerEnv);
 			const auth = withConfiguredAuth(result.auth, headers, authHeader);
 			// What the request carries, from stored, configured, command or environment sources alike: errors may quote it.
 			registerAuthSecrets(auth, explicitEnv);
@@ -208,7 +188,7 @@ export function composeOAuthAuth(
 		toAuth: async (credential) => {
 			const auth = await oauth.toAuth(credential);
 			const env = credential.env;
-			const headers = await resolveSecretHeadersOrThrowAsync(
+			const headers = await resolveHeadersOrThrowAsync(
 				rawHeaders,
 				`provider "${providerId}"`,
 				typeof env === "object" && env !== null ? (env as Record<string, string>) : undefined,

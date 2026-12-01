@@ -25,9 +25,11 @@ export function parseChunkUsage(
 	longCacheWrites = false,
 ): AssistantMessage["usage"] {
 	const promptTokens = rawUsage.prompt_tokens ?? 0;
+	const detailsCached = rawUsage.prompt_tokens_details?.cached_tokens;
 	const cacheReadTokens =
-		rawUsage.prompt_tokens_details?.cached_tokens ??
+		(detailsCached && detailsCached > 0 ? detailsCached : undefined) ??
 		rawUsage.prompt_cache_hit_tokens ??
+		detailsCached ??
 		rawUsage.cached_tokens ??
 		rawUsage.cache_read_input_tokens ??
 		0;

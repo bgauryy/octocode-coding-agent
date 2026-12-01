@@ -1,4 +1,5 @@
 import { HISTORY_BYTES, matchTexts } from "../history/search.ts";
+import { formatAnchorTags, newAnchorCheckBudget } from "./anchors.ts";
 import { storeUnavailable } from "./errors.ts";
 import { parseMemoryId } from "./query.ts";
 import { compileQuery, searchable } from "./safe-pattern.ts";
@@ -60,13 +61,13 @@ async function markUsedQuietly(store: MemoryStore, ids: number[]): Promise<void>
 }
 
 /** The whole memory `id` names (`M7`), counted as used. */
-export async function getMemory(store: MemoryStore, id: string): Promise<string> {
+export async function getMemory(store: MemoryStore, id: string, cwd?: string): Promise<string> {
 	const parsed = parseMemoryId(id);
 	if (parsed === undefined) throw new Error(`"${id}" is not a memory id (M<n>).`);
 	const memory = store.get(parsed);
 	if (!memory) throw noMemory(parsed);
 	await markUsedQuietly(store, [memory.id]);
-	return describeMemory(memory, Date.now(), store.sourcesOf(memory));
+	return describeMemory(memory, Date.now(), store.sourcesOf(memory), store.cwd ?? cwd);
 }
 
 /**
@@ -79,6 +80,7 @@ export async function readMemories(
 	store: MemoryStore,
 	params: MemoryReadParams,
 	signal?: AbortSignal,
+	cwd?: string,
 ): Promise<{ text: string; hits: number; cursor?: string }> {
 	const start = positionOf(params.cursor);
 	const scope = params.scope ?? "all";
@@ -109,7 +111,9 @@ export async function readMemories(
 				CHUNK + 1,
 			);
 		const page = rows.slice(0, CHUNK);
-		const texts = page.map((row) => describeMemory(row));
+		const pageSources =
+			typeof store.sourcesByMemories === "function" ? store.sourcesByMemories(page) : new Map<number, string[]>();
+		const texts = page.map((row) => describeMemory(row, undefined, row.sources ?? pageSources.get(row.id) ?? []));
 		const tested = filter ? texts.map(searchable) : texts;
 		const matched = filter ? await matchTexts(tested, filter, signal) : undefined;
 		done = rows.length <= CHUNK;
@@ -143,7 +147,18 @@ export async function readMemories(
 		}
 	}
 	if (words.length > 0) found.sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || b.memory.id - a.memory.id);
-	const lines = found.map((hit) => `M${hit.memory.id}\n${memoryToolLine(hit.memory, PREVIEW_CHARS)}`);
+	const rootCwd = store.cwd ?? cwd;
+	const hitSources =
+		typeof store.sourcesByMemories === "function"
+			? store.sourcesByMemories(found.map((hit) => hit.memory))
+			: new Map<number, string[]>();
+	const budget = newAnchorCheckBudget();
+	const lines = found.map((hit) => {
+		const anchors = hit.memory.sources ?? hitSources.get(hit.memory.id) ?? [];
+		const tags = formatAnchorTags(anchors, rootCwd, budget);
+		const summary = memoryToolLine(hit.memory, PREVIEW_CHARS);
+		return `M${hit.memory.id}\n${tags ? `${summary} ${tags}` : summary}`;
+	});
 	const cursor = more && at ? Buffer.from(JSON.stringify(at)).toString("base64url") : undefined;
 	return {
 		text: `memories: ${found.length} matches in ${scanned} scanned records\n${lines.join("\n\n")}`,

@@ -6,9 +6,15 @@ const HOUR = 60 * MINUTE;
 /** What an Anthropic entry lives without a `ttl`: the default ephemeral tier. */
 const ANTHROPIC_DEFAULT = 5 * MINUTE;
 
-/** Anthropic or Bedrock, by provider name or by protocol, so a custom provider that speaks either API counts too. */
+/** Anthropic or Bedrock Claude/Nova, by provider, model id or protocol, excluding non-Anthropic gateway upstreams. */
 function anthropicLike(message: Record<string, unknown>): boolean {
-	return /anthropic|bedrock/i.test(String(message.provider)) || /^(anthropic|bedrock)-/.test(String(message.api));
+	const provider = str(message.provider, "").toLowerCase();
+	const api = str(message.api, "");
+	const model = str(message.responseModel ?? message.model, "").toLowerCase();
+	if (provider === "vercel-ai-gateway") return model.startsWith("anthropic/");
+	if (provider === "openrouter") return model.startsWith("anthropic/") || model.startsWith("~anthropic/");
+	if (provider.includes("bedrock") || api.startsWith("bedrock-")) return /claude|nova/.test(model);
+	return provider.includes("anthropic") || api.startsWith("anthropic-");
 }
 
 /** Which cached prefix a lifetime is asked for: the growing conversation, or the tools and system blocks before it. */

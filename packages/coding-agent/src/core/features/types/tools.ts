@@ -8,7 +8,7 @@ import type {
 } from "@octocodeai/octocode-agent-core";
 import type { ConstrainedSamplingConfig, Tool } from "@octocodeai/octocode-ai";
 import type { ToolDisplay } from "@octocodeai/octocode-contracts";
-import type { Component } from "@octocodeai/octocode-tui";
+import type { Component } from "@octocodeai/octocode-common/terminal-types";
 import type { Static, TSchema } from "typebox";
 import type { Theme } from "../../../theme/theme.ts";
 import type { SourceInfo } from "../../source-info.ts";

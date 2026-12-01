@@ -39,7 +39,7 @@ import {
 } from "./throughput-policy.ts";
 import { agentDbThroughputStore, memoryThroughputStore, type ThroughputStore } from "./throughput-store.ts";
 
-export { agentDbThroughputStore, memoryThroughputStore, type ThroughputStore } from "./throughput-store.ts";
+export type { ThroughputStore } from "./throughput-store.ts";
 
 export class ProviderThroughput {
 	private store: ThroughputStore | undefined;

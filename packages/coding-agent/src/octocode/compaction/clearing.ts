@@ -208,7 +208,8 @@ export function clearStaleResults(
 	occasion: ClearingOccasion = {},
 	now = Date.now(),
 ): void {
-	if (cacheClock(ctx.sessionManager).useAt === undefined) return;
+	const clock = cacheClock(ctx.sessionManager);
+	if (clock.replyAt === undefined || (clock.useAt === undefined && !mayBeNearLimit(occasion))) return;
 	const free = freePoint(ctx, ttlMs, occasion, now);
 	const rewriteAnyway = free !== undefined;
 	// A warm cache is only broken near the limit. With a context size already known the common request stops here.

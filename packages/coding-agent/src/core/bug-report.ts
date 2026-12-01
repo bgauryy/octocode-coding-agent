@@ -1,8 +1,8 @@
 import { renderPrompt } from "./prompt-template.ts";
 import * as os from "node:os";
 import type { AgentMessage, StreamFn, ThinkingLevel } from "@octocodeai/octocode-agent-core";
-import { hasTmuxSession } from "@octocodeai/octocode-tui/multiplexer";
-import type { OutputTelemetry } from "@octocodeai/octocode-tui";
+import { hasTmuxSession } from "@octocodeai/octocode-common/multiplexer";
+import type { OutputTelemetry } from "@octocodeai/octocode-common/terminal-types";
 import { contentText, normalizeContext, type RetryPolicy, uuidv7 } from "@octocodeai/octocode-ai";
 import type { Api, Model, Provider, SimpleStreamOptions } from "@octocodeai/octocode-ai/compat";
 import { redactData, redactSecrets } from "@octocodeai/octocode-common/sanitize";

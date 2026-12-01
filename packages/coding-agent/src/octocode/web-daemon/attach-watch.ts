@@ -17,7 +17,7 @@ export function hasSessionStateSource(
 	);
 }
 
-export function sessionStateFromFacts(facts: ActivityFacts & { awaiting?: { title?: string } }): AttachSessionState {
+function sessionStateFromFacts(facts: ActivityFacts & { awaiting?: { title?: string } }): AttachSessionState {
 	const rawTitle = facts.awaiting && typeof facts.awaiting === "object" ? facts.awaiting.title : undefined;
 	const title = rawTitle ? redactSecrets(rawTitle).slice(0, TITLE_MAX) : undefined;
 	return {

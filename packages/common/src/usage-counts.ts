@@ -124,9 +124,16 @@ export const DEFAULT_TIER_THRESHOLDS: TierThresholds = { demoteMaxRate: DEMOTE_M
  * a call is refused), so a rate between the two never flips it.
  */
 export function isDemoted(counts: UsageCounts, days: number, wasDemoted: boolean, rates: TierThresholds): boolean {
-	if (counts.declared < PROMOTE_MIN_DECLARED || counts.refused > 0 || isPromoted(counts)) return false;
+	if (
+		counts.declared < PROMOTE_MIN_DECLARED ||
+		days < DEMOTE_MIN_DAYS ||
+		counts.refused > 0 ||
+		isPromoted(counts) ||
+		rates.demoteMaxRate <= 0
+	)
+		return false;
 	if (wasDemoted) return true;
-	return days >= DEMOTE_MIN_DAYS && rateOf(counts) < rates.demoteMaxRate;
+	return rateOf(counts) < rates.demoteMaxRate;
 }
 
 /** Whether counts declare a tool in full: a high enough rate over enough sessions, and few refusals per use. */

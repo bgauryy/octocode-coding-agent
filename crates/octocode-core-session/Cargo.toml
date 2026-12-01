@@ -1,0 +1,30 @@
+[package]
+name = "octocode-core-session"
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+autobins = false
+autotests = false
+description = "v3 JSONL SessionCodec, SessionWriter/SessionReader, and batched SQLite WAL state mux"
+
+[lib]
+doctest = false
+
+[dependencies]
+octocode-core-contracts = { path = "../octocode-core-contracts" }
+octocode-core-policy = { path = "../octocode-core-policy" }
+hex = { workspace = true }
+rusqlite = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

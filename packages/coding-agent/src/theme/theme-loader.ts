@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { getTerminalColorMode, type TerminalColorMode } from "@octocodeai/octocode-tui";
+import { getTerminalColorMode } from "@octocodeai/octocode-common/terminal-capabilities";
+import { type TerminalColorMode } from "@octocodeai/octocode-common/terminal-types";
 import { getCustomThemesDir, getThemesDir } from "../config.ts";
 import { stripBom } from "@octocodeai/octocode-common/text";
 import { generateSystemThemeColors, SYSTEM_THEME_NAME } from "./system-theme.ts";

@@ -2,13 +2,17 @@ import type { CacheControlEphemeral } from "./shapes.ts";
 import type { CacheRetention, Model, ProviderEnv } from "../../types.ts";
 import { CACHE_PROFILES } from "../../utils/cache-profiles.ts";
 import { resolveCacheRetention } from "../../utils/cache-policy.ts";
-import { profileCacheFacts } from "../../utils/provider-profile.ts";
+import { rejectsAnthropicTemperature } from "../../utils/model-family.ts";
+import { profileCacheFacts, servesNonAnthropicUpstream } from "../../utils/provider-profile.ts";
 
 function getCacheControl(
 	model: Model<"anthropic-messages">,
 	cacheRetention?: CacheRetention,
 	env?: ProviderEnv,
 ): { retention: CacheRetention; cacheControl?: CacheControlEphemeral } {
+	if (servesNonAnthropicUpstream(model)) {
+		return { retention: "none" };
+	}
 	const retention = resolveCacheRetention(cacheRetention, env);
 	if (retention === "none") {
 		return { retention };
@@ -55,11 +59,11 @@ export function getAnthropicCompat(model: Model<"anthropic-messages">) {
 		supportsEagerToolInputStreaming: model.compat?.supportsEagerToolInputStreaming ?? true,
 		supportsLongCacheRetention:
 			model.compat?.supportsLongCacheRetention ??
-			(long === true || (typeof long === "object" && model.id.startsWith(long.modelPrefix))),
+			(long === true || (typeof long === "object" && long.modelPrefixes.some((prefix) => model.id.startsWith(prefix)))),
 		sendSessionAffinityHeaders: model.compat?.sendSessionAffinityHeaders ?? affinity !== undefined,
 		sessionAffinityFormat: model.compat?.sessionAffinityFormat ?? affinity,
 		supportsCacheControlOnTools: model.compat?.supportsCacheControlOnTools ?? true,
-		supportsTemperature: model.compat?.supportsTemperature ?? true,
+		supportsTemperature: model.compat?.supportsTemperature ?? !rejectsAnthropicTemperature(model.id),
 		allowEmptySignature: model.compat?.allowEmptySignature ?? false,
 		supportsStrictTools: model.compat?.supportsStrictTools ?? false,
 		supportsMidConvoSystemMessages: model.compat?.supportsMidConvoSystemMessages ?? false,

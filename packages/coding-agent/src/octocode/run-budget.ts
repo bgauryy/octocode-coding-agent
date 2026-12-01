@@ -56,7 +56,7 @@ export function registerRunBudget(api: FeatureSetup, isSubagent: boolean): Gate 
 		counted = 0;
 	});
 	api.bus.on("before_agent_start", (event) => {
-		if (event.messageType !== "custom") resetRun();
+		if (event.messageType === "user") resetRun();
 	});
 	const tellOnce = (ctx: FeatureContext, key: string, text: string) => {
 		const entries = ctx.sessionManager.getEntries();

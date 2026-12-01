@@ -3,7 +3,7 @@
  * and the new pane's id comes back from `-P -F`, so callers learn where it started.
  */
 
-import { hasTmuxSession, paneTarget, tmuxExec } from "@octocodeai/octocode-tui/multiplexer";
+import { hasTmuxSession, paneTarget, tmuxExec } from "@octocodeai/octocode-common/multiplexer";
 import { ENV_AGENT_DIR, ENV_SESSION_DIR } from "../../config.ts";
 
 export type TmuxLaunchRequest = {

@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import type { TerminalColorMode } from "@octocodeai/octocode-tui";
+import type { TerminalColorMode } from "@octocodeai/octocode-common/terminal-types";
 import { CONFIG_DIR_NAME } from "../../config.ts";
 import type { Theme } from "../../theme/theme-class.ts";
 import { loadThemeFromPath } from "../../theme/theme-loader.ts";

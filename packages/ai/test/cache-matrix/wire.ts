@@ -102,9 +102,9 @@ export const WIRE_CASES: WireCase[] = [
 	},
 	{
 		id: "completions-plain",
-		alt: () => getBuiltinModel("openrouter", "google/gemini-2.5-pro"),
+		alt: () => getBuiltinModel("openrouter", "google/gemini-4-carbon"),
 		label: "openai-completions (OpenRouter, no markers)",
-		model: () => getBuiltinModel("openrouter", "google/gemini-2.5-flash"),
+		model: () => getBuiltinModel("openrouter", "google/gemini-3.8-flash"),
 		apiKey: "test-key",
 		tools: (payload) => payload.tools,
 		instructions: (payload) => leading(payload.messages),

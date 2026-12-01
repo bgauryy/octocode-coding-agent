@@ -201,6 +201,12 @@ export const OPENAI_TOOL_SEARCH_MODEL_IDS = new Set([
 	"gpt-6-luna",
 	"gpt-6.1-sol",
 	"gpt-6.1-terra",
+	"gpt-6.2-astra",
+	"gpt-6.2-sol",
+	"gpt-6-astra-healthcare",
+	"gpt-6.1-sol-healthcare",
+	"gpt-6.2-astra-healthcare",
+	"gpt-6.2-sol-healthcare",
 ]);
 // These capabilities share a model cohort, but their transport gates differ:
 // proxies allow transcript updates without tool search.
@@ -214,6 +220,12 @@ export const OPENAI_MID_CONVO_EFFORT_MODEL_IDS = new Set([
 	"gpt-6-luna",
 	"gpt-6.1-sol",
 	"gpt-6.1-terra",
+	"gpt-6.2-astra",
+	"gpt-6.2-sol",
+	"gpt-6-astra-healthcare",
+	"gpt-6.1-sol-healthcare",
+	"gpt-6.2-astra-healthcare",
+	"gpt-6.2-sol-healthcare",
 ]);
 export const OPENAI_LONG_CONTEXT_INPUT_THRESHOLD = 272000;
 export const OPENAI_SHORT_CONTEXT_CAPPED_MODEL_IDS = new Set([
@@ -241,6 +253,8 @@ export const OPENAI_LONG_CONTEXT_PRICING_MODEL_IDS = new Set([
 	"gpt-6-luna",
 	"gpt-6.1-sol",
 	"gpt-6.1-terra",
+	"gpt-6-astra-healthcare",
+	"gpt-6.1-sol-healthcare",
 ]);
 
 // Keep current OpenAI prices authoritative until models.dev and passthrough
@@ -255,6 +269,8 @@ export const OPENAI_STANDARD_COSTS: Record<string, ModelCost> = {
 	"gpt-6-sol": { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 },
 	"gpt-6.1-sol": { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
 	"gpt-6.1-terra": { input: 1, output: 5, cacheRead: 0.05, cacheWrite: 1.25 },
+	"gpt-6-astra-healthcare": { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 },
+	"gpt-6.1-sol-healthcare": { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
 };
 
 // gpt-5.6-sol is on OpenAI's promotional price (4/20/0.4/5), "available at least through November 21, 2026".
@@ -270,21 +286,31 @@ export const GOOGLE_MISSING_CACHE_READ_COSTS: Record<string, number> = {
 
 const GEMINI_FLASH_INTRO_COST: ModelCostRates = { input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0 };
 const GEMINI_FLASH_REGULAR_COST: ModelCostRates = { input: 1.5, output: 7.5, cacheRead: 0.15, cacheWrite: 0 };
+const GEMINI_4_PRO_INTRO_COST: ModelCostRates = { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 0 };
+const GEMINI_4_PRO_REGULAR_COST: ModelCostRates = { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 0 };
 
 /**
- * Gemini Flash models on an introductory price: charged through `until` (UTC, inclusive), then `after`.
+ * Gemini models on a scheduled introductory price: charged through `until` (UTC, inclusive), then `after`.
  * Applied only while the catalog still lists exactly the `listed` rates, so a catalog that has moved on wins.
  */
-// https://cloud.google.com/model-garden/pricing
+// https://aistudio.google.com/docs/pricing
 export const GOOGLE_TIME_LIMITED_COSTS: Record<
 	string,
 	{ listed: ModelCostRates; until: string; after: ModelCostRates }
-> = Object.fromEntries(
-	["gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.8-flash"].map((id) => [
-		id,
-		{ listed: GEMINI_FLASH_INTRO_COST, until: "2026-12-31", after: GEMINI_FLASH_REGULAR_COST },
-	]),
-);
+> = {
+	...Object.fromEntries(
+		["gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.8-flash", "gemini-flash-latest"].map((id) => [
+			id,
+			{ listed: GEMINI_FLASH_INTRO_COST, until: "2026-12-31", after: GEMINI_FLASH_REGULAR_COST },
+		]),
+	),
+	...Object.fromEntries(
+		["gemini-4-argon", "gemini-4-carbon"].map((id) => [
+			id,
+			{ listed: GEMINI_4_PRO_INTRO_COST, until: "2026-11-30", after: GEMINI_4_PRO_REGULAR_COST },
+		]),
+	),
+};
 
 export const XAI_BUILTIN_EXCLUDED_MODEL_IDS = new Set([
 	"grok-3",
@@ -304,6 +330,7 @@ export const OPENCODE_OPENAI_COMPLETIONS_LONG_CACHE_RETENTION_UNSUPPORTED_MODELS
 	"opencode:kimi-k2.5",
 	"opencode:kimi-k2.6",
 	"opencode:minimax-m2.7",
+	"opencode-go:deepseek-v4-pro",
 	"opencode-go:kimi-k2.6",
 ]);
 

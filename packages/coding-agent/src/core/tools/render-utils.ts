@@ -1,4 +1,4 @@
-import { getCapabilities, getImageDimensions, imageFallback } from "@octocodeai/octocode-tui";
+import { getCapabilities, getImageDimensions, imageFallback } from "@octocodeai/octocode-common/terminal-capabilities";
 import { sanitizeTerminalText } from "@octocodeai/octocode-common/sanitize";
 import { clipText } from "@octocodeai/octocode-common/clip";
 import { colorJson } from "@octocodeai/octocode-common/json-color";

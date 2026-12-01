@@ -78,7 +78,7 @@ export class WarningRegistry {
 
 	private changed(): void {
 		this.version++;
-		for (const listener of [...this.listeners]) {
+		for (const listener of Array.from(this.listeners)) {
 			try {
 				listener();
 			} catch {

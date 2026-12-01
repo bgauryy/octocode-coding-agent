@@ -1,4 +1,4 @@
-import { truncateToWidth, visibleWidth } from "@octocodeai/octocode-tui/text";
+import { truncateToWidth, visibleWidth } from "@octocodeai/octocode-tui";
 import type { Theme } from "../../../theme/theme.ts";
 import { ENTITY } from "../../shared/entity.ts";
 import { formatDuration, formatSpan } from "../../shared/format.ts";

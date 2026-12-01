@@ -14,7 +14,7 @@ import type { FeatureContext, FeatureSetup } from "../../core/features/index.ts"
 import { SETTINGS_DEFAULTS } from "../../core/settings-defaults.ts";
 import { BACKLOG_DONE_CHANNEL, type BacklogDone } from "../shared/agent-chain.ts";
 import { autoCompactAt, compactionThinking } from "../shared/tokens.ts";
-import { COMPACT_MIN_SHARE, type CompactRequests } from "../native/tools/compact/tool.ts";
+import type { CompactRequests } from "../native/tools/compact/tool.ts";
 import { averageRequestsPerItem, doneGain, expectedRequests } from "./done-gain.ts";
 import { limitsFor } from "./limits.ts";
 import { contextTokens, toolDefinitionChars } from "./pacing.ts";
@@ -23,6 +23,8 @@ import { sessionCachePreferences } from "./shared-summary.ts";
 
 /** The finished items this many turns back set the average requests per item. */
 const RECENT_ITEMS = 8;
+/** With no open items left, automatic item-done compaction runs only when history reaches this share of the room. */
+const IDLE_DONE_MIN_SHARE = 0.9;
 
 type OnDoneApi = Pick<FeatureSetup, "channels" | "settings" | "tools" | "models" | "session">;
 
@@ -109,7 +111,7 @@ export function registerCompactOnDone(
 			const latest = finished[finished.length - 1];
 			const open = latest.open;
 			if (requests.pending) return skip("an agent compact request is queued", {});
-			const refusal = requests.refusal(api, ctx, 0);
+			const refusal = requests.refusal();
 			if (refusal) return skip(refusal, {});
 			const model = ctx.model as Model<Api> | undefined;
 			const toolChars = toolDefinitionChars(api);
@@ -151,7 +153,7 @@ export function registerCompactOnDone(
 				expectedRequests: expected,
 			};
 			// The floor on the history's share limits how often this runs; with nothing left to do only a nearly full context does.
-			const needed = open ? floor : Math.max(floor, COMPACT_MIN_SHARE);
+			const needed = open ? floor : Math.max(floor, IDLE_DONE_MIN_SHARE);
 			if (share < needed)
 				return skip(
 					`the history is ${Math.floor(share * 100)}% of the room, below ${Math.round(needed * 100)}%`,

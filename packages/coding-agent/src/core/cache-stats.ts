@@ -2,8 +2,18 @@ import { activeRates, type AssistantMessage, type ModelCost, type Usage } from "
 import type { SessionEntry } from "./session-manager.ts";
 import { customMessageUsage } from "./usage-totals.ts";
 
-/** Per-turn misses at or below this are cache breakpoint granularity noise. */
-const NOISE_FLOOR_TOKENS = 1024;
+/**
+ * Per-turn misses at or below this are provider cache granularity or trailing-window behavior, not a lost prefix:
+ * - Gemini 4 always recomputes a trailing 2,050-token window at the standard input rate when a follow-up turn adds
+ *   fewer than 2,050 tokens (https://aistudio.google.com/docs/caching#multi-turn-delta-rule).
+ * - OpenCode's Gemini route caches in ~4,096-token blocks.
+ * - Other providers use 1,024-token blocks.
+ */
+export function cacheMissNoiseFloorTokens(provider?: string, model?: string): number {
+	if (/^opencode(-go)?$/i.test(provider ?? "") && /gemini/i.test(model ?? "")) return 4096;
+	if (/gemini-4(?:$|[.-])/i.test(model ?? "")) return 2050;
+	return 1024;
+}
 
 /** A counted cache miss on a single assistant message. */
 export interface CacheMiss {
@@ -144,7 +154,9 @@ function detectMiss(
 	}
 
 	const missedTokens = Math.min(prev.promptTokens, promptTokens) - usage.cacheRead;
-	if (missedTokens <= NOISE_FLOOR_TOKENS) return undefined;
+	if (missedTokens <= cacheMissNoiseFloorTokens(message.provider, message.responseModel ?? message.model)) {
+		return undefined;
+	}
 
 	// Extra cost = missed tokens billed at the actual paid rate (input/cacheWrite,
 	// incl. write premium) instead of the cache-read rate. Missed tokens can only

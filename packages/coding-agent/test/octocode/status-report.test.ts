@@ -1,12 +1,18 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { fauxAssistantMessage } from "@octocodeai/octocode-ai";
 import { visibleWidth } from "@octocodeai/octocode-tui";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { closeSharedAgentDb, sessions } from "../../../db/src/api.ts";
 import { builtinDescription, BUILTIN_SLASH_COMMANDS } from "../../src/core/slash-commands.ts";
 import { SessionManager } from "../../src/core/session-manager.ts";
 import { HintBar } from "../../src/theme/theme-tui-helpers.ts";
 import { ThinkingSelectorComponent } from "../../src/modes/interactive/components/thinking-selector.ts";
 import { Subcommands } from "../../src/octocode/shared/commands.ts";
+import { processStartTime } from "../../src/octocode/shared/process.ts";
 import { statusCommand } from "../../src/octocode/status-command.ts";
+import { sharedAgentDb } from "../../src/storage/database.ts";
 import { initTheme } from "../../src/theme/theme.ts";
 import { stripAnsi } from "../../src/utils/ansi.ts";
 import { fakeCtx, fakeHost } from "./fake-host.ts";
@@ -101,6 +107,40 @@ describe("/status", () => {
 		// The report is the last section: no orphan line after it.
 		expect(text).not.toContain("Configure servers with /mcp.");
 		expect(text.trimEnd().split("\n").at(-1)).toMatch(/Turn 1: ≈\$0\.0037/);
+	});
+
+	it("surfaces a one-line deferred-split notice when another session deferred the workspace DB split", async () => {
+		const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "status-deferred-split-")));
+		try {
+			vi.stubEnv("OCTOCODE_HOME", path.join(root, "home"));
+			vi.stubEnv("OCTOCODE_AGENT_DB", path.join(root, "agent.db"));
+			vi.stubEnv("OCTOCODE_TEST_WORKSPACE_FILES", "0");
+			sessions.start(sharedAgentDb().db, "other", process.ppid, processStartTime(process.ppid) ?? null, null);
+			closeSharedAgentDb();
+			vi.stubEnv("OCTOCODE_TEST_WORKSPACE_FILES", "1");
+			// Opening the shared DB while another session's pid is alive records deferredSplit().
+			expect(sharedAgentDb().workspaceDir).toBeUndefined();
+
+			const fake = fakeHost();
+			const commands = new Subcommands();
+			commands.add(
+				"status",
+				statusCommand(fake.api, { mode: "full" }, () => "Octocode 1.0"),
+			);
+			commands.register(fake.api);
+			const sessionManager = SessionManager.inMemory(process.cwd());
+			const ctx = Object.assign(fakeCtx({ cwd: ".", hasUI: true }), {
+				sessionManager,
+				getContextUsage: () => undefined,
+			});
+			await fake.commands.get("status")!.handler("", ctx);
+			const text = ctx.ui.notes[0].message;
+			expect(text).toMatch(new RegExp(`Workspace DB:.*deferred.*solo.*other \\(pid ${process.ppid}\\)`, "i"));
+		} finally {
+			closeSharedAgentDb();
+			vi.unstubAllEnvs();
+			fs.rmSync(root, { recursive: true, force: true });
+		}
 	});
 });
 

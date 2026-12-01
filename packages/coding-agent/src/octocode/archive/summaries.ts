@@ -3,8 +3,9 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { compactionOutcome } from "../../core/compaction/outcome-read.ts";
 import { type CompactionEntry } from "../../core/session-manager.ts";
-import { type AgentDb, agentEvents, compactions, sessions } from "../../../../db/src/api.ts";
+import { type AgentDb, agentEvents, compactions, recordAnchors, sessions } from "../../../../db/src/api.ts";
 import { archiveFolder, segmentFiles } from "../history/archive.ts";
+import { extractTextFileAnchors, mergeAnchors, normalizeWorkspaceFileAnchor } from "../shared/anchors.ts";
 import { atomicWriteFile } from "@octocodeai/octocode-common/atomic-file";
 import { workspaceDb } from "../../storage/workspace-database.ts";
 
@@ -62,6 +63,34 @@ export function saveCompaction(
 			detailFile: segment ? path.join(archiveFolder(sessionId, options.env, cwd), segment.name) : null,
 			detailState: segment ? "present" : "missing",
 		});
+		const detailRefs =
+			entry.details && typeof entry.details === "object"
+				? [
+						...(Array.isArray((entry.details as { modifiedFiles?: unknown }).modifiedFiles)
+							? (entry.details as { modifiedFiles: unknown[] }).modifiedFiles.filter(
+									(f): f is string => typeof f === "string",
+								)
+							: []),
+						...(Array.isArray((entry.details as { readFiles?: unknown }).readFiles)
+							? (entry.details as { readFiles: unknown[] }).readFiles.filter((f): f is string => typeof f === "string")
+							: []),
+					]
+				: [];
+		const textAnchors = extractTextFileAnchors(entry.summary, cwd);
+		const detailAnchors = detailRefs
+			.map((f) => normalizeWorkspaceFileAnchor(f, cwd))
+			.filter((a): a is string => a !== undefined);
+		const mergedAnchors = mergeAnchors(textAnchors, detailAnchors);
+		if (mergedAnchors.length > 0) {
+			recordAnchors.upsert(
+				agent.mirror.db,
+				workspace,
+				"compaction",
+				`compaction:${sessionId}:${entry.id}`,
+				mergedAnchors,
+				committedAt ?? Date.now(),
+			);
+		}
 		agent.transaction(() => {
 			sessions.bind(agent.db, sessionId, workspace);
 			const member = options.agentId ? agentEvents.member(events.db, options.agentId) : undefined;

@@ -183,9 +183,14 @@ export function bedrockSdkMapping(
 		let prefix = charsToTokens(JSON.stringify(syntheticTools ? {} : tools).length);
 		let stripped = 0;
 		for (const message of messages) {
-			prefix += charsToTokens(JSON.stringify(message.content).length);
-			if (Array.isArray(message.content))
-				prefix += message.content.filter((p) => p.type === "image").length * ESTIMATED_IMAGE_TOKENS;
+			if (Array.isArray(message.content)) {
+				for (const part of message.content) {
+					if (part.type === "file" || part.type === "image") prefix += ESTIMATED_IMAGE_TOKENS;
+					else prefix += charsToTokens(JSON.stringify(part).length);
+				}
+			} else {
+				prefix += charsToTokens(JSON.stringify(message.content).length);
+			}
 			if (prefix >= profile.maxCachedTokens) {
 				if (message.providerOptions?.bedrock?.cachePoint) stripped++;
 				delete message.providerOptions;
@@ -228,11 +233,6 @@ export function bedrockSdkMapping(
 					delete inference.topP;
 				}
 			}
-			if (profile.maxMarkers > 0) {
-				const removed = capCacheBreakpoints(body, profile.maxMarkers);
-				if (removed > 0)
-					diagnostics.report("cache_markers_capped", { removed, max: profile.maxMarkers, model: model.id });
-			}
 			if (Array.isArray(body.system) && body.system.length === 0) delete body.system;
 			if (emptyMessages) body.messages = [];
 			if (syntheticTools) delete body.toolConfig;
@@ -266,6 +266,11 @@ export function bedrockSdkMapping(
 			if (toolCachePoint && config?.tools?.length) {
 				const after = sharedTool ? config.tools.findIndex((entry) => entry.toolSpec?.name === sharedTool) + 1 : 0;
 				config.tools.splice(after > 0 ? after : config.tools.length, 0, { cachePoint: toolCachePoint });
+			}
+			if (profile.maxMarkers > 0) {
+				const removed = capCacheBreakpoints(body, profile.maxMarkers);
+				if (removed > 0)
+					diagnostics.report("cache_markers_capped", { removed, max: profile.maxMarkers, model: model.id });
 			}
 		},
 		toolChoice:

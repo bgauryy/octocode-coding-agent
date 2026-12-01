@@ -8,7 +8,9 @@ import {
 	resolveConfigValue as resolveConfigValueBase,
 	resolveConfigValueAsync as resolveConfigValueAsyncBase,
 	resolveConfigValueOrThrow as resolveConfigValueOrThrowBase,
+	resolveConfigValueOrThrowAsync as resolveConfigValueOrThrowAsyncBase,
 	resolveHeadersOrThrow as resolveHeadersOrThrowBase,
+	resolveHeadersOrThrowAsync as resolveHeadersOrThrowAsyncBase,
 	setConfigValueShell,
 } from "@octocodeai/octocode-ai/utils/resolve-config-value";
 import { getShellConfig } from "../utils/shell.ts";
@@ -40,6 +42,17 @@ export function resolveConfigValueOrThrow(config: string, description: string, e
 	return value;
 }
 
+/** `resolveConfigValueOrThrow` that does not block the thread while a `!command` runs. */
+export async function resolveConfigValueOrThrowAsync(
+	config: string,
+	description: string,
+	env?: Record<string, string>,
+): Promise<string> {
+	const value = await resolveConfigValueOrThrowAsyncBase(config, description, env);
+	registerResolvedSecret(value);
+	return value;
+}
+
 /** A header resolved from a `!command` or `$VAR` reference is a secret whatever its name; a literal one only when its name says so. */
 export function resolveHeadersOrThrow(
 	headers: Record<string, string> | undefined,
@@ -47,6 +60,21 @@ export function resolveHeadersOrThrow(
 	env?: Record<string, string>,
 ): Record<string, string> | undefined {
 	const resolved = resolveHeadersOrThrowBase(headers, description, env);
+	for (const [name, value] of Object.entries(resolved ?? {})) {
+		const raw = headers?.[name] ?? "";
+		if (raw.startsWith("!") || raw.includes("$")) registerResolvedSecret(value);
+		else registerNamedSecrets({ [name]: value });
+	}
+	return resolved;
+}
+
+/** `resolveHeadersOrThrow` that does not block the thread while a `!command` header value runs. */
+export async function resolveHeadersOrThrowAsync(
+	headers: Record<string, string> | undefined,
+	description: string,
+	env?: Record<string, string>,
+): Promise<Record<string, string> | undefined> {
+	const resolved = await resolveHeadersOrThrowAsyncBase(headers, description, env);
 	for (const [name, value] of Object.entries(resolved ?? {})) {
 		const raw = headers?.[name] ?? "";
 		if (raw.startsWith("!") || raw.includes("$")) registerResolvedSecret(value);

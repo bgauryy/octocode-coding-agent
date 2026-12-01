@@ -175,6 +175,8 @@ interface DetailOptions {
 	metrics?: ItemMetrics;
 	/** Marks by item ref for the item and the items listed with it. */
 	marks?: ReadonlyMap<string, ItemMarks>;
+	/** Formatted live/stale file anchors (`sources: ...` / `[stale anchor: ... missing]`). */
+	anchorsLine?: string;
 }
 
 /** Child lines shown before the rest is summarised. */
@@ -206,7 +208,12 @@ export function itemDetail(
 	);
 	const line = (shown: Item, hideParent = false) =>
 		itemLine(shown, self, parents, { ...options.marks?.get(shown.ref), ...(hideParent ? { hideParent } : {}) });
-	const lines = [line(item), ...itemFields(item), meta.join(" · ")];
+	const lines = [
+		line(item),
+		...itemFields(item),
+		...(options.anchorsLine ? [options.anchorsLine] : []),
+		meta.join(" · "),
+	];
 	if (options.metrics) lines.push(...metricsLines(options.metrics, now, qaStartedAt(item)));
 	if (item.type === "epic" && options.epicState && options.epicState !== item.state)
 		lines.splice(1, 0, `State from its items: ${options.epicState}`);

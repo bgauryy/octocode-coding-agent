@@ -1,6 +1,22 @@
-import { animationClock, GLYPH, LIGHT_GLYPH, MOTION, rgbColor, SPINNER, visibleWidth } from "@octocodeai/octocode-tui";
+import {
+	animationClock,
+	GLYPH,
+	LIGHT_GLYPH,
+	MOTION,
+	rgbColor,
+	SPINNER,
+} from "@octocodeai/octocode-common/terminal-colors";
+import { visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 import { afterEach, describe, expect, it } from "vitest";
-import { LIGHT_COLOR, lightMoves, MARK_FRAME_MS, markMoves, STATE_COLOR, stateMark, type UiState } from "../src/theme/status.ts";
+import {
+	LIGHT_COLOR,
+	lightMoves,
+	MARK_FRAME_MS,
+	markMoves,
+	STATE_COLOR,
+	stateMark,
+	type UiState,
+} from "../src/theme/status.ts";
 
 const tagged = {
 	fg: (color: string, text: string) => `<${color}>${text}`,
@@ -57,10 +73,8 @@ describe("stateMark", () => {
 describe("the state light", () => {
 	afterEach(() => animationClock.setReducedMotion(false));
 	const light = (state: UiState, options = {}) => stateMark(tagged, state, { light: true, ...options });
-	// A running light is the full ⏺, still: never a spinner frame, never a half-filled circle. These are the frame times
-	// the working spinner would turn at.
+	// A running light is the full ⏺, still: never a spinner frame, never a half-filled circle.
 	const frames = [...SPINNER.braille];
-	const frameMs = MOTION.spinnerMs;
 
 	it("measures one cell wide", () => {
 		expect(visibleWidth(LIGHT_GLYPH.running)).toBe(1);
@@ -92,7 +106,7 @@ describe("the state light", () => {
 		const frameMs = MOTION.spinnerMs;
 		const steps = Array.from({ length: 4 }, (_, i) => light("running", { now: i * frameMs }));
 		expect(steps[0]).toBe("<success>⏺");
-		for (let i = 2; i < steps.length; i++) expect(lightness(steps[i]!)).toBeGreaterThan(lightness(steps[i - 1]!));
+		for (let i = 2; i < steps.length; i++) expect(lightness(steps[i])).toBeGreaterThan(lightness(steps[i - 1]));
 		// The ramp starts over; it never dims along the way.
 		expect(light("running", { now: 4 * frameMs })).toBe(steps[0]);
 		expect(light("running", { now: 50 })).toBe(steps[0]);

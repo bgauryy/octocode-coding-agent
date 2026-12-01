@@ -72,6 +72,7 @@ export const SETTINGS_DEFAULTS = {
 	},
 	sandbox: { mode: "off" as SandboxMode, allowUnsandboxed: true },
 	backlog: { qa: "important" as "important" | "all" | "off", compactOnDone: 0.5 },
+	team: { autoBindPeerStore: true },
 	subagents: {
 		engine: "auto" as "auto" | "rust-pool" | "node-pool" | "process",
 		maxPool: 64,

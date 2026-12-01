@@ -21,7 +21,9 @@ describe("warnings contract", () => {
 			count: 1,
 		};
 		expect(Value.Check(WarningsSnapshotSchema, { warnings: [entry], revision: 1 })).toBe(true);
-		expect(Value.Check(WarningsSnapshotSchema, { warnings: [{ ...entry, severity: "fatal" }], revision: 1 })).toBe(false);
+		expect(Value.Check(WarningsSnapshotSchema, { warnings: [{ ...entry, severity: "fatal" }], revision: 1 })).toBe(
+			false,
+		);
 	});
 
 	it("reads the revision only from a warnings activity", () => {

@@ -221,6 +221,7 @@ export function registerBashTool(
 				const sessionId = ctx.sessionManager?.getSessionId?.() ?? "standalone:bash";
 				// Before the receipt begins: a command that changes files makes older checks stale, and its own check starts after its writes.
 				await recordShellMutation(params.command, ctx.cwd, sessionId, settings.type === "powershell");
+				signal?.throwIfAborted();
 				const verification = params.verify ? beginVerification(params.command, ctx.cwd, sessionId) : undefined;
 				const item = itemKey(params.item);
 				// The field is declared for background jobs: a foreground call (which may still move to the background) ignores a non-ref.

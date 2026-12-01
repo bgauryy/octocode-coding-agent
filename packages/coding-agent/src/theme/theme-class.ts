@@ -6,13 +6,11 @@ import {
 	foregroundAnsi,
 	mixColors,
 	parseColor,
-	type RgbColor,
 	rgbColor,
 	styleTextWithAnsi,
-	type TerminalColorMode,
-	type TerminalColors,
 	type TextAttributes,
-} from "@octocodeai/octocode-tui";
+} from "@octocodeai/octocode-common/terminal-colors";
+import { type RgbColor, type TerminalColorMode, type TerminalColors } from "@octocodeai/octocode-common/terminal-types";
 import type { SourceInfo } from "../core/source-info.ts";
 import type { ThemeColorValue } from "./theme-schema.ts";
 import { getTerminalColors, getTerminalTheme } from "./theme-terminal.ts";

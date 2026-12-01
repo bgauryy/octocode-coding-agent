@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { workspaceAgentDir } from "../../../shared/home.ts";
+import { CODEMODE_LIMITS } from "./protocol.ts";
 
 /**
  * Saved building blocks: a script body kept as `<workspace>/.octocode/agent/codemods/<name>.js` and offered to later
@@ -39,12 +40,15 @@ export class CodemodBlocks {
 		return { path: join(this.folder, `${name}.js`), content: `// ${line}\n${body}\n` };
 	}
 
-	list(): BlockInfo[] {
+	list(signal?: AbortSignal): BlockInfo[] {
+		signal?.throwIfAborted();
 		if (!existsSync(this.folder)) return [];
 		return readdirSync(this.folder)
 			.filter((file) => file.endsWith(".js") && checkBlockName(file.slice(0, -3)) === undefined)
 			.sort()
+			.slice(0, CODEMODE_LIMITS.maxListEntries)
 			.map((file) => {
+				signal?.throwIfAborted();
 				const first = readFileSync(join(this.folder, file), "utf8").split("\n", 1)[0] ?? "";
 				return { name: file.slice(0, -3), description: first.replace(/^\/\/\s*/, "") };
 			});

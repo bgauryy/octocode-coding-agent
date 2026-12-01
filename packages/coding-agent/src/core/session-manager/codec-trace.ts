@@ -27,7 +27,8 @@ function sameLayer(left: RequestLayer, right: RequestLayer): boolean {
 			left.chars === right.chars &&
 			left.hash === right.hash &&
 			left.breakpoint === right.breakpoint &&
-			left.ttl === right.ttl)
+			left.ttl === right.ttl &&
+			left.entryKey === right.entryKey)
 	);
 }
 

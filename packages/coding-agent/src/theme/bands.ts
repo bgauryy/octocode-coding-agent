@@ -1,4 +1,4 @@
-import { backgroundAnsi, mixColors } from "@octocodeai/octocode-tui";
+import { backgroundAnsi, mixColors } from "@octocodeai/octocode-common/terminal-colors";
 import { theme } from "./theme.ts";
 import type { ThemeBg } from "./theme-types.ts";
 

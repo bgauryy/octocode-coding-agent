@@ -9,7 +9,7 @@ import type {
 	OverlayOptions,
 	TUI,
 } from "@octocodeai/octocode-tui";
-import type { Question, Reply } from "@octocodeai/octocode-contracts";
+import type { Question, Reply, WarningInput } from "@octocodeai/octocode-contracts";
 import type { Theme } from "../../../theme/theme.ts";
 import type { ReadonlyFooterDataProvider, StatusTone } from "../../footer-data-provider.ts";
 import type { KeybindingsManager } from "../../keybindings.ts";
@@ -158,8 +158,11 @@ export interface SessionUI {
 	 */
 	ask?(questions: Question[], opts?: AskOptions): Promise<Reply[]>;
 
-	/** Show a notification to the user. */
-	notify(message: string, type?: "info" | "warning" | "error"): void;
+	/**
+	 * Show a notification to the user. With `warning`, the problem is also an entry of the warnings registry (the
+	 * runner reports it), and the terminal lists it there instead of printing the message into the transcript.
+	 */
+	notify(message: string, type?: "info" | "warning" | "error", warning?: WarningInput): void;
 
 	/**
 	 * Listen to raw terminal input (interactive mode only), before the focused component. Characters typed in one

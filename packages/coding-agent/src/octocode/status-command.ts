@@ -3,6 +3,7 @@ import { builtinDescription } from "../core/slash-commands.ts";
 import type { FeatureSetup } from "../core/features/index.ts";
 import { mcpGroupLabel, getMcpSessionStatus } from "../../../mcp/src/api.ts";
 import { computeSessionStats } from "../core/session-stats.ts";
+import { deferredSplit } from "../storage/database.ts";
 import { bypassMergeLine } from "./permission/ask/text.ts";
 import type { PermissionMode } from "./permission/mode.ts";
 import { type Subcommand, say } from "./shared/commands.ts";
@@ -34,6 +35,7 @@ export function statusCommand(
 			const model = ctx.model;
 			const entries = ctx.sessionManager.getEntries();
 			const quota = quotaLines(sessionProviders(entries, model?.provider));
+			const putOff = deferredSplit();
 			const report = formatSessionReport({
 				stats: computeSessionStats(ctx.sessionManager, {
 					sessionFile: ctx.sessionManager.getSessionFile(),
@@ -61,6 +63,7 @@ export function statusCommand(
 						? [`  ${skills.map((skill) => skill.name).join(", ")}`, "  Paths: /harness list <skill name>"]
 						: ["  none"]),
 					workersLine(),
+					...(putOff ? [`Workspace DB: split deferred until solo start (${putOff})`] : []),
 					...problemLines(readProblems()),
 					`MCPs (${servers.length})`,
 					...(servers.length

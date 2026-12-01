@@ -162,8 +162,8 @@ export function registerLoopGuard(api: FeatureSetup): Gate {
 	api.bus.on("before_agent_start", (event) => {
 		// A user's prompt is new information: what follows is not a retry of what came before it. A wake (a timer, a report,
 		// mail) continues the work: a call that kept failing before it still counts, while a poll each wake repeats does not.
-		if (event.messageType === "custom") progressed();
-		else reset();
+		if (event.messageType === "user") reset();
+		else progressed();
 	});
 	api.bus.on("tool_execution_start", async (event) => {
 		if (!event.parentToolCallId) calls.set(event.toolCallId, { key: loopCallKey(event.toolName, event.args) });

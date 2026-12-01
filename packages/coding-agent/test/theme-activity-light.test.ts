@@ -1,5 +1,6 @@
 import { activity } from "@octocodeai/octocode-projections";
-import { animationClock, visibleWidth } from "@octocodeai/octocode-tui";
+import { animationClock } from "@octocodeai/octocode-common/terminal-colors";
+import { visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 import { afterEach, describe, expect, it } from "vitest";
 import { activityBadge } from "../src/theme/page-kit.ts";
 import { activityMark, LIGHT_COLOR, stateMark, stateLight, type UiState } from "../src/theme/status.ts";

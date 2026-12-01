@@ -1,4 +1,5 @@
-import { getCapabilities, type ImageTranscoder, setImageTranscoder } from "@octocodeai/octocode-tui";
+import { getCapabilities, setImageTranscoder } from "@octocodeai/octocode-common/terminal-capabilities";
+import type { ImageTranscoder } from "@octocodeai/octocode-common/terminal-types";
 import { applyExifOrientation } from "./exif-orientation.ts";
 import { loadPhoton } from "./photon.ts";
 

@@ -120,7 +120,10 @@ export function registerSessionStartHooks(
 		// Hooks gate last of the three kinds, so the feature guard's one start-up notice is complete here. It is for a
 		// person who can open /security: a headless run lists the same with `octocode security check`.
 		if (!child && ctx.hasUI && event.reason === "startup")
-			for (const notice of guardNotices()) say(ctx, notice.text, notice.level);
+			for (const notice of guardNotices()) {
+				if (notice.warning) ctx.ui.notify(notice.text, notice.level, notice.warning);
+				else say(ctx, notice.text, notice.level);
+			}
 		pending = [];
 		startHooks(ctx, START_SOURCE[event.reason] ?? "startup", true);
 	});

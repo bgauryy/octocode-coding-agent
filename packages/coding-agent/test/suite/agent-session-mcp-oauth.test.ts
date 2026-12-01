@@ -97,7 +97,7 @@ describe("AgentSession MCP OAuth", () => {
 
 		await harness.session.prompt("/mcp");
 		// Startup problems are reported once, pointing to /mcp.
-		expect(notifications).toContain("MCP servers need attention:\n  issues: needs sign-in\nRun /mcp to fix.");
+		expect(notifications).toContain("MCP: issues: needs sign-in. Run /mcp to fix.");
 		const status = notifications.at(-1) ?? "";
 		expect(status).toMatch(/^issues: .*needs sign-in/u);
 		expect(status).toContain("run /mcp login issues");

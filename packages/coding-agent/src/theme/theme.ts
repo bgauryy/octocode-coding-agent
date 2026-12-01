@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { colorToHex, indexedColor, parseColor } from "@octocodeai/octocode-tui";
+import { colorToHex, indexedColor, parseColor } from "@octocodeai/octocode-common/terminal-colors";
 import { getCustomThemesDir } from "../config.ts";
 import { closeWatcher, watchWithErrorHandler } from "../utils/fs-watch.ts";
 import { SYSTEM_THEME_NAME } from "./system-theme.ts";

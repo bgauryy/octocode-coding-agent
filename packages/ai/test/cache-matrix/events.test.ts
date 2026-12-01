@@ -83,6 +83,52 @@ const STEPS: Record<string, (model: Model<any>) => Step> = {
 			user("two", 5),
 		],
 	}),
+	// Volatile prompt sections (date, directory, MCP status) change mid-session: the update rides after the history, so
+	// the leading instructions (Google's systemInstruction, Anthropic's system blocks) stay byte-identical.
+	"section update (date, directory or MCP status) appended mid-conversation": (m) => ({
+		before: [user("one", 1)],
+		after: [user("one", 1), assistant(m, 2, "ok"), update({ sections: { cwd: "<cwd>/w2</cwd>" } }, 3), user("two", 4)],
+	}),
+	"steering message queued during a tool loop": (m) => ({
+		before: [user("one", 1)],
+		after: [
+			user("one", 1),
+			assistant(m, 2, "", CALL("read")),
+			toolResult("read", "call_1", "file text", 3),
+			user("also check the tests", 4),
+		],
+	}),
+	"aborted reply, then the user prompts again": (m) => ({
+		before: [user("one", 1)],
+		after: [user("one", 1), { ...assistant(m, 2, "partial"), stopReason: "aborted" } as Message, user("two", 3)],
+	}),
+	"thinking turn replayed with its signature": (m) => ({
+		before: [user("one", 1)],
+		after: [
+			user("one", 1),
+			{
+				...assistant(m, 2, ""),
+				content: [
+					{
+						type: "thinking",
+						thinking: "Plan the answer.",
+						// Responses keeps the whole reasoning item (with its encrypted content) as the signature.
+						thinkingSignature:
+							m.api === "openai-responses"
+								? JSON.stringify({
+										type: "reasoning",
+										id: "rs_1",
+										summary: [{ type: "summary_text", text: "Plan the answer." }],
+										encrypted_content: "enc-1",
+									})
+								: "sig-1",
+					},
+					{ type: "text", text: "ok" },
+				],
+			} as Message,
+			user("two", 3),
+		],
+	}),
 	"images in history": (m) => ({
 		before: [user("look", 1, true)],
 		after: [user("look", 1, true), assistant(m, 2, "seen"), user("and now", 3)],
@@ -100,6 +146,16 @@ describe.each(WIRE_CASES)("$label", (entry) => {
 		// A rewrite happens once: the request after the event's request opens with it unchanged.
 		const third = await send(entry, [...after, assistant(entry.model(), 90, "next"), user("three", 91)]);
 		expectAppend(entry, second, third);
+	});
+
+	it("detects a break: a volatile value edited into the leading instructions changes them", async () => {
+		const messages = [user("one", 1)];
+		const first = await wireRequest(entry, transcript(messages), {});
+		const edited = transcript(messages);
+		const head = edited.messages[0] as Extract<Message, { role: "system" }>;
+		head.sections = { ...head.sections, cwd: "<cwd>/w2</cwd>" };
+		const second = await wireRequest(entry, edited, {});
+		expect(changed(entry, first, second, ["instructions", "history"]).length).toBeGreaterThan(0);
 	});
 
 	it("a fork sends its parent's request byte for byte", async () => {

@@ -60,7 +60,7 @@ const RETIRED_FIELDS: Readonly<Record<string, Readonly<Record<string, string>>>>
 
 /** Added to the task description only while a runnable CLI is installed (the task schema then declares `runner`). */
 const RUNNER_LINE =
-	" With runner: vendor CLI (see models); supported routes get a cooperative team inbox and no native wake; resume continues the CLI's own session.";
+	" With runner: vendor CLI (see models); supported routes share inbox (no native wake); resume continues CLI session.";
 
 const refusedFields = (tool: string, failure: { properties: string[]; arguments?: unknown }): string | undefined => {
 	const retired = RETIRED_FIELDS[tool] ?? {};

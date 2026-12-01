@@ -5,6 +5,7 @@ import path from "node:path";
 import { Type } from "typebox";
 import { visibleControls } from "@octocodeai/octocode-common/sanitize";
 import { backlog as queries } from "../../../../db/src/api.ts";
+import { formatAnchorTags, newAnchorCheckBudget } from "../shared/anchors.ts";
 import { textResult } from "../shared/util.ts";
 import type { Backlog } from "./context.ts";
 import { itemLine } from "./format.ts";
@@ -246,15 +247,19 @@ export function runList(
 	const { query, filters, states, ids, limit, offset } = listQuery(backlog, params, now);
 	const { items, total, pathMatches, snippets } = store.list(query);
 	const marks = store.marks(items, actor.id, actor.owners);
+	const anchorsByRef = store.anchorsByRefs(items.map((item) => item.ref));
+	const budget = newAnchorCheckBudget();
 	const lines = items.map((item) => {
 		const line = itemLine(item, actor.id, actor.owners, marks.get(item.ref));
 		const why = pathMatches?.get(item.ref)?.reason;
 		const found = snippets?.get(item.ref);
+		const tags = formatAnchorTags(anchorsByRef.get(item.ref) ?? [], backlog.repoRoot, budget);
 		const parts = [
 			...(why ? [visibleControls(why)] : []),
 			...(found ? [`${found.field}: ${visibleControls(found.snippet)}`] : []),
 		];
-		return parts.length ? `${line} — matched: ${parts.join("; ")}` : line;
+		const matched = parts.length ? `${line} — matched: ${parts.join("; ")}` : line;
+		return tags ? `${matched} ${tags}` : matched;
 	});
 	if (lines.length === 0) {
 		const others = Object.keys(filters)

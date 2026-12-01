@@ -50,7 +50,9 @@ export function catalogPrices(model: Model<Api> | undefined, ttlMs: number): Cac
 	const read = price(model, { cacheRead: tokens });
 	const write = price(
 		model,
-		rates.cacheWrite > 0 ? { cacheWrite: tokens, ...(long ? { cacheWrite1h: tokens } : {}) } : { input: tokens },
+		rates.cacheWrite >= rates.input && rates.input > 0
+			? { cacheWrite: tokens, ...(long ? { cacheWrite1h: tokens } : {}) }
+			: { input: tokens },
 	);
 	return read > 0 && write > 0 ? { read, write } : undefined;
 }

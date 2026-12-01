@@ -70,8 +70,8 @@ async function checkpointsIdle(dir: string, maxAgeMs: number, now: number): Prom
 const daysAgo = (now: number, at: number) => Math.floor((now - at) / DAY_MS);
 
 /** Byte budget for `<workspace>/.octocode/agent/tmp`, and minimum idle window before cap eviction. */
-export const MAX_TMP_BYTES = 256 * 1024 * 1024;
-export const TMP_CAP_IDLE_MS = 3_600_000;
+const MAX_TMP_BYTES = 256 * 1024 * 1024;
+const TMP_CAP_IDLE_MS = 3_600_000;
 
 function tmpByteCap(env: NodeJS.ProcessEnv): number {
 	const raw = env.OCTOCODE_MAX_TMP_BYTES?.trim() ?? "";

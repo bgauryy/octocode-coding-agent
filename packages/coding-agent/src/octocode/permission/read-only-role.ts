@@ -9,7 +9,7 @@ import { optionalString } from "../shared/util.ts";
 import { SHELL_TOOLS } from "./shell.ts";
 import { readOnlyCommand } from "./shell/read-only.ts";
 import { joiningCd } from "./bash-cwd.ts";
-import { shellMutation } from "./shell/mutation.ts";
+import { shellMutation, shellParserReady } from "./shell/mutation.ts";
 import { roleExecChange } from "./shell/role-exec.ts";
 import { canonicalPath } from "@octocodeai/octocode-common/canonical-path";
 import { isWithin } from "@octocodeai/octocode-common/paths";
@@ -170,4 +170,14 @@ export function readOnlyRoleRefusal(
 			`An awk call outside the allowlist this role reads (${effect.awkUnread}); read with \`rg\` or \`jq\``,
 		);
 	return undefined;
+}
+
+/** Ensures the bash AST parser is initialized for shell calls before checking `readOnlyRoleRefusal`. */
+export async function readOnlyRoleRefusalAsync(
+	event: { toolName: string; input: unknown },
+	cwd: string,
+	env: NodeJS.ProcessEnv = process.env,
+): Promise<string | undefined> {
+	if (readOnlyRole(env) && SHELL_TOOLS.has(event.toolName)) await shellParserReady();
+	return readOnlyRoleRefusal(event, cwd, env);
 }

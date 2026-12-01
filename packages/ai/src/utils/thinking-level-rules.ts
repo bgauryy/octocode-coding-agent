@@ -211,7 +211,7 @@ export function applyThinkingLevelRules(model: ThinkingRuleModel): void {
 	) {
 		mergeThinkingLevelMap(model, { xhigh: "xhigh", max: "max" });
 	}
-	if (claude?.tier === "fable" && versionAtLeast(claude, 5)) {
+	if ((claude?.tier === "fable" || claude?.tier === "mythos") && versionAtLeast(claude, 5)) {
 		mergeThinkingLevelMap(model, { off: null, xhigh: "xhigh", max: "max" });
 	}
 	if (

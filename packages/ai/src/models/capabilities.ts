@@ -6,6 +6,8 @@
 import { getAnthropicCompat } from "../api/anthropic-messages/compat.ts";
 import {
 	bedrockSupportsLongCacheRetention,
+	isAnthropicClaudeModel,
+	supportsAdaptiveThinking,
 	supportsPromptCaching,
 } from "../api/bedrock-converse-stream/model-match.ts";
 import {
@@ -18,7 +20,7 @@ import type { PromptCacheKeyRule } from "../utils/cache-profiles.ts";
 import { getCompat as getCompletionsCompat } from "../api/openai-completions/compat.ts";
 import { getCompat as getResponsesCompat } from "../api/openai-responses/compat.ts";
 import type { Api, Model, ModelThinkingLevel, ProviderEnv } from "../types.ts";
-import { profileCacheFacts } from "../utils/provider-profile.ts";
+import { servesNonAnthropicUpstream } from "../utils/provider-profile.ts";
 import { resolveModelThinking, thinkingControl, type ThinkingControl } from "./thinking.ts";
 
 export type { ThinkingControl } from "./thinking.ts";
@@ -145,17 +147,14 @@ const REPLAY_STABLE_APIS: ReadonlySet<Api> = new Set<Api>([
  */
 export function replaysWithReasoningUnchanged(model: Model<Api>): boolean {
 	if (model.api === "anthropic-messages") return thinkingControl(model) !== "budget";
+	if (model.api === "bedrock-converse-stream") {
+		return (
+			!model.reasoning ||
+			(isAnthropicClaudeModel(model as Model<"bedrock-converse-stream">) &&
+				supportsAdaptiveThinking(model.id, model.name))
+		);
+	}
 	return REPLAY_STABLE_APIS.has(model.api);
-}
-
-/**
- * A gateway that serves every upstream on its Anthropic-compatible endpoint (Vercel AI Gateway) has Anthropic's cache
- * entries only for Anthropic's ids: an OpenAI, Google or other upstream caches on its own terms. The profile's
- * `anthropicIdPrefix` names those ids; a model declaring the `anthropic` profile has none and always takes markers.
- */
-function servesNonAnthropicUpstream(model: Model<Api>): boolean {
-	const prefix = profileCacheFacts(model, "any").anthropicIdPrefix;
-	return prefix !== undefined && !model.id.toLowerCase().startsWith(prefix);
 }
 
 function cacheMechanism(model: Model<Api>, env?: ProviderEnv): CacheMechanism {
@@ -201,6 +200,9 @@ function supportsLongRetention(model: Model<Api>): boolean {
 			return bedrockSupportsLongCacheRetention(model as Model<"bedrock-converse-stream">);
 		case "azure-openai-responses":
 			return azureSupportsLongCacheRetention(model);
+		case "google-generative-ai":
+		case "google-vertex":
+			return false;
 		default:
 			return (
 				(model.compat as { supportsLongCacheRetention?: boolean } | undefined)?.supportsLongCacheRetention !== false

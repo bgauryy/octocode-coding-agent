@@ -40,7 +40,7 @@ export function resumeFields(
 		: undefined;
 	const compacted = branch.slice(index + 1).some((later) => later.type === "compaction");
 	const cost = model
-		? model.cost.cacheWrite > 0
+		? model.cost.cacheWrite >= model.cost.input && model.cost.input > 0
 			? price(model, { cacheWrite: tokens, ...(lifetime?.history === "long" ? { cacheWrite1h: tokens } : {}) })
 			: price(model, { input: tokens })
 		: undefined;

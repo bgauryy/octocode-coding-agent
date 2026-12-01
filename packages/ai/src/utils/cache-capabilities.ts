@@ -83,6 +83,7 @@ function sameEndpoint(a: string, b: string): boolean {
 export function withCacheEndpoint<T extends Model<Api>>(model: T, baseUrl: string): T {
 	if (sameEndpoint(model.baseUrl, baseUrl)) return model;
 	if (model.provider !== "openai" && model.provider !== "anthropic") return { ...model, baseUrl };
+	if (model.profile === model.provider) return { ...model, baseUrl };
 	const compat = { ...model.compat, supportsLongCacheRetention: false };
 	if (model.api === "openai-responses") (compat as OpenAIResponsesCompat).supportsExplicitPromptCacheMode = false;
 	return { ...model, baseUrl, compat, promptCache: undefined };

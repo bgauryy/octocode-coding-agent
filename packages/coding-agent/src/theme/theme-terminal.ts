@@ -1,4 +1,4 @@
-import type { TerminalColorMode, TerminalColors } from "@octocodeai/octocode-tui";
+import { type TerminalColorMode, type TerminalColors } from "@octocodeai/octocode-common/terminal-types";
 import { terminalAppearance } from "./system-theme.ts";
 import type { ThemeAppearance } from "./theme-types.ts";
 

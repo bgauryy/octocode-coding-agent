@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import type { WarningInput } from "@octocodeai/octocode-contracts";
 import { SETTINGS_DEFAULTS } from "../../core/settings-defaults.ts";
 import { KIND_WORDS } from "./report.ts";
 import type { GateResult } from "./store.ts";
@@ -45,17 +47,39 @@ export function isWithheld(review: Review): boolean {
 	return review.word !== "approved" && found.get(review.item.kind)?.enforced === true;
 }
 
+/** A start-up notice; a warning also carries its warnings-registry entry. */
+export interface GuardNotice {
+	text: string;
+	level: "info" | "warning";
+	warning?: WarningInput;
+}
+
 /**
  * The start-up notices: each store fault and the count of what is off (warnings), and the one-time import (info).
  * Empty when there is nothing to say.
  */
-export function guardNotices(): Array<{ text: string; level: "info" | "warning" }> {
+export function guardNotices(): GuardNotice[] {
 	const states = [...found.values()];
 	const withheld = knownReviews().filter(isWithheld);
 	const off = withheld.length;
 	const imported = states.reduce((sum, state) => sum + state.result.imported, 0);
-	const notices: Array<{ text: string; level: "info" | "warning" }> = [];
-	for (const state of states) if (state.result.warning) notices.push({ text: state.result.warning, level: "warning" });
+	const notices: GuardNotice[] = [];
+	for (const state of states) {
+		const fault = state.result.warning;
+		if (fault)
+			notices.push({
+				text: fault,
+				level: "warning",
+				warning: {
+					id: `security:store:${createHash("sha1").update(fault).digest("hex").slice(0, 12)}`,
+					source: "security",
+					severity: "warning",
+					title: fault.split("\n")[0] ?? fault,
+					detail: fault.split("\n").slice(1).filter(Boolean),
+					fix: { command: "/security" },
+				},
+			});
+	}
 	if (imported)
 		notices.push({
 			text: `Recorded ${imported} existing global item${imported === 1 ? "" : "s"} as approved (first run of the security review); /security lists them.`,
@@ -65,6 +89,14 @@ export function guardNotices(): Array<{ text: string; level: "info" | "warning" 
 		notices.push({
 			text: `${off} item${off === 1 ? " is" : "s are"} off until you check ${off === 1 ? "it" : "them"} in /security: ${withheldNames(withheld)}`,
 			level: "warning",
+			warning: {
+				id: "security:off",
+				source: "security",
+				severity: "warning",
+				title: `${off} item${off === 1 ? " is" : "s are"} off until checked`,
+				detail: [withheldNames(withheld)],
+				fix: { command: "/security" },
+			},
 		});
 	return notices;
 }

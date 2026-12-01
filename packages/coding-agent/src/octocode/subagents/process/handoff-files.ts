@@ -93,6 +93,80 @@ export function prepareChildResourceFiles(identity: Identity): ChildResourceFile
 	}
 }
 
+/** Async variant of `prepareChildResourceFiles` to avoid blocking the TUI event loop on subagent spawn. */
+export async function prepareChildResourceFilesAsync(identity: Identity): Promise<ChildResourceFiles> {
+	const files: ChildResourceFiles = {};
+	try {
+		if (process.platform !== "win32") {
+			files.shellGroupsFile = path.join(
+				outputDir("shell-groups"),
+				`shell-groups-${randomBytes(16).toString("hex")}.jsonl`,
+			);
+		}
+		if (identity.resultContract) {
+			const session = childSession(identity);
+			await fs.promises.mkdir(session.dir, { recursive: true, mode: 0o700 });
+			const file = path.join(session.dir, "result-schema-v1.json");
+			const snapshot = JSON.stringify({
+				version: 1,
+				schemaHash: identity.resultContract.hash,
+				schema: identity.resultContract.schema,
+			});
+			try {
+				await fs.promises.writeFile(file, snapshot, { flag: "wx", mode: PRIVATE_FILE_MODE });
+			} catch (error) {
+				if (
+					(error as NodeJS.ErrnoException).code !== "EEXIST" ||
+					(await fs.promises.readFile(file, "utf8")) !== snapshot
+				)
+					throw new Error("Subagent result schema snapshot could not be persisted unchanged", { cause: error });
+			}
+		}
+		if (identity.skillResources) {
+			const skillResources = withoutCoordinatorSkills(identity.skillResources);
+			adoptSkillResourceSnapshot(skillResources);
+			const directory = privateDir(identity.scratch ?? reportDir(identity.id) ?? sessionOutputDir("output"));
+			const file = path.join(directory, `skills-${randomBytes(16).toString("hex")}.json`);
+			files.skillSnapshotFile = file;
+			await fs.promises.writeFile(file, JSON.stringify(skillResources), { flag: "wx", mode: PRIVATE_FILE_MODE });
+		}
+		if (identity.heapHandles?.length) {
+			const directory = privateDir(identity.scratch ?? reportDir(identity.id) ?? sessionOutputDir("output"));
+			const file = path.join(directory, `heap-${randomBytes(16).toString("hex")}.json`);
+			files.parentHeapFile = file;
+			await fs.promises.writeFile(file, JSON.stringify(identity.heapHandles), { flag: "wx", mode: PRIVATE_FILE_MODE });
+		}
+		const mcpServers = serializeMcpSessionServers(
+			identity.mcpServers ?? {},
+			identity.mcpStopped,
+			identity.mcpOnly,
+			identity.mcpNamed,
+		);
+		if (mcpServers) {
+			const directory = outputDir("child-credentials");
+			const file = path.join(directory, `mcp-servers-${randomBytes(16).toString("hex")}.json`);
+			files.mcpServersFile = file;
+			await fs.promises.writeFile(file, mcpServers, { flag: "wx", mode: PRIVATE_FILE_MODE });
+		}
+		return files;
+	} catch (error) {
+		await removeChildResourceFilesAsync(files);
+		throw error;
+	}
+}
+
+/** Async variant of `removeChildResourceFiles` to avoid blocking the TUI event loop on subagent exit. */
+export async function removeChildResourceFilesAsync(files: ChildResourceFiles): Promise<void> {
+	for (const file of [files.skillSnapshotFile, files.mcpServersFile, files.parentHeapFile, files.shellGroupsFile]) {
+		if (!file) continue;
+		try {
+			await fs.promises.rm(file, { force: true });
+		} catch {
+			process.stderr.write("Unable to remove a private subagent handoff file\n");
+		}
+	}
+}
+
 /** Remove temporary handoffs without hiding the child's original failure or report. */
 export function removeChildResourceFiles(files: ChildResourceFiles): void {
 	for (const file of [files.skillSnapshotFile, files.mcpServersFile, files.parentHeapFile, files.shellGroupsFile]) {

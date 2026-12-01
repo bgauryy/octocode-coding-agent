@@ -48,10 +48,10 @@ const ACTIVITY_STATE: Record<ActivityBadgeTone, { state: UiState; word: string }
 /** The badge of an activity: `⏺ working`, `◐ needs you`, `⊗ failed`, `○ idle`; glyph and tone are the light's (`lightOf`). `word` replaces the default word. */
 export function activityBadge(tone: ActivityBadgeTone, word?: string): Badge {
 	const entry = ACTIVITY_STATE[tone];
-	if (!entry) throw new Error(`Unknown activity: ${tone}`);
 	const { glyph, color } = lightOf(entry.state, { now: 0 });
 	const shown = word ?? entry.word;
-	return { glyph, word: shown, tone: color === "dim" ? "muted" : color, text: `${glyph} ${shown}` };
+	const badgeTone: BadgeTone = color === "success" || color === "warning" || color === "error" ? color : "muted";
+	return { glyph, word: shown, tone: badgeTone, text: `${glyph} ${shown}` };
 }
 
 /** One plain line naming only the states on screen, once each, in the order given: `✓ ready  ⚠ needs action`. */

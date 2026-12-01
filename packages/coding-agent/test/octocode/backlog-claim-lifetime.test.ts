@@ -10,6 +10,7 @@ import { fakeCtx, fakeHost } from "./fake-host.ts";
 import { backlogToolName } from "./backlog-fixture.ts";
 
 const HOUR = 60 * 60 * 1000;
+const MINUTE = 60 * 1000;
 const READY = { goal: "Result can be checked", why: "Users need it" };
 
 let tmp: string;
@@ -129,21 +130,19 @@ describe("claims follow the session that holds them", () => {
 		expect(row(2).assignee).toBe("session-b");
 	});
 
-	it("V3: a killed holder's claim idle 25 hours is returned at session start; 23 hours is not", async () => {
+	it("V3: a killed holder's claim idle 16 minutes is returned at session start; 10 minutes is not", async () => {
 		const t = setup("session-new");
-		const held = (seq: number, hours: number) =>
+		const held = (seq: number, minutes: number) =>
 			workspaceDb(path.join(tmp, "repo"))
 				.agent.db.prepare(
 					"INSERT INTO backlog (workspace_id, seq, title, state, assignee, created_by, created_at, updated_at) VALUES (?, ?, ?, 'ongoing', 'killed-session', 'user', 0, ?)",
 				)
-				.run(t.workspace(), seq, `Idle ${hours}h`, Date.now() - hours * HOUR);
-		held(10, 25);
-		held(11, 23);
+				.run(t.workspace(), seq, `Idle ${minutes}m`, Date.now() - minutes * MINUTE);
+		held(10, 16);
+		held(11, 10);
 		await t.start("startup");
 		expect(row(10)).toMatchObject({ state: "todo", assignee: null });
-		expect(notesOf(10).at(-1)).toBe(
-			"Returned to todo: holder killed-session ended and the claim sat idle for over 24 hours.",
-		);
+		expect(notesOf(10).at(-1)).toContain("Returned to todo: holder killed-session ended");
 		expect(row(11)).toMatchObject({ state: "ongoing", assignee: "killed-session" });
 	});
 

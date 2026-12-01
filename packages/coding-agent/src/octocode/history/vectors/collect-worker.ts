@@ -26,7 +26,7 @@ export interface CollectVectorsInput {
 	ownFolders: Array<{ folder: string; relation: Exclude<HistoryRelation, "same repository">; workspaceId: string }>;
 }
 
-export interface CollectedStoreBatch {
+interface CollectedStoreBatch {
 	store: "summary" | "archive" | "transcript";
 	todo: VectorDoc[];
 	totalTodo: number;

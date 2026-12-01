@@ -90,6 +90,14 @@ describe("hook gate", () => {
 		expect(guardNotices()).toContainEqual({
 			text: "1 item is off until you check it in /security: hook PreToolUse [Bash] echo one",
 			level: "warning",
+			warning: {
+				id: "security:off",
+				source: "security",
+				severity: "warning",
+				title: "1 item is off until checked",
+				detail: ["hook PreToolUse [Bash] echo one"],
+				fix: { command: "/security" },
+			},
 		});
 	});
 

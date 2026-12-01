@@ -24,11 +24,13 @@ export interface Memory {
 	updatedAt: number;
 	lastUsed: number | null;
 	useCount: number;
+	sources?: string[];
 }
 
 /** A search hit: `score` is higher-is-better (negated BM25, or the LIKE fallback's IDF-weighted column match). */
 export interface MemoryHit extends Memory {
 	score: number;
+	anchorMatched?: boolean;
 }
 
 export interface MemoryInput {

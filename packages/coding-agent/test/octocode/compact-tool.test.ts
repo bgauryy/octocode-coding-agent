@@ -159,13 +159,26 @@ describe("compact tool", () => {
 		]);
 	});
 
-	it("refuses below 90% of the room before automatic compaction, and right after a compaction", async () => {
-		const { state, call, settle, compacted } = host();
-		state.tokens = 65_625;
-		await expect(call()).rejects.toThrow(/75% of the room.*under 90%.*\/compact/);
-		// Just under the floor (89.9%) reads as under it, not as the 90% it is refused below.
+	it("allows compaction at any context size (including below 90% or unknown), while enforcing cooldown after a compaction", async () => {
+		const { ctx, state, call, settle, compacted } = host();
+		state.tokens = 15_000;
+		await expect(call("early task boundary")).resolves.toBeDefined();
+		await settle();
+		ctx.compact.mockClear();
+
 		state.tokens = 78_700;
-		await expect(call()).rejects.toThrow(/89% of the room.*under 90%/);
+		await expect(call("87% after tool clearing")).resolves.toBeDefined();
+		await settle();
+		ctx.compact.mockClear();
+
+		const unknownSize = host();
+		unknownSize.ctx.getContextUsage = () => ({
+			tokens: null as unknown as number,
+			contextWindow: 100_000,
+			percent: null,
+		});
+		await expect(unknownSize.call("unknown context tokens")).resolves.toBeDefined();
+
 		state.tokens = 80_000;
 		await compacted("threshold");
 		await expect(call()).rejects.toThrow(/compacted in this turn/);
@@ -206,7 +219,7 @@ describe("compact tool", () => {
 			breaker.turnEnded();
 			breaker.compacted(false);
 		}
-		expect(requests.refusal(fakeHost().api, host().ctx as never)).toMatch(/refilled right after each/);
+		expect(requests.refusal()).toMatch(/refilled right after each/);
 	});
 
 	it("names the tool in the upper context notices only", () => {

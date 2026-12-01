@@ -58,10 +58,11 @@ export abstract class TeamState {
 	protected readonly held = new HeldLeases();
 	/** What this agent reserves for the children it starts (`paths` on a task). */
 	readonly childLeases = new ChildLeases(() => this.reservationHost());
-	/** The agents-communication package's path leases (read-only), opened on the first guarded write. */
+	/** The agents-communication package's path leases and optional vendorSession auto-bind (`team.autoBindPeerStore`). */
 	protected readonly peers = new PeerHolder({
 		self: () => this.ctx?.sessionManager.getSessionId(),
 		warn: (text) => this.mail.notice(text),
+		autoBind: () => this.api.settings.get().team?.autoBindPeerStore,
 	});
 	protected readonly mail: Mail;
 	/** How often peers and the coordination graph (`subagents/graph-wake.ts`) may start this agent's turns while it is idle: one budget. */

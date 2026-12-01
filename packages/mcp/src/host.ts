@@ -8,12 +8,21 @@
  * renderers: `core` (identity, paths, output, trust, models, browser) and `view` (render, ui).
  */
 
-import type { Component, Container, TUI } from "@octocodeai/octocode-tui";
 import type { ImageLimits } from "@octocodeai/octocode-ai/utils/vision";
 import type { TSchema } from "typebox";
 import type { ToolAudit } from "@octocodeai/octocode-contracts/config";
 import type { McpExposure, McpServerConfig } from "@octocodeai/octocode-contracts/mcp-server";
-import type { McpCommandContext, McpKeybindings, McpRenderContext, McpTheme, McpToolDefinition } from "./host/types.ts";
+import type {
+	Component,
+	Container,
+	McpCommandContext,
+	McpInput,
+	McpKeybindings,
+	McpRenderContext,
+	McpTheme,
+	McpToolDefinition,
+	TUI,
+} from "./host/types.ts";
 import type { StdioLaunchWrapper } from "./client/transports/stdio-launch.ts";
 import type { McpCallsPort } from "./host/calls.ts";
 import type { McpElicitationPort } from "./host/elicitation.ts";
@@ -203,6 +212,14 @@ interface McpPageOptions {
 /** The terminal view pieces of the `/mcp` manager. */
 export interface McpUiPort {
 	keyHint(keybinding: string, description: string): string;
+	/** Text with horizontal and vertical padding; it wraps to the width. */
+	text(text: string, paddingX: number, paddingY: number): Component;
+	/** `rows` blank lines. */
+	spacer(rows: number): Component;
+	container(): Container;
+	input(): McpInput;
+	/** Text limited to `maxVisualLines` wrapped lines (keeping the start) with `formatHint(hidden)` as its hint. */
+	linePreview(options: { text: string; maxVisualLines: number; formatHint: (hidden: number) => string }): Component;
 	frame(theme: McpTheme, title: string, body: Component[], footer?: string): Container;
 	renderClipped(content: Component, width: number): string[];
 	/** The host's page component for `options`; it handles the arrow, Enter and Escape keys. */

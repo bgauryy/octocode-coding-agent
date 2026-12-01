@@ -6,7 +6,7 @@ import {
 	getKeybindings,
 	setKeybindings,
 } from "@octocodeai/octocode-tui";
-import { beforeAll, describe, expect, onTestFinished, test, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { type Component, Container, type Focusable, type TUI } from "../../tui/src/tui.ts";
 import { TuiMainScreen } from "../../tui/src/tui-main-screen.ts";
 import { VirtualTerminal } from "../../tui/test/virtual-terminal.ts";
@@ -24,6 +24,7 @@ import * as loadedResources from "../src/modes/interactive/interactive-mode/load
 import * as resourceGroups from "../src/modes/interactive/interactive-mode/resource-groups.ts";
 import * as resourcePaths from "../src/modes/interactive/interactive-mode/resource-paths.ts";
 import * as statusIndicators from "../src/modes/interactive/interactive-mode/status-indicators.ts";
+import { getWarningRegistry, resetWarningRegistry } from "../src/core/application/index.ts";
 import { initTheme } from "../src/theme/theme.ts";
 import type { ToolStatus } from "../src/utils/tools-manager.ts";
 import { createFakeHost } from "./interactive-mode-host.ts";
@@ -43,6 +44,12 @@ function renderAll(container: Container, width = 120): string {
 		.flatMap((child) => child.render(width))
 		.join("\n")
 		.replace(/\u001b\[[0-9;]*m/g, "");
+}
+
+/** The aligned table: the listing after ctrl+o. */
+function renderExpanded(container: Container, width = 120): string {
+	for (const child of container.children) (child as { setExpanded?(expanded: boolean): void }).setExpanded?.(true);
+	return renderAll(container, width);
 }
 
 class TestFocusableComponent implements Component, Focusable {
@@ -81,7 +88,7 @@ async function flushTui(tui: TUI, terminal: VirtualTerminal): Promise<void> {
 }
 
 function normalizeRenderedOutput(container: Container, width = 220): string {
-	return renderAll(container, width)
+	return renderExpanded(container, width)
 		.replace(/\u001b\[[0-9;]*m/g, "")
 		.replace(/\\/g, "/")
 		.split("\n")
@@ -731,6 +738,8 @@ describe("InteractiveMode.createBaseAutocompleteProvider", () => {
 	});
 });
 describe("InteractiveMode.showLoadedResources", () => {
+	beforeEach(() => resetWarningRegistry());
+
 	beforeAll(() => {
 		initTheme("dark");
 	});
@@ -942,14 +951,13 @@ describe("InteractiveMode.showLoadedResources", () => {
 		fake.session.modelRuntime = { getAvailableSnapshot: () => [{ provider: "local", id: "test-model" }] };
 		fake.session.systemPrompt = `<project_context>\n${"a".repeat(100)}\n</project_context>\n<available_skills>\n${"b".repeat(100)}\n</available_skills>`;
 		loadedResources.showLoadedResources(createFakeHost(fake), { force: true });
-		const output = renderAll(fake.loadedResourcesContainer);
+		const output = renderExpanded(fake.loadedResourcesContainer);
 		expect(output).toMatch(/Context\s+⚠/);
 		expect(output).toMatch(/Skills\s+⚠/);
 		expect(output).toContain("/2 chars");
 		expect(output).not.toMatch(/Skill list too long|Context files too long/);
 		// Counts read as words: one provider and one model are singular.
 		expect(output).toContain("test-model · 1 provider · 1 model · /model · /providers");
-		expect(output).toContain("(ctrl+o to toggle details)");
 		expect(output).not.toMatch(/Hooks|Plugins/);
 	});
 
@@ -963,20 +971,15 @@ describe("InteractiveMode.showLoadedResources", () => {
 			force: false,
 		});
 
-		const output = renderAll(fakeThis.loadedResourcesContainer);
+		const output = renderExpanded(fakeThis.loadedResourcesContainer);
 		expect(output).toMatch(/^Skills\s+✓ 1/m);
 		// Names are for ctrl+o: collapsed, the section is one row with a count and where the skills came from.
 		// The size is the skill tool's listing line for the one skill, counted against the budget.
 		expect(output).toMatch(/Skills\s+✓ 1\s+52\/5.0k chars.*octocode context check/);
-		expect(output).not.toContain("commit");
-		expect(normalizeRenderedOutput(fakeThis.loadedResourcesContainer, 100)).toBe(
-			[
-				"Skills   ✓ 1  52/5.0k chars · octocode context check · /harness",
-				"Model    ⚠ 1  none selected · 0 providers · 0 models · /model · /providers",
-				"Harness  ✓ 3  on: .agents, root .mcp.json, Pi · off: Claude Code, Codex, Cursor · /harness",
-				"✓ ready  ⚠ needs action · (ctrl+o to toggle details)",
-			].join("\n"),
-		);
+		// Collapsed, the whole listing is one status line.
+		for (const child of fakeThis.loadedResourcesContainer.children)
+			(child as { setExpanded?(expanded: boolean): void }).setExpanded?.(false);
+		expect(renderAll(fakeThis.loadedResourcesContainer)).toBe("Skills ✓ · Model ⚠ 1 · Harness ✓ 3");
 	});
 
 	test("shows full resource listing when expanded", () => {
@@ -1031,11 +1034,11 @@ describe("InteractiveMode.showLoadedResources", () => {
 		loadedResources.showLoadedResources(createFakeHost(fakeThis));
 		const rows = [...fakeThis.loadedResourcesContainer.children];
 		const render = () => renderAll(fakeThis.loadedResourcesContainer);
+		for (const row of rows) (row as { setExpanded?: (expanded: boolean) => void }).setExpanded?.(true);
 		const initial = render();
 		expect(initial.indexOf("Skills")).toBeLessThan(initial.indexOf("MCP "));
-		expect(initial).toMatch(/^MCP\s+✓ 2\s+1 on \(octocode\) · 1 off \(docs\)/m);
-		expect(initial).toContain("1 off (docs)");
-		expect(initial).not.toContain("connecting");
+		expect(initial).toMatch(/^MCP\s+✓ 2/m);
+		expect(initial).toContain("docs disabled");
 		// A connection state that moves on after the row scrolled off must not touch the row: the renderer would clear and
 		// redraw the whole scrollback for it.
 		setMcpSessionStatus(events, [
@@ -1063,7 +1066,7 @@ describe("InteractiveMode.showLoadedResources", () => {
 			{ ...server, name: "extra", state: "connected" },
 		]);
 		expect(fakeThis.ui.requestRender).toHaveBeenCalledTimes(2);
-		expect(render()).toMatch(/^MCP\s+✗ 3/m);
+		expect(render()).toContain("MCP ✗ 1/3");
 		// After the listing is disposed, status changes no longer reach it.
 		loadedResources.disposeLoadedResources(fakeThis.loadedResourcesContainer);
 		setMcpSessionStatus(events, [{ ...server, name: "other" }]);
@@ -1080,10 +1083,8 @@ describe("InteractiveMode.showLoadedResources", () => {
 			force: false,
 		});
 
-		const output = renderAll(fakeThis.loadedResourcesContainer);
+		const output = renderExpanded(fakeThis.loadedResourcesContainer);
 		expect(output).toMatch(/^Features\s+✓ 2/m);
-		expect(output).toContain("answer.ts, btw.ts");
-		expect(output).not.toContain("extensions/answer.ts");
 	});
 
 	test("captures mixed extension layouts in compact output", () => {
@@ -1100,9 +1101,23 @@ describe("InteractiveMode.showLoadedResources", () => {
 		expect(normalizeRenderedOutput(fakeThis.loadedResourcesContainer)).toMatchInlineSnapshot(
 			`
 			"Model     ⚠ 1  none selected · 0 providers · 0 models · /model · /providers
-			Features  ✓ 8  @scope/pi-scoped, answer.ts, cli-extension.ts, HazAT/pi-interactive-subagents, HazAT/pi-interactive-subagents:subagents, local-index, pi-markdown-preview, user-index · /harness
-			Harness   ✓ 3  on: .agents, root .mcp.json, Pi · off: Claude Code, Codex, Cursor · /harness
-			⚠ needs action  ✓ ready · (ctrl+o to toggle details)"
+
+			Features  ✓ 8  /harness
+			               project
+			                 /tmp/project/.octocode/extensions/answer.ts
+			                 /tmp/project/.octocode/extensions/local-index
+			                 git:github.com/HazAT/pi-interactive-subagents
+			                   extensions
+			                   extensions/subagents
+			                 npm:@scope/pi-scoped
+			                   extensions
+			                 npm:pi-markdown-preview
+			                   extensions
+			               user
+			                 /tmp/agent/extensions/user-index
+			               path
+			                 /tmp/temp/cli-extension.ts
+			Harness   ✓ 3  on: .agents, root .mcp.json, Pi · off: Claude Code, Codex, Cursor · /harness"
 		`,
 		);
 	});
@@ -1151,9 +1166,13 @@ describe("InteractiveMode.showLoadedResources", () => {
 		expect(normalizeRenderedOutput(fakeThis.loadedResourcesContainer)).toMatchInlineSnapshot(
 			`
 			"Model     ⚠ 1  none selected · 0 providers · 0 models · /model · /providers
-			Features  ✓ 3  alpha/one, beta/one, gamma/one · /harness
-			Harness   ✓ 3  on: .agents, root .mcp.json, Pi · off: Claude Code, Codex, Cursor · /harness
-			⚠ needs action  ✓ ready · (ctrl+o to toggle details)"
+
+			Features  ✓ 3  /harness
+			               path
+			                 /tmp/alpha/one
+			                 /tmp/beta/one
+			                 /tmp/gamma/one
+			Harness   ✓ 3  on: .agents, root .mcp.json, Pi · off: Claude Code, Codex, Cursor · /harness"
 		`,
 		);
 	});
@@ -1184,9 +1203,11 @@ describe("InteractiveMode.showLoadedResources", () => {
 		expect(normalizeRenderedOutput(fakeThis.loadedResourcesContainer)).toMatchInlineSnapshot(
 			`
 			"Model     ⚠ 1  none selected · 0 providers · 0 models · /model · /providers
-			Features  ✓ 1  plan-mode · /harness
-			Harness   ✓ 3  on: .agents, root .mcp.json, Pi · off: Claude Code, Codex, Cursor · /harness
-			⚠ needs action  ✓ ready · (ctrl+o to toggle details)"
+
+			Features  ✓ 1  /harness
+			               project
+			                 /tmp/extensions/plan-mode
+			Harness   ✓ 3  on: .agents, root .mcp.json, Pi · off: Claude Code, Codex, Cursor · /harness"
 		`,
 		);
 	});
@@ -1217,9 +1238,11 @@ describe("InteractiveMode.showLoadedResources", () => {
 		expect(normalizeRenderedOutput(fakeThis.loadedResourcesContainer)).toMatchInlineSnapshot(
 			`
 			"Model     ⚠ 1  none selected · 0 providers · 0 models · /model · /providers
-			Features  ✓ 1  plan-mode · /harness
-			Harness   ✓ 3  on: .agents, root .mcp.json, Pi · off: Claude Code, Codex, Cursor · /harness
-			⚠ needs action  ✓ ready · (ctrl+o to toggle details)"
+
+			Features  ✓ 1  /harness
+			               project
+			                 /tmp/extensions/plan-mode
+			Harness   ✓ 3  on: .agents, root .mcp.json, Pi · off: Claude Code, Codex, Cursor · /harness"
 		`,
 		);
 	});
@@ -1259,9 +1282,12 @@ describe("InteractiveMode.showLoadedResources", () => {
 		expect(normalizeRenderedOutput(fakeThis.loadedResourcesContainer)).toMatchInlineSnapshot(
 			`
 			"Model     ⚠ 1  none selected · 0 providers · 0 models · /model · /providers
-			Features  ✓ 2  plan-mode, webfetch.ts · /harness
-			Harness   ✓ 3  on: .agents, root .mcp.json, Pi · off: Claude Code, Codex, Cursor · /harness
-			⚠ needs action  ✓ ready · (ctrl+o to toggle details)"
+
+			Features  ✓ 2  /harness
+			               project
+			                 /tmp/extensions/plan-mode
+			                 /tmp/extensions/webfetch.ts
+			Harness   ✓ 3  on: .agents, root .mcp.json, Pi · off: Claude Code, Codex, Cursor · /harness"
 		`,
 		);
 	});
@@ -1301,9 +1327,12 @@ describe("InteractiveMode.showLoadedResources", () => {
 		expect(normalizeRenderedOutput(fakeThis.loadedResourcesContainer)).toMatchInlineSnapshot(
 			`
 			"Model     ⚠ 1  none selected · 0 providers · 0 models · /model · /providers
-			Features  ✓ 2  bar, foo · /harness
-			Harness   ✓ 3  on: .agents, root .mcp.json, Pi · off: Claude Code, Codex, Cursor · /harness
-			⚠ needs action  ✓ ready · (ctrl+o to toggle details)"
+
+			Features  ✓ 2  /harness
+			               project
+			                 /tmp/extensions/bar
+			                 /tmp/extensions/foo
+			Harness   ✓ 3  on: .agents, root .mcp.json, Pi · off: Claude Code, Codex, Cursor · /harness"
 		`,
 		);
 	});
@@ -1343,9 +1372,12 @@ describe("InteractiveMode.showLoadedResources", () => {
 		expect(normalizeRenderedOutput(fakeThis.loadedResourcesContainer)).toMatchInlineSnapshot(
 			`
 			"Model     ⚠ 1  none selected · 0 providers · 0 models · /model · /providers
-			Features  ✓ 2  alpha/tools, beta/tools · /harness
-			Harness   ✓ 3  on: .agents, root .mcp.json, Pi · off: Claude Code, Codex, Cursor · /harness
-			⚠ needs action  ✓ ready · (ctrl+o to toggle details)"
+
+			Features  ✓ 2  /harness
+			               path
+			                 /tmp/alpha/tools
+			                 /tmp/beta/tools
+			Harness   ✓ 3  on: .agents, root .mcp.json, Pi · off: Claude Code, Codex, Cursor · /harness"
 		`,
 		);
 	});
@@ -1376,9 +1408,11 @@ describe("InteractiveMode.showLoadedResources", () => {
 		expect(normalizeRenderedOutput(fakeThis.loadedResourcesContainer)).toMatchInlineSnapshot(
 			`
 			"Model     ⚠ 1  none selected · 0 providers · 0 models · /model · /providers
-			Features  ✓ 1  main.ts · /harness
-			Harness   ✓ 3  on: .agents, root .mcp.json, Pi · off: Claude Code, Codex, Cursor · /harness
-			⚠ needs action  ✓ ready · (ctrl+o to toggle details)"
+
+			Features  ✓ 1  /harness
+			               project
+			                 /tmp/extensions/my-ext/main.ts
+			Harness   ✓ 3  on: .agents, root .mcp.json, Pi · off: Claude Code, Codex, Cursor · /harness"
 		`,
 		);
 	});
@@ -1412,9 +1446,12 @@ describe("InteractiveMode.showLoadedResources", () => {
 		expect(normalizeRenderedOutput(fakeThis.loadedResourcesContainer)).toMatchInlineSnapshot(
 			`
 			"Model     ⚠ 1  none selected · 0 providers · 0 models · /model · /providers
-			Features  ✓ 1  pi-markdown-preview · /harness
-			Harness   ✓ 3  on: .agents, root .mcp.json, Pi · off: Claude Code, Codex, Cursor · /harness
-			⚠ needs action  ✓ ready · (ctrl+o to toggle details)"
+
+			Features  ✓ 1  /harness
+			               project
+			                 npm:pi-markdown-preview
+			                   extensions
+			Harness   ✓ 3  on: .agents, root .mcp.json, Pi · off: Claude Code, Codex, Cursor · /harness"
 		`,
 		);
 	});
@@ -1454,9 +1491,13 @@ describe("InteractiveMode.showLoadedResources", () => {
 		expect(normalizeRenderedOutput(fakeThis.loadedResourcesContainer)).toMatchInlineSnapshot(
 			`
 			"Model     ⚠ 1  none selected · 0 providers · 0 models · /model · /providers
-			Features  ✓ 2  primary-package, primary-package:../sibling-package · /harness
-			Harness   ✓ 3  on: .agents, root .mcp.json, Pi · off: Claude Code, Codex, Cursor · /harness
-			⚠ needs action  ✓ ready · (ctrl+o to toggle details)"
+
+			Features  ✓ 2  /harness
+			               project
+			                 npm:primary-package
+			                   index.ts
+			                   ../sibling-package
+			Harness   ✓ 3  on: .agents, root .mcp.json, Pi · off: Claude Code, Codex, Cursor · /harness"
 		`,
 		);
 	});
@@ -1499,9 +1540,13 @@ describe("InteractiveMode.showLoadedResources", () => {
 		expect(normalizeRenderedOutput(fakeThis.loadedResourcesContainer)).toMatchInlineSnapshot(
 			`
 			"Model     ⚠ 1  none selected · 0 providers · 0 models · /model · /providers
-			Features  ✓ 2  primary-package, primary-package:../sibling-package · /harness
-			Harness   ✓ 3  on: .agents, root .mcp.json, Pi · off: Claude Code, Codex, Cursor · /harness
-			⚠ needs action  ✓ ready · (ctrl+o to toggle details)"
+
+			Features  ✓ 2  /harness
+			               user
+			                 npm:primary-package
+			                   index.ts
+			                   ../sibling-package
+			Harness   ✓ 3  on: .agents, root .mcp.json, Pi · off: Claude Code, Codex, Cursor · /harness"
 		`,
 		);
 	});
@@ -1536,8 +1581,7 @@ describe("InteractiveMode.showLoadedResources", () => {
 			                 /tmp/agent/extensions/user-index
 			               path
 			                 /tmp/temp/cli-extension.ts
-			Harness   ✓ 3  on: .agents, root .mcp.json, Pi · off: Claude Code, Codex, Cursor · /harness
-			⚠ needs action  ✓ ready · (ctrl+o to toggle details)"
+			Harness   ✓ 3  on: .agents, root .mcp.json, Pi · off: Claude Code, Codex, Cursor · /harness"
 		`);
 	});
 
@@ -1557,7 +1601,7 @@ describe("InteractiveMode.showLoadedResources", () => {
 			force: false,
 		});
 
-		const output = renderAll(fakeThis.loadedResourcesContainer).replace(/\\/g, "/");
+		const output = renderExpanded(fakeThis.loadedResourcesContainer).replace(/\\/g, "/");
 		expect(output).toMatch(/^Context\s+✓ \d/m);
 		expect(output).toContain("0/5.0k chars");
 		expect(output).not.toContain(`${cwd.replace(/\\/g, "/")}/AGENTS.md`);
@@ -1577,7 +1621,7 @@ describe("InteractiveMode.showLoadedResources", () => {
 			force: false,
 		});
 
-		const output = renderAll(fakeThis.loadedResourcesContainer).replace(/\\/g, "/");
+		const output = renderExpanded(fakeThis.loadedResourcesContainer).replace(/\\/g, "/");
 		expect(output).toMatch(/^Context\s+✓ \d/m);
 		expect(output).toContain("0/5.0k chars");
 	});
@@ -1606,21 +1650,17 @@ describe("InteractiveMode.showLoadedResources", () => {
 		expect(output).toContain("project");
 	});
 
-	test("hints ctrl+o to expand while the listing is collapsed, and not once it is expanded", () => {
-		const original = getKeybindings();
-		setKeybindings(new KeybindingsManager());
-		onTestFinished(() => setKeybindings(original));
+	test("collapsed, the listing is one status line; ctrl+o swaps it for the aligned table without a legend", () => {
 		const contextFiles = [{ path: path.join(homedir(), ".octocode", "agent", "AGENTS.md") }];
-		const collapsed = createShowLoadedResourcesThis({ quietStartup: false, contextFiles });
-		loadedResources.showLoadedResources(createFakeHost(collapsed), { force: true });
-		expect(renderAll(collapsed.loadedResourcesContainer)).toMatch(/ctrl\+o to toggle details/);
-		const expanded = createShowLoadedResourcesThis({ quietStartup: false, contextFiles, toolsExpanded: true });
-		loadedResources.showLoadedResources(createFakeHost(expanded), { force: true });
-		expect(renderAll(expanded.loadedResourcesContainer)).not.toContain("to expand");
-		// Toggling the transcript expansion updates the hint in place.
-		for (const child of collapsed.loadedResourcesContainer.children)
-			(child as { setExpanded?(expanded: boolean): void }).setExpanded?.(true);
-		expect(renderAll(collapsed.loadedResourcesContainer)).not.toContain("to expand");
+		const fakeThis = createShowLoadedResourcesThis({ quietStartup: false, contextFiles });
+		loadedResources.showLoadedResources(createFakeHost(fakeThis), { force: true });
+		const collapsed = renderAll(fakeThis.loadedResourcesContainer).split("\n");
+		expect(collapsed).toHaveLength(1);
+		expect(collapsed[0]).toMatch(/^Context ✓ · .*Harness ✓ 3$/);
+		const expanded = renderExpanded(fakeThis.loadedResourcesContainer);
+		expect(expanded).toMatch(/^Context\s+✓ \d/m);
+		expect(expanded).not.toContain("ready");
+		expect(expanded).not.toContain("toggle details");
 	});
 
 	test("lists a Pi extension that is not loaded once, without the extension issues block", () => {
@@ -1631,13 +1671,21 @@ describe("InteractiveMode.showLoadedResources", () => {
 			],
 		});
 		loadedResources.showLoadedResources(createFakeHost(fakeThis), { force: true });
-		expect(renderAll(fakeThis.loadedResourcesContainer)).not.toContain("Feature issues");
+		expect(
+			getWarningRegistry()
+				.list()
+				.filter((w) => w.source === "features"),
+		).toEqual([]);
 		const other = createShowLoadedResourcesThis({
 			quietStartup: false,
 			featureWarnings: [{ path: "/tmp/pkg/ext.ts", warning: "Ignored extension shipped by package." }],
 		});
 		loadedResources.showLoadedResources(createFakeHost(other), { force: true });
-		expect(renderAll(other.loadedResourcesContainer)).toContain("Feature issues");
+		expect(
+			getWarningRegistry()
+				.list()
+				.map((w) => w.id),
+		).toContain("features:feature:problems");
 	});
 
 	test("does not show verbose listing on quiet startup during reload", () => {
@@ -1652,7 +1700,7 @@ describe("InteractiveMode.showLoadedResources", () => {
 			showDiagnosticsWhenQuiet: true,
 		});
 
-		expect(fakeThis.loadedResourcesContainer.children).toHaveLength(0);
+		expect(renderAll(fakeThis.loadedResourcesContainer)).toBe("");
 	});
 
 	test("hides resource listing but keeps the startup header with header-only quiet startup", () => {
@@ -1665,7 +1713,7 @@ describe("InteractiveMode.showLoadedResources", () => {
 			force: false,
 		});
 
-		expect(fakeThis.loadedResourcesContainer.children).toHaveLength(0);
+		expect(renderAll(fakeThis.loadedResourcesContainer)).toBe("");
 		expect(display.shouldShowStartupHeader(createFakeHost(fakeThis))).toBe(true);
 		expect(display.shouldShowStartupDetails(createFakeHost(fakeThis))).toBe(false);
 	});
@@ -1677,7 +1725,7 @@ describe("InteractiveMode.showLoadedResources", () => {
 		expect(display.shouldShowStartupDetails(createFakeHost(verbose))).toBe(true);
 	});
 
-	test("folds duplicate-skill collisions into one warning line that wraps whole at narrow widths", () => {
+	test("reports duplicate-skill collisions as information, not a warning", () => {
 		const collision = (name: string) => ({
 			type: "collision" as const,
 			message: `name "${name}" collision`,
@@ -1696,20 +1744,16 @@ describe("InteractiveMode.showLoadedResources", () => {
 
 		loadedResources.showLoadedResources(createFakeHost(fakeThis), { force: false });
 
-		const wide = normalizeRenderedOutput(fakeThis.loadedResourcesContainer, 120);
-		// One line says what was skipped, where the winner loads from and how to list them.
-		expect(wide).toMatch(/^⚠ 3 duplicate skills skipped, kept \/a \(ctrl\+o lists\)$/m);
-		expect(wide).not.toContain("Skill conflicts");
-		const narrow = normalizeRenderedOutput(fakeThis.loadedResourcesContainer, 40).split("\n");
-		const start = narrow.findIndex((line) => line.startsWith("⚠ 3 duplicate skills"));
-		expect(start).toBeGreaterThan(0);
-		const wrapped = narrow.slice(start).filter((line) => line.length > 0);
-		expect(wrapped.length).toBeGreaterThan(1);
-		expect(wrapped.every((line) => line.length <= 40)).toBe(true);
-		expect(wrapped.join(" ").replace(/\s+/g, " ")).toContain("(ctrl+o lists)");
+		// Duplicates are information: no line on the startup screen, an info entry in the registry.
+		expect(renderAll(fakeThis.loadedResourcesContainer)).not.toContain("duplicate");
+		const entry = getWarningRegistry()
+			.list()
+			.find((w) => w.source === "skills");
+		expect(entry).toMatchObject({ severity: "info", title: "3 duplicate skills skipped, kept /a (ctrl+o lists)" });
+		expect(entry?.detail).toHaveLength(3);
 	});
 
-	test("separates its blocks by one blank line and leaves the gap after it to what follows", () => {
+	test("the listing is gap-free and leaves the gap after it to what follows", () => {
 		const collision = {
 			type: "collision" as const,
 			message: 'name "commit" collision',
@@ -1728,15 +1772,9 @@ describe("InteractiveMode.showLoadedResources", () => {
 
 		loadedResources.showLoadedResources(createFakeHost(fakeThis), { force: false });
 
-		// Untrimmed: the transcript and the editor each open with their own blank line.
-		const lines = renderAll(fakeThis.loadedResourcesContainer)
-			.split("\n")
-			.map((line) => line.trimEnd());
-		const heading = lines.findIndex((line) => line.startsWith("⚠ 1 duplicate skill skipped"));
-		expect(heading).toBeGreaterThan(0);
-		expect(lines[heading - 1]).toBe("");
+		const lines = renderAll(fakeThis.loadedResourcesContainer).split("\n");
+		expect(lines.some((line) => line === "")).toBe(false);
 		expect(lines.at(-1)).not.toBe("");
-		expect(lines.some((line, index) => line === "" && lines[index + 1] === "")).toBe(false);
 	});
 
 	test("still shows diagnostics on quiet startup when requested", () => {

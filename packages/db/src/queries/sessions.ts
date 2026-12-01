@@ -4,6 +4,7 @@ import { allRows } from "../rows.ts";
 import { keptStatement } from "../statements.ts";
 import * as compactions from "./compactions.ts";
 import * as recallVectors from "./recall-vectors.ts";
+import * as recordAnchors from "./record-anchors.ts";
 import { inTransaction } from "./transaction.ts";
 import * as transcripts from "./transcripts.ts";
 
@@ -323,6 +324,7 @@ export function eraseMirror(
 	if (ids.length === 0) return { transcripts: 0, entries: 0, compactions: 0 };
 	return inTransaction(mirror, () => {
 		recallVectors.eraseSessions(mirror, ids);
+		recordAnchors.eraseSessions(mirror, ids);
 		return { ...transcripts.erase(mirror, ids), compactions: compactions.erase(mirror, ids) };
 	});
 }

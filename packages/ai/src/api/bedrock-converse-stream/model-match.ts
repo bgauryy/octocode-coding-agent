@@ -22,7 +22,7 @@ export function getModelMatchCandidates(modelId: string, modelName?: string): st
 }
 
 /** Claude 5 model-name tokens (Bedrock ids and display names), matched as substrings of a normalized candidate. */
-const CLAUDE_5_TOKENS = ["fable-5", "opus-5", "sonnet-5", "haiku-5"] as const;
+const CLAUDE_5_TOKENS = ["fable-5", "mythos-5", "opus-5", "sonnet-5", "haiku-5"] as const;
 
 function isClaude5Candidate(candidate: string): boolean {
 	return CLAUDE_5_TOKENS.some((token) => candidate.includes(token));
@@ -36,6 +36,7 @@ export function supportsAdaptiveThinking(modelId: string, modelName?: string): b
 			s.includes("opus-4-7") ||
 			s.includes("opus-4-8") ||
 			s.includes("sonnet-4-6") ||
+			s.includes("mythos-preview") ||
 			isClaude5Candidate(s),
 	);
 }
@@ -89,8 +90,8 @@ export function supportsPromptCaching(model: Model<"bedrock-converse-stream">, e
 		if (getProviderEnvValue("AWS_BEDROCK_FORCE_CACHE", env) === "1") return true;
 		return false;
 	}
-	// Claude 5 models (fable-5, opus-5, sonnet-5, haiku-5)
-	if (candidates.some(isClaude5Candidate)) return true;
+	// Claude 5 models (fable-5, mythos-5, opus-5, sonnet-5, haiku-5) and Mythos Preview
+	if (candidates.some((s) => isClaude5Candidate(s) || s.includes("mythos-preview"))) return true;
 	// Claude 4.x models (opus-4, sonnet-4, haiku-4); a profile name such as "Claude Sonnet 4" ends in "-4".
 	if (candidates.some((s) => s.includes("-4-") || s.endsWith("-4"))) return true;
 	if (candidates.some((s) => s.includes("claude-3-7-sonnet"))) return true;

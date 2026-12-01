@@ -72,6 +72,7 @@ async function gather(
 	const archive = archiveCandidates(ranked?.pages ?? [], selected);
 	const recalled = recallHits(selected, keywords, {
 		workspace: workspaceDb(options.cwd).workspace.id,
+		cwd: options.cwd,
 		own: ownArchives().map((folder) => path.basename(path.dirname(folder))),
 		...(options.sessionIds ? { sessionIds: options.sessionIds } : {}),
 	});

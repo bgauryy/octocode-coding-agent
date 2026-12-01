@@ -26,7 +26,7 @@ export async function untilBudget<T>(work: Promise<T>, ms: number, early?: Promi
 		const budget = new Promise<typeof SPENT>((resolve) => {
 			timer = setTimeout(() => resolve(SPENT), ms);
 		});
-		return await Promise.race(early ? [work, budget, early.then(() => SPENT)] : [work, budget]);
+		return await Promise.race(early ? [work, budget, early.then((): typeof SPENT => SPENT)] : [work, budget]);
 	} finally {
 		clearTimeout(timer);
 	}

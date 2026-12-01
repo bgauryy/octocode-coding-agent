@@ -185,8 +185,12 @@ describe("session attach endpoint", () => {
 		cleanup.push(() => client.close());
 
 		expect(client.hasCapability("session.watch")).toBe(true);
-		const watch = new SessionWatch(client.application, "s-watch", () => {}, undefined, (listener) =>
-			client.watchSession(listener),
+		const watch = new SessionWatch(
+			client.application,
+			"s-watch",
+			() => {},
+			undefined,
+			(listener) => client.watchSession(listener),
 		);
 		cleanup.push(() => watch.close());
 

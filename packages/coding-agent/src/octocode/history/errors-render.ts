@@ -6,7 +6,7 @@ import { paginate } from "./transcripts.ts";
 const TREND_DAYS = 14;
 
 /** What the next call to the same tool, later in the same transcript, was. */
-export interface Followed {
+interface Followed {
 	/** It succeeded: the mistake was corrected, or the call changed. */
 	ok: number;
 	/** It failed too. */

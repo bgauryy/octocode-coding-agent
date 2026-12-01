@@ -1,6 +1,6 @@
 /** Message and entry rendering, and command registration. */
 
-import type { AutocompleteItem, Component } from "@octocodeai/octocode-tui";
+import type { AutocompleteItem, Component } from "@octocodeai/octocode-common/terminal-types";
 import type { Theme } from "../../../theme/theme.ts";
 import type { CustomMessage } from "../../messages.ts";
 import type { CustomEntry } from "../../session-manager.ts";

@@ -4,7 +4,7 @@
  * none animates: a painter is built once per theme and terminal colors, then paints by table lookup.
  */
 
-import { createGradient, mixColors } from "@octocodeai/octocode-tui";
+import { createGradient, mixColors } from "@octocodeai/octocode-common/terminal-colors";
 import type { Theme } from "./theme-class.ts";
 import { theme as activeTheme } from "./theme-global.ts";
 

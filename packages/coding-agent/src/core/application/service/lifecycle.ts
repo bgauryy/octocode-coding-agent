@@ -3,7 +3,10 @@ import type { ApplicationEvent } from "@octocodeai/octocode-contracts";
 import type { AgentSessionEvent } from "../../agent-session/types.ts";
 import { cooldownWaitText, modelWaitText, offlineRetryText, retryText } from "../../agent-session/model-wait.ts";
 import type { ApplicationRuntimeState } from "../state.ts";
+import type { ApplicationTranscript } from "../transcript.ts";
+import type { ApplicationActivities } from "./activities.ts";
 import { queuePreview } from "./projection.ts";
+import type { StreamHint } from "./wire.ts";
 
 type ShownStatus = Pick<ApplicationRuntimeState, "status" | "statusDetail" | "statusUntil">;
 
@@ -67,7 +70,7 @@ export class SessionStatusTracker {
 }
 
 /** Publish the lifecycle event an engine event maps to, if any. */
-export function publishLifecycle(
+function publishLifecycle(
 	event: AgentSessionEvent,
 	state: ShownStatus & Pick<ApplicationRuntimeState, "runId">,
 	status: SessionStatusTracker,
@@ -75,6 +78,49 @@ export function publishLifecycle(
 ): void {
 	const lifecycle = lifecycleEvent(event, state.runId) ?? status.next(event, state);
 	if (lifecycle) publish(lifecycle);
+}
+
+/** Build the fallback error event emitted when normalizing or projecting session content throws. */
+export function contentUnavailableError(error: unknown): ApplicationEvent {
+	const detail = error instanceof Error ? error.message.slice(0, 500) : "Projection failed";
+	return {
+		type: "application.error",
+		id: randomUUID(),
+		code: "content-unavailable",
+		message: `Some content could not be displayed; the original remains in the session. ${detail}`,
+	};
+}
+
+/** Route one session event through transcript, tool, lifecycle, and activity projectors. */
+export function projectSessionEvent(
+	event: AgentSessionEvent,
+	ctx: {
+		transcript: ApplicationTranscript;
+		activities: ApplicationActivities;
+		status: SessionStatusTracker;
+		state: ShownStatus & Pick<ApplicationRuntimeState, "runId">;
+		isDisposed: () => boolean;
+		publish: (event: ApplicationEvent, hint?: StreamHint) => boolean;
+		emitStream: (event: ApplicationEvent, hint?: StreamHint) => void;
+	},
+): void {
+	switch (event.type) {
+		case "message_start":
+		case "message_end":
+		case "message_update":
+			ctx.transcript.message(event, ctx.publish, ctx.emitStream);
+			break;
+		case "tool_execution_start":
+		case "tool_execution_update":
+		case "tool_execution_end":
+			ctx.publish(ctx.transcript.tool(event));
+			break;
+		default:
+			publishLifecycle(event, ctx.state, ctx.status, (lifecycle) => ctx.publish(lifecycle));
+	}
+	if (ctx.isDisposed()) return;
+	const activity = ctx.activities.project(event);
+	if (activity) ctx.publish({ type: "session.activity", activity });
 }
 
 /** Translate engine run and queue events; the application store owns their state. */

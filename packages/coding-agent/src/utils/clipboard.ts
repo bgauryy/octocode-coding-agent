@@ -4,7 +4,7 @@ import { unlink, writeFile } from "node:fs/promises";
 import { platform } from "node:os";
 import { join } from "node:path";
 import { getNativeClipboard } from "@octocodeai/octocode-tui";
-import { tmuxPaneAllowsPassthroughAsync, wrapTmuxPassthrough } from "@octocodeai/octocode-tui/multiplexer";
+import { tmuxPaneAllowsPassthroughAsync, wrapTmuxPassthrough } from "@octocodeai/octocode-common/multiplexer";
 import { runClipboardCommand } from "./clipboard-command.ts";
 import { isWSL } from "./wsl.ts";
 

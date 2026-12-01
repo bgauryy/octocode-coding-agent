@@ -15,7 +15,9 @@ export interface Run {
 	before: string[];
 	rest: string[];
 	opaque?: true;
-	/** Why an opaque run is refused, when the parse said (`ParsedCommand.opaqueBecause`). */
+	/** True when this run executes a script file (interpreter script, shell script, or direct `./script`) rather than inline code. */
+	script?: true;
+	/** Why an opaque or script run is refused, when the parse said (`ParsedCommand.opaqueBecause`). */
 	because?: string;
 }
 
@@ -125,7 +127,14 @@ export const NODE_FLAGS_FAULT = `node needs both \`--permission\` and \`${NO_SQL
 export function confinementFault(run: Run, command: string, env: NodeJS.ProcessEnv): string | undefined {
 	if (run.opaque)
 		return run.because ?? "it runs a function, alias, `-c` script or computed program name the parse could not read";
-	if (!NODE.test(run.name)) return `${run.name} has no read-only form`;
+	if (!NODE.test(run.name)) {
+		if (run.script)
+			return (
+				run.because ??
+				`${run.name} script execution is unconfined while another agent holds a reservation; use the file/read tools or wait / coordinate with the lease holder`
+			);
+		return `${run.name} has no read-only form`;
+	}
 	if (!NODE_PROGRAM.test(run.program)) return `\`${run.program}\` is not plain \`node\` or an absolute path to it`;
 	const lifting = LIFTS_PERMISSION.exec(command)?.[0] ?? shellWordLifts(command);
 	if (lifting !== undefined) return `\`${lifting}\` appears in the line and could lift the permission limits`;
@@ -148,7 +157,19 @@ export function confinementFault(run: Run, command: string, env: NodeJS.ProcessE
 		else if (!READ_OPTION.test(word)) break;
 	}
 	const option = run.rest[index++];
-	if (!permission || !noSqlite) return NODE_FLAGS_FAULT;
+	if (!permission || !noSqlite) {
+		if (run.script)
+			return `node script execution is unconfined while another agent holds a reservation; for read-only inspection run \`node ${CONFINE_FLAGS} <script>\`, use the file/read tools, or wait / coordinate with the lease holder`;
+		return NODE_FLAGS_FAULT;
+	}
+	if (run.script) {
+		if (option === undefined || option.startsWith("-") || !LITERAL.test(option))
+			return `\`${option ?? ""}\` after node permission flags is not a literal script path`;
+		const after = run.rest.slice(index).find((word) => !POSITIONAL.test(word));
+		return after === undefined
+			? undefined
+			: `\`${after}\` after the script could be read by node as an option or expand`;
+	}
 	if (option === undefined) return "no code option (-e or -p) follows the node flags";
 	if (!CODE_OPTIONS.has(option))
 		return `\`${option}\` between node and its code is not \`--allow-fs-read=<path>\` or a code option (-e, -p)`;

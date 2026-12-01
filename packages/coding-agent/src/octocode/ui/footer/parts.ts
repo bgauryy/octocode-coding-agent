@@ -1,6 +1,6 @@
 import path from "node:path";
 import { isScreenReaderMode } from "@octocodeai/octocode-tui";
-import { truncateToWidth } from "@octocodeai/octocode-tui/text";
+import { truncateToWidth } from "@octocodeai/octocode-tui";
 import { sanitizeTerminalText, styledLine } from "@octocodeai/octocode-common/sanitize";
 import { homeTilde } from "@octocodeai/octocode-common/home-tilde";
 import { usageCells, usagePercent } from "../../../core/agent-session/usage-gauge.ts";

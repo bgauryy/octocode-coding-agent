@@ -1,4 +1,4 @@
-import { agentEvents, agents, compactions, type Db } from "../../../../db/src/api.ts";
+import { agentEvents, agents, compactions, type Db, recordAnchors } from "../../../../db/src/api.ts";
 import { sharedAgentDb } from "../../storage/database.ts";
 import { workspaceDb } from "../../storage/workspace-database.ts";
 import { matchTexts, HISTORY_BYTES } from "../history/search.ts";
@@ -7,8 +7,7 @@ import { historyScope } from "../history/transcripts.ts";
 import { focusedSessionIds } from "../history/focus.ts";
 import { currentSessionId } from "../shared/home.ts";
 import path from "node:path";
-import { splitSummary } from "../../core/compaction/summary-view.ts";
-import { summarySection, TLDR_HEADING } from "../../core/compaction/summary-format.ts";
+import { compactionSourceRows, formatCompactionSummaryText } from "./compaction-hits.ts";
 import { plural } from "../shared/text.ts";
 
 const SOURCES = ["compactions", "events", "agents", "sessions"] as const;
@@ -38,6 +37,8 @@ interface RecordHit {
 	source: DataSource;
 	/** Relevance from the summary index (higher is better): the record matched by stem, not by substring. */
 	relevance?: number;
+	/** Inline anchor status tags (`[anchor: ...]` / `[stale anchor: ... missing]`). */
+	tags?: string;
 }
 type Cursor = Partial<Record<DataSource, Position>>;
 
@@ -65,10 +66,6 @@ function isCursor(parsed: unknown): parsed is Cursor {
 	);
 }
 
-function summaryText(row: compactions.SummaryRow): string {
-	return `${row.summary}\n\nDetail: ${row.detailState}${row.detailState === "present" && row.detailFile ? ` (${row.detailFile})` : ""}`;
-}
-
 export function getRecord(cwd: string, id: string): string {
 	const agent = sharedAgentDb();
 	const { agent: events, workspace: bound } = workspaceDb(cwd);
@@ -80,7 +77,10 @@ export function getRecord(cwd: string, id: string): string {
 		const [, sessionId, entryId] = id.split(":");
 		const row = sessionId && entryId ? compactions.get(agent.mirror.db, sessionId, entryId) : undefined;
 		const own = new Set(ownArchives().map((folder) => path.basename(path.dirname(folder))));
-		if (row && (row.workspace === workspace || own.has(row.sessionId))) return summaryText(row);
+		if (row && (row.workspace === workspace || own.has(row.sessionId))) {
+			const anchors = recordAnchors.forRecord(agent.mirror.db, row.workspace, "compaction", id);
+			return formatCompactionSummaryText(row, anchors, cwd);
+		}
 	} else if (id.startsWith("session:")) {
 		const sessionId = id.slice(8);
 		const history = historyScope(cwd).find((row) => row.id === sessionId);
@@ -153,7 +153,7 @@ const field = (label: string, value: unknown): string | undefined =>
 /** A source's rows below `before` (newest first), at most `count`, each with its full text and its index line. */
 function sourceRows(
 	source: DataSource,
-	scope: { db: Db; mirror: Db; workspace: string; own: string[]; sessionIds?: string[] },
+	scope: { db: Db; mirror: Db; workspace: string; cwd: string; own: string[]; sessionIds?: string[] },
 	before: number,
 	count: number,
 	params: ReadParams,
@@ -174,29 +174,7 @@ function sourceRows(
 			source,
 		}));
 	if (source === "compactions") {
-		const toHit = (row: compactions.SummaryRow, relevance?: number): RecordHit => {
-			const id = `compaction:${row.sessionId}:${row.entryId}`;
-			const tldr = summarySection(splitSummary(row.summary).body, TLDR_HEADING)
-				.filter((line) => !/^topics:/i.test(line))
-				.map((line) => line.replace(/^\s*(?:[-*]\s+)?/, "").trim())
-				.join(" ");
-			return {
-				id,
-				seq: row.seq,
-				text: summaryText(row),
-				line: indexLine(id, [isoTime(row.committedAt), tldr || firstLine(row.summary)]),
-				source,
-				...(relevance === undefined ? {} : { relevance }),
-			};
-		};
-		// Keywords rank by bm25 over the summary index, every match in one batch (a cursor by recency cannot page a ranking).
-		const ranked = params.keywords?.trim()
-			? compactions.ranked(mirror, workspace, own, params.keywords, count, sessionIds)
-			: undefined;
-		if (ranked) return ranked.map((row) => toHit(row, row.score));
-		return compactions
-			.visible(mirror, workspace, own, before, count, params.keywords, sessionIds)
-			.map((row) => toHit(row));
+		return compactionSourceRows(scope, before, count, params);
 	}
 	if (source === "sessions")
 		return compactions.sessionIndex(mirror, workspace, own, before, count, sessionIds).map((row) => {
@@ -287,6 +265,7 @@ export async function readRecords(
 		db: bound.agent.db,
 		mirror: agent.mirror.db,
 		workspace: bound.workspace.id,
+		cwd,
 		own: ownArchives().map((folder) => path.basename(path.dirname(folder))),
 		sessionIds:
 			params.sessionId?.trim() && selected.some((source) => source === "compactions" || source === "sessions")
@@ -357,7 +336,7 @@ export async function readRecords(
 		// The index holds only sessions with a compaction; the history part counts every session with files.
 		const label = source === "sessions" ? "sessions with a compaction" : source;
 		const shown = filtered
-			? matches.map((row) => `${row.id}\n${hitExcerpt(row.text, regex, words)}`)
+			? matches.map((row) => `${row.id}${row.tags ? ` ${row.tags}` : ""}\n${hitExcerpt(row.text, regex, words)}`)
 			: matches.map((row) => row.line);
 		groups.push(
 			filtered

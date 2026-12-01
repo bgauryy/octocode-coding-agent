@@ -101,11 +101,6 @@ memory, archive load on demand. Read a native tool's schema with `mcp` using int
 <environment>
 {{ENVIRONMENT}}
 </environment>
-
-<mcp_status>
-These MCP servers are not ready: their tools are missing or their calls fail until they connect. Use mcp to check status, connect or restart.
-- octocode: connecting
-</mcp_status>
 ```
 
 ## Tools
@@ -158,10 +153,10 @@ Schema: `{"type":"object","properties":{"reason":{"type":"string"},"op":{"type":
 ### coordinate
 
 ```text
-List teammates and reserve files. Reservations block conflicting edits and bash writes to reserved paths; scripts and other editors ignore them. Agents in every git worktree are one team (marked `· worktree <folder>`); reservations, `changes` and scratch are per worktree. Also accepted: since, limit; a rejected call returns their schema.
+List teammates and reserve files (blocks conflicting edits and parsed bash writes; scripts/editors ignore). All git worktrees share a team (`· worktree <dir>`); locks, `changes`, scratch are per worktree. Also accepted: since, limit; a rejected call returns their schema.
 ```
 
-Schema: `{"type":"object","required":["action","reason"],"properties":{"reason":{"type":"string","description":"lock: what you will change"},"action":{"type":"string","enum":["list","lock","unlock","changes"],"description":"list: agents, held paths; lock: reserve paths; unlock: release (none: all); changes: recent file changes"},"paths":{"type":"array","items":{"type":"string"},"description":"lock/unlock: files or \"dir/\"; changes: only under these"}}}`
+Schema: `{"type":"object","required":["action","reason"],"properties":{"reason":{"type":"string","description":"lock: what you will change"},"action":{"type":"string","enum":["list","lock","unlock","changes"],"description":"list: team/locks; lock: reserve; unlock: release (none: all); changes: recent edits"},"paths":{"type":"array","items":{"type":"string"},"description":"lock/unlock: files or \"dir/\"; changes: only under these"}}}`
 
 ### sendMessage
 
@@ -181,3 +176,5 @@ Skills, as `path: description`:
 ```
 
 Schema: `{"type":"object","properties":{"reason":{"type":"string"},"names":{"type":"array","items":{"type":"string"}}},"required":["reason"]}`
+
+### {{MCP_TOOLS}}

@@ -59,7 +59,7 @@ describe("Chat Completions profiles", () => {
 		expect(long.payload.prompt_cache_key).toBeDefined();
 	});
 	it("openai-key on api.openai.com Chat Completions: key and 24h retention, no cache_control", async () => {
-		const base = getBuiltinModel("openrouter", "google/gemini-2.5-flash");
+		const base = getBuiltinModel("openrouter", "google/gemini-3.8-flash");
 		const model = {
 			...base,
 			provider: "openai",
@@ -74,7 +74,7 @@ describe("Chat Completions profiles", () => {
 		expect(body).not.toContain("cache_control");
 	});
 	it("a host with no key rule and no markers sends no cache field", async () => {
-		const base = getBuiltinModel("openrouter", "google/gemini-2.5-flash");
+		const base = getBuiltinModel("openrouter", "google/gemini-3.8-flash");
 		const model = {
 			...base,
 			baseUrl: "https://llm.example.test/v1",
@@ -98,7 +98,7 @@ describe("implicit profiles", () => {
 
 describe("Bedrock mantle Qwen (openai-completions route)", () => {
 	const qwen = (): Model<any> => {
-		const base = getBuiltinModel("openrouter", "google/gemini-2.5-flash");
+		const base = getBuiltinModel("openrouter", "google/gemini-3.8-flash");
 		return {
 			...base,
 			provider: "amazon-bedrock-mantle",

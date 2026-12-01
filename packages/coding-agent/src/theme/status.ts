@@ -9,7 +9,7 @@ import {
 	rgbColor,
 	settle,
 	type UiState,
-} from "@octocodeai/octocode-tui";
+} from "@octocodeai/octocode-common/terminal-colors";
 import type { ThemeColor } from "./theme-tokens.ts";
 
 export type { UiState };

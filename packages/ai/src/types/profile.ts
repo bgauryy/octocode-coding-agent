@@ -19,6 +19,7 @@ export const PROVIDER_PROFILE_IDS = [
 	"deepseek",
 	"xai",
 	"chutes",
+	"github-copilot",
 ] as const;
 
 export type ProviderProfileId = (typeof PROVIDER_PROFILE_IDS)[number];

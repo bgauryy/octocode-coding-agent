@@ -1,7 +1,7 @@
 import { matchesExternalModel, type ExternalModelFilters } from "../shared/model-filters.ts";
 import type { FeatureContext } from "../../core/features/index.ts";
 import type { AcpPermission } from "../../../../acp/src/client/client.ts";
-import { GLYPH } from "@octocodeai/octocode-tui/text";
+import { GLYPH } from "@octocodeai/octocode-tui";
 import { listRunners, type RunnerState } from "./runner-status.ts";
 import { headlessAvailable } from "./runner-headless.ts";
 import { runnerSupportsCommunication } from "./runner-communication.ts";

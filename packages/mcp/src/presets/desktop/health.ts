@@ -7,7 +7,7 @@ import { type ExecFileException, execFile } from "node:child_process";
  */
 export const MIN_DRIVER_VERSION = "0.30.4";
 
-export type DriverResult = { stdout: string; status: number | null } | undefined;
+type DriverResult = { stdout: string; status: number | null } | undefined;
 
 /** What runs `cua-driver <args>`: stdout and the exit status, or undefined when it could not start. Injected by tests. */
 export type DriverRunner = (command: string, args: string[]) => DriverResult | Promise<DriverResult>;
@@ -32,7 +32,6 @@ const run: DriverRunner = (command, args) => {
 				encoding: "utf8",
 				timeout: PROBE_TIMEOUT_MS,
 				killSignal: "SIGKILL",
-				detached: process.platform !== "win32",
 				windowsHide: true,
 			},
 			(error: ExecFileException | null, stdout: string) => {

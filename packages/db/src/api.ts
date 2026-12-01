@@ -31,6 +31,7 @@ export * as backlog from "./queries/backlog.ts";
 export * as tasks from "./queries/tasks.ts";
 export * as memories from "./queries/memories.ts";
 export * as memorySources from "./queries/memory-sources.ts";
+export * as recordAnchors from "./queries/record-anchors.ts";
 export * as archiveIndex from "./queries/archive-index.ts";
 export * as transcriptSearch from "./queries/transcript-search.ts";
 export * as transcripts from "./queries/transcripts.ts";

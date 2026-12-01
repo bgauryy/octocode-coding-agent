@@ -66,22 +66,21 @@ export class Team extends TeamState {
 		this.activity.resetEarly();
 		this.watchParent();
 		this.name.start(resumeAs);
-		return joinAtStart(this.env, () => this.patiently(() => this.join())).finally(() => this.tellUnbound());
+		return joinAtStart(this.env, () => this.patiently(() => this.join())).finally(() => this.syncPeerSession(true));
 	}
 
+	private peerBound = false;
 	private unboundTold = false;
-	/** A main session with no live session of the shared message store bound to it is told so once per process. */
-	private tellUnbound(): void {
+	/** Auto-binds an interactive session in `communication.sqlite` (or warns once if unbound). */
+	private syncPeerSession(warnIfUnbound: boolean): void {
 		const session = this.ctx?.sessionManager.getSessionId();
-		if (
-			this.unboundTold ||
-			!this.ctx ||
-			!interactive(this.ctx, Boolean(this.env[AGENT_ID_ENV])) ||
-			!session ||
-			!this.peers.get().unbound(session)
-		)
-			return;
-		this.unboundTold = this.mail.notice(renderPrompt("notices/mail/unbound-session.md"));
+		if (!this.ctx || !interactive(this.ctx, Boolean(this.env[AGENT_ID_ENV])) || !session) return;
+		const peers = this.peers.get();
+		const name = this.me?.id ?? this.shownName.get() ?? "octocode";
+		if (peers.bindSession({ vendorSession: session, name, cwd: this.ctx.cwd }, undefined, this.env, warnIfUnbound))
+			this.peerBound = true;
+		if (warnIfUnbound && !this.unboundTold && peers.unbound(session))
+			this.unboundTold = this.mail.notice(renderPrompt("notices/mail/unbound-session.md"));
 	}
 
 	/**
@@ -139,6 +138,10 @@ export class Team extends TeamState {
 	 * the removal on a timer, never on this thread.
 	 */
 	leave(reason?: EndReason, settled = false): Promise<void> {
+		if (this.peerBound) {
+			this.peerBound = false;
+			this.peers.get().unbindSession();
+		}
 		const me = this.me;
 		this.me = undefined;
 		this.inRun = false;
@@ -364,6 +367,7 @@ export class Team extends TeamState {
 	/** Hands waiting mail to Octocode: every second from the ticker, and at the end of a turn that ran tools (`tools.ts`, `stepEnded`). */
 	deliverMail(stepEnded = false): void {
 		this.delivery.deliver(this.database.current, stepEnded);
+		if (this.peerBound) this.syncPeerSession(false);
 		// The idle-agent rule (`session/idle.ts`) rides this beat and reads its timestamps once a minute.
 		this.idle.check();
 	}

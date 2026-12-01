@@ -1,6 +1,8 @@
 import { renderPrompt } from "../../core/prompt-template.ts";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
+import type * as Sqlite from "node:sqlite";
 import type { DatabaseSync } from "node:sqlite";
 import { canonicalPath } from "@octocodeai/octocode-common/canonical-path";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
@@ -10,25 +12,65 @@ import type { Lease } from "./model.ts";
 import { PeerRegistry } from "./peer-registry.ts";
 
 /**
- * The octocode-agents-communication package keeps path leases for agents of every vendor (Claude, Codex, Octocode) in one
- * SQLite database. An Octocode session writes only after asking this: a live lease of another agent that covers the file
- * refuses the write, as one of Octocode's own team reservations does. Advisory and one-way: each database is opened
- * read-only and never written, Octocode's own leases stay in its team database, and a missing, unreadable or newer-than-known
- * database means "no peer lease" (the write goes ahead), never a blocked session. The default database is always read;
- * a package process started with `--database <file>` lists that file in its registry (`peer-registry.ts`), and every
- * listed database of a live process is read the same way.
+ * Reads path leases from `octocode-agents-communication` SQLite databases (default + `peer-registry.ts`) and optionally
+ * performs bounded `vendorSession` auto-bind/renewal into existing schema-verified databases with read-only fallback.
  */
-
-/** `PRAGMA application_id` of the package database (`assets/schema.sql` of the package: it spells "OCTO" ... "COMM"); a different file is not ours. */
 export const PEER_APPLICATION_ID = 1329678147;
-/** The current agents-communication schema. */
 export const PEER_SCHEMA_VERSION = 9;
-/** The schema versions whose `leases` and `sessions` columns the query reads: a database of any other version is skipped with one warning. */
 export const PEER_SCHEMA_VERSIONS: readonly number[] = [7, 8, PEER_SCHEMA_VERSION];
-/** How long a read waits for the package's writer: a refusal is advisory, so an edit never stalls on it. */
+export const PEER_AUTOBIND_ENV = "OCTOCODE_PEER_AUTOBIND";
+const PEER_SESSION_TTL_MS = 300_000;
+const PEER_BIND_RENEW_MS = 60_000;
 const BUSY_MS = 200;
-/** After a failed open or read, how long before the next attempt: the file may finish a write. */
 const RETRY_MS = 30_000;
+
+export interface PeerBindSession {
+	vendorSession: string;
+	name: string;
+	cwd: string;
+}
+
+function loadSqlite(): typeof Sqlite {
+	const emit = process.emitWarning;
+	process.emitWarning = (warning: string | Error, ...rest: unknown[]) => {
+		if (/sqlite/i.test(typeof warning === "string" ? warning : warning.message)) return;
+		return (emit as (...args: unknown[]) => void).call(process, warning, ...rest);
+	};
+	try {
+		return createRequire(import.meta.url)("node:sqlite") as typeof Sqlite;
+	} finally {
+		process.emitWarning = emit;
+	}
+}
+
+function closeDb(db: DatabaseSync | undefined): void {
+	try {
+		db?.close();
+	} catch {
+		/* already closed */
+	}
+}
+
+/** Opens an existing, schema-verified `communication.sqlite` read-write with `BUSY_MS` timeout; never creates the file. */
+function openWritablePeerDb(file: string): DatabaseSync | undefined {
+	if (!fs.existsSync(file)) return undefined;
+	let db: DatabaseSync | undefined;
+	try {
+		const { DatabaseSync: Database } = loadSqlite();
+		db = new Database(file);
+		db.exec(`PRAGMA busy_timeout=${BUSY_MS}`);
+		const id = (db.prepare("PRAGMA application_id").get() as { application_id: number }).application_id;
+		const version = (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
+		if (id !== PEER_APPLICATION_ID || !PEER_SCHEMA_VERSIONS.includes(version)) {
+			closeDb(db);
+			return undefined;
+		}
+		return db;
+	} catch {
+		closeDb(db);
+		return undefined;
+	}
+}
 
 /** An active lease of the package: `owner` is the holder's package session id, and `name` and `vendor` (`claude`, `codex`, `pi`...) say who that is. */
 export interface PeerLease extends Lease {
@@ -58,6 +100,8 @@ interface PeerLeaseOptions {
 	now?: () => number;
 	/** The package's registry folder of non-default databases (`peer-registry.ts`); without it only the default database is read. */
 	registry?: string;
+	/** Whether `bindSession` may register this Octocode session in an existing `communication.sqlite` (default true). */
+	autoBind?: boolean | (() => boolean | undefined);
 }
 
 /** The key of an absolute, symlink-resolved path: its components below the filesystem root, as the package keys them. */
@@ -114,6 +158,66 @@ class PeerDatabase {
 		}
 	}
 
+	/** Upserts or renews this Octocode session's `vendorSession` row in an existing valid database; never throws or creates the file. */
+	bind(session: PeerBindSession, now: number): boolean {
+		if (now < this.retryAt || !fs.existsSync(this.file)) return false;
+		const vendorSession = session.vendorSession.trim().slice(0, 256);
+		if (!vendorSession) return false;
+		const db = openWritablePeerDb(this.file);
+		if (!db) return false;
+		let inTx = false;
+		try {
+			db.exec("BEGIN IMMEDIATE");
+			inTx = true;
+			const workspace = canonicalPath(session.cwd);
+			db.prepare("INSERT OR IGNORE INTO workspaces (workspace, coordinationScope) VALUES (?1, ?1)").run(workspace);
+			db.prepare(
+				`INSERT INTO sessions (id, workspace, name, vendor, vendorSession, expiresAt, status)
+         VALUES (?1, ?2, ?3, 'pi', ?4, ?5, 'available')
+         ON CONFLICT(id) DO UPDATE SET name = excluded.name, vendorSession = excluded.vendorSession, expiresAt = excluded.expiresAt`,
+			).run(
+				`octocode:${vendorSession}`.slice(0, 256),
+				workspace,
+				(session.name.trim() || "octocode").slice(0, 256),
+				vendorSession,
+				now + PEER_SESSION_TTL_MS,
+			);
+			db.exec("COMMIT");
+			inTx = false;
+			return true;
+		} catch {
+			if (inTx) {
+				try {
+					db.exec("ROLLBACK");
+				} catch {
+					/* already rolled back */
+				}
+			}
+			return false;
+		} finally {
+			closeDb(db);
+		}
+	}
+
+	/** Marks this Octocode session's auto-bound row expired on leave/stop without risking foreign-key violations. */
+	unbind(vendorSession: string): boolean {
+		const trimmed = vendorSession.trim().slice(0, 256);
+		if (!trimmed || !fs.existsSync(this.file)) return false;
+		const db = openWritablePeerDb(this.file);
+		if (!db) return false;
+		try {
+			db.prepare("UPDATE sessions SET expiresAt = 0 WHERE id = ?1 AND vendorSession = ?2").run(
+				`octocode:${trimmed}`.slice(0, 256),
+				trimmed,
+			);
+			return true;
+		} catch {
+			return false;
+		} finally {
+			closeDb(db);
+		}
+	}
+
 	close(): void {
 		this.drop();
 		this.retryAt = 0;
@@ -146,22 +250,14 @@ class PeerDatabase {
 			this.db = db;
 			return this.db;
 		} catch (error) {
-			try {
-				db?.close();
-			} catch {
-				/* already closed */
-			}
+			closeDb(db);
 			this.fail(now, `could not be opened (${errorMessage(error)})`);
 			return undefined;
 		}
 	}
 
 	private drop(): void {
-		try {
-			this.db?.close();
-		} catch {
-			/* already closed */
-		}
+		closeDb(this.db);
 		this.db = undefined;
 	}
 
@@ -188,6 +284,46 @@ export class PeerLeases {
 
 		this.main = new PeerDatabase(file, options.warn);
 		this.registry = options.registry ? new PeerRegistry(options.registry) : undefined;
+	}
+
+	private boundSession: string | undefined;
+	private boundAt = 0;
+
+	/** Registers or renews this Octocode session in each existing valid `communication.sqlite`; never creates the file. */
+	bindSession(session: PeerBindSession, now?: number, env?: NodeJS.ProcessEnv, force = true): boolean {
+		if (!this.autoBindEnabled(env)) return false;
+		const ts = now ?? (this.options.now ?? Date.now)();
+		if (!force && ts - this.boundAt < PEER_BIND_RENEW_MS) return true;
+		let bound = false;
+		for (const database of this.databases(ts)) if (database.bind(session, ts)) bound = true;
+		if (bound) {
+			this.boundSession = session.vendorSession;
+			this.boundAt = ts;
+		}
+		return bound;
+	}
+
+	/** Expires this Octocode session's auto-bound row across existing peer databases when the session leaves or stops. */
+	unbindSession(vendorSession = this.boundSession, now?: number): boolean {
+		if (!vendorSession) return false;
+		if (vendorSession === this.boundSession) {
+			this.boundSession = undefined;
+			this.boundAt = 0;
+		}
+		const ts = now ?? (this.options.now ?? Date.now)();
+		let unbound = false;
+		for (const database of this.databases(ts)) if (database.unbind(vendorSession)) unbound = true;
+		return unbound;
+	}
+
+	private autoBindEnabled(env?: NodeJS.ProcessEnv): boolean {
+		const injected = env?.[PEER_AUTOBIND_ENV];
+		if (injected === "0" || injected === "false") return false;
+		if (injected === "1" || injected === "true") return true;
+		const configured = typeof this.options.autoBind === "function" ? this.options.autoBind() : this.options.autoBind;
+		if (configured !== undefined) return configured;
+		const envValue = process.env[PEER_AUTOBIND_ENV];
+		return envValue !== "0" && envValue !== "false";
 	}
 
 	/**

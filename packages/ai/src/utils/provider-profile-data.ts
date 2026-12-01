@@ -35,8 +35,8 @@ export interface ProfileMatch {
 export interface ProfileCacheFacts {
 	/** Honours Anthropic `cache_control` markers: on every model, or only on ids with one of these prefixes. */
 	readonly markers?: "all" | { readonly modelPrefixes: readonly string[] };
-	/** The 1h marker tier: on every model, or only on ids with this prefix. */
-	readonly longRetention?: true | { readonly modelPrefix: string };
+	/** The 1h marker tier: on every model, or only on ids with one of these prefixes. */
+	readonly longRetention?: true | { readonly modelPrefixes: readonly string[] };
 	/** Chat Completions takes no long tier (`always`), or none unless the model sends markers (`unlessMarkers`). */
 	readonly noLongRetention?: "always" | "unlessMarkers";
 	/** Serves other upstreams too: only ids with this prefix share Anthropic's cache entries; the rest cache on their own. */
@@ -87,7 +87,7 @@ export const PROVIDER_PROFILES: Readonly<Record<ProviderProfileId, ProviderProfi
 		// Claude ids only: its Alibaba ids declare their own markers in the catalog compat.
 		cache: {
 			markers: { modelPrefixes: ["anthropic/", "~anthropic/"] },
-			longRetention: { modelPrefix: "anthropic/" },
+			longRetention: { modelPrefixes: ["anthropic/", "~anthropic/"] },
 			sessionAffinity: "openrouter",
 		},
 		quirks: { thinkingFormat: "openrouter", developerRoleModelPrefixes: ["anthropic/", "openai/"] },
@@ -110,7 +110,7 @@ export const PROVIDER_PROFILES: Readonly<Record<ProviderProfileId, ProviderProfi
 		cache: { anthropicIdPrefix: "anthropic/" },
 	},
 	opencode: {
-		match: { providers: ["opencode"], domains: ["opencode.ai"], hostBound: true },
+		match: { providers: ["opencode", "opencode-go"], domains: ["opencode.ai"], hostBound: true },
 		// OpenCode serves Claude through Anthropic's API and bills 1h writes separately.
 		cache: { longRetention: true },
 		quirks: { nonStandard: true },
@@ -174,10 +174,16 @@ export const PROVIDER_PROFILES: Readonly<Record<ProviderProfileId, ProviderProfi
 	},
 	xai: {
 		match: { providers: ["xai"], domains: ["api.x.ai"] },
+		cache: { noLongRetention: "always" },
 		quirks: { nonStandard: true, noReasoningEffort: true },
 	},
 	chutes: {
 		match: { domains: ["chutes.ai"] },
 		quirks: { nonStandard: true, maxTokens: true },
+	},
+	"github-copilot": {
+		match: { providers: ["github-copilot"], domains: ["githubcopilot.com"] },
+		cache: { noLongRetention: "always" },
+		quirks: { nonStandard: true },
 	},
 };

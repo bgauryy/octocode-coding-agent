@@ -14,7 +14,8 @@ import {
 } from "@octocodeai/octocode-contracts/snapshot";
 import { escapeRegExp } from "@octocodeai/octocode-common/regexp";
 import { redactData, visibleControls } from "@octocodeai/octocode-common/sanitize";
-import { type Db, backlog, itemHandoffs, sessions } from "../../../../db/src/api.ts";
+import { type Db, backlog, itemHandoffs, recordAnchors, sessions } from "../../../../db/src/api.ts";
+import { anchorMatchesQueryPaths, extractQueryPathTokens } from "../shared/anchors.ts";
 import { sessionRowsOf } from "../../storage/workspace-database.ts";
 import { liveProcess } from "../shared/process.ts";
 import { runningPid, sessionRunningPid } from "../shared/session-liveness.ts";
@@ -190,6 +191,48 @@ export function list(db: Db, repo: string, query: ListQuery = {}): ListResult {
 	}
 	const total = backlog.countItems(db, filter);
 	const limit = query.limit === undefined ? -1 : Math.max(0, Math.floor(query.limit));
+	const pathTokens = query.sort === undefined && filter.text ? extractQueryPathTokens(filter.text) : [];
+	if (pathTokens.length > 0) {
+		const matchedRefs = recordAnchors.matchingRecordIds(db, repo, "backlog", pathTokens, 50);
+		const rows = backlog.listItems(db, filter, -1, 0, sort) as Row<State>[];
+		const seenSeqs = new Set(rows.map((r) => r.seq));
+		const extraRefs = matchedRefs.filter((ref) => {
+			const seq = parseRef(ref);
+			return seq !== undefined && !seenSeqs.has(seq);
+		});
+		const extraRows = extraRefs.length
+			? (backlog.listItems(
+					db,
+					filterOf(db, repo, {
+						...query,
+						query: undefined,
+						ids: query.ids
+							? extraRefs.filter((ref) => query.ids!.some((id) => parseRef(id) === parseRef(ref)))
+							: extraRefs,
+					}),
+					-1,
+					0,
+				) as Row<State>[])
+			: [];
+		const combined = enrichItems(db, repo, [...rows, ...extraRows].map(toItem));
+		const anchorsByRef = recordAnchors.byRecordIds(
+			db,
+			repo,
+			"backlog",
+			combined.map((item) => item.ref),
+		);
+		// 1.35x path-anchor priority: items with matching RecordAnchors rank ahead of unanchored text matches.
+		const boosted = combined.map((item, idx) => ({
+			item,
+			idx,
+			anchored: anchorMatchesQueryPaths(anchorsByRef.get(item.ref) ?? [], pathTokens) ? 1 : 0,
+		}));
+		boosted.sort((a, b) => b.anchored - a.anchored || a.idx - b.idx);
+		const start = query.offset ?? 0;
+		const paged =
+			limit < 0 ? boosted.slice(start).map((b) => b.item) : boosted.slice(start, start + limit).map((b) => b.item);
+		return { items: paged, total: combined.length, ...snippetsOf(db, paged, filter.text) };
+	}
 	const rows = backlog.listItems(db, filter, limit, query.offset ?? 0, sort) as Row<State>[];
 	const items = enrichItems(db, repo, rows.map(toItem));
 	return { items, total, ...snippetsOf(db, items, filter.text) };

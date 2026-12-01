@@ -332,6 +332,14 @@ async function runSessionUnguarded(
 			leanEvents: parsed.rpcLeanEvents,
 		});
 	} else if (appMode === "interactive") {
+		if (process.env.OCTOCODE_TUI === "rust") {
+			printTimings();
+			const { runRustTuiMode } = await import("../modes/rust-tui/index.ts");
+			await runRustTuiMode(runtime, {
+				inline: process.env.OCTOCODE_TUI_INLINE === "1",
+			});
+			return;
+		}
 		// Loaded only here: print, RPC and subagent processes never evaluate the terminal UI's modules (the Mermaid
 		// renderer alone builds an ICU segmenter as it loads, about 11 ms).
 		const { InteractiveMode } = await import("../modes/interactive/interactive-mode.ts");

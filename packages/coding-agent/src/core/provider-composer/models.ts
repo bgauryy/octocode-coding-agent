@@ -162,9 +162,21 @@ function modelFromJson(
 	}
 	// The same model's metadata seen through this entry's host: a direct provider's endpoint-bound claims (long cache
 	// retention, explicit cache mode, cache lifetimes) do not carry to another host. Only a model of the same API qualifies.
-	const known = knownBase && knownBase.api === api ? withCacheEndpoint(knownBase, baseUrl) : undefined;
+	const known =
+		knownBase && knownBase.api === api
+			? withCacheEndpoint(
+					{ ...knownBase, ...(providerConfig.profile ? { profile: providerConfig.profile } : {}) },
+					baseUrl,
+				)
+			: undefined;
 	const reasoning = definition.reasoning ?? known?.reasoning ?? false;
-	const compat = mergeCompat(mergeCompat(known?.compat, providerConfig.compat), definition.compat);
+	const explicitAnthropicLong =
+		api === "anthropic-messages" &&
+		(definition.promptCache?.long ?? 0) >= 3600 &&
+		providerConfig.compat?.supportsLongCacheRetention === undefined &&
+		definition.compat?.supportsLongCacheRetention === undefined;
+	const mergedCompat = mergeCompat(mergeCompat(known?.compat, providerConfig.compat), definition.compat);
+	const compat = explicitAnthropicLong ? { ...mergedCompat, supportsLongCacheRetention: true } : mergedCompat;
 	// A model with no effort map of its own or a known twin's gets the one the built-in catalog's rules give its id,
 	// unless a known twin exists: on its own API the catalog already applied the rules, and on another API the
 	// effort vocabulary is API-specific and must not cross.
@@ -196,6 +208,7 @@ function modelFromJson(
 		provider: providerId,
 		baseUrl,
 		reasoning,
+		...(known?.defaultEffort ? { defaultEffort: known.defaultEffort } : {}),
 		thinkingLevelMap,
 		input: definition.input ?? known?.input ?? ["text"],
 		inputLimits: mergeInputLimits(known?.inputLimits, definition.inputLimits),
@@ -297,7 +310,10 @@ export function applyModelsJson(
 	const models: AnyModel[] = baseModels.map((model) => {
 		const baseUrl = config.baseUrl ?? model.baseUrl;
 		if (!isModelType(model, "chat")) return { ...model, baseUrl };
-		const endpointModel = withCacheEndpoint(model, baseUrl);
+		const endpointModel = withCacheEndpoint(
+			{ ...model, ...(config.profile ? { profile: config.profile } : {}) },
+			baseUrl,
+		);
 		return {
 			...endpointModel,
 			...(config.profile ? { profile: config.profile } : {}),

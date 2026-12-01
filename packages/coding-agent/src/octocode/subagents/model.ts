@@ -1,73 +1,41 @@
-import type { ProviderPlan } from "@octocodeai/octocode-ai";
-import { clampThinkingLevel } from "@octocodeai/octocode-ai/compat";
 import { escalatesPlanToMetered } from "../../core/smart-router/filters.ts";
 import type { Catalog } from "../../core/model-catalog/index-shape.ts";
 import { closeModels } from "./close-models.ts";
 import { type ConfiguredModels, settingKey } from "./configured-models.ts";
-import { referenceProvider, splitThinkingSuffix } from "../../core/model-reference.ts";
-import { routeThinking, thinkingSuffix, withThinking } from "../render/route-thinking.ts";
+import { referenceProvider } from "../../core/model-reference.ts";
+import { routeThinking, thinkingSuffix } from "../render/route-thinking.ts";
 import { SUBAGENT_DEFAULT_THINKING, SUBAGENT_THINKING_ENV, subagentThinking } from "./thinking.ts";
 import {
-	isModelTier,
+	allowsReasoningUpgrade,
 	type ModelRef,
 	type ModelTier,
+	REASONING_LEVELS,
 	resolveTier,
 	resolveTierChoice,
+	routedModel,
+	supportedThinking,
 	type TierBilling,
+	tierOf,
 } from "./tier.ts";
 
 export {
+	clampNote,
 	currentPrice,
 	hasPrice,
 	isModelTier,
 	MODEL_TIERS,
 	type ModelRef,
+	registryBilling,
 	resolveTier,
 	resolveTierChoice,
+	routedModel,
 	SUBAGENT_DEFAULT_TIER,
+	supportedThinking,
 	canRunTask,
 	taskBlocker,
 	type TierBilling,
 } from "./tier.ts";
 export { SUBAGENT_DEFAULT_THINKING, SUBAGENT_THINKING_ENV, subagentThinking };
-
-/** A registry's billing facts as routing reads them; no registry bills nothing by plan. */
-export const registryBilling = (
-	registry:
-		| {
-				getProviderBilling(provider: string, scope?: "child"): ProviderPlan["billing"];
-				allowsUnattendedUse(provider: string): boolean;
-		  }
-		| undefined,
-	background = false,
-	allowPlanToMeteredEscalation = false,
-): TierBilling => ({
-	plan: (provider) => registry?.getProviderBilling(provider, "child") === "plan",
-	unattended: (provider) => registry?.allowsUnattendedUse(provider) !== false,
-	background,
-	allowPlanToMeteredEscalation,
-});
-
-/**
- * The route at the level the child will run at: a registry model without that level (no reasoning, no `xhigh`) clamps it
- * as the child's session does, so what the coordinator is told is what runs.
- */
-export function supportedThinking(model: string, available: readonly ModelRef[]): string {
-	const level = routeThinking(model);
-	const target = routedModel(model, available) as Parameters<typeof clampThinkingLevel>[0] | undefined;
-	if (!level || !target) return model;
-	const clamped = clampThinkingLevel(target, level as Parameters<typeof clampThinkingLevel>[1]);
-	return clamped === level ? model : withThinking(model, clamped);
-}
-
-/**
- * Why a route runs at another level than asked, from the route before and after `supportedThinking`'s clamp: `asked off;
- * this model does not support off`. Empty when the levels agree or either has none.
- */
-export function clampNote(requested: string | undefined, applied: string | undefined): string {
-	const asked = routeThinking(requested);
-	return asked && routeThinking(applied) !== asked ? `asked ${asked}; this model does not support ${asked}` : "";
-}
 
 /** A route as the coordinator reads it: `provider/id, low thinking`. */
 function routeText(model: string | undefined): string {
@@ -229,24 +197,8 @@ interface RouteInput {
 	thinking?: string | undefined;
 	/** Plan-billed providers a purpose prefers, and the unattended facts a background child's purpose respects. */
 	billing?: TierBilling | undefined;
-}
-
-/** The listed model a route's `provider/id[:thinking]` names, or undefined without a route or a listed match. */
-export function routedModel<T extends ModelRef>(route: string | undefined, models: readonly T[]): T | undefined {
-	if (!route) return undefined;
-	const split = splitThinkingSuffix(route);
-	const bases = split ? [route, split.base] : [route];
-	for (const base of bases) {
-		const found = models.find((model) => `${model.provider}/${model.id}` === base);
-		if (found) return found;
-	}
-	return undefined;
-}
-
-/** A purpose with an optional `:<thinking>` suffix (`small:high`), or undefined for a model id. */
-function tierOf(value: string): { tier: ModelTier; thinking: string } | undefined {
-	const name = splitThinkingSuffix(value)?.base ?? value;
-	return isModelTier(name) ? { tier: name, thinking: value.slice(name.length) } : undefined;
+	/** Skip automatic `small -> medium` reasoning upgrade (used by weak-tier diagnostics to inspect the raw tier). */
+	noReasoningUpgrade?: boolean | undefined;
 }
 
 /**
@@ -301,6 +253,35 @@ function tierRoute(
 	return parentModel.model ? { model: `${parentModel.model}${thinking}`, ...note } : note;
 }
 
+const REASONING_UPGRADE_TAG = "has no reasoning; upgraded to medium";
+function upgradeTierForReasoning(
+	tier: { tier: ModelTier; thinking: string },
+	route: ModelRoute,
+	request: RouteInput,
+	usable: readonly ModelRef[],
+	parentModel: { model?: string },
+): ModelRoute {
+	if (request.noReasoningUpgrade || tier.tier !== "small" || "error" in route || !route.model) return route;
+	const requested = routeThinking(route.model) ?? request.thinking;
+	if (!requested || !REASONING_LEVELS.has(requested) || routedModel(route.model, request.available)?.reasoning)
+		return route;
+	const upgraded = tierRoute({ tier: "medium", thinking: tier.thinking }, request, usable, parentModel);
+	if (
+		"error" in upgraded ||
+		!upgraded.model ||
+		!allowsReasoningUpgrade(
+			referenceProvider(route.model) ?? "",
+			routedModel(upgraded.model, request.available),
+			request.parent,
+			request.billing,
+		)
+	)
+		return route;
+	if (upgraded.setting || upgraded.skipped) return upgraded;
+	const smallBase = route.model.slice(0, route.model.length - thinkingSuffix(route.model).length);
+	return { ...upgraded, skipped: `${smallBase} ${REASONING_UPGRADE_TAG}` };
+}
+
 /**
  * The route of a child, with its thinking level: the call's `:thinking` suffix, else the profile's (a role's effort holds
  * on whichever model the call picks), else `input.thinking` (`subagentThinking()`), never the parent's current level.
@@ -345,10 +326,15 @@ function withFallbackModels(input: RouteInput, route: ModelRoute): ModelRoute {
 			billing?.plan?.(provider) ? "plan" : "metered",
 			billing?.allowPlanToMeteredEscalation,
 		);
+	const effectiveTier: ModelTier =
+		tier.tier === "small" &&
+		(route.setting === settingKey("medium") || route.skipped?.includes(REASONING_UPGRADE_TAG) === true)
+			? "medium"
+			: tier.tier;
 	const next: string[] = [];
 	while (next.length < MAX_FALLBACK_MODELS) {
 		const pool = usable.filter((model) => !skip.has(model.provider) && !spends(model.provider));
-		const found = resolveTier(tier.tier, pool, input.parent, input.catalog, input.billing);
+		const found = resolveTier(effectiveTier, pool, input.parent, input.catalog, input.billing);
 		if (!found) break;
 		skip.add(found.provider);
 		next.push(supportedThinking(`${found.provider}/${found.id}${level}`, input.available));
@@ -388,7 +374,10 @@ function routeWithoutThinking(request: RouteInput): ModelRoute {
 	if (!preferred) return parentModel;
 	// A purpose resolves among the user's models; with no cheaper candidate the parent's model is the right one.
 	const tier = tierOf(preferred);
-	if (tier) return tierRoute(tier, request, usable, parentModel);
+	if (tier) {
+		const route = tierRoute(tier, request, usable, parentModel);
+		return upgradeTierForReasoning(tier, route, request, usable, parentModel);
+	}
 	const noted = resolveNoted(preferred, available, parentProvider, request.billing);
 	if (noted) return noted;
 	const skipped = refused ? resolveModel(preferred, all, parentProvider) : undefined;

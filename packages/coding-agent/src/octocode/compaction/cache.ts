@@ -100,7 +100,7 @@ export class PromptCacheLifetimes {
 		if (this.caching.has(key) && (!model.promptCache || this.supplied.has(key)))
 			return inferredPromptCache(model, !this.shortOnly.has(key));
 		const { mechanism, lifetimes, longInstructionsOnly } = resolveModelCapabilities(model as Model<Api>, env).cache;
-		if (Object.keys(lifetimes).length === 0) return undefined;
+		if (mechanism === "none" || Object.keys(lifetimes).length === 0) return undefined;
 		// A marker adapter sends long history at the short lifetime where the endpoint has no long tier, and OpenAI
 		// explicit mode keeps long history on the request's short TTL (its long tier is for instruction breakpoints).
 		if (

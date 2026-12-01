@@ -8,7 +8,7 @@
 import type { ImageContent, TextContent } from "@octocodeai/octocode-ai";
 import { resultPurposeData } from "@octocodeai/octocode-contracts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
-import type { Component } from "@octocodeai/octocode-tui";
+import type { Component } from "@octocodeai/octocode-common/terminal-types";
 import type { Theme } from "../../theme/theme.ts";
 import type { ToolRenderContext, ToolRenderers } from "../features/types.ts";
 import { buildToolDisplay } from "../application/transcript-display.ts";

@@ -7,7 +7,7 @@ import { isUnderReview } from "./review-marker.ts";
 export const IDLE_MS = 7 * DAY_MS;
 
 /** How long the claim of a holder that ended without a graceful exit (a crash, a kill) sits idle before a new session's start returns it to todo. */
-export const RELEASE_AFTER_MS = DAY_MS;
+export const RELEASE_AFTER_MS = 15 * 60_000;
 
 /**
  * The ongoing items whose claim can be returned: the holder ended (`marks.stale`, the one liveness test), nobody works

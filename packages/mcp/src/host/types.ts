@@ -4,13 +4,56 @@
  * the one place the MCP workspace names the host's shapes. Add a member only when MCP code uses it.
  */
 
-import type { ToolDisplay } from "@octocodeai/octocode-contracts";
+import type { ToolDisplay, WarningInput } from "@octocodeai/octocode-contracts";
 import type { AgentToolResult, AgentToolUpdateCallback, EventBus } from "@octocodeai/octocode-agent-core";
 import type { ModelInputLimits, Tool } from "@octocodeai/octocode-ai";
-import type { AutocompleteItem, Component } from "@octocodeai/octocode-tui";
 import type { Static, TSchema } from "typebox";
 import type { McpServerConfig, RegisteredMcpServer } from "@octocodeai/octocode-contracts/mcp-server";
 import type { McpPresentationMode } from "../presentation/mode.ts";
+
+/** A terminal component, as the host's renderer draws it. */
+export interface Component {
+	render(width: number): string[];
+	handleInput?(data: string): void;
+	invalidate(): void;
+}
+
+/** A component that takes the cursor while it has focus. */
+export interface Focusable {
+	focused: boolean;
+}
+
+/** A component that holds children drawn in order. */
+export interface Container extends Component {
+	addChild(component: Component): void;
+	clear(): void;
+}
+
+/** A single-line text field. */
+export interface McpInput extends Component, Focusable {
+	handleInput(data: string): void;
+	getValue(): string;
+	setValue(value: string): void;
+}
+
+/** The part of the host's terminal that MCP views use. */
+export interface TUI {
+	requestRender(): void;
+	terminal: { rows: number };
+}
+
+/** A row of a selectable list. */
+export interface SelectItem {
+	value: string;
+	label: string;
+	description?: string;
+}
+
+/** A completion offered for a command argument. */
+export interface AutocompleteItem extends SelectItem {
+	matches?: number[];
+	kind?: "file" | "directory" | "command";
+}
 
 /** The colours and weights MCP renderers draw with. */
 export interface McpTheme {
@@ -30,7 +73,9 @@ interface McpDialogOptions {
 }
 
 interface McpUiContext {
-	notify(message: string, type?: "info" | "warning" | "error"): void;
+	/** `warning` also files the problem in the host's warnings list, which then replaces the printed message. */
+	notify(message: string, type?: "info" | "warning" | "error", warning?: WarningInput): void;
+	resolveWarning?(id: string): void;
 	select(title: string, options: string[], opts?: McpDialogOptions): Promise<string | undefined>;
 	confirm(title: string, message: string, opts?: McpDialogOptions): Promise<boolean>;
 	input(title: string, placeholder?: string, opts?: McpDialogOptions): Promise<string | undefined>;

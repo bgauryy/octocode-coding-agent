@@ -152,10 +152,7 @@ describe("settings keys Octocode ignores", () => {
 	});
 
 	it("accepts the web page's remembered workspaces and still reports an unknown web key", () => {
-		writeFileSync(
-			globalPath,
-			JSON.stringify({ web: { workspaces: { recent: ["w1"], pinned: [] }, bogus: true } }),
-		);
+		writeFileSync(globalPath, JSON.stringify({ web: { workspaces: { recent: ["w1"], pinned: [] }, bogus: true } }));
 
 		const [warning, ...rest] = collectSettingsDiagnostics(SettingsManager.create(cwd, agentDir));
 

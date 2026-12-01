@@ -25,6 +25,7 @@ import {
 	retiredNote,
 	RETIRED_NOTE,
 } from "./file/candidate-tags.ts";
+import { extractTextFileAnchors, mergeAnchors } from "./anchors.ts";
 import { type Memory, type MemoryHit, type MemoryInput, refuseMemorySecrets, toMemory } from "./record.ts";
 import { canonicalSources, readableSources } from "./sources.ts";
 import { searchMemories, searchMemoryPage } from "./search.ts";
@@ -54,12 +55,14 @@ export class MemoryStore {
 	private readonly agentDb: AgentDb;
 	readonly repoKey: string;
 	readonly workspaceId: string | undefined;
+	readonly cwd: string | undefined;
 	/** The writer of the same database file (`sharedAgentDbWriter`): bookkeeping writes go there, off this thread. */
 	private readonly writer: () => DbWriter;
-	constructor(agentDb: AgentDb, repoKey: string, workspaceId?: string, writer?: () => DbWriter) {
+	constructor(agentDb: AgentDb, repoKey: string, workspaceId?: string, writer?: () => DbWriter, cwd?: string) {
 		this.agentDb = agentDb;
 		this.repoKey = repoKey;
 		this.workspaceId = workspaceId;
+		this.cwd = cwd;
 		this.writer = writer ?? (() => agentDbWriter(agentDb));
 	}
 
@@ -121,8 +124,15 @@ export class MemoryStore {
 		limit = 10,
 		exclude: ReadonlySet<number> = new Set(),
 		now = Date.now(),
+		anchorQuery?: string,
 	): MemoryHit[] {
-		return searchMemories(this.agentDb, this.context, query, { scope, limit, exclude, now });
+		return searchMemories(this.agentDb, this.context, query, {
+			scope,
+			limit,
+			exclude,
+			now,
+			...(anchorQuery !== undefined ? { anchorQuery } : {}),
+		});
 	}
 
 	/** The `memory` tool pages ranked matches from the existing full-text index; absent FTS uses its bounded scan. */
@@ -142,7 +152,9 @@ export class MemoryStore {
 		sources: readonly string[] = [],
 	): { memory: Memory; created: boolean } {
 		refuseMemorySecrets(input);
-		const anchors = canonicalSources(sources);
+		const explicitAnchors = canonicalSources(sources, this.cwd);
+		const textAnchors = this.cwd ? extractTextFileAnchors(`${input.title ?? ""}\n${input.body ?? ""}`, this.cwd) : [];
+		const anchors = mergeAnchors(explicitAnchors, textAnchors);
 		return this.agentDb.transaction(() => {
 			const saved =
 				input.id === undefined ? this.insert(input, now) : this.update(input.id, input, now, expectedRevision);
@@ -171,6 +183,14 @@ export class MemoryStore {
 	/** The final source anchors of this version of `memory`; none for a note edited since they were linked. */
 	sourcesOf(memory: Pick<Memory, "id" | "updatedAt">): string[] {
 		return readableSources(memorySources.finalAnchors(this.db, memory.id, memory.updatedAt));
+	}
+
+	/** Batch final source anchors for `items`, keyed by `memory.id`. */
+	sourcesByMemories(items: ReadonlyArray<Pick<Memory, "id" | "updatedAt">>): Map<number, string[]> {
+		const raw = memorySources.finalAnchorsByMemoryIds(this.db, items);
+		const out = new Map<number, string[]>();
+		for (const [id, list] of raw) out.set(id, readableSources(list));
+		return out;
 	}
 
 	private insert(
@@ -355,7 +375,13 @@ export class MemoryStore {
 export function memoryStore(cwd: string, env: NodeJS.ProcessEnv = process.env): MemoryStore {
 	const db = sharedAgentDb(env);
 	const workspace = registeredWorkspace(cwd, db);
-	const store = new MemoryStore(db, repoKey(workspace.root).key, workspace.id, () => sharedAgentDbWriter(env));
+	const store = new MemoryStore(
+		db,
+		repoKey(workspace.root).key,
+		workspace.id,
+		() => sharedAgentDbWriter(env),
+		workspace.root,
+	);
 	store.reconcileSources();
 	return store;
 }

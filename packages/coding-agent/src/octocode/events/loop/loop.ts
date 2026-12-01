@@ -21,6 +21,8 @@ export type { LoopOptions } from "./options.ts";
 const isPromise = (value: unknown): value is Promise<void> =>
 	typeof (value as { then?: unknown } | undefined)?.then === "function";
 
+const MAX_DELIVERY_RETRIES = 3;
+
 export class EventLoop<C = undefined> {
 	private readonly options: LoopOptions<C>;
 	private readonly queues = new LoopQueues<C>();
@@ -31,6 +33,7 @@ export class EventLoop<C = undefined> {
 	private inflight?: Array<Logged<C>>;
 	private nextTick?: NodeJS.Immediate;
 	private closing = false;
+	private failures = 0;
 	private replayEnd = Infinity;
 	private replaying = false;
 	private disposed = false;
@@ -153,8 +156,11 @@ export class EventLoop<C = undefined> {
 		} finally {
 			this.replaying = false;
 		}
-		if (!this.inflight && !this.disposed) await this.commit();
-		this.pump();
+		try {
+			if (!this.inflight && !this.disposed) await this.commit();
+		} finally {
+			this.pump();
+		}
 		return taken;
 	}
 
@@ -222,7 +228,11 @@ export class EventLoop<C = undefined> {
 	 * The host starts no turn for it: a stop is not answered with a new run. The run then ends.
 	 */
 	handOver(): void {
-		if (this.disposed || this.replaying || this.inflight || isLocked(this.current)) return;
+		if (this.disposed || this.replaying || this.inflight || isLocked(this.current)) {
+			// The run is over either way: what stays queued goes out at the unlock, the replay's end or the delivery's end.
+			this.signal("run_end");
+			return;
+		}
 		const held = this.queues.takeBatch();
 		if (held.length > 0) this.dispatch(held, "settle", true);
 		this.signal("run_end");
@@ -331,11 +341,11 @@ export class EventLoop<C = undefined> {
 
 	private delivered(): void {
 		this.inflight = undefined;
+		this.failures = 0;
 		try {
 			if (!this.replaying) this.commit()?.catch(this.options.onError);
 		} catch (error) {
 			this.options.onError(error);
-			return;
 		}
 		if (this.closing) {
 			this.closing = false;
@@ -356,6 +366,19 @@ export class EventLoop<C = undefined> {
 		this.queues.restore(entries);
 		if (this.current === "draining") this.signal("drained");
 		this.options.onError(error);
+		// A bounded number of retries: a delivery that keeps failing leaves its entries queued and logged for the next start.
+		const retry = ++this.failures <= MAX_DELIVERY_RETRIES;
+		if (this.closing) {
+			this.closing = false;
+			if (retry) this.drain();
+			return;
+		}
+		if (retry && !this.disposed && !this.nextTick && this.queues.hasWake) {
+			this.nextTick = setImmediate(() => {
+				this.nextTick = undefined;
+				this.pump();
+			});
+		}
 	}
 
 	/** The offset: just before the oldest event a queue still holds, else the newest the loop has seen. */

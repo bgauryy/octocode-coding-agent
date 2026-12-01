@@ -97,7 +97,7 @@ Rules enforced in the store:
 
 ### Claims and stale claims
 
-A claim names its holder session. A claim is _stale_ when the holder is no longer a live session, was not a parent of the viewer, and the item is still `ongoing`; the board and lists mark it `(stale: holder ended)` and the digest offers it for takeover ("Take over a claim marked stale, with its findings"). A stale claim with no child run working on the item and idle for 24 hours (`RELEASE_AFTER_MS`) is returned to `todo` by the next session start; one still inside the window, or with a child running, is only flagged. The web board's **Needs attention** filter shows stale claims and any open item untouched for 7 days ([web workspace](web-workspace.md#backlog-board)).
+A claim names its holder session. A claim is _stale_ when the holder is no longer a live session, was not a parent of the viewer, and the item is still `ongoing`; the board and lists mark it `(stale: holder ended)` and the digest offers it for takeover ("Take over a claim marked stale, with its findings"). A stale claim with no child run working on the item and idle for 15 minutes (`RELEASE_AFTER_MS`) is returned to `todo` by the next session start; one still inside the window, or with a child running, is only flagged. The web board's **Needs attention** filter shows stale claims and any open item untouched for 7 days ([web workspace](web-workspace.md#backlog-board)).
 
 ### Steps (tasks)
 

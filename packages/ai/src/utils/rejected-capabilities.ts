@@ -7,7 +7,7 @@
 
 import type { Api, Model } from "../types.ts";
 
-export type RejectableCapability = "cache_control" | "strict_tools" | "effort" | "thinking";
+export type RejectableCapability = "cache_control_ttl" | "cache_control" | "strict_tools" | "effort" | "thinking";
 
 /** Endpoint and model pairs remembered; the oldest is forgotten first. */
 const MAX_REMEMBERED_ENDPOINTS = 128;
@@ -66,6 +66,10 @@ function refusalOf(field: string): RegExp {
 }
 
 const FIELD_PATTERNS: ReadonlyArray<readonly [RejectableCapability, RegExp]> = [
+	[
+		"cache_control_ttl",
+		refusalOf(`(?:cache_control|cachepoint|prompt_cache_breakpoint)[^\\n]{0,40}\\bttl\\b|${anchored("ttl")}`),
+	],
 	["cache_control", refusalOf("cache_control|cachepoint")],
 	["strict_tools", refusalOf(anchored("strict"))],
 	["effort", refusalOf(`${EFFORT_IDENTIFIERS}|${anchored("effort")}`)],
@@ -76,9 +80,10 @@ const FIELD_PATTERNS: ReadonlyArray<readonly [RejectableCapability, RegExp]> = [
 export function rejectedCapabilityFromError(
 	status: number | undefined,
 	body: string,
+	alreadyRejected?: ReadonlySet<RejectableCapability>,
 ): RejectableCapability | undefined {
 	if (status !== 400) return undefined;
-	return FIELD_PATTERNS.find(([, pattern]) => pattern.test(body))?.[0];
+	return FIELD_PATTERNS.find(([cap, pattern]) => !alreadyRejected?.has(cap) && pattern.test(body))?.[0];
 }
 
 function withoutKey(value: unknown, key: string): boolean {
@@ -156,9 +161,29 @@ function withoutThinking(body: Entry): boolean {
 	return changed;
 }
 
+function withoutCacheControlTtl(value: unknown): boolean {
+	let changed = false;
+	if (Array.isArray(value)) {
+		for (const item of value) changed = withoutCacheControlTtl(item) || changed;
+		return changed;
+	}
+	if (!isEntry(value)) return false;
+	for (const holderKey of ["cache_control", "cachePoint", "prompt_cache_breakpoint"] as const) {
+		const holder = value[holderKey];
+		if (isEntry(holder) && "ttl" in holder) {
+			delete holder.ttl;
+			changed = true;
+		}
+	}
+	for (const child of Object.values(value)) changed = withoutCacheControlTtl(child) || changed;
+	return changed;
+}
+
 /** Removes the capability's fields from a parsed request body in place; false when the body carried none of them. */
 function stripCapability(body: Entry, capability: RejectableCapability): boolean {
 	switch (capability) {
+		case "cache_control_ttl":
+			return withoutCacheControlTtl(body);
 		case "cache_control":
 			return withoutKey(body, "cache_control") || withoutCachePoints(body);
 		case "strict_tools":
@@ -170,7 +195,13 @@ function stripCapability(body: Entry, capability: RejectableCapability): boolean
 	}
 }
 
-const CAPABILITIES: readonly RejectableCapability[] = ["cache_control", "strict_tools", "effort", "thinking"];
+const CAPABILITIES: readonly RejectableCapability[] = [
+	"cache_control_ttl",
+	"cache_control",
+	"strict_tools",
+	"effort",
+	"thinking",
+];
 
 /**
  * The request body with every capability this endpoint rejected before left out; the body itself when none applies. Only
@@ -198,7 +229,8 @@ export function bodyAfterRejection(
 	status: number | undefined,
 	responseBody: string,
 ): string | undefined {
-	const capability = rejectedCapabilityFromError(status, responseBody);
+	const known = rejected.get(endpointKey(model));
+	const capability = rejectedCapabilityFromError(status, responseBody, known);
 	if (!capability || isCapabilityRejected(model, capability)) return undefined;
 	const parsed: unknown = JSON.parse(body);
 	if (!isEntry(parsed) || !stripCapability(parsed, capability)) return undefined;

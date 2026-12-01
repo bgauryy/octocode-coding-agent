@@ -1,7 +1,7 @@
 import type { ProfileRequestOutcomes } from "@octocodeai/octocode-contracts/profiler";
 import { isMcpToolName } from "@octocodeai/octocode-common/mcp-names";
 import { createHash } from "node:crypto";
-import type { CacheMiss } from "../../core/cache-stats.ts";
+import { cacheMissNoiseFloorTokens, type CacheMiss } from "../../core/cache-stats.ts";
 import { SessionCodec } from "../../core/session-manager/codec.ts";
 import { asRecord } from "@octocodeai/octocode-contracts/guards";
 
@@ -51,7 +51,6 @@ export function promptTokens(usage: Record<string, unknown>): number {
 	return num(usage.input) + num(usage.cacheRead) + num(usage.cacheWrite);
 }
 
-const NOISE_FLOOR_TOKENS = 1024;
 const CLEARED_RESULTS_ENTRY = "octocode-cleared-results";
 
 type ContextChange = "cleared-results" | "context-edit";
@@ -98,7 +97,8 @@ function detectEntryMiss(prev: MissCursorState | undefined, message: Record<stri
 	const prompt = input + cacheRead + cacheWrite;
 	if (!prev || prompt <= 0 || (cacheRead + cacheWrite === 0 && !prev.reportedCache)) return undefined;
 	const missedTokens = Math.min(prev.promptTokens, prompt) - cacheRead;
-	if (missedTokens <= NOISE_FLOOR_TOKENS) return undefined;
+	const floor = cacheMissNoiseFloorTokens(str(message.provider, ""), str(message.responseModel ?? message.model, ""));
+	if (missedTokens <= floor) return undefined;
 	const cost = asRecord(usage.cost);
 	const paidTokens = input + cacheWrite;
 	const paidPerToken = paidTokens > 0 ? (num(cost.input) + num(cost.cacheWrite)) / paidTokens : 0;

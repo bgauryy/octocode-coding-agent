@@ -7,5 +7,4 @@ export {
 } from "./registry.ts";
 export type { ApplicationReceiptStore } from "./service.ts";
 export { ApplicationServiceError } from "./service/delivery.ts";
-export { getWarningRegistry, resetWarningRegistry, WARNING_LIMIT, WarningRegistry } from "./warnings.ts";
-export { formatWarnings } from "./warnings-format.ts";
+export { getWarningRegistry, resetWarningRegistry } from "./warnings.ts";

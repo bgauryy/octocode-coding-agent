@@ -1,4 +1,4 @@
-import { CACHE_WARMING_MINIMUM_EXPECTED_SAVINGS, price, priceWithCacheRewrite } from "./economics.ts";
+import { CACHE_WARMING_MINIMUM_EXPECTED_SAVINGS, cacheReadPrice, price, priceWithCacheRewrite } from "./economics.ts";
 import type { ActiveRun, CacheWarmingDecision } from "./types.ts";
 
 /** The latest real request's size, `lastPromptTokens`: its cached prefix and its uncached tail. */
@@ -40,9 +40,10 @@ export function warmingDecision(
 			hitCost,
 	);
 	const warmCost = price(model, { ...hit, output: outputTokens });
-	// Pricing is known when either rate applies; a layered prompt with no expiring history still has known economics.
+	// Pricing is known only when the cached prefix has a non-zero cache-read rate at the full request's tier.
 	const economicsAvailable =
 		prompt.cached > 0 &&
+		cacheReadPrice(model, hit) > 0 &&
 		(hitCost > 0 || priceWithCacheRewrite(model, { input: prompt.input }, prompt.cached, run.historyWriteTier) > 0);
 	const expectedSavings = continuationProbability * missCost - warmCost;
 	return {
@@ -52,6 +53,6 @@ export function warmingDecision(
 		continuationProbability,
 		expectedSavings,
 		economicsAvailable,
-		action: expectedSavings >= CACHE_WARMING_MINIMUM_EXPECTED_SAVINGS ? "warm" : "stop",
+		action: economicsAvailable && expectedSavings >= CACHE_WARMING_MINIMUM_EXPECTED_SAVINGS ? "warm" : "stop",
 	};
 }

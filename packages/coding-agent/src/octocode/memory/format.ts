@@ -36,12 +36,18 @@ export function memoryToolLine(memory: Memory, bodyChars: number, now = Date.now
 }
 
 /** The full view of one memory, for `get`. */
-export function describeMemory(memory: Memory, now = Date.now(), sources: readonly string[] = []): string {
+export function describeMemory(
+	memory: Memory,
+	now = Date.now(),
+	sources: readonly string[] = [],
+	cwd?: string,
+): string {
 	const days = (at: number) => `${Math.max(0, Math.round((now - at) / DAY_MS))}d ago`;
+	const sourceBlock = sources.length > 0 ? sourcesLine(sources, cwd) : "";
 	return [
 		memoryLine(memory, 0),
 		...(memory.keywords ? [`keywords: ${memory.keywords}`] : []),
-		...(sources.length > 0 ? [sourcesLine(sources)] : []),
+		...(sourceBlock ? [sourceBlock] : []),
 		`author: ${memory.author}${memory.sourceSession ? ` · source session ${memory.sourceSession}` : ""} · updated ${days(memory.updatedAt)} · used ${memory.useCount}×${memory.lastUsed ? ` (last ${days(memory.lastUsed)})` : ""}`,
 		"",
 		memory.body || "(no body)",

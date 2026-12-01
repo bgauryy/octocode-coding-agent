@@ -38,13 +38,13 @@ it("cleans snapshot when later role preparation throws", async () => {
 it("cleans partially written snapshot and preserves its write error", async () => {
 	const scratch = tmp();
 	const error = new Error("write failed");
-	const write = fs.writeFileSync;
-	vi.spyOn(fs, "writeFileSync").mockImplementation((file, ...args) => {
-		if (typeof file === "number") {
-			write(file, "partial");
+	const write = fs.promises.writeFile.bind(fs.promises);
+	vi.spyOn(fs.promises, "writeFile").mockImplementation(async (file, data, options) => {
+		if (typeof file === "string" && file.includes("skills-")) {
+			await write(file, "partial", options);
 			throw error;
 		}
-		return write(file, ...args);
+		return write(file, data, options);
 	});
 	await expect(
 		runSubagent({

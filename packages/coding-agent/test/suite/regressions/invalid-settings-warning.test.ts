@@ -4,6 +4,7 @@ import type { AgentSessionRuntimeDiagnostic } from "../../../src/core/agent-sess
 import * as startup from "../../../src/modes/interactive/interactive-mode/startup.ts";
 import { initTheme } from "../../../src/theme/theme.ts";
 import { stripAnsi } from "../../../src/utils/ansi.ts";
+import { getWarningRegistry } from "../../../src/core/application/index.ts";
 import { createHarness } from "../harness.ts";
 import { createFakeHost } from "../../interactive-mode-host.ts";
 
@@ -41,7 +42,12 @@ describe("invalid settings warning", () => {
 			void startup.run(createFakeHost(context));
 
 			await vi.waitFor(() => {
-				expect(render(chatContainer)).toContain("⚠ ▲ Invalid settings file /tmp/settings.json: malformed JSON");
+				const entry = getWarningRegistry()
+					.list()
+					.find((w) => w.source === "settings");
+				expect(entry?.title).toBe("Invalid settings file /tmp/settings.json: malformed JSON");
+				expect(entry?.severity).toBe("warning");
+				expect(render(chatContainer)).not.toContain("Invalid settings file");
 			});
 		} finally {
 			if (previousOffline === undefined) delete process.env.OCTOCODE_OFFLINE;

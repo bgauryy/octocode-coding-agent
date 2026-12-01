@@ -764,6 +764,7 @@ describe("payload describer coverage", () => {
 		"openai-completions:cloudflare-ai-gateway",
 		"openai-completions:cloudflare-workers-ai",
 		"openai-completions:fireworks",
+		"openai-completions:github-copilot",
 		"openai-completions:nvidia",
 		"openai-completions:together",
 	]);

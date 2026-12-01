@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import type * as OsModule from "node:os";
-import type * as Multiplexer from "@octocodeai/octocode-tui/multiplexer";
+import type * as Multiplexer from "@octocodeai/octocode-common/multiplexer";
 import type { NativeClipboard } from "@octocodeai/octocode-tui";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { copyToClipboard, readClipboardText } from "../src/utils/clipboard.ts";
@@ -25,8 +25,8 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("@octocodeai/octocode-tui", () => ({ getNativeClipboard: mocks.getNativeClipboard }));
 vi.mock("../src/utils/clipboard-command.ts", () => ({ runClipboardCommand: mocks.command }));
-vi.mock("@octocodeai/octocode-tui/multiplexer", async () => ({
-	...(await vi.importActual<typeof Multiplexer>("@octocodeai/octocode-tui/multiplexer")),
+vi.mock("@octocodeai/octocode-common/multiplexer", async () => ({
+	...(await vi.importActual<typeof Multiplexer>("@octocodeai/octocode-common/multiplexer")),
 	tmuxPaneAllowsPassthroughAsync: mocks.passthrough,
 }));
 vi.mock("node:os", async () => ({

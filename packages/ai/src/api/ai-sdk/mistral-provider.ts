@@ -22,8 +22,9 @@ export function mistralSdkModel(
 			const overridden = [model.headers, options.headers].some((source) =>
 				Object.keys(source ?? {}).some((key) => key.toLowerCase() === "x-affinity"),
 			);
-			if (!overridden && options.sessionId && resolveCacheRetention(options.cacheRetention, options.env) !== "none")
-				headers.set("x-affinity", options.promptCacheKey ?? options.sessionId);
+			const affinity = options.promptCacheKey ?? options.sessionId;
+			if (!overridden && affinity && resolveCacheRetention(options.cacheRetention, options.env) !== "none")
+				headers.set("x-affinity", affinity);
 			headers.set("accept", "text/event-stream");
 			for (const source of [model.headers, options.headers])
 				for (const [key, value] of Object.entries(source ?? {})) {

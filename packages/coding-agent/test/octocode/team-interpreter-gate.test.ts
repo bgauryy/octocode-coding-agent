@@ -284,8 +284,9 @@ describe("the reservation gate for inline interpreter code", () => {
 		expect(await peer.ran("node -e 'x'\n# src/a.ts")).toBe(
 			"node --permission --no-experimental-sqlite --allow-fs-read=* -e 'x'\n# src/a.ts",
 		);
-		// Commands that run no inline code are unchanged; the holder's own interpreter runs.
-		expect(await peer.gate("python3 script.py")).toBeUndefined();
+		// Unconfined script files are refused under active leases; info flags and safe readers still run, and the holder's own interpreter runs.
+		expect(await peer.gate("python3 script.py")).toMatchObject({ block: true });
+		expect(await peer.gate("python3 --version")).toBeUndefined();
 		expect(await peer.gate("cat src/b.ts")).toBeUndefined();
 		expect(await owner.gate(write)).toBeUndefined();
 	});

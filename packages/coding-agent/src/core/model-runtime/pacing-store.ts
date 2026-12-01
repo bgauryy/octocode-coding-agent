@@ -7,7 +7,6 @@
 
 import {
 	type AgentDb,
-	type Db,
 	type PacingClaimInput,
 	type PacingClaimResult,
 	type PacingHints,
@@ -21,14 +20,6 @@ import { sharedAgentDb } from "../../storage/database.ts";
 /** Pruning runs at most once per minute per store or database handle. */
 const PRUNE_INTERVAL_MS = 60_000;
 const MEMORY_KEEP_MS = 60 * 60_000;
-const lastDbPruneAt = new WeakMap<object, number>();
-
-function maybePrunePacingDb(db: Db, now: number): void {
-	const previous = lastDbPruneAt.get(db) ?? Number.NEGATIVE_INFINITY;
-	if (now - previous < PRUNE_INTERVAL_MS) return;
-	lastDbPruneAt.set(db, now);
-	(providerPacing as { prune?: (db: Db, now: number) => void }).prune?.(db, now);
-}
 
 export interface PacingStore {
 	/** Takes one send of the key's budget, or says when to ask again. */
@@ -124,11 +115,7 @@ export function agentDbPacingStore(
 		return agent.db;
 	};
 	return {
-		claim: (input) => {
-			const conn = db();
-			maybePrunePacingDb(conn, input.now);
-			return providerPacing.claim(conn, input);
-		},
+		claim: (input) => providerPacing.claim(db(), input),
 		release: (key, intervalMs, now, claimTat) => providerPacing.release(db(), key, intervalMs, now, claimTat),
 		block: (key, until, now) => providerPacing.block(db(), key, until, now),
 		hints: (key, now) => providerPacing.hints(db(), key, now),
@@ -141,7 +128,6 @@ export function agentDbPacingStore(
 				providerPacing.hints(conn, key, now).learnedRpm === hint.limit
 			)
 				return;
-			maybePrunePacingDb(conn, now);
 			providerPacing.learn(conn, key, hint, now);
 		},
 		state: (key) => providerThroughput.state(db(), scaleKey(key)),

@@ -172,3 +172,31 @@ it("asks only once the dialog already open has closed", async () => {
 	expect(await verdict).toBeUndefined();
 	expect(asked).toBe(1);
 });
+
+it("accumulates requests across custom and non-user wake turns and halts at 1.5x maxRequests", async () => {
+	const fake = fakeHost({ limits: { run: { maxRequests: 4 } } });
+	const gate = registerRunBudget(fake.api, false);
+	const ctx = fakeCtx({ cwd: "/repo", hasUI: false, model: { provider: "p", id: "m" } });
+	const failed: string[] = [];
+	ctx.failRun = (reason: string) => void failed.push(reason);
+	const reply = async (id: string): Promise<Verdict> => {
+		await fake.fire("message_end", { message: { role: "assistant", content: [] } }, ctx);
+		return gate({ toolName: "bash", toolCallId: id, input: {} } as never, ctx);
+	};
+	await fake.fire("before_agent_start", { messageType: "user", prompt: "start unattended" }, ctx);
+	expect(await reply("r1")).toBeUndefined();
+	expect(await reply("r2")).toBeUndefined();
+	// Custom wake (timer/report/mail) must not reset request count.
+	await fake.fire("before_agent_start", { messageType: "custom", message: { customType: "octocode-mail" } }, ctx);
+	expect(await reply("r3")).toBeUndefined();
+	expect(await reply("r4")).toBeUndefined();
+	// Non-user wake without messageType: "user" must also not reset request count.
+	await fake.fire("before_agent_start", { type: "before_agent_start" }, ctx);
+	expect(await reply("r5")).toBeUndefined();
+	// 6th request hits 1.5x maxRequests (4 * 1.5 = 6) and halts.
+	expect(await reply("r6")).toMatchObject({ block: true, terminate: true });
+	expect(failed).toEqual(["Stopped by the request budget."]);
+	// Only a genuine user prompt resets the run counter.
+	await fake.fire("before_agent_start", { messageType: "user", prompt: "new run" }, ctx);
+	expect(await reply("r7")).toBeUndefined();
+});

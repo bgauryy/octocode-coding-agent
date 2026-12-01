@@ -1,4 +1,8 @@
-import { activeRates } from "@octocodeai/octocode-ai";
+import { activeRates, type ProviderPlan } from "@octocodeai/octocode-ai";
+import { clampThinkingLevel } from "@octocodeai/octocode-ai/compat";
+import { splitThinkingSuffix } from "../../core/model-reference.ts";
+import { routeThinking, withThinking } from "../render/route-thinking.ts";
+import { escalatesPlanToMetered } from "../../core/smart-router/filters.ts";
 import { DAY_MS } from "../shared/util.ts";
 import { formatTokens } from "../shared/format.ts";
 import { type Catalog, listedCost, lookup } from "../../core/model-catalog/index-shape.ts";
@@ -306,4 +310,79 @@ export interface TierBilling {
 	background?: boolean;
 	/** `runtime.smartRouting.allowPlanToMeteredEscalation`: a plan-billed child may continue on a per-token model. */
 	allowPlanToMeteredEscalation?: boolean;
+}
+
+/** A registry's billing facts as routing reads them; no registry bills nothing by plan. */
+export const registryBilling = (
+	registry:
+		| {
+				getProviderBilling(provider: string, scope?: "child"): ProviderPlan["billing"];
+				allowsUnattendedUse(provider: string): boolean;
+		  }
+		| undefined,
+	background = false,
+	allowPlanToMeteredEscalation = false,
+): TierBilling => ({
+	plan: (provider) => registry?.getProviderBilling(provider, "child") === "plan",
+	unattended: (provider) => registry?.allowsUnattendedUse(provider) !== false,
+	background,
+	allowPlanToMeteredEscalation,
+});
+
+/** Thinking levels that require a reasoning-capable model (`small -> medium` fallback when `small` lacks reasoning). */
+export const REASONING_LEVELS = new Set(["medium", "high", "xhigh", "max"]);
+
+/** The listed model a route's `provider/id[:thinking]` names, or undefined without a route or a listed match. */
+export function routedModel<T extends ModelRef>(route: string | undefined, models: readonly T[]): T | undefined {
+	if (!route) return undefined;
+	const split = splitThinkingSuffix(route);
+	const bases = split ? [route, split.base] : [route];
+	for (const base of bases) {
+		const found = models.find((model) => `${model.provider}/${model.id}` === base);
+		if (found) return found;
+	}
+	return undefined;
+}
+
+/** A purpose with an optional `:<thinking>` suffix (`small:high`), or undefined for a model id. */
+export function tierOf(value: string): { tier: ModelTier; thinking: string } | undefined {
+	const name = splitThinkingSuffix(value)?.base ?? value;
+	return isModelTier(name) ? { tier: name, thinking: value.slice(name.length) } : undefined;
+}
+
+/**
+ * The route at the level the child will run at: a registry model without that level (no reasoning, no `xhigh`) clamps it
+ * as the child's session does, so what the coordinator is told is what runs.
+ */
+export function supportedThinking(model: string, available: readonly ModelRef[]): string {
+	const level = routeThinking(model);
+	const target = routedModel(model, available) as Parameters<typeof clampThinkingLevel>[0] | undefined;
+	if (!level || !target) return model;
+	const clamped = clampThinkingLevel(target, level as Parameters<typeof clampThinkingLevel>[1]);
+	return clamped === level ? model : withThinking(model, clamped);
+}
+
+/**
+ * Why a route runs at another level than asked, from the route before and after `supportedThinking`'s clamp: `asked off;
+ * this model does not support off`. Empty when the levels agree or either has none.
+ */
+export function clampNote(requested: string | undefined, applied: string | undefined): string {
+	const asked = routeThinking(requested);
+	return asked && routeThinking(applied) !== asked ? `asked ${asked}; this model does not support ${asked}` : "";
+}
+
+/** Whether upgrading a `small` route to `candidate` is allowed without violating plan-to-metered billing. */
+export function allowsReasoningUpgrade(
+	currentProvider: string,
+	candidate: ModelRef | undefined,
+	parent: ModelRef | undefined,
+	billing: TierBilling | undefined,
+): boolean {
+	if (!candidate?.reasoning) return false;
+	const usedPlan = billing?.plan?.(parent?.provider ?? "") === true || billing?.plan?.(currentProvider) === true;
+	return !escalatesPlanToMetered(
+		usedPlan,
+		billing?.plan?.(candidate.provider) ? "plan" : "metered",
+		billing?.allowPlanToMeteredEscalation,
+	);
 }

@@ -97,7 +97,10 @@ describe("DualSlots and pool concurrency configuration", () => {
 		expect(router.willDispatchToPool({ name: "implementer", description: "", prompt: "" })).toBe(false);
 		expect(
 			router.willDispatchToPool({ name: "lean", description: "", prompt: "", lean: true }, { isolate: true }),
-		).toBe(false);
+		).toBe(true);
+		expect(router.willDispatchToPool({ name: "implementer", description: "", prompt: "" }, { isolate: true })).toBe(
+			true,
+		);
 		await router.close();
 	});
 });
@@ -187,6 +190,7 @@ describe("PoolTeamMux batched presence over workspaces.db", () => {
 				cacheWrite: 0,
 				output: 0,
 				cost: 0,
+				unpriced: false,
 			};
 			mux.upsert(base);
 			for (let tick = 1; tick <= 3; tick++) {

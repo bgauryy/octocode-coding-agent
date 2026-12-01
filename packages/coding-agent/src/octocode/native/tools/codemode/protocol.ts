@@ -28,6 +28,8 @@ export const CODEMODE_LIMITS = {
 	maxCalls: 1_000,
 	/** Largest file `fs.read` returns. */
 	maxReadBytes: 16 * 1024 * 1024,
+	/** Most entries `fs.list` and `meta.blocks` return; a larger folder is refused. */
+	maxListEntries: 10_000,
 } as const;
 
 /** Host to executor. `call` numbers a script's calls from 0. */

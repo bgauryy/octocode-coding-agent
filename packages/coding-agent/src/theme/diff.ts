@@ -1,4 +1,5 @@
-import { backgroundAnsi, mixColors, visibleWidth } from "@octocodeai/octocode-tui";
+import { visibleWidth } from "@octocodeai/octocode-common/terminal-width";
+import { backgroundAnsi, mixColors } from "@octocodeai/octocode-common/terminal-colors";
 import * as Diff from "diff";
 import { replaceTabs } from "../core/tools/render-utils.ts";
 import { isUnifiedDiff } from "../utils/code-sniff.ts";

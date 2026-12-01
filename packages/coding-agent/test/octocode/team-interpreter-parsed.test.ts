@@ -162,16 +162,35 @@ const REWRITTEN: Array<[string, string]> = [
 	["node -e 'a' | timeout 5 node -p 'b'", `${CONFINED} -e 'a' | timeout 5 ${CONFINED} -p 'b'`],
 ];
 
-/** Commands that run no inline code, and the confined Node forms, wherever they sit. */
-const ALLOWED = [
+/** Direct script-file runs: not inline code (`inlineInterpreter` is undefined), but refused under active leases (`interpreterRefusal` catches them). */
+const SCRIPT_FILES = [
 	// Options after the script operand belong to the script.
 	"node server.js -p 3000",
 	"node app.js -e production",
 	"node build.js --print",
-	"python3 -m pytest -c pytest.ini",
 	"python3 script.py -c cfg",
 	"python3 script.py -",
 	"perl script.pl -i",
+	"python3 script.py",
+	"node build.js --print-width 3",
+	"echo 'print(1)' | python3 script.py",
+	"cat a.json | node app.js",
+	"python3 script.py < in.txt",
+	"python3 script.py 2>err.txt",
+	"python3 script.py 2>err.txt 0<f",
+	"python3 script.py 5<f",
+	"python3 2>err.txt 5<f script.py",
+	"python3 <f script.py",
+	"python3 >out script.py",
+	"exec 0<file; ls; python3 script.py",
+	"python3 script.py; exec 0<file",
+	"node -r ./register.js app.js",
+	"python3 -Xtracemalloc script.py",
+];
+
+/** Commands that run no inline code or unconfined script, and the confined Node forms, wherever they sit. */
+const ALLOWED = [
+	"python3 -m pytest -c pytest.ini",
 	"uv run pytest -c pytest.ini",
 	"npx tsx script.ts",
 	"[ -f x ] && ls",
@@ -186,33 +205,18 @@ const ALLOWED = [
 	`if true; then ${CONFINED} -p 1; fi`,
 	`timeout 30 ${CONFINED} -p 1`,
 	"echo it\\'s; ls",
-	"python3 script.py",
-	"node build.js --print-width 3",
-	"echo 'print(1)' | python3 script.py",
 	"curl -s x | python3 -m json.tool",
-	"cat a.json | node app.js",
-	"python3 script.py < in.txt",
 	"python3 --version",
 	// Wrapper options with values, `env -S` strings that run nothing risky, descriptors that are not standard input.
 	"exec -a name ls",
 	"env -S 'ls -la'",
 	"env -iS 'ls -la'",
 	"env --split-string='git status'",
-	"python3 script.py 2>err.txt",
-	"python3 script.py 2>err.txt 0<f",
-	"python3 script.py 5<f",
-	"python3 2>err.txt 5<f script.py",
-	"python3 <f script.py",
-	"python3 >out script.py",
 	"cat 0<f",
 	"ls 0<f",
 	"exec 3<file; python3",
 	"exec >log; python3",
-	"exec 0<file; ls; python3 script.py",
-	"python3 script.py; exec 0<file",
 	"echo | python3 -V",
-	"node -r ./register.js app.js",
-	"python3 -Xtracemalloc script.py",
 	'git commit -m "fix python -c and node -e"',
 	"cat <<'EOF' | grep node\nnode -e x\nEOF",
 	"echo python -c",
@@ -245,6 +249,13 @@ describe("inline interpreter detection by the shell parse", () => {
 	it.each(REWRITTEN)("finds unconfined node in %j and none once the flags are added", async (command, rewritten) => {
 		expect(unconfinedInterpreter(command, process.env, await parsedShell(command))).toBe("node");
 		expect(unconfinedInterpreter(rewritten, process.env, await parsedShell(rewritten))).toBeUndefined();
+	});
+
+	it.each(SCRIPT_FILES)("treats script file %j as non-inline but unconfined under reservations", async (command) => {
+		const parsed = await parsedShell(command);
+		expect(parsed, "the line parses").toBeDefined();
+		expect(inlineInterpreter(command, parsed)).toBeUndefined();
+		expect(unconfinedInterpreter(command, process.env, parsed)).toBeDefined();
 	});
 
 	it.each(ALLOWED)("does not refuse %j", async (command) => {
@@ -340,8 +351,9 @@ describe("inline interpreter detection by the shell parse", () => {
 		expect(unconfinedInterpreter('{ bash -c "$X"', {}, null)).toBe("bash");
 		expect(unconfinedInterpreter("git status", {}, null)).toBeUndefined();
 		expect(unconfinedInterpreter("ls src/nodes my-python-notes", {}, null)).toBeUndefined();
-		// No parser wired (`undefined`): the tokenizer alone, as before.
-		expect(unconfinedInterpreter("python3 script.py", {})).toBeUndefined();
+		// No parser wired (`undefined`): the tokenizer alone catches unconfined script runs and allows info flags.
+		expect(unconfinedInterpreter("python3 script.py", {})).toBe("python3");
+		expect(unconfinedInterpreter("python3 --version", {})).toBeUndefined();
 	});
 });
 
@@ -540,7 +552,8 @@ describe("the reservation gate with the shell parse", () => {
 		const peer = await member(db, cwd, {});
 		await owner.lock(["src/a.ts"]);
 		expect(await peer.gate("python3 -c 'x'")).toMatchObject({ block: true });
-		expect(await peer.gate("python3 script.py")).toBeUndefined();
+		expect(await peer.gate("python3 script.py")).toMatchObject({ block: true });
+		expect(await peer.gate("python3 --version")).toBeUndefined();
 	});
 
 	it("still lets a read-only interpreter command through and still checks the writes it names", async () => {

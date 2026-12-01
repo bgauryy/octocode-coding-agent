@@ -1,5 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
+import type { Row } from "../rows.ts";
 import { keptStatement } from "../statements.ts";
+import { CANDIDATE_TAG, type MemoryContext, QUARANTINE_TAG, RETIRED_TAG, type ScopeFilter } from "./memories.ts";
 
 /** The most source anchors one note revision keeps. */
 export const MAX_MEMORY_SOURCES = 8;
@@ -75,4 +77,82 @@ export function rowsOf(db: DatabaseSync, memoryId: number): Array<{ revision: nu
 		.prepare("SELECT revision, anchor, state FROM memory_sources WHERE memory_id = ? ORDER BY revision, anchor")
 		.all(memoryId)
 		.map((row) => ({ revision: Number(row.revision), anchor: String(row.anchor), state: String(row.state) }));
+}
+
+/**
+ * Batch lookup of final anchors for `items`, keyed by `memory.id`. Only rows matching each item's current
+ * `updatedAt` revision are returned, ordered oldest first and capped at `MAX_MEMORY_SOURCES` per note.
+ */
+export function finalAnchorsByMemoryIds(
+	db: DatabaseSync,
+	items: ReadonlyArray<{ id: number; updatedAt: number }>,
+): Map<number, string[]> {
+	const out = new Map<number, string[]>();
+	if (items.length === 0) return out;
+	const revisions = new Map<number, number>();
+	for (const item of items) revisions.set(item.id, item.updatedAt);
+	const rows = keptStatement(
+		db,
+		"SELECT memory_id, revision, anchor FROM memory_sources WHERE memory_id IN (SELECT value FROM json_each(?)) AND state = 'final' ORDER BY created_at, anchor",
+	).all(JSON.stringify([...revisions.keys()]));
+	for (const row of rows) {
+		const id = Number(row.memory_id);
+		if (revisions.get(id) !== Number(row.revision)) continue;
+		let list = out.get(id);
+		if (!list) {
+			list = [];
+			out.set(id, list);
+		}
+		if (list.length < MAX_MEMORY_SOURCES) list.push(String(row.anchor));
+	}
+	return out;
+}
+
+const HIDDEN_TAGS = [CANDIDATE_TAG, QUARANTINE_TAG, RETIRED_TAG] as const;
+const visibleNotesSql = HIDDEN_TAGS.map((tag) => `NOT instr(' ' || m.keywords || ' ', ' ${tag} ') > 0`).join(" AND ");
+
+function scopeWhere(context: MemoryContext, scope: ScopeFilter): { sql: string; params: string[] } {
+	if (scope === "global") return { sql: "m.scope = 'global'", params: [] };
+	if (scope === "workspace")
+		return { sql: "m.scope = 'workspace' AND m.workspace_id = ?", params: [context.workspaceId ?? ""] };
+	if (scope === "project") return { sql: "m.scope = 'project' AND m.repo_key = ?", params: [context.repoKey] };
+	return {
+		sql: "(m.scope = 'global' OR (m.scope = 'project' AND m.repo_key = ?) OR (m.scope = 'workspace' AND m.workspace_id = ?))",
+		params: [context.repoKey, context.workspaceId ?? ""],
+	};
+}
+
+const escapeLike = (value: string): string => value.replace(/[\\%_]/g, "\\$&");
+
+/**
+ * Visible memories whose final anchors match any of `pathTokens` (normalized POSIX workspace-relative paths or
+ * basenames), respecting workspace/project/global scope isolation and excluding hidden tags and `exclude` ids.
+ */
+export function memoriesByAnchorMatch(
+	db: DatabaseSync,
+	context: MemoryContext,
+	scope: ScopeFilter,
+	pathTokens: readonly string[],
+	exclude: ReadonlySet<number>,
+	limit: number,
+): Row[] {
+	const tokens = [...new Set(pathTokens.map((t) => t.trim().toLowerCase()).filter(Boolean))].slice(0, 12);
+	if (tokens.length === 0 || limit <= 0) return [];
+	const where = scopeWhere(context, scope);
+	const anchorClauses: string[] = [];
+	const anchorParams: string[] = [];
+	for (const token of tokens) {
+		const escaped = escapeLike(token);
+		anchorClauses.push(
+			"(LOWER(s.anchor) = ? OR LOWER(s.anchor) LIKE ? ESCAPE '\\' OR LOWER(s.anchor) LIKE ? ESCAPE '\\' OR LOWER(s.anchor) LIKE ? ESCAPE '\\')",
+		);
+		anchorParams.push(token, `${escaped}:%`, `%/${escaped}`, `%/${escaped}:%`);
+	}
+	return db
+		.prepare(
+			`SELECT DISTINCT m.* FROM memories m JOIN memory_sources s ON s.memory_id = m.id AND s.revision = m.updated_at AND s.state = 'final' ` +
+				`WHERE ${where.sql} AND ${visibleNotesSql} AND m.id NOT IN (SELECT value FROM json_each(?)) ` +
+				`AND (${anchorClauses.join(" OR ")}) ORDER BY m.updated_at DESC, m.id DESC LIMIT ?`,
+		)
+		.all(...where.params, JSON.stringify([...exclude]), ...anchorParams, limit);
 }

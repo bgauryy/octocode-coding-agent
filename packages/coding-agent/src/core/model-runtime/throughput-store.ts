@@ -4,7 +4,6 @@
 
 import {
 	type AgentDb,
-	type Db,
 	providerThroughput as providerThroughputQueries,
 	type ThroughputReserveInput,
 	type ThroughputReserveResult,
@@ -17,14 +16,6 @@ import { THROUGHPUT_WINDOW_MS } from "./throughput-policy.ts";
 const PRUNE_INTERVAL_MS = 60_000;
 const KEEP_MS = 2 * THROUGHPUT_WINDOW_MS;
 const PENDING_KEEP_MS = 15 * THROUGHPUT_WINDOW_MS;
-const lastDbPruneAt = new WeakMap<object, number>();
-
-function maybePruneThroughputDb(db: Db, now: number): void {
-	const previous = lastDbPruneAt.get(db) ?? Number.NEGATIVE_INFINITY;
-	if (now - previous < PRUNE_INTERVAL_MS) return;
-	lastDbPruneAt.set(db, now);
-	(providerThroughputQueries as { prune?: (db: Db, now: number) => void }).prune?.(db, now);
-}
 
 export interface ThroughputStore {
 	reserve(input: ThroughputReserveInput): ThroughputReserveResult;
@@ -56,7 +47,10 @@ export function memoryThroughputStore(): ThroughputStore {
 		if (now - lastPrunedAt < PRUNE_INTERVAL_MS) return;
 		lastPrunedAt = now;
 		for (const [id, row] of rows) {
-			if (row.windowStart < now - PENDING_KEEP_MS || (row.actualTokens !== undefined && row.windowStart < now - KEEP_MS))
+			if (
+				row.windowStart < now - PENDING_KEEP_MS ||
+				(row.actualTokens !== undefined && row.windowStart < now - KEEP_MS)
+			)
 				rows.delete(id);
 		}
 	};
@@ -151,11 +145,7 @@ export function agentDbThroughputStore(
 		return agent.db;
 	};
 	return {
-		reserve: (input) => {
-			const conn = db();
-			maybePruneThroughputDb(conn, input.now);
-			return providerThroughputQueries.reserve(conn, input);
-		},
+		reserve: (input) => providerThroughputQueries.reserve(db(), input),
 		reconcile: (input) => providerThroughputQueries.reconcile(db(), input),
 		release: (input) => providerThroughputQueries.release(db(), input),
 		recordThrottle: (key, now) => providerThroughputQueries.recordThrottle(db(), key, now),

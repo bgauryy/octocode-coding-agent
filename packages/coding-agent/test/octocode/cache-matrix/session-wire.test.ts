@@ -3,7 +3,7 @@
  * each API's request builder, and the wire must keep the cache prefix and the routing identifiers the session intends.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { expectAppend, markerCount } from "../../../../ai/test/cache-matrix/compare.ts";
+import { changed, expectAppend, markerCount } from "../../../../ai/test/cache-matrix/compare.ts";
 import { PIXEL } from "../../../../ai/test/cache-matrix/transcripts.ts";
 import { WIRE_CASES, type Wire, type WireCase } from "../../../../ai/test/cache-matrix/wire.ts";
 import { lightSessions, replay, replayAll, replayOn } from "./session-wire.ts";
@@ -81,6 +81,35 @@ describe.each(WIRE_CASES)("session through $label", (entry) => {
 		expect(switched.body).toContain("answer to second");
 		expectBudget(entry, switched);
 		expectAppend(entry, switched, continued);
+	});
+
+	it("a resume from disk: the next request opens with the last one before it", async () => {
+		const s = await lightSessions();
+		const manager = s.create();
+		await s.prompt(manager, "first");
+		await s.prompt(s.resume(manager), "second");
+		const [first, second] = await replayAll(s.recorded, entry);
+		expect(s.recorded[1].options.promptCacheKey ?? s.recorded[1].options.sessionId).toBe(
+			s.recorded[0].options.promptCacheKey ?? s.recorded[0].options.sessionId,
+		);
+		expectAppend(entry, first, second);
+	});
+
+	it("a compaction rewrites the history once, keeps tools and instructions, then appends again, after a resume too", async () => {
+		const s = await lightSessions();
+		const manager = s.create();
+		await s.prompt(manager, "first");
+		await s.prompt(manager, "second");
+		expect(await s.compact(manager)).toBeGreaterThan(0);
+		await s.prompt(manager, "third");
+		// The summary is read back from disk: its stored form must replay byte for byte.
+		await s.prompt(s.resume(manager), "fourth");
+		expect(s.recorded).toHaveLength(4);
+		const [, before, after, next] = await replayAll(s.recorded, entry);
+		expect(changed(entry, before, after, ["tools", "instructions"]), "parts compaction changed").toEqual([]);
+		expect(after.body).toContain("Summary of the earlier turns.");
+		expectBudget(entry, after);
+		expectAppend(entry, after, next);
 	});
 
 	it("an image in the history keeps the prefix of the next request", async () => {

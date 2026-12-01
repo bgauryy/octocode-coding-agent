@@ -195,8 +195,7 @@ export class RequestPacer {
 			hint.resetAt > now
 				? { spreadMs: Math.ceil((hint.resetAt - now) / hint.requestsRemaining), spreadUntil: hint.resetAt }
 				: {};
-		const limit =
-			subMinuteWindow && hint.requestsLimit !== undefined && !explicit ? { limit: hint.requestsLimit } : {};
+		const limit = subMinuteWindow && hint.requestsLimit !== undefined && !explicit ? { limit: hint.requestsLimit } : {};
 		if (Object.keys(spread).length > 0 || Object.keys(limit).length > 0) {
 			this.onStore((store) => store.learn(key, { ...limit, ...spread }, now));
 		}

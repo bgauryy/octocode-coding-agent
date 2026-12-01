@@ -28,9 +28,9 @@ import {
 	oklabToOkhslLightness,
 	rgbToOklabLightness,
 	oklchColor,
-	type RgbColor,
 	rgbColor,
-} from "@octocodeai/octocode-tui";
+} from "@octocodeai/octocode-common/terminal-colors";
+import { type RgbColor } from "@octocodeai/octocode-common/terminal-types";
 import type { ThemeAppearance, ThemeBg, ThemeColor, ThemeToken } from "./theme-types.ts";
 import {
 	type Curve,

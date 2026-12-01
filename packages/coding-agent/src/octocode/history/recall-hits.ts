@@ -1,14 +1,20 @@
 import path from "node:path";
 import { formatAnchor, parseAnchor } from "@octocodeai/octocode-contracts/evidence";
-import { compactions, sessions as sessionRows, transcriptSearch } from "../../../../db/src/api.ts";
+import { compactions, recordAnchors, sessions as sessionRows, transcriptSearch } from "../../../../db/src/api.ts";
 import { sharedAgentDb } from "../../storage/database.ts";
+import {
+	anchorMatchesQueryPaths,
+	extractQueryPathTokens,
+	formatAnchorTags,
+	newAnchorCheckBudget,
+} from "../shared/anchors.ts";
 import { SEGMENT_NAME } from "./archive/segments.ts";
 import type { Candidate } from "./fuse.ts";
 import { formatPassageId } from "./passage-id.ts";
 import { entryKey, oneLine } from "./recall-key.ts";
 import type { HistorySession } from "./transcripts.ts";
 
-export { entryKey, oneLine };
+export { oneLine };
 
 /**
  * Ranked hits from the stores the archive files do not hold: transcript entries (messages, tool calls with their
@@ -43,7 +49,7 @@ const millis = (time?: string): number | undefined => {
 export function recallHits(
 	sessions: readonly HistorySession[],
 	keywords: string,
-	summaries?: { workspace: string; own: readonly string[]; sessionIds?: readonly string[] },
+	summaries?: { workspace: string; cwd?: string; own: readonly string[]; sessionIds?: readonly string[] },
 ): RecallLists {
 	const agent = sharedAgentDb();
 	const extras = sessionRows.byIds(
@@ -78,13 +84,66 @@ export function recallHits(
 				summaries.sessionIds,
 			) ?? [])
 		: [];
-	const summary = rows.map((row): Candidate => {
+	const pathTokens = extractQueryPathTokens(keywords);
+	const mergedRows = (() => {
+		if (!summaries || pathTokens.length === 0) return rows;
+		const anchorHitIds = recordAnchors.matchingRecordIds(
+			agent.mirror.db,
+			summaries.workspace,
+			"compaction",
+			pathTokens,
+			PER_STORE,
+		);
+		if (anchorHitIds.length === 0) return rows;
+		const seen = new Set(rows.map((row) => `compaction:${row.sessionId}:${row.entryId}`));
+		const ownSet = new Set(summaries.own);
+		const sessionSet = summaries.sessionIds ? new Set(summaries.sessionIds) : undefined;
+		const extras: typeof rows = [];
+		for (const id of anchorHitIds) {
+			if (seen.has(id)) continue;
+			const [, sessionId, entryId] = id.split(":");
+			if (!sessionId || !entryId) continue;
+			if (sessionSet && !sessionSet.has(sessionId)) continue;
+			const row = compactions.get(agent.mirror.db, sessionId, entryId);
+			if (!row || (row.workspace !== summaries.workspace && !ownSet.has(row.sessionId))) continue;
+			seen.add(id);
+			extras.push({ ...row, score: 0 });
+		}
+		return extras.length > 0 ? [...rows, ...extras] : rows;
+	})();
+	const summaryIds = mergedRows.map((row) => `compaction:${row.sessionId}:${row.entryId}`);
+	const summaryAnchors = summaries
+		? recordAnchors.byRecordIds(agent.mirror.db, summaries.workspace, "compaction", summaryIds)
+		: new Map<string, string[]>();
+	const budget = newAnchorCheckBudget();
+	const boostedRows =
+		pathTokens.length > 0
+			? (() => {
+					let bestUnanchored = 0;
+					for (const row of mergedRows) {
+						const id = `compaction:${row.sessionId}:${row.entryId}`;
+						if (!anchorMatchesQueryPaths(summaryAnchors.get(id) ?? [], pathTokens)) {
+							bestUnanchored = Math.max(bestUnanchored, row.score);
+						}
+					}
+					const anchorFloor = Math.max(bestUnanchored, 1);
+					const scoreOf = (row: (typeof mergedRows)[number]) => {
+						const id = `compaction:${row.sessionId}:${row.entryId}`;
+						return anchorMatchesQueryPaths(summaryAnchors.get(id) ?? [], pathTokens)
+							? Math.max(row.score, anchorFloor) * 1.35 + (row.score > 0 ? row.score * 0.01 : 0)
+							: row.score;
+					};
+					return [...mergedRows].sort((a, b) => scoreOf(b) - scoreOf(a) || b.seq - a.seq);
+				})()
+			: mergedRows;
+	const summary = boostedRows.map((row): Candidate => {
 		const id = `compaction:${row.sessionId}:${row.entryId}`;
+		const tags = formatAnchorTags(summaryAnchors.get(id) ?? [], summaries?.cwd, budget);
 		return {
 			store: "summary",
 			key: id,
 			id,
-			title: `${id} · ${row.sessionId} (${relation.get(row.sessionId) ?? "same repository"}) · compaction summary${stamp(row.committedAt ? new Date(row.committedAt).toISOString() : undefined)}`,
+			title: `${id} · ${row.sessionId} (${relation.get(row.sessionId) ?? "same repository"}) · compaction summary${stamp(row.committedAt ? new Date(row.committedAt).toISOString() : undefined)}${tags ? ` ${tags}` : ""}`,
 			lines: [`  ${oneLine(row.summary)}`],
 			text: row.summary,
 			...(row.committedAt ? { time: row.committedAt } : {}),

@@ -3,6 +3,8 @@ import { envInt } from "@octocodeai/octocode-common/env";
 import { getCliInvocation, getPackageDir, isBunBinary } from "../../config.ts";
 import { childHookMode } from "../shared/hook-mode.ts";
 import { ChildGateBridge, type ChildGateBridgeOptions } from "./pool/gate-bridge.ts";
+import { RustPoolExecutor } from "./pool/rust-pool.ts";
+import type { StartupPause, SubagentExecutor } from "./pool/rust-pool-types.ts";
 import { PooledSessionSink, type PooledSessionSinkOptions } from "./pool/session-sink.ts";
 import { ShellSemaphore } from "./pool/shell-semaphore.ts";
 import { STARTUP_RETRY_DELAY_MS, StartupError, type SubagentOutcome } from "./process/outcome.ts";
@@ -16,7 +18,6 @@ export const SUBAGENT_ENGINE_ENV = "OCTOCODE_SUBAGENT_ENGINE";
 
 const SUBAGENT_ENGINE_MODES = ["auto", "rust-pool", "node-pool", "process"] as const;
 export type SubagentEngineMode = (typeof SUBAGENT_ENGINE_MODES)[number];
-type ConcreteSubagentEngine = Exclude<SubagentEngineMode, "auto">;
 
 /** Seconds (0-600) a child that keeps crashing while loading its code is started again for. */
 export const STARTUP_RETRY_ENV = "OCTOCODE_SUBAGENT_STARTUP_RETRY_SECONDS";
@@ -31,8 +32,7 @@ const SOURCE_STARTUP_RETRY_MS = 30_000;
 /** Built-in research MCP server that Stage 1 pooled workers execute natively without external MCP child processes. */
 const BUILTIN_RESEARCH_MCP_SERVER = "octocode";
 
-/** Waits `ms` between two starts; a stop (`signal`) must end the wait at once. A test passes its own. */
-export type StartupPause = (ms: number, signal: AbortSignal | undefined) => Promise<void>;
+export type { StartupPause, SubagentExecutor };
 
 /** Resolves after `ms`, or early when `signal` aborts (a user stop must not wait out the delay). */
 export const pause: StartupPause = (ms, signal) =>
@@ -99,10 +99,10 @@ function usesStandardCliEntry(
 }
 
 /**
- * Whether `run` qualifies for pooled execution (`rust-pool` / `node-pool`) in Stage 1 `"auto"` mode:
+ * Whether `run` qualifies for pooled execution (`rust-pool` / `node-pool`) in `"auto"` mode:
  * - Standard CLI entry (scripted test stand-ins stay on `process`).
- * - Non-isolated (`!identity.isolation`; isolated worktree workers join in Stage 4).
- * - `lean: true` or `readOnly: true` profile (write-capable full profiles stay on `process` in Stage 1).
+ * - Either `lean: true`, `readOnly: true`, or isolated (`identity.isolation` worktree/copy, including `implementer`).
+ * - Shared-checkout non-lean write-capable profiles stay on `process` in `"auto"`.
  * - No browser or desktop control capabilities.
  * - Hooks disabled (`hooks === "off"`).
  * - No custom MCP servers beyond the built-in `octocode` research server.
@@ -113,24 +113,15 @@ export function isPoolEligibleRun(
 ): boolean {
 	if (!usesStandardCliEntry(cli)) return false;
 	const { profile, identity } = run;
-	if (identity.isolation) return false;
-	if (!profile?.lean && !profile?.readOnly) return false;
-	if (profile.headless === false || profileSelectsBrowser(profile)) return false;
-	if (profile.permissions?.includes("desktop.control") || (identity.desktopApps?.length ?? 0) > 0) return false;
-	const hooks = identity.hooks ?? childHookMode(profile.hooks);
+	if (!profile?.lean && !profile?.readOnly && !identity.isolation) return false;
+	if (profile && (profile.headless === false || profileSelectsBrowser(profile))) return false;
+	if (profile?.permissions?.includes("desktop.control") || (identity.desktopApps?.length ?? 0) > 0) return false;
+	const hooks = identity.hooks ?? childHookMode(profile?.hooks);
 	if (hooks !== "off") return false;
 	if (identity.mcpServers && Object.keys(identity.mcpServers).length > 0) return false;
 	if (identity.mcpNamed?.some((server) => server !== BUILTIN_RESEARCH_MCP_SERVER)) return false;
 	if (identity.mcpOnly?.some((server) => server !== BUILTIN_RESEARCH_MCP_SERVER)) return false;
 	return true;
-}
-
-/** Strategy contract implemented by `RpcProcessExecutor`, `RustPoolExecutor` (`T3`), and `NodePoolExecutor` (`T4`). */
-export interface SubagentExecutor {
-	readonly kind: ConcreteSubagentEngine;
-	available?(): boolean;
-	execute(run: ChildRun, wait?: StartupPause): Promise<SubagentOutcome>;
-	close?(): Promise<void> | void;
 }
 
 /** Existing cold-process RPC child executor (`runChild` + source-load `StartupError` backoff). */
@@ -187,7 +178,7 @@ export class SubagentRouter {
 
 	constructor(options: SubagentRouterOptions = {}) {
 		this.#configuredMode = options.mode;
-		this.#rustPool = options.rustPool;
+		this.#rustPool = options.rustPool ?? new RustPoolExecutor({ env: options.env });
 		this.#nodePool = options.nodePool;
 		this.#processExecutor = options.processExecutor ?? new RpcProcessExecutor();
 		this.#env = options.env;

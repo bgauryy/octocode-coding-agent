@@ -22,8 +22,11 @@ export function anthropicSdkMessages(
 	const initial = getInitialSystemMessage(context.messages);
 	const messages: ModelMessage[] = [];
 	const pending: ModelMessage[] = [];
-	const disabled = model.reasoning && options.thinkingEnabled === false && model.thinkingLevelMap?.off !== null;
-	const managed = model.compat?.supportsMidConvoEffort === true && !disabled;
+	const betweenTools =
+		model.reasoning && options.thinkingEnabled === false && model.compat?.offThinkingType === "between_tools";
+	const disabled =
+		model.reasoning && options.thinkingEnabled === false && model.thinkingLevelMap?.off !== null && !betweenTools;
+	const managed = model.compat?.supportsMidConvoEffort === true && !disabled && !betweenTools;
 	const definition = (declared: Tool) => {
 		const { schema, strict } = anthropicToolSchema(declared, compat.supportsStrictTools, disablePreferredStrictTools);
 		return {
@@ -171,7 +174,7 @@ export function anthropicSdkMessages(
 		messages.push({
 			role: "system",
 			content: "",
-			providerOptions: { anthropic: { effort: options.effort ?? "high" } },
+			providerOptions: { anthropic: { effort: options.effort ?? model.defaultEffort ?? "high" } },
 		});
 	return messages;
 }

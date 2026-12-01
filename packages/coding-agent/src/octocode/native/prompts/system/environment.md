@@ -9,6 +9,7 @@ Surface: subagent; your coordinator reads your report
 {{/if}}
 {{#if tui}}
 Surface: terminal UI{{#if host}} in {{host}}{{/if}}
+Renders: plain text (stream concise, structured plain text in terminal replies; use Markdown only when writing `.md` files)
 {{/if}}
 {{#if print}}
 Surface: print mode; the final reply goes to stdout as plain text{{#if host}} in {{host}}{{/if}}

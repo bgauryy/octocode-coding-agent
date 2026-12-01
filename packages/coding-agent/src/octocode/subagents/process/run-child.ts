@@ -6,7 +6,11 @@ import { sessionOutputDir } from "../../shared/home.ts";
 import { prepareTree } from "../../../utils/process-tree.ts";
 import { requestBudgetHistory } from "../budget-history.ts";
 import { writeNonceFile } from "./env.ts";
-import { prepareChildResourceFiles, removeChildResourceFiles, type ChildResourceFiles } from "./handoff-files.ts";
+import {
+	prepareChildResourceFilesAsync,
+	removeChildResourceFilesAsync,
+	type ChildResourceFiles,
+} from "./handoff-files.ts";
 import type { SubagentOutcome } from "./outcome.ts";
 import type { ChildRun } from "./run-phase.ts";
 import { superviseChild } from "./supervise.ts";
@@ -31,7 +35,7 @@ export async function runChild(run: ChildRun): Promise<SubagentOutcome> {
 	let nonceFile: string | undefined;
 	let vouched: (() => void) | undefined;
 	try {
-		resources = prepareChildResourceFiles(identity);
+		resources = await prepareChildResourceFilesAsync(identity);
 		const rolePromptFile = profile?.prompt ? writeRolePrompt(profile.prompt, sessionOutputDir("output")) : undefined;
 		const nonce = randomBytes(16).toString("hex");
 		nonceFile = writeNonceFile(nonce, identity.id);
@@ -50,11 +54,11 @@ export async function runChild(run: ChildRun): Promise<SubagentOutcome> {
 		}
 		if (nonceFile) {
 			try {
-				fs.rmSync(nonceFile, { force: true });
+				await fs.promises.rm(nonceFile, { force: true });
 			} catch {
 				process.stderr.write("Unable to remove a private subagent handoff file\n");
 			}
 		}
-		removeChildResourceFiles(resources);
+		await removeChildResourceFilesAsync(resources);
 	}
 }

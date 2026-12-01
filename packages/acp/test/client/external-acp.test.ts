@@ -294,14 +294,11 @@ describe("external ACP backend over SDK stdio", () => {
 			.filter((entry) => entry.event === "start" || entry.event === "descendant")
 			.map((entry) => entry.pid);
 		expect(pids).toHaveLength(2);
-		await vi.waitFor(
-			() => {
-				expect(backend.isBusy).toBe(false);
-				expect(backend.isClosed).toBe(true);
-				expect(pids.every((pid) => !processAlive(pid))).toBe(true);
-			},
-			{ timeout: 5_000 },
-		);
+		await vi.waitFor(() => {
+			expect(backend.isBusy).toBe(false);
+			expect(backend.isClosed).toBe(true);
+			expect(pids.every((pid) => !processAlive(pid))).toBe(true);
+		});
 		expect(entries(journal).some((entry) => entry.event === "cancel")).toBe(true);
 	});
 

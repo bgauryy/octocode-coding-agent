@@ -3,16 +3,15 @@
  * the sign-in screen that accepts a pasted redirect URL.
  */
 
-import {
-	type Component,
-	type Focusable,
-	Input,
-	type SelectItem,
-	Spacer,
-	Text,
-	type TUI,
-} from "@octocodeai/octocode-tui";
-import type { McpCommandContext, McpKeybindings, McpTheme } from "./host/types.ts";
+import type {
+	Component,
+	Focusable,
+	McpCommandContext,
+	McpKeybindings,
+	McpTheme,
+	SelectItem,
+	TUI,
+} from "./host/types.ts";
 import { hostUi } from "./host.ts";
 
 export interface McpMenuItem extends SelectItem {
@@ -85,7 +84,7 @@ export class McpManagerView implements McpUi, Component, Focusable {
 		this.tui = tui;
 		this.theme = theme;
 		this.keybindings = keybindings;
-		this.content = hostUi().frame(theme, "MCP servers", [new Text(theme.fg("muted", "Loading…"), 1, 1)]);
+		this.content = hostUi().frame(theme, "MCP servers", [hostUi().text(theme.fg("muted", "Loading…"), 1, 1)]);
 	}
 
 	get focused(): boolean {
@@ -166,7 +165,7 @@ export class McpManagerView implements McpUi, Component, Focusable {
 			onCancel?.();
 			return;
 		}
-		const body = [new Spacer(1), new Text(this.theme.fg("muted", message), 1, 0)];
+		const body = [hostUi().spacer(1), hostUi().text(this.theme.fg("muted", message), 1, 0)];
 		if (!onCancel) {
 			this.setContent(hostUi().frame(this.theme, title, body));
 			return;
@@ -198,14 +197,14 @@ export class McpManagerView implements McpUi, Component, Focusable {
 			}
 			signal.addEventListener("abort", onAbort, { once: true });
 			this.pending.add(onAbort);
-			const input = new Input();
+			const input = hostUi().input();
 			const link = hostUi().authUrl(this.tui, authorizationUrl);
 			const body: Component[] = [
-				new Spacer(1),
-				new Text(this.theme.fg("muted", "Approve access in your browser. If it did not open, visit:"), 1, 0),
+				hostUi().spacer(1),
+				hostUi().text(this.theme.fg("muted", "Approve access in your browser. If it did not open, visit:"), 1, 0),
 				link,
-				new Spacer(1),
-				new Text(
+				hostUi().spacer(1),
+				hostUi().text(
 					this.theme.fg("muted", "If the browser runs on another machine, paste the URL it was redirected to:"),
 					1,
 					0,
@@ -238,7 +237,7 @@ export class McpManagerView implements McpUi, Component, Focusable {
 	input(title: string, value: string, hint: string): Promise<string | undefined> {
 		if (this.disposed) return Promise.resolve(undefined);
 		return new Promise((resolve) => {
-			const input = new Input();
+			const input = hostUi().input();
 			input.setValue(value);
 			const finish = (answer: string | undefined) => {
 				this.pending.delete(cancel);
@@ -247,7 +246,7 @@ export class McpManagerView implements McpUi, Component, Focusable {
 			const cancel = () => finish(undefined);
 			this.pending.add(cancel);
 			this.setContent(
-				hostUi().frame(this.theme, title, [new Text(hint, 1, 1), input], formHints()),
+				hostUi().frame(this.theme, title, [hostUi().text(hint, 1, 1), input], formHints()),
 				(data) => {
 					if (this.keybindings.matches(data, "tui.select.confirm")) finish(input.getValue());
 					else if (this.keybindings.matches(data, "tui.select.cancel")) cancel();

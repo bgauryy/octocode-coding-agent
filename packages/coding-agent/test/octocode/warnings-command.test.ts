@@ -65,7 +65,13 @@ describe("warning notices", () => {
 		await fake.emit("ui_notice", { message: "Bad hook\nline two", level: "warning" }, ctx);
 		await fake.emit("ui_notice", { message: "Saved", level: "info" }, ctx);
 		expect(entries()).toEqual([
-			expect.objectContaining({ source: "notice", severity: "warning", title: "Bad hook", detail: ["line two"], count: 2 }),
+			expect.objectContaining({
+				source: "notice",
+				severity: "warning",
+				title: "Bad hook",
+				detail: ["line two"],
+				count: 2,
+			}),
 		]);
 	});
 

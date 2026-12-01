@@ -193,6 +193,8 @@ export interface UINoticeEvent {
 	type: "ui_notice";
 	message: string;
 	level: "info" | "warning" | "error";
+	/** Set when the notice was already reported to the warnings registry under its own id. */
+	reported?: true;
 }
 
 /**

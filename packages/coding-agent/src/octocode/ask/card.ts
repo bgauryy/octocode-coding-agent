@@ -1,5 +1,5 @@
 import type { TuiMouseEvent } from "@octocodeai/octocode-tui";
-import { GLYPH, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@octocodeai/octocode-tui/text";
+import { GLYPH, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@octocodeai/octocode-tui";
 import { sanitizeTerminalText } from "@octocodeai/octocode-common/sanitize";
 import type { DialogTheme } from "./dialog/theme.ts";
 import { type AskView, PREVIEW_LINES } from "../shared/ask-view.ts";

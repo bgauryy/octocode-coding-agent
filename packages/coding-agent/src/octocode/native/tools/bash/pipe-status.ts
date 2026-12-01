@@ -69,8 +69,9 @@ export function capturePipeStatus(dir: string): PipeStatusCapture {
 			try {
 				return pipeStatusNote(readFileSync(file, "utf8"));
 			} catch (error) {
-				if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-				throw error;
+				// Best effort: a status note must never mask the command's own result.
+				void error;
+				return undefined;
 			} finally {
 				rmSync(file, { force: true });
 			}

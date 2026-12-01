@@ -250,9 +250,10 @@ describe("subagent thinking", () => {
 	});
 
 	it("reports the level the child will really run at", () => {
-		// The small model has no reasoning: its session runs at off, and the route says so.
+		// The small model has no reasoning: lean (small:low) stays on it at off, while researcher (small:medium) upgrades to medium.
 		const model = plan(reasoning.map((entry) => (entry.id === "tiny" ? { ...entry, reasoning: false } : entry)));
-		expect(model("researcher")).toBe("p/tiny:off");
+		expect(model("lean")).toBe("p/tiny:off");
+		expect(model("researcher")).toBe("p/mid:medium");
 		expect(model("implementer")).toBe("p/mid:medium");
 	});
 });
@@ -318,5 +319,99 @@ describe("the routing facts", () => {
 
 	it("list a large route on the session's model when no parent is known", () => {
 		expect(facts(undefined)).toMatch(/\n {2}large: [^\n]+/);
+	});
+});
+
+describe("capability-safe reasoning tier fallback", () => {
+	const m = (provider: string, id: string, input: number, reasoning: boolean): ModelRef => ({
+		provider,
+		id,
+		cost: { input, output: input * 4 },
+		contextWindow: 200_000,
+		input: ["text"],
+		reasoning,
+	});
+	const opus = m("anthropic", "opus", 10, true);
+	const sonnet = m("anthropic", "sonnet", 4, true);
+	const flash = m("amd-token-lab", "DeepSeek-V4-Flash", 0.1, false);
+	const planFlash = m("plan-a", "flash", 0.1, false);
+	const planMid = m("plan-a", "mid-thinker", 4, true);
+	const planParent = m("plan-a", "big", 10, true);
+
+	it("upgrades researcher (small:medium) to medium when small lacks reasoning, while lean (small:low) stays on small", () => {
+		const models = [opus, sonnet, flash];
+		const configured = { small: "amd-token-lab/DeepSeek-V4-Flash:off" };
+		const researcher = routeModel({
+			preferred: "small:medium",
+			available: models,
+			parent: opus,
+			configured,
+		});
+		expect(researcher).toMatchObject({ model: "anthropic/sonnet:medium" });
+
+		const lean = routeModel({
+			preferred: "small:low",
+			available: models,
+			parent: opus,
+			configured,
+		});
+		expect(lean).toMatchObject({ model: "amd-token-lab/DeepSeek-V4-Flash:low", setting: "subagents.models.small" });
+	});
+
+	it("upgrades automatic small to medium when small lacks reasoning and thinking >= medium is requested", () => {
+		const models = [opus, sonnet, flash];
+		const route = routeModel({
+			preferred: "small",
+			thinking: "medium",
+			available: models,
+			parent: opus,
+		});
+		expect(route).toMatchObject({ model: "anthropic/sonnet:medium" });
+	});
+
+	it("respects plan-to-metered guard when upgrading small to medium", () => {
+		const plans = new Set(["plan-a"]);
+		const billing = (allowMetered = false) => ({
+			plan: (provider: string) => plans.has(provider),
+			allowPlanToMeteredEscalation: allowMetered,
+		});
+		// Only metered sonnet has reasoning; plan-billed parent must not escalate to metered sonnet unless allowed.
+		const blocked = routeModel({
+			preferred: "small:medium",
+			available: [planParent, planFlash, sonnet],
+			parent: planParent,
+			configured: { small: "plan-a/flash:off", medium: "anthropic/sonnet" },
+			billing: billing(false),
+		});
+		expect(blocked).toMatchObject({ model: "plan-a/flash:medium", setting: "subagents.models.small" });
+
+		// When allowPlanToMeteredEscalation is true, upgrade to metered medium is permitted.
+		const allowed = routeModel({
+			preferred: "small:medium",
+			available: [planParent, planFlash, sonnet],
+			parent: planParent,
+			configured: { small: "plan-a/flash:off", medium: "anthropic/sonnet" },
+			billing: billing(true),
+		});
+		expect(allowed).toMatchObject({ model: "anthropic/sonnet:medium", setting: "subagents.models.medium" });
+
+		// When a plan-billed medium thinker exists, upgrade stays on plan billing.
+		const onPlan = routeModel({
+			preferred: "small:medium",
+			available: [planParent, planFlash, planMid, sonnet],
+			parent: planParent,
+			configured: { small: "plan-a/flash:off" },
+			billing: billing(false),
+		});
+		expect(onPlan).toMatchObject({ model: "plan-a/mid-thinker:medium" });
+	});
+
+	it("does not override an explicit model or tier passed by the caller", () => {
+		const models = [opus, sonnet, flash];
+		const configured = { small: "amd-token-lab/DeepSeek-V4-Flash:off" };
+		expect(routeModel({ explicit: "small:medium", available: models, parent: opus, configured })).toMatchObject({
+			model: "amd-token-lab/DeepSeek-V4-Flash:medium",
+			setting: "subagents.models.small",
+		});
 	});
 });

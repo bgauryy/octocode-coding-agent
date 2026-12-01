@@ -87,3 +87,12 @@ export function markersApplyTo(facts: ProfileCacheFacts, modelId: string): boole
 export function isOpenRouterModel(model: ProfiledModel): boolean {
 	return hasProviderProfile(model, "openrouter");
 }
+
+/**
+ * Whether an `anthropic-messages` gateway model routes to a non-Anthropic upstream (`vercel-ai-gateway`'s `google/*` or
+ * `openai/*`), so Anthropic `cache_control` breakpoints do not apply and the upstream's own implicit cache handles it.
+ */
+export function servesNonAnthropicUpstream(model: ProfiledModel & { id: string }): boolean {
+	const prefix = profileCacheFacts(model, "any").anthropicIdPrefix;
+	return prefix !== undefined && !model.id.toLowerCase().startsWith(prefix);
+}

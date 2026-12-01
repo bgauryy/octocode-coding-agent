@@ -1,4 +1,5 @@
 import { visibleControls } from "@octocodeai/octocode-common/sanitize";
+import { formatSourcesDetail } from "../shared/anchors.ts";
 import { textResult } from "../shared/util.ts";
 import type { Backlog } from "./context.ts";
 import { AUDIT_SHOWN, auditText } from "./audit-text.ts";
@@ -49,6 +50,7 @@ export function getResult(backlog: Backlog, params: GetParams, audits?: BacklogA
 		tasks: store.tasks.list({ item: item.ref }),
 		...detailMetrics(store, item),
 		epicState: store.epicState(item),
+		anchorsLine: formatSourcesDetail(store.anchorsOf(item.ref), backlog.repoRoot),
 	});
 	const shown = offset + notes.length;
 	const more = {

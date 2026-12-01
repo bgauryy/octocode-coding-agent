@@ -1,9 +1,11 @@
 import type { FeatureContext } from "../../core/features/index.ts";
 import type { Permission } from "../permission/ask.ts";
 import { textResult } from "../shared/util.ts";
+import { extractSessionFileAnchors, extractTextFileAnchors, mergeAnchors } from "./anchors.ts";
 import { type MemoryFileSync, precheckFileLine, syncDeletedMemory, syncSavedMemory } from "./file/sync.ts";
 import { NOTE_WARN_CHARS } from "./limits.ts";
 import { memoryLabel } from "./query.ts";
+import { canonicalSources } from "./sources.ts";
 import {
 	type MEMORY_KINDS,
 	MemoryError,
@@ -155,7 +157,17 @@ export async function writeMemory({
 		author: "agent",
 		sourceSession: ctx.sessionManager.getSessionId(),
 	};
-	const { sources } = params;
+	const rootCwd = store.cwd ?? ctx.cwd;
+	const explicitSources = canonicalSources(params.sources ?? [], rootCwd);
+	const titleForAnchors = params.title ?? current?.title ?? "";
+	const bodyForAnchors = params.body ?? current?.body ?? "";
+	const extractedSources = rootCwd
+		? [
+				...extractTextFileAnchors(`${titleForAnchors}\n${bodyForAnchors}`, rootCwd),
+				...extractSessionFileAnchors(ctx, rootCwd),
+			]
+		: [];
+	const sources = mergeAnchors(explicitSources, extractedSources);
 	const { memory, created } = await store.whenReady(
 		() => store.set(input, undefined, current?.updatedAt, sources),
 		signal,

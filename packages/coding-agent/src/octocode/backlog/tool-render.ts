@@ -1,5 +1,5 @@
 import { sanitizeTerminalText } from "@octocodeai/octocode-common/sanitize";
-import { GLYPH } from "@octocodeai/octocode-tui/text";
+import { GLYPH } from "@octocodeai/octocode-tui";
 import type { ToolDefinition } from "../../core/features/index.ts";
 import { displayText, textResultDisplay } from "../render/display.ts";
 import { itemTitle, withItemTitles } from "../render/item-titles.ts";

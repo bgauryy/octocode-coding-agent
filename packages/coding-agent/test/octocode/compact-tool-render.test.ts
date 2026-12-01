@@ -58,12 +58,12 @@ describe("compact tool row", () => {
 
 	it("wraps a long refusal at a narrow width instead of cutting it", () => {
 		const long = text(
-			"Compaction refused: the context is 12% of the room before automatic compaction, under 90%; only the user's /compact compacts. Continue the task.",
+			"Compaction refused: the context refilled right after each of the last compactions, so another summary would not make room. Reduce the large inputs, or ask the user to start a new session.",
 		);
 		const lines = tool()
 			.renderResult(long, { expanded: false }, theme, context({ isError: true }))
 			.render(40) as string[];
 		expect(lines.length).toBeGreaterThan(2);
-		expect(lines.join(" ")).toContain("/compact compacts.");
+		expect(lines.join(" ")).toContain("start a new session.");
 	});
 });

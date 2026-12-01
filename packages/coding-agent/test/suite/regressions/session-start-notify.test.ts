@@ -231,14 +231,14 @@ describe("session_start transient UI", () => {
 
 		const chatRendered = context.chatContainer.render(80).join("\n");
 		expect(chatRendered).toContain("restored message");
-		expect(chatRendered).not.toMatch(/Context\s+✓ \d/);
+		expect(chatRendered).not.toMatch(/Context ✓/);
 
 		const rendered = root
 			.render(80)
 			.join("\n")
 			.replace(/\u001b\[[0-9;]*m/g, "");
 		expect(rendered).not.toContain("stale resources");
-		const listingAt = rendered.search(/Context\s+✓ \d/);
+		const listingAt = rendered.search(/Context ✓/);
 		expect(listingAt).toBeGreaterThanOrEqual(0);
 		expect(listingAt).toBeLessThan(rendered.indexOf("restored message"));
 	});

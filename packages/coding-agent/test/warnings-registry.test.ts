@@ -57,7 +57,7 @@ describe("WarningRegistry", () => {
 		registry.report(input("first"));
 		registry.report(input("second"));
 		registry.resolve("second");
-		registry.list()[0]!.title = "changed";
+		registry.list()[0].title = "changed";
 		expect(registry.list()[0]?.title).toBe("Problem first");
 		for (let i = 0; i < WARNING_LIMIT - 1; i++) registry.report(input(`n${i}`));
 		const ids = registry.list().map((entry) => entry.id);

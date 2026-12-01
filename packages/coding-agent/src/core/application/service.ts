@@ -24,7 +24,7 @@ import { type ApplicationOperations, type ApplicationSession, invokeOperation } 
 import { acceptApplicationCommand, type RecordingCommand } from "./service/accept.ts";
 import { ApplicationTranscript } from "./transcript.ts";
 import { applicationSnapshot } from "./snapshot.ts";
-import { publishLifecycle, SessionStatusTracker } from "./service/lifecycle.ts";
+import { contentUnavailableError, projectSessionEvent, SessionStatusTracker } from "./service/lifecycle.ts";
 import { applicationModel } from "./service/model.ts";
 import { SessionFacts } from "./service/facts.ts";
 import { acceptApplicationEvent, createApplicationState, initialApplicationState } from "./state.ts";
@@ -34,7 +34,6 @@ import { ApplicationDelivery, type ListenerErrorHandler, type NativeListener } f
 import { ContextSource } from "./service/context-source.ts";
 import { cloneDisplay } from "./normalize.ts";
 import { getWarningRegistry } from "./warnings.ts";
-import { ReplayBuffer } from "./service/frames.ts";
 import { ApplicationFrameStream } from "./service/stream.ts";
 import type { StreamHint } from "./service/wire.ts";
 import type { ApplicationReceiptStore, ToolOutputProjector } from "./service/types.ts";
@@ -91,8 +90,7 @@ export class ApplicationService implements LocalApplicationPort<AgentSessionEven
 	private unsubscribe?: () => void;
 	/** Whether the projection follows the session: from the first observer on (`attach`). */
 	private following = false;
-	private readonly replay = new ReplayBuffer();
-	private readonly stream = new ApplicationFrameStream(() => this.currentSession, this.replay);
+	private readonly stream = new ApplicationFrameStream(() => this.currentSession);
 	private disposed = false;
 
 	private readonly session: ApplicationSession;
@@ -179,12 +177,7 @@ export class ApplicationService implements LocalApplicationPort<AgentSessionEven
 		try {
 			work();
 		} catch (error) {
-			this.publish({
-				type: "application.error",
-				id: randomUUID(),
-				code: "content-unavailable",
-				message: `Some content could not be displayed; the original remains in the session. ${error instanceof Error ? error.message.slice(0, 500) : "Projection failed"}`,
-			});
+			this.publish(contentUnavailableError(error));
 		}
 	}
 	private checkSession(): void {
@@ -300,17 +293,12 @@ export class ApplicationService implements LocalApplicationPort<AgentSessionEven
 		this.catchUpFacts();
 		if (options.sessionId && options.sessionId !== this.currentSession) throw new Error("Session changed");
 		const boundSession = this.currentSession;
-		const connection = this.stream.connect(options.cursor, () => this.snapshot());
-		const { close } = connection;
-		return {
-			[Symbol.asyncIterator]: () => connection.iterator,
-			close,
-			execute: (command) => {
-				if (connection.isClosed() || this.sessionId !== boundSession)
-					return Promise.reject(new Error("Connection closed or session changed"));
-				return this.execute(command);
-			},
-		};
+		return this.stream.openConnection({
+			cursor: options.cursor,
+			snapshot: () => this.snapshot(),
+			isCurrentSession: () => this.sessionId === boundSession,
+			execute: (command) => this.execute(command),
+		});
 	}
 	/** The same semantic events consumed by remote interfaces, delivered synchronously for terminal rendering. */
 	subscribe(listener: (event: ApplicationEvent) => void, onError?: ListenerErrorHandler): () => void {
@@ -380,23 +368,15 @@ export class ApplicationService implements LocalApplicationPort<AgentSessionEven
 		});
 	}
 	private project(event: AgentSessionEvent): void {
-		switch (event.type) {
-			case "message_start":
-			case "message_end":
-			case "message_update":
-				this.transcript.message(event, this.publish.bind(this), this.stream.emit.bind(this.stream));
-				break;
-			case "tool_execution_start":
-			case "tool_execution_update":
-			case "tool_execution_end":
-				this.publish(this.transcript.tool(event));
-				break;
-			default:
-				publishLifecycle(event, this.state.getState(), this.status, (lifecycle) => this.publish(lifecycle));
-		}
-		if (this.disposed) return;
-		const activity = this.activities.project(event);
-		if (activity) this.publish({ type: "session.activity", activity });
+		projectSessionEvent(event, {
+			transcript: this.transcript,
+			activities: this.activities,
+			status: this.status,
+			state: this.state.getState(),
+			isDisposed: () => this.disposed,
+			publish: this.publish.bind(this),
+			emitStream: this.stream.emit.bind(this.stream),
+		});
 	}
 	dispose(): void {
 		if (this.disposed) return;

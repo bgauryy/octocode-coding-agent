@@ -453,13 +453,13 @@ describe("registry of the package's non-default databases", () => {
 });
 
 describe("peer leases in the team reservation gate", () => {
-	function collaborate(git = false, hasUI = true) {
+	function collaborate(git = false, hasUI = true, extraEnv: Record<string, string> = {}) {
 		const cwd = home();
 		// The package needs real git metadata; the team only a `.git` entry.
 		if (git) spawnSync("git", ["init", "-q", cwd]);
 		else fs.mkdirSync(path.join(cwd, ".git"));
 		const fake = fakeHost();
-		const team = new Team(fake.api, { OCTOCODE_AGENT_DB: path.join(tmp(), "team.sqlite") });
+		const team = new Team(fake.api, { OCTOCODE_AGENT_DB: path.join(tmp(), "team.sqlite"), ...extraEnv });
 		const { reservationGate } = registerCollab(fake.api, team);
 		const ctx = fakeCtx({ cwd, hasUI });
 		const started = team.start(ctx);
@@ -470,15 +470,15 @@ describe("peer leases in the team reservation gate", () => {
 	it("tells an interactive session once that the existing shared store has none bound to it, and never a headless one", async () => {
 		const note = (fake: ReturnType<typeof fakeHost>) =>
 			fake.sent.filter((entry) => String(entry.message.content).includes("not bound to the shared message store"));
-		const none = collaborate();
+		const none = collaborate(false, true, { OCTOCODE_PEER_AUTOBIND: "0" });
 		await none.started;
 		expect(note(none.fake)).toHaveLength(0);
 		peerDb(peerDbPath(), []);
-		const unbound = collaborate();
+		const unbound = collaborate(false, true, { OCTOCODE_PEER_AUTOBIND: "0" });
 		await unbound.started;
 		await unbound.team.start(unbound.ctx);
 		expect(note(unbound.fake)).toHaveLength(1);
-		const headless = collaborate(false, false);
+		const headless = collaborate(false, false, { OCTOCODE_PEER_AUTOBIND: "0" });
 		await headless.started;
 		expect(note(headless.fake)).toHaveLength(0);
 	});

@@ -22,8 +22,8 @@ export function agentToolSpec(runners: readonly string[] = [], desktop = false) 
 		label: "Agent",
 		promptSnippet: renderPrompt("tools/agent/snippet.md"),
 		description:
-			"Delegate a self-contained task. The session is fresh by default; fork copies this conversation. " +
-			`Foreground returns its report; background its id, the report later. At most ${maxSubagents(process.env)} process (${maxPoolSubagents(process.env)} pooled) at once; more queue.`,
+			"Delegate a self-contained task (fresh by default; fork copies chat). " +
+			`Foreground returns report; background returns id (report later). Limit: ${maxSubagents(process.env)} process (${maxPoolSubagents(process.env)} pooled); extras queue.`,
 		parameters: Type.Object({
 			skills: Type.Optional(
 				Type.Array(Type.String(), {
@@ -41,11 +41,11 @@ export function agentToolSpec(runners: readonly string[] = [], desktop = false) 
 				}),
 			),
 			task: Type.String({
-				description: "Brief: goal, proof of done, files, facts it lacks. Required per child, also on resume",
+				description: "Brief: goal, done proof, files, missing facts (also on resume)",
 			}),
 			item: Type.Optional(
 				Type.String({
-					description: "Item the child updates; claimed here if unclaimed",
+					description: "Backlog item updated; claimed if free",
 				}),
 			),
 			after: Type.Optional(
@@ -56,12 +56,12 @@ export function agentToolSpec(runners: readonly string[] = [], desktop = false) 
 			),
 			resume: Type.Optional(
 				Type.String({
-					description: "Continue a finished or stopped child",
+					description: "Resume finished/stopped id",
 				}),
 			),
 			profile: Type.Optional(
 				Type.String({
-					description: "Profile; omit: general-purpose",
+					description: "Profile (default: general)",
 				}),
 			),
 			apps: Type.Optional(
@@ -72,13 +72,13 @@ export function agentToolSpec(runners: readonly string[] = [], desktop = false) 
 			model: Type.Optional(
 				Type.String({
 					description:
-						"provider/id, id, small|medium|large; optional :off|minimal|low|medium|high|xhigh|max. Default: profile, else medium",
+						"provider/id, id, small|medium|large[:off|minimal|low|medium|high|xhigh|max] (default: profile/medium)",
 				}),
 			),
 			// Checked against the profile's limit when the task is planned (`taskRequestLimit`); a resume keeps it.
 			maxRequests: Type.Optional(
 				Type.Integer({
-					description: `Soft request limit, at most the profile's (default ${requests}); stops at 1.5×`,
+					description: `Soft request cap <= profile (default ${requests}; hard 1.5×)`,
 				}),
 			),
 			resultSchema: Type.Optional(
@@ -92,19 +92,18 @@ export function agentToolSpec(runners: readonly string[] = [], desktop = false) 
 			background: Type.Optional(Type.Boolean()),
 			hooks: Type.Optional(StringEnum(HOOK_MODES, { description: "User hooks (default off)" })),
 			cache: Type.Optional(StringEnum(CACHE_CHOICES, { description: "History cache tier" })),
-			fork: Type.Optional(Type.Boolean({ description: "true: starts from a copy of your chat (costly)" })),
+			fork: Type.Optional(Type.Boolean({ description: "true: copy current chat (costly)" })),
 			forkAt: Type.Optional(
 				Type.String({ description: "fork: copy only through this entry id or user message no. (-1 last)" }),
 			),
 			isolate: Type.Optional(
 				StringEnum(["worktree", "copy"] as const, {
-					description:
-						"worktree: private worktree at HEAD, land via coordinate merge; copy: starts from your working tree",
+					description: "worktree: HEAD worktree (coordinate merge); copy: copy working tree",
 				}),
 			),
 			paths: Type.Optional(
 				Type.Array(Type.String(), {
-					description: "Reserved by a writer till its report",
+					description: "Paths reserved until report",
 				}),
 			),
 			runner: runnerField(runners),

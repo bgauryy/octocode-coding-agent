@@ -5,22 +5,18 @@ import { Type } from "typebox";
 import type { FeatureSetup, SetupPick, FeatureContext } from "../../../../core/features/index.ts";
 import { MAX_COMPACTION_INSTRUCTIONS } from "../../../../core/compaction/manual-options.ts";
 import { errorMessage, isRecord } from "@octocodeai/octocode-contracts/guards";
-import { limitsFor } from "../../../compaction/limits.ts";
-import { autoCompactAt, compactionThinking } from "../../../shared/tokens.ts";
 import { timedTool } from "../../../render/rows.ts";
 import { isStaleSessionError, textResult } from "../../../shared/util.ts";
 import { type CompactDetails, compactHeader, compactResult } from "../../../compaction/compact-render.ts";
-import { contextTokens, type ThrashBreaker, toolDefinitionChars } from "../../../compaction/pacing.ts";
+import type { ThrashBreaker } from "../../../compaction/pacing.ts";
 
 /**
  * The main agent's own compaction request. The tool only queues it: `compact()` aborts the running session first, so
  * it runs once the run settles, and a hidden message then resumes the task from the summary. It counts as automatic for
- * the thrash breaker, and is refused while the context is small or right after a compaction. Subagents do not get it:
- * a child's run settling is its report.
+ * the thrash breaker, and is refused right after a compaction or when thrashing. Subagents do not get it: a child's run
+ * settling is its report.
  */
 export const COMPACT_TOOL = "compact";
-/** Below this share of the room before automatic compaction the agent may not compact: only the user's `/compact` runs then. */
-export const COMPACT_MIN_SHARE = 0.9;
 /** A request this few turns after the previous compaction is refused (an automatic one may still refill). */
 const COMPACT_COOLDOWN_TURNS = 2;
 export const COMPACT_RESUME_TYPE = "octocode-compact-resume";
@@ -89,28 +85,12 @@ export class CompactRequests {
 	}
 
 	/** The refusal for a request now, if any. */
-	refusal(
-		api: SetupPick<"tools", "getActive" | "getAll"> &
-			SetupPick<"models", "getThinkingLevel"> &
-			SetupPick<"settings", "get">,
-		ctx: Pick<FeatureContext, "model" | "getContextUsage" | "getSystemPrompt" | "sessionManager">,
-		floor = COMPACT_MIN_SHARE,
-	): string | undefined {
+	refusal(): string | undefined {
 		const thrash = this.#thrash;
-		// The cooldown and floor below already space a request after a compaction, so the recovery band does not refuse it.
 		if (thrash.tripped(true)) return refusalText("thrash");
 		const since = thrash.turnsSinceCompaction;
 		if (since !== undefined && since < COMPACT_COOLDOWN_TURNS)
 			return refusalText("cooldown", { thisTurn: since === 0 }, true);
-		const model = ctx.model;
-		const tokens = contextTokens(ctx, toolDefinitionChars(api));
-		if (!model || model.contextWindow <= 0 || tokens === undefined) return refusalText("unknown");
-		const limit = autoCompactAt(model, compactionThinking(api), limitsFor(api, model).compaction);
-		if (tokens < floor * limit) {
-			// Rounded down: 89.6% must not read as the 90% floor it is refused under.
-			const percent = Math.floor((tokens / Math.max(1, limit)) * 100);
-			return refusalText("small", { percent, floor: floor * 100 }, true);
-		}
 		return undefined;
 	}
 
@@ -182,13 +162,14 @@ export function registerCompactTool(api: FeatureSetup, requests: CompactRequests
 					Type.String({ description: "What you need next: next step, open questions, files in work" }),
 				),
 			}),
-			async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+			async execute(_toolCallId, params, signal) {
+				signal?.throwIfAborted();
 				if (requests.pending)
 					return textResult(renderPrompt("tools/compact/already-queued.md"), {
 						queued: true,
 						already: true,
 					} satisfies CompactDetails);
-				const refusal = requests.refusal(api, ctx);
+				const refusal = requests.refusal();
 				if (refusal) throw new Error(refusal);
 				const focus = params.focus?.trim() || undefined;
 				// Refused whole, not cut: a focus cut at the limit would drop what the agent asked the summary to keep.

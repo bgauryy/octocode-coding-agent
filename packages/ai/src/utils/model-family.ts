@@ -24,14 +24,25 @@ export const versionAtLeast = (version: ModelVersion | undefined, major: number,
 	version !== undefined && compareVersions(version, { major, minor }) >= 0;
 
 // A minor is one or two digits not followed by another digit, so a date stamp (`-20250514`) is no minor.
-const CLAUDE_TIERS = /(?<![a-z0-9])(opus|sonnet|haiku|fable)[-.](\d{1,2})(?!\d)(?:[-._](\d{1,2})(?!\d))?/;
+const CLAUDE_TIERS = /(?<![a-z0-9])(opus|sonnet|haiku|fable|mythos)[-.](\d{1,2})(?!\d)(?:[-._](\d{1,2})(?!\d))?/;
 const GPT = /(?<![a-z0-9])gpt-(\d+)(?:\.(\d{1,2})(?!\d))?/;
 
 /** The Claude tier and version a current-style id (`claude-<tier>-<major>-<minor>`) names, else undefined. */
-export function claudeModel(id: string): ({ tier: "opus" | "sonnet" | "haiku" | "fable" } & ModelVersion) | undefined {
+export function claudeModel(
+	id: string,
+): ({ tier: "opus" | "sonnet" | "haiku" | "fable" | "mythos" } & ModelVersion) | undefined {
 	const match = CLAUDE_TIERS.exec(id.toLowerCase());
 	if (!match) return undefined;
 	return { tier: match[1] as "opus", major: Number(match[2]), minor: Number(match[3] ?? 0) };
+}
+
+/**
+ * Anthropic returns HTTP 400 on non-default `temperature`/`top_p`/`top_k` for Claude 4.7+ and Claude Mythos Preview.
+ * https://platform.claude.com/docs/en/about-claude/model-deprecations#api-parameter-deprecations
+ */
+export function rejectsAnthropicTemperature(modelId: string): boolean {
+	if (modelId.toLowerCase().includes("mythos-preview")) return true;
+	return versionAtLeast(claudeModel(modelId), 4, 7);
 }
 
 /** The GPT version an id names (`gpt-5.4-mini` is 5.4, `gpt-6-sol` is 6.0), else undefined. */

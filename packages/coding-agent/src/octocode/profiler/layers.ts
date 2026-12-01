@@ -197,8 +197,8 @@ function traceDrafts(trace: Record<string, unknown>, head: Head, past: Draft[]):
 
 /** The wire role a transcript layer would be sent as. */
 function roleMatches(draft: Draft, role: string): boolean {
-	if (draft.kind === "tool-result") return ["toolResult", "tool", "function_call_output"].includes(role);
-	return draft.label === "assistant" ? role === "assistant" : role === "user";
+	if (draft.kind === "tool-result") return ["toolResult", "tool", "function_call_output", "user"].includes(role);
+	return draft.label === "assistant" ? role === "assistant" || role === "model" : role === "user";
 }
 
 /** The tool definitions (name to JSON) the transcript says were active for the request at `position`. */

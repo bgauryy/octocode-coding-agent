@@ -114,14 +114,12 @@ it("evicts finished subagent transcripts immediately under 1 Hz live polling ins
 			self: () => ({ id: "main", role: "main", status: "working" }),
 			coordinatorFile: () => mainFile,
 			members: () =>
-				files.map(
-					(_, index): ProfilerMember => ({
-						id: `done-${index}`,
-						role: "researcher",
-						status: "idle",
-						outcome: "done",
-					}),
-				),
+				files.map((_, index): ProfilerMember => ({
+					id: `done-${index}`,
+					role: "researcher",
+					status: "idle",
+					outcome: "done",
+				})),
 			traffic: () => [],
 			transcript: (id) => files[Number(id.split("-")[1])],
 		},
@@ -138,7 +136,13 @@ it("evicts finished subagent transcripts immediately under 1 Hz live polling ins
 
 it("appendPrepared incrementally matches full prepare() across misses, warmings, compactions and MCP outcomes", () => {
 	const entries: Entry[] = [
-		{ id: "u0", parentId: null, type: "message", timestamp: "2026-01-01T00:00:00Z", message: { role: "user", content: "hi" } },
+		{
+			id: "u0",
+			parentId: null,
+			type: "message",
+			timestamp: "2026-01-01T00:00:00Z",
+			message: { role: "user", content: "hi" },
+		},
 		{
 			id: "a0",
 			parentId: "u0",
@@ -149,7 +153,13 @@ it("appendPrepared incrementally matches full prepare() across misses, warmings,
 				provider: "anthropic",
 				model: "claude",
 				timestamp: 1000,
-				usage: { input: 5000, output: 100, cacheRead: 4000, cacheWrite: 1000, cost: { input: 0.01, output: 0, cacheRead: 0.001, cacheWrite: 0.002, total: 0.013 } },
+				usage: {
+					input: 5000,
+					output: 100,
+					cacheRead: 4000,
+					cacheWrite: 1000,
+					cost: { input: 0.01, output: 0, cacheRead: 0.001, cacheWrite: 0.002, total: 0.013 },
+				},
 			},
 		},
 		{
@@ -159,7 +169,13 @@ it("appendPrepared incrementally matches full prepare() across misses, warmings,
 			timestamp: "2026-01-01T00:00:02Z",
 			message: { role: "toolResult", toolName: "mcp__octocode__search", isError: false, content: "ok" },
 		},
-		{ id: "sys", parentId: "t0", type: "message", timestamp: "2026-01-01T00:00:03Z", message: { role: "system", content: "updated" } },
+		{
+			id: "sys",
+			parentId: "t0",
+			type: "message",
+			timestamp: "2026-01-01T00:00:03Z",
+			message: { role: "system", content: "updated" },
+		},
 		{
 			id: "a1",
 			parentId: "sys",
@@ -170,7 +186,13 @@ it("appendPrepared incrementally matches full prepare() across misses, warmings,
 				provider: "anthropic",
 				model: "claude",
 				timestamp: 4000,
-				usage: { input: 9500, output: 120, cacheRead: 500, cacheWrite: 0, cost: { input: 0.02, output: 0, cacheRead: 0.0005, cacheWrite: 0, total: 0.0205 } },
+				usage: {
+					input: 9500,
+					output: 120,
+					cacheRead: 500,
+					cacheWrite: 0,
+					cost: { input: 0.02, output: 0, cacheRead: 0.0005, cacheWrite: 0, total: 0.0205 },
+				},
 			},
 		},
 		{ id: "c0", parentId: "a1", type: "compaction", timestamp: "2026-01-01T00:00:05Z", summary: "sum" },

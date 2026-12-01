@@ -186,10 +186,10 @@ export function registerCodemode(
 						timeoutMs: Math.max(timeout_ms ?? CODEMODE_LIMITS.defaultTimeoutMs, CODEMODE_LIMITS.minTimeoutMs),
 					},
 					async (name, args, callSignal): Promise<CallAnswer> => {
-						if (name === "fs.read") return { ok: true, value: files.read(args) };
-						if (name === "fs.list") return { ok: true, value: files.list(args) };
-						if (name === "fs.exists") return { ok: true, value: files.exists(args) };
-						if (name === "meta.blocks") return { ok: true, value: store.list() };
+						if (name === "fs.read") return { ok: true, value: files.read(args, callSignal) };
+						if (name === "fs.list") return { ok: true, value: files.list(args, callSignal) };
+						if (name === "fs.exists") return { ok: true, value: files.exists(args, callSignal) };
+						if (name === "meta.blocks") return { ok: true, value: store.list(callSignal) };
 						if (name === "meta.describe" || name === "meta.search") {
 							const entries = ctx.tools.filter((tool) => callable.has(tool.name));
 							if (name === "meta.describe") {

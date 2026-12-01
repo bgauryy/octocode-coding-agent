@@ -158,7 +158,7 @@ describe("SubagentRouter and engine selection", () => {
 				}),
 				STANDARD_CLI,
 			).kind,
-		).toBe("process");
+		).toBe("rust-pool");
 		expect(
 			router.select(
 				makeRun({ profile: READONLY_PROFILE, identity: { id: "hook-1", hooks: "decisions" } }),

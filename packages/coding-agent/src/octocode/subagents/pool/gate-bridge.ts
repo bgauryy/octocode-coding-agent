@@ -1,11 +1,11 @@
 import { randomBytes } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import { AGENT_SCRATCH_ENV, READ_ONLY_ENV, SUBAGENT_ENV } from "@octocodeai/octocode-common/env";
 import type { LineRange } from "../../files/coverage.ts";
 import { BASH_READER, FileGuard, mcpReader, type Reader } from "../../files/tool/guard.ts";
-import { initializeBashSyntax } from "../../permission/bash-syntax.ts";
 import { type ActionClass, decide, type PermissionMode } from "../../permission/mode.ts";
-import { readOnlyRoleRefusal } from "../../permission/read-only-role.ts";
-import { SHELL_TOOLS } from "../../permission/shell.ts";
+import { readOnlyRoleRefusal, readOnlyRoleRefusalAsync } from "../../permission/read-only-role.ts";
 import { childHookMode, type HookMode } from "../../shared/hook-mode.ts";
 import type { Identity } from "../process/env.ts";
 import type { AgentProfile } from "../profiles.ts";
@@ -30,6 +30,7 @@ export interface RunCapabilityLease {
 	readonly permissionGrants: readonly ActionClass[];
 	readonly localResearchPreauthorized: boolean;
 	readonly allowedScratchRoots: readonly string[];
+	readonly allowedWriteRoots: readonly string[];
 }
 
 interface RestoredReadEntry {
@@ -87,6 +88,33 @@ function canonicalCallSignature(toolName: string, input: Record<string, unknown>
 	return `${toolName}\n${JSON.stringify(canonical)}`;
 }
 
+function canonicalizeToolPath(cwd: string, raw: string): string {
+	const resolved = path.resolve(cwd, raw);
+	try {
+		return fs.realpathSync(resolved);
+	} catch {
+		// Walk up to the nearest existing ancestor to resolve symlinks (e.g. /var -> /private/var).
+	}
+	const tail: string[] = [];
+	let cur = resolved;
+	for (;;) {
+		const parent = path.dirname(cur);
+		if (parent === cur) return resolved;
+		tail.push(path.basename(cur));
+		try {
+			const realParent = fs.realpathSync(parent);
+			return path.join(realParent, ...tail.reverse());
+		} catch {
+			cur = parent;
+		}
+	}
+}
+
+function isInsideRoot(target: string, root: string): boolean {
+	const rel = path.relative(root, target);
+	return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
 /** Build the initial capability lease handed to a pooled child worker at run start. */
 export function buildRunCapabilityLease(options: {
 	readonly cwd: string;
@@ -95,14 +123,18 @@ export function buildRunCapabilityLease(options: {
 	readonly planModeActive?: boolean;
 }): RunCapabilityLease {
 	const { cwd, identity, profile, planModeActive = false } = options;
+	const effectiveCwd = identity.isolation?.cwd ?? cwd;
 	const hooks = identity.hooks ?? childHookMode(profile?.hooks);
 	const permissionMode = identity.permission?.mode ?? "full";
 	const permissionGrants = identity.permission?.grants ?? [];
 	const mcpReadAllowed = decide(permissionMode, "mcp.read") === "allow" || permissionGrants.includes("mcp.read");
+	const allowedWriteRoots = identity.isolation
+		? [identity.isolation.cwd, ...(identity.scratch ? [identity.scratch] : [])]
+		: [];
 	return {
 		runId: identity.runId ?? identity.id,
 		agentId: identity.id,
-		cwd,
+		cwd: effectiveCwd,
 		readOnly: Boolean(profile?.readOnly),
 		lean: Boolean(profile?.lean),
 		hooks,
@@ -110,6 +142,7 @@ export function buildRunCapabilityLease(options: {
 		permissionGrants,
 		localResearchPreauthorized: hooks === "off" && !planModeActive && mcpReadAllowed,
 		allowedScratchRoots: identity.scratch ? [identity.scratch] : [],
+		allowedWriteRoots,
 	};
 }
 
@@ -220,6 +253,15 @@ export class ChildGateBridge {
 			);
 			if (roleRefusal) return roleRefusal;
 		}
+		if (this.lease.allowedWriteRoots.length > 0) {
+			const realTarget = canonicalizeToolPath(this.#cwd, file);
+			const withinAllowedRoot = this.lease.allowedWriteRoots.some((root) =>
+				isInsideRoot(realTarget, canonicalizeToolPath(this.#cwd, root)),
+			);
+			if (!withinAllowedRoot) {
+				return `Refused write outside isolated worktree root: ${display} resolves to ${realTarget}`;
+			}
+		}
 		return this.#guard.check(file, mode, display);
 	}
 
@@ -238,8 +280,7 @@ export class ChildGateBridge {
 		const planRefusal = this.#planModeRefusal?.(call);
 		if (planRefusal) return { allowed: false, reason: planRefusal };
 		if (this.lease.readOnly) {
-			if (SHELL_TOOLS.has(call.toolName)) await initializeBashSyntax();
-			const roleRefusal = readOnlyRoleRefusal(call, this.#cwd, this.#childEnv);
+			const roleRefusal = await readOnlyRoleRefusalAsync(call, this.#cwd, this.#childEnv);
 			if (roleRefusal) return { allowed: false, reason: roleRefusal };
 		}
 		if (this.#hostGate) {

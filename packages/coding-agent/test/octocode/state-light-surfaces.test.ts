@@ -158,17 +158,22 @@ describe("one light per state on every surface", () => {
 	};
 
 	for (const reduced of [false, true]) {
-		it.each(states)(`draws ${"%s"} the same on every surface (reduced motion ${reduced})`, (state) => {
+		it.each(states)(`draws %s the same on every surface (reduced motion ${reduced})`, (state) => {
 			animationClock.setReducedMotion(reduced);
 			const expected = `<${LIGHT_COLOR[state]}>${LIGHT_GLYPH[state]}`;
 			for (const [name, paint] of Object.entries(surfaces)) expect(paint(state), name).toBe(expected);
 		});
 	}
 
-	it.each(states)("gives the page badge of %s the same glyph and colour role", (state) => {
-		const tone = { pending: "idle", running: "working", waiting: "waiting", failed: "error" } as const;
-		if (!(state in tone)) return;
-		const badge = activityBadge(tone[state as keyof typeof tone]);
+	const badgeToneByState = [
+		["pending", "idle"],
+		["running", "working"],
+		["waiting", "waiting"],
+		["failed", "error"],
+	] as const;
+
+	it.each(badgeToneByState)("gives the page badge of %s (%s) the same glyph and colour role", (state, tone) => {
+		const badge = activityBadge(tone);
 		expect(badge.glyph).toBe(LIGHT_GLYPH[state]);
 		expect(badge.tone).toBe(LIGHT_COLOR[state] === "dim" ? "muted" : LIGHT_COLOR[state]);
 	});

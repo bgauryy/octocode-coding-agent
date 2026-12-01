@@ -6,6 +6,8 @@ import type { Backlog } from "./context.ts";
 import { itemHead, itemLine, writtenLine } from "./format.ts";
 import { BacklogError } from "./item.ts";
 import { refuseUnchecked } from "./merge-gate.ts";
+import { extractTextFileAnchors, mergeAnchors, normalizeWorkspaceFileAnchor } from "../shared/anchors.ts";
+import { extractBranchFileAnchors } from "../shared/session-anchors.ts";
 import { endedNotice } from "./graph-notice.ts";
 import { PRIORITIES } from "./store.ts";
 import { epicCompletion, splitIds } from "./tool-arguments.ts";
@@ -201,6 +203,23 @@ export function runBacklog(backlog: Backlog, args: RunParams, options: RunOption
 	);
 	// The store accepted a retry of a recorded completion (same key, content and actor) without writing anything.
 	if (replayed) return textResult(`${replayText(item, replayed)}\n${itemLine(item, actor.id, actor.owners)}`, { item });
+	if (backlog.repoRoot && (params.note !== undefined || params.completion !== undefined || params.state === "done")) {
+		const prose = [
+			params.note ?? "",
+			params.completion?.summary ?? "",
+			params.completion?.verification.summary ?? "",
+			params.completion?.lesson ?? "",
+		]
+			.filter(Boolean)
+			.join("\n");
+		const explicitFiles = (params.completion?.files ?? [])
+			.map((f) => normalizeWorkspaceFileAnchor(f.path, backlog.repoRoot))
+			.filter((a): a is string => a !== undefined);
+		const textAnchors = extractTextFileAnchors(prose, backlog.repoRoot);
+		const branchAnchors = backlog.entries ? extractBranchFileAnchors(backlog.entries(), backlog.repoRoot) : [];
+		const merged = mergeAnchors([...textAnchors, ...explicitFiles], branchAnchors);
+		if (merged.length > 0) store.upsertAnchors(item.ref, merged);
+	}
 	const note = kept.length
 		? `\n(${kept.join("/")} kept: your coordinator owns ${kept.length > 1 ? "them" : "it"}.)`
 		: "";

@@ -16,9 +16,9 @@ import { CODEMODE_LIMITS } from "./protocol.ts";
 export type ReadRule = (file: string, cwd: string) => "allow" | "deny" | "ask" | "none" | "unsupported";
 
 export interface WorkspaceFiles {
-	read(args: unknown): string;
-	list(args: unknown): Array<{ name: string; type: "file" | "dir" | "link" | "other" }>;
-	exists(args: unknown): boolean;
+	read(args: unknown, signal?: AbortSignal): string;
+	list(args: unknown, signal?: AbortSignal): Array<{ name: string; type: "file" | "dir" | "link" | "other" }>;
+	exists(args: unknown, signal?: AbortSignal): boolean;
 }
 
 const pathArg = (args: unknown, fallback?: string): string => {
@@ -51,7 +51,8 @@ export function workspaceFiles(cwd: string, rule: ReadRule): WorkspaceFiles {
 		return file;
 	};
 	return {
-		read(args) {
+		read(args, signal) {
+			signal?.throwIfAborted();
 			const raw = pathArg(args);
 			const file = check(raw);
 			const stat = fs.statSync(file);
@@ -60,11 +61,25 @@ export function workspaceFiles(cwd: string, rule: ReadRule): WorkspaceFiles {
 				throw new Error(`${raw} is ${stat.size} bytes; fs.read returns at most ${CODEMODE_LIMITS.maxReadBytes}`);
 			return fs.readFileSync(file, "utf8");
 		},
-		list(args) {
+		list(args, signal) {
+			signal?.throwIfAborted();
 			const raw = pathArg(args, ".");
 			const dir = check(raw);
-			return fs
-				.readdirSync(dir, { withFileTypes: true })
+			const entries: fs.Dirent[] = [];
+			const handle = fs.opendirSync(dir);
+			try {
+				for (let entry = handle.readSync(); entry; entry = handle.readSync()) {
+					if (entries.length >= CODEMODE_LIMITS.maxListEntries)
+						throw new Error(
+							`${raw} has more than ${CODEMODE_LIMITS.maxListEntries} entries; fs.list returns at most that many`,
+						);
+					entries.push(entry);
+				}
+			} finally {
+				handle.closeSync();
+			}
+			signal?.throwIfAborted();
+			return entries
 				.map((entry) => ({
 					name: entry.name,
 					type: entry.isFile()
@@ -77,7 +92,8 @@ export function workspaceFiles(cwd: string, rule: ReadRule): WorkspaceFiles {
 				}))
 				.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 		},
-		exists(args) {
+		exists(args, signal) {
+			signal?.throwIfAborted();
 			const raw = pathArg(args);
 			try {
 				check(raw);

@@ -71,6 +71,8 @@ export const WARNINGS_ACTIVITY_ID = "warnings";
 export function warningsRevision(activity: { kind: string; data?: unknown }): number | undefined {
 	if (activity.kind !== WARNINGS_ACTIVITY_KIND) return undefined;
 	const revision =
-		typeof activity.data === "object" && activity.data !== null ? (activity.data as { revision?: unknown }).revision : "";
+		typeof activity.data === "object" && activity.data !== null
+			? (activity.data as { revision?: unknown }).revision
+			: "";
 	return typeof revision === "number" ? revision : undefined;
 }

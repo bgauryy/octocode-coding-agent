@@ -154,7 +154,7 @@ describe("describePayloadLayers", () => {
 	});
 
 	it("returns undefined for an unknown API or a non-object payload", () => {
-		expect(describePayloadLayers("google-generative-ai", { contents: [] })).toBeUndefined();
+		expect(describePayloadLayers("unknown-api", { contents: [] })).toBeUndefined();
 		expect(describePayloadLayers("anthropic-messages", "text")).toBeUndefined();
 	});
 });

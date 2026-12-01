@@ -8,6 +8,7 @@ import * as openings from "./openings.ts";
 import * as pressureEpisodes from "./pressure-episodes.ts";
 import * as processSamples from "./process-samples.ts";
 import * as recallVectors from "./recall-vectors.ts";
+import * as recordAnchors from "./record-anchors.ts";
 import { eraseMirror, eraseRows, processes } from "./sessions.ts";
 import { inTransaction } from "./transaction.ts";
 import * as transcripts from "./transcripts.ts";
@@ -150,6 +151,7 @@ export function workspace(
 	// The mirror first (its lock is always taken before the coordination file's), then the coordination rows.
 	const counts: PurgeCounts = inTransaction(mirror, () => {
 		recallVectors.purgeWorkspace(mirror, workspaceId, keep);
+		recordAnchors.purgeWorkspace(mirror, workspaceId, keep);
 		return {
 			...eraseMirror(mirror, ids()),
 			compaction_summaries: compactions.purgeWorkspace(mirror, workspaceId, keep),
@@ -160,12 +162,14 @@ export function workspace(
 		for (const [table, n] of Object.entries(eraseRows(db, erased))) counts[table] = n;
 		withoutAuditGuards(db, () => run(db, WORKSPACE, counts, workspaceId, kept));
 		counts.item_usage = itemMetrics.purgeWorkspace(db, workspaceId);
+		recordAnchors.purgeWorkspace(db, workspaceId);
 	});
 	for (const file of options.workspaceFiles ?? [])
 		inTransaction(file, () => {
 			for (const [table, n] of Object.entries(eraseRows(file, erased))) counts[table] = (counts[table] ?? 0) + n;
 			withoutAuditGuards(file, () => run(file, WORKSPACE.slice(0, -1), counts, workspaceId, kept));
 			counts.item_usage += itemMetrics.purgeWorkspace(file, workspaceId);
+			recordAnchors.purgeWorkspace(file, workspaceId);
 		});
 	return counts;
 }
@@ -233,6 +237,7 @@ export function all(db: DatabaseSync, mirror: DatabaseSync, options: PurgeOption
 	const keep = keptSessions(db, options);
 	const counts: PurgeCounts = inTransaction(mirror, () => {
 		recallVectors.keepOnly(mirror, keep);
+		recordAnchors.keepOnly(mirror, keep);
 		const removed = transcripts.keepOnly(mirror, keep);
 		return {
 			compaction_summaries: compactions.keepOnly(mirror, keep),
@@ -251,6 +256,7 @@ export function all(db: DatabaseSync, mirror: DatabaseSync, options: PurgeOption
 		counts.item_handoffs = itemHandoffs.clear(db);
 		counts.pressure_episodes = pressureEpisodes.clear(db);
 		counts.item_usage = itemMetrics.clear(db);
+		recordAnchors.keepOnly(db);
 	});
 	// A workspace file keeps its `workspaces` rows and lease links: they name no session there to check against.
 	for (const file of options.workspaceFiles ?? [])
@@ -259,6 +265,7 @@ export function all(db: DatabaseSync, mirror: DatabaseSync, options: PurgeOption
 			counts.item_handoffs += itemHandoffs.clear(file);
 			counts.pressure_episodes += pressureEpisodes.clear(file);
 			counts.item_usage += itemMetrics.clear(file);
+			recordAnchors.keepOnly(file);
 		});
 	return counts;
 }

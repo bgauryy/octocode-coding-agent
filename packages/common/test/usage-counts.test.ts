@@ -4,7 +4,17 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { promotedTools, usageCounts, UsageRecorder, usageSnapshot, type UsageGroup } from "../src/usage-counts.ts";
+import {
+	DEFAULT_TIER_THRESHOLDS,
+	DEMOTE_MIN_DAYS,
+	isDemoted,
+	PROMOTE_MIN_DECLARED,
+	promotedTools,
+	usageCounts,
+	UsageRecorder,
+	usageSnapshot,
+	type UsageGroup,
+} from "../src/usage-counts.ts";
 import { load, update } from "../src/usage-file.ts";
 
 const file = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "usage-counts-")), "tool-usage.json");
@@ -211,5 +221,28 @@ describe("usage file updates", () => {
 			fs.chmodSync(at, 0o600);
 		}
 		expect(fs.readFileSync(at, "utf8")).toBe(before);
+	});
+});
+
+describe("isDemoted", () => {
+	const idle = { declared: PROMOTE_MIN_DECLARED, called: 0, calledUndeclared: 0, loaded: 0, refused: 0, used: 0 };
+
+	it("requires both PROMOTE_MIN_DECLARED sessions and DEMOTE_MIN_DAYS days, even when previously demoted", () => {
+		expect(
+			isDemoted({ ...idle, declared: PROMOTE_MIN_DECLARED - 1 }, DEMOTE_MIN_DAYS, false, DEFAULT_TIER_THRESHOLDS),
+		).toBe(false);
+		expect(
+			isDemoted({ ...idle, declared: PROMOTE_MIN_DECLARED - 1 }, DEMOTE_MIN_DAYS, true, DEFAULT_TIER_THRESHOLDS),
+		).toBe(false);
+		expect(isDemoted(idle, DEMOTE_MIN_DAYS - 1, false, DEFAULT_TIER_THRESHOLDS)).toBe(false);
+		expect(isDemoted(idle, DEMOTE_MIN_DAYS - 1, true, DEFAULT_TIER_THRESHOLDS)).toBe(false);
+		expect(isDemoted(idle, DEMOTE_MIN_DAYS, false, DEFAULT_TIER_THRESHOLDS)).toBe(true);
+	});
+
+	it("keeps hysteresis between demoteMaxRate and PROMOTE_MIN_RATE, and disables demotion when demoteMaxRate <= 0", () => {
+		const middle = { declared: 20, called: 1, calledUndeclared: 0, loaded: 0, refused: 0, used: 1 }; // 5%
+		expect(isDemoted(middle, DEMOTE_MIN_DAYS, false, DEFAULT_TIER_THRESHOLDS)).toBe(false);
+		expect(isDemoted(middle, DEMOTE_MIN_DAYS, true, DEFAULT_TIER_THRESHOLDS)).toBe(true);
+		expect(isDemoted(idle, DEMOTE_MIN_DAYS, true, { ...DEFAULT_TIER_THRESHOLDS, demoteMaxRate: 0 })).toBe(false);
 	});
 });

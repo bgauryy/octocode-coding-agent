@@ -1,4 +1,8 @@
-import type { ScrollViewScrollbar, TerminalCapabilities, WheelScrollLines } from "@octocodeai/octocode-tui";
+import type {
+	ScrollViewScrollbar,
+	TerminalCapabilities,
+	WheelScrollLines,
+} from "@octocodeai/octocode-common/terminal-types";
 import { SETTINGS_DEFAULTS } from "../../settings-defaults.ts";
 import type { FullscreenExitOutput, MermaidRenderingMode, TuiMode, WarningSettings } from "../../settings-schema.ts";
 import type { DisplaySettingsApi } from "../api/display.ts";

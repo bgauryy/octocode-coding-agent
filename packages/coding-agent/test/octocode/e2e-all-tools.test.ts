@@ -414,9 +414,9 @@ const NATIVE: Record<string, { ok: Case[]; fail: Case[] }> = {
 		fail: [answers(call("models", { ability: "nonsense" }), 'Validation failed for tool "models"', "ability")],
 	},
 	compact: {
-		// The success needs a full context, so it has its own run below.
+		// The success needs its own run below so it does not compact this shared multi-tool transcript.
 		ok: [],
-		fail: [answers(call("compact"), "Compaction refused", "under 90%")],
+		fail: [answers(call("compact", { focus: "x".repeat(16_001) }), "Compaction refused", "over the limit of 16000")],
 	},
 	agent: {
 		ok: [

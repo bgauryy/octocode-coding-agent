@@ -90,6 +90,7 @@ export function weakTiers(routing: Routing, profiles: Iterable<AgentProfile>): W
 			thinking,
 			configured,
 			billing,
+			noReasoningUpgrade: true,
 		});
 		const setting = "setting" in route ? route.setting : undefined;
 		const tier = MODEL_TIERS.find((candidate) => settingKey(candidate) === setting);

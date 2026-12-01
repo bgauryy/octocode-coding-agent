@@ -8,7 +8,8 @@ import { indexBacklog } from "../src/app/model/backlog.ts";
 
 const { warnings, live } = vi.hoisted(() => {
 	const warnings = vi.fn();
-	return { warnings, live: { api: { warnings }, session: undefined as unknown } };
+	const live: { api: { warnings: typeof warnings }; session: unknown } = { api: { warnings }, session: undefined };
+	return { warnings, live };
 });
 vi.mock("../src/app/live/session.tsx", () => ({ useLive: () => live }));
 const index = indexBacklog({ repo: "r", generatedAt: 0, states: [], idleMs: 1, items: [] });
@@ -50,7 +51,10 @@ it("groups entries by severity with detail and a copyable fix, and hides resolve
 	expect(screen.getByRole("region", { name: "Warnings" })).toHaveTextContent("line one");
 	expect(screen.getByText("/mcp")).toBeInTheDocument();
 	expect(screen.getByRole("button", { name: "Copy /mcp" })).toBeInTheDocument();
-	expect(screen.getByRole("link", { name: "https://example.test/fix" })).toHaveAttribute("href", "https://example.test/fix");
+	expect(screen.getByRole("link", { name: "https://example.test/fix" })).toHaveAttribute(
+		"href",
+		"https://example.test/fix",
+	);
 	expect(screen.queryByText(/Title gone/)).not.toBeInTheDocument();
 	expect(screen.getByText(/Show\s+resolved \(1\)/)).toBeInTheDocument();
 });

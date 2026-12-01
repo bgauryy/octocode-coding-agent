@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Container, GLYPH } from "@octocodeai/octocode-tui";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { getWarningRegistry } from "../src/core/application/index.ts";
 import type { AgentSession } from "../src/core/agent-session.ts";
 import { createSessionFromServices } from "../src/core/agent-session/create-session.ts";
 import { AuthStorage } from "../src/core/auth-storage.ts";
@@ -127,7 +128,10 @@ describe("interactive start", () => {
 		harness = await createHarness();
 		const { showSelector, showWarning, getUserInput } = start(harness.session);
 		await vi.waitFor(() => expect(getUserInput).toHaveBeenCalled());
-		expect(showWarning).toHaveBeenCalledWith(WARNING);
+		expect(getWarningRegistry().list()).toContainEqual(
+			expect.objectContaining({ id: "routing:saved-default", title: WARNING, fix: { command: "/providers" } }),
+		);
+		expect(showWarning).not.toHaveBeenCalled();
 		expect(showSelector).not.toHaveBeenCalled();
 	});
 });

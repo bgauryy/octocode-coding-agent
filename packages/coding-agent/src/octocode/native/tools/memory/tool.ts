@@ -221,7 +221,7 @@ export function createMemoryTool(
 					if (!params.id) throw new Error("get needs id.");
 					const note = parseNoteId(params.id);
 					if (note !== undefined) return getNote(ctx, note);
-					return textResult<MemoryDetails>(await getMemory(store, params.id), { mode: "get", hits: 1 });
+					return textResult<MemoryDetails>(await getMemory(store, params.id, ctx.cwd), { mode: "get", hits: 1 });
 				}
 				case "search":
 				case "list": {
@@ -236,7 +236,7 @@ export function createMemoryTool(
 					}
 					// With scope all (the default) the session's notes come first on the first page.
 					const notes = (params.scope ?? "all") === "all" && !params.cursor ? readNotes(ctx, params) : undefined;
-					const read = await readMemories(store, { ...params, scope: params.scope ?? "all", op }, signal);
+					const read = await readMemories(store, { ...params, scope: params.scope ?? "all", op }, signal, ctx.cwd);
 					const more = read.cursor
 						? `\n\nMore memories remain. Continue with cursor ${read.cursor} and the same query, keywords and scope.`
 						: "";

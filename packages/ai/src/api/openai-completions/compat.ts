@@ -35,6 +35,7 @@ function detectCompat(model: Model<"openai-completions">): ResolvedOpenAIComplet
 	const isDeveloperRoleHost = quirks.developerRole === true;
 	// Other explicit-marker models (OpenRouter's Alibaba ids) declare `cacheControlFormat` in their catalog compat.
 	const cacheControlFormat = markersApplyTo(cache, model.id) ? "anthropic" : undefined;
+	const effectiveCacheControlFormat = model.compat?.cacheControlFormat ?? cacheControlFormat;
 
 	return {
 		supportsStore: !isNonStandard,
@@ -69,9 +70,12 @@ function detectCompat(model: Model<"openai-completions">): ResolvedOpenAIComplet
 		// OpenAI lists (the catalog sets the flag for them); Chat Completions has no 12h tier for GPT-5.6 and later.
 		supportsLongCacheRetention:
 			cache.noLongRetention === "always" ||
-			(cache.noLongRetention === "unlessMarkers" && cacheControlFormat !== "anthropic")
+			(cache.noLongRetention === "unlessMarkers" && effectiveCacheControlFormat !== "anthropic")
 				? false
-				: true,
+				: effectiveCacheControlFormat === "anthropic" && cache.longRetention !== undefined
+					? cache.longRetention === true ||
+						cache.longRetention.modelPrefixes.some((prefix) => model.id.startsWith(prefix))
+					: true,
 		toolSchemaFlavor: quirks.moonshotToolSchema || isMoonshotModelId(model.id) ? "moonshot" : undefined,
 	};
 }

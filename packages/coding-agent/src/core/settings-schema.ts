@@ -8,6 +8,7 @@ import { LeanPromptSchema } from "./settings-schema/lean-prompt.ts";
 import { ModelAvailabilitySettingsProperties } from "./settings-schema/model-availability.ts";
 import { ExternalModelsSettingsProperties } from "./settings-schema/external-models.ts";
 import { BacklogSettingsSchema } from "./settings-schema/backlog.ts";
+import { TeamSettingsSchema } from "./settings-schema/team.ts";
 import { RetentionSettingsSchema } from "./settings-schema/retention.ts";
 import { SessionApiTurnPermissionSchema } from "./settings-schema/session-api.ts";
 import { LimitsSchema } from "./settings-schema/limits.ts";
@@ -369,6 +370,7 @@ export const SettingsSchema = Type.Object(
 		cacheWarming: Type.Optional(CacheWarmingSchema),
 		retention: Type.Optional(RetentionSettingsSchema),
 		backlog: Type.Optional(BacklogSettingsSchema),
+		team: Type.Optional(TeamSettingsSchema),
 		subagents: Type.Optional(SubagentSettingsSchema),
 		limits: Type.Optional(LimitsSchema),
 		optimizePrompts: Type.Optional(OptimizePromptsSchema),

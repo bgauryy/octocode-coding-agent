@@ -2,6 +2,7 @@ import { renderPrompt } from "../../core/prompt-template.ts";
 import { USER_AUTHOR } from "../../../../db/src/api.ts";
 import { harnessSource, sourcedText } from "../events/source.ts";
 import { clipText, contentText } from "../shared/util.ts";
+import { type AnchorCheckBudget, extractQueryPathTokens, formatAnchorTags, newAnchorCheckBudget } from "./anchors.ts";
 import { isCandidate } from "./file/candidate-tags.ts";
 import { NOTE_CHARS, pinnedBudget, totalBudget } from "./limits.ts";
 import { clearsFloor, MAX_QUERY_TERMS, memoryLabel, stem, terms } from "./query.ts";
@@ -226,9 +227,13 @@ export function selectInjection(
 		now?: number;
 		/** The model's context window in tokens: the budgets grow with it (`limits.ts`); the line cut does not. */
 		contextWindow?: number;
+		/** Workspace root for verifying file anchors on injected memories. */
+		cwd?: string;
 	},
 ): Injection | undefined {
 	const now = options.now ?? Date.now();
+	const rootCwd = store.cwd ?? options.cwd;
+	const anchorBudget = newAnchorCheckBudget();
 	const lines: string[] = [];
 	const ids: number[] = [];
 	const updated: number[] = [];
@@ -241,9 +246,10 @@ export function selectInjection(
 	// The whole message counts toward `TOTAL_BUDGET`: the header, each line and its newline, and the held-back note.
 	let used = header.length;
 	let pinnedUsed = 0;
-	const take = (memory: Memory, pinned: boolean): boolean => {
+	const take = (memory: Memory, pinned: boolean, preloadedSources?: readonly string[]): boolean => {
 		if (options.seen.has(memory.id) || ids.includes(memory.id)) return false;
-		const line = injectedLine(memory, now, lineMax);
+		const anchors = preloadedSources ?? memory.sources ?? store.sourcesOf(memory);
+		const line = injectedLine(memory, now, lineMax, anchors, rootCwd, anchorBudget);
 		if (used + line.length + 1 > totalMax) return false;
 		if (pinned && pinnedUsed + line.length + 1 > pinnedMax) return false;
 		lines.push(line);
@@ -264,20 +270,33 @@ export function selectInjection(
 			exclude: options.seen,
 			...(options.pinnedKind ? { kind: options.pinnedKind } : {}),
 		};
-		for (const memory of store.list(options.scope, PINNED_WINDOW, unseen)) take(memory, true);
+		const pinnedList = store.list(options.scope, PINNED_WINDOW, unseen);
+		const pinnedSources =
+			typeof store.sourcesByMemories === "function" ? store.sourcesByMemories(pinnedList) : new Map<number, string[]>();
+		for (const memory of pinnedList) take(memory, true, pinnedSources.get(memory.id) ?? []);
 		heldBack = store.count(options.scope, unseen) - ids.length;
 	}
 	const note =
 		heldBack > 0 ? [renderPrompt("notices/memory-held-back.md", { count: heldBack, several: heldBack !== 1 })] : [];
 	for (const line of note) used += line.length + 1;
 	const words = terms(options.query, MAX_QUERY_TERMS, MIN_TERM_LENGTH);
+	const pathTokens = extractQueryPathTokens(options.query);
 	const stems = new Set(words.map(stem));
 	const found =
-		words.length > 0
-			? store.search(words.join(" "), options.scope, options.topK * SEARCH_WINDOW, new Set([...options.seen, ...ids]))
+		words.length > 0 || pathTokens.length > 0
+			? pathTokens.length > 0
+				? store.search(
+						words.join(" "),
+						options.scope,
+						options.topK * SEARCH_WINDOW,
+						new Set([...options.seen, ...ids]),
+						now,
+						options.query,
+					)
+				: store.search(words.join(" "), options.scope, options.topK * SEARCH_WINDOW, new Set([...options.seen, ...ids]))
 			: [];
 	// A queued lesson candidate is checkpoint detail waiting for a pass, not a saved note (`file/candidate-tags.ts`).
-	const hits = found.filter((hit) => !isCandidate(hit) && clearsFloor(hit, stems));
+	const hits = found.filter((hit) => !isCandidate(hit) && (hit.anchorMatched || clearsFloor(hit, stems)));
 	const best = hits[0]?.score ?? 0;
 	let added = 0;
 	for (const hit of hits) {
@@ -301,9 +320,18 @@ export function selectInjection(
  * the title and the body, each as one JSON string. The quotes and escapes keep either from ending its line, imitating
  * another entry or reading as a directive. A body that does not fit is cut and ends with the call that reads it whole.
  */
-function injectedLine(memory: Memory, now: number, lineMax: number): string {
+function injectedLine(
+	memory: Memory,
+	now: number,
+	lineMax: number,
+	anchors: readonly string[] = [],
+	cwd?: string,
+	budget?: AnchorCheckBudget,
+): string {
 	const prefix = `${memoryLabel(memory.id)} (${memoryTags(memory, now)})${memory.author === USER_AUTHOR ? "" : " (agent-written)"} `;
-	return quotedLine(prefix, memory.title, memory.body, memoryGetCall(memory.id), lineMax);
+	const tags = formatAnchorTags(anchors, cwd, budget);
+	const suffix = tags ? ` ${tags}` : "";
+	return quotedLine(prefix, memory.title, memory.body, memoryGetCall(memory.id), lineMax, suffix);
 }
 
 /** `prefix`, then the title and the body as JSON strings on one line within `lineMax`; a longer one ends with `pointer`, the call that reads it whole. */
@@ -313,19 +341,21 @@ export function quotedLine(
 	rawBody: string,
 	call: string,
 	lineMax = NOTE_CHARS,
+	suffix = "",
 ): string {
 	const flat = (text: string) => text.replace(/\s+/g, " ").trim();
 	const title = flat(rawTitle);
 	const head = `${prefix}${JSON.stringify(title)}`;
 	const body = flat(rawBody);
-	const line = `${head}${body ? ` — ${JSON.stringify(body)}` : ""}`;
+	const line = `${head}${body ? ` — ${JSON.stringify(body)}` : ""}${suffix}`;
 	if (line.length <= lineMax) return line;
 	const pointer = ` (${call})`;
-	const room = lineMax - prefix.length - pointer.length;
+	const tail = suffix.length + pointer.length + prefix.length < lineMax - 16 ? `${suffix}${pointer}` : pointer;
+	const room = lineMax - prefix.length - tail.length;
 	// Leave room for the body when an oversized title competes with it. The stored memory stays whole.
 	const quotedTitle = boundedQuote(title, body ? room - BODY_RESERVE - 3 : room);
 	const quotedBody = body ? ` — ${boundedQuote(body, room - quotedTitle.length - 3)}` : "";
-	return `${prefix}${quotedTitle}${quotedBody}${pointer}`;
+	return `${prefix}${quotedTitle}${quotedBody}${tail}`;
 }
 
 /** Clip the text before quoting, counting JSON escapes too, while preserving complete quotes and code points. */

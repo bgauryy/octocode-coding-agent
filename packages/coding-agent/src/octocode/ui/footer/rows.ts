@@ -1,4 +1,4 @@
-import { truncateToWidth, wrapTextWithAnsi } from "@octocodeai/octocode-tui/text";
+import { truncateToWidth, wrapTextWithAnsi } from "@octocodeai/octocode-tui";
 import { styledLine } from "@octocodeai/octocode-common/sanitize";
 import type { StatusEntry } from "../../../core/footer-data-provider.ts";
 import { activityMark, activityWord, paintStatus } from "../../../theme/status.ts";

@@ -63,6 +63,7 @@ export function anthropicSdkInput(
 					? { type: "enabled", budgetTokens: nonZeroOr(1024, options.thinkingBudgetTokens) }
 					: undefined;
 	const choice = options.toolChoice;
+	const defaultManagedEffort = model.defaultEffort ?? "high";
 	const events = anthropicSdkEvents(model, options, longCache);
 	return {
 		messages,
@@ -70,7 +71,7 @@ export function anthropicSdkInput(
 		providerOptions: {
 			anthropic: {
 				...(thinking ? { thinking } : {}),
-				...(managed ? { effort: "high" } : thinks && options.effort ? { effort: options.effort } : {}),
+				...(managed ? { effort: defaultManagedEffort } : thinks && options.effort ? { effort: options.effort } : {}),
 				...(betweenTools && options.effort && options.effort !== "xhigh" && options.effort !== "max"
 					? { effort: options.effort }
 					: {}),

@@ -35,16 +35,15 @@ export function registerWebCommands(
 		...(options.boardChanged ? { boardChanged: options.boardChanged } : {}),
 	});
 	const openDaemon = daemonOpener(attach, { window: () => api.settings.get().web?.window ?? "app" });
-	const web = webCommand(
-		options.openWorkspace,
-		openDaemon,
-		async () => {
-			setItemDaemonOrigin(undefined);
-			return stopWebDaemon();
-		},
-	);
+	const web = webCommand(options.openWorkspace, openDaemon, async () => {
+		setItemDaemonOrigin(undefined);
+		return stopWebDaemon();
+	});
 	options.commands.add("web", web);
-	options.commands.add("warnings", warningsCommand(openDaemon, () => getWarningRegistry().list()));
+	options.commands.add(
+		"warnings",
+		warningsCommand(openDaemon, () => getWarningRegistry().list()),
+	);
 	// A click on a drawn backlog id in fullscreen mode runs `/web item <id>` on this session.
 	let context: FeatureContext | undefined;
 	api.bus.on("session_start", (_event, ctx) => {

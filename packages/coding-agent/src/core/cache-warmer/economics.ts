@@ -1,4 +1,5 @@
 import {
+	activeRates,
 	type Api,
 	calculateCost,
 	type Context,
@@ -82,6 +83,7 @@ export function getPromptCacheLifetime(
 	// Adapters with Anthropic-style markers send long history behind short instructions at the short lifetime; that is
 	// the safe lifetime to plan with for any provider.
 	const { mechanism, lifetimes, longInstructionsOnly } = resolveModelCapabilities(model, options?.env).cache;
+	if (mechanism === "none") return undefined;
 	// A marker adapter also sends long history at the short lifetime where the endpoint has no long tier, and OpenAI
 	// explicit mode keeps the history on the request's short TTL (its long tier is for instruction breakpoints).
 	const azureExplicit = model.api === "azure-openai-responses" && azureSupportsExplicitPromptCacheMode(model);
@@ -191,6 +193,10 @@ export function price(model: Model<Api>, tokens: CostTokens): number {
 	return calculateCost(model, { ...createEmptyUsage(), ...tokens }).total;
 }
 
+export function cacheReadPrice(model: Model<Api>, tokens: CostTokens): number {
+	return calculateCost(model, { ...createEmptyUsage(), ...tokens }).cacheRead;
+}
+
 /** Price a whole request that writes a prefix. With no separate write rate at that context tier, bill it as input. */
 export function priceWithCacheRewrite(
 	model: Model<Api>,
@@ -201,8 +207,18 @@ export function priceWithCacheRewrite(
 	if (rewrite <= 0) return price(model, tokens);
 	const cacheWrite = (tokens.cacheWrite ?? 0) + rewrite;
 	const long = writeTier === "1h" ? { cacheWrite1h: rewrite } : writeTier === "12h" ? { cacheWrite12h: rewrite } : {};
+	const promptSize = (tokens.input ?? 0) + (tokens.cacheRead ?? 0) + cacheWrite;
+	const base = activeRates(model.cost);
+	let rates: { input: number; cacheWrite: number } = base;
+	let matchedThreshold = -1;
+	for (const tier of base.tiers ?? []) {
+		if (promptSize > tier.inputTokensAbove && tier.inputTokensAbove > matchedThreshold) {
+			rates = tier;
+			matchedThreshold = tier.inputTokensAbove;
+		}
+	}
 	const cost = calculateCost(model, { ...createEmptyUsage(), ...tokens, cacheWrite, ...long });
-	return cost.cacheWrite > 0
+	return rates.cacheWrite >= rates.input && cost.cacheWrite > 0
 		? cost.total
 		: price(model, { ...tokens, input: (tokens.input ?? 0) + cacheWrite, cacheWrite: 0 });
 }

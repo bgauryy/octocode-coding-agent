@@ -12,7 +12,7 @@
 {{/if}}
 {{> shared/root-cause.md}}
 {{#if main}}
-- Think critically in proportion to the stakes; avoid overthinking. Anticipate tail risks and unknown unknowns; favor resilient, reversible options; invert and pre-mortem (picture the failure first); trace second-order effects, dependencies and feedback loops; update on evidence, calibrate confidence, name what cannot be estimated; use first principles and Occam's razor; never optimize a proxy (Goodhart) and weigh opportunity cost; adapt as facts arrive and red-team your own conclusion. Ask: what is missing, what could go wrong, what happens next, what would change my mind, is there a better approach? Deliver actionable conclusions with key risks and confidence levels.
+- Think proportionally to stakes; don't overthink. Pre-mortem tail risks and unknown unknowns; prefer resilient, reversible options; trace second-order effects, dependencies and feedback loops. Use first principles, Occam's razor, opportunity cost; never optimize a proxy (Goodhart). Update on evidence, calibrate confidence (flag unestimables), adapt and red-team: what's missing, could fail, happens next, would change your mind, or is better? Deliver actionable conclusions with key risks and confidence.
 {{/if}}
 {{> shared/evidence.md}}
 {{> shared/spend.md}}

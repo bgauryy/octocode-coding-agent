@@ -1,5 +1,6 @@
 import { INSTRUCTION_CACHE_RETENTION_ENV } from "@octocodeai/octocode-ai/utils/cache-policy";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { getPromptCacheTtlMs } from "../../src/core/cache-warmer/economics.ts";
 import type { FeatureSetup } from "../../src/core/features/index.ts";
 import {
 	INFERRED_CACHE_TTL_SECONDS,
@@ -125,6 +126,19 @@ describe("request size", () => {
 		};
 		expect(lifetimes.of(route, { AWS_BEDROCK_FORCE_CACHE: "0" })).toBeUndefined();
 		expect(lifetimes.of(route, { AWS_BEDROCK_FORCE_CACHE: "1" })).toEqual({ short: 300, long: 300 });
+	});
+
+	it("returns undefined for mechanism 'none' models even with declared promptCache, matching getPromptCacheTtlMs", () => {
+		const lifetimes = new PromptCacheLifetimes();
+		const uncached = {
+			id: "custom-no-cache",
+			provider: "custom",
+			api: "openai-codex-responses" as const,
+			promptCache: { short: 300, long: 3600 },
+		};
+		expect(getPromptCacheTtlMs(uncached as never, { cacheRetention: "short" })).toBeUndefined();
+		expect(getPromptCacheTtlMs(uncached as never, { cacheRetention: "long" })).toBeUndefined();
+		expect(lifetimes.of(uncached)).toBeUndefined();
 	});
 
 	it("counts what the provider is sent: text, thinking with its signature, tool-call arguments and images", () => {

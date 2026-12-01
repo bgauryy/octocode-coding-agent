@@ -56,7 +56,7 @@ export function calculateCost(model: AnyModel, usage: Usage, now: Date | number 
 
 	// Long writes are disjoint subsets of the aggregate, never additional tokens. A model without a cache-write rate
 	// charges no write premium (OpenAI before explicit caching), so its long writes cost what its short writes cost.
-	const premium = rates.cacheWrite > 0;
+	const premium = rates.cacheWrite >= rates.input && rates.input > 0;
 	const longRate = premium ? rates.input * CACHE_WRITE_1H_INPUT_MULTIPLIER : rates.cacheWrite;
 	const extendedRate = premium ? rates.input * CACHE_WRITE_12H_INPUT_MULTIPLIER : rates.cacheWrite;
 	const longWrite = usage.cacheWrite1h ?? 0;

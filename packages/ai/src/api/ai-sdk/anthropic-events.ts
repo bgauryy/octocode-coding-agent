@@ -105,11 +105,14 @@ export function anthropicSdkEvents(
 	return (part, output, stream) => {
 		if (part.type === "start") {
 			if (options.thinkingBudgetReduction) output.thinkingBudget = options.thinkingBudgetReduction;
+			const betweenTools =
+				model.reasoning && options.thinkingEnabled === false && model.compat?.offThinkingType === "between_tools";
 			if (
 				model.compat?.supportsMidConvoEffort &&
+				!betweenTools &&
 				!(options.thinkingEnabled === false && model.thinkingLevelMap?.off !== null)
 			)
-				output.providerThinkingLevel = options.effort ?? "high";
+				output.providerThinkingLevel = options.effort ?? model.defaultEffort ?? "high";
 		}
 		if (part.type === "raw") {
 			const raw = part.rawValue as Raw;

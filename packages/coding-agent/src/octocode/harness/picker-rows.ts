@@ -1,4 +1,4 @@
-import { wrapTextWithAnsi } from "@octocodeai/octocode-tui/text";
+import { wrapTextWithAnsi } from "@octocodeai/octocode-tui";
 import { sanitizeTerminalText } from "@octocodeai/octocode-common/sanitize";
 import { blockedReason, type SwitchScope } from "../../core/extensibility/switch.ts";
 import type { Theme } from "../../theme/theme.ts";

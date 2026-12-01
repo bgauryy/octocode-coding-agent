@@ -79,6 +79,6 @@ export function panelState({ member, doneAt, end, need }: PanelEntry, now: numbe
 	return shownWorking(member, now) ? { state: "running", label: "working" } : { state: "pending", label: "idle" };
 }
 
-/** The mark in front of an agent's row: its light (`paintAgentLight`), pulsing while it works. */
+/** The mark in front of an agent's row: its unified state light (`paintAgentLight`). */
 export const panelMark = (theme: Theme, state: PanelState, now: number = Date.now()): string =>
 	paintAgentLight(theme, state.state, now);

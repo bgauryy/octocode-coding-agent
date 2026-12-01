@@ -238,6 +238,10 @@ export class CodemodeExecutors {
 		const { command, prefix } = getCliInvocation();
 		const script = ["exec", ...[command, ...prefix, EXECUTOR_COMMAND].map(shellWord)].join(" ");
 		const launch = await executorSandboxLaunch(script, this.workspace, readableFolders(command, prefix, this.wasm));
+		if (this.closed) {
+			launch.release();
+			throw new Error("the session ended");
+		}
 		let child: ChildProcessWithoutNullStreams;
 		try {
 			child = spawn(launch.file, launch.args, {
@@ -257,14 +261,24 @@ export class CodemodeExecutors {
 			this.all.delete(executor);
 			this.wake();
 		});
-		await executor.ready;
+		try {
+			await executor.ready;
+		} catch (error) {
+			executor.kill("failed to start");
+			throw error;
+		}
+		if (this.closed) {
+			executor.kill("the session ended");
+			throw new Error("the session ended");
+		}
 		return executor;
 	}
 
-	private async acquire(): Promise<{ executor: Executor; startMs: number }> {
+	private async acquire(signal?: AbortSignal): Promise<{ executor: Executor; startMs: number }> {
 		const asked = performance.now();
 		for (;;) {
 			if (this.closed) throw new Error("the session ended");
+			signal?.throwIfAborted();
 			const executor = this.idle.pop();
 			if (executor) {
 				clearTimeout(executor.idleTimer);
@@ -272,7 +286,19 @@ export class CodemodeExecutors {
 				continue;
 			}
 			if (this.all.size + this.starting < MAX_EXECUTORS) break;
-			await new Promise<void>((resolve) => this.waiting.push(resolve));
+			await new Promise<void>((resolve, reject) => {
+				const onAbort = () => {
+					const at = this.waiting.indexOf(waiter);
+					if (at >= 0) this.waiting.splice(at, 1);
+					reject(signal?.reason ?? new Error("the script was cancelled"));
+				};
+				const waiter = () => {
+					signal?.removeEventListener("abort", onAbort);
+					resolve();
+				};
+				this.waiting.push(waiter);
+				signal?.addEventListener("abort", onAbort, { once: true });
+			});
 		}
 		this.starting++;
 		try {
@@ -290,7 +316,7 @@ export class CodemodeExecutors {
 	): Promise<CodemodeOutcome> {
 		if (this.closed) throw new Error("the session ended");
 		signal?.throwIfAborted();
-		const { executor, startMs } = await this.acquire();
+		const { executor, startMs } = await this.acquire(signal);
 		// Cancelled while the executor started: the script must not run. The executor is ready for the next one.
 		if (signal?.aborted) {
 			this.release(executor);

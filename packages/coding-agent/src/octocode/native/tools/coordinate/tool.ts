@@ -204,20 +204,20 @@ function registerCoordinateTool(
 			label: "Coordinate",
 			promptSnippet: renderPrompt("tools/coordinate/snippet.md"),
 			description:
-				"List teammates and reserve files. Reservations block conflicting edits and bash writes to reserved paths; scripts and other editors ignore them. Agents in every git worktree are one team (marked `· worktree <folder>`); reservations, `changes` and scratch are per worktree.",
+				"List teammates and reserve files (blocks conflicting edits and parsed bash writes; scripts/editors ignore). All git worktrees share a team (`· worktree <dir>`); locks, `changes`, scratch are per worktree.",
 			promptGuidelines: renderPrompt("tools/coordinate/guidelines.md", { readOnly: readOnlyRole() })
 				.split("\n")
 				.filter(Boolean),
 			parameters: Type.Object({
 				action: StringEnum(actions, {
 					description:
-						"list: agents, held paths; " +
-						(canStop ? "join: set your goal; leave: unregister; " : "") +
-						"lock: reserve paths; unlock: release (none: all); " +
+						"list: team/locks; " +
+						(canStop ? "join: set goal; leave: unregister; " : "") +
+						"lock: reserve; unlock: release (none: all); " +
 						(canStop
-							? "stop: kill your background child; merge: land an isolated child's or a linked worktree's branch (asks user); discard: delete an isolated child's unmerged change (asks user); grant: more requests for your child; "
+							? "stop: kill child; merge: land child/worktree branch (asks user); discard: drop child change (asks user); grant: add child requests; "
 							: "") +
-						"changes: recent file changes",
+						"changes: recent edits",
 				}),
 				...(canStop
 					? {

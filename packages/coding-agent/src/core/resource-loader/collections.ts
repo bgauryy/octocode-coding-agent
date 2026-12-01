@@ -1,6 +1,6 @@
 import { existsSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { detectCapabilities, getTerminalColorMode } from "@octocodeai/octocode-tui";
+import { detectCapabilities, getTerminalColorMode } from "@octocodeai/octocode-common/terminal-capabilities";
 import type { Theme } from "../../theme/theme.ts";
 import { canonicalizePath, isLocalPath } from "@octocodeai/octocode-common/paths";
 import type { ResourceDiagnostic } from "../diagnostics.ts";

@@ -36,7 +36,8 @@ export interface OpenAIResponsesCacheFields {
 type CacheCompat = Pick<
 	Required<OpenAIResponsesCompat>,
 	"supportsExplicitPromptCacheMode" | "supportsLongCacheRetention"
->;
+> &
+	Pick<OpenAIResponsesCompat, "supportsInstructionBreakpoints">;
 
 function toTtl(retention: CacheRetention, compat: CacheCompat): OpenAIPromptCacheTtl {
 	const { ttl } = CACHE_PROFILES.openaiExplicit;
