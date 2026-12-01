@@ -469,6 +469,31 @@ describe("FeatureHost", () => {
 			expect(errors).toMatchObject([{ event: "user_bash", error: "Routing failed" }]);
 		});
 
+		it("fails closed and reports an error when a tool_call gate handler throws", async () => {
+			const extCode = `
+				export default function(api) {
+					api.bus.on("tool_call", async () => {
+						throw new Error("Permission gate crashed");
+					});
+				}
+			`;
+			fs.writeFileSync(path.join(featuresDir, "tool-gate-throws.ts"), extCode);
+
+			const result = await discoverAndLoadFeatures([], tempDir, tempDir);
+			const runner = new FeatureHost(result.features, result.runtime, tempDir, sessionManager, modelRegistry);
+			const errors: Array<{ event: string; error: string }> = [];
+			runner.onError((error) => errors.push(error));
+
+			const verdict = await runner.emitToolCall({
+				type: "tool_call",
+				toolCallId: "tc-1",
+				toolName: "bash",
+				input: { command: "echo hi" },
+			});
+			expect(verdict).toEqual({ block: true, reason: "Permission gate crashed" });
+			expect(errors).toMatchObject([{ event: "tool_call", error: "Permission gate crashed" }]);
+		});
+
 		it.each([
 			["an empty object", "{}"],
 			["null operations", "{ operations: null }"],

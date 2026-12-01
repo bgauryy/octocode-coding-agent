@@ -675,7 +675,10 @@ describe("Agent", () => {
 
 	it("emits agent_end once and adds no error message when a listener fails on agent_end", async () => {
 		const ends: AgentEvent[] = [];
+		const reported: string[] = [];
+		let secondListenerSawEnd = false;
 		const agent = new Agent({
+			onListenerError: (message) => reported.push(message),
 			streamFn: () => {
 				const stream = createAssistantMessageEventStream();
 				queueMicrotask(() => stream.push({ type: "done", reason: "stop", message: createAssistantMessage("hi") }));
@@ -687,8 +690,13 @@ describe("Agent", () => {
 			ends.push(event);
 			if (ends.length === 1) throw new Error("listener failed");
 		});
+		agent.subscribe((event) => {
+			if (event.type === "agent_end") secondListenerSawEnd = true;
+		});
 		await agent.prompt("hello");
 		expect(ends).toHaveLength(1);
+		expect(secondListenerSawEnd).toBe(true);
+		expect(reported).toEqual(["Agent event listener error (agent_end): Error: listener failed"]);
 		expect(agent.state.messages.at(-1)).toMatchObject({ role: "assistant", stopReason: "stop" });
 		expect(agent.state.errorMessage).toBe("listener failed");
 	});

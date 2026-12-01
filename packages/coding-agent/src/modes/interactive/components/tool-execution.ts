@@ -101,15 +101,11 @@ export class ToolExecutionComponent extends Container {
 		this.outputPad = options.outputPad ?? 1;
 		this.ui = ui;
 		this.cwd = cwd;
-
 		this.addChild(new Spacer(1));
-
 		// Both shell variants exist up front; the band starts at the header row and ends at the last body row.
 		this.contentBox = new Box(1, 0, (text: string) => toolBand("pending", text));
 		this.selfRenderContainer = new Container();
-
 		this.addChild(this.getRenderShell() === "self" ? this.selfRenderContainer : this.contentBox);
-
 		this.updateDisplay();
 	}
 

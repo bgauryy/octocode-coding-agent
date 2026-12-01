@@ -239,7 +239,7 @@ export function search(db: DatabaseSync, query: VectorQuery): VectorHit[] {
 		const row = getPayload.get(query.workspace, winner.store, winner.key, query.model) as
 			| { payload: string }
 			| undefined;
-		if (row) hits.push({ ...winner, payload: String(row.payload) });
+		if (row) hits.push({ ...winner, payload: row.payload });
 	}
 	return hits;
 }

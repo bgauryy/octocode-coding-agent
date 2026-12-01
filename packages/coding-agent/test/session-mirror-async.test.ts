@@ -50,11 +50,12 @@ describe("database mirror failures", () => {
 		const session = SessionManager.create(cwd);
 		session.appendMessage({ role: "user", content: "before", timestamp: Date.now() });
 		expect(await sessionMirrorSettled()).toBe(true);
+		const mirrorFile = sharedAgentDb().mirrorFile;
 		const holder = spawn(
 			process.execPath,
 			[
 				"-e",
-				`const { DatabaseSync } = require("node:sqlite"); const db = new DatabaseSync(${JSON.stringify(dbFile)});
+				`const { DatabaseSync } = require("node:sqlite"); const db = new DatabaseSync(${JSON.stringify(mirrorFile)});
 				 db.exec("BEGIN IMMEDIATE"); process.stdout.write("held\\n"); setTimeout(() => db.exec("COMMIT"), 1000);`,
 			],
 			{ stdio: ["ignore", "pipe", "inherit"] },
@@ -89,11 +90,12 @@ describe("database mirror failures", () => {
 		const session = SessionManager.create(cwd);
 		session.appendMessage({ role: "user", content: "first", timestamp: Date.now() });
 		expect(await sessionMirrorSettled()).toBe(true);
+		const mirrorFile = sharedAgentDb().mirrorFile;
 		const holder = spawn(
 			process.execPath,
 			[
 				"-e",
-				`const { DatabaseSync } = require("node:sqlite"); const db = new DatabaseSync(${JSON.stringify(dbFile)});
+				`const { DatabaseSync } = require("node:sqlite"); const db = new DatabaseSync(${JSON.stringify(mirrorFile)});
 				 db.exec("BEGIN IMMEDIATE"); process.stdout.write("held\\n"); setTimeout(() => db.exec("COMMIT"), 500);`,
 			],
 			{ stdio: ["ignore", "pipe", "inherit"] },

@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it } from "vitest";
-import { DiffView } from "../src/app/live/DiffView.tsx";
+import { DIFF_MAX_ROWS, DiffView } from "../src/app/live/DiffView.tsx";
 
 it("counts lines beginning with double signs as changes inside unified diff hunks", () => {
 	render(
@@ -34,4 +34,20 @@ it("keeps multiple sequential edits to the same file visible", () => {
 	expect(screen.getAllByRole("figure")).toHaveLength(2);
 	expect(screen.getByText("+second")).toBeInTheDocument();
 	expect(screen.getByText("+third")).toBeInTheDocument();
+});
+
+it("caps rendered diff rows at 2,000 until expanded while preserving full line stats", () => {
+	const bodyLines = Array.from({ length: DIFF_MAX_ROWS + 250 }, (_, index) => `+line-${index + 1}`);
+	const diff = `@@ -0,0 +1,${bodyLines.length} @@\n${bodyLines.join("\n")}`;
+	const totalRows = bodyLines.length + 1;
+	const { container } = render(<DiffView diffs={[{ path: "large.ts", type: "edit", diff }]} />);
+
+	expect(screen.getByRole("figure", { name: `large.ts: ${bodyLines.length} added, 0 removed` })).toBeInTheDocument();
+	expect(container.querySelectorAll("pre.diff-body > span")).toHaveLength(DIFF_MAX_ROWS);
+	expect(screen.queryByText(`+line-${bodyLines.length}`)).toBeNull();
+
+	const toggle = screen.getByRole("button", { name: `Show all ${totalRows} lines` });
+	fireEvent.click(toggle);
+	expect(container.querySelectorAll("pre.diff-body > span")).toHaveLength(totalRows);
+	expect(screen.getByText(`+line-${bodyLines.length}`)).toBeInTheDocument();
 });

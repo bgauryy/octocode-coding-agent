@@ -1,3 +1,4 @@
+import { type ListenerErrorReporter, reportListenerErrorToStderr } from "../listener-errors.ts";
 import type { AgentEvent } from "../types.ts";
 
 export type AgentEventListener = (event: AgentEvent, signal: AbortSignal) => Promise<void> | void;
@@ -15,19 +16,33 @@ const RELEASED_ON_ABORT: ReadonlySet<AgentEvent["type"]> = new Set(["message_upd
  * Once the run's `signal` is aborted, the agent stops waiting for a listener still busy with a streaming delta, so
  * a stalled observer cannot hold cancellation. That listener is abandoned: it may still finish, and its later
  * rejection is discarded. A listener that settles before the agent stops waiting keeps its result, and its rejection
- * still fails the run.
+ * still fails the run after remaining listeners receive the event.
  */
 export async function deliverAgentEvent(
 	listeners: Iterable<AgentEventListener>,
 	event: AgentEvent,
 	signal: AbortSignal,
+	reportError?: ListenerErrorReporter,
 ): Promise<void> {
 	const releasable = RELEASED_ON_ABORT.has(event.type);
-	for (const listener of listeners) {
-		const result = listener(event, signal);
-		if (releasable && result instanceof Promise) await untilSettledOrAborted(result, signal);
-		else await result;
+	let firstError: { error: unknown } | undefined;
+	for (const listener of Array.from(listeners)) {
+		try {
+			const result = listener(event, signal);
+			if (releasable && result instanceof Promise) await untilSettledOrAborted(result, signal);
+			else await result;
+		} catch (error) {
+			firstError ??= { error };
+			// `tool_execution_update` already reports through `executePreparedToolCall` when `deliverAgentEvent` rethrows.
+			if (event.type !== "tool_execution_update") {
+				(reportError ?? reportListenerErrorToStderr)(
+					`Agent event listener error (${event.type}): ${String(error)}`,
+					error,
+				);
+			}
+		}
 	}
+	if (firstError) throw firstError.error;
 }
 
 async function untilSettledOrAborted(delivery: Promise<void>, signal: AbortSignal): Promise<void> {

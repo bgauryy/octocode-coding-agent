@@ -1,6 +1,7 @@
 import type { Member } from "@octocodeai/octocode-contracts/team";
 import { type MemberDetails, memberDetails } from "./details.ts";
 import { STALLED_LISTED_MS } from "./limits.ts";
+import { type ProcessIdentity, retireOwned, saveMember } from "./members.ts";
 import {
 	type AgentDb,
 	type AgentRun,
@@ -14,6 +15,13 @@ import {
 	resolveAgent,
 } from "../../../../../db/src/api.ts";
 
+export interface PooledMemberRetire {
+	readonly id: string;
+	readonly now: number;
+	readonly owner?: ProcessIdentity;
+	readonly reason?: agentEvents.EndReason;
+}
+
 /** The presence side of the agent database as the lifecycle needs it: the event cursor, this connection's own writes, and the parent's end hint. */
 export class Presence {
 	private readonly agent: AgentDb;
@@ -23,12 +31,35 @@ export class Presence {
 
 	/** The machine file: session rows. */
 	private readonly machine: Db;
+	private readonly workspace: agents.MemberWorkspace | undefined;
 
-	constructor(agent: AgentDb, team: string, machine: Db = agent.db) {
+	constructor(agent: AgentDb, team: string, machine: Db = agent.db, workspace?: agents.MemberWorkspace) {
 		this.agent = agent;
 		this.db = agent.db;
 		this.team = team;
 		this.machine = machine;
+		this.workspace = workspace;
+	}
+
+	/**
+	 * Coalesce all pooled subagent joins, heartbeats and retirements accumulated during one tick into a single
+	 * `BEGIN IMMEDIATE` transaction (`PoolTeamMux`), eliminating N-way `SQLITE_BUSY` contention on `workspaces.db`.
+	 */
+	flushPooledBatch(
+		upserts: readonly Member[],
+		retirements: readonly PooledMemberRetire[],
+		lifecycle?: agentEvents.LifecycleContext,
+		afterRetire?: (retired: boolean, id: string) => void,
+	): void {
+		if (!this.workspace || (upserts.length === 0 && retirements.length === 0)) return;
+		const workspace = this.workspace;
+		this.agent.transaction(() => {
+			for (const member of upserts) saveMember(this.db, this.team, workspace, member, lifecycle);
+			for (const item of retirements) {
+				const retired = retireOwned(this.db, item.id, item.now, item.owner, item.reason);
+				afterRetire?.(retired, item.id);
+			}
+		});
 	}
 
 	/** The newest presence event now. */

@@ -157,11 +157,7 @@ function stepMissState(
 		}
 	} else if (entry.type === "context_edit") {
 		if (prev) prev = { ...prev, contextChange: "context-edit" };
-	} else if (
-		entry.type === "custom" &&
-		entry.customType === CLEARED_RESULTS_ENTRY &&
-		clearingBrokeCache(entry.data)
-	) {
+	} else if (entry.type === "custom" && entry.customType === CLEARED_RESULTS_ENTRY && clearingBrokeCache(entry.data)) {
 		if (prev) prev = { ...prev, contextChange: "cleared-results" };
 	}
 	if (typeof entry.id === "string") stateAfter.set(entry.id, prev);

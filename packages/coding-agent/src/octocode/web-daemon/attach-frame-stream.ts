@@ -66,7 +66,8 @@ export class FrameStream implements ApplicationConnection {
 		if (this.ended) return;
 		const next = (frame as { cursor?: ApplicationCursor }).cursor;
 		if (next) this.cursor = next;
-		if (this.queue.length >= STREAM_QUEUE_FRAMES || this.queuedBytes + bytes > STREAM_QUEUE_BYTES) {
+		if (this.queuedBytes + bytes > STREAM_QUEUE_BYTES) return this.overflow();
+		if (this.queue.length >= STREAM_QUEUE_FRAMES) {
 			const compacted = compactEntries([...this.queue, { frame, bytes }]);
 			if (compacted.queue.length <= STREAM_QUEUE_FRAMES && compacted.bytes <= STREAM_QUEUE_BYTES) {
 				this.queue = compacted.queue;

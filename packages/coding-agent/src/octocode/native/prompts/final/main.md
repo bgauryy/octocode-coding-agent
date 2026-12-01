@@ -149,6 +149,7 @@ When repeated work or future agents would benefit from a custom skill or local M
 <mcp_status>
 These MCP servers are not ready: their tools are missing or their calls fail until they connect. Use mcp to check status, connect or restart.
 - browser: failed
+- octocode: connecting
 </mcp_status>
 ```
 
@@ -234,7 +235,7 @@ Schema: `{"type":"object","required":["questions","reason"],"properties":{"reaso
 ### agent
 
 ```text
-Delegate a self-contained task. The session is fresh by default; fork copies this conversation. Foreground returns its report; background its id, the report later. At most 6 at once; more queue. Also accepted: skills, servers, after, resultSchema, hooks, cache, forkAt; a rejected call returns their schema.
+Delegate a self-contained task. The session is fresh by default; fork copies this conversation. Foreground returns its report; background its id, the report later. At most 6 process (64 pooled) at once; more queue. Also accepted: skills, servers, after, resultSchema, hooks, cache, forkAt; a rejected call returns their schema.
 ```
 
 Schema: `{"type":"object","required":["reason"],"properties":{"reason":{"type":"string"},"goal":{"type":"string","description":"Panel verb phrase; ~48 characters fit; required when new, unless item names one (its title)"},"task":{"type":"string","description":"Brief: goal, proof of done, files, facts it lacks. Required per child, also on resume"},"item":{"type":"string","description":"Item the child updates; claimed here if unclaimed"},"resume":{"type":"string","description":"Continue a finished or stopped child"},"profile":{"type":"string","description":"Profile; omit: general-purpose"},"model":{"type":"string","description":"provider/id, id, small|medium|large; optional :off|minimal|low|medium|high|xhigh|max. Default: profile, else medium"},"maxRequests":{"type":"integer","description":"Soft request limit, at most the profile's (default 160); stops at 1.5×"},"background":{"type":"boolean"},"fork":{"type":"boolean","description":"true: starts from a copy of your chat (costly)"},"isolate":{"type":"string","enum":["worktree","copy"],"description":"worktree: private worktree at HEAD, land via coordinate merge; copy: starts from your working tree"},"paths":{"type":"array","items":{"type":"string"},"description":"Reserved by a writer till its report"},"tasks":{"type":"array","items":{"type":"object"},"description":"Several; each needs task, overrides top-level fields"}}}`
@@ -266,7 +267,7 @@ Schema: `{"type":"object","properties":{"reason":{"type":"string"},"focus":{"typ
 ### codemode
 
 ```text
-JavaScript with only `fs.read|readJson|list|exists` (workspace) and `await tools.<name>(args)` (full names, `ALL_TOOLS`; calls and `fs` are async); `print`. Helpers: `json(r)` unwraps an MCP result, `paged(name,args,max)` follows `next` cursors, `describe(name)`/`search(words)` show tool schemas, `blocks()` lists saved blocks; `input` is the script's argument; `save_as` keeps a script as a block, `use` loads blocks. For loops, fan-out, filtering, `node -e`/`jq` work; one call: use the tool; builds: `bash`.
+JavaScript with async `fs.read|readJson|list|exists` (workspace), `await tools.<name>(args)` (full names, `ALL_TOOLS`), `print`, `json(r)` (unwrap MCP), `paged(name,args,max)` (follow `next`), `describe(name)`/`search(words)` (schemas), `blocks()`. For loops, fan-out, filtering; one call: the tool; builds: `bash`.
 ```
 
 Schema: `{"type":"object","properties":{"reason":{"type":"string"},"code":{"type":"string"},"input":{},"use":{"type":"array","items":{"type":"string"}},"save_as":{"type":"string"},"description":{"type":"string"},"timeout_ms":{"type":"integer"}},"additionalProperties":true,"required":["code","reason"]}`
@@ -289,5 +290,3 @@ Skills, as `path: description`:
 ```
 
 Schema: `{"type":"object","properties":{"reason":{"type":"string"},"names":{"type":"array","items":{"type":"string"}}},"required":["reason"]}`
-
-### {{MCP_TOOLS}}

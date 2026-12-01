@@ -7,7 +7,9 @@ import {
 	clearConfigValueCache,
 	resolveConfigValue,
 	resolveConfigValueAsync,
+	resolveConfigValueOrThrowAsync,
 	resolveConfigValueUncached,
+	resolveHeadersOrThrowAsync,
 } from "../src/utils/resolve-config-value.ts";
 
 let dir: string;
@@ -108,5 +110,30 @@ describe("resolveConfigValueAsync", () => {
 			process.stdout.write(String(await resolveConfigValueAsync("!sleep 0.2; printf fake-awaited")));`;
 		const output = execFileSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8" });
 		expect(output).toBe("fake-awaited");
+	});
+
+	test("resolveConfigValueOrThrowAsync and resolveHeadersOrThrowAsync cache !command successes and throw on failures", async () => {
+		const { command, runs } = counted("or-throw-ok", "echo cached-token");
+		expect(await resolveConfigValueOrThrowAsync(command, "API key")).toBe("cached-token");
+		expect(
+			await resolveHeadersOrThrowAsync({ Authorization: command, "X-Env": "$SCOPED_HEADER" }, 'provider "demo"', {
+				SCOPED_HEADER: "ok",
+			}),
+		).toEqual({ Authorization: "cached-token", "X-Env": "ok" });
+		expect(runs()).toBe(1);
+
+		const failing = counted("or-throw-fail", "exit 7");
+		await expect(resolveConfigValueOrThrowAsync(failing.command, "API key")).rejects.toThrow(
+			"Failed to resolve API key: its secret command exited with status 7",
+		);
+		await expect(resolveConfigValueOrThrowAsync(failing.command, "API key")).rejects.toThrow(
+			"Failed to resolve API key: its secret command exited with status 7",
+		);
+		expect(failing.runs()).toBe(2);
+
+		await expect(resolveConfigValueOrThrowAsync("!printf ''", "API key")).rejects.toThrow("printed nothing");
+		await expect(resolveConfigValueOrThrowAsync("$MISSING_SECRET_VAR_XYZ", "API key")).rejects.toThrow(
+			"Failed to resolve API key from environment variable: MISSING_SECRET_VAR_XYZ",
+		);
 	});
 });

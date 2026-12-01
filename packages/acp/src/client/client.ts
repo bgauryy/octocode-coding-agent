@@ -25,11 +25,12 @@ import {
 	acpCapabilities,
 	acpModels,
 	modelRefusal,
+	openOrResumeSession,
 	promptBlocks,
 	selectModel,
 } from "./session-config.ts";
 import { untilAborted } from "@octocodeai/octocode-common/abort";
-import type { AcpTurnUpdate, Turn } from "./turn.ts";
+import { type AcpTurnUpdate, reapTimedOutTurn, type Turn } from "./turn.ts";
 export type { AcpTurnUpdate } from "./turn.ts";
 
 export { AcpError } from "./errors.ts";
@@ -87,21 +88,12 @@ export class AcpBackend implements ExternalBackend {
 		this.permission = permission;
 
 		child.stderr.setEncoding("utf8");
-		child.stderr.on("data", (text: string) => {
-			this.stderr.append(text);
-		});
-		child.once("error", (error) => {
-			void this.shutdown(error);
-		});
-		child.once("exit", (code, signal) => {
-			void this.shutdown(new Error(`ACP process exited (${signal ?? code}).`));
-		});
-		child.stdin.on("error", (error) => {
-			void this.shutdown(error);
-		});
-		child.stdout.on("error", (error) => {
-			void this.shutdown(error);
-		});
+		child.stderr.on("data", (text: string) => this.stderr.append(text));
+		const onChildFailure = (error: unknown) => void this.shutdown(error);
+		child.once("error", onChildFailure);
+		child.once("exit", (code, signal) => onChildFailure(new Error(`ACP process exited (${signal ?? code}).`)));
+		child.stdin.on("error", onChildFailure);
+		child.stdout.on("error", onChildFailure);
 	}
 
 	get sessionId(): string {
@@ -181,40 +173,21 @@ export class AcpBackend implements ExternalBackend {
 			);
 			if (initialization.protocolVersion !== PROTOCOL_VERSION)
 				throw new Error(`Unsupported ACP protocol version ${initialization.protocolVersion}.`);
-			const mcpServers = input.mcpServers ?? [];
-			const meta = input.sessionMeta ? { _meta: input.sessionMeta } : {};
 			const capabilities = initialization.agentCapabilities;
 			backend.currentCapabilities = acpCapabilities(capabilities);
-			const authenticated = <T>(request: () => Promise<T>) =>
-				withAuthentication(connection, initialization.authMethods, startup, request, input.authenticate !== false);
-			if (input.sessionId) {
-				const resume = capabilities?.sessionCapabilities?.resume != null;
-				phase = resume ? "session/resume" : "session/load";
-				if (!resume && !capabilities?.loadSession)
-					throw new Error(
-						"ACP agent does not advertise session/resume or session/load; existing session was not replaced.",
-					);
-				const restored = await authenticated(() =>
-					untilAborted(
-						connection.agent.request(resume ? methods.agent.session.resume : methods.agent.session.load, {
-							sessionId: input.sessionId!,
-							cwd,
-							mcpServers,
-							...meta,
-						}),
-						startup,
-					),
-				);
-				backend.currentModels = acpModels(restored ?? {});
-			} else {
-				phase = "session/new";
-				const session = await authenticated(() =>
-					untilAborted(connection.agent.request(methods.agent.session.new, { cwd, mcpServers, ...meta }), startup),
-				);
-				if (!session.sessionId) throw new Error("ACP agent returned an empty session ID.");
-				backend.currentSessionId = session.sessionId;
-				backend.currentModels = acpModels(session);
-			}
+			const opened = await openOrResumeSession(
+				connection,
+				capabilities,
+				{ sessionId: input.sessionId, cwd, mcpServers: input.mcpServers ?? [], sessionMeta: input.sessionMeta },
+				startup,
+				(request) =>
+					withAuthentication(connection, initialization.authMethods, startup, request, input.authenticate !== false),
+				(nextPhase) => {
+					phase = nextPhase;
+				},
+			);
+			backend.currentSessionId = opened.sessionId;
+			backend.currentModels = opened.models;
 			backend.closeOnShutdown = capabilities?.sessionCapabilities?.close != null;
 			if (input.model) {
 				phase = backend.currentModels?.configId ? "session/set_config_option" : "session/set_model";
@@ -256,11 +229,11 @@ export class AcpBackend implements ExternalBackend {
 			onUpdate: options.onUpdate,
 		};
 		this.active = turn;
-		// A timed-out request can still emit session-scoped updates. Keep its slot until the peer
-		// settles it so a new turn cannot receive those updates. Cancellation still closes the process.
-		const cancelled = () => {
-			void this.terminatePrompt(options.signal?.reason);
-		};
+		// A timed-out request can still emit session-scoped updates. Ask the peer to cancel, keep the slot while it
+		// settles within the grace window, and terminate the connection if it stays wedged.
+		let settled = false;
+		let clearTimeoutReap: (() => void) | undefined;
+		const cancelled = () => void this.terminatePrompt(options.signal?.reason);
 		options.signal?.addEventListener("abort", cancelled, { once: true });
 		const pending = this.connection.agent
 			.request(
@@ -270,6 +243,8 @@ export class AcpBackend implements ExternalBackend {
 				{ cancellationSignal: turn.protocolCancel.signal },
 			)
 			.finally(() => {
+				settled = true;
+				clearTimeoutReap?.();
 				options.signal?.removeEventListener("abort", cancelled);
 				if (this.active === turn) this.active = undefined;
 			});
@@ -277,7 +252,21 @@ export class AcpBackend implements ExternalBackend {
 			const response = await untilAborted(pending, signal);
 			return turn.output.reply(response);
 		} catch (error) {
-			if (!deadline.aborted || requestSignal.aborted) await this.terminatePrompt(error);
+			if (deadline.aborted && !requestSignal.aborted) {
+				if (!settled) {
+					clearTimeoutReap = reapTimedOutTurn(
+						this.connection,
+						this.sessionId,
+						this.lifetime.signal,
+						this.host.processTree.graceMs * 2,
+						() => {
+							if (!settled) void this.terminatePrompt(new Error("ACP prompt timed out"));
+						},
+					);
+				}
+			} else {
+				await this.terminatePrompt(error);
+			}
 			throw new AcpError(
 				`ACP prompt failed: ${errorMessage(error)}`,
 				turn.output.reply(),

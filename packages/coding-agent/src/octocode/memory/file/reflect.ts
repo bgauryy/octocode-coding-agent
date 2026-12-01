@@ -105,9 +105,17 @@ export function registerMemoryReflection(api: FeatureSetup, options: MemoryRefle
 		if (exposed === false) cleanChildren.add(child);
 		else cleanChildren.delete(child);
 	});
-	/** A child's report, from its `agent` result or the message that delivered it in the background. */
+	/** A child's report, from its `agent` result or the message that delivered it in the background (including `waveDigest`). */
 	const harvestReport = (ctx: FeatureContext, text: string, details: unknown) => {
 		if (!automatic()) return;
+		if (isRecord(details) && Array.isArray(details.waveReports)) {
+			for (const member of details.waveReports) {
+				if (!isRecord(member) || !isRecord(member.details) || !Array.isArray(member.signals)) continue;
+				const signalBlock = member.signals.filter((line): line is string => typeof line === "string").join("\n");
+				if (signalBlock) harvestReport(ctx, signalBlock, member.details);
+			}
+			return;
+		}
 		const lines = noticedLines(text);
 		if (lines.length === 0) return;
 		const child = isRecord(details) && typeof details.id === "string" ? details.id : undefined;

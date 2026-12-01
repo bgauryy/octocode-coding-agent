@@ -6,6 +6,7 @@ import type { AgentProfile } from "../../src/octocode/subagents/profiles.ts";
 import type { Runners } from "../../src/octocode/subagents/runner-port.ts";
 import { openBacklog } from "../../src/octocode/backlog/context.ts";
 import { registerBacklogTool } from "../../src/octocode/native/tools/backlog/tool.ts";
+import { MAX_QUEUED } from "../../src/octocode/subagents/chain.ts";
 import { registerAgentTool } from "../../src/octocode/subagents/tool.ts";
 import { Team } from "../../src/octocode/team/session.ts";
 import { TeamStore } from "../../src/octocode/team/store.ts";
@@ -138,7 +139,7 @@ describe("queue admission of concurrent task calls", () => {
 		const s = setup();
 		const gate = gateFile();
 		const first = await s.run({ task: `chain gate ${gate}`, goal: "first", background: true });
-		const calls = Array.from({ length: 13 }, (_, index) =>
+		const calls = Array.from({ length: MAX_QUEUED + 1 }, (_, index) =>
 			s.run({
 				task: `echo task ${index}`,
 				goal: `queued ${index}`,
@@ -147,11 +148,11 @@ describe("queue admission of concurrent task calls", () => {
 			}),
 		);
 		const results = await Promise.allSettled(calls);
-		expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(12);
+		expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(MAX_QUEUED);
 		const refused = results.filter((result): result is PromiseRejectedResult => result.status === "rejected");
 		expect(refused).toHaveLength(1);
-		expect(String(refused[0]?.reason)).toMatch(/at most 12/);
-		expect(s.control.queued()).toHaveLength(12);
+		expect(String(refused[0]?.reason)).toMatch(new RegExp(`at most ${MAX_QUEUED}\\b`));
+		expect(s.control.queued()).toHaveLength(MAX_QUEUED);
 		await s.control.stopAll();
 	});
 

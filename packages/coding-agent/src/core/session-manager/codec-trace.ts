@@ -114,9 +114,9 @@ export class TraceIndex {
 		return extendTrace(base, keep, layers, rest);
 	}
 
-	/** A whole trace read from the file, as a chained trace sharing its prefix with the recent trace it shares most with. */
+	/** A whole trace read from the file or appended live, as a chained trace sharing its prefix with recent traces. */
 	share(trace: RequestTrace): RequestTrace {
-		if (!Array.isArray(trace.layers)) return trace;
+		if (!Array.isArray(trace.layers) || isTraceDelta(trace)) return trace;
 		const best = this.bestBase(trace.layers);
 		return chainTrace(trace, best && this.byEntry.get(best.id));
 	}

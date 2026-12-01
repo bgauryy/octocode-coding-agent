@@ -141,6 +141,7 @@ export class Team extends TeamState {
 	leave(reason?: EndReason, settled = false): Promise<void> {
 		const me = this.me;
 		this.me = undefined;
+		this.inRun = false;
 		this.shownName.set(undefined);
 		this.ticker.sync();
 		this.held.clear();
@@ -309,17 +310,30 @@ export class Team extends TeamState {
 		return this.database.existing()?.edits;
 	}
 
+	private inRun = false;
+
 	// Activity the parent and the user see: state, current tool, tokens.
 	onAgentStart(): void {
+		this.inRun = true;
+		this.mail.runStarted();
 		this.activity.started();
 	}
 
 	/** Delivers held interrupts first; a headless child then leaves, saying how its run ended, because its parent closes its input. */
 	async onAgentSettled(status?: string, aborted = false): Promise<void> {
+		const wasRunning = this.inRun;
+		this.inRun = false;
 		if (this.mail.settled()) return; // An interrupt stopped the run: its message starts the next turn.
-		await this.mail.awaitWakes?.();
+		if (this.mail.interrupted.aborted) {
+			if (!this.headless()) {
+				this.activity.idle();
+				return;
+			}
+		} else if (!aborted) {
+			await this.mail.awaitWakes?.();
+		}
 		const me = this.me;
-		if (!aborted && status !== "error" && status !== "aborted" && me && this.headless()) {
+		if (wasRunning && !aborted && status !== "error" && status !== "aborted" && me && this.headless()) {
 			let woke = false;
 			try {
 				woke = this.delivery.deliverBeforeLeave(this.database.current);

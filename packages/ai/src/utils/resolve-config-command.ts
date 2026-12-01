@@ -34,8 +34,8 @@ interface CachedCommandResult {
 	refreshing?: boolean;
 }
 const commandResultCache = new Map<string, CachedCommandResult>();
-/** Commands running for `executeCommandAsync`: concurrent reads of one reference share one run. */
-const pendingCommands = new Map<string, Promise<string | undefined>>();
+/** Commands running for async callers: concurrent reads of one reference share one run. */
+const pendingCommands = new Map<string, Promise<CommandRun>>();
 /** Moves with every `clearConfigValueCache`: a run that started before a clear does not cache what it read. */
 let cacheGeneration = 0;
 
@@ -119,11 +119,11 @@ function runCommandInBackground(
 	file: string,
 	args: string[],
 	options: { input?: string; shell: boolean; keepAlive: boolean },
-): Promise<{ executed: boolean; value: string | undefined }> {
+): Promise<{ executed: boolean; value: string | undefined; failure?: string }> {
 	return new Promise((resolve) => {
 		let stdout = "";
 		let settled = false;
-		const finish = (result: { executed: boolean; value: string | undefined }) => {
+		const finish = (result: { executed: boolean; value: string | undefined; failure?: string }) => {
 			if (settled) return;
 			settled = true;
 			clearTimeout(timer);
@@ -136,7 +136,7 @@ function runCommandInBackground(
 		});
 		const timer = setTimeout(() => {
 			child.kill();
-			finish({ executed: true, value: undefined });
+			finish({ executed: true, value: undefined, failure: `timed out after ${COMMAND_TIMEOUT_MS / 1000} s` });
 		}, COMMAND_TIMEOUT_MS);
 		timer.unref();
 		if (!options.keepAlive) {
@@ -148,20 +148,35 @@ function runCommandInBackground(
 			stdout += chunk;
 			if (stdout.length <= COMMAND_MAX_OUTPUT) return;
 			child.kill();
-			finish({ executed: true, value: undefined });
+			finish({ executed: true, value: undefined, failure: "exceeded maximum output" });
 		});
 		child.on("error", (error: NodeJS.ErrnoException) =>
-			finish({ executed: error.code !== "ENOENT", value: undefined }),
+			finish({ executed: error.code !== "ENOENT", value: undefined, failure: "could not be run" }),
 		);
-		child.on("close", (status) =>
-			finish({ executed: true, value: status === 0 ? stdout.trim() || undefined : undefined }),
-		);
+		child.on("close", (status, signal) => {
+			if (status === 0) {
+				const trimmed = stdout.trim();
+				finish({
+					executed: true,
+					value: trimmed || undefined,
+					...(trimmed ? {} : { failure: "printed nothing" }),
+				});
+				return;
+			}
+			const failure =
+				typeof status === "number"
+					? `exited with status ${status}`
+					: signal
+						? `was stopped by ${signal}`
+						: "could not be run";
+			finish({ executed: true, value: undefined, failure });
+		});
 		if (options.input !== undefined) child.stdin?.end(options.input);
 	});
 }
 
-/** `executeCommandUncached` without blocking the thread; see `runCommandInBackground` for `keepAlive`. */
-async function executeCommandInBackground(commandConfig: string, keepAlive: boolean): Promise<string | undefined> {
+/** `runCommandUncached` without blocking the thread; see `runCommandInBackground` for `keepAlive`. */
+async function executeCommandInBackground(commandConfig: string, keepAlive: boolean): Promise<CommandRun> {
 	const command = commandConfig.slice(1);
 	if (process.platform === "win32" && configuredShell) {
 		try {
@@ -172,22 +187,23 @@ async function executeCommandInBackground(commandConfig: string, keepAlive: bool
 				keepAlive,
 				...(fromStdin ? { input: command } : {}),
 			});
-			if (result.executed) return result.value;
+			if (result.executed) return { value: result.value, failure: result.failure };
 		} catch {
 			// Falls back to the default shell, as the synchronous path does.
 		}
 	}
-	return (await runCommandInBackground(command, [], { shell: true, keepAlive })).value;
+	const result = await runCommandInBackground(command, [], { shell: true, keepAlive });
+	return { value: result.value, failure: result.failure };
 }
 
 function refreshCommandResult(commandConfig: string, entry: CachedCommandResult): void {
 	if (entry.refreshing) return;
 	entry.refreshing = true;
 	void executeCommandInBackground(commandConfig, false).then(
-		(value) => {
+		(run) => {
 			// Cleared or replaced meanwhile; a failure leaves the cached result to expire.
-			if (value === undefined || commandResultCache.get(commandConfig) !== entry) return;
-			commandResultCache.set(commandConfig, { value, expiresAt: Date.now() + COMMAND_RESULT_TTL_MS });
+			if (run.value === undefined || commandResultCache.get(commandConfig) !== entry) return;
+			commandResultCache.set(commandConfig, { value: run.value, expiresAt: Date.now() + COMMAND_RESULT_TTL_MS });
 		},
 		() => undefined,
 	);
@@ -210,30 +226,38 @@ export function executeCommand(commandConfig: string): string | undefined {
 }
 
 /**
- * `executeCommand` without blocking the thread: the same command, cache and result, the command run in the background.
- * Concurrent calls for one reference share one run.
+ * Runs a `!command` asynchronously with TTL caching on non-empty exit-0 outputs (never caching failures) and returns
+ * the diagnostic failure reason when it produces no value. Concurrent calls for one reference share one run.
  */
-export function executeCommandAsync(commandConfig: string): Promise<string | undefined> {
+export function runCommandCachedAsync(commandConfig: string): Promise<CommandRun> {
 	const cached = commandResultCache.get(commandConfig);
 	const now = Date.now();
 	if (cached && cached.expiresAt > now) {
 		if (cached.expiresAt - now <= COMMAND_REFRESH_AHEAD_MS) refreshCommandResult(commandConfig, cached);
-		return Promise.resolve(cached.value);
+		return Promise.resolve({ value: cached.value });
 	}
 	const pending = pendingCommands.get(commandConfig);
 	if (pending) return pending;
 	commandResultCache.delete(commandConfig);
 	const generation = cacheGeneration;
 	const run = executeCommandInBackground(commandConfig, true)
-		.catch(() => undefined)
-		.then((value) => {
+		.catch((): CommandRun => ({ value: undefined, failure: "could not be run" }))
+		.then((outcome) => {
 			if (pendingCommands.get(commandConfig) === run) pendingCommands.delete(commandConfig);
-			if (value !== undefined && generation === cacheGeneration)
-				commandResultCache.set(commandConfig, { value, expiresAt: Date.now() + COMMAND_RESULT_TTL_MS });
-			return value;
+			if (outcome.value !== undefined && generation === cacheGeneration)
+				commandResultCache.set(commandConfig, { value: outcome.value, expiresAt: Date.now() + COMMAND_RESULT_TTL_MS });
+			return outcome;
 		});
 	pendingCommands.set(commandConfig, run);
 	return run;
+}
+
+/**
+ * `executeCommand` without blocking the thread: the same command, cache and result, the command run in the background.
+ * Concurrent calls for one reference share one run.
+ */
+export function executeCommandAsync(commandConfig: string): Promise<string | undefined> {
+	return runCommandCachedAsync(commandConfig).then((run) => run.value);
 }
 
 /** Clear the config value command cache, structured credential commands' too (a keychain write, a test). */

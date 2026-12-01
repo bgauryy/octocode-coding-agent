@@ -280,17 +280,45 @@ export async function dispatchToolCall(
 	let result: ToolCallEventResult | undefined;
 	// The last result wins as before, but every execute-time check stays: a later handler must not drop a gate's recheck.
 	const checks: NonNullable<ToolCallEventResult["revalidate"]>[] = [];
+	const safeRevalidate = (
+		source: string,
+		check: NonNullable<ToolCallEventResult["revalidate"]>,
+	): NonNullable<ToolCallEventResult["revalidate"]> => {
+		return async (checkSignal) => {
+			try {
+				return await check(checkSignal);
+			} catch (err) {
+				const message = err instanceof Error ? err.message : String(err);
+				const stack = err instanceof Error ? err.stack : undefined;
+				host.emitError?.({ source, event: "tool_call", error: message, stack });
+				return { block: true, reason: message };
+			}
+		};
+	};
 
-	for (const { handlers } of host.bus.snapshot("tool_call")) {
+	for (const { feature: ext, handlers } of host.bus.snapshot("tool_call")) {
 		for (const handler of handlers) {
-			const handlerResult = (await handler(event, ctx)) as ToolCallEventResult | undefined;
+			let handlerResult: ToolCallEventResult | undefined;
+			try {
+				handlerResult = (await handler(event, ctx)) as ToolCallEventResult | undefined;
+			} catch (err) {
+				const message = err instanceof Error ? err.message : String(err);
+				const stack = err instanceof Error ? err.stack : undefined;
+				host.emitError?.({
+					source: ext.path,
+					event: "tool_call",
+					error: message,
+					stack,
+				});
+				return { block: true, reason: message };
+			}
 
 			if (handlerResult) {
 				result = handlerResult;
 				if (result.block || result.defer) {
 					return result;
 				}
-				if (handlerResult.revalidate) checks.push(handlerResult.revalidate);
+				if (handlerResult.revalidate) checks.push(safeRevalidate(ext.path, handlerResult.revalidate));
 			}
 		}
 	}

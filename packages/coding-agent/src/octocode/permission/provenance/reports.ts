@@ -62,8 +62,27 @@ export function recordChildReports(
 		let toolName: string;
 		let input: Record<string, unknown> = {};
 		if (message.customType === INTERNAL_MESSAGE_TYPE) return recordMail(provenance, details, content, attachments);
-		if (message.customType === AGENT_RESULT_TYPE) toolName = "agent";
-		else if (message.customType === JOB_TYPE) {
+		if (message.customType === AGENT_RESULT_TYPE) {
+			if (isRecord(details) && Array.isArray(details.waveReports)) {
+				for (const item of details.waveReports) {
+					if (!isRecord(item) || !isRecord(item.details)) continue;
+					provenance.record(
+						{
+							type: "tool_result",
+							toolCallId: "",
+							toolName: "agent",
+							input: {},
+							content,
+							isError: false,
+							details: item.details,
+						} as ToolResultEvent,
+						ctx,
+					);
+				}
+				return;
+			}
+			toolName = "agent";
+		} else if (message.customType === JOB_TYPE) {
 			toolName = "bash";
 			if (isRecord(details) && typeof details.command === "string") input = { command: details.command };
 		} else return;

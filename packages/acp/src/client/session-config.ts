@@ -2,6 +2,7 @@ import {
 	type AgentCapabilities,
 	type ClientConnection,
 	type ContentBlock,
+	type McpServer,
 	methods,
 	type SetSessionConfigOptionResponse,
 	type SessionConfigOption,
@@ -102,4 +103,54 @@ export async function selectModel(
 		signal,
 	);
 	return acpModels(selected) ?? { ...models, current: model };
+}
+
+/** Creates a fresh ACP session or resumes/loads an advertised saved session. */
+export async function openOrResumeSession(
+	connection: ClientConnection,
+	capabilities: AgentCapabilities | undefined,
+	options: {
+		sessionId?: string;
+		cwd: string;
+		mcpServers: McpServer[];
+		sessionMeta?: Record<string, unknown>;
+	},
+	startup: AbortSignal,
+	authenticated: <T>(request: () => Promise<T>) => Promise<T>,
+	onPhase: (phase: string) => void,
+): Promise<{ sessionId: string; models?: AcpModels }> {
+	const meta = options.sessionMeta ? { _meta: options.sessionMeta } : {};
+	if (options.sessionId) {
+		const resume = capabilities?.sessionCapabilities?.resume != null;
+		onPhase(resume ? "session/resume" : "session/load");
+		if (!resume && !capabilities?.loadSession)
+			throw new Error(
+				"ACP agent does not advertise session/resume or session/load; existing session was not replaced.",
+			);
+		const restored = await authenticated(() =>
+			untilAborted(
+				connection.agent.request(resume ? methods.agent.session.resume : methods.agent.session.load, {
+					sessionId: options.sessionId!,
+					cwd: options.cwd,
+					mcpServers: options.mcpServers,
+					...meta,
+				}),
+				startup,
+			),
+		);
+		return { sessionId: options.sessionId, models: acpModels(restored ?? {}) };
+	}
+	onPhase("session/new");
+	const session = await authenticated(() =>
+		untilAborted(
+			connection.agent.request(methods.agent.session.new, {
+				cwd: options.cwd,
+				mcpServers: options.mcpServers,
+				...meta,
+			}),
+			startup,
+		),
+	);
+	if (!session.sessionId) throw new Error("ACP agent returned an empty session ID.");
+	return { sessionId: session.sessionId, models: acpModels(session) };
 }

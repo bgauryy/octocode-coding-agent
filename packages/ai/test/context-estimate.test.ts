@@ -181,4 +181,20 @@ describe("tool call argument size", () => {
 		const long = estimateMessageTokens(callMessage({ a: "x".repeat(500) }));
 		expect(long).toBeGreaterThan(short);
 	});
+
+	it("serializes each tool declaration object once in system messages while honoring model token ratios", () => {
+		const toolA = { name: "bash", description: "Run shell", parameters: { type: "object", properties: {} } };
+		const toolB = { name: "file", description: "Edit file", parameters: { type: "object", properties: {} } };
+		const spy = vi.spyOn(JSON, "stringify");
+		const sys1 = { role: "system" as const, content: "sys", toolsAdded: [toolA, toolB], timestamp: 1 };
+		const sys2 = { role: "system" as const, content: "sys", toolsAdded: [toolA, toolB], timestamp: 2 };
+		const defaultTokens = estimateMessageTokens(sys1);
+		expect(estimateMessageTokens(sys2)).toBe(defaultTokens);
+		const gptTokens = estimateMessageTokens(sys2, { id: "gpt-6.1-sol" });
+		expect(gptTokens).toBeLessThan(defaultTokens);
+		const serializedA = spy.mock.calls.filter(([value]) => value === toolA).length;
+		spy.mockRestore();
+		expect(serializedA).toBe(1);
+		expect(estimateMessageTokens(structuredClone(sys1))).toBe(defaultTokens);
+	});
 });

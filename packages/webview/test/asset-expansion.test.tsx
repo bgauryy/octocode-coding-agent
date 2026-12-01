@@ -2,7 +2,7 @@
 import { Blob as NodeBlob } from "node:buffer";
 import type { ReactNode } from "react";
 import type { ApplicationAsset, ApplicationMessage, ApplicationTool } from "@octocodeai/octocode-contracts";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createBacklogStore } from "../src/app/extension.ts";
@@ -81,15 +81,27 @@ it("expands a full message into validated ordered rich content", async () => {
 	expect(screen.queryByText("Preview")).toBeNull();
 });
 
+function openAllDetails(container: HTMLElement): void {
+	for (;;) {
+		const closed = [...container.querySelectorAll("details")].filter((element) => !element.open);
+		if (closed.length === 0) break;
+		for (const element of closed) {
+			element.open = true;
+			fireEvent(element, new Event("toggle"));
+		}
+	}
+}
+
 it("merges a full partial tool result with its call identity before rendering", async () => {
 	const tool: ApplicationTool = { toolCallId: "t", toolName: "screenshot", text: "Preview", status: "completed", full };
 	fullValue = { content: [{ id: "i", type: "image", asset: image }], structuredContent: { page: "example" } };
-	render(
+	const { container } = render(
 		<ResultCard event={{ id: -1, at: 1, type: "tool.result", text: "screenshot\nPreview", sessionId: "s", tool }} />,
 		{ wrapper: Wrapper },
 	);
 	await userEvent.click(screen.getByRole("button", { name: "Load full tool result" }));
 	expect(await screen.findByRole("img", { name: "result.png" })).toHaveAttribute("src", "blob:result");
+	openAllDetails(container);
 	expect(screen.getByText(/"page": "example"/)).toBeInTheDocument();
 });
 
@@ -167,12 +179,13 @@ it("merges nested tool payloads without losing images, arguments, or the final o
 		arguments: { page: "stale" },
 		status: "running",
 	});
-	render(
+	const { container } = render(
 		<ResultCard event={{ id: -1, at: 1, type: "tool.result", text: "screenshot\nPreview", sessionId: "s", tool }} />,
 		{ wrapper: Wrapper },
 	);
 	await userEvent.click(screen.getByRole("button", { name: "Load full tool result" }));
 	await screen.findByRole("img", { name: "result.png" });
+	openAllDetails(container);
 	expect(screen.getByText(/"result": "deep data"/)).toBeInTheDocument();
 	expect(screen.getByText(/"page": "actual"/)).toBeInTheDocument();
 	expect(screen.queryByText(/"page": "stale"/)).toBeNull();

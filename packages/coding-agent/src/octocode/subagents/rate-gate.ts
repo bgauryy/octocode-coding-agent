@@ -7,24 +7,50 @@ export function routeProvider(route: { model?: string; parent?: string }): strin
 	return referenceProvider(route.model ?? route.parent);
 }
 
+/** Maximum wakeup spread added after a provider 429 cool-down so 64–100 queued siblings do not stampede at once. */
+export const RATE_GATE_MAX_JITTER_MS = 1_500;
+
+/** Default full-jitter wakeup spread (`0..1500 ms`). */
+export const defaultRateGateJitter = (): number => Math.floor(Math.random() * (RATE_GATE_MAX_JITTER_MS + 1));
+
 /**
  * Holds subagent starts on a provider while it cools down from a rate limit. The cool-down is the one every model
  * request start waits on (`provider-cooldown.ts`): recorded by whichever request met the limit (this session's, a child's
  * or a peer's in another terminal) and shared through the agent database, so several siblings failing on one throttle
- * pause it once. A child started now would only wait inside its first request and be released with all the others at
- * once; a cool-down on one provider never holds a child routed to another.
+ * pause it once. When `jitterMs` is configured, each start held by a cool-down draws its own post-cooldown spread so a
+ * large pooled wave wakes smoothly instead of thundering back in the same millisecond; an idle provider adds 0 ms.
  */
 export class StartGate {
 	private readonly cooldowns: Pick<ProviderCooldowns, "remainingMs">;
+	private readonly jitterMs: () => number;
 
-	constructor(cooldowns: Pick<ProviderCooldowns, "remainingMs"> = providerCooldowns) {
+	constructor(cooldowns: Pick<ProviderCooldowns, "remainingMs"> = providerCooldowns, jitterMs: () => number = () => 0) {
 		this.cooldowns = cooldowns;
+		this.jitterMs = jitterMs;
 	}
 
-	/** Milliseconds a run on `route` must still wait before it starts: what is left of its provider's cool-down. */
+	/** Milliseconds a run on `route` must still wait before it starts: what is left of its provider's cool-down plus any wakeup jitter. */
 	holds(route: { model?: string; parent?: string }): () => number {
 		const provider = routeProvider(route);
-		return () => (provider ? this.cooldowns.remainingMs(provider) : 0);
+		if (!provider) return () => 0;
+		let releaseAt: number | undefined;
+		let spread: number | undefined;
+		return () => {
+			const raw = this.cooldowns.remainingMs(provider);
+			if (raw > 0) {
+				spread ??= Math.max(0, this.jitterMs());
+				const now = Date.now();
+				releaseAt = Math.max(releaseAt ?? 0, now + raw + spread);
+				return Math.max(raw, releaseAt - now);
+			}
+			if (releaseAt !== undefined) {
+				const tail = releaseAt - Date.now();
+				if (tail > 0) return tail;
+				releaseAt = undefined;
+				spread = undefined;
+			}
+			return 0;
+		};
 	}
 
 	/** Waits until `route`'s provider is not cooling down, looking again after each wait; the signal gives up the wait. */
@@ -39,5 +65,5 @@ export class StartGate {
 	}
 }
 
-/** The gate of this process's subagent starts. */
-export const startGate = new StartGate();
+/** The gate of this process's subagent starts, with anti-thundering-herd wakeup jitter enabled. */
+export const startGate = new StartGate(providerCooldowns, defaultRateGateJitter);

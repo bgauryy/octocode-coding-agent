@@ -95,13 +95,13 @@ export class SharedSessionStream {
 					const outcome = this.projection.accept(frame);
 					if (outcome === "applied" && frame.type === "event") this.replay.push(frame);
 					else if (frame.type === "snapshot") this.replay.clear();
-					for (const sink of [...this.sinks]) sink.push(frame);
+					for (const sink of Array.from(this.sinks)) sink.push(frame);
 					if (frame.type === "resync") break;
 				}
 			} catch {
 				const cursorFallback = this.projection.cursor ?? { sessionId: this.sessionId, epoch: "", sequence: 0 };
 				const resync = createApplicationFrame(cursorFallback, { type: "resync", reason: "session-changed" });
-				for (const sink of [...this.sinks]) sink.push(resync);
+				for (const sink of Array.from(this.sinks)) sink.push(resync);
 			} finally {
 				if (this.upstream === connection) {
 					this.upstream = undefined;
@@ -109,7 +109,7 @@ export class SharedSessionStream {
 					this.projection.snapshot = undefined;
 					this.replay.clear();
 					connection.close();
-					for (const sink of [...this.sinks]) sink.close();
+					for (const sink of Array.from(this.sinks)) sink.close();
 				}
 			}
 		})();
@@ -126,7 +126,7 @@ export class SharedSessionStream {
 
 	close(): void {
 		this.stopUpstream();
-		for (const sink of [...this.sinks]) sink.close();
+		for (const sink of Array.from(this.sinks)) sink.close();
 		this.sinks.clear();
 	}
 }

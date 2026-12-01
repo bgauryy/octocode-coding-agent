@@ -389,6 +389,6 @@ export class Agent {
 		if (this.activeRun !== run) throw new Error("Agent listener invoked outside active run");
 		reduceAgentState(this._state, event);
 		if (event.type === "agent_end") run.ended = true;
-		await deliverAgentEvent(this.listeners, event, run.abortController.signal);
+		await deliverAgentEvent(this.listeners, event, run.abortController.signal, this.onListenerError);
 	}
 }

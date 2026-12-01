@@ -63,6 +63,11 @@ export class ReportReceipts {
 		if (!isRecord(entry.details)) return;
 		const id = entry.details.reportId;
 		if (typeof id === "string") this.known.add(id);
+		if (Array.isArray(entry.details.waveReports)) {
+			for (const member of entry.details.waveReports) {
+				if (isRecord(member) && typeof member.reportId === "string") this.known.add(member.reportId);
+			}
+		}
 	}
 
 	/**

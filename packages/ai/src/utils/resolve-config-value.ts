@@ -7,6 +7,7 @@ import {
 	executeCommand,
 	executeCommandAsync,
 	executeCommandUncached,
+	runCommandCachedAsync,
 	runCommandUncached,
 } from "./resolve-config-command.ts";
 
@@ -168,6 +169,17 @@ export function resolveConfigValueUncached(config: string, env?: Record<string, 
 	return resolveTemplate(reference.parts, env);
 }
 
+function throwUnresolvedTemplate(config: string, description: string, env?: Record<string, string>): never {
+	const missingEnvVars = getMissingConfigValueEnvVarNames(config, env);
+	if (missingEnvVars.length === 1) {
+		throw new Error(`Failed to resolve ${description} from environment variable: ${missingEnvVars[0]}`);
+	}
+	if (missingEnvVars.length > 1) {
+		throw new Error(`Failed to resolve ${description} from environment variables: ${missingEnvVars.join(", ")}`);
+	}
+	throw new Error(`Failed to resolve ${description}`);
+}
+
 export function resolveConfigValueOrThrow(config: string, description: string, env?: Record<string, string>): string {
 	const reference = parseConfigValueReference(config);
 	if (reference.type === "command") {
@@ -180,18 +192,26 @@ export function resolveConfigValueOrThrow(config: string, description: string, e
 	}
 	const resolvedValue = resolveTemplate(reference.parts, env);
 	if (resolvedValue !== undefined) return resolvedValue;
+	return throwUnresolvedTemplate(config, description, env);
+}
 
-	if (reference.type === "template") {
-		const missingEnvVars = getMissingConfigValueEnvVarNames(config, env);
-		if (missingEnvVars.length === 1) {
-			throw new Error(`Failed to resolve ${description} from environment variable: ${missingEnvVars[0]}`);
-		}
-		if (missingEnvVars.length > 1) {
-			throw new Error(`Failed to resolve ${description} from environment variables: ${missingEnvVars.join(", ")}`);
-		}
+/** Async non-blocking variant of `resolveConfigValueOrThrow` with TTL caching on successful `!command` outputs. */
+export async function resolveConfigValueOrThrowAsync(
+	config: string,
+	description: string,
+	env?: Record<string, string>,
+): Promise<string> {
+	const reference = parseConfigValueReference(config);
+	if (reference.type === "command") {
+		const run = await runCommandCachedAsync(reference.config);
+		if (run.value !== undefined) return run.value;
+		throw new Error(
+			`Failed to resolve ${description}: its secret command ${run.failure ?? "printed nothing or failed"}`,
+		);
 	}
-
-	throw new Error(`Failed to resolve ${description}`);
+	const resolvedValue = resolveTemplate(reference.parts, env);
+	if (resolvedValue !== undefined) return resolvedValue;
+	return throwUnresolvedTemplate(config, description, env);
 }
 
 export function resolveHeadersOrThrow(
@@ -203,6 +223,20 @@ export function resolveHeadersOrThrow(
 	const resolved: Record<string, string> = {};
 	for (const [key, value] of Object.entries(headers)) {
 		resolved[key] = resolveConfigValueOrThrow(value, `${description} header "${key}"`, env);
+	}
+	return Object.keys(resolved).length > 0 ? resolved : undefined;
+}
+
+/** Async non-blocking variant of `resolveHeadersOrThrow` with TTL caching on successful `!command` header values. */
+export async function resolveHeadersOrThrowAsync(
+	headers: Record<string, string> | undefined,
+	description: string,
+	env?: Record<string, string>,
+): Promise<Record<string, string> | undefined> {
+	if (!headers) return undefined;
+	const resolved: Record<string, string> = {};
+	for (const [key, value] of Object.entries(headers)) {
+		resolved[key] = await resolveConfigValueOrThrowAsync(value, `${description} header "${key}"`, env);
 	}
 	return Object.keys(resolved).length > 0 ? resolved : undefined;
 }

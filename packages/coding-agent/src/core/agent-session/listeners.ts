@@ -6,6 +6,11 @@ export class SessionListeners {
 	private _eventListeners: AgentSessionEventListener[] = [];
 	private _idleWaitPromise: Promise<void> | undefined;
 	private _resolveIdleWait: (() => void) | undefined;
+	private readonly _onError?: (message: string, error: unknown) => void;
+
+	constructor(onError?: (message: string, error: unknown) => void) {
+		this._onError = onError;
+	}
 
 	subscribe(listener: AgentSessionEventListener): () => void {
 		this._eventListeners.push(listener);
@@ -22,7 +27,13 @@ export class SessionListeners {
 	emit(event: AgentSessionEvent): void {
 		// oxlint-disable-next-line unicorn/no-useless-spread -- snapshot so listeners that unsubscribe during dispatch do not change iteration
 		for (const l of [...this._eventListeners]) {
-			l(event);
+			try {
+				l(event);
+			} catch (error) {
+				const message = `Session event listener error (${event.type}): ${String(error)}`;
+				if (this._onError) this._onError(message, error);
+				else process.stderr.write(`${message}\n`);
+			}
 		}
 	}
 

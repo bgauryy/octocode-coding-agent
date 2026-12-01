@@ -196,7 +196,8 @@ export function prepareSchema(
 		if (state.status === "current") {
 			if (!state.newer && state.stamped && kind.addedColumns && missingColumns(db, kind.addedColumns).length)
 				transaction(() => addMissingColumns(db, kind));
-			if (!state.newer && state.stamped) ensureMessageIndexes(db, transaction);
+			if (!state.newer && state.stamped && (kind === COORDINATION_FILE || kind === WORKSPACE_FILE))
+				ensureMessageIndexes(db, transaction);
 			if (state.stamped) return { fts: state.fts };
 			// A current file written before stamps existed gets the stamp once, additively.
 			transaction(() => {

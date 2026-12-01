@@ -70,12 +70,17 @@ describe("stream idle timeout", () => {
 	it("aborts a stalled JSON SSE stream mid-body after headers clear the connection deadline", async () => {
 		vi.useFakeTimers();
 		const stalled = stalledFetch();
-		const stream = await requestJsonEventStream(new URL(url), {}, {}, {
-			fetch: stalled.fetch,
-			timeoutScope: "headers",
-			timeoutMs: 50,
-			streamIdleTimeoutMs: 1000,
-		});
+		const stream = await requestJsonEventStream(
+			new URL(url),
+			{},
+			{},
+			{
+				fetch: stalled.fetch,
+				timeoutScope: "headers",
+				timeoutMs: 50,
+				streamIdleTimeoutMs: 1000,
+			},
+		);
 		stalled.push('data: {"ok":true}\n\n');
 		expect(await stream.events.next()).toEqual({ value: { ok: true }, done: false });
 		const hung = stream.events.next();
@@ -94,7 +99,9 @@ describe("stream idle timeout", () => {
 		const reader = observed.body!.getReader();
 		const read = reader.read();
 		const assertion = expect(read).rejects.toSatisfy((error: Error) => isRetryableErrorText(error.message));
-		const heartbeat = setInterval(() => stalled.push(": ping\n\n"), 500);
+		const heartbeat = setInterval(() => {
+			if (stalled.cancel.mock.calls.length === 0) stalled.push(": ping\n\n");
+		}, 500);
 		try {
 			await vi.advanceTimersByTimeAsync(MIN_SEMANTIC_IDLE_TIMEOUT_MS);
 			await assertion;

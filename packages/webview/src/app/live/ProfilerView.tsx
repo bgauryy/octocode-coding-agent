@@ -94,8 +94,8 @@ export function ProfilerView({ params, setParams }: ViewProps) {
 		return () => {
 			stop();
 			controller.abort();
-			void (api as { profilerUnwatch?: (v?: string) => Promise<unknown> }).profilerUnwatch
-				?.(viewer)
+			void (api as { profilerUnwatch?: (v?: string) => Promise<unknown> })
+				.profilerUnwatch?.(viewer)
 				.catch(() => undefined);
 		};
 	}, [api, profiler, reload]);

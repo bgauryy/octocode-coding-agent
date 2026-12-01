@@ -2,7 +2,7 @@
 import { Blob as NodeBlob } from "node:buffer";
 import type { ReactNode } from "react";
 import type { ApplicationActivity, ApplicationSnapshot } from "@octocodeai/octocode-contracts";
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ApplicationProjection, ApplicationStream } from "@octocodeai/octocode-projections";
@@ -145,6 +145,17 @@ it("bounds activity payloads before and after reconnect without losing older-his
 	expect(reconnected.snapshot).toEqual(stream.snapshot);
 });
 
+function openAllDetails(container: HTMLElement): void {
+	for (;;) {
+		const closed = [...container.querySelectorAll("details")].filter((element) => !element.open);
+		if (closed.length === 0) break;
+		for (const element of closed) {
+			element.open = true;
+			fireEvent(element, new Event("toggle"));
+		}
+	}
+}
+
 it("shows usage and shell details and reads complete shell output with session authentication", async () => {
 	const full = { id: "shell-output", mimeType: "text/plain", size: 80 };
 	const events = new ApplicationProjection().update(
@@ -163,7 +174,7 @@ it("shows usage and shell details and reads complete shell output with session a
 		1,
 	);
 	responses = [{ asset: full, encoding: "utf8", data: "Complete shell output\n/workspace/project" }];
-	render(
+	const { container } = render(
 		<>
 			{events.map((event) => (
 				<ResultCard key={event.id} event={event} />
@@ -172,6 +183,7 @@ it("shows usage and shell details and reads complete shell output with session a
 		{ wrapper: Wrapper },
 	);
 	expect(screen.getByRole("heading", { name: "Usage recorded" })).toBeInTheDocument();
+	openAllDetails(container);
 	expect(screen.getByText(/"totalTokens": 24/)).toBeInTheDocument();
 	expect(screen.getByText(/"command": "pwd"/)).toBeInTheDocument();
 	await userEvent.click(screen.getByRole("button", { name: "Load full content" }));
@@ -193,8 +205,9 @@ it("loads full activity metadata without treating arbitrary data as a message or
 		{ asset: full, encoding: "utf8", data: JSON.stringify({ cost: 0.5, totalTokens: 1200, full: "data field" }) },
 		{ asset: fullText, encoding: "utf8", data: "A long notice. ".repeat(400) + "Final line of notice" },
 	];
-	render(<ResultCard event={event} />, { wrapper: Wrapper });
+	const { container } = render(<ResultCard event={event} />, { wrapper: Wrapper });
 	await userEvent.click(screen.getByRole("button", { name: "Load full details" }));
+	openAllDetails(container);
 	expect(await screen.findByText(/"totalTokens": 1200/)).toHaveTextContent('"full": "data field"');
 	await userEvent.click(screen.getByRole("button", { name: "Load full content" }));
 	expect(await screen.findByText(/Final line of notice/)).toBeVisible();
@@ -237,8 +250,9 @@ it("preserves role-specific message details alongside the displayed output", () 
 		},
 		1,
 	);
-	render(<ResultCard event={event} />, { wrapper: Wrapper });
+	const { container } = render(<ResultCard event={event} />, { wrapper: Wrapper });
 	expect(screen.getByText("Shell completed")).toBeInTheDocument();
+	openAllDetails(container);
 	expect(screen.getByText(/"exitCode": 0/)).toHaveTextContent('"fullOutputPath": "/workspace/output.txt"');
 });
 

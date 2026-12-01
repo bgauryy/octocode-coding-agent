@@ -12,14 +12,12 @@ export function hasSessionStateSource(
 ): application is ApplicationPort & { stateSource: ApplicationStateSource } {
 	return Boolean(
 		application &&
-			"stateSource" in application &&
-			typeof (application as { stateSource?: ApplicationStateSource }).stateSource?.getState === "function",
+		"stateSource" in application &&
+		typeof (application as { stateSource?: ApplicationStateSource }).stateSource?.getState === "function",
 	);
 }
 
-export function sessionStateFromFacts(
-	facts: ActivityFacts & { awaiting?: { title?: string } },
-): AttachSessionState {
+export function sessionStateFromFacts(facts: ActivityFacts & { awaiting?: { title?: string } }): AttachSessionState {
 	const rawTitle = facts.awaiting && typeof facts.awaiting === "object" ? facts.awaiting.title : undefined;
 	const title = rawTitle ? redactSecrets(rawTitle).slice(0, TITLE_MAX) : undefined;
 	return {

@@ -242,10 +242,7 @@ function visibleLaneItems(
 	const kept: LaneItem[] = [];
 	for (const item of inBounds) {
 		const priority =
-			item.open ||
-			item.event.outcome === "error" ||
-			isSelected(item, selection) ||
-			isEvidence(item, evidence);
+			item.open || item.event.outcome === "error" || isSelected(item, selection) || isEvidence(item, evidence);
 		if (!priority && item.width <= 3) {
 			const bucket = `${item.track}:${item.row}:${Number(item.span)}:${Math.floor(item.x)}`;
 			if (occupied.has(bucket)) continue;

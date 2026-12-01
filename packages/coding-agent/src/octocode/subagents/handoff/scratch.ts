@@ -9,7 +9,7 @@ import { processStartTime, sameProcessAsync } from "../../shared/process.ts";
 import { resolveRetention } from "../../../storage/retention.ts";
 import { DAY_MS } from "../../shared/util.ts";
 import { canonicalPath } from "@octocodeai/octocode-common/canonical-path";
-import { pathSize } from "../../sessions/sweep-fs.ts";
+import { pathSize } from "../../shared/path-size.ts";
 import { teamWorkspace } from "../../team/store/workspace.ts";
 import type { ReportArtifact } from "../../child-sessions/report-artifact.ts";
 

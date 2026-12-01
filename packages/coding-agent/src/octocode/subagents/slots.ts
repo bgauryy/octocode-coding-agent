@@ -22,8 +22,16 @@ export class Slots {
 	private timer: ReturnType<typeof setTimeout> | undefined;
 
 	private readonly limit: () => number;
-	constructor(limit: () => number = () => maxSubagents(process.env)) {
+	private readonly poolLane: Slots | undefined;
+
+	constructor(limit: () => number = () => maxSubagents(process.env), poolLimit?: () => number) {
 		this.limit = limit;
+		this.poolLane = poolLimit ? new Slots(poolLimit) : undefined;
+	}
+
+	/** Select the pooled slot lane (`poolLimit`, e.g. `64`) when `pooled` is true and configured, else the process slot lane. */
+	lane(pooled: boolean): Slots {
+		return pooled && this.poolLane ? this.poolLane : this;
 	}
 
 	/** Takes a free slot without waiting; false when all are in use, a start that may go now already waits, or `held` holds this one. */

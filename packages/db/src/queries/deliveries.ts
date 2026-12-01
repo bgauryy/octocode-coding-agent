@@ -79,7 +79,7 @@ export function pruneMessages(db: DatabaseSync, before: number): void {
 export function withDeliveries(db: DatabaseSync, messages: Row[]): Array<{ message: Row; deliveries: Row[] }> {
 	if (messages.length === 0) return [];
 	if (messages.length === 1) {
-		const message = messages[0]!;
+		const [message] = messages;
 		const rows = db
 			.prepare(
 				"SELECT recipient, delivered_at, completed_at, dead_at, relay_to FROM deliveries WHERE message = ? ORDER BY recipient",

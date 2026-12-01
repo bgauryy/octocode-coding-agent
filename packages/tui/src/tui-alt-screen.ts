@@ -238,7 +238,12 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
 
 	protected override isMouseTargetMounted(target: TuiMouseDispatchTarget): boolean {
 		const document = this.implicitDocument;
-		const implicit = AltScreenMouseGesture.implicitTargetMounted(target, document, !this.layoutRoot, this.peekChildren());
+		const implicit = AltScreenMouseGesture.implicitTargetMounted(
+			target,
+			document,
+			!this.layoutRoot,
+			this.peekChildren(),
+		);
 		return implicit ?? super.isMouseTargetMounted(target);
 	}
 

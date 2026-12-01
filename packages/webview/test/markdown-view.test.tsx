@@ -1,8 +1,11 @@
 /** @vitest-environment jsdom */
 import { render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import DOMPurify from "dompurify";
+import hljs from "highlight.js/lib/core";
+import { describe, expect, it, vi } from "vitest";
 import { Markdown } from "../src/app/live/Markdown.tsx";
+import { MAX_HIGHLIGHT_CHARS, MAX_HIGHLIGHT_LINES, sanitizeMarkdown } from "../src/markdown.ts";
 
 describe("Markdown view", () => {
 	it("renders a plain one-line answer without source or copy controls", () => {
@@ -93,5 +96,44 @@ describe("Markdown view", () => {
 		await user.click(screen.getByRole("button", { name: "Copy Markdown" }));
 		expect(screen.getByRole("button", { name: "Copied" })).toBeInTheDocument();
 		expect(await navigator.clipboard.readText()).toBe(text);
+	});
+
+	it("runs DOMPurify once per sanitize pass and preserves literal HTML characters inside highlighted code", () => {
+		const sanitizeSpy = vi.spyOn(DOMPurify, "sanitize");
+		try {
+			const fragment = sanitizeMarkdown(
+				'```typescript\nconst tag = \'<img src=x onerror=alert(1)>\' && "ok";\n```\n\n```json\n{"a": 1}\n```',
+			);
+			expect(sanitizeSpy).toHaveBeenCalledTimes(1);
+			expect(fragment.querySelector("img")).toBeNull();
+			const firstCode = fragment.querySelector("pre > code.language-typescript")!;
+			expect(firstCode.textContent).toBe("const tag = '<img src=x onerror=alert(1)>' && \"ok\";\n");
+			expect(firstCode.querySelector("span.hljs-keyword")).not.toBeNull();
+		} finally {
+			sanitizeSpy.mockRestore();
+		}
+	});
+
+	it("skips hljs.highlight when a code block exceeds 2,500 lines or 200,000 characters", () => {
+		const highlightSpy = vi.spyOn(hljs, "highlight");
+		try {
+			const manyLines = Array.from({ length: MAX_HIGHLIGHT_LINES + 1 }, (_, index) => `const x${index} = 1;`).join(
+				"\n",
+			);
+			const byLines = sanitizeMarkdown(`\`\`\`typescript\n${manyLines}\n\`\`\``);
+			expect(highlightSpy).not.toHaveBeenCalled();
+			const codeByLines = byLines.querySelector("pre > code.language-typescript")!;
+			expect(codeByLines.querySelector("span")).toBeNull();
+			expect(codeByLines.textContent).toBe(`${manyLines}\n`);
+
+			const hugeSingleLine = `const huge = "${"a".repeat(MAX_HIGHLIGHT_CHARS)}";`;
+			const byChars = sanitizeMarkdown(`\`\`\`typescript\n${hugeSingleLine}\n\`\`\``);
+			expect(highlightSpy).not.toHaveBeenCalled();
+			const codeByChars = byChars.querySelector("pre > code.language-typescript")!;
+			expect(codeByChars.querySelector("span")).toBeNull();
+			expect(codeByChars.textContent).toBe(`${hugeSingleLine}\n`);
+		} finally {
+			highlightSpy.mockRestore();
+		}
 	});
 });

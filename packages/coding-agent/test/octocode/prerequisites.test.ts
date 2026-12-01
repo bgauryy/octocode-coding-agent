@@ -180,7 +180,7 @@ describe("after validation", () => {
 		const full = queue();
 		for (let i = 0; i < MAX_QUEUED; i++)
 			full.add({ id: `q${i}`, role: "x", goal: "g", after: ["B2"], release: () => undefined });
-		expect(call(["B2"], "B9", full)).toThrow(/at most 12/);
+		expect(call(["B2"], "B9", full)).toThrow(new RegExp(`at most ${MAX_QUEUED}\\b`));
 	});
 });
 

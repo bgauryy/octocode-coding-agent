@@ -1,27 +1,15 @@
 import fs from "node:fs";
 import path from "node:path";
+import { pathSize } from "../shared/path-size.ts";
 
 /** File-system helpers of the sweep: sizes, idleness and containment. None follows a symbolic link. */
+
+export { pathSize };
 
 /** Whether `target` is strictly inside `root` by path (never `root` itself). A link inside `root` is judged as a name. */
 export function strictlyInside(root: string, target: string): boolean {
 	const relative = path.relative(path.resolve(root), path.resolve(target));
 	return relative !== "" && !relative.startsWith(`..${path.sep}`) && relative !== ".." && !path.isAbsolute(relative);
-}
-
-/** Bytes under `target` (itself when a file or link), counted with `lstat`; entries that vanish or cannot be read count 0. */
-export async function pathSize(target: string): Promise<number> {
-	let stat: fs.Stats;
-	try {
-		stat = await fs.promises.lstat(target);
-	} catch {
-		return 0;
-	}
-	if (!stat.isDirectory()) return stat.size;
-	const names = await fs.promises.readdir(target).catch((): string[] => []);
-	let total = 0;
-	for (const name of names) total += await pathSize(path.join(target, name));
-	return total;
 }
 
 /**

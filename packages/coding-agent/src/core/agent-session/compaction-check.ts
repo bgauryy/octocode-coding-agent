@@ -232,12 +232,16 @@ export async function checkCompaction(
 		contextTokens = directContextTokens;
 		if (!skipAbortedCheck)
 			contextTokens += estimateTrailingTokens(session.agent.state.messages, assistantMessage, limitsModel);
-		// A provider count can be stale or missing part of the context (cache accounting, a gateway). The stored messages up
-		// to the response are a ratio estimate, so they override it only when they are more than twice the count.
-		const stored = session.agent.state.messages;
-		const upTo = stored.lastIndexOf(assistantMessage);
-		const local = estimateMessagesTokens(upTo < 0 ? stored : stored.slice(0, upTo + 1), limitsModel);
-		if (local > directContextTokens * LOCAL_ESTIMATE_OVERRIDE) contextTokens = Math.max(contextTokens, local);
+		// Skip the local-floor scan when the window is unknown or direct usage (+ incoming) already triggers compaction.
+		if (contextWindow > 0 && !shouldCompact(contextTokens + incomingTokens, contextWindow, settings)) {
+			// A provider count can be stale or missing part of the context (cache accounting, a gateway). The stored messages
+			// up to the response are a ratio estimate, so they override it only when they are more than twice the count.
+			const stored = session.agent.state.messages;
+			const upTo = stored.lastIndexOf(assistantMessage);
+			const end = upTo < 0 ? stored.length : upTo + 1;
+			const local = estimateStoredPrefixTokens(session, stored, end, limitsModel);
+			if (local > directContextTokens * LOCAL_ESTIMATE_OVERRIDE) contextTokens = Math.max(contextTokens, local);
+		}
 	}
 	contextTokens += incomingTokens;
 	return shouldCompact(contextTokens, contextWindow, settings) ? compactForThreshold() : false;
@@ -291,10 +295,47 @@ export function compactionCancelledForRequest(
 	return false;
 }
 
-/** Local estimate of the whole stored conversation, ignoring provider usage. */
-function estimateMessagesTokens(messages: readonly AgentMessage[], model: Model<any> | undefined): number {
+interface StoredPrefixMemo {
+	modelKey: string;
+	length: number;
+	first: AgentMessage | undefined;
+	last: AgentMessage | undefined;
+	tokens: number;
+}
+
+const storedPrefixMemos = new WeakMap<object, StoredPrefixMemo>();
+
+/** Local estimate of `stored[0..end)` ignoring provider usage, incrementally reusing prior turns' prefix on the session. */
+function estimateStoredPrefixTokens(
+	session: object,
+	stored: readonly AgentMessage[],
+	end: number,
+	model: Model<any> | undefined,
+): number {
+	if (end <= 0) return 0;
+	const modelKey = model ? `${model.provider ?? ""}/${model.id}` : "";
+	const prev = storedPrefixMemos.get(session);
+	let start = 0;
 	let tokens = 0;
-	for (const message of messages) tokens += estimateTokens(message, model);
+	if (
+		prev &&
+		prev.modelKey === modelKey &&
+		prev.length > 0 &&
+		prev.length <= end &&
+		stored[0] === prev.first &&
+		stored[prev.length - 1] === prev.last
+	) {
+		start = prev.length;
+		tokens = prev.tokens;
+	}
+	for (let i = start; i < end; i++) tokens += estimateTokens(stored[i], model);
+	storedPrefixMemos.set(session, {
+		modelKey,
+		length: end,
+		first: stored[0],
+		last: stored[end - 1],
+		tokens,
+	});
 	return tokens;
 }
 

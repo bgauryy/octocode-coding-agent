@@ -227,6 +227,36 @@ export function sessionChildren(entries: readonly unknown[]): SessionChild[] {
 			}
 		}
 		const details = isRecord(message.details) ? message.details : undefined;
+		if (
+			message.role === "custom" &&
+			message.customType === AGENT_RESULT_TYPE &&
+			details &&
+			Array.isArray(details.waveReports)
+		) {
+			const stamp =
+				typeof message.timestamp === "number"
+					? message.timestamp
+					: isRecord(entry)
+						? Date.parse(String(entry.timestamp))
+						: Number.NaN;
+			const at = Number.isFinite(stamp) ? stamp : undefined;
+			for (const waveItem of details.waveReports) {
+				if (!isRecord(waveItem) || !isRecord(waveItem.details)) continue;
+				const memberDetails = waveItem.details;
+				const memberId = text(memberDetails.id);
+				if (!memberId) continue;
+				const child = children.get(memberId);
+				if (!child) continue;
+				const runId = text(memberDetails.runId);
+				const previous = runs.get(memberId);
+				if ((!runId && previous?.id) || (runId && retired.has(runId))) continue;
+				delete child.outcome;
+				rememberRun(memberId, memberDetails);
+				const excerpt = text(waveItem.excerpt);
+				update(child, memberDetails, excerpt ? { text: excerpt, ...(at !== undefined ? { at } : {}) } : undefined);
+			}
+			continue;
+		}
 		const id = text(details?.id);
 		if (!details || !id) continue;
 		if (message.role === "custom" && message.customType === AGENT_RESULT_TYPE) {

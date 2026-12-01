@@ -8,6 +8,7 @@ import { configureIdentity } from "./run-identity.ts";
 import { checkGoal } from "../team/identity.ts";
 import { launchOverlap } from "../team/overlap.ts";
 import { claimRun, planRun, type Run } from "./claim.ts";
+import { defaultSubagentRouter } from "./executor.ts";
 import { runSubagent } from "./process.ts";
 import { buildRouteArgs, childSession } from "./process/session.ts";
 import { forkedContext, writeForkedSession } from "./context-fork.ts";
@@ -50,10 +51,7 @@ import { joinTeamPatiently } from "./team-join.ts";
 import { type AgentUpdate, runDetails, tracker, waitingUpdate } from "./tracking.ts";
 
 type AgentParams = TaskParams;
-/**
- * One `agent` task call. Foreground calls past the limit wait for a slot; background calls claim detached; foreground calls
- * exceeding the foreground budget hand over to the background unless `holdTurn` is set; `cite` off: QA.
- */
+/** One `agent` task call: plans, acquires a pool or process slot, checks permissions, and launches foreground or background. */
 export async function spawnAgent(
 	env: SpawnEnv,
 	id: string,
@@ -78,18 +76,14 @@ export async function spawnAgent(
 	const resultContract = params.resultSchema === undefined ? undefined : admitResultSchema(params.resultSchema);
 	const startedHeld = params.resume ? startHeld(runs, params.resume) : undefined;
 	if (startedHeld) return startedHeld;
-	// A continued child is one this session recorded (`children.ts`); it keeps its goal unless the call names a new one.
 	const resumed = params.resume ? await resumeChild(ctx, params.resume, runs) : undefined;
 	if (resumed && params.isolate) throw new Error("resume continues a child in this tree; isolate does not apply.");
-	const forked = forkedContext(params, ctx.sessionManager); // frozen at dispatch: a queued child too
+	const forked = forkedContext(params, ctx.sessionManager);
 	const refuseOverSpend = () => refuseOverLimit(api, ctx, runs, resumed?.child.id);
 	refuseOverSpend();
-	// Refusals first (an item this session cannot hold, unknown profile, unavailable model), then a slot, then the
-	// spawn ask: the user is never asked for a run that cannot start, and a refused or denied spawn claims nothing.
 	const { linked, after, handoff } = chainPlan(runs, api.settings.get(), params, ctx, resumed !== undefined);
-	const goal = checkGoal(params.goal ?? resumed?.child.goal ?? linked?.title); // an item's title names the work
+	const goal = checkGoal(params.goal ?? resumed?.child.goal ?? linked?.title);
 	const chained = after.length > 0;
-	// One child per item (`second-child.ts`); the call that resumes a child passes for it.
 	const refuseSecondChild = (self?: string) => refuseSecond(runs, lingering, linked, [resumed?.child.id, self]);
 	refuseSecondChild();
 	const runner = runnerOf(params.runner, resumed?.child);
@@ -117,28 +111,32 @@ export async function spawnAgent(
 	const namedSkills = skillPlan.names && api.resources.getSkillResourceSnapshot(skillPlan.names);
 	const skillResources = skillPlan.inline && namedSkills ? namedSkills : api.resources.getSkillResourceSnapshot();
 	const artifactAccess = plan.profile?.lean ? "none" : "local";
-	const unhold = holdItem(runs, linked, id); // before any await, so one batch's calls hold their items in call order
-	// Held in the turn of the `chainPlan` check (nothing awaits between), so calls started together see each other's place.
+	const unhold = holdItem(runs, linked, id);
 	const place = chained ? runs.chain!.reserve(linked?.ref, after) : undefined;
-	const slot = { held: false };
-	const held = startGate.holds(plan.route); // a slot goes to this start only once its provider is not cooling down
+	const slotLane = runs.slots.lane(
+		!runner &&
+			defaultSubagentRouter().willDispatchToPool(plan.profile, {
+				isolate: Boolean(params.isolate || resumed?.worktree),
+				hooks: params.hooks ?? resumed?.child.hooks,
+				apps: params.apps,
+				taskServers,
+			}),
+	);
+	const slot = { held: false, lane: slotLane };
+	const held = startGate.holds(plan.route);
 	let referenced = "";
 	let claimed: Run | undefined;
 	let grants: Awaited<ReturnType<typeof askSpawn>>;
 	let approvedVia: string | undefined;
 	try {
 		referenced = withItems(await taskReferences(params.task, team, ctx, artifactAccess, cite), params, ctx);
-		// A child that starts at once still gets the results of prerequisites that ended before the call.
 		if (!chained)
 			referenced = [referenced, await chainHandoff(runs, handoff, ctx, artifactAccess)].filter(Boolean).join("\n\n");
 		if (params.background) {
-			// Its provider cools down from a rate limit (`rate-gate.ts`): the start would meet it too, so this one queues.
-			// So does one that waits for the reservations of a running child: it holds no slot and no lease until then.
-			slot.held = !chained && reserving.waitOn.length === 0 && runs.slots.tryTake(held);
+			slot.held = !chained && reserving.waitOn.length === 0 && slotLane.tryTake(held);
 		} else {
-			// Before a slot: a start that waits for a sibling's paths must not keep others from theirs.
 			reserving = await awaitSiblings(team, reserving, replan, launchSignal, waitingRow, (clear) => clear);
-			await runs.slots.take(launchSignal, (running) => onUpdate?.(waitingUpdate(params.profile, goal, running)), held);
+			await slotLane.take(launchSignal, (running) => onUpdate?.(waitingUpdate(params.profile, goal, running)), held);
 			slot.held = true;
 		}
 		grants = await askSpawn(permission, ctx, plan.profile, params.task, launchSignal, api.settings.get().defaultTools, {
@@ -147,9 +145,8 @@ export async function spawnAgent(
 			apps: params.apps,
 			answered: (via) => (approvedVia = via),
 		});
-		const refs = params.isolate ? await pendingRefs(ctx.cwd) : []; // an isolated name repeating one: merge is ambiguous
+		const refs = params.isolate ? await pendingRefs(ctx.cwd) : [];
 		launchSignal.throwIfAborted();
-		// Siblings started meanwhile hold paths; past this loop nothing awaits, so the claim reserves against what it finds.
 		reserving = replan();
 		while (reserving.waitOn.length > 0 && !params.background) {
 			waitingRow(reserving);
@@ -157,10 +154,9 @@ export async function spawnAgent(
 			reserving = replan();
 		}
 		if (reserving.waitOn.length > 0 && slot.held) {
-			runs.slots.give();
+			slotLane.give();
 			slot.held = false;
 		}
-		// Spend and children changed while this call waited; the item is claimed once the run is (a queued child: when it starts).
 		refuseOverSpend();
 		refuseSecondChild();
 		claimed = claimRun(
@@ -171,7 +167,6 @@ export async function spawnAgent(
 				goal,
 				name: resumed?.child.id,
 				sessionId: resumed?.session.id,
-				// A resumed child keeps the hook mode its earlier call named unless this call names one.
 				hooks: params.hooks ?? resumed?.child.hooks,
 			},
 			ctx,
@@ -185,7 +180,7 @@ export async function spawnAgent(
 	} finally {
 		unhold();
 		if (!claimed) place?.();
-		if (!claimed && slot.held) runs.slots.give();
+		if (!claimed && slot.held) slotLane.give();
 	}
 	const run = claimed;
 	const queued = !slot.held;
@@ -328,7 +323,7 @@ export async function spawnAgent(
 						takeReservation(team, run, clear, queueSignal),
 					);
 				}
-				await runs.slots.take(queueSignal, undefined, held);
+				await slotLane.take(queueSignal, undefined, held);
 				slot.held = true;
 				queueSignal.throwIfAborted();
 				const started = await begin(queueSignal);

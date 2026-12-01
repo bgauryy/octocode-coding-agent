@@ -249,6 +249,20 @@ describe("stored session format", () => {
 		expect(JSON.parse(JSON.stringify(traces))).toEqual(copies);
 	});
 
+	it("shares unchanged layer objects across live appends in in-memory sessions too", () => {
+		const session = SessionManager.inMemory(cwd);
+		record(session, 6);
+		const traces = session
+			.getEntries()
+			.flatMap((entry) => (entry.type === "message" && entry.message.role === "assistant" ? [entry.message] : []))
+			.map((message) => message.requestTrace!);
+		const [previous, current] = traces.slice(-2);
+		expect(current.layers[0]).toBe(previous.layers[0]);
+		expect(current.layers[1]).toBe(previous.layers[1]);
+		expect(current.layers[2]).toBe(previous.layers[2]);
+		expect(current.layers.at(-1)).not.toBe(previous.layers.at(-1));
+	});
+
 	it("reads a spilled structured output back from the saved file, and only then", () => {
 		const saved = join(scratch, "spill.log");
 		const fullText = Array.from({ length: 5000 }, (_, i) => `raw line ${i}`).join("\n");

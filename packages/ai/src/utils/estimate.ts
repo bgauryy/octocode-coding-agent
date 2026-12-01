@@ -133,10 +133,28 @@ export function estimateContentTokens(
 	return charsToTokens(chars, model) + images * ESTIMATED_IMAGE_TOKENS;
 }
 
+/** Cached per-tool token/character measurements keyed by tool declaration object identity. */
+const toolDeclarationChars = new WeakMap<object, number>();
+
+function serializedToolChars(tool: unknown): number {
+	if (typeof tool !== "object" || tool === null) {
+		const text = safeJsonStringify(tool);
+		return text === "undefined" ? 4 : text.length;
+	}
+	let chars = toolDeclarationChars.get(tool);
+	if (chars === undefined) {
+		chars = safeJsonStringify(tool).length;
+		toolDeclarationChars.set(tool, chars);
+	}
+	return chars;
+}
+
 /** Estimated tokens of serialized tool declarations. */
 function estimateToolsTokens(tools: readonly unknown[] | undefined, model?: TokenModel): number {
 	if (!tools || tools.length === 0) return 0;
-	return charsToTokens(safeJsonStringify(tools).length, model);
+	let chars = 2 + tools.length - 1;
+	for (const tool of tools) chars += serializedToolChars(tool);
+	return charsToTokens(chars, model);
 }
 
 /** Estimated tokens of one standard transcript message, without provider usage, at `model`'s ratio (the default without one). */

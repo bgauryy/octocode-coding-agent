@@ -42,15 +42,22 @@ export function appendMessage(
 	message: Message | CustomMessage | BashExecutionMessage,
 	origin?: InputOrigin,
 ): string {
+	let storedMessage = message;
+	if (message.role === "assistant" && message.requestTrace) {
+		const shared = state.codec.shareTrace(message.requestTrace);
+		if (!Object.isFrozen(message)) message.requestTrace = shared;
+		else storedMessage = { ...message, requestTrace: shared };
+	}
 	const entry: SessionMessageEntry = {
 		type: "message",
 		id: generateId(state.byId),
 		parentId: state.leafId,
 		timestamp: new Date().toISOString(),
-		message,
+		message: storedMessage,
 		...(origin ? { origin } : {}),
 	};
 	appendEntry(state, entry);
+	if (!state.persist) state.codec.observe(entry);
 	return entry.id;
 }
 

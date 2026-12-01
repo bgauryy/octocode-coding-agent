@@ -116,6 +116,7 @@ The task sets headless=true or headless=false (visible). Each port keeps its own
 <mcp_status>
 These MCP servers are not ready: their tools are missing or their calls fail until they connect. Use mcp to check status, connect or restart.
 - browser: failed
+- octocode: connecting
 </mcp_status>
 ```
 
@@ -181,5 +182,3 @@ Queue questions or evidence to parent or teammates; runner mail waits. Also acce
 ```
 
 Schema: `{"type":"object","properties":{"reason":{"type":"string"},"to":{"type":"array","items":{"type":"string"},"description":"Agent id, role, \"parent\" (relays beyond) or \"all\", one or several; omit with replyTo"},"message":{"type":"string"},"replyRequired":{"type":"boolean","description":"true: ask for an answer, waking recipients; else FYI"},"delivery":{"type":"string","enum":["next","wake"],"description":"wake (default): wakes an idle named agent; next: read at its next step. Not wake with to: all"},"replyTo":{"type":"integer","description":"Message # answered: wakes the asker, closes its ask"}},"required":["reason"]}`
-
-### {{MCP_TOOLS}}

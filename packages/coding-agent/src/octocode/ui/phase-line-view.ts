@@ -1,17 +1,44 @@
 import {
 	animationClock,
+	type Color,
 	type Component,
 	LIGHT_GLYPH,
 	MOTION,
+	mixColors,
+	SPINNER,
 	spinnerFrame,
 	truncateToWidth,
 	type TUI,
 } from "@octocodeai/octocode-tui";
 import { LIGHT_COLOR } from "../../theme/status.ts";
 import type { Theme } from "../../theme/theme.ts";
-import { spinnerFrames } from "./chrome.ts";
 import { formatDuration } from "../shared/format.ts";
 import { isPendingPhase, phaseWords, type SessionPhase, type SessionPhaseStore } from "../shared/session-phase.ts";
+
+function phaseSpinnerFrames(theme: Theme): string[] {
+	let colors: Theme["colors"] | undefined;
+	try {
+		colors = theme.colors;
+	} catch {
+		colors = undefined;
+	}
+	const start = colors?.brandStart ?? colors?.accent ?? colors?.borderAccent ?? colors?.mdLink;
+	if (!colors || !start || typeof theme.style !== "function") {
+		return SPINNER.braille.map((frame) => theme.fg("accent", frame));
+	}
+	const mid = colors.brandMid ?? colors.borderAccent ?? start;
+	const end = colors.brandEnd ?? colors.mdLink ?? mid;
+	const stops = [start, mid, end];
+	const along = (t: number): Color => {
+		const scaled = Math.min(1, Math.max(0, t)) * (stops.length - 1);
+		const index = Math.min(stops.length - 2, Math.floor(scaled));
+		return mixColors(stops[index], stops[index + 1], scaled - index);
+	};
+	return SPINNER.braille.map((frame, index) => {
+		const t = 1 - Math.abs(1 - (2 * index) / SPINNER.braille.length);
+		return theme.style(frame, { fg: along(t), bold: true });
+	});
+}
 
 /** The live line animates while the session waits on running work or a wake; a timer only counts down. */
 const animates = (phase: SessionPhase) => phase.state === "waiting" || phase.state === "resuming";
@@ -58,7 +85,7 @@ export function phaseLine(tui: Pick<TUI, "requestRender">, theme: Theme, store: 
 			const mark = animates(phase)
 				? still
 					? theme.fg(LIGHT_COLOR.running, LIGHT_GLYPH.running)
-					: (spinnerFrame(spinnerFrames(theme)) ?? theme.fg(LIGHT_COLOR.running, LIGHT_GLYPH.running))
+					: (spinnerFrame(phaseSpinnerFrames(theme)) ?? theme.fg(LIGHT_COLOR.running, LIGHT_GLYPH.running))
 				: theme.fg(LIGHT_COLOR.waiting, LIGHT_GLYPH.waiting);
 			return ["", truncateToWidth(` ${mark} ${theme.fg("muted", words)}`, Math.max(0, width), "…")];
 		},

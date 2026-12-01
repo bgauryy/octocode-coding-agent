@@ -9,8 +9,8 @@ import {
 	prerequisiteName,
 } from "./prerequisites.ts";
 
-/** Children one session may keep queued: the queue stays bounded. */
-export const MAX_QUEUED = 12;
+/** Children one session may keep queued: sized for 100-agent waves while remaining strictly bounded. */
+export const MAX_QUEUED = 128;
 /** Entries one call's `after` may name. */
 const MAX_AFTER = 8;
 

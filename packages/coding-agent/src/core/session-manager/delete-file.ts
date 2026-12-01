@@ -87,7 +87,7 @@ export async function deleteSessionFile(
 	// Fallback to permanent deletion
 	try {
 		await unlink(sessionPath);
-		return clearMirror("unlink");
+		return await clearMirror("unlink");
 	} catch (err) {
 		const unlinkError = errorMessage(err);
 		const trashErrorHint = getTrashErrorHint();

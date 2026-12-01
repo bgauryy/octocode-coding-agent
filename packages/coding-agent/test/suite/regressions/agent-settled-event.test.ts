@@ -158,4 +158,29 @@ describe("agent settled event and idle waiting", () => {
 		expect(commandResults).toEqual([true]);
 		expect(harness.eventsOfType("agent_settled")).toHaveLength(1);
 	});
+
+	it("delivers agent_settled to later session subscribers when an earlier subscriber throws", async () => {
+		const harness = await createHarness({});
+		harnesses.push(harness);
+		const seen: string[] = [];
+		const errors: string[] = [];
+		harness.session.featureHost.onError((err) => errors.push(err.error));
+		harness.session.subscribe((event) => {
+			if (event.type === "agent_settled") {
+				seen.push("first");
+				throw new Error("subscriber boom");
+			}
+		});
+		harness.session.subscribe((event) => {
+			if (event.type === "agent_settled") {
+				seen.push("second");
+			}
+		});
+		harness.setResponses([fauxAssistantMessage("ok")]);
+
+		await harness.session.prompt("hello");
+
+		expect(seen).toEqual(["first", "second"]);
+		expect(errors).toContain("Session event listener error (agent_settled): Error: subscriber boom");
+	});
 });

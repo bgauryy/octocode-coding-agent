@@ -109,6 +109,11 @@ memory, archive load on demand. Read a native tool's schema with `mcp` using int
 <environment>
 {{ENVIRONMENT}}
 </environment>
+
+<mcp_status>
+These MCP servers are not ready: their tools are missing or their calls fail until they connect. Use mcp to check status, connect or restart.
+- octocode: connecting
+</mcp_status>
 ```
 
 ## Tools
@@ -184,5 +189,3 @@ Skills, as `path: description`:
 ```
 
 Schema: `{"type":"object","properties":{"reason":{"type":"string"},"names":{"type":"array","items":{"type":"string"}}},"required":["reason"]}`
-
-### {{MCP_TOOLS}}

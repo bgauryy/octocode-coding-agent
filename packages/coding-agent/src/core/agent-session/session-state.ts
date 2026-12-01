@@ -43,7 +43,19 @@ export abstract class AgentSessionState {
 
 	// Event subscription state
 	protected _unsubscribeAgent?: () => void;
-	protected readonly _listeners = new SessionListeners();
+	protected readonly _listeners = new SessionListeners((message, error) => {
+		if (this._featureHost?.hasErrorListeners()) {
+			const stack = error instanceof Error ? error.stack : undefined;
+			this._featureHost.emitError({
+				source: "session",
+				event: "listener_error",
+				error: message,
+				...(stack ? { stack } : {}),
+			});
+			return;
+		}
+		process.stderr.write(`${message}\n`);
+	});
 	protected readonly _run = createRunState();
 
 	// Feature system

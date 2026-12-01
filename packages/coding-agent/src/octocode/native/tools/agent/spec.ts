@@ -6,7 +6,7 @@ import { CACHE_CHOICES } from "../../../subagents/process/env.ts";
 import { reasonSchema } from "../../../shared/reason.ts";
 import { GOAL_DESCRIPTION } from "../../../team/identity.ts";
 import { maxRequests } from "../../../subagents/budget.ts";
-import { maxSubagents } from "../../../subagents/claim.ts";
+import { maxPoolSubagents, maxSubagents } from "../../../subagents/claim.ts";
 import { runnerField } from "../../../subagents/runner-task.ts";
 
 /**
@@ -23,7 +23,7 @@ export function agentToolSpec(runners: readonly string[] = [], desktop = false) 
 		promptSnippet: renderPrompt("tools/agent/snippet.md"),
 		description:
 			"Delegate a self-contained task. The session is fresh by default; fork copies this conversation. " +
-			`Foreground returns its report; background its id, the report later. At most ${maxSubagents(process.env)} at once; more queue.`,
+			`Foreground returns its report; background its id, the report later. At most ${maxSubagents(process.env)} process (${maxPoolSubagents(process.env)} pooled) at once; more queue.`,
 		parameters: Type.Object({
 			skills: Type.Optional(
 				Type.Array(Type.String(), {

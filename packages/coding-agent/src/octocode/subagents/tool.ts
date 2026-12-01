@@ -12,8 +12,9 @@ import { liveAgentsOf } from "../shared/team-spend.ts";
 import { AgentsView } from "../team/panel.ts";
 import type { Team } from "../team/session.ts";
 import { RunningBudgets } from "./budget.ts";
-import { type AgentRuns, type Run, Slots, type SwarmLimits, swarmLimits } from "./claim.ts";
+import { type AgentRuns, maxPoolSubagents, type Run, Slots, type SwarmLimits, swarmLimits } from "./claim.ts";
 import { agentsCommand, stopBackground } from "./command.ts";
+import { defaultSubagentRouter } from "./executor.ts";
 import { ReadReports, scratchRoot, sweepScratch } from "./handoff/scratch.ts";
 import { ReportQueue } from "./handoff.ts";
 import { heldReports, ReportGroups } from "./report-groups.ts";
@@ -120,7 +121,10 @@ export function registerAgentTool(api: FeatureSetup, options: AgentToolOptions):
 		running: new Map(),
 		items,
 		handed: new HandedItems(),
-		slots: new Slots(() => limits.maxSubagents),
+		slots: new Slots(
+			() => limits.maxSubagents,
+			() => limits.maxPoolSubagents ?? maxPoolSubagents(process.env, api.settings.get().subagents?.maxPool),
+		),
 		limits,
 		session: 0,
 		changed: () => panel.setBackground([...runs.background.keys()]),
@@ -248,7 +252,6 @@ export function registerAgentTool(api: FeatureSetup, options: AgentToolOptions):
 	);
 	const late = new LateReports(runs);
 	const stopRuns = async (by: string): Promise<void> => {
-		// Wait (bounded) for stopped children to file their reports; a named stop files them without starting a turn.
 		for (const id of runs.foreground.keys()) stopBackground(runs.foreground, id, by, "subagent");
 		const stopping = [...background].map(([id, entry]) => {
 			stopBackground(background, id, by);
@@ -257,13 +260,10 @@ export function registerAgentTool(api: FeatureSetup, options: AgentToolOptions):
 		await settleWithin(Promise.all(stopping), SHUTDOWN_WAIT_MS);
 		runs.reports.flush();
 	};
-	// A reload stops them without asking: their reports (now, or at the next start when late) say it was the reload.
-	// Stopping every child (plan mode, leaving, shutdown) is the session's own act: those reports, however late, force no graph wake.
 	const stopAll = async (reason?: string) => {
 		runs.graph?.stopping(background.keys());
 		await stopRuns(reason === "reload" ? "the /reload" : "session shutdown");
 	};
-	/** What this session offers a child: its permission state, its UI when a person can be asked, and its team's signature for the user's messages. */
 	const relayHost = (ctx: Pick<FeatureContext, "hasUI" | "ui">): RelayHost => ({
 		permission,
 		exposure: (child, exposed) => api.channels.emit(CHILD_EXPOSURE_EVENT, { child, exposed } satisfies ChildExposure),
@@ -312,8 +312,9 @@ export function registerAgentTool(api: FeatureSetup, options: AgentToolOptions):
 		lingering.close();
 		panel.stop(ctx);
 	});
-	// Worktrees left by an Octocode process that died: their changes are saved to the agent's ref, then the worktree goes (kept when saving fails).
+	// Worktrees left by a dead process save their changes to the agent's ref before removal.
 	api.bus.on("session_start", async (event, ctx) => {
+		defaultSubagentRouter().setConfiguredMode(api.settings.get().subagents?.engine);
 		const forked = event.reason === "fork" ? forkNote(ctx.sessionManager.getEntries()) : undefined;
 		const tell = (content: string) =>
 			api.session.sendMessage({ customType: FORK_NOTE_TYPE, content, display: false }, NOTE_SEND);
@@ -333,13 +334,11 @@ export function registerAgentTool(api: FeatureSetup, options: AgentToolOptions):
 			(details, content) => ctx.replaceQueuedMessage(details, content),
 		);
 		await late.start(ctx.sessionManager.getSessionId());
-		// After the reports waiting for this session were taken: a child that filed one is not gone without a word.
 		if (event.reason === "resume" || event.reason === "startup") {
 			const gone = resumedChildren(ctx.sessionManager.getEntries(), runs.reports.pendingIds(), runs.running, team);
 			if (gone.note) await tell(gone.note);
 			panel.restoreFinished(gone.rows);
 		}
-		// Off the start path: it lists and deletes directories.
 		const root = scratchRoot(ctx.cwd);
 		setImmediate(() => {
 			void sweepScratch(root);
@@ -349,7 +348,6 @@ export function registerAgentTool(api: FeatureSetup, options: AgentToolOptions):
 			.then((notes) => {
 				for (const note of notes) if (ctx.hasUI) notify(ctx.ui, note.text, note.level);
 			})
-			// The session may have been replaced meanwhile (/new, /resume): its ctx then throws, and nobody is left to tell.
 			.catch(() => undefined);
 	});
 	const spawnEnv: SpawnEnv = {

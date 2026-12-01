@@ -8,7 +8,7 @@ import type {
 	ApplicationSnapshot,
 	ApplicationTool,
 } from "@octocodeai/octocode-contracts";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createBacklogStore } from "../src/app/extension.ts";
@@ -143,6 +143,14 @@ it("keeps text, tool output, and following text in block order with one visible 
 	expect(groupFeed(events, true)).toHaveLength(2);
 	expect(terminalEntries(events)).toHaveLength(1);
 	const { container } = render(<ResultCard event={events[0]} />, { wrapper: Wrapper });
+	for (;;) {
+		const closed = [...container.querySelectorAll("details")].filter((element) => !element.open);
+		if (closed.length === 0) break;
+		for (const element of closed) {
+			element.open = true;
+			fireEvent(element, new Event("toggle"));
+		}
+	}
 	const text = container.textContent;
 	expect(text.indexOf("Before tool")).toBeLessThan(text.indexOf("Tool result"));
 	expect(text.indexOf("Tool result")).toBeLessThan(text.indexOf("After tool"));

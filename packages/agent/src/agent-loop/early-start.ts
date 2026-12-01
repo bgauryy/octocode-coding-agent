@@ -176,7 +176,7 @@ export class EarlyToolCalls {
 	}
 
 	/** Abort and discard any started runs the tool batch never consumed, forwarding their settlement to `onAbandonedTools`. */
-	abandonRemaining(reason?: unknown): Promise<void>[] {
+	abandonRemaining(reason?: unknown): void {
 		this.closed = true;
 		this.unlink();
 		const abandoned: Promise<void>[] = [];
@@ -187,7 +187,6 @@ export class EarlyToolCalls {
 		if (abandoned.length > 0) {
 			this.config.onAbandonedTools?.(Promise.allSettled(abandoned).then(() => undefined));
 		}
-		return abandoned;
 	}
 
 	/** The batch that took the runs ended: abort any unconsumed runs and unlink the parent signal. */

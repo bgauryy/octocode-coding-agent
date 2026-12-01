@@ -5,11 +5,14 @@
  * retained context leaves room for a summary, or the compaction fails here with what the user can do.
  */
 
+import { getCurrentSystemMessage } from "@octocodeai/octocode-ai";
 import type { TokenModel } from "@octocodeai/octocode-ai/utils/estimate";
 import type { SessionEntry } from "../session-manager.ts";
 import { inlineSummaryTokens, projectAfterCompaction, summaryTargetTokens } from "./checkpoint.ts";
-import { type CompactionPreparation, prepareCompaction } from "./compaction.ts";
+import type { CutPointResult } from "./cut-point.ts";
+import { type CompactionPreparation, createCompactionPlanner } from "./planner.ts";
 import { inputRoomTokens, replyFloorTokens } from "./settings.ts";
+import { estimateTokens } from "./tokens.ts";
 
 /** The compaction cannot fit the target window whatever it keeps; raised before any model call. */
 export class CompactionFitError extends Error {}
@@ -39,6 +42,21 @@ export interface FitTarget {
 	summarizeFailedTurn?: boolean;
 }
 
+/** Whether `entries` is a linear root-first branch with no out-of-order context edits. */
+function isCleanLinearBranch(entries: readonly SessionEntry[]): boolean {
+	const positions = new Map<string, number>();
+	for (let i = 0; i < entries.length; i++) {
+		const entry = entries[i];
+		if (positions.has(entry.id) || (i > 0 && entry.parentId !== entries[i - 1].id)) return false;
+		positions.set(entry.id, i);
+		if (entry.type === "context_edit") {
+			const targetPos = positions.get(entry.targetId);
+			if (targetPos === undefined || targetPos >= i) return false;
+		}
+	}
+	return true;
+}
+
 /**
  * `preparation`, or one that keeps a shorter tail of `branchEntries` when what it keeps leaves no room at all for a
  * summary in `contextWindow` less the reserve, or when the kept part and `target.incomingTokens` would not fit the
@@ -58,8 +76,37 @@ export function fitCompactionToWindow(
 	if (!Number.isFinite(contextWindow) || contextWindow <= 0) return preparation;
 	const { settings } = preparation;
 	const available = inputRoomTokens(contextWindow, settings.reserveTokens, settings.maxInputTokens);
-	const retainedBy = (candidate: CompactionPreparation) =>
-		projectAfterCompaction(branchEntries, candidate.firstKeptEntryId, 0, target.model)("");
+	const planner = createCompactionPlanner(branchEntries, preparation.tokensBefore);
+	const retainedCache = new Map<string, number>();
+	let suffixLookup: { indexById: Map<string, number>; systemTokens: number; suffixTokens: Float64Array } | undefined;
+	if (planner && isCleanLinearBranch(branchEntries)) {
+		const projected = planner.projection.entries;
+		const indexById = new Map<string, number>();
+		const suffixTokens = new Float64Array(projected.length + 1);
+		for (let i = projected.length - 1; i >= 0; i--) {
+			const entry = projected[i];
+			if (entry.sourceEntry.type !== "compaction") indexById.set(entry.sourceEntry.id, i);
+			let entryTokens = 0;
+			for (const msg of entry.messages) {
+				if (msg.role !== "system") entryTokens += estimateTokens(msg, target.model);
+			}
+			suffixTokens[i] = suffixTokens[i + 1] + entryTokens;
+		}
+		const currentSystem = getCurrentSystemMessage(planner.projection.messages);
+		const systemTokens = currentSystem ? estimateTokens(currentSystem, target.model) : 0;
+		suffixLookup = { indexById, systemTokens, suffixTokens };
+	}
+	const retainedById = (firstKeptEntryId: string): number => {
+		const cached = retainedCache.get(firstKeptEntryId);
+		if (cached !== undefined) return cached;
+		const idx = suffixLookup?.indexById.get(firstKeptEntryId);
+		const computed =
+			idx !== undefined && suffixLookup
+				? suffixLookup.systemTokens + suffixLookup.suffixTokens[idx]
+				: projectAfterCompaction(branchEntries, firstKeptEntryId, 0, target.model)("");
+		retainedCache.set(firstKeptEntryId, computed);
+		return computed;
+	};
 	const room = summaryRoomTokens(settings.reserveTokens, available);
 	// With input waiting, the most the kept part may take beside it, the reply's floor and the summary the compaction
 	// adds (the size an updated summary is asked to stay under).
@@ -75,31 +122,34 @@ export function fitCompactionToWindow(
 				incoming -
 				checkpoint
 			: Number.POSITIVE_INFINITY;
-	let retained = retainedBy(preparation);
+	let retained = retainedById(preparation.firstKeptEntryId);
 	if (retained < available && retained <= besideIncoming) return preparation;
 	const limit = Math.min(available - room, besideIncoming);
-	let fitted = preparation;
+	let chosenCut: CutPointResult | undefined;
 	let keep = settings.keepRecentTokens;
-	for (let step = 0; retained > limit && keep > 0; step++) {
-		// First by what is over, then by at least half: the tail moves by whole entries, so the estimate can lag.
-		const over = retained - limit;
-		keep = step >= SHRINK_STEPS ? 0 : Math.max(0, Math.min(keep - over, step > 0 ? Math.floor(keep / 2) : keep));
-		const next = prepareCompaction(branchEntries, { ...settings, keepRecentTokens: keep });
-		if (!next) break;
-		fitted = { ...next, settings };
-		retained = retainedBy(fitted);
-	}
-	if (retained >= available && target.summarizeFailedTurn === true && endsWithFailedTurn(branchEntries)) {
-		// The newest turn is oversized and already failed: nothing waits on it whole, so it is summarized with the rest.
-		const all = prepareCompaction(branchEntries, settings, { summarizeAll: true });
-		if (all) {
-			fitted = all;
-			retained = retainedBy(fitted);
+	if (planner) {
+		for (let step = 0; retained > limit && keep > 0; step++) {
+			// First by what is over, then by at least half: the tail moves by whole entries, so the estimate can lag.
+			const over = retained - limit;
+			keep = step >= SHRINK_STEPS ? 0 : Math.max(0, Math.min(keep - over, step > 0 ? Math.floor(keep / 2) : keep));
+			const next = planner.findCut(keep);
+			if (!next) break;
+			chosenCut = next.cutPoint;
+			retained = retainedById(next.firstKeptEntryId);
+		}
+		if (retained >= available && target.summarizeFailedTurn === true && endsWithFailedTurn(branchEntries)) {
+			// The newest turn is oversized and already failed: nothing waits on it whole, so it is summarized with the rest.
+			const all = planner.findCut(settings.keepRecentTokens, { summarizeAll: true });
+			if (all) {
+				chosenCut = all.cutPoint;
+				retained = retainedById(all.firstKeptEntryId);
+			}
 		}
 	}
 	if (retained >= available)
 		throw new CompactionFitError(cannotFit(retained, contextWindow, settings.reserveTokens, settings.maxInputTokens));
-	return fitted;
+	const fitted = chosenCut && planner ? planner.materialize(chosenCut, settings) : undefined;
+	return fitted ?? preparation;
 }
 
 /** The branch ends with an assistant reply that failed: the turn before it was answered with an error. */

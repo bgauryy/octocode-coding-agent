@@ -11,6 +11,7 @@ import { sessionPhaseOf } from "../shared/session-phase.ts";
 import { noticeText, noticeWanted } from "./handoff/notice.ts";
 import { PendingReports, publishWaking } from "./handoff/waking.ts";
 import { sendAgentReport } from "./handoff/wake.ts";
+import { buildWaveDigest, WAVE_DIGEST_THRESHOLD } from "./wave-digest.ts";
 
 export { noticeText };
 
@@ -30,16 +31,9 @@ const SLOW_RETRIES = 3;
 const SLOW_RETRY_MS = 30_000;
 
 /**
- * Delivers background reports. A report goes out at the end of the tick it arrives in, unless it waits for a sibling of
- * its own parent step whose report is being built (`hold`, `report-groups.ts`). Then it goes out with that sibling's
- * report, and only the last send of a batch may start a turn: children of one step that finish together cost one parent
- * turn. Reports that do not wait go without the held ones. No timer holds a report: every wait ends with the sibling's
- * run, a stall or the end of its supervised run (`reportingChanged`).
- * A parent in a turn reads every report that arrived meanwhile as follow-ups, together. Delivery is at-least-once:
- * recovery copies are deleted only after the parent session records their report IDs. A send call can fail
- * asynchronously: rejected sends get three quick retries and three slow ones (30 s, 1 min, 2 min) in the live session.
- * Accepted but unrecorded sends are never retried speculatively; recovery copies remain until a receipt or shutdown
- * persistence.
+ * Delivers background reports. Sibling reports of one step share a single wake; batches larger than
+ * `WAVE_DIGEST_THRESHOLD` collapse into one `< 12 KiB` wave digest. Delivery is at-least-once: recovery claims remain
+ * until `ReportReceipts` observes the parent session's recorded `reportId`s.
  */
 export class ReportQueue {
 	private queued: Report[] = [];
@@ -195,7 +189,7 @@ export class ReportQueue {
 		this.schedule();
 	}
 
-	/** Sends `only` (every queued report by default) as one batch; the rest stays queued. */
+	/** Sends `only` (every queued report by default) as one batch; batches `> WAVE_DIGEST_THRESHOLD` collapse into one wave digest. */
 	flush(only: readonly Report[] = this.queued): void {
 		clearTimeout(this.timer);
 		this.timer = undefined;
@@ -206,15 +200,25 @@ export class ReportQueue {
 		this.notify(batch);
 		const last = batch.at(-1);
 		if (wake && last && !last.wake) {
-			// The final send carries the whole batch's wake, including on retry or recovery.
 			last.wake = true;
 			rewriteClaim(last);
 		}
+		if (batch.length > WAVE_DIGEST_THRESHOLD) {
+			const wave = buildWaveDigest(batch, this.items);
+			for (const report of batch) this.sent.set(report, wave.details);
+			try {
+				const sending = sendAgentReport(this.api, wave.report, wave.details, undefined, wake);
+				if (sending && typeof sending.then === "function")
+					void Promise.resolve(sending).catch(() => batch.forEach((report) => this.retry(report)));
+			} catch {
+				for (const report of batch) this.retain(report);
+			}
+			this.recorded();
+			return;
+		}
 		batch.forEach((report, index) => {
-			// A send may synchronously end or replace the session; the remaining batch then belongs to recovery.
 			if (!report.reportId || this.pending.get(report.reportId) !== report) return;
 			try {
-				// followUp: read once the current turn ends, with every other report waiting then; triggerTurn wakes an idle parent, once per batch.
 				const details = { ...report.details, reportId: report.reportId };
 				this.sent.set(report, details);
 				const sending = sendAgentReport(
@@ -222,27 +226,18 @@ export class ReportQueue {
 					report,
 					details,
 					this.items?.get(report.details.id),
-					// A busy parent (a turn, or a run deciding whether to go on) reads every send of a waking batch as one
-					// follow-up drained together; an idle one gets the batch written and one turn from the last send.
 					wake && (busy || index === batch.length - 1),
 				);
 				if (sending && typeof sending.then === "function")
 					void Promise.resolve(sending).catch(() => this.retry(report));
 			} catch {
-				// The session ended before the subagent finished: the report waits for the next start.
 				this.retain(report);
 			}
 		});
 		this.recorded();
 	}
 
-	/**
-	 * A parent in the middle of a turn reads a short notice (agent, outcome, report path) at its next step when the child did
-	 * not finish cleanly; the whole report still follows when the turn ends. Only the parent's own facts go in it. Silent
-	 * for a clean finish, a stop someone asked for, a report already read, and an idle parent (the report wakes it).
-	 * It waits for `stepEnded`: sent while the parent streams its last reply, it would start a request of its own only to say
-	 * that the report follows.
-	 */
+	/** Short mid-turn notice for non-clean background finishes (`stepEnded` delivers before the next model request). */
 	private notify(batch: Report[]): void {
 		if (this.parentIdle()) return;
 		for (const report of batch) {

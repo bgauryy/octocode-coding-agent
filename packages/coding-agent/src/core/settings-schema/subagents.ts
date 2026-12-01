@@ -1,12 +1,31 @@
+import { StringEnum } from "@octocodeai/octocode-ai";
 import { Type } from "typebox";
 import { SETTINGS_DEFAULTS } from "../settings-defaults.ts";
 
+const SUBAGENT_ENGINES = ["auto", "rust-pool", "node-pool", "process"] as const;
+
 /**
- * The `subagents` settings: the opt-in `maxChildren` limit, off when absent, whose reader is `spawnRefusal`
- * (octocode/subagents/spawn-limits.ts).
+ * The `subagents` settings: execution engine, pooled slot limit, the opt-in `maxChildren` limit (off when absent, whose
+ * reader is `spawnRefusal` in `octocode/subagents/spawn-limits.ts`), and coordination wakes.
  */
 export const SubagentSettingsSchema = Type.Object(
 	{
+		engine: Type.Optional(
+			StringEnum(SUBAGENT_ENGINES, {
+				description:
+					"Execution engine for eligible `lean` and `readOnly` subagents: `auto` prefers the Rust pool (`rust-pool`), falls back to the Node worker pool (`node-pool`), and runs isolated, write-capable, browser, desktop or hooked children in their own RPC processes (`process`). Overridden by `OCTOCODE_SUBAGENT_ENGINE`.",
+				default: SETTINGS_DEFAULTS.subagents.engine,
+			}),
+		),
+		maxPool: Type.Optional(
+			Type.Integer({
+				minimum: 1,
+				maximum: 256,
+				description:
+					"Maximum pooled subagents (`rust-pool` or `node-pool`) that may run concurrently in one session; calls past it wait for a pool slot. Overridden by `OCTOCODE_MAX_POOL_SUBAGENTS`.",
+				default: SETTINGS_DEFAULTS.subagents.maxPool,
+			}),
+		),
 		models: Type.Optional(
 			Type.Object(
 				{

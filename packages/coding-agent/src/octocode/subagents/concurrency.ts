@@ -2,8 +2,11 @@ import os from "node:os";
 import { envInt } from "@octocodeai/octocode-common/env";
 
 export const MAX_SUBAGENTS_ENV = "OCTOCODE_MAX_SUBAGENTS";
+export const MAX_POOL_SUBAGENTS_ENV = "OCTOCODE_MAX_POOL_SUBAGENTS";
 const SUBAGENT_LINGER_ENV = "OCTOCODE_SUBAGENT_LINGER_SECONDS";
 const MOST_DEFAULT_SUBAGENTS = 6;
+export const DEFAULT_MAX_POOL_SUBAGENTS = 64;
+const MAX_POOL_SUBAGENTS_CAP = 256;
 const GIB = 1024 ** 3;
 
 /**
@@ -23,20 +26,29 @@ export function maxSubagents(env: NodeJS.ProcessEnv, fallback: number = thisMach
 	return value >= 1 ? value : fallback;
 }
 
+/** How many pooled subagents (`rust-pool` / `node-pool`) may run at once (`1..256`, default `64`). */
+export function maxPoolSubagents(env: NodeJS.ProcessEnv, fallback: number = DEFAULT_MAX_POOL_SUBAGENTS): number {
+	const clampedFallback = Math.min(MAX_POOL_SUBAGENTS_CAP, Math.max(1, fallback));
+	const value = envInt(env, MAX_POOL_SUBAGENTS_ENV, clampedFallback, { max: MAX_POOL_SUBAGENTS_CAP });
+	return value >= 1 ? Math.min(MAX_POOL_SUBAGENTS_CAP, value) : clampedFallback;
+}
+
 /**
  * The swarm's limits, built once when a session starts and passed to what needs them, so a test sets them without the
- * environment. `maxSubagents`: how many run at once; `lingerSeconds`: how long a finished background subagent stays
- * reachable (a message resumes its saved conversation), 0 = off.
+ * environment. `maxSubagents`: how many process children run at once; `maxPoolSubagents`: how many pooled children run
+ * at once; `lingerSeconds`: how long a finished background subagent stays reachable (a message resumes its saved conversation), 0 = off.
  */
 export interface SwarmLimits {
 	readonly maxSubagents: number;
+	readonly maxPoolSubagents?: number;
 	readonly lingerSeconds: number;
 }
 
-/** The limits `env` sets (`OCTOCODE_MAX_SUBAGENTS`, `OCTOCODE_SUBAGENT_LINGER_SECONDS`), else the defaults. */
-export function swarmLimits(env: NodeJS.ProcessEnv, fallback?: number): SwarmLimits {
+/** The limits `env` sets (`OCTOCODE_MAX_SUBAGENTS`, `OCTOCODE_MAX_POOL_SUBAGENTS`, `OCTOCODE_SUBAGENT_LINGER_SECONDS`), else the defaults. */
+export function swarmLimits(env: NodeJS.ProcessEnv, fallback?: number, poolFallback?: number): SwarmLimits {
 	return {
 		maxSubagents: maxSubagents(env, fallback),
+		maxPoolSubagents: maxPoolSubagents(env, poolFallback),
 		lingerSeconds: Math.max(0, envInt(env, SUBAGENT_LINGER_ENV, 0)),
 	};
 }

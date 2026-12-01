@@ -56,6 +56,11 @@ export class SessionCodec {
 		return strictJsonLine(this.encode(entry));
 	}
 
+	/** Chain `trace` onto the recent observed trace it shares the longest prefix with, without observing it yet. */
+	shareTrace(trace: RequestTrace): RequestTrace {
+		return this.traces.share(trace);
+	}
+
 	/** Remember a whole entry the file now holds, so later lines can refer to it. */
 	observe(entry: object): void {
 		const record = entry as Record_;

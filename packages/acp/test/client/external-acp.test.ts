@@ -286,6 +286,25 @@ describe("external ACP backend over SDK stdio", () => {
 		).toEqual(["old output", "new output"]);
 	});
 
+	it("sends session/cancel and terminates a wedged peer that never settles after prompt timeout", async () => {
+		const { backend, journal } = await connect("descendant");
+		const error = await backend.prompt("wedged", { timeoutMs: 250 }).catch((err: unknown) => err);
+		expect(error).toBeInstanceOf(AcpError);
+		const pids = entries(journal)
+			.filter((entry) => entry.event === "start" || entry.event === "descendant")
+			.map((entry) => entry.pid);
+		expect(pids).toHaveLength(2);
+		await vi.waitFor(
+			() => {
+				expect(backend.isBusy).toBe(false);
+				expect(backend.isClosed).toBe(true);
+				expect(pids.every((pid) => !processAlive(pid))).toBe(true);
+			},
+			{ timeout: 5_000 },
+		);
+		expect(entries(journal).some((entry) => entry.event === "cancel")).toBe(true);
+	});
+
 	it("cancels a stalled permission handler and never sends its later approval", async () => {
 		let permissionSignal: AbortSignal | undefined;
 		let approve: ((response: RequestPermissionResponse) => void) | undefined;

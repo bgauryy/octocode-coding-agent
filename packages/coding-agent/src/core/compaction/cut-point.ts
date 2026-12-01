@@ -85,6 +85,7 @@ export function findProjectedCutPoint(
 	startIndex: number,
 	endIndex: number,
 	keepRecentTokens: number,
+	precomputedRecentTokens?: readonly number[],
 ): CutPointResult {
 	const cutPoints: number[] = [];
 	for (let i = startIndex; i < endIndex; i++) {
@@ -99,7 +100,7 @@ export function findProjectedCutPoint(
 	let exceededBudget = false;
 	let cutIndex = cutPoints[0];
 	for (let i = endIndex - 1; i >= startIndex; i--) {
-		const messageTokens = recentMessageTokens(entries[i]);
+		const messageTokens = precomputedRecentTokens ? precomputedRecentTokens[i] : recentMessageTokens(entries[i]);
 		if (messageTokens === 0) continue;
 		accumulatedTokens += messageTokens;
 		if (accumulatedTokens >= keepRecentTokens) {

@@ -95,7 +95,7 @@ export class TeamStore {
 		const leaseWorkspace = leaseRoot === origin.root ? origin : registeredWorkspace(leaseRoot, agent);
 		this.memberWorkspace = memberWorkspace(origin.id, leaseWorkspace.id, new Place(cwd));
 		this.team = teamScope(cwd, env);
-		this.presence = new Presence(agent, this.team, files.machine.db);
+		this.presence = new Presence(agent, this.team, files.machine.db, this.memberWorkspace);
 
 		this.db = agent.db;
 		this.edits = new EditLog(agent.db, leaseWorkspace.id);

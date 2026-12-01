@@ -226,7 +226,9 @@ describe("file index", { skip }, () => {
 		assert.strictEqual(FILE_INDEX_MISS_REFRESH_MS, 15_000);
 		mock.method(Date, "now", () => 1_000_000);
 		const argsLog = join(root, "args.log");
-		const fd = fakeFd(`printf '%s\\n' "$@" > "${argsLog}"\nprintf 'src/\\nsrc/a.ts\\n.octocode/\\n.octocode/state.db\\n'`);
+		const fd = fakeFd(
+			`printf '%s\\n' "$@" > "${argsLog}"\nprintf 'src/\\nsrc/a.ts\\n.octocode/\\n.octocode/state.db\\n'`,
+		);
 		const entries = await getFileIndex(cwd, fd, { excludeDirs: [".octocode"] });
 		assert.deepStrictEqual(
 			entries.map((entry) => entry.path),
@@ -251,9 +253,6 @@ describe("file index", { skip }, () => {
 		write("keep/file.ts");
 		write(".octocode/state.db");
 		const walked = await getFileIndex(cwd, null, { excludeDirs: [".octocode"] });
-		assert.deepStrictEqual(
-			walked.map((entry) => entry.path).sort(),
-			["keep", "keep/file.ts"],
-		);
+		assert.deepStrictEqual(walked.map((entry) => entry.path).sort(), ["keep", "keep/file.ts"]);
 	});
 });

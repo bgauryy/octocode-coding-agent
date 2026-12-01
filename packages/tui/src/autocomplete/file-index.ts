@@ -243,9 +243,7 @@ export async function getFileIndex(
 	if (slot.built) return slot.built.entries;
 
 	const pending =
-		slot.building && slot.buildingExcludeKey === wantedKey
-			? slot.building
-			: startBuild(cwd, fdPath, slot, excludeDirs);
+		slot.building && slot.buildingExcludeKey === wantedKey ? slot.building : startBuild(cwd, fdPath, slot, excludeDirs);
 	return (await pending).entries;
 }
 

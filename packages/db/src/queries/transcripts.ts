@@ -266,7 +266,7 @@ export function entriesPage(
 		sessionId,
 		afterPosition,
 		limit,
-	).map((row) => ({ position: num(row.position), data: String(row.data) }));
+	).map((row) => ({ position: num(row.position), data: row.data }));
 }
 
 /**
@@ -289,7 +289,7 @@ export function userAssistantEntriesPage(
 		sessionId,
 		afterPosition,
 		limit,
-	).map((row) => ({ position: num(row.position), data: String(row.data) }));
+	).map((row) => ({ position: num(row.position), data: row.data }));
 }
 
 /** Change watermark (`byte_size:mtime:file_binding:count:max_position`) of each stored session in `sessionIds`, in one query. */
@@ -307,7 +307,7 @@ export function sessionWatermarks(db: DatabaseSync, sessionIds: readonly string[
 		),
 		JSON.stringify([...new Set(sessionIds)]),
 	);
-	return new Map(rows.map((row) => [String(row.session_id), String(row.mark)]));
+	return new Map(rows.map((row) => [row.session_id, row.mark]));
 }
 
 /** The header of every stored transcript: an offline report over all sessions reads each session's start and directory here. */

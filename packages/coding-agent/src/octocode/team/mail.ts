@@ -35,7 +35,8 @@ export class Mail {
 	private readonly forUser = new Map<number, { text: string; recipients: Set<string> }>();
 	private lastProvenancePrune = 0;
 	/** In-flight asynchronous wake deliveries (such as durable `LiveLoop` appends) that `onAgentSettled` awaits before checking `hasPendingWake`. */
-	private readonly wakingSends = new Set<Promise<void>>();
+	private readonly wakingSends = new Set<{ epoch: number; promise: Promise<void> }>();
+	private runEpoch = 0;
 
 	/** `secret`: what the parent gave this process (a subagent), which checks a user message the parent signed (`userProof`). */
 	private readonly api: SetupPick<"session", "sendMessage">;
@@ -180,14 +181,26 @@ export class Mail {
 		return wakeGateOf(this.api).releaseHeld();
 	}
 
-	/** Waits for any in-flight waking handoffs to reach the session or event loop before settlement decides whether to leave. */
+	/** Marks the start of a new agent run so `awaitWakes` never awaits the `sendMessage` promise of the run now settling. */
+	runStarted(): void {
+		this.runEpoch++;
+	}
+
+	/** Waits for any in-flight waking handoffs from the current run to reach the session or event loop before settlement decides whether to leave. */
 	async awaitWakes(): Promise<void> {
-		while (this.wakingSends.size > 0) await Promise.all(this.wakingSends);
+		for (;;) {
+			const pending = [...this.wakingSends]
+				.filter((entry) => entry.epoch === this.runEpoch)
+				.map((entry) => entry.promise);
+			if (pending.length === 0) return;
+			await Promise.all(pending);
+		}
 	}
 
 	/** Forgets held mail (the agent left): never started, it stays undelivered. */
 	reset(): void {
 		this.generation++;
+		this.runEpoch++;
 		this.notified = [];
 		this.noticePending = false;
 		this.forUser.clear();
@@ -279,8 +292,9 @@ export class Mail {
 					() => undefined,
 					() => undefined,
 				);
-				this.wakingSends.add(tracked);
-				void tracked.finally(() => this.wakingSends.delete(tracked));
+				const entry = { epoch: this.runEpoch, promise: tracked };
+				this.wakingSends.add(entry);
+				void tracked.finally(() => this.wakingSends.delete(entry));
 			}
 			void settled.then(
 				() => {

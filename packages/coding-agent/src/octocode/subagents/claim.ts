@@ -4,7 +4,14 @@ import type { AgentEnd } from "../team/panel/state.ts";
 import { randomUUID } from "node:crypto";
 import type { Api, Model } from "@octocodeai/octocode-ai";
 import { MAX_SUBAGENTS_ENV, type SwarmLimits } from "./concurrency.ts";
-export { machineSubagents, maxSubagents, MAX_SUBAGENTS_ENV, swarmLimits, type SwarmLimits } from "./concurrency.ts";
+export {
+	MAX_SUBAGENTS_ENV,
+	machineSubagents,
+	maxPoolSubagents,
+	maxSubagents,
+	type SwarmLimits,
+	swarmLimits,
+} from "./concurrency.ts";
 import type { Slots } from "./slots.ts";
 export { Slots } from "./slots.ts";
 import { modelAvailableToChild, modelEnabled, sessionOnlyProvider } from "./task-model-visibility.ts";
@@ -286,7 +293,7 @@ export function claimRun(
 	ctx: Pick<FeatureContext, "cwd" | "sessionManager"> & Partial<Pick<FeatureContext, "model" | "modelRegistry">>,
 	avoid: Iterable<string> = [],
 	resumed?: Run["identity"],
-	slot: { held: boolean } = { held: true },
+	slot: { held: boolean; lane?: Slots } = { held: true },
 	joined: RunTeamJoin = joinTeamNow(runs.team),
 ): Run {
 	const { cwd } = ctx;
@@ -350,7 +357,7 @@ export function claimRun(
 		if (!runs.running.delete(identity.id)) return;
 		runs.handed?.end(identity.id);
 		runs.team.approvals.noteStarted(identity.id);
-		if (slot.held) runs.slots.give();
+		if (slot.held) (slot.lane ?? runs.slots).give();
 		const kept = scratch && !dropEmptyScratch(scratch);
 		runs.team.rememberFinished(
 			identity.id,
