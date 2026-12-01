@@ -19,7 +19,7 @@ import { checkoutText } from "../../core/worktree-path.ts";
 import { type SessionExtra, type SessionIndex, type SessionLinks, shownLine } from "./store.ts";
 import { workspaceDb } from "../../storage/workspace-database.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
-import { agentRunChildren, workspaces } from "../../../../db/src/api.ts";
+import { workspaces } from "../../../../db/src/api.ts";
 import { readWorkspaceIdentity } from "../../storage/workspace.ts";
 import fs from "node:fs";
 
@@ -45,14 +45,6 @@ interface ListedSession {
 	children?: number;
 	/** The first message of the session it was forked from. */
 	parentPrompt?: string;
-}
-
-/** How many child agents each of `ids` started itself, from the agent run history; sessions with none are absent. */
-function childCounts(index: SessionIndex | undefined, ids: readonly string[]): Map<string, number> {
-	const counts = new Map<string, number>();
-	for (const file of index?.files() ?? [])
-		for (const [id, n] of agentRunChildren.countBySession(file.db, ids)) counts.set(id, (counts.get(id) ?? 0) + n);
-	return counts;
 }
 
 /** Whether a session's process is running now (this one included). */
@@ -148,9 +140,9 @@ async function listSessions(
 	if (!infos.some((info) => info.id === ctx.sessionManager.getSessionId())) infos.push(currentInfo(ctx));
 	const shown = only ? infos.filter((info) => only.has(info.id)) : infos;
 	const ids = shown.map((info) => info.id);
-	const extras = index?.extras(ids) ?? new Map<string, SessionExtra>();
-	const links = index?.links(ids) ?? new Map<string, SessionLinks>();
-	const counts = childCounts(index, ids);
+	const extras = index?.getMany(ids) ?? new Map<string, SessionExtra>();
+	const links = index?.links(ids, all, ctx.cwd) ?? new Map<string, SessionLinks>();
+	const counts = index?.childCounts(ids, all, ctx.cwd) ?? new Map<string, number>();
 	const needle = query.toLowerCase();
 	const firstByPath = new Map(infos.map((info) => [path.resolve(info.path), info.firstMessage]));
 	return shown
@@ -213,10 +205,15 @@ function pickerExtras(
 }
 
 /** The extras of each of `ids` that has any. */
-function pickerExtrasOf(index: SessionIndex | undefined, ids: readonly string[]): Map<string, SessionExtras> {
-	const extras = index?.extras(ids) ?? new Map<string, SessionExtra>();
-	const links = index?.links(ids) ?? new Map<string, SessionLinks>();
-	const children = childCounts(index, ids);
+function pickerExtrasOf(
+	index: SessionIndex | undefined,
+	ids: readonly string[],
+	all: boolean,
+	cwd: string,
+): Map<string, SessionExtras> {
+	const extras = index?.getMany(ids) ?? new Map<string, SessionExtra>();
+	const links = index?.links(ids, all, cwd) ?? new Map<string, SessionLinks>();
+	const children = index?.childCounts(ids, all, cwd) ?? new Map<string, number>();
 	return new Map(
 		ids.flatMap((id) =>
 			extras.has(id) || links.has(id) || children.has(id)
@@ -234,17 +231,20 @@ async function pick(
 	start: { all: boolean; query: string; current: string | undefined; only?: ReadonlySet<string> },
 ): Promise<void> {
 	const { current } = start;
+	let scopeAll = start.all;
 	const row = (info: SessionInfo): ListedSession => {
-		const children = childCounts(index, [info.id]).get(info.id);
+		const children = index?.childCounts([info.id], scopeAll, ctx.cwd).get(info.id);
 		return { info, extra: index?.get(info.id), ...(children ? { children } : {}) };
 	};
 	const picked = await pickSession({
 		initialScope: start.all ? "all" : "current",
 		initialQuery: start.query,
 		...(start.only ? { onlySessions: start.only } : {}),
-		quickList: (scope) =>
-			index ? quickList(index, listingScope(ctx.sessionManager, ctx.cwd, scope === "all")) : Promise.resolve([]),
-		extras: (ids) => pickerExtrasOf(index, ids),
+		quickList: (scope) => {
+			scopeAll = scope === "all";
+			return index ? quickList(index, listingScope(ctx.sessionManager, ctx.cwd, scope === "all")) : Promise.resolve([]);
+		},
+		extras: (ids) => pickerExtrasOf(index, ids, scopeAll, ctx.cwd),
 		removeSessions: index ? pickerRemoval(index, () => current) : sharedPickerRemoval(() => current),
 		actions: [
 			{ label: "Details", run: (s) => say(ctx, details(row(s), current)) },

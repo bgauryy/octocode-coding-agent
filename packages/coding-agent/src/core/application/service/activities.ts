@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import {
 	APPLICATION_NOTICE_KIND,
 	APPLICATION_NOTICE_REPEAT_MS,
+	WARNINGS_ACTIVITY_ID,
+	WARNINGS_ACTIVITY_KIND,
 	type ApplicationActivity,
 	type ApplicationHistory,
 	type ApplicationNoticeLevel,
@@ -108,6 +110,13 @@ export class ApplicationActivities {
 		return this.put(
 			{ kind: APPLICATION_NOTICE_KIND, text, data: { level }, ...(level === "error" ? { failed: true } : {}) },
 			{ id: `notice:${randomUUID()}`, at: now, source: "live" },
+		);
+	}
+	/** The one live activity that says the warnings list moved to `revision`; each call replaces the last. */
+	warningsChanged(revision: number, now = Date.now()): ApplicationActivity {
+		return this.put(
+			{ kind: WARNINGS_ACTIVITY_KIND, text: "Warnings changed", data: { revision } },
+			{ id: WARNINGS_ACTIVITY_ID, at: now, source: "live" },
 		);
 	}
 	private page(activities: ApplicationActivity[], end: number): ActivityPage {

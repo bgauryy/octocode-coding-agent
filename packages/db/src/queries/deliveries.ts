@@ -77,10 +77,37 @@ export function pruneMessages(db: DatabaseSync, before: number): void {
 
 /** Each of `messages` (rows of `messages`) with its deliveries' state, by recipient. */
 export function withDeliveries(db: DatabaseSync, messages: Row[]): Array<{ message: Row; deliveries: Row[] }> {
-	const deliveries = db.prepare(
-		"SELECT recipient, delivered_at, completed_at, dead_at, relay_to FROM deliveries WHERE message = ? ORDER BY recipient",
-	);
-	return messages.map((message) => ({ message, deliveries: deliveries.all(num(message.id)) as Row[] }));
+	if (messages.length === 0) return [];
+	if (messages.length === 1) {
+		const message = messages[0]!;
+		const rows = db
+			.prepare(
+				"SELECT recipient, delivered_at, completed_at, dead_at, relay_to FROM deliveries WHERE message = ? ORDER BY recipient",
+			)
+			.all(num(message.id)) as Row[];
+		return [{ message, deliveries: rows }];
+	}
+	const ids = messages.map((message) => num(message.id));
+	const byMessage = new Map<number, Row[]>();
+	const rows = db
+		.prepare(
+			"SELECT message, recipient, delivered_at, completed_at, dead_at, relay_to FROM deliveries WHERE message IN (SELECT value FROM json_each(?)) ORDER BY message, recipient",
+		)
+		.all(JSON.stringify(ids)) as Row[];
+	for (const row of rows) {
+		const id = num(row.message);
+		const copy: Row = {
+			recipient: row.recipient,
+			delivered_at: row.delivered_at,
+			completed_at: row.completed_at,
+			dead_at: row.dead_at,
+			relay_to: row.relay_to,
+		};
+		const list = byMessage.get(id);
+		if (list) list.push(copy);
+		else byMessage.set(id, [copy]);
+	}
+	return messages.map((message) => ({ message, deliveries: byMessage.get(num(message.id)) ?? [] }));
 }
 
 /** The messages of `team` created after `since`, newest first, each with its deliveries' state. */
@@ -340,13 +367,24 @@ export function waiting(db: DatabaseSync, id: string, after: number, limit: numb
 		.all(id, after, limit);
 }
 
-/** The oldest undelivered message after `after` for `id` whose `wake` is at least `minWake`. */
+/** The highest-priority undelivered message after `after` for `id` whose `wake` is at least `minWake` (interrupts first, then oldest). */
 export function urgent(db: DatabaseSync, id: string, after: number, minWake: number): Row | undefined {
 	return db
 		.prepare(
 			`SELECT ${DELIVERED_COLUMNS}
          FROM deliveries d JOIN messages m ON m.id = d.message LEFT JOIN agents s ON s.id = m.sender
-         WHERE d.recipient = ? AND d.message > ? AND d.delivered_at IS NULL AND d.dead_at IS NULL AND d.relay_to IS NULL AND d.wake >= ? ORDER BY m.id LIMIT 1`,
+         WHERE d.recipient = ? AND d.message > ? AND d.delivered_at IS NULL AND d.dead_at IS NULL AND d.relay_to IS NULL AND d.wake >= ? ORDER BY d.wake DESC, m.id ASC LIMIT 1`,
 		)
 		.get(id, after, minWake);
+}
+
+/** Up to `limit` undelivered messages after `after` for `id` whose `wake` is at least `minWake`, interrupts first then oldest. */
+export function urgentList(db: DatabaseSync, id: string, after: number, minWake: number, limit = 16): Row[] {
+	return db
+		.prepare(
+			`SELECT ${DELIVERED_COLUMNS}
+         FROM deliveries d JOIN messages m ON m.id = d.message LEFT JOIN agents s ON s.id = m.sender
+         WHERE d.recipient = ? AND d.message > ? AND d.delivered_at IS NULL AND d.dead_at IS NULL AND d.relay_to IS NULL AND d.wake >= ? ORDER BY d.wake DESC, m.id ASC LIMIT ?`,
+		)
+		.all(id, after, minWake, limit);
 }

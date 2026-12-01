@@ -15,7 +15,10 @@ function stubBundle(t) {
 		'export const runCli = () => console.log("bundle", process.argv.slice(2).join(" "));\nexport const runApiCli = () => console.log("api");\n',
 	);
 	for (const { file, run } of FAST_COMMANDS)
-		writeFileSync(join(directory, file), `export const ${run} = () => console.log("${file}");\n`);
+		writeFileSync(
+			join(directory, file),
+			`export const ${run} = async () => { await Promise.resolve(); console.log("${file}"); };\n`,
+		);
 	writeFileSync(join(directory, "cli.js"), launcherSource("runCli", FAST_COMMANDS));
 	writeFileSync(join(directory, "octocode-api.js"), launcherSource("runApiCli"));
 	return (launcher, ...args) =>
@@ -57,6 +60,7 @@ test("a fast command given alone loads only its own file", (t) => {
 	const run = (...args) => launch("cli.js", ...args);
 	for (const flag of ["--version", "-v"]) assert.equal(run(flag), "version.js");
 	for (const flag of ["--help", "-h"]) assert.equal(run(flag), "help.js");
+	assert.equal(run("__codemode-executor"), "codemode-executor.js");
 });
 
 test("anything else loads the bundle, a fast flag among other arguments included", (t) => {

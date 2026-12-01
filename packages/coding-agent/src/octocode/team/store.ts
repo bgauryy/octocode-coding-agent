@@ -32,7 +32,16 @@ import {
 	retireOwned,
 	rowLive,
 } from "./store/members.ts";
-import { asks, deadLetters, insertMessage, pending, pendingUrgent, recent, type SignProof } from "./store/mail.ts";
+import {
+	asks,
+	deadLetters,
+	insertMessage,
+	pending,
+	pendingUrgent,
+	pendingUrgentList,
+	recent,
+	type SignProof,
+} from "./store/mail.ts";
 import {
 	conflictingLease,
 	liveLeases,
@@ -211,12 +220,7 @@ export class TeamStore {
 		);
 	}
 
-	/**
-	 * The machine slept from `since` to `now`: no agent could heartbeat or renew. Members still live at `since` (by
-	 * heartbeat) and leases not yet expired then get a fresh start from `now`, so the first process awake does not prune
-	 * its sleeping peers, drop their reservations or dead-letter their messages. Idempotent: every process that wakes
-	 * calls it. A member that stays silent after the wake goes `STALE_MS` later, its leases `LEASE_MS` later.
-	 */
+	/** The machine slept from `since` to `now`: live members and leases get a fresh start from `now`. Idempotent across waking processes. */
 	resume(since: number, now = Date.now()): void {
 		this.agent.transaction(() => {
 			resumeMembers(this.db, this.team, since, now);
@@ -229,11 +233,7 @@ export class TeamStore {
 		return agents.ids(this.db);
 	}
 
-	/**
-	 * Visible agents of this team (every worktree of the repository), oldest first, with unanswered-message counts and held
-	 * paths (relative to the member's own `checkout`). A stale one (silent for `STALE_MS`) or one whose process is gone is
-	 * left out (`stalled`: only the stale ones whose process runs); nothing is removed here, `sweep` and `remove` do that.
-	 */
+	/** Visible agents of this team, oldest first, with unanswered-message counts and held paths (`stalled`: only stale ones whose process runs). */
 	list(now = Date.now(), stalled = false): Member[] {
 		return listMembers(this.db, this.team, now, () => teamLeases(this.db, this.team, now), stalled);
 	}
@@ -243,17 +243,7 @@ export class TeamStore {
 		return reachableMembers(this.db, this.team);
 	}
 
-	// ── messages ──────────────────────────────────────────────────────────────
-
-	/**
-	 * Store one message for every recipient that can still read it (a stalled, stale one keeps its mail). A reply
-	 * completes the delivery it answers. Recipients that left or whose process ended are refused and returned in
-	 * `departed`; with none left, nothing is stored and `id` is undefined.
-	 * `wake` (a question, or a sender outside the team) lets it start an idle recipient's turn; otherwise only the
-	 * answer to a question that recipient asked, and still awaited, wakes it. `woken` returns the recipients given that
-	 * wake (an interrupt included), so a sender can be told how its message meets each of them. `sign` makes the recipient's `proof` once the
-	 * message has its id (see `userProof`); it returns undefined for a recipient the caller cannot sign for.
-	 */
+	/** Store one message for every reachable recipient; a reply completes the delivery it answers; departed recipients are returned in `departed`. */
 	send(
 		from: string,
 		to: string[],
@@ -309,6 +299,11 @@ export class TeamStore {
 	/** One control message can pass an unseen ordinary batch: interrupts always, waking requests while idle. */
 	pendingUrgent(id: string, after: number, idle: boolean): Message | undefined {
 		return pendingUrgent(this.db, id, after, idle);
+	}
+
+	/** Up to `limit` urgent candidates newer than `after` (interrupts first, then oldest), so throttled senders cannot block unpaced ones. */
+	pendingUrgentList(id: string, after: number, idle: boolean, limit = 16): Message[] {
+		return pendingUrgentList(this.db, id, after, idle, limit);
 	}
 
 	/** Mark messages delivered to `id` (FYI messages are complete on delivery). One reader per recipient, so no lease. */

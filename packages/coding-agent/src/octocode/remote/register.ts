@@ -6,7 +6,8 @@ import { readWorkspaceIdentity } from "../../storage/workspace.ts";
 import { attachedDaemon, daemonOpener } from "../web-daemon/open.ts";
 import { findWebDaemon, stopWebDaemon } from "../web-daemon/launcher.ts";
 import type { NativeToolsLive } from "../web-daemon/tool-exposure.ts";
-import { webCommand } from "../workspace/command.ts";
+import { getWarningRegistry } from "../../core/application/index.ts";
+import { type WorkspaceView, warningsCommand, webCommand } from "../workspace/command.ts";
 import type { WorkspaceRuntime } from "../workspace/runtime.ts";
 import { registerRemoteAutoStart, remoteCommand, type RemoteHost } from "./command.ts";
 
@@ -22,7 +23,7 @@ export function registerWebCommands(
 	options: {
 		commands: Subcommands;
 		workspace: WorkspaceRuntime | undefined;
-		openWorkspace: (ctx: FeatureContext, view: "board" | "activity", item?: string) => Promise<string>;
+		openWorkspace: (ctx: FeatureContext, view: WorkspaceView, item?: string) => Promise<string>;
 		nativeTools?: () => NativeToolsLive;
 		boardChanged?: (ctx: FeatureContext) => void;
 	},
@@ -33,15 +34,17 @@ export function registerWebCommands(
 		...(options.nativeTools ? { nativeTools: options.nativeTools } : {}),
 		...(options.boardChanged ? { boardChanged: options.boardChanged } : {}),
 	});
+	const openDaemon = daemonOpener(attach, { window: () => api.settings.get().web?.window ?? "app" });
 	const web = webCommand(
 		options.openWorkspace,
-		daemonOpener(attach, { window: () => api.settings.get().web?.window ?? "app" }),
+		openDaemon,
 		async () => {
 			setItemDaemonOrigin(undefined);
 			return stopWebDaemon();
 		},
 	);
 	options.commands.add("web", web);
+	options.commands.add("warnings", warningsCommand(openDaemon, () => getWarningRegistry().list()));
 	// A click on a drawn backlog id in fullscreen mode runs `/web item <id>` on this session.
 	let context: FeatureContext | undefined;
 	api.bus.on("session_start", (_event, ctx) => {

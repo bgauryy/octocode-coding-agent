@@ -127,16 +127,22 @@ describe("live transcript window (main screen)", () => {
 		expect(host.chatContainer.children.length).toBeLessThanOrEqual(KEEP + BATCH + 1);
 	});
 
-	it("stops at a row still streaming, and leaves it with every row after it", () => {
+	it("stops at a row still streaming, and leaves it with every row after it without marking containers dirty", () => {
 		const { ui, host, turn } = session();
 		for (let index = 0; index < 20; index++) turn(index);
+		const nested = new Container();
+		nested.addChild(new Rows("finished nested"));
+		host.chatContainer.addChild(nested);
 		const live = new Container();
 		const running = new Rows("running tool");
 		live.addChild(running);
 		host.chatContainer.addChild(live);
 		host.pendingTools.set("call-1", running);
+		ui.renderNow();
+		const spy = vi.spyOn(live, "children", "get");
 		for (let index = 20; index < 200; index++) turn(index);
-		const children = host.chatContainer.children;
+		expect(spy).not.toHaveBeenCalled();
+		const children = host.chatContainer.peekChildren();
 		expect(children).toContain(live);
 		expect(children.indexOf(live)).toBeLessThanOrEqual(1);
 		expect(running.disposed).toBe(false);

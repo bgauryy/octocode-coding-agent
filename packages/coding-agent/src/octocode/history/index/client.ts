@@ -3,6 +3,7 @@ import { agentDbPath, archiveIndexDbPath } from "../../../storage/state-paths.ts
 import { onSegmentWritten } from "../archive.ts";
 import type { Scored } from "../rank/score.ts";
 import type { Filtered, RankFile } from "../rank/scan.ts";
+import type { CollectedHistoryBatch, CollectVectorsInput } from "../vectors/collect-worker.ts";
 import { abortable } from "../vectors/embedder.ts";
 import { modelCacheDir } from "../vectors/models.ts";
 import { createCoalescer } from "./coalesce.ts";
@@ -27,6 +28,16 @@ interface Running {
 	pending: Map<number, Pending & { request: IndexRequest }>;
 	/** Embedding requests, answered with vectors (they never run on this thread). */
 	embeds?: Map<number, { resolve(vectors: Float32Array[]): void; reject(error: Error): void }>;
+	/** Vector passage collection requests (forwarded to inline service if worker could not load). */
+	collects?: Map<
+		number,
+		{
+			input: CollectVectorsInput;
+			cancel: SharedArrayBuffer;
+			resolve(batch: CollectedHistoryBatch): void;
+			reject(error: Error): void;
+		}
+	>;
 }
 
 let running: Running | undefined;
@@ -49,6 +60,8 @@ function settleAll(state: Running, error: Error): void {
 	state.pending.clear();
 	for (const { reject } of state.embeds?.values() ?? []) reject(error);
 	state.embeds?.clear();
+	for (const { reject } of state.collects?.values() ?? []) reject(error);
+	state.collects?.clear();
 }
 
 function start(file: string): Running {
@@ -61,7 +74,15 @@ function start(file: string): Running {
 		(
 			message:
 				| { ready: true }
-				| { id: number; ok: boolean; scored?: Scored; vectors?: Float32Array[]; cancelled?: boolean; error?: string },
+				| {
+						id: number;
+						ok: boolean;
+						scored?: Scored;
+						vectors?: Float32Array[];
+						collected?: CollectedHistoryBatch;
+						cancelled?: boolean;
+						error?: string;
+				  },
 		) => {
 			if ("ready" in message) {
 				state.ready = true;
@@ -73,6 +94,14 @@ function start(file: string): Running {
 				state.embeds!.delete(message.id);
 				if (message.ok) embed.resolve(message.vectors ?? []);
 				else embed.reject(new Error(message.error));
+				scheduleIdle();
+				return;
+			}
+			const collect = state.collects?.get(message.id);
+			if (collect) {
+				state.collects!.delete(message.id);
+				if (message.ok && message.collected) collect.resolve(message.collected);
+				else collect.reject(message.cancelled ? new IndexCancelled() : new Error(message.error));
 				scheduleIdle();
 				return;
 			}
@@ -98,6 +127,9 @@ function start(file: string): Running {
 		running ??= inline;
 		for (const [, { request, resolve, reject }] of state.pending) void send(running, request).then(resolve, reject);
 		state.pending.clear();
+		for (const [, { input, cancel, resolve, reject }] of state.collects ?? [])
+			void sendCollect(running, input, cancel).then(resolve, reject);
+		state.collects?.clear();
 	});
 	worker.on("exit", () => {
 		if (running === state) running = undefined;
@@ -115,10 +147,24 @@ function send(state: Running, request: IndexRequest): Promise<Scored | undefined
 	});
 }
 
+function sendCollect(
+	state: Running,
+	input: CollectVectorsInput,
+	cancel: SharedArrayBuffer,
+): Promise<CollectedHistoryBatch> {
+	if (state.inline) return state.inline.collectVectors(input, cancel);
+	const id = nextId++;
+	return new Promise((resolve, reject) => {
+		(state.collects ??= new Map()).set(id, { input, cancel, resolve, reject });
+		state.worker!.postMessage({ id, collect: { input, cancel } });
+	});
+}
+
 function scheduleIdle(): void {
 	clearTimeout(idle);
 	idle = setTimeout(() => {
-		if (running?.worker && running.pending.size === 0 && !running.embeds?.size) void closeArchiveIndex();
+		if (running?.worker && running.pending.size === 0 && !running.embeds?.size && !running.collects?.size)
+			void closeArchiveIndex();
 	}, IDLE_MS);
 	idle.unref();
 }
@@ -199,6 +245,27 @@ export function embedInWorker(
 		state.embeds?.delete(id);
 		throw error;
 	});
+}
+
+/** Collects and SHA-1 diffs unembedded history passages in the archive-index worker, returning at most `input.maxDocs` docs. */
+export async function collectVectorsInWorker(
+	input: CollectVectorsInput,
+	signal?: AbortSignal,
+	env: NodeJS.ProcessEnv = process.env,
+): Promise<CollectedHistoryBatch> {
+	signal?.throwIfAborted();
+	const cancel = new SharedArrayBuffer(4);
+	const onAbort = () => Atomics.store(new Int32Array(cancel), 0, 1);
+	signal?.addEventListener("abort", onAbort, { once: true });
+	try {
+		return await sendCollect(service(env), input, cancel);
+	} catch (error) {
+		if (error instanceof IndexCancelled && signal?.aborted) throw signal.reason;
+		throw error;
+	} finally {
+		signal?.removeEventListener("abort", onAbort);
+		scheduleIdle();
+	}
 }
 
 /** Indexes what changed among `paths` in the background; `prune` also drops files gone from disk. */

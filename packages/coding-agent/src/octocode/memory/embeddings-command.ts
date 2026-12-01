@@ -37,7 +37,7 @@ export function embeddingsStatus(cwd: string): string {
 }
 
 /** The lines `/memory embeddings models` prints: the recommended models, the one in use marked. */
-export function embeddingModelsList(): string {
+function embeddingModelsList(): string {
 	const current = vectorSettings().model;
 	const width = Math.max(...EMBEDDING_MODELS.map((model) => model.id.length));
 	return [

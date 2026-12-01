@@ -2,7 +2,7 @@ import { animationClock } from "@octocodeai/octocode-tui";
 import { afterEach, describe, expect, it } from "vitest";
 import { KeybindingsManager } from "../../src/core/keybindings.ts";
 import { showAskDialog } from "./ask-dialog-helper.ts";
-import { Breath, tabMark } from "../../src/octocode/ask/dialog/marks.ts";
+import { tabMark } from "../../src/octocode/ask/dialog/marks.ts";
 import { registerAskUser } from "../../src/octocode/native/tools/ask-user/tool.ts";
 import { agentState } from "../../src/octocode/subagents/render-state.ts";
 import { renderAgentCall, renderAgentMessage, renderAgentResult } from "../../src/octocode/subagents/render.ts";
@@ -68,7 +68,7 @@ describe("waiting on you: the question dialog tabs", () => {
 	];
 	const tui = { requestRender: () => undefined, terminal: { rows: 40, columns: 100 } };
 
-	it("marks an unanswered tab ⏺ and an answered one ✓, and breathes only while one waits", async () => {
+	it("marks an unanswered tab ⏺ and an answered one ✓, and never moves", async () => {
 		animationClock.setReducedMotion(false);
 		const frames: string[] = [];
 		const running: boolean[] = [];
@@ -96,17 +96,16 @@ describe("waiting on you: the question dialog tabs", () => {
 		expect(frames[1]).toContain("<warning>◇<text> Extras");
 		expect(frames[2]).not.toContain("◇");
 		expect(frames[2]).not.toMatch(/[■□]/);
-		// Moving while a question waits, still once every one is answered.
-		expect(running).toEqual([true, false]);
+		// The tab mark holds still: the dialog never holds the clock.
+		expect(running).toEqual([false, false]);
 	});
 
-	it("never subscribes in reduced motion", () => {
-		animationClock.setReducedMotion(true);
-		const breath = new Breath(() => undefined);
-		breath.sync(true);
-		expect(breath.active).toBe(false);
-		expect(tabMark(tagged, false)).toBe("<warning>◇");
-		expect(tabMark(tagged, true)).toBe("<success>✓");
+	it("draws the same still marks with motion on or reduced", () => {
+		for (const reduced of [false, true]) {
+			animationClock.setReducedMotion(reduced);
+			expect(tabMark(tagged, false)).toBe("<warning>◇");
+			expect(tabMark(tagged, true)).toBe("<success>✓");
+		}
 	});
 });
 

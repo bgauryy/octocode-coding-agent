@@ -1,5 +1,6 @@
 import { Worker } from "node:worker_threads";
 import { canonicalPath } from "../../../common/src/canonical-path.ts";
+import { enableAutoCheckpoint } from "../db.ts";
 import { closeSharedConnections, sharedDatabase } from "../db-shared.ts";
 import { isBusy } from "../sqlite.ts";
 import {
@@ -217,6 +218,7 @@ export class DbWriter {
 		const started = performance.now();
 		try {
 			const agent = sharedDatabase(this.locations);
+			enableAutoCheckpoint(agent, this.role === "mirror");
 			return Promise.resolve(runWriterCommandWithin(agent, command, INLINE_BUSY_MS));
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);

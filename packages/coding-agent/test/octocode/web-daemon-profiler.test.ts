@@ -22,6 +22,7 @@ const REPO_KEY = "ce04658b-7c62-406f-b82b-f2dbd3e8536f";
 function countingProfiler() {
 	const state = { subscribed: 0, unsubscribed: 0 };
 	const profiler = {
+		agents: () => ({ sessionId: "sess-1", agents: [], startedAt: 1, generatedAt: 1 }),
 		subscribe: () => {
 			state.subscribed++;
 			return () => void state.unsubscribed++;
@@ -58,7 +59,7 @@ describe("profiler subscription over the attach connection", () => {
 		expect(state.subscribed).toBe(2);
 	});
 
-	it("the daemon unsubscribes when the last tab of a session closes, not before", async () => {
+	it("subscribes only when #profiler requests agents, and unsubscribes on unwatch or when the last tab closes", async () => {
 		const { env } = isolatedEnv();
 		const server = await startDaemonServer({
 			env,
@@ -101,7 +102,16 @@ describe("profiler subscription over the attach connection", () => {
 		const first = await open();
 		const second = await open();
 		await vi.waitFor(() => expect(server.tabs.count).toBe(2));
-		expect(state).toEqual({ subscribed: 1, unsubscribed: 0 });
+		// Opening #board / #activity tabs alone must NOT trigger 1 Hz profiler polling!
+		expect(state).toEqual({ subscribed: 0, unsubscribed: 0 });
+
+		const headers = { Authorization: `Bearer ${server.token}` };
+		expect((await fetch(`${origin}/s/sess-1/api/profiler/agents?viewer=v1`, { headers })).status).toBe(200);
+		expect((await fetch(`${origin}/s/sess-1/api/profiler/agents?viewer=v2`, { headers })).status).toBe(200);
+		await vi.waitFor(() => expect(state).toEqual({ subscribed: 1, unsubscribed: 0 }));
+
+		// First viewer leaves #profiler while second stays: stays subscribed.
+		expect((await fetch(`${origin}/s/sess-1/api/profiler/agents?watch=0&viewer=v1`, { headers })).status).toBe(200);
 		first.close();
 		await vi.waitFor(() => expect(server.tabs.count).toBe(1));
 		await new Promise((resolve) => setTimeout(resolve, 150));

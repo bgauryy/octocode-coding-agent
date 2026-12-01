@@ -298,14 +298,10 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<D
 				return;
 			if (await handleSessionSettings(req, scopedUrl, access, options, session, repo, reply)) return;
 			if (
-				await handleSessionRequest(
-					req,
-					scopedUrl,
-					scope.id,
-					session.client,
-					reply,
-					() => void tabs.workspaceChanged(scope.id, true).catch(() => undefined),
-				)
+				await handleSessionRequest(req, scopedUrl, scope.id, session.client, reply, {
+					changed: () => void tabs.workspaceChanged(scope.id, true).catch(() => undefined),
+					watchProfiler: (on, viewer) => tabs.watchProfiler(scope.id, on, viewer),
+				})
 			)
 				return;
 			if (await handleRepoRequest(req, scopedUrl, repo, catalog, scope.id, reply, boardWritten(repo.id))) return;

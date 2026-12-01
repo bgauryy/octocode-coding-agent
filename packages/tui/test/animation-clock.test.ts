@@ -2,7 +2,7 @@ import assert from "node:assert";
 import { afterEach, describe, it, mock } from "node:test";
 import { Loader } from "../src/components/loader.ts";
 import { animationClock, spinnerFrame } from "../src/tokens/clock.ts";
-import { breathe, GLYPH, LIGHT_GLYPH, MOTION, SPINNER, settle } from "../src/tokens/design.ts";
+import { GLYPH, LIGHT_GLYPH, MOTION, SPINNER, settle } from "../src/tokens/design.ts";
 import { visibleWidth } from "../src/utils/width.ts";
 
 /** Advance mocked time frame by frame, as a real event loop would. */
@@ -310,10 +310,7 @@ describe("design tokens", () => {
 		moving.stop();
 	});
 
-	it("breathes 0 → 1 → 0 over a period and settles 1 → 0 after a flash", () => {
-		assert.strictEqual(breathe(0, 1_000), 0);
-		assert.strictEqual(breathe(500, 1_000), 1);
-		assert.ok(breathe(999, 1_000) < 0.01);
+	it("settles 1 → 0 after a flash", () => {
 		assert.strictEqual(settle(100, 100), 1);
 		assert.ok(settle(100 + MOTION.flashMs / 2, 100) > 0 && settle(100 + MOTION.flashMs / 2, 100) < 0.5);
 		assert.strictEqual(settle(100 + MOTION.flashMs, 100), 0);

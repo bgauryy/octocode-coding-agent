@@ -1,8 +1,13 @@
 import { setImmediate as yieldTurn } from "node:timers/promises";
-import type { ArchiveIndexDb } from "../../../../../db/src/api.ts";
+import { type ArchiveIndexDb, type MirrorDb, openMirrorDb } from "../../../../../db/src/api.ts";
 import type { Scored } from "../rank/score.ts";
 import type { RankFile } from "../rank/scan.ts";
 import type { LineRuns } from "../rank/line-runs.ts";
+import {
+	type CollectedHistoryBatch,
+	type CollectVectorsInput,
+	collectHistoryVectors,
+} from "../vectors/collect-worker.ts";
 import type { EmbedKind } from "../vectors/embedder.ts";
 import { embedLocal } from "../vectors/local-model.ts";
 import { rankIndexed } from "./query.ts";
@@ -36,7 +41,9 @@ class Preempted extends Error {}
 
 export class IndexService {
 	private index: ArchiveIndexDb | undefined;
+	private readonly mirrors = new Map<string, MirrorDb & { close(): void }>();
 	private tail: Promise<unknown> = Promise.resolve();
+	private collectTail: Promise<unknown> = Promise.resolve();
 	private ranksWaiting = 0;
 	private readonly file: string;
 	/** Yield to the event loop at each check (the caller's thread must keep serving its own work). */
@@ -93,9 +100,41 @@ export class IndexService {
 		return embedLocal(model, cacheDir, texts, kind);
 	}
 
-	/** Closes the index once the requests already queued are done. */
+	/**
+	 * Collects unembedded/changed history passages and SHA-1 diffs against `recall_vectors` on `mirrorFile` without
+	 * touching the main thread or blocking archive rankings.
+	 */
+	collectVectors(input: CollectVectorsInput, cancel: SharedArrayBuffer): Promise<CollectedHistoryBatch> {
+		const done = this.collectTail.then(async () => {
+			const flag = new Int32Array(cancel);
+			const poll = () => {
+				if (Atomics.load(flag, 0) !== 0) throw new IndexCancelled();
+			};
+			const check = async () => {
+				poll();
+				while (this.ranksWaiting > 0) {
+					await yieldTurn();
+					poll();
+				}
+				if (this.yields) await yieldTurn();
+			};
+			poll();
+			let mirror = this.mirrors.get(input.mirrorFile);
+			if (!mirror?.db.isOpen) {
+				mirror = openMirrorDb(input.mirrorFile);
+				this.mirrors.set(input.mirrorFile, mirror);
+			}
+			return collectHistoryVectors(mirror.db, input, check, poll);
+		});
+		this.collectTail = done.catch(() => undefined);
+		return done;
+	}
+
+	/** Closes the index and any mirror handle once the requests already queued are done. */
 	async close(): Promise<void> {
-		await this.tail;
+		await Promise.all([this.tail, this.collectTail]);
+		for (const mirror of this.mirrors.values()) mirror.close();
+		this.mirrors.clear();
 		this.index?.close();
 		this.index = undefined;
 	}

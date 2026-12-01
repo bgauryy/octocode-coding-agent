@@ -2108,6 +2108,24 @@ describe("TuiAltScreen", () => {
 		}
 	});
 
+	it("caps the exit scrollback dump to the last 4,000 lines with an omission header", async () => {
+		const terminal = new RecordingTerminal(40, 4);
+		const tui = new TuiAltScreen(terminal);
+		tui.addChild(new Text(Array.from({ length: 4_500 }, (_, index) => `row-${index + 1}`).join("\n"), 0, 0));
+		tui.start();
+		await terminal.waitForRender();
+		tui.stop();
+
+		const restoreEvent = terminal.events.find(
+			(event): event is { type: "write"; data: string } => event.type === "write" && event.data.includes("\x1b[?1049l"),
+		);
+		assert.ok(restoreEvent);
+		assert.ok(restoreEvent.data.includes("[... earlier lines omitted ...]"));
+		assert.ok(!restoreEvent.data.includes("row-500\x1b"));
+		assert.ok(restoreEvent.data.includes("row-501"));
+		assert.ok(restoreEvent.data.includes("row-4500"));
+	});
+
 	it("gives viewport keys to a focused overlay", async () => {
 		const terminal = new VirtualTerminal(20, 6);
 		const tui = new TuiAltScreen(terminal);

@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { type ExecFileException, execFile } from "node:child_process";
 
 /**
  * The oldest Cua Driver the `desktop` preset was recorded against (the `fixtures/desktop/tools.json` fixture holds the
@@ -7,12 +7,55 @@ import { spawnSync } from "node:child_process";
  */
 export const MIN_DRIVER_VERSION = "0.30.4";
 
+export type DriverResult = { stdout: string; status: number | null } | undefined;
+
 /** What runs `cua-driver <args>`: stdout and the exit status, or undefined when it could not start. Injected by tests. */
-export type DriverRunner = (command: string, args: string[]) => { stdout: string; status: number | null } | undefined;
+export type DriverRunner = (command: string, args: string[]) => DriverResult | Promise<DriverResult>;
+
+const PROBE_TIMEOUT_MS = 6_000;
+const PROBE_CACHE_TTL_MS = 30_000;
+const probeCache = new Map<string, { value: NonNullable<DriverResult>; expiresAt: number }>();
+const inFlightProbes = new Map<string, Promise<DriverResult>>();
 
 const run: DriverRunner = (command, args) => {
-	const result = spawnSync(command, args, { encoding: "utf8", timeout: 3000 });
-	return result.error ? undefined : { stdout: result.stdout ?? "", status: result.status };
+	const key = `${command}\0${args.join("\0")}`;
+	const now = Date.now();
+	const cached = probeCache.get(key);
+	if (cached && now < cached.expiresAt) return cached.value;
+	const existing = inFlightProbes.get(key);
+	if (existing) return existing;
+	const pending = new Promise<DriverResult>((resolve) => {
+		execFile(
+			command,
+			args,
+			{
+				encoding: "utf8",
+				timeout: PROBE_TIMEOUT_MS,
+				killSignal: "SIGKILL",
+				detached: process.platform !== "win32",
+				windowsHide: true,
+			},
+			(error: ExecFileException | null, stdout: string) => {
+				if (!error) {
+					const value = { stdout: stdout ?? "", status: 0 };
+					probeCache.set(key, { value, expiresAt: Date.now() + PROBE_CACHE_TTL_MS });
+					resolve(value);
+					return;
+				}
+				if (typeof error.code === "number") {
+					const value = { stdout: stdout ?? "", status: error.code };
+					probeCache.set(key, { value, expiresAt: Date.now() + PROBE_CACHE_TTL_MS });
+					resolve(value);
+					return;
+				}
+				resolve(undefined);
+			},
+		);
+	}).finally(() => {
+		inFlightProbes.delete(key);
+	});
+	inFlightProbes.set(key, pending);
+	return pending;
 };
 
 /** `1.2.3` parsed to numbers, or undefined for text with no version in it. */
@@ -32,8 +75,8 @@ export function compareVersions(a: string, b: string): number {
 }
 
 /** The version printed by the selected executable, when its probe succeeds. */
-export function driverVersion(command: string, runner: DriverRunner = run): string | undefined {
-	const answer = runner(command, ["--version"]);
+export async function driverVersion(command: string, runner: DriverRunner = run): Promise<string | undefined> {
+	const answer = await runner(command, ["--version"]);
 	return answer?.status === 0 ? /(\d+\.\d+\.\d+\S*)/.exec(answer.stdout)?.[1] : undefined;
 }
 
@@ -50,13 +93,13 @@ export function versionNotice(version: string | undefined): string | undefined {
  * first call otherwise fails with a closed connection. No daemon is not a warning: the MCP process starts one on first use,
  * and without one the answer is `unknown`, which says nothing.
  */
-export function healthWarnings(
+export async function healthWarnings(
 	command: string,
 	platform: NodeJS.Platform = process.platform,
 	runner: DriverRunner = run,
-): string[] {
+): Promise<string[]> {
 	if (platform !== "darwin") return [];
-	const answer = runner(command, ["permissions", "status", "--json"]);
+	const answer = await runner(command, ["permissions", "status", "--json"]);
 	if (!answer || answer.status !== 0) return [];
 	let status: { accessibility?: unknown; screen_recording?: unknown };
 	try {
@@ -80,13 +123,21 @@ const RETRY_DELAY_MS = 60_000;
 const MAX_VERSION_ATTEMPTS = 3;
 
 /** Each executable announces its warnings once. An inconclusive version can be retried on a later warning drain. */
-export function takeDriverWarnings(command: string, runner: DriverRunner = run, now = Date.now()): string[] {
+export async function takeDriverWarnings(
+	command: string,
+	runner: DriverRunner = run,
+	now = Date.now(),
+): Promise<string[]> {
 	const previous = probes.get(command);
 	if (previous && now < previous.next) return [];
-	const version = driverVersion(command, runner);
 	const attempts = (previous?.attempts ?? 0) + 1;
+	probes.set(command, { attempts, next: Infinity });
+	const [version, permissionWarnings] = await Promise.all([
+		driverVersion(command, runner),
+		previous ? Promise.resolve([]) : healthWarnings(command, process.platform, runner),
+	]);
 	const next = version || attempts >= MAX_VERSION_ATTEMPTS ? Infinity : now + RETRY_DELAY_MS * attempts;
 	probes.set(command, { attempts, next });
 	const notice = versionNotice(version);
-	return [...(notice ? [notice] : []), ...(previous ? [] : healthWarnings(command, process.platform, runner))];
+	return [...(notice ? [notice] : []), ...permissionWarnings];
 }

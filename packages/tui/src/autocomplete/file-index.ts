@@ -1,11 +1,15 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { hasControlCharacter } from "../utils/chars.ts";
-import { type FdListEntry, streamFdEntries } from "./fd.ts";
+import { type FdListEntry, isExcludedPath, normalizeExcludedDirs, streamFdEntries } from "./fd.ts";
 import { buildGitIndex } from "./git-index.ts";
 
 /** One file or directory below the indexed directory. `path` is `/`-separated with no trailing slash. */
 export type IndexedPath = FdListEntry;
+
+export interface FileIndexOptions {
+	excludeDirs?: readonly string[];
+}
 
 export interface FileIndexStatus {
 	/** `none`: never requested; `building`: first build running; `ready`: entries available (a refresh may run). */
@@ -20,8 +24,8 @@ export interface FileIndexStatus {
 
 export const FILE_INDEX_CAP = 200_000;
 export const FILE_INDEX_REFRESH_MS = 10_000;
-/** A query miss rebuilds an index only when it is at least this old, so a run of misses walks the tree once. */
-export const FILE_INDEX_MISS_REFRESH_MS = 1_000;
+/** A query miss rebuilds an index only when it is at least this old, so repeated unmatched keystrokes do not re-walk. */
+export const FILE_INDEX_MISS_REFRESH_MS = 15_000;
 const WALK_MAX_DEPTH = 6;
 const WALK_MAX_ENTRIES = 20_000;
 const WALK_SKIPPED_DIRECTORIES = new Set([".git", "node_modules"]);
@@ -32,17 +36,23 @@ interface BuiltIndex {
 	source: "fd" | "git" | "walk";
 	/** The fd the build was given: a fallback index is rebuilt for a newly available fd, not again for the one that failed. */
 	triedFd?: string | null;
+	excludeKey: string;
 }
 
 interface CacheSlot {
 	built: BuiltIndex | null;
 	builtAt: number;
 	building: Promise<BuiltIndex> | null;
+	buildingExcludeKey: string;
 	progress: number;
 }
 
 const slots = new Map<string, CacheSlot>();
 const MAX_CACHED_DIRECTORIES = 8;
+
+function excludeCacheKey(excludeDirs?: readonly string[]): string {
+	return normalizeExcludedDirs(excludeDirs).sort().join("\0");
+}
 
 function trimSlots(): void {
 	for (const [cwd, slot] of slots) {
@@ -56,22 +66,48 @@ function keepPath(path: string): boolean {
 	return path !== "" && !hasControlCharacter(path);
 }
 
-async function buildWithFd(cwd: string, fdPath: string, slot: CacheSlot): Promise<BuiltIndex | null> {
+async function buildWithFd(
+	cwd: string,
+	fdPath: string,
+	slot: CacheSlot,
+	excludeDirs?: readonly string[],
+): Promise<Omit<BuiltIndex, "excludeKey"> | null> {
 	const entries: IndexedPath[] = [];
-	const result = await streamFdEntries(cwd, fdPath, FILE_INDEX_CAP, AbortSignal.timeout(5000), (batch) => {
-		for (const entry of batch) entries.push(entry);
-		slot.progress = entries.length;
-	});
+	const result = await streamFdEntries(
+		cwd,
+		fdPath,
+		FILE_INDEX_CAP,
+		AbortSignal.timeout(5000),
+		(batch) => {
+			for (const entry of batch) entries.push(entry);
+			slot.progress = entries.length;
+		},
+		excludeDirs,
+	);
 	return result.ok ? { entries, truncated: result.truncated, source: "fd" } : null;
 }
 
-async function buildWithWalk(cwd: string, slot: CacheSlot): Promise<BuiltIndex> {
+export async function walkBoundedDirectory(
+	cwd: string,
+	options: {
+		maxDepth?: number;
+		maxEntries?: number;
+		excludeDirs?: readonly string[];
+		signal?: AbortSignal;
+		onProgress?: (count: number) => void;
+	} = {},
+): Promise<{ entries: IndexedPath[]; truncated: boolean }> {
+	const maxDepth = options.maxDepth ?? WALK_MAX_DEPTH;
+	const maxEntries = options.maxEntries ?? WALK_MAX_ENTRIES;
+	const excludedDirs = normalizeExcludedDirs(options.excludeDirs);
 	const entries: IndexedPath[] = [];
 	let truncated = false;
 	let level: string[] = [""];
-	for (let depth = 0; depth < WALK_MAX_DEPTH && level.length > 0 && !truncated; depth++) {
+	for (let depth = 0; depth < maxDepth && level.length > 0 && !truncated; depth++) {
+		if (options.signal?.aborted) break;
 		const next: string[] = [];
 		for (const directory of level) {
+			if (options.signal?.aborted) break;
 			let children;
 			try {
 				children = await readdir(join(cwd, directory), { withFileTypes: true });
@@ -83,8 +119,9 @@ async function buildWithWalk(cwd: string, slot: CacheSlot): Promise<BuiltIndex> 
 				const path = directory ? `${directory}/${child.name}` : child.name;
 				const isDirectory = child.isDirectory();
 				if (isDirectory && WALK_SKIPPED_DIRECTORIES.has(child.name)) continue;
+				if (isExcludedPath(path, excludedDirs)) continue;
 				if (!keepPath(path)) continue;
-				if (entries.length >= WALK_MAX_ENTRIES) {
+				if (entries.length >= maxEntries) {
 					truncated = true;
 					break;
 				}
@@ -93,41 +130,74 @@ async function buildWithWalk(cwd: string, slot: CacheSlot): Promise<BuiltIndex> 
 			}
 			if (truncated) break;
 		}
-		slot.progress = entries.length;
+		options.onProgress?.(entries.length);
 		level = next;
 	}
+	return { entries, truncated };
+}
+
+async function buildWithWalk(
+	cwd: string,
+	slot: CacheSlot,
+	excludeDirs?: readonly string[],
+): Promise<Omit<BuiltIndex, "excludeKey">> {
+	const { entries, truncated } = await walkBoundedDirectory(cwd, {
+		excludeDirs,
+		onProgress: (count) => {
+			slot.progress = count;
+		},
+	});
 	return { entries, truncated, source: "walk" };
 }
 
-async function build(cwd: string, fdPath: string | null, slot: CacheSlot): Promise<BuiltIndex> {
+async function build(
+	cwd: string,
+	fdPath: string | null,
+	slot: CacheSlot,
+	excludeDirs?: readonly string[],
+): Promise<BuiltIndex> {
 	slot.progress = 0;
-	const fromFd = fdPath ? await buildWithFd(cwd, fdPath, slot) : null;
-	return (
+	const fromFd = fdPath ? await buildWithFd(cwd, fdPath, slot, excludeDirs) : null;
+	const built =
 		fromFd ??
-		(await buildGitIndex(cwd, FILE_INDEX_CAP, (count) => {
-			slot.progress = count;
-		})) ??
-		(await buildWithWalk(cwd, slot))
-	);
+		(await buildGitIndex(
+			cwd,
+			FILE_INDEX_CAP,
+			(count) => {
+				slot.progress = count;
+			},
+			excludeDirs,
+		)) ??
+		(await buildWithWalk(cwd, slot, excludeDirs));
+	return { ...built, excludeKey: excludeCacheKey(excludeDirs) };
 }
 
-function startBuild(cwd: string, fdPath: string | null, slot: CacheSlot): Promise<BuiltIndex> {
-	const running = build(cwd, fdPath, slot).then(
+function startBuild(
+	cwd: string,
+	fdPath: string | null,
+	slot: CacheSlot,
+	excludeDirs?: readonly string[],
+): Promise<BuiltIndex> {
+	const key = excludeCacheKey(excludeDirs);
+	const running = build(cwd, fdPath, slot, excludeDirs).then(
 		(built) => {
 			built.triedFd = fdPath;
 			slot.built = built;
 			slot.builtAt = Date.now();
 			slot.building = null;
+			slot.buildingExcludeKey = "";
 			trimSlots();
 			return built;
 		},
 		(error: unknown) => {
 			slot.building = null;
+			slot.buildingExcludeKey = "";
 			trimSlots();
 			throw error;
 		},
 	);
 	slot.building = running;
+	slot.buildingExcludeKey = key;
 	return running;
 }
 
@@ -138,14 +208,28 @@ function startBuild(cwd: string, fdPath: string | null, slot: CacheSlot): Promis
  * Source: `fdPath` when given and working, else `git ls-files -co --exclude-standard` plus derived
  * directories, else a bounded `readdir` walk.
  */
-export async function getFileIndex(cwd: string, fdPath: string | null): Promise<readonly IndexedPath[]> {
+export async function getFileIndex(
+	cwd: string,
+	fdPath: string | null,
+	options?: FileIndexOptions,
+): Promise<readonly IndexedPath[]> {
+	const excludeDirs = options?.excludeDirs;
+	const wantedKey = excludeCacheKey(excludeDirs);
 	let slot = slots.get(cwd);
 	if (!slot) {
-		slot = { built: null, builtAt: 0, building: null, progress: 0 };
+		slot = { built: null, builtAt: 0, building: null, buildingExcludeKey: "", progress: 0 };
 		slots.set(cwd, slot);
 	} else {
 		slots.delete(cwd);
 		slots.set(cwd, slot);
+	}
+
+	if (slot.built && slot.built.excludeKey !== wantedKey) {
+		const rebuilt =
+			slot.building && slot.buildingExcludeKey === wantedKey
+				? slot.building
+				: startBuild(cwd, fdPath, slot, excludeDirs);
+		return (await rebuilt).entries;
 	}
 
 	const stale =
@@ -154,11 +238,15 @@ export async function getFileIndex(cwd: string, fdPath: string | null): Promise<
 			(fdPath !== null && slot.built.source !== "fd" && slot.built.triedFd !== fdPath));
 	if (slot.built && stale && !slot.building) {
 		// The refresh is fire-and-forget; a failed one keeps the old index and the next @ retries.
-		startBuild(cwd, fdPath, slot).catch(() => {});
+		startBuild(cwd, fdPath, slot, excludeDirs).catch(() => {});
 	}
 	if (slot.built) return slot.built.entries;
 
-	return (await (slot.building ?? startBuild(cwd, fdPath, slot))).entries;
+	const pending =
+		slot.building && slot.buildingExcludeKey === wantedKey
+			? slot.building
+			: startBuild(cwd, fdPath, slot, excludeDirs);
+	return (await pending).entries;
 }
 
 /**
@@ -166,11 +254,15 @@ export async function getFileIndex(cwd: string, fdPath: string | null): Promise<
  * For a caller whose query found nothing in the cached index. Null when `cwd` was never indexed or the index is
  * younger than `FILE_INDEX_MISS_REFRESH_MS`.
  */
-export function refreshFileIndexNow(cwd: string, fdPath: string | null): Promise<unknown> | null {
+export function refreshFileIndexNow(
+	cwd: string,
+	fdPath: string | null,
+	options?: FileIndexOptions,
+): Promise<unknown> | null {
 	const slot = slots.get(cwd);
 	if (!slot?.built) return null;
 	if (!slot.building && Date.now() - slot.builtAt < FILE_INDEX_MISS_REFRESH_MS) return null;
-	return (slot.building ?? startBuild(cwd, fdPath, slot)).catch(() => {});
+	return (slot.building ?? startBuild(cwd, fdPath, slot, options?.excludeDirs)).catch(() => {});
 }
 
 /** Progress of the index for `cwd`, for an "Indexing… N files" row. */

@@ -178,29 +178,30 @@ Glyphs are defined in `packages/tui/src/tokens/design.ts`. Two maps exist: `GLYP
 
 ## Motion contract
 
-Timings are defined in `MOTION` in `packages/tui/src/tokens/design.ts`. One thing on screen animates at a time: the working line spinner. Everything else is still.
+Timings are defined in `MOTION` in `packages/tui/src/tokens/design.ts`. The working spinner is the one loop on screen; a running state light steps its colour along a green ramp at the same cadence. Everything else is still.
 
 | Timing             | Value  | Use for                                                    |
 | ------------------ | ------ | ---------------------------------------------------------- |
 | `spinnerMs`        | 200ms  | Working line spinner frame interval                        |
 | `spinnerDelayMs`   | 200ms  | Delay before showing a spinner (avoids flash on fast work) |
 | `shimmerPeriodMs`  | 2000ms | Thinking label light band sweep                            |
-| `breathePeriodMs`  | 1600ms | Waiting-on-user mark breath cycle                          |
 | `flashMs`          | 450ms  | Just-finished mark glow duration                           |
-| `glowFrameMs`      | 200ms  | Frame interval for breathe and flash                       |
+| `glowFrameMs`      | 200ms  | Frame interval of the done flash                           |
 | `unfocusedDecorMs` | 500ms  | Decoration step when terminal is unfocused                 |
 | `fadeMs`           | 240ms  | Color state change (editor border tone)                    |
 | `fadeFrameMs`      | 40ms   | Frame interval for a fade                                  |
+| `bannerFrameMs`    | 64ms   | Frame interval of the one-time banner reveal               |
+| `bannerRevealMs`   | 600ms  | Longest the banner reveal may run                          |
 | `tickMs`           | 1000ms | Elapsed-time counter interval                              |
 
 ### Animation rules
 
 - **Spinner**: only on the working line (or phase line). Never on a page row, badge or button.
-- **State lights**: still circles, never animated. Shape distinguishes state, color reinforces it.
+- **State lights**: shape distinguishes state, colour reinforces it. Only a running light moves: its colour steps up a green ramp (never brighter then dimmer) every `spinnerMs`, and holds solid green in reduced motion. A just-finished light settles from bright to its green once over `flashMs`.
 - **Fade**: for state changes that should be noticed (editor border tone, badge changing from warning to success).
 - **Flash**: for just-completed actions (a row that was just approved).
 - **Shimmer**: for thinking/streaming text.
-- **Breathe**: for waiting-on-user marks.
+- **No breathing or pulsing**: a waiting mark is a still yellow `◐`.
 - **No animation**: on page transitions, list scrolling, or row selection. These are instant.
 
 ## Layout

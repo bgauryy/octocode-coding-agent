@@ -2,9 +2,12 @@ import type { ItemType } from "@octocodeai/octocode-contracts/backlogs";
 import type { NoteKind } from "@octocodeai/octocode-contracts/snapshot";
 import type { DatabaseSync } from "node:sqlite";
 import { allRows, num } from "../rows.ts";
+import { keptStatement } from "../statements.ts";
 
 // Item rows and listings (one item, an origin's derived items, filtered pages) live beside this module.
 export * from "./backlog-items.ts";
+// Bulk repository-wide board queries for `backlogSnapshot`.
+export * from "./backlog-board.ts";
 // Word and path search over item text, notes and completions: the index, match expressions and snippets.
 export * from "./backlog-search.ts";
 // The task source: one-read snapshot with a cursor, and the audit rows after it.
@@ -13,7 +16,7 @@ export * from "./backlog-changes.ts";
 /** Only the reference number and title of every workspace item, including done and closed items. */
 export function itemTitles(db: DatabaseSync, repo: string): Array<{ seq: number; title: string }> {
 	return allRows<{ seq: number; title: string }>(
-		db.prepare("SELECT seq, title FROM backlog WHERE workspace_id = ?"),
+		keptStatement(db, "SELECT seq, title FROM backlog WHERE workspace_id = ?"),
 		repo,
 	);
 }
@@ -24,7 +27,10 @@ export function countHeads(
 	repo: string,
 ): Array<{ id: number; type: string; state: string; closed: number; parent_id: number | null }> {
 	return allRows<{ id: number; type: string; state: string; closed: number; parent_id: number | null }>(
-		db.prepare("SELECT id, type, state, closed IS NOT NULL AS closed, parent_id FROM backlog WHERE workspace_id = ?"),
+		keptStatement(
+			db,
+			"SELECT id, type, state, closed IS NOT NULL AS closed, parent_id FROM backlog WHERE workspace_id = ?",
+		),
 		repo,
 	);
 }
@@ -64,7 +70,7 @@ export function commentsOf(
 	rowId: number,
 ): Array<{ id: number; at: number; author: string; text: string }> {
 	return allRows<{ id: number; at: number; author: string; text: string }>(
-		db.prepare("SELECT id, at, author, text FROM backlog_comments WHERE item = ? ORDER BY id"),
+		keptStatement(db, "SELECT id, at, author, text FROM backlog_comments WHERE item = ? ORDER BY id"),
 		rowId,
 	);
 }
@@ -98,7 +104,9 @@ export interface EntityRow {
 /** The entity data of several items in one statement, each relation in its stored order. */
 export function entityRows(db: DatabaseSync, repo: string, rowIds: readonly number[]): EntityRow[] {
 	return allRows<EntityRow>(
-		db.prepare(`
+		keptStatement(
+			db,
+			`
 		SELECT b.id, b.type, p.seq AS parent_seq,
 			(SELECT json_group_array(json_object('relation', relation, 'target', target)) FROM
 				(SELECT relation, target FROM backlog_links WHERE item = b.id ORDER BY rowid)) AS links,
@@ -106,7 +114,8 @@ export function entityRows(db: DatabaseSync, repo: string, rowIds: readonly numb
 				(SELECT id, payload FROM backlog_completions WHERE item = b.id ORDER BY id)) AS completions
 		FROM backlog b LEFT JOIN backlog p ON p.id = b.parent_id AND p.workspace_id = ?
 		WHERE b.id IN (SELECT value FROM json_each(?))
-	`),
+	`,
+		),
 		repo,
 		JSON.stringify(rowIds),
 	);
@@ -131,7 +140,7 @@ export function setEntityColumns(db: DatabaseSync, rowId: number, c: EntityColum
 
 /** The states of the items whose parent is the item `rowId` (an epic's children), in no particular order. */
 export function childStates(db: DatabaseSync, rowId: number): string[] {
-	return allRows<{ state: string }>(db.prepare("SELECT state FROM backlog WHERE parent_id = ?"), rowId).map(
+	return allRows<{ state: string }>(keptStatement(db, "SELECT state FROM backlog WHERE parent_id = ?"), rowId).map(
 		(row) => row.state,
 	);
 }

@@ -1,8 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { closeSharedAgentDb } from "../../../db/src/api.ts";
-import { sharedAgentDb } from "../../src/storage/database.ts";
+import { closeSharedAgentDb, transcripts } from "../../../db/src/api.ts";
+import { deleteSessionFile } from "../../src/core/session-manager/delete-file.ts";
+import { sharedAgentDb, sharedTranscriptWriter } from "../../src/storage/database.ts";
 import { registeredWorkspace } from "../../src/storage/workspace-database.ts";
 import { removeSessions } from "../../src/octocode/sessions/remove.ts";
 import { SessionIndex } from "../../src/octocode/sessions/store.ts";
@@ -117,5 +118,43 @@ describe("removeSessions", () => {
 		expect(result.failed[0]?.error).toContain("workspace could not be verified");
 		expect(fs.existsSync(entry.file)).toBe(true);
 		expect(index.get("s-moved")).toBeDefined();
+	});
+
+	it("deleteSessionFile clears the transcript mirror via the writer and falls back when closed (DB-H2)", async () => {
+		const one = fixture("s-mirror-worker");
+		const agent = sharedAgentDb();
+		agent.mirror.transaction(() => {
+			transcripts.writeStamp(
+				agent.mirror.db,
+				"s-mirror-worker",
+				one.file,
+				'{"type":"session","id":"s-mirror-worker"}',
+				{
+					size: 40,
+					mtime: "1",
+					binding: "1:1",
+				},
+			);
+		});
+		expect(transcripts.stamp(agent.mirror.db, "s-mirror-worker")?.file).toBe(one.file);
+		const deleted = await deleteSessionFile(one.file);
+		expect(deleted.ok).toBe(true);
+		expect(fs.existsSync(one.file)).toBe(false);
+		expect(transcripts.stamp(agent.mirror.db, "s-mirror-worker")).toBeUndefined();
+
+		const two = fixture("s-mirror-fallback");
+		agent.mirror.transaction(() => {
+			transcripts.writeStamp(
+				agent.mirror.db,
+				"s-mirror-fallback",
+				two.file,
+				'{"type":"session","id":"s-mirror-fallback"}',
+				{ size: 42, mtime: "1", binding: "2:2" },
+			);
+		});
+		sharedTranscriptWriter().close();
+		const fallbackDeleted = await deleteSessionFile(two.file);
+		expect(fallbackDeleted.ok).toBe(true);
+		expect(transcripts.stamp(agent.mirror.db, "s-mirror-fallback")).toBeUndefined();
 	});
 });

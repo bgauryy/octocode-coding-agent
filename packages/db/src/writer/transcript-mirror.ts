@@ -1,9 +1,13 @@
 import fs from "node:fs";
+import type { DatabaseSync } from "node:sqlite";
 import { getFileStamp } from "../../../common/src/paths.ts";
 import { parseJsonlLine } from "../../../common/src/jsonl.ts";
 import type { AgentDb } from "../db.ts";
+import * as compactions from "../queries/compactions.ts";
 import * as forks from "../queries/forks.ts";
+import * as recallVectors from "../queries/recall-vectors.ts";
 import * as sessions from "../queries/sessions.ts";
+import * as transcriptSearch from "../queries/transcript-search.ts";
 import * as transcripts from "../queries/transcripts.ts";
 import * as workspaces from "../queries/workspaces.ts";
 import { planSave, type SaveSteps, startSave } from "./transcript-save.ts";
@@ -58,13 +62,67 @@ export type TranscriptCommand =
 			childFile: string;
 			parent: { file: string; expectedId?: string } | { storedId: string };
 			workspace: MirrorWorkspace;
-	  };
+	  }
+	| { kind: "remove-file"; sessionId: string; file: string }
+	| { kind: "repair-search"; budgetMs: number }
+	| { kind: "recall-put"; rows: recallVectors.VectorRow[] }
+	| { kind: "recall-prune"; workspace: string; store: string; model: string; keys: string[] };
 
 /**
  * `saved` committed rows; `current` found the mirror level; `stale` found it behind (the caller rebuilds it from a
  * snapshot); `skipped` wrote nothing because the file is gone or was replaced, or the fork has no recorded parent.
  */
 export type TranscriptResult = "saved" | "current" | "stale" | "skipped";
+
+interface BoundMemoEntry {
+	workspaceId: string | null;
+	workspaceStamp: string;
+	file: string;
+}
+
+const boundMemo = new WeakMap<DatabaseSync, Map<string, BoundMemoEntry>>();
+
+const stampOfWorkspace = (workspace: MirrorWorkspace | null): string =>
+	workspace
+		? `${workspace.id}\0${workspace.binding}\0${workspace.name}\0${workspace.root}\0${
+				workspace.git === undefined
+					? "?"
+					: workspace.git === null
+						? "-"
+						: `${workspace.git.commonDir}:${Number(workspace.git.linkedWorktree)}`
+			}`
+		: "null";
+
+function rememberBinding(agent: AgentDb, sessionId: string, file: string, workspace: MirrorWorkspace | null): void {
+	let map = boundMemo.get(agent.db);
+	if (!map) boundMemo.set(agent.db, (map = new Map()));
+	map.set(sessionId, { workspaceId: workspace?.id ?? null, workspaceStamp: stampOfWorkspace(workspace), file });
+}
+
+/**
+ * Fast read-only check whether `sessionId` and `workspace` are already bound with identical metadata in `agent.db`,
+ * avoiding a nested `BEGIN IMMEDIATE` on `workspaces.db` inside `mirror.transaction` on every appended message.
+ */
+function workspaceAlreadyBound(
+	agent: AgentDb,
+	sessionId: string,
+	file: string,
+	previousFile: string | undefined,
+	workspace: MirrorWorkspace | null,
+): boolean {
+	if (previousFile !== file) return false;
+	const memo = boundMemo.get(agent.db)?.get(sessionId);
+	if (!memo || memo.file !== file || memo.workspaceStamp !== stampOfWorkspace(workspace)) return false;
+	const owner = sessions.workspaceOf(agent.db, sessionId);
+	if (owner === undefined) return false;
+	if (owner && owner !== workspace?.id) throw new Error("Transcript belongs to a different or unavailable workspace");
+	if (owner !== (workspace?.id ?? null)) return false;
+	if (!workspace) return true;
+	const stored = workspaces.byId(agent.db, workspace.id);
+	if (stored && stored.binding !== workspace.binding)
+		throw new Error(`Workspace ID ${workspace.id} belongs to a different directory.`);
+	return stored !== undefined;
+}
 
 /**
  * Run one command as one transaction of the mirror (with a nested coordination one for the session's workspace); a
@@ -77,6 +135,28 @@ export function runTranscriptCommand(agent: AgentDb, command: TranscriptCommand,
 		return snapshot ? runTranscriptCommand(agent, snapshot, steps) : "skipped";
 	}
 	const mirror = agent.mirror;
+	if (command.kind === "remove-file") {
+		return mirror.transaction(() => {
+			const saved = transcripts.stamp(mirror.db, command.sessionId);
+			if (saved?.file !== command.file || fs.existsSync(command.file)) return "skipped";
+			transcripts.removeFile(mirror.db, command.file, command.sessionId);
+			return "saved";
+		});
+	}
+	if (command.kind === "repair-search") {
+		compactions.ensureIndex(mirror.db);
+		return transcriptSearch.repair(mirror.db, command.budgetMs) ? "current" : "stale";
+	}
+	if (command.kind === "recall-put") {
+		mirror.transaction(() => recallVectors.put(mirror.db, command.rows));
+		return "saved";
+	}
+	if (command.kind === "recall-prune") {
+		mirror.transaction(() =>
+			recallVectors.deleteKeys(mirror.db, command.workspace, command.store, command.model, command.keys),
+		);
+		return "saved";
+	}
 	if (command.kind === "fork") return agent.transaction(() => linkFork(agent, command));
 	// Read before the write lock: comparing a large transcript must not hold other writers.
 	const plan = command.kind === "save" ? planSave(mirror, command) : undefined;
@@ -84,7 +164,7 @@ export function runTranscriptCommand(agent: AgentDb, command: TranscriptCommand,
 	const result = mirror.transaction((): TranscriptResult => {
 		const previous = transcripts.stamp(mirror.db, command.sessionId);
 		// The workspace a stored transcript's session is bound to: a transcript bound to another one is refused.
-		const bound = () => (previous ? sessions.byId(agent.db, command.sessionId)?.workspace_id : undefined);
+		const bound = () => (previous ? (sessions.workspaceOf(agent.db, command.sessionId) ?? undefined) : undefined);
 		const level =
 			previous?.file === command.file &&
 			previous.file_binding === command.stamp.binding &&
@@ -93,7 +173,11 @@ export function runTranscriptCommand(agent: AgentDb, command: TranscriptCommand,
 				: previous.byte_size === command.stamp.size && previous.mtime === command.stamp.mtime);
 		if (command.kind === "sync" && !command.entries) {
 			if (!level) return "stale";
-			agent.transaction(() => claimWorkspace(agent, bound(), command.workspace));
+			if (!workspaceAlreadyBound(agent, command.sessionId, command.file, previous?.file, command.workspace)) {
+				agent.transaction(() => claimWorkspace(agent, bound(), command.workspace));
+				if (sessions.workspaceOf(agent.db, command.sessionId) === (command.workspace?.id ?? null))
+					rememberBinding(agent, command.sessionId, command.file, command.workspace);
+			}
 			return "current";
 		}
 		if (command.kind === "sync" && !level) return "stale";
@@ -113,11 +197,14 @@ export function runTranscriptCommand(agent: AgentDb, command: TranscriptCommand,
 			previous.byte_size > command.stamp.size
 		)
 			return "current";
-		agent.transaction(() => {
-			const owner = bound();
-			const workspaceId = claimWorkspace(agent, owner, command.workspace);
-			if (!owner || previous?.file !== command.file) sessions.bind(agent.db, command.sessionId, workspaceId);
-		});
+		if (!workspaceAlreadyBound(agent, command.sessionId, command.file, previous?.file, command.workspace)) {
+			agent.transaction(() => {
+				const owner = bound();
+				const workspaceId = claimWorkspace(agent, owner, command.workspace);
+				if (!owner || previous?.file !== command.file) sessions.bind(agent.db, command.sessionId, workspaceId);
+			});
+			rememberBinding(agent, command.sessionId, command.file, command.workspace);
+		}
 		if (command.kind === "save") {
 			rest = startSave(mirror, command, previous, plan, steps);
 			return "saved";

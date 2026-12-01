@@ -25,6 +25,7 @@ export interface ContentOptions {
 /** Full JSON is loaded only when a preview carries a reference; repeated deltas reuse the same decoded asset. */
 export class FullContentReader {
 	private readonly values = new Map<string, Record<string, unknown>>();
+	private readonly messages = new WeakMap<ApplicationMessage, ApplicationMessage>();
 	read(asset: ApplicationAsset | undefined, reader?: AssetReader): Record<string, unknown> | undefined {
 		if (!asset || !reader) return undefined;
 		const key = `${asset.id}:${asset.revision ?? ""}`;
@@ -75,29 +76,34 @@ export class FullContentReader {
 	}
 
 	message(message: ApplicationMessage, reader?: AssetReader): ApplicationMessage {
-		const value = this.data(message.full, reader);
 		if (!message.full) return message;
+		const cached = this.messages.get(message);
+		if (cached) return cached;
+		const value = this.data(message.full, reader);
 		const complete = parseApplicationMessage(value);
-		if (complete?.id === message.id) {
-			return {
-				...complete,
-				...message,
-				content: complete.content,
-				text: complete.text,
-			};
-		}
-		return {
-			...message,
-			content: [
-				...(message.content ?? []),
-				{
-					id: `${message.id}:unavailable`,
-					type: "unsupported",
-					providerType: "full-message",
-					text: `[Full message unavailable: ${message.full.id}]`,
-				},
-			],
-		};
+		const resolved: ApplicationMessage =
+			complete?.id === message.id
+				? {
+						...complete,
+						...message,
+						content: complete.content,
+						text: complete.text,
+					}
+				: {
+						...message,
+						content: [
+							...(message.content ?? []),
+							{
+								id: `${message.id}:unavailable`,
+								type: "unsupported",
+								providerType: "full-message",
+								text: `[Full message unavailable: ${message.full.id}]`,
+							},
+						],
+					};
+		this.messages.set(message, resolved);
+		this.messages.set(resolved, resolved);
+		return resolved;
 	}
 }
 

@@ -16,7 +16,7 @@ const ASSET_BYTES = 32 * 1024 * 1024;
 const SESSION_BYTES = 256 * 1024 * 1024;
 const IMAGE_TYPES = new Set<string>(APPLICATION_IMAGE_MIME_TYPES);
 /** Appended bytes kept in memory before they are written. */
-const PENDING_BYTES = 64 * 1024;
+const PENDING_BYTES = 512 * 1024;
 const slotId = (slot: string) => createHash("sha256").update("stream:").update(slot).digest("hex");
 /** Text whose UTF-8 bytes depend on a neighbouring chunk: it starts or ends inside a surrogate pair. */
 const splitsPair = (text: string) => /^[\uDC00-\uDFFF]/.test(text) || /[\uD800-\uDBFF]$/.test(text);
@@ -30,12 +30,14 @@ export class ApplicationAssets {
 	private bytes = 0;
 	private readonly assets = new Map<
 		string,
-		// `hash` holds a streamed text asset's digest state, so `append` hashes only the new bytes; `pending` holds
-		// appended bytes not yet stored, so a token costs no file write.
+		// `hash` holds a streamed text asset's digest state, so `append` hashes only the new bytes; `unwritten` and
+		// `pending` hold streaming bytes not yet flushed to disk, so a token costs no synchronous file write.
 		{
 			asset: ApplicationAsset;
 			encoding: ApplicationAssetPayload["encoding"];
 			value?: Buffer;
+			unwritten?: Buffer;
+			written?: boolean;
 			hash?: Hash;
 			pending?: { chunks: Buffer[]; bytes: number };
 			/** A completed output file of this process, read when the asset is read (`putOutputFile`). */
@@ -98,12 +100,20 @@ export class ApplicationAssets {
 			...(slot ? { revision } : {}),
 			...(name ? { name: name.slice(0, 255) } : {}),
 		};
-		if (!this.options.memory) {
+		const stageInMemory = !this.options.memory && Boolean(slot) && value.length < PENDING_BYTES;
+		let written = Boolean(existing?.written);
+		if (!this.options.memory && !stageInMemory) {
 			this.directory ??= mkdtempSync(join((this.options.tempDir ?? runtimeTempDir)(), "octocode-application-"));
-			writeFileSync(join(this.directory, id), value, { mode: 0o600, flag: existing ? "w" : "wx" });
+			writeFileSync(join(this.directory, id), value, { mode: 0o600, flag: written ? "w" : "wx" });
+			written = true;
 		}
-		this.assets.set(id, { asset, encoding, ...(this.options.memory ? { value } : {}), ...(hash ? { hash } : {}) });
-		if (hash) this.openSlots.add(id);
+		this.assets.set(id, {
+			asset,
+			encoding,
+			...(this.options.memory ? { value } : stageInMemory ? { unwritten: value, written } : { written }),
+			...(hash ? { hash } : {}),
+		});
+		if (hash || stageInMemory) this.openSlots.add(id);
 		this.bytes = nextBytes;
 		return { ...asset };
 	}
@@ -122,7 +132,7 @@ export class ApplicationAssets {
 		stored.pending ??= { chunks: [], bytes: 0 };
 		stored.pending.chunks.push(value);
 		stored.pending.bytes += value.length;
-		if (stored.pending.bytes >= PENDING_BYTES) this.store(stored);
+		if ((stored.unwritten?.length ?? 0) + stored.pending.bytes >= PENDING_BYTES) this.store(stored);
 		else this.openSlots.add(stored.asset.id);
 		stored.hash.update(value);
 		const before = stored.asset.revision;
@@ -158,16 +168,35 @@ export class ApplicationAssets {
 		const text = this.texts.get(id);
 		if (text && text.revision === stored.asset.revision && stored.encoding === "utf8")
 			return { asset: { ...stored.asset }, encoding: stored.encoding, data: text.data };
+		if (stored.unwritten && !stored.pending) {
+			const data = stored.unwritten.toString(stored.encoding === "base64" ? "base64" : "utf8");
+			return { asset: { ...stored.asset }, encoding: stored.encoding, data };
+		}
 		this.store(stored);
 		const value = stored.value ?? readFileSync(join(this.directory!, stored.asset.id));
 		const data = value.toString(stored.encoding === "base64" ? "base64" : "utf8");
 		return { asset: { ...stored.asset }, encoding: stored.encoding, data };
 	}
 
-	/** Write appended bytes to the asset's storage. */
-	private store(stored: { asset: ApplicationAsset; value?: Buffer; pending?: { chunks: Buffer[] } }): void {
-		if (!stored.pending) return;
-		const bytes = Buffer.concat(stored.pending.chunks);
+	/** Write staged or appended bytes to the asset's storage. */
+	private store(stored: {
+		asset: ApplicationAsset;
+		value?: Buffer;
+		unwritten?: Buffer;
+		written?: boolean;
+		pending?: { chunks: Buffer[] };
+	}): void {
+		if (!stored.unwritten && !stored.pending) return;
+		if (stored.unwritten) {
+			const bytes = stored.pending ? Buffer.concat([stored.unwritten, ...stored.pending.chunks]) : stored.unwritten;
+			stored.unwritten = undefined;
+			stored.pending = undefined;
+			this.directory ??= mkdtempSync(join((this.options.tempDir ?? runtimeTempDir)(), "octocode-application-"));
+			writeFileSync(join(this.directory, stored.asset.id), bytes, { mode: 0o600, flag: stored.written ? "w" : "wx" });
+			stored.written = true;
+			return;
+		}
+		const bytes = Buffer.concat(stored.pending!.chunks);
 		stored.pending = undefined;
 		if (stored.value) stored.value = Buffer.concat([stored.value, bytes]);
 		else appendFileSync(join(this.directory!, stored.asset.id), bytes);

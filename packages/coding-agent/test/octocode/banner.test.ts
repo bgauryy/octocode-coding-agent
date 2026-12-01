@@ -14,14 +14,16 @@ const counts = (
 });
 
 const plain: BannerPaint = { fg: (_color, text) => text };
-const NOTICE = `BETA version ; please assign issues here ${ISSUES_URL}`;
+const LABEL = ISSUES_URL.replace("https://", "");
+const IDENTITY = { version: "0.9.1", model: "claude-opus-5-5", cwd: "~/code/octocodecode" };
+const FULL = `v0.9.1 beta · claude-opus-5-5 · ~/code/octocodecode · report issues: ${LABEL}`;
 
 describe("banner reveal", () => {
 	it("wipes the art in from the left at constant height, then settles on the full banner", () => {
 		const full = bannerLines(plain, 120);
 		const half = bannerLines(plain, 120, undefined, 0.5);
 		expect(half).toHaveLength(full.length);
-		expect(half[0]).toBe(full[0].slice(0, 28).padEnd(full[0].length, " "));
+		expect(half[0]).toBe(full[0].slice(0, 18).padEnd(full[0].length, " "));
 		expect(half[2]).toBe("");
 		expect(bannerLines(plain, 120, undefined, 0)[0].trim()).toBe("");
 		expect(bannerLines(plain, 120, undefined, 1)).toEqual(full);
@@ -55,19 +57,15 @@ describe("banner reveal", () => {
 	});
 });
 
-describe('banner "OCTOCODE AGENT"', () => {
-	it("is only the half-block art and the beta notice", () => {
-		const lines = bannerLines(plain, 120);
-		expect(lines).toEqual([
-			"█▀█ █▀▀ ▀█▀ █▀█ █▀▀ █▀█ █▀▄ █▀▀   ▄▀█ █▀▀ █▀▀ █▄ █ ▀█▀",
-			"█▄█ █▄▄  █  █▄█ █▄▄ █▄█ █▄▀ ██▄   █▀█ █▄█ ██▄ █ ▀█  █ ",
-			NOTICE,
-		]);
+describe("banner wordmark and identity line", () => {
+	it("is only the half-block octopus and name, and the identity line", () => {
+		const lines = bannerLines(plain, 140, undefined, 1, undefined, IDENTITY);
+		expect(lines).toEqual(["▄██▄ █▀█ █▀▀ ▀█▀ █▀█ █▀▀ █▀█ █▀▄ █▀▀", "▀▌▐▀ █▄█ █▄▄  █  █▄█ █▄▄ █▄█ █▄▀ ██▄", FULL]);
 		expect(ISSUES_URL).toBe("https://github.com/bgauryy/octocodecode/issues");
-		expect(lines.join("\n")).not.toMatch(/research-driven|\/status|interrupt/);
+		expect(lines.join("\n")).not.toMatch(/AGENT|BETA|research-driven|\/status|interrupt/);
 	});
 
-	it("falls back to theme tokens without a gradient: OCTOCODE accent, AGENT mdLink", () => {
+	it("falls back to theme tokens without a gradient: mark accent, name mdLink", () => {
 		const painted: Array<[string, string]> = [];
 		bannerLines(
 			{
@@ -80,7 +78,7 @@ describe('banner "OCTOCODE AGENT"', () => {
 		);
 		expect(painted.some(([color, text]) => color === "accent" && text.includes("█"))).toBe(true);
 		expect(painted.some(([color, text]) => color === "mdLink" && text.includes("█"))).toBe(true);
-		expect(painted).toContainEqual(["mdLink", ISSUES_URL]);
+		expect(painted).toContainEqual(["mdLink", LABEL]);
 	});
 
 	it("paints the art along a left-to-right gradient", () => {
@@ -112,26 +110,30 @@ describe('banner "OCTOCODE AGENT"', () => {
 		expect(lines[3]).toBe("Backlog  ▶ 1 ongoing");
 		// An empty board adds no line.
 		expect(bannerLines(plain, 120, (paint) => backlogStatusLine(paint, counts({})))).toHaveLength(3);
-		for (const width of [1, 20, 46]) {
+		for (const width of [1, 20, 36]) {
 			const narrow = bannerLines(plain, width, (paint) => backlogStatusLine(paint, counts({ ongoing: 3, todo: 6 })));
 			expect(narrow).toHaveLength(4);
 			expect(narrow.every((row) => visibleWidth(row) <= width)).toBe(true);
 		}
 	});
 
-	it("keeps the issues link whole on a narrow terminal, and marks a notice it must cut with …", () => {
-		// 60 columns: the notice drops its words before the link loses a character.
-		expect(bannerLines(plain, 60)[2]).toBe(`BETA · ${ISSUES_URL}`);
-		expect(bannerLines(plain, 50)[2]).toBe(`BETA · ${ISSUES_URL.replace("https://", "")}`);
-		const cut = bannerLines(plain, 30)[2];
+	it("shortens the identity line by width: cwd, then model, then the label; the link stays whole until cut with …", () => {
+		const line = (width: number) => bannerLines(plain, width, undefined, 1, undefined, IDENTITY)[2];
+		expect(line(FULL.length)).toBe(FULL);
+		expect(line(FULL.length - 1)).toBe(`v0.9.1 beta · claude-opus-5-5 · report issues: ${LABEL}`);
+		expect(line(`v0.9.1 beta · claude-opus-5-5 · report issues: ${LABEL}`.length - 1)).toBe(
+			`v0.9.1 beta · report issues: ${LABEL}`,
+		);
+		expect(line(`v0.9.1 beta · report issues: ${LABEL}`.length - 1)).toBe(`v0.9.1 beta · ${LABEL}`);
+		const cut = line(30);
 		expect(stripTerminalSequences(cut).endsWith("…")).toBe(true);
 		expect(visibleWidth(cut)).toBe(30);
-		expect(bannerLines(plain, NOTICE.length)[2]).toBe(NOTICE);
+		expect(bannerLines(plain, 140)[2]).toBe(`beta · report issues: ${LABEL}`);
 	});
 
 	it("keeps one height at every width and fits each line, with the plain name below the art's width", () => {
-		expect(bannerLines(plain, 30)[0]).toBe("OCTOCODE AGENT");
-		for (const width of [1, 4, 20, 46, 47, 80, 200]) {
+		expect(bannerLines(plain, 30)[0]).toBe("octocode");
+		for (const width of [1, 4, 20, 35, 36, 80, 200]) {
 			const lines = bannerLines(plain, width);
 			// A resize never changes the rows above the transcript, so it never forces a scrollback redraw by itself.
 			expect(lines, `width ${width}`).toHaveLength(3);

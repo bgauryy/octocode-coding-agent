@@ -145,11 +145,9 @@ export const MOTION = {
 	spinnerDelayMs: 200,
 	/** A light band crossing a live label (thinking, the working verb); every band shares one epoch, so labels sweep in step. */
 	shimmerPeriodMs: 2_000,
-	/** One in-and-out breath of a mark that waits on the user. */
-	breathePeriodMs: 1_600,
 	/** How long a just-finished mark glows before it settles. */
 	flashMs: 450,
-	/** Frame interval of breathe and flash: smooth enough, on the spinner's beat so the two share wakeups. */
+	/** Frame interval of the done flash: smooth enough, on the spinner's beat so the two share wakeups. */
 	glowFrameMs: 200,
 	/** Step of decoration while the terminal is unfocused: it keeps moving, slowly, so a background session still looks alive. */
 	unfocusedDecorMs: 500,
@@ -157,15 +155,13 @@ export const MOTION = {
 	fadeMs: 240,
 	/** Frame interval of a fade: six steps across `fadeMs`, a one-off cost per state change. */
 	fadeFrameMs: 40,
+	/** Frame interval of the one-time banner reveal: smooth enough for a wipe, a quarter of a 60 Hz redraw budget. */
+	bannerFrameMs: 64,
+	/** Longest the banner reveal may run. */
+	bannerRevealMs: 600,
 	/** Elapsed-time counters. */
 	tickMs: 1_000,
 } as const;
-
-/** 0..1..0 over `periodMs`: a smooth breath (raised cosine), 0 at the start of each period. */
-export function breathe(now: number, periodMs: number = MOTION.breathePeriodMs): number {
-	const phase = (((now % periodMs) + periodMs) % periodMs) / periodMs;
-	return 0.5 * (1 - Math.cos(2 * Math.PI * phase));
-}
 
 /** 1 at `since`, easing to 0 after `durationMs` (ease-out): how much a just-finished mark still glows. */
 export function settle(now: number, since: number, durationMs: number = MOTION.flashMs): number {

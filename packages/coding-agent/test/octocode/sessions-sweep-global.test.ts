@@ -246,6 +246,46 @@ describe("global sweep", () => {
 		await sweepSessions(index, undefined, { listed: none });
 		expect(fs.existsSync(first)).toBe(true);
 	});
+
+	it("caps .octocode/agent/tmp at 256 MiB by evicting oldest idle entries while keeping active logs", async () => {
+		const index = new SessionIndex(sharedAgentDb());
+		const ws = workspace();
+		const tmpDir = path.join(ws.root, ".octocode", "agent", "tmp");
+		fs.mkdirSync(tmpDir, { recursive: true });
+
+		const makeEntry = (name: string, mib: number, hoursOld: number) => {
+			const dir = path.join(tmpDir, name);
+			fs.mkdirSync(dir, { recursive: true });
+			const file = path.join(dir, "run.log");
+			fs.writeFileSync(file, "");
+			fs.truncateSync(file, mib * 1024 * 1024);
+			const at = new Date(Date.now() - hoursOld * 3_600_000);
+			fs.lutimesSync(file, at, at);
+			fs.lutimesSync(dir, at, at);
+			return dir;
+		};
+
+		// Active build log (10 minutes old, 120 MiB): counts toward cap, never evicted mid-run.
+		const activeLog = makeEntry("active-build", 120, 10 / 60);
+		// Two idle entries younger than 30 days (5h and 2h old, 100 MiB each): total = 320 MiB > 256 MiB.
+		const olderIdle = makeEntry("idle-older", 100, 5);
+		const newerIdle = makeEntry("idle-newer", 100, 2);
+
+		const plan = await planSweep(index, undefined, { listed: none });
+		const capCandidates = plan.candidates.filter((candidate) => candidate.kind === "scratch");
+		expect(capCandidates).toHaveLength(1);
+		expect(capCandidates[0]).toMatchObject({
+			path: olderIdle,
+			reason: "scratch exceeds 256 MiB cap",
+			bytes: 100 * 1024 * 1024,
+		});
+
+		const result = await applySweep(index, plan);
+		expect(result.failed).toEqual([]);
+		expect(fs.existsSync(olderIdle)).toBe(false);
+		expect(fs.existsSync(newerIdle)).toBe(true);
+		expect(fs.existsSync(activeLog)).toBe(true);
+	});
 });
 
 describe("applySweep after the plan", () => {

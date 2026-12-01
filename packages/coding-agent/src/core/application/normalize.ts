@@ -16,20 +16,23 @@ import {
 } from "../../utils/output-files.ts";
 import { compactionSummaryDisplay } from "../messages.ts";
 import type { ApplicationAssets } from "./assets.ts";
-import { rememberJsonLength } from "@octocodeai/octocode-common/json-length";
-import { isCredentialError } from "@octocodeai/octocode-ai";
+import { listJsonLength, rememberJsonLength } from "@octocodeai/octocode-common/json-length";
+import { applyMessageFields, cloneDisplay, cloneMeasured } from "./normalize-fields.ts";
+
+export { applyMessageFields, cloneDisplay, cloneMeasured };
+
+/** The largest serialized message a settled transcript entry keeps inline; a larger one moves to an asset. */
+const MESSAGE_CHARS = 60_000;
+/** Streaming text/thinking messages keep per-block previews inline up to just below the 256 KiB wire queue ceiling. */
+const STREAM_MESSAGE_CHARS = 240_000;
+
+export function inlineMessageLimit(content: readonly ApplicationContentBlock[] | undefined, complete: boolean): number {
+	if (complete || !content) return MESSAGE_CHARS;
+	const fixed = content.filter((block) => block.type !== "text" && block.type !== "thinking");
+	return fixed.length > 0 && listJsonLength(fixed) > MESSAGE_CHARS ? MESSAGE_CHARS : STREAM_MESSAGE_CHARS;
+}
 
 const string = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
-/** Public display values must not retain references to provider objects mutated by later stream chunks. */
-export function cloneDisplay<T>(value: T): T {
-	return value === undefined ? value : (JSON.parse(JSON.stringify(value)) as T);
-}
-/** `cloneDisplay` that keeps the clone's serialized length, for a value later compared with a size limit. */
-export function cloneMeasured<T>(value: T): T {
-	if (value === undefined) return value;
-	const json = JSON.stringify(value);
-	return rememberJsonLength(JSON.parse(json) as T, json.length);
-}
 
 function preview(
 	text: string,
@@ -135,7 +138,7 @@ export function normalizeApplicationContent(
 					type: "toolCall",
 					toolCallId: string(block.id) ?? id,
 					name: string(block.name) ?? "unknown",
-					arguments: cloneDisplay(block.arguments ?? {}),
+					arguments: cloneMeasured(block.arguments ?? {}),
 				};
 			default:
 				return {
@@ -249,7 +252,7 @@ export function normalizeApplicationMessage(value: unknown, id: string, assets: 
 	};
 	applyMessageFields(source, message);
 	const serialized = JSON.stringify(message);
-	if (serialized.length > 60000) {
+	if (serialized.length > inlineMessageLimit(content, complete)) {
 		// The slim form keeps the small identity fields views place and label the message by (a tool result's
 		// `toolCallId` attaches it to its tool row); the large ones live in the asset.
 		const { provider, model, responseId, stopReason, toolCallId, customType, timestamp, durationMs } = message;
@@ -279,66 +282,6 @@ export function normalizeApplicationMessage(value: unknown, id: string, assets: 
 		};
 	}
 	return message;
-}
-
-/** Copy the fields a message shows besides its content and status from its source. */
-const ERROR_KINDS: Readonly<Record<string, NonNullable<ApplicationMessage["errorKind"]>>> = {
-	auth: "credential",
-	rate_limit: "rate_limit",
-	quota: "quota",
-	overloaded: "overloaded",
-	invalid_request: "invalid_request",
-	context_overflow: "context_overflow",
-};
-
-function applicationErrorKind(kind: unknown): ApplicationMessage["errorKind"] {
-	return typeof kind === "string" && Object.hasOwn(ERROR_KINDS, kind) ? ERROR_KINDS[kind] : undefined;
-}
-
-export function applyMessageFields(source: Record<string, unknown>, message: ApplicationMessage): void {
-	for (const key of [
-		"provider",
-		"model",
-		"responseId",
-		"stopReason",
-		"errorMessage",
-		"toolCallId",
-		"customType",
-	] as const)
-		if (typeof source[key] === "string") message[key] = source[key];
-	if (message.stopReason === "error" && message.errorMessage) {
-		// The adapter classified the failure from status and provider code; `auth` is the contract's `credential`.
-		const kind = applicationErrorKind(source.errorKind);
-		if (kind) message.errorKind = kind;
-		// Sessions written before kinds existed: a refused credential is still recognised from its text.
-		else if (isCredentialError(message.errorMessage)) message.errorKind = "credential";
-	}
-	for (const key of ["timestamp", "durationMs"] as const)
-		if (typeof source[key] === "number" && Number.isFinite(source[key])) message[key] = source[key];
-	if (source.usage && typeof source.usage === "object") message.usage = cloneDisplay(asRecord(source.usage));
-	if (source.details !== undefined) message.details = cloneDisplay(source.details);
-	const detailKeys =
-		source.role === "bashExecution"
-			? [
-					"command",
-					"exitCode",
-					"cancelled",
-					"truncated",
-					"excludeFromContext",
-					"fullOutputPath",
-					"fullOutputUnavailable",
-				]
-			: source.role === "branchSummary"
-				? ["fromId"]
-				: source.role === "compactionSummary"
-					? ["tokensBefore"]
-					: [];
-	if (detailKeys.length)
-		message.details = cloneDisplay(
-			Object.fromEntries(detailKeys.filter((key) => source[key] !== undefined).map((key) => [key, source[key]])),
-		);
-	if (source.role === "custom" || source.role === "system")
-		message.display = source.role === "custom" && (source.display === true || source.display === "only");
 }
 
 /** Keep structured output readable without putting unbounded JSON in every streamed frame. */

@@ -3,7 +3,7 @@
  * scroll window with its position label, and the named-outcome prompt. Pure functions: no I/O, no page state.
  */
 
-import { LIGHT_GLYPH } from "@octocodeai/octocode-tui";
+import { lightOf, type UiState } from "./status.ts";
 import { keyText, type RankedHint } from "./theme-tui-helpers.ts";
 
 // ── Status badge ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -37,20 +37,21 @@ export function badge(state: BadgeState): Badge {
 /** An agent's or session's activity (the tones of the application projections' `activity`). */
 export type ActivityBadgeTone = "working" | "waiting" | "error" | "idle";
 
-/** The activity lights as page badges: each tone its light's colour and its state's own glyph, with a word. */
-const ACTIVITY_BADGES: Record<ActivityBadgeTone, { glyph: string; word: string; tone: BadgeTone }> = {
-	working: { glyph: LIGHT_GLYPH.running, word: "working", tone: "success" },
-	waiting: { glyph: LIGHT_GLYPH.waiting, word: "needs you", tone: "warning" },
-	error: { glyph: LIGHT_GLYPH.failed, word: "failed", tone: "error" },
-	idle: { glyph: LIGHT_GLYPH.pending, word: "idle", tone: "muted" },
+/** The design state each activity tone is the light of. */
+const ACTIVITY_STATE: Record<ActivityBadgeTone, { state: UiState; word: string }> = {
+	working: { state: "running", word: "working" },
+	waiting: { state: "waiting", word: "needs you" },
+	error: { state: "failed", word: "failed" },
+	idle: { state: "pending", word: "idle" },
 };
 
-/** The badge of an activity: `⏺ working`, `◐ needs you`, `⊗ failed`, `○ idle`. `word` replaces the default word. */
+/** The badge of an activity: `⏺ working`, `◐ needs you`, `⊗ failed`, `○ idle`; glyph and tone are the light's (`lightOf`). `word` replaces the default word. */
 export function activityBadge(tone: ActivityBadgeTone, word?: string): Badge {
-	const entry = ACTIVITY_BADGES[tone];
+	const entry = ACTIVITY_STATE[tone];
 	if (!entry) throw new Error(`Unknown activity: ${tone}`);
+	const { glyph, color } = lightOf(entry.state, { now: 0 });
 	const shown = word ?? entry.word;
-	return { ...entry, word: shown, text: `${entry.glyph} ${shown}` };
+	return { glyph, word: shown, tone: color === "dim" ? "muted" : color, text: `${glyph} ${shown}` };
 }
 
 /** One plain line naming only the states on screen, once each, in the order given: `✓ ready  ⚠ needs action`. */

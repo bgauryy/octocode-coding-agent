@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { fetchSdkResponse, prepareSdkRequest } from "../src/api/ai-sdk/transport.ts";
+import { fetchSdkResponse, prepareSdkRequest, resolveHeaderTimeoutMs } from "../src/api/ai-sdk/transport.ts";
 import { getBuiltinModel } from "../src/providers/all.ts";
 
 const model = getBuiltinModel("google", "gemini-2.5-flash");
@@ -70,6 +70,22 @@ describe("SDK transport policy", () => {
 		const fetch = vi.fn<typeof globalThis.fetch>(() => new Promise(() => {}));
 		await expect(fetchSdkResponse(model, { fetch, timeoutMs: 10 }, url)).rejects.toThrow("timed out");
 		expect(fetch).toHaveBeenCalledOnce();
+	});
+
+	it("applies the 600s default header timeout to Google APIs when timeoutMs is omitted", async () => {
+		expect(resolveHeaderTimeoutMs("google-generative-ai", undefined)).toBe(600_000);
+		expect(resolveHeaderTimeoutMs("google-vertex", undefined)).toBe(600_000);
+		expect(resolveHeaderTimeoutMs("mistral-conversations", undefined)).toBe(60_000);
+		vi.useFakeTimers();
+		try {
+			const fetch = vi.fn<typeof globalThis.fetch>(() => new Promise(() => {}));
+			const pending = fetchSdkResponse(model, { fetch }, url);
+			const assertion = expect(pending).rejects.toThrow("Request timed out after 600000ms");
+			await vi.advanceTimersByTimeAsync(600_000);
+			await assertion;
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("cancels a stalled response body at its idle bound", async () => {

@@ -15,11 +15,8 @@ import {
 	recordJsonLength,
 	rememberJsonLength,
 } from "@octocodeai/octocode-common/json-length";
-import { annotations, applyMessageFields } from "./normalize.ts";
+import { annotations, applyMessageFields, inlineMessageLimit } from "./normalize.ts";
 import type { StreamHint } from "./service/wire.ts";
-
-/** The largest serialized message the transcript shows inline; a larger one is replaced by its asset. */
-const MESSAGE_CHARS = 60000;
 
 /** What one displayed block adds to its message's text: the characters, and their length inside a JSON string. */
 const blockTexts = new WeakMap<object, { chars: number; json: number }>();
@@ -151,7 +148,7 @@ export class TranscriptStream {
 			status: "streaming",
 		};
 		applyMessageFields({ ...raw, stopReason: "pending" }, message);
-		if (messageJsonLength(message) > MESSAGE_CHARS) return undefined;
+		if (messageJsonLength(message) > inlineMessageLimit(content, false)) return undefined;
 		message.order = previous.order;
 		lengths.shown[append.index] = next;
 		return message;

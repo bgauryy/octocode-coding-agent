@@ -1,13 +1,14 @@
 import { registerToolDisplays } from "./tool-display.ts";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import { animationClock, type Color, mixColors, rgbColor, SPINNER } from "@octocodeai/octocode-tui";
+import { animationClock, type Color, MOTION, mixColors, SPINNER } from "@octocodeai/octocode-tui";
 import type { FeatureSetup, FeatureContext, SessionStartEvent } from "../../core/features/index.ts";
 import type { Theme } from "../../theme/theme.ts";
 import { getPackageDir } from "../../config.ts";
 import { stopRowTimers } from "../render/rows.ts";
 import { STATUS } from "../shared/status.ts";
-import { type BannerPaint, bannerLines } from "./banner.ts";
+import { type BannerIdentity, type BannerPaint, bannerLines } from "./banner.ts";
 import { registerFooter } from "./footer.ts";
 import { registerAwaiting } from "./awaiting.ts";
 import { registerWebNotices } from "./web-notices.ts";
@@ -40,20 +41,29 @@ function along(stops: Color[], t: number): Color {
 	return mixColors(stops[index], stops[index + 1], scaled - index);
 }
 
-/** Purple gradient accents blended with the active theme's accent so the banner stays lush purple yet reacts to theme switches. */
-const PURPLE_MID: Color = rgbColor(139, 92, 246);
-const PURPLE_BRIGHT: Color = rgbColor(168, 85, 247);
-const PURPLE_ORCHID: Color = rgbColor(216, 180, 254);
-/** Luminous lavender-white highlight mixed into the purple gradient at the typing edge and shimmer crest. */
-const PURPLE_GLOW: Color = rgbColor(250, 245, 255);
-/** Bright orchid-white colour for the typing cursor glyph (`▌`). */
-const PURPLE_CURSOR: Color = rgbColor(245, 208, 254);
-
 /**
- * The banner's purple gradient anchored on the active theme's `accent` colour (in bold), with optional `glow` (0..1)
- * highlighting for the typing frontier and shimmer wave. Undefined when the theme has no concrete colours.
+ * The brand ramp (`brandStart` → `brandMid` → `brandEnd`, bold) with optional `glow` (0..1) toward `brandGlow` for the
+ * typing frontier and shimmer wave. Tokens a theme omits fall back to `accent`, `borderAccent` and `mdLink`. Undefined
+ * when the theme has no concrete colours.
  */
 export function themeRamp(theme: Theme): BannerPaint["ramp"] {
+	const colors = brandColors(theme);
+	if (!colors) return undefined;
+	const stops = [colors.start, colors.mid, colors.end];
+	const cache = new Map<string, Color>();
+	return (t, text, glow = 0) => {
+		const key = glow > 0 ? `${t}:${glow}` : `${t}`;
+		let color = cache.get(key);
+		if (!color) {
+			const c = along(stops, t);
+			color = glow > 0 ? mixColors(c, colors.glow, glow * 0.78) : c;
+			cache.set(key, color);
+		}
+		return theme.style(text, { fg: color, bold: true });
+	};
+}
+
+function brandColors(theme: Theme): { start: Color; mid: Color; end: Color; glow: Color } | undefined {
 	let colors: Theme["colors"] | undefined;
 	try {
 		colors = theme.colors;
@@ -61,26 +71,11 @@ export function themeRamp(theme: Theme): BannerPaint["ramp"] {
 		return undefined;
 	}
 	if (!colors || typeof theme.style !== "function") return undefined;
-	const base = colors.accent ?? colors.borderAccent ?? colors.mdLink;
-	if (!base) return undefined;
-	const mid = colors.borderAccent ?? base;
-	const stops: Color[] = [
-		base,
-		mixColors(base, PURPLE_MID, 0.55),
-		mixColors(mid, PURPLE_BRIGHT, 0.65),
-		mixColors(base, PURPLE_ORCHID, 0.72),
-	];
-	const cache = new Map<string, Color>();
-	return (t, text, glow = 0) => {
-		const key = glow > 0 ? `${t}:${glow}` : `${t}`;
-		let color = cache.get(key);
-		if (!color) {
-			const c = along(stops, t);
-			color = glow > 0 ? mixColors(c, PURPLE_GLOW, glow * 0.78) : c;
-			cache.set(key, color);
-		}
-		return theme.style(text, { fg: color, bold: true });
-	};
+	const start = colors.brandStart ?? colors.accent ?? colors.borderAccent ?? colors.mdLink;
+	if (!start) return undefined;
+	const mid = colors.brandMid ?? colors.borderAccent ?? start;
+	const end = colors.brandEnd ?? colors.mdLink ?? mid;
+	return { start, mid, end, glow: colors.brandGlow ?? start };
 }
 
 /** The working indicator: a braille spinner whose frames walk the banner's gradient. */
@@ -102,30 +97,33 @@ export function spinnerFrames(theme: Theme): string[] {
 export interface BannerReveal {
 	/** Asks for a repaint of the header. */
 	requestRender(): void;
-	/** Wipe duration (default `BANNER_REVEAL_MS`). */
+	/** Wipe duration (default `MOTION.bannerRevealMs`). */
 	durationMs?: number;
 }
 
-/** One-time startup animation duration: typing reveal (first 72%) + luminous purple shimmer sweep (last 28%). */
-const BANNER_REVEAL_MS = 900;
-/** Fraction of the animation spent typing columns in; the remainder sweeps a purple shimmer across the settled art. */
+/** Fraction of the animation spent typing columns in; the remainder sweeps a shimmer across the settled art. */
 const TYPE_PHASE_RATIO = 0.72;
-/** Smooth ~30 fps frame cadence for the startup typing and shimmer animation. */
-const BANNER_FRAME_MS = 32;
 
-export function bannerHeader(theme: Theme, onInvalidate?: () => void, backlog?: BacklogCounts, reveal?: BannerReveal) {
+export function bannerHeader(
+	theme: Theme,
+	onInvalidate?: () => void,
+	backlog?: BacklogCounts,
+	reveal?: BannerReveal,
+	identity?: BannerIdentity,
+) {
 	const status = backlog ? (paint: BannerPaint) => backlogStatusLine(paint, backlog) : undefined;
 	// Read from the theme again on invalidate: Octocode invalidates components when the theme changes.
 	const painted = (): BannerPaint => {
 		const ramp = themeRamp(theme);
-		const cursor = ramp ? (glyph: string) => theme.style(glyph, { fg: PURPLE_CURSOR, bold: true }) : undefined;
+		const glow = brandColors(theme)?.glow;
+		const cursor = ramp && glow ? (glyph: string) => theme.style(glyph, { fg: glow, bold: true }) : undefined;
 		return { fg: (color, text) => theme.fg(color as never, text), ...(ramp ? { ramp, cursor } : {}) };
 	};
 	let paint = painted();
 	let cached: { width: number; lines: string[] } | undefined;
 	// The typing + shimmer animation repaints at ~30 fps until it settles, then the header is static again.
 	const startedAt = Date.now();
-	const durationMs = reveal ? (reveal.durationMs ?? BANNER_REVEAL_MS) : 0;
+	const durationMs = reveal ? (reveal.durationMs ?? MOTION.bannerRevealMs) : 0;
 	let unsubscribe: (() => void) | undefined;
 	const progress = () => (durationMs > 0 ? Math.min(1, (Date.now() - startedAt) / durationMs) : 1);
 	if (reveal && durationMs > 0) {
@@ -138,7 +136,7 @@ export function bannerHeader(theme: Theme, onInvalidate?: () => void, backlog?: 
 				}
 				reveal.requestRender();
 			},
-			{ everyMs: BANNER_FRAME_MS, kind: "decor" },
+			{ everyMs: MOTION.bannerFrameMs, kind: "decor" },
 		);
 	}
 	return {
@@ -146,12 +144,12 @@ export function bannerHeader(theme: Theme, onInvalidate?: () => void, backlog?: 
 			const p = progress();
 			if (p < 1) {
 				if (p < TYPE_PHASE_RATIO) {
-					return bannerLines(paint, width, status, p / TYPE_PHASE_RATIO);
+					return bannerLines(paint, width, status, p / TYPE_PHASE_RATIO, undefined, identity);
 				}
 				const shimmer = (p - TYPE_PHASE_RATIO) / (1 - TYPE_PHASE_RATIO);
-				return bannerLines(paint, width, status, 1, shimmer);
+				return bannerLines(paint, width, status, 1, shimmer, identity);
 			}
-			if (cached?.width !== width) cached = { width, lines: bannerLines(paint, width, status) };
+			if (cached?.width !== width) cached = { width, lines: bannerLines(paint, width, status, 1, undefined, identity) };
 			return cached.lines;
 		},
 		dispose(): void {
@@ -167,7 +165,7 @@ export function bannerHeader(theme: Theme, onInvalidate?: () => void, backlog?: 
 }
 
 /**
- * Octocode's look in the TUI: the static "OCTOCODE AGENT" banner as the header (in place of the built-in key hints; it
+ * Octocode's look in the TUI: the static "octocode" banner as the header (in place of the built-in key hints; it
  * is not in the session, so it stays put across /new, /resume and /fork), a two-line footer, a gradient working
  * spinner, and the generation speed of the last run. Only time spent streaming assistant
  * messages counts toward the speed, so tool calls, subagents and askUser waits don't drag the number down.
@@ -231,6 +229,12 @@ function decorate(ctx: FeatureContext, reason: SessionStartEvent["reason"]): voi
 	// The spinner is a painted string: repaint it whenever a theme switch invalidates the header. The backlog counts are
 	// read once per session start; the footer keeps them live.
 	const backlog = startupBacklogCounts(ctx);
+	// The model and directory are read once too: a changing header would redraw the scrollback.
+	const identity: BannerIdentity = {
+		version: packageVersion(),
+		model: ctx.model?.id,
+		cwd: displayCwd(ctx.cwd),
+	};
 	const wipe = revealAtStart(ctx, reason);
 	ctx.ui.setHeader((tui, current) =>
 		bannerHeader(
@@ -238,9 +242,16 @@ function decorate(ctx: FeatureContext, reason: SessionStartEvent["reason"]): voi
 			() => paintIndicators(ctx),
 			backlog,
 			wipe ? { requestRender: () => tui.requestRender() } : undefined,
+			identity,
 		),
 	);
 	paintIndicators(ctx);
+}
+
+/** The directory with the home folder as `~`. */
+function displayCwd(cwd: string): string {
+	const home = os.homedir();
+	return cwd === home || cwd.startsWith(`${home}${path.sep}`) ? `~${cwd.slice(home.length)}` : cwd;
 }
 
 function paintIndicators(ctx: FeatureContext): void {

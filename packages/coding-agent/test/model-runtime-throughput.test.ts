@@ -510,4 +510,61 @@ describe("admission waiting and priority shedding", () => {
 		await vi.advanceTimersByTimeAsync(2_000);
 		await expect(admitted).resolves.toBeUndefined();
 	});
+
+	it("degrades gracefully on transient SQLITE_BUSY during reserve, reconcile and release without failing the turn", async () => {
+		const sqliteBusy = () => Object.assign(new Error("database is locked"), { errcode: 5 });
+		const warn = vi.fn();
+		const backing = new MemoryStore();
+		let failCount = 3;
+		const flaky: ThroughputStore = {
+			state: (key) => {
+				if (failCount > 0) throw sqliteBusy();
+				return backing.state(key);
+			},
+			reserve: (input) => {
+				if (failCount-- > 0) throw sqliteBusy();
+				return backing.reserve(input);
+			},
+			reconcile: (input) => {
+				if (failCount-- > 0) throw sqliteBusy();
+				return backing.reconcile(input);
+			},
+			release: (input) => {
+				if (failCount-- > 0) throw sqliteBusy();
+				return backing.release(input);
+			},
+			recordThrottle: (key, now) => backing.recordThrottle(key, now),
+			recordFailure: (key, now) => backing.recordFailure(key, now),
+			recordSuccess: (key, now) => {
+				if (failCount-- > 0) throw sqliteBusy();
+				return backing.recordSuccess(key, now);
+			},
+		};
+		const testModel = { ...kimi, baseUrl: "https://bedrock-runtime.eu-central-1.amazonaws.com/openai/v1" };
+		const gate = new ProviderThroughput(
+			() => flaky,
+			() => Date.now(),
+			() => "res-busy",
+			warn,
+		);
+		const context = normalizeContext({ messages: [{ role: "user", content: "hi", timestamp: 0 }] });
+		const step = throughputStep(testModel, context, { maxTokens: 100 }, gate);
+		const hooks = step.hooks({}, testModel, env);
+		await expect(hooks.onPayload?.({ max_tokens: 100 }, testModel)).resolves.toBeUndefined();
+		const message = reply(testModel);
+		expect(() => step.observer.onEvent?.({ type: "done", reason: "stop", message })).not.toThrow();
+		expect(warn).toHaveBeenCalledTimes(1);
+
+		// Subsequent uncontended turn resumes writing to the shared store.
+		const nextGate = new ProviderThroughput(
+			() => flaky,
+			() => Date.now(),
+			() => "res-after",
+			warn,
+		);
+		failCount = 0;
+		const nextStep = throughputStep(testModel, context, { maxTokens: 100 }, nextGate);
+		await nextStep.hooks({}, testModel, env).onPayload?.({ max_tokens: 100 }, testModel);
+		expect(backing.rows.size).toBe(1);
+	});
 });

@@ -29,6 +29,11 @@ export interface AutocompleteSuggestions {
 	prefix: string; // What we're matching against (e.g., "/" or "src/")
 }
 
+export interface CombinedAutocompleteOptions {
+	/** Directory names or relative paths skipped by `@` file indexing and directory walks. */
+	excludeDirs?: readonly string[];
+}
+
 export interface AutocompleteProvider {
 	/** Characters that should naturally trigger this provider at token boundaries. */
 	triggerCharacters?: string[];

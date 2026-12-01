@@ -183,4 +183,33 @@ describe("append-only message deltas", () => {
 		await settle();
 		expect(fold(events(late), view).snapshot!.messages).toEqual(redactData(f.service.getSnapshot().messages));
 	});
+
+	it("coalesces >200 consecutive message.delta frames in a lagging sink queue instead of dropping into resync", async () => {
+		const f = fixture();
+		const connection = f.service.connect();
+		const iterator = connection[Symbol.asyncIterator]();
+		const first = await iterator.next();
+		expect(first.value.type).toBe("snapshot");
+		const view = new ApplicationStream();
+		expect(view.accept(first.value)).toBe("applied");
+
+		f.start();
+		// Emit 450 tokens while the reader does NOT pull from iterator (> 200 frame queue limit).
+		for (const piece of tokens(450)) f.token(piece);
+		f.end();
+
+		const drained: ApplicationFrame[] = [];
+		for (;;) {
+			const result = await Promise.race([
+				iterator.next(),
+				new Promise<undefined>((resolve) => setImmediate(() => resolve(undefined))),
+			]);
+			if (!result || result.done) break;
+			drained.push(result.value);
+		}
+		connection.close();
+		expect(drained.some((frame) => frame.type === "resync")).toBe(false);
+		for (const frame of drained) expect(view.accept(frame)).toBe("applied");
+		expect(view.snapshot!.messages).toEqual(redactData(f.service.getSnapshot().messages));
+	});
 });

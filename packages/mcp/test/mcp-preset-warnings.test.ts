@@ -3,6 +3,7 @@ import { LATEST_PROTOCOL_VERSION } from "../src/client/index.ts";
 import { createInMemoryTransportPair } from "../src/client/testing/index.ts";
 import type { McpServerPreset } from "../src/preset.ts";
 import { presetEntries } from "../src/preset.ts";
+import { builtinPresets } from "../src/presets/index.ts";
 import { mcpHost } from "./mcp-host-fixture.ts";
 
 function workingTransport() {
@@ -67,5 +68,35 @@ describe("preset warnings at the first prompt", () => {
 		await host.prompt();
 		expect(probes).toEqual(["probe"]);
 		expect(host.ctx.ui.notes.map((note) => note.message).join("\n")).toContain("probed server warning");
+	});
+
+	it("awaits async preset warnings without blocking and never spawns freellama or desktop in default main sessions", async () => {
+		const preset: McpServerPreset = {
+			name: "async-probed",
+			config: { command: "unused", defaultActive: true },
+			takeWarnings: async () => ["async driver warning"],
+		};
+		const host = selectingHost(preset);
+		await host.start();
+		await host.prompt();
+		expect(host.ctx.ui.notes.map((note) => note.message).join("\n")).toContain("async driver warning");
+
+		const spawned: string[] = [];
+		const presets = builtinPresets({});
+		const mainHost = mcpHost({
+			presets,
+			servers: presetEntries(presets),
+			createTransport: (entry) => {
+				spawned.push(entry.name);
+				return workingTransport();
+			},
+		});
+		Object.assign(mainHost.api.tools, { selects: (_prefix: string, defaultActive: boolean) => defaultActive });
+		hosts.push(mainHost);
+		await mainHost.start();
+		await mainHost.prompt();
+		// freellama is disabled by default (`enabledByDefault: false`) and desktop is unselected (`defaultActive: false`).
+		expect(spawned).not.toContain("freellama");
+		expect(spawned).not.toContain("desktop");
 	});
 });

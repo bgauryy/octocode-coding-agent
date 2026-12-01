@@ -1,5 +1,6 @@
 import type { Token, Tokens } from "marked";
 import { renderLatex } from "../../latex.ts";
+import { sliceByColumn } from "../../utils/columns.ts";
 import { wrapTextWithAnsi } from "../../utils/wrap.ts";
 import { visibleWidth } from "../../utils/width.ts";
 import { ALERT_LABELS, parseAlert } from "./alert.ts";
@@ -109,12 +110,15 @@ export function renderToken(
 					continue;
 				}
 				const hang = (sourceLines[i]?.match(/^[ \t]*/)?.[0] ?? "").slice(0, Math.floor(codeWidth / 2));
-				const [first = "", ...rest] = wrapTextWithAnsi(styledLine, codeWidth);
-				lines.push(`${indent}${first}`);
-				for (const continuation of rest.flatMap((part) =>
-					wrapTextWithAnsi(part, Math.max(1, codeWidth - hang.length)),
-				)) {
-					lines.push(`${indent}${hang}${continuation}`);
+				if (hang.length === 0) {
+					for (const part of wrapTextWithAnsi(styledLine, codeWidth)) {
+						lines.push(`${indent}${part}`);
+					}
+					continue;
+				}
+				const body = sliceByColumn(styledLine, hang.length, Number.POSITIVE_INFINITY);
+				for (const part of wrapTextWithAnsi(body, Math.max(1, codeWidth - hang.length))) {
+					lines.push(`${indent}${hang}${part}`);
 				}
 			}
 			if (nextTokenType && nextTokenType !== "space") {

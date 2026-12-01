@@ -19,7 +19,15 @@ import {
 } from "../protocol.ts";
 import { preparationExpired, type SendReceipt, type SendReceipts } from "../receipts.ts";
 import { sessionApiTurnCeiling } from "../enabled.ts";
-import { admission, callerFrom, callerOwner, type ExternalFacts, externalContent, externalFacts } from "./caller.ts";
+import {
+	admission,
+	callerFrom,
+	callerOwner,
+	EXTERNAL_ADMIT_TIMEOUT_MS,
+	type ExternalFacts,
+	externalContent,
+	externalFacts,
+} from "./caller.ts";
 import type { AgentDirectory, ApiOperations, TurnCeiling } from "./contracts.ts";
 
 /** Senders a client may not claim: the user, the team's own API sender, and (checked per call) any live agent. */
@@ -172,8 +180,12 @@ export async function sendMessage(host: SendHost, params: Record<string, unknown
 					host.log.publish("external.message", { id, from, caller, status: "waiting-for-user" });
 					announceAsking();
 				};
+				// A fire-and-forget `wait: false` call without an explicit `timeoutMs` must not hold `withDialog` for 10m.
+				const admitTimeout =
+					!wait && params.timeoutMs === undefined ? Math.min(timeout, EXTERNAL_ADMIT_TIMEOUT_MS) : timeout;
+				const admitSignal = AbortSignal.any([receipt.controller.signal, AbortSignal.timeout(admitTimeout)]);
 				await Promise.race([
-					host.operations.admit(admission(external, whole, callerCeiling), ctx, receipt.controller.signal, onAsk),
+					host.operations.admit(admission(external, whole, callerCeiling), ctx, admitSignal, onAsk),
 					receipt.settlement,
 				]);
 				outcome = "not-sent";

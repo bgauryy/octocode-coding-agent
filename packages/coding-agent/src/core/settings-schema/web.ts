@@ -26,6 +26,19 @@ export const WebSettingsProperties = {
 						default: "app",
 					}),
 				),
+				workspaces: Type.Optional(
+					Type.Object(
+						{
+							recent: Type.Optional(Type.Array(Type.String())),
+							pinned: Type.Optional(Type.Array(Type.String())),
+						},
+						{
+							description:
+								"Workspaces the web page's switcher remembers: `recent` (newest first) and `pinned`, as workspace ids. The page writes this; unregistered ids are dropped when it reads them.",
+							additionalProperties: false,
+						},
+					),
+				),
 			},
 			{ additionalProperties: false },
 		),

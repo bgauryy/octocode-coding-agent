@@ -2,6 +2,7 @@ import { createRequire } from "node:module";
 import { isMainThread } from "node:worker_threads";
 import type * as Sqlite from "node:sqlite";
 import { num, type Row } from "./rows.ts";
+import { keptStatement } from "./statements.ts";
 
 /** node:sqlite prints an ExperimentalWarning on some Node versions; that would land in the terminal UI. */
 export function loadSqlite(): typeof Sqlite {
@@ -56,9 +57,29 @@ export const PATIENT_BUSY_MS = 5000;
  */
 export const threadBusyMs = (ms: number): number => (isMainThread ? Math.min(ms, MAIN_THREAD_WAIT_MS) : ms);
 
+const knownBusy = new WeakMap<Sqlite.DatabaseSync, number>();
+
+/** Drops the cached `busy_timeout` of `db` after raw SQL touches it directly. */
+export function forgetBusyTimeout(db: Sqlite.DatabaseSync): void {
+	knownBusy.delete(db);
+}
+
+/** Sets `db`'s `busy_timeout`, skipping the PRAGMA when `db` already holds that value. */
+export function setBusyTimeout(db: Sqlite.DatabaseSync, ms: number): void {
+	const target = Math.max(0, Math.floor(ms));
+	if (knownBusy.get(db) === target) return;
+	db.exec(`PRAGMA busy_timeout=${target}`);
+	knownBusy.set(db, target);
+}
+
 /** This connection's `busy_timeout`: how long a statement may wait for another connection's lock. */
-export const busyTimeout = (db: Sqlite.DatabaseSync): number =>
-	num((db.prepare("PRAGMA busy_timeout").get() as Row | undefined)?.timeout);
+export function busyTimeout(db: Sqlite.DatabaseSync): number {
+	const cached = knownBusy.get(db);
+	if (cached !== undefined) return cached;
+	const current = num((keptStatement(db, "PRAGMA busy_timeout").get() as Row | undefined)?.timeout);
+	knownBusy.set(db, current);
+	return current;
+}
 
 /**
  * `BEGIN IMMEDIATE` within the connection's own `busy_timeout`, retried every millisecond instead of through SQLite's
@@ -75,7 +96,7 @@ export function beginImmediate(db: Sqlite.DatabaseSync): void {
 		return;
 	}
 	const deadline = performance.now() + budget;
-	db.exec("PRAGMA busy_timeout=0");
+	setBusyTimeout(db, 0);
 	let began = false;
 	let failure: unknown;
 	while (!began && failure === undefined) {
@@ -89,7 +110,7 @@ export function beginImmediate(db: Sqlite.DatabaseSync): void {
 		}
 	}
 	try {
-		db.exec(`PRAGMA busy_timeout=${configured}`);
+		setBusyTimeout(db, configured);
 	} catch (error) {
 		// The caller only rolls back a transaction it knows it holds.
 		if (began) db.exec("ROLLBACK");
@@ -101,8 +122,15 @@ export function beginImmediate(db: Sqlite.DatabaseSync): void {
 /** Runs `work` with a bounded wait. Its callback may restore the original wait early; it is also restored on exit. */
 export function withBusyTimeout<T>(db: Sqlite.DatabaseSync, ms: number, work: (restore: () => void) => T): T {
 	const previous = busyTimeout(db);
-	const restore = () => db.exec(`PRAGMA busy_timeout=${previous}`);
-	db.exec(`PRAGMA busy_timeout=${Math.max(0, Math.floor(ms))}`);
+	const target = Math.max(0, Math.floor(ms));
+	if (target === previous) return work(() => {});
+	let restored = false;
+	const restore = () => {
+		if (restored) return;
+		restored = true;
+		setBusyTimeout(db, previous);
+	};
+	setBusyTimeout(db, target);
 	try {
 		return work(restore);
 	} finally {

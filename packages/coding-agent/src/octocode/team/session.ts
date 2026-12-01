@@ -315,10 +315,22 @@ export class Team extends TeamState {
 	}
 
 	/** Delivers held interrupts first; a headless child then leaves, saying how its run ended, because its parent closes its input. */
-	async onAgentSettled(status?: string): Promise<void> {
+	async onAgentSettled(status?: string, aborted = false): Promise<void> {
 		if (this.mail.settled()) return; // An interrupt stopped the run: its message starts the next turn.
-		if (wakeGateOf(this.api).hasPendingWake()) return; // A waking message is held by the event loop for the next turn.
+		await this.mail.awaitWakes?.();
 		const me = this.me;
+		if (!aborted && status !== "error" && status !== "aborted" && me && this.headless()) {
+			let woke = false;
+			try {
+				woke = this.delivery.deliverBeforeLeave(this.database.current);
+			} catch {
+				// Busy database: fall through to the pending-wake check.
+			}
+			if (woke) await this.mail.awaitWakes?.();
+			if (woke || wakeGateOf(this.api).hasPendingWake()) return;
+		} else if (wakeGateOf(this.api).hasPendingWake()) {
+			return; // A waking message is held by the event loop for the next turn.
+		}
 		if (me && this.headless()) {
 			const reason = settleReason(status);
 			// Leases the parent reserved stay with the parent until its run ends (`ChildLeases.release`); the row is settled, not retired.

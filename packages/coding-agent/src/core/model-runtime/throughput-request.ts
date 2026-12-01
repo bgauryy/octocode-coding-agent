@@ -2,8 +2,8 @@
 
 import { randomUUID } from "node:crypto";
 import {
-	type AgentDb,
-	providerThroughput as providerThroughputQueries,
+	AgentDbError,
+	isBusy,
 	type ThroughputReserveInput,
 	type ThroughputReserveResult,
 	type ThroughputState,
@@ -23,7 +23,7 @@ import {
 } from "@octocodeai/octocode-ai";
 import { createAbortError, sleepUnlessAborted } from "@octocodeai/octocode-ai/utils/abort";
 import { bedrockQuotaTokens, estimateBedrockAdmissionTokens } from "@octocodeai/octocode-ai/utils/bedrock-throughput";
-import { sharedAgentDb } from "../../storage/database.ts";
+import { recordProblem } from "../diagnostics-log.ts";
 import type { CooldownRequestOptions } from "./cooldown-request.ts";
 import { coolsDown } from "./provider-cooldown.ts";
 import {
@@ -37,41 +37,17 @@ import {
 	THROUGHPUT_WINDOW_MS,
 	throughputPolicy,
 } from "./throughput-policy.ts";
+import { agentDbThroughputStore, memoryThroughputStore, type ThroughputStore } from "./throughput-store.ts";
 
-export interface ThroughputStore {
-	reserve(input: ThroughputReserveInput): ThroughputReserveResult;
-	reconcile(input: { key: string; windowStart: number; reservationId: string; actualTokens: number }): boolean;
-	release(input: { key: string; windowStart: number; reservationId: string }): boolean;
-	recordThrottle(key: string, now: number): ThroughputState;
-	recordFailure(key: string, now: number): ThroughputState;
-	recordSuccess(key: string, now: number): ThroughputState;
-	state(key: string): ThroughputState;
-}
-
-/** Synchronous shared reservations: unlike derived cool-down writes, admission cannot use the asynchronous DB writer. */
-function agentDbThroughputStore(
-	env: NodeJS.ProcessEnv = process.env,
-	open: (env: NodeJS.ProcessEnv) => AgentDb = sharedAgentDb,
-): ThroughputStore {
-	let agent: AgentDb | undefined;
-	const db = () => {
-		if (!agent?.db.isOpen) agent = open(env);
-		return agent.db;
-	};
-	return {
-		reserve: (input) => providerThroughputQueries.reserve(db(), input),
-		reconcile: (input) => providerThroughputQueries.reconcile(db(), input),
-		release: (input) => providerThroughputQueries.release(db(), input),
-		recordThrottle: (key, now) => providerThroughputQueries.recordThrottle(db(), key, now),
-		recordFailure: (key, now) => providerThroughputQueries.recordFailure(db(), key, now),
-		recordSuccess: (key, now) => providerThroughputQueries.recordSuccess(db(), key, now),
-		state: (key) => providerThroughputQueries.state(db(), key),
-	};
-}
+export { agentDbThroughputStore, memoryThroughputStore, type ThroughputStore } from "./throughput-store.ts";
 
 export class ProviderThroughput {
 	private store: ThroughputStore | undefined;
+	private local: ThroughputStore | undefined;
+	private degraded = false;
+	private warned = false;
 	private readonly openStore: () => ThroughputStore;
+	private readonly warn: (error: unknown) => void;
 	readonly now: () => number;
 	readonly reservationId: () => string;
 
@@ -79,15 +55,31 @@ export class ProviderThroughput {
 		openStore: () => ThroughputStore,
 		now: () => number = () => Date.now(),
 		reservationId: () => string = () => randomUUID(),
+		warn: (error: unknown) => void = (error) => void recordProblem("provider-throughput", error),
 	) {
 		this.openStore = openStore;
 		this.now = now;
 		this.reservationId = reservationId;
+		this.warn = warn;
 	}
 
+	/** Falls back to process-local reservations on transient SQLITE_BUSY or database errors instead of failing the turn. */
 	private shared<T>(use: (store: ThroughputStore) => T): T {
-		this.store ??= this.openStore();
-		return use(this.store);
+		if (!this.degraded) {
+			try {
+				this.store ??= this.openStore();
+				return use(this.store);
+			} catch (error) {
+				if (!isBusy(error) && !(error instanceof AgentDbError)) throw error;
+				if (!isBusy(error)) this.degraded = true;
+				if (!this.warned) {
+					this.warned = true;
+					this.warn(error);
+				}
+			}
+		}
+		this.local ??= memoryThroughputStore();
+		return use(this.local);
 	}
 
 	state(key: string): ThroughputState {
@@ -99,22 +91,27 @@ export class ProviderThroughput {
 	}
 
 	reconcile(input: { key: string; windowStart: number; reservationId: string; actualTokens: number }): void {
+		this.local?.reconcile(input);
 		this.shared((store) => store.reconcile(input));
 	}
 
 	release(input: { key: string; windowStart: number; reservationId: string }): void {
+		this.local?.release(input);
 		this.shared((store) => store.release(input));
 	}
 
 	throttle(key: string): void {
+		this.local?.recordThrottle(key, this.now());
 		this.shared((store) => store.recordThrottle(key, this.now()));
 	}
 
 	fail(key: string): void {
+		this.local?.recordFailure(key, this.now());
 		this.shared((store) => store.recordFailure(key, this.now()));
 	}
 
 	succeed(key: string): void {
+		this.local?.recordSuccess(key, this.now());
 		this.shared((store) => store.recordSuccess(key, this.now()));
 	}
 }
@@ -149,7 +146,12 @@ function messageOf(event: AssistantMessageEvent): AssistantMessage | undefined {
 }
 
 function attach(message: AssistantMessage, throughput: RequestThroughput): void {
-	message.requestTrace = { layers: [], ...message.requestTrace, throughput };
+	const existing = message.requestTrace;
+	if (existing && Object.isExtensible(existing)) {
+		existing.throughput = throughput;
+		return;
+	}
+	message.requestTrace = { layers: [], ...existing, throughput };
 }
 
 function requestId(response: ProviderResponse): string | undefined {

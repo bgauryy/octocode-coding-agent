@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
 import { storedSecret } from "@octocodeai/octocode-common/sanitize";
-import { type AgentRun, type ItemUsageFigures, itemMetrics } from "../../../../db/src/api.ts";
+import { type AgentRun, backlog, type ItemUsageFigures, itemMetrics } from "../../../../db/src/api.ts";
+import { openWorkers } from "./marks.ts";
 import { itemRunsFor } from "./metrics.ts";
 import { refuseExportSecrets } from "./export-secrets.ts";
 import { IDLE_MS } from "./release.ts";
@@ -9,13 +11,17 @@ import { BacklogError, type BacklogStore, type Item, priorityName } from "./stor
 
 import { type BacklogTask, isOpenTask } from "@octocodeai/octocode-contracts/backlogs";
 import type {
+	BacklogComment,
 	ItemRun,
 	ItemSpend,
+	Note,
+	NoteKind,
 	Snapshot,
 	SnapshotItem,
 	SnapshotItemMetrics,
+	State,
 } from "@octocodeai/octocode-contracts/snapshot";
-import { STATES } from "@octocodeai/octocode-contracts/snapshot";
+import { deriveEpicState, STATES } from "@octocodeai/octocode-contracts/snapshot";
 
 const spendOf = (figures: ItemUsageFigures): ItemSpend => ({
 	requests: figures.requests,
@@ -85,14 +91,19 @@ function loadSnapshotMetrics(store: BacklogStore, items: readonly Item[]): Map<s
 	return result;
 }
 
-function snapshotItem(
-	store: BacklogStore,
-	item: Item,
-	self: string | undefined,
-	tasks: readonly BacklogTask[],
-	workers: readonly string[] | undefined,
-	metrics: SnapshotItemMetrics | undefined,
-): SnapshotItem {
+interface SnapshotItemRelations {
+	epicState?: State;
+	comments: BacklogComment[];
+	derived: string[];
+	notes: Note[];
+	assigneeLive?: boolean;
+	tasks: readonly BacklogTask[];
+	workers?: readonly string[];
+	metrics?: SnapshotItemMetrics;
+}
+
+function snapshotItem(item: Item, relations: SnapshotItemRelations): SnapshotItem {
+	const { tasks, workers, metrics } = relations;
 	const steps = tasks.filter((task) => task.state !== "dropped");
 	return {
 		...(workers?.length ? { workers: [...workers] } : {}),
@@ -103,9 +114,9 @@ function snapshotItem(
 			: {}),
 		...(item.size ? { size: item.size } : {}),
 		...(item.review ? { review: item.review } : {}),
-		...(item.type === "epic" ? { epicState: store.epicState(item) } : {}),
+		...(relations.epicState ? { epicState: relations.epicState } : {}),
 		ref: item.ref,
-		comments: store.comments(item.ref),
+		comments: relations.comments,
 		type: item.type,
 		parentId: item.parentId,
 		dependsOn: item.dependsOn,
@@ -125,7 +136,7 @@ function snapshotItem(
 		...(item.assignee
 			? {
 					assignee: item.assignee,
-					assigneeLive: item.assignee === self || store.liveHolder(item.assignee) !== undefined,
+					assigneeLive: Boolean(relations.assigneeLive),
 				}
 			: {}),
 		createdBy: item.createdBy,
@@ -137,24 +148,87 @@ function snapshotItem(
 		...(item.closed ? { closed: item.closed } : {}),
 		version: item.version,
 		...(item.from === undefined ? {} : { from: refText(item.from) }),
-		derived: store.derived(item).map((child) => child.ref),
-		// A negative limit is no limit: the page keeps every note in full.
-		notes: store.notes(item, -1),
+		derived: relations.derived,
+		notes: relations.notes,
 	};
+}
+
+const CLEAN_SECRET_MEMO_MAX = 4_096;
+const cleanItems = new Map<string, string>();
+const cleanTasks = new Map<string, string>();
+
+function rememberClean(cache: Map<string, string>, key: string, fingerprint: string): void {
+	cache.delete(key);
+	cache.set(key, fingerprint);
+	if (cache.size > CLEAN_SECRET_MEMO_MAX) cache.delete(cache.keys().next().value!);
+}
+
+function itemFingerprint(rowId: number, item: SnapshotItem): string {
+	const hash = createHash("sha1");
+	const put = (value: string | undefined) => {
+		hash.update(value ?? "");
+		hash.update("\0");
+	};
+	hash.update(`${rowId}:${item.version}:${item.updatedAt}:${item.notes.length}:${item.comments?.length ?? 0}\0`);
+	for (const value of [
+		item.ref,
+		item.title,
+		item.goal,
+		item.body,
+		item.why,
+		item.plan,
+		item.assignee,
+		item.createdBy,
+		item.sourceSession,
+	])
+		put(value);
+	for (const list of [item.paths ?? [], item.evidence ?? [], item.tags]) {
+		for (const entry of list) put(entry);
+		hash.update("\x01");
+	}
+	for (const note of item.notes) {
+		put(note.author);
+		put(note.text);
+	}
+	hash.update("\x01");
+	for (const comment of item.comments ?? []) {
+		hash.update(`${comment.id}:${comment.at}:`);
+		put(comment.author);
+		put(comment.text);
+	}
+	hash.update("\x01");
+	if (item.links?.length) put(JSON.stringify(item.links));
+	if (item.completions?.length) put(JSON.stringify(item.completions));
+	return hash.digest("base64");
 }
 
 /**
  * Refuses a snapshot with a credential-looking string in any of its text: what both exports carry
- * (`refuseExportSecrets`), plus the page's comments and tasks. Audit rows are not part of it: the page loads an item's
- * history from the audit route when its panel opens, so a large backlog's board stays small enough to send.
+ * (`refuseExportSecrets`), plus the page's comments and tasks. Unchanged items and tasks skip regex scanning via a
+ * bounded content-fingerprint memo. Audit rows are loaded separately when an item's panel opens.
  */
-function refuseSecrets(snapshot: Snapshot): void {
-	refuseExportSecrets(snapshot.repo, snapshot.items, "/backlog html", (item) => ({
-		comments: item.comments,
-	}));
+function refuseSecrets(file: string, rowIds: ReadonlyMap<string, number>, snapshot: Snapshot): void {
+	const uncached: Array<{ slot: string; fingerprint: string; item: SnapshotItem }> = [];
+	for (const item of snapshot.items) {
+		const rowId = rowIds.get(item.ref) ?? 0;
+		const slot = `${file}\0${rowId}`;
+		const fingerprint = itemFingerprint(rowId, item);
+		if (cleanItems.get(slot) !== fingerprint) uncached.push({ slot, fingerprint, item });
+	}
+	refuseExportSecrets(
+		snapshot.repo,
+		uncached.map((entry) => entry.item),
+		"/backlog html",
+		(item) => ({ comments: item.comments }),
+	);
+	for (const { slot, fingerprint } of uncached) rememberClean(cleanItems, slot, fingerprint);
 	for (const task of [...snapshot.items.flatMap((item) => item.tasks ?? []), ...(snapshot.sessionTasks ?? [])]) {
+		const slot = `${file}\0${task.ref}`;
+		const fingerprint = `${task.updatedAt}\0${task.goal ?? ""}\0${task.reason ?? ""}\0${task.result ?? ""}`;
+		if (cleanTasks.get(slot) === fingerprint) continue;
 		const hit = storedSecret({ goal: task.goal, reason: task.reason, result: task.result });
 		if (hit) throw new BacklogError(`Not written: the ${hit.name} of ${task.ref} ${hit.problem.replace(/^it /, "")}.`);
+		rememberClean(cleanTasks, slot, fingerprint);
 	}
 }
 
@@ -163,6 +237,7 @@ const CLOSED_SESSION_TASKS_SHOWN = 20;
 
 /** Every item of the store, in board order, with its notes and derivation links; throws when any text looks like a secret. */
 export function backlogSnapshot(store: BacklogStore, repo: string, now: number, self?: string): Snapshot {
+	const { db, file } = store.agent;
 	const tasks = store.tasks.list();
 	const byItem = new Map<string, BacklogTask[]>();
 	const session: BacklogTask[] = [];
@@ -177,17 +252,45 @@ export function backlogSnapshot(store: BacklogStore, repo: string, now: number, 
 			.slice(0, CLOSED_SESSION_TASKS_SHOWN),
 	);
 	const items = store.list().items;
-	const marks = store.marks(items, self);
+	const workers = openWorkers(db, store.repo, items);
 	const metrics = loadSnapshotMetrics(store, items);
+	const commentsByRow = backlog.commentsForRepo(db, store.repo);
+	const notesByRow = backlog.notesForRepo(db, store.repo);
+	const derivedByRow = backlog.derivedSeqsForRepo(db, store.repo);
+	const childStates = items.some((item) => item.type === "epic")
+		? backlog.childStatesForRepo(db, store.repo)
+		: new Map<number, string[]>();
+	const liveAssignees = store.liveHolders(
+		items.flatMap((item) => (item.assignee && item.assignee !== self ? [item.assignee] : [])),
+		true,
+	);
+	const rowIds = new Map<string, number>();
 	const snapshot: Snapshot = {
 		repo,
 		workspaceId: store.repo,
 		generatedAt: now,
 		states: STATES,
 		idleMs: IDLE_MS,
-		items: items.map((item) =>
-			snapshotItem(store, item, self, byItem.get(item.ref) ?? [], marks.get(item.ref)?.workers, metrics.get(item.ref)),
-		),
+		items: items.map((item) => {
+			rowIds.set(item.ref, item.rowId);
+			return snapshotItem(item, {
+				...(item.type === "epic"
+					? { epicState: deriveEpicState(item.state, (childStates.get(item.rowId) ?? []) as State[]) }
+					: {}),
+				comments: (commentsByRow.get(item.rowId) ?? []).map((row) => ({ ...row, backlogId: item.ref })),
+				derived: (derivedByRow.get(item.rowId) ?? []).map(refText),
+				notes: (notesByRow.get(item.rowId) ?? []).map((row) => ({
+					at: row.at,
+					author: row.author,
+					kind: row.kind as NoteKind,
+					text: row.text,
+				})),
+				...(item.assignee ? { assigneeLive: item.assignee === self || liveAssignees.has(item.assignee) } : {}),
+				tasks: byItem.get(item.ref) ?? [],
+				workers: workers.get(item.seq),
+				metrics: metrics.get(item.ref),
+			});
+		}),
 		sessionTasks: session.filter((task) => isOpenTask(task.state) || recentClosed.has(task)),
 	};
 	const byRef = new Map(snapshot.items.map((item) => [item.ref, item]));
@@ -208,6 +311,6 @@ export function backlogSnapshot(store: BacklogStore, repo: string, now: number, 
 		};
 		item.needsReview = item.state === "done" && !item.closed && (item.blockedBy.length > 0 || openDescendant(item.ref));
 	}
-	refuseSecrets(snapshot);
+	refuseSecrets(file, rowIds, snapshot);
 	return snapshot;
 }

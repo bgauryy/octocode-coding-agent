@@ -1,3 +1,4 @@
+import { envFlag, SUBAGENT_ENV } from "@octocodeai/octocode-common/env";
 import type { FeatureSetup, FeatureContext } from "../../core/features/index.ts";
 import { getMcpSessionHandoff } from "../../../../mcp/src/api.ts";
 import type { Permission } from "../permission/ask.ts";
@@ -21,6 +22,7 @@ interface IdentityParts {
 	taskServers: ReturnType<typeof resolveTaskServers> | undefined;
 	grants: Awaited<ReturnType<typeof askSpawn>>;
 	background: boolean | undefined;
+	holdTurn?: boolean;
 }
 
 export function configureIdentity(
@@ -61,5 +63,8 @@ export function configureIdentity(
 	};
 	// With a person to ask, the child's approval dialogs come here (this tool exists only in the main session).
 	run.identity.relay = ctx.hasUI;
-	if (!parts.background) run.identity.parentWaits = true;
+	if (!parts.background) {
+		run.identity.parentWaits = true;
+		if (parts.holdTurn || envFlag(process.env, SUBAGENT_ENV)) run.identity.parentBlocked = true;
+	}
 }

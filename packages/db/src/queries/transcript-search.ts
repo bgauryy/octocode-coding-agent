@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { allRows, num } from "../rows.ts";
 import { TRANSCRIPT_FTS_SCHEMA } from "../schema-mirror-fts.ts";
+import { keptStatement } from "../statements.ts";
 import { matchExpressions } from "./backlog-search.ts";
 import { type IndexedEntry, indexedEntry } from "./transcript-index.ts";
 
@@ -21,11 +22,10 @@ const RECOVERABLE = /no such module: fts5|readonly|read-only|locked|busy/i;
  * index reads as pending; nothing is made.
  */
 export function hasIndex(db: DatabaseSync): boolean {
-	const found = db
-		.prepare(
-			"SELECT count(*) AS n FROM sqlite_schema WHERE type = 'table' AND name IN ('transcript_fts', 'transcript_fts_keys', 'transcript_fts_meta')",
-		)
-		.get();
+	const found = keptStatement(
+		db,
+		"SELECT count(*) AS n FROM sqlite_schema WHERE type = 'table' AND name IN ('transcript_fts', 'transcript_fts_keys', 'transcript_fts_meta')",
+	).get();
 	return num(found?.n) === 3;
 }
 
@@ -50,11 +50,12 @@ export function ensureIndex(db: DatabaseSync): boolean {
 
 /** Files `entry` (no row when it has no text; its key row still marks it filed). */
 function file(db: DatabaseSync, sessionId: string, position: number, entry: IndexedEntry | undefined): void {
-	const key = db
-		.prepare("INSERT OR IGNORE INTO transcript_fts_keys(session_id, position) VALUES (?, ?)")
-		.run(sessionId, position);
+	const key = keptStatement(db, "INSERT OR IGNORE INTO transcript_fts_keys(session_id, position) VALUES (?, ?)").run(
+		sessionId,
+		position,
+	);
 	if (!entry || !key.changes) return;
-	db.prepare("INSERT INTO transcript_fts(rowid, body, tool, paths) VALUES (?, ?, ?, ?)").run(
+	keptStatement(db, "INSERT INTO transcript_fts(rowid, body, tool, paths) VALUES (?, ?, ?, ?)").run(
 		key.lastInsertRowid,
 		entry.body,
 		entry.tool,
@@ -72,41 +73,88 @@ export function indexEntries(
 	for (const { position, json } of rows) file(db, sessionId, position, indexedEntry(json));
 }
 
-/** Whether `sessionId` has a stored entry the index has not filed. */
-const hasUnfiled = (db: DatabaseSync, sessionId: string): boolean =>
-	Boolean(
-		db
-			.prepare(`SELECT 1 FROM session_entries e
-				LEFT JOIN transcript_fts_keys k ON k.session_id = e.session_id AND k.position = e.position
-				WHERE e.session_id = ? AND k.fid IS NULL LIMIT 1`)
-			.get(sessionId),
-	);
+const REPAIR_SCAN_WINDOW = 2048;
+const REPAIR_FILE_BATCH = 64;
+const repairCursors = new WeakMap<DatabaseSync, { sessionId: string; position: number }>();
 
 /**
- * Makes the index where the file has none and files the stored entries it lacks (a mirror made before it), one session
- * per savepoint, for up to `budgetMs`. Returns true when nothing is left (and marks the index complete), false when a
- * later call must go on. Run it in the background, never inside a search.
+ * Makes the index where the file has none and files the stored entries it lacks (a mirror made before it), walking the
+ * `(session_id, position)` covering index from a per-connection cursor in 64-entry savepoints for up to `budgetMs`.
+ * Returns true when nothing is left (and marks the index complete), false when a later call must go on.
  */
 export function repair(db: DatabaseSync, budgetMs: number): boolean {
 	if (!ensureIndex(db)) return false;
 	if (metaComplete(db)) return true;
 	const deadline = Date.now() + budgetMs;
-	const sessions = allRows<{ session_id: string }>(db.prepare("SELECT DISTINCT session_id FROM session_entries")).map(
-		(row) => row.session_id,
-	);
-	for (const sessionId of sessions) {
-		if (Date.now() >= deadline) return false;
-		if (!hasUnfiled(db, sessionId)) continue;
+	let cursor = repairCursors.get(db) ?? { sessionId: "", position: -1 };
+	let startedAtStart = cursor.sessionId === "" && cursor.position === -1;
+	for (;;) {
+		if (Date.now() >= deadline) {
+			repairCursors.set(db, cursor);
+			return false;
+		}
+		const window = keptStatement(
+			db,
+			`WITH scan AS (
+				SELECT session_id, position FROM session_entries
+				WHERE session_id > ?1 OR (session_id = ?1 AND position > ?2)
+				ORDER BY session_id, position LIMIT ${REPAIR_SCAN_WINDOW}
+			)
+			SELECT COUNT(*) AS n,
+				(SELECT session_id FROM scan ORDER BY session_id DESC, position DESC LIMIT 1) AS last_session,
+				(SELECT position FROM scan ORDER BY session_id DESC, position DESC LIMIT 1) AS last_position
+			FROM scan`,
+		).get(cursor.sessionId, cursor.position) as {
+			n: number;
+			last_session: string | null;
+			last_position: number | null;
+		};
+		if (num(window.n) === 0) {
+			if (!startedAtStart) {
+				const anyLeft = keptStatement(
+					db,
+					`SELECT 1 FROM session_entries e
+					 LEFT JOIN transcript_fts_keys k ON k.session_id = e.session_id AND k.position = e.position
+					 WHERE k.fid IS NULL LIMIT 1`,
+				).get();
+				if (anyLeft) {
+					cursor = { sessionId: "", position: -1 };
+					startedAtStart = true;
+					repairCursors.set(db, cursor);
+					continue;
+				}
+			}
+			break;
+		}
+		const missing = allRows<{ session_id: string; position: number; data: string }>(
+			keptStatement(
+				db,
+				`WITH scan AS (
+					SELECT session_id, position FROM session_entries
+					WHERE session_id > ?1 OR (session_id = ?1 AND position > ?2)
+					ORDER BY session_id, position LIMIT ${REPAIR_SCAN_WINDOW}
+				),
+				unfiled AS (
+					SELECT s.session_id, s.position FROM scan s
+					LEFT JOIN transcript_fts_keys k ON k.session_id = s.session_id AND k.position = s.position
+					WHERE k.fid IS NULL ORDER BY s.session_id, s.position LIMIT ${REPAIR_FILE_BATCH}
+				)
+				SELECT e.session_id, e.position, e.data FROM unfiled u
+				JOIN session_entries e ON e.session_id = u.session_id AND e.position = u.position
+				ORDER BY u.session_id, u.position`,
+			),
+			cursor.sessionId,
+			cursor.position,
+		);
+		if (missing.length === 0) {
+			cursor = { sessionId: window.last_session!, position: num(window.last_position) };
+			repairCursors.set(db, cursor);
+			continue;
+		}
 		try {
 			db.exec("SAVEPOINT transcript_fts_fill");
 			try {
-				const rows = allRows<{ position: number; data: string }>(
-					db.prepare(`SELECT e.position, e.data FROM session_entries e
-						LEFT JOIN transcript_fts_keys k ON k.session_id = e.session_id AND k.position = e.position
-						WHERE e.session_id = ? AND k.fid IS NULL ORDER BY e.position`),
-					sessionId,
-				);
-				for (const row of rows) file(db, sessionId, num(row.position), indexedEntry(row.data));
+				for (const row of missing) file(db, row.session_id, num(row.position), indexedEntry(row.data));
 				db.exec("RELEASE transcript_fts_fill");
 			} catch (error) {
 				db.exec("ROLLBACK TO transcript_fts_fill; RELEASE transcript_fts_fill");
@@ -114,11 +162,16 @@ export function repair(db: DatabaseSync, budgetMs: number): boolean {
 			}
 		} catch (error) {
 			if (!(error instanceof Error && RECOVERABLE.test(error.message))) throw error;
+			repairCursors.set(db, cursor);
 			return false;
 		}
+		const last = missing.at(-1)!;
+		cursor = { sessionId: last.session_id, position: num(last.position) };
+		repairCursors.set(db, cursor);
 	}
 	try {
-		db.prepare("UPDATE transcript_fts_meta SET value = '1' WHERE key = 'complete'").run();
+		keptStatement(db, "UPDATE transcript_fts_meta SET value = '1' WHERE key = 'complete'").run();
+		repairCursors.delete(db);
 	} catch (error) {
 		if (!(error instanceof Error && RECOVERABLE.test(error.message))) throw error;
 		return false;
@@ -128,7 +181,7 @@ export function repair(db: DatabaseSync, budgetMs: number): boolean {
 
 /** Whether every stored entry is filed (the index was made in an empty file, or `repair` finished). */
 function metaComplete(db: DatabaseSync): boolean {
-	return db.prepare("SELECT value FROM transcript_fts_meta WHERE key = 'complete'").get()?.value === "1";
+	return keptStatement(db, "SELECT value FROM transcript_fts_meta WHERE key = 'complete'").get()?.value === "1";
 }
 
 /** One matching entry. `score` is higher for a better match (the negated bm25). */
@@ -179,7 +232,7 @@ export const RANK_SQL = `SELECT k.session_id, k.position, e.entry_id, e.data, -b
 	ORDER BY score DESC, k.fid DESC LIMIT ?`;
 
 function ranked(db: DatabaseSync, match: string, sessionIds: readonly string[], limit: number): Row[] {
-	return allRows<Row>(db.prepare(RANK_SQL), match, JSON.stringify(sessionIds), limit);
+	return allRows<Row>(keptStatement(db, RANK_SQL), match, JSON.stringify(sessionIds), limit);
 }
 
 const mark = (snippet: string): string =>

@@ -6,7 +6,12 @@ import { headersToRecord } from "../../utils/headers.ts";
 import { assertImageRequestPayload } from "../../utils/image-input.ts";
 import { bodyAfterRejection, withoutRejectedCapabilities } from "../../utils/rejected-capabilities.ts";
 import type { Api, Model, StreamOptions } from "../../types.ts";
-import { readWithIdleTimeout, resolveStreamIdleTimeoutMs, streamIdleError } from "./stream-idle.ts";
+import {
+	readWithIdleTimeout,
+	resolveSemanticIdleTimeoutMs,
+	resolveStreamIdleTimeoutMs,
+	streamIdleError,
+} from "./stream-idle.ts";
 import { iterateSseMessages, throwOnSseErrorEvent } from "../../utils/server-sent-events.ts";
 
 class ResponseHookError extends Error {
@@ -79,6 +84,12 @@ export async function fetchSdkResponse(
 	}
 }
 
+/** Resolves the response-header deadline; every provider (including Google) falls back to a bounded wait. */
+export function resolveHeaderTimeoutMs(api: string, configured: number | undefined): number {
+	if (configured !== undefined) return configured;
+	return api === "mistral-conversations" ? 60_000 : 600_000;
+}
+
 async function sendSdkRequest(
 	model: Model<Api>,
 	options: StreamOptions,
@@ -93,13 +104,12 @@ async function sendSdkRequest(
 		const mistral = model.api === "mistral-conversations";
 		// The deadline bounds the wait for response headers. Once a body streams, only silence ends it (the idle bound below):
 		// a reasoning model may stream a long, healthy reply well past the deadline.
-		const timeoutMs = options.timeoutMs ?? (model.api.startsWith("google-") ? undefined : mistral ? 60_000 : 600_000);
+		const timeoutMs = resolveHeaderTimeoutMs(model.api, options.timeoutMs);
 		const timeoutMessage = mistral
 			? `Mistral response headers timed out after ${timeoutMs}ms`
 			: `Request timed out after ${timeoutMs}ms`;
-		const timer =
-			timeoutMs === undefined ? undefined : setTimeout(() => deadline.abort(new Error(timeoutMessage)), timeoutMs);
-		timer?.unref();
+		const timer = setTimeout(() => deadline.abort(new Error(timeoutMessage)), timeoutMs);
+		timer.unref();
 		const cleanup = () => {
 			clearTimeout(timer);
 			combined.cleanup();
@@ -214,8 +224,13 @@ export function observeSdkResponse(
 	if (!response.ok || !response.body) return response;
 	state.streamStarted = true;
 	const body = response.body;
+	const idleMs = resolveStreamIdleTimeoutMs(options.streamIdleTimeoutMs);
+	const url = response.url || model.baseUrl;
 	const iterator = (async function* () {
-		for await (const event of iterateSseMessages(body, signal)) {
+		for await (const event of iterateSseMessages(body, signal, {
+			maxEventIdleMs: resolveSemanticIdleTimeoutMs(idleMs),
+			url,
+		})) {
 			throwOnSseErrorEvent(event);
 			if (event.data === "[DONE]") return;
 			const parsed = JSON.parse(event.data);

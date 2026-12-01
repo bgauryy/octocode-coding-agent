@@ -140,7 +140,7 @@ export function DaemonShell({ access }: { access: string }) {
 					<div className="header-row">
 						<div className="brand">
 							<span className="brand-mark" aria-hidden="true" />
-							<span>Octocode</span>
+							<span className="brand-name">Octocode</span>
 							<span className="brand-sep" aria-hidden="true">
 								/
 							</span>

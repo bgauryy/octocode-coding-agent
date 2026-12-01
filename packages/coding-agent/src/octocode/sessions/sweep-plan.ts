@@ -69,6 +69,31 @@ async function checkpointsIdle(dir: string, maxAgeMs: number, now: number): Prom
 
 const daysAgo = (now: number, at: number) => Math.floor((now - at) / DAY_MS);
 
+/** Byte budget for `<workspace>/.octocode/agent/tmp`, and minimum idle window before cap eviction. */
+export const MAX_TMP_BYTES = 256 * 1024 * 1024;
+export const TMP_CAP_IDLE_MS = 3_600_000;
+
+function tmpByteCap(env: NodeJS.ProcessEnv): number {
+	const raw = env.OCTOCODE_MAX_TMP_BYTES?.trim() ?? "";
+	return /^\d+$/.test(raw) && Number.isSafeInteger(Number(raw)) ? Number(raw) : MAX_TMP_BYTES;
+}
+
+/** Newest mtime at or under `target` (`0` when missing, `Infinity` when unreadable so it is kept). */
+async function newestTreeWrite(target: string): Promise<number> {
+	try {
+		const stat = await fs.promises.lstat(target);
+		if (!stat.isDirectory()) return stat.mtimeMs;
+		let newest = stat.mtimeMs;
+		for (const name of await fs.promises.readdir(target)) {
+			newest = Math.max(newest, await newestTreeWrite(path.join(target, name)));
+			if (!Number.isFinite(newest)) return newest;
+		}
+		return newest;
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === "ENOENT" ? 0 : Number.POSITIVE_INFINITY;
+	}
+}
+
 /**
  * Decides what one pass removes, without removing anything: every candidate with its path, reason and size, the
  * sessions whose database rows go, and the roots it skipped. Rejects when Octocode's session listing fails (nothing is
@@ -255,6 +280,7 @@ export async function planSweep(
 			// Only `agent/tmp`: other `agent/<topic>/` folders hold durable output.
 			if (scope.scratch) {
 				const tmpNames = await fs.promises.readdir(scope.scratch).catch((): string[] => []);
+				const retainedTmp: string[] = [];
 				for (const tmpName of tmpNames) {
 					const entry = path.join(scope.scratch, tmpName);
 					if (await idleSince(entry, now - outputMs))
@@ -265,6 +291,36 @@ export async function planSweep(
 							reason: `scratch idle over ${days} days`,
 							idleBefore: now - outputMs,
 						});
+					else retainedTmp.push(entry);
+				}
+				if (retainedTmp.length > 0) {
+					const measured = await Promise.all(
+						retainedTmp.map(async (entry) => ({
+							path: entry,
+							bytes: await pathSize(entry),
+							newest: await newestTreeWrite(entry),
+						})),
+					);
+					let totalBytes = measured.reduce((sum, item) => sum + item.bytes, 0);
+					const maxBytes = tmpByteCap(env);
+					if (totalBytes > maxBytes) {
+						const idleCutoff = now - TMP_CAP_IDLE_MS;
+						const eligible = measured
+							.filter((item) => item.newest > 0 && item.newest <= idleCutoff)
+							.sort((a, b) => a.newest - b.newest || a.path.localeCompare(b.path));
+						for (const item of eligible) {
+							if (totalBytes <= maxBytes) break;
+							plan.candidates.push({
+								kind: "scratch",
+								path: item.path,
+								root: scope.scratch,
+								reason: "scratch exceeds 256 MiB cap",
+								bytes: item.bytes,
+								idleBefore: idleCutoff,
+							});
+							totalBytes -= item.bytes;
+						}
+					}
 				}
 			}
 		}

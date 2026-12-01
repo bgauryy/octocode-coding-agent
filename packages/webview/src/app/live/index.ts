@@ -1,7 +1,7 @@
 import { CommandsView } from "./CommandsView.tsx";
 import type { LiveExtension } from "../extension.ts";
 import { takeAccess } from "../../access.ts";
-import { DocIcon, HistoryIcon, PulseIcon, SparkIcon, TerminalIcon } from "../ui/icons.tsx";
+import { AlertIcon, DocIcon, HistoryIcon, PulseIcon, SparkIcon, TerminalIcon } from "../ui/icons.tsx";
 import { ActivityView } from "./ActivityView.tsx";
 import { AuditView } from "./AuditView.tsx";
 import { DocsView } from "./DocsView.tsx";
@@ -17,6 +17,7 @@ import { ConnectionStatus, LiveProvider } from "./session.tsx";
 import { SessionNotices } from "./SessionNotices.tsx";
 import { SessionUnavailable } from "./SessionUnavailable.tsx";
 import { SettingsView } from "./SettingsView.tsx";
+import { WarningsView } from "./WarningsView.tsx";
 import { themePrefs } from "./web-prefs.ts";
 
 export const live: LiveExtension | null = {
@@ -29,6 +30,7 @@ export const live: LiveExtension | null = {
 		// The run dialog for terminal slash commands: opened from ⌘K, with no tab of its own.
 		{ name: "commands", label: "Terminal commands", Icon: TerminalIcon, Component: CommandsView, hidden: true },
 		{ name: "settings", label: "Settings", Icon: SparkIcon, Component: SettingsView },
+		{ name: "warnings", label: "Warnings", Icon: AlertIcon, Component: WarningsView },
 	],
 	Provider: LiveProvider,
 	ConnectionStatus,

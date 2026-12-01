@@ -19,6 +19,7 @@ export class FileLockReleaseError extends Error {
 /** How often a waiter tries a held lock, and the pause between tries: about 200ms in all. */
 export const LOCK_ATTEMPTS = 10;
 export const LOCK_RETRY_DELAY_MS = 20;
+const SLEEP_ARRAY = new Int32Array(new SharedArrayBuffer(4));
 
 function isLockHeld(error: unknown): boolean {
 	return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "ELOCKED";
@@ -62,7 +63,7 @@ export function lockSyncWithRetry(
 		} catch (error) {
 			if (!retryable(error) || attempt >= attempts) throw error;
 			// Callers stay synchronous: block the thread without spinning the CPU.
-			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, LOCK_RETRY_DELAY_MS);
+			Atomics.wait(SLEEP_ARRAY, 0, 0, LOCK_RETRY_DELAY_MS);
 		}
 	}
 }

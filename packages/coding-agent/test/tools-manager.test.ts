@@ -20,6 +20,7 @@ vi.mock("child_process", async (importOriginal) => {
 	const actual = await importOriginal<typeof ChildProcess>();
 	return {
 		...actual,
+		execFile: vi.fn(actual.execFile),
 		spawnSync: vi.fn(() => ({ error: new Error("not found") })),
 	};
 });
@@ -161,5 +162,35 @@ describe("ensureTool", () => {
 				message: "Failed to download fd: fetch failed: connect ETIMEDOUT 140.82.113.3:443",
 			},
 		]);
+	});
+
+	it("extracts downloaded archives asynchronously via execFile and preserves extraction failure messages", async () => {
+		delete process.env.OCTOCODE_OFFLINE;
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (input: string | URL | Request) => {
+				const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+				if (url.endsWith("/releases/latest")) {
+					return redirectResponse("https://github.com/BurntSushi/ripgrep/releases/tag/15.2.0");
+				}
+				return new Response("not-a-valid-archive", { status: 200 });
+			}),
+		);
+		vi.mocked(ChildProcess.execFile).mockImplementationOnce((_cmd, _args, _opts, cb) => {
+			const callback = cb as (error: NodeJS.ErrnoException | null, stdout: Buffer, stderr: Buffer) => void;
+			const err = Object.assign(new Error("Command failed"), { code: 2 as unknown as string });
+			queueMicrotask(() => callback(err, Buffer.alloc(0), Buffer.from("tar: Unrecognized archive format\n")));
+			return {} as ChildProcess.ChildProcess;
+		});
+
+		vi.mocked(ChildProcess.spawnSync).mockClear();
+		const statuses: ToolStatus[] = [];
+		const result = await ensureTool("rg", (status) => statuses.push(status));
+
+		expect(result).toBeUndefined();
+		expect(ChildProcess.execFile).toHaveBeenCalledTimes(1);
+		expect(statuses.at(-1)?.message).toMatch(
+			/Failed to download ripgrep: Failed to extract ripgrep-15\.2\.0-.*: tar: tar: Unrecognized archive format/,
+		);
 	});
 });

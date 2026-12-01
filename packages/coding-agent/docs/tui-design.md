@@ -34,10 +34,10 @@ Six states cover tools, agents, questions and runs. Each has one outcome mark an
 | --------- | ---- | ---------- | ---------------------------------------- |
 | `pending` | `○`  | `dim`      | Queued, not started                      |
 | `running` | `⏺`  | `accent`   | In progress; a full dot, never a spinner |
-| `waiting` | `◇`  | `warning`  | Needs you; the mark breathes             |
+| `waiting` | `◇`  | `warning`  | Needs you; the mark holds still          |
 | `done`    | `✓`  | `success`  | Finished; the mark glows briefly         |
 | `failed`  | `✗`  | `error`    | Ended with an error                      |
-| `stopped` | `◼`  | `warning`  | Interrupted or cancelled                 |
+| `stopped` | `◼`  | `error`    | Interrupted or cancelled                 |
 
 Motion applies in this order:
 
@@ -46,7 +46,6 @@ flowchart TD
     A[Mark drawn] --> B{Reduced motion?}
     B -- yes --> S[Static glyph in its color]
     B -- no --> C{State}
-    C -- waiting --> W[Breathes for 4 s, then holds still]
     C -- done --> D[Glows for 450 ms, then settles]
     C -- other --> S
 ```
@@ -87,14 +86,14 @@ Every transcript tool row (bash, file, MCP, Agent cards and background reports),
 
 | State                    | Light | Light color | Reads as                |
 | ------------------------ | ----- | ----------- | ----------------------- |
-| `running`                | `⏺`   | `success`   | Full: working           |
+| `running`                | `⏺`   | `success`   | Full: working; its green steps up a ramp |
 | `waiting`                | `◐`   | `warning`   | Half: needs you         |
-| `done`                   | `◉`   | `muted`     | Ringed dot: finished    |
+| `done`                   | `◉`   | `success`   | Ringed dot: finished    |
 | `failed`                 | `⊗`   | `error`     | Crossed: ended in error |
 | `stopped`                | `⊘`   | `error`     | Barred: interrupted     |
 | `pending` (idle, queued) | `○`   | `dim`       | Empty: nothing runs     |
 
-Each state has this one glyph, with and without color (`NO_COLOR` drops only the color); no two states share one. Green is only ever running, so a glance finds what is alive. An idle agent or session is the `pending` state: nothing runs until it gets work. The `+N more` row counts hidden agents with the same lights. In `/web` a running mark is an arc turning on a faint ring, and a full dot under reduced motion.
+Each state has this one glyph, with and without color (`NO_COLOR` drops only the color); no two states share one. Green means alive or done: a running light steps along a brighter-green ramp, a finished one rests in settled green. An idle agent or session is the `pending` state: nothing runs until it gets work. The `+N more` row counts hidden agents with the same lights. In `/web` a running mark is an arc turning on a faint ring, and a full dot under reduced motion.
 
 ### Activity light
 

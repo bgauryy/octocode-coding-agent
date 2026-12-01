@@ -78,7 +78,8 @@ header.top { position: sticky; top: 0; z-index: 5; padding: 0 16px; background: 
 .header-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; min-height: 48px; }
 .brand { display: flex; align-items: center; flex-shrink: 0; gap: 8px; font-size: var(--fs-sm); font-weight: 600; }
 .brand h1 { max-width: 22ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); font-weight: 400; letter-spacing: 0; color: var(--text-2); }
-.brand-mark { width: 18px; height: 18px; border-radius: 5px; background: linear-gradient(135deg, var(--accent), var(--teal)); }
+.brand-mark { width: 18px; height: 18px; border-radius: 5px; background: linear-gradient(135deg, var(--brand-start), var(--brand-mid) 55%, var(--brand-end)); }
+.brand-name { font-weight: 700; text-transform: lowercase; background: linear-gradient(90deg, var(--brand-start), var(--brand-mid) 55%, var(--brand-end)); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .brand-sep { color: var(--text-3); font-weight: 400; }
 .ws-switch { position: relative; }
 .ws-trigger { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-height: 28px; padding: 2px 6px; margin-left: -6px; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: inherit; font: inherit; cursor: pointer; }

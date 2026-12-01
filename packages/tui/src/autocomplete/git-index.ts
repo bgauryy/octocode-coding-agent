@@ -1,17 +1,19 @@
 import { spawn } from "node:child_process";
 import { hasControlCharacter } from "../utils/chars.ts";
-import type { FdListEntry } from "./fd.ts";
+import { type FdListEntry, isExcludedPath, normalizeExcludedDirs } from "./fd.ts";
 
 /** Stream NUL-delimited Git paths; cap files and derived directories together before buffering the whole tree. */
 export function buildGitIndex(
 	cwd: string,
 	cap: number,
 	progress: (count: number) => void,
+	excludeDirs?: readonly string[],
 ): Promise<{
 	entries: FdListEntry[];
 	truncated: boolean;
 	source: "git";
 } | null> {
+	const excludedDirs = normalizeExcludedDirs(excludeDirs);
 	return new Promise((resolve) => {
 		const child = spawn("git", ["-C", cwd, "ls-files", "-z", "-c", "-o", "--exclude-standard"], {
 			stdio: ["ignore", "pipe", "ignore"],
@@ -38,7 +40,7 @@ export function buildGitIndex(
 			return true;
 		};
 		const accept = (file: string) => {
-			if (!file || hasControlCharacter(file) || !add(file, false)) return;
+			if (!file || hasControlCharacter(file) || isExcludedPath(file, excludedDirs) || !add(file, false)) return;
 			for (let slash = file.indexOf("/"); slash !== -1; slash = file.indexOf("/", slash + 1)) {
 				if (!add(file.slice(0, slash), true)) return;
 			}

@@ -69,17 +69,14 @@ function mount(agent: () => Partial<Member>) {
 }
 
 describe("subagent light in the panel", () => {
-	it("alternates a working child between yellow and grey on clock ticks and releases the clock on dispose", () => {
+	it("draws a working child solid green, never alternating with grey, and releases the clock on dispose", () => {
 		vi.useFakeTimers();
 		const { view, ctx, light } = mount(() => ({ status: "working" }));
 		expect(animationClock.isRunning()).toBe(true);
-		const frames: Array<string | undefined> = [];
 		for (let tick = 0; tick < 4; tick++) {
-			frames.push(light());
+			expect(light()).toBe(`<success>${LIGHT_GLYPH.running}`);
 			vi.advanceTimersByTime(MOTION.tickMs);
 		}
-		expect(new Set(frames)).toEqual(new Set([`<warning>${LIGHT_GLYPH.running}`, `<muted>${LIGHT_GLYPH.running}`]));
-		for (let tick = 1; tick < frames.length; tick++) expect(frames[tick]).not.toBe(frames[tick - 1]);
 		view.stop(ctx);
 		expect(animationClock.isRunning()).toBe(false);
 	});
@@ -106,6 +103,39 @@ describe("subagent light in the panel", () => {
 		status = "idle";
 		vi.advanceTimersByTime(MOTION.tickMs * 2);
 		expect(animationClock.isRunning()).toBe(false);
+		view.stop(ctx);
+	});
+
+	it("throttles team database polls to 1 Hz instead of polling on every 5 Hz decoration tick", () => {
+		vi.useFakeTimers({ now: 1_000_000 });
+		let polls = 0;
+		const joined = Date.now() - 20_000;
+		const team = {
+			id: "me-0001",
+			get view() {
+				const now = Date.now();
+				return {
+					members: [
+						member("me-0001", { updatedAt: now, joinedAt: joined }),
+						member("worker-1a2b", { parentId: "me-0001", status: "working", joinedAt: joined, updatedAt: now }),
+					],
+					traffic: [],
+				};
+			},
+			poll: () => {
+				polls += 1;
+			},
+			watch(listener: () => void) {
+				listener();
+				return () => undefined;
+			},
+		};
+		const view = new AgentsView(team as never);
+		const ctx = fakeCtx({ cwd: tmp() });
+		view.start(ctx);
+		vi.advanceTimersByTime(3_000);
+		expect(polls).toBeLessThanOrEqual(3);
+		expect(polls).toBeGreaterThanOrEqual(2);
 		view.stop(ctx);
 	});
 });

@@ -268,67 +268,71 @@ export function splitWideGrapheme(grapheme: string, width: number): string[] {
 }
 
 function breakLongWord(word: string, width: number, tracker: AnsiCodeTracker): string[] {
+	if (isPrintableAscii(word)) {
+		const active = tracker.getActiveCodes();
+		if (!word) return [active];
+		const lineEndReset = tracker.getLineEndReset();
+		const lines: string[] = [];
+		for (let i = 0; i < word.length; i += width) {
+			const prefix = i === 0 ? active : WRAP_JOIN_MARK + active;
+			const suffix = i + width < word.length ? lineEndReset : "";
+			lines.push(prefix + word.slice(i, i + width) + suffix);
+		}
+		return lines;
+	}
+
 	const lines: string[] = [];
 	let currentLine = tracker.getActiveCodes();
 	let currentWidth = 0;
 
-	// First, separate ANSI codes from visible content
-	// We need to handle ANSI codes specially since they're not graphemes
-	let i = 0;
-	const segments: Array<{ type: "ansi" | "grapheme"; value: string }> = [];
+	const flushRow = (): void => {
+		const lineEndReset = tracker.getLineEndReset();
+		if (lineEndReset) currentLine += lineEndReset;
+		lines.push(currentLine);
+		currentLine = WRAP_JOIN_MARK + tracker.getActiveCodes();
+		currentWidth = 0;
+	};
 
+	let i = 0;
 	while (i < word.length) {
 		const ansiResult = extractAnsiCode(word, i);
 		if (ansiResult) {
-			segments.push({ type: "ansi", value: ansiResult.code });
+			currentLine += ansiResult.code;
+			tracker.process(ansiResult.code);
 			i += ansiResult.length;
-		} else {
-			// Find the next ANSI code or end of string
-			let end = i;
-			while (end < word.length) {
-				const nextAnsi = extractAnsiCode(word, end);
-				if (nextAnsi) break;
-				end++;
-			}
-			// Segment this non-ANSI portion into graphemes
-			const textPortion = word.slice(i, end);
-			for (const seg of graphemeSegmenter.segment(textPortion)) {
-				const pieces = visibleWidth(seg.segment) > width ? splitWideGrapheme(seg.segment, width) : [seg.segment];
-				for (const piece of pieces) segments.push({ type: "grapheme", value: piece });
-			}
-			i = end;
-		}
-	}
-
-	// Now process segments
-	for (const seg of segments) {
-		if (seg.type === "ansi") {
-			currentLine += seg.value;
-			tracker.process(seg.value);
 			continue;
 		}
 
-		const grapheme = seg.value;
-		// Skip empty graphemes to avoid issues with string-width calculation
-		if (!grapheme) continue;
-
-		const graphemeWidth = visibleWidth(grapheme);
-
-		// A grapheme wider than the whole row goes on a row of its own: flushing an empty row first would only add a blank one.
-		if (currentWidth > 0 && currentWidth + graphemeWidth > width) {
-			// Add specific reset for underline only (preserves background)
-			const lineEndReset = tracker.getLineEndReset();
-			if (lineEndReset) {
-				currentLine += lineEndReset;
-			}
-			lines.push(currentLine);
-			// The next row continues this word: search joins the two rows without a space.
-			currentLine = WRAP_JOIN_MARK + tracker.getActiveCodes();
-			currentWidth = 0;
+		let end = word.indexOf("\x1b", i + 1);
+		while (end !== -1 && ansiCodeLength(word, end) === 0) {
+			end = word.indexOf("\x1b", end + 1);
 		}
+		if (end === -1) end = word.length;
 
-		currentLine += grapheme;
-		currentWidth += graphemeWidth;
+		const textPortion = word.slice(i, end);
+		if (isPrintableAscii(textPortion)) {
+			let pos = 0;
+			while (pos < textPortion.length) {
+				if (currentWidth >= width) flushRow();
+				const take = Math.min(width - currentWidth, textPortion.length - pos);
+				currentLine += textPortion.slice(pos, pos + take);
+				currentWidth += take;
+				pos += take;
+			}
+		} else {
+			for (const seg of graphemeSegmenter.segment(textPortion)) {
+				const pieces = visibleWidth(seg.segment) > width ? splitWideGrapheme(seg.segment, width) : [seg.segment];
+				for (const grapheme of pieces) {
+					if (!grapheme) continue;
+					const graphemeWidth = visibleWidth(grapheme);
+					// A grapheme wider than the whole row goes on a row of its own: flushing an empty row first would only add a blank one.
+					if (currentWidth > 0 && currentWidth + graphemeWidth > width) flushRow();
+					currentLine += grapheme;
+					currentWidth += graphemeWidth;
+				}
+			}
+		}
+		i = end;
 	}
 
 	if (currentLine) {

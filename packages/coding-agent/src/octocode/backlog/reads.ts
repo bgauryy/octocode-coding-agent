@@ -14,8 +14,10 @@ import {
 } from "@octocodeai/octocode-contracts/snapshot";
 import { escapeRegExp } from "@octocodeai/octocode-common/regexp";
 import { redactData, visibleControls } from "@octocodeai/octocode-common/sanitize";
-import { type Db, backlog, itemHandoffs } from "../../../../db/src/api.ts";
-import { sessionRunningPid } from "../shared/session-liveness.ts";
+import { type Db, backlog, itemHandoffs, sessions } from "../../../../db/src/api.ts";
+import { sessionRowsOf } from "../../storage/workspace-database.ts";
+import { liveProcess } from "../shared/process.ts";
+import { runningPid, sessionRunningPid } from "../shared/session-liveness.ts";
 import { type Row, toItem } from "./row.ts";
 import { enrichItems } from "./entities.ts";
 import { type BacklogCounts, summarizeCounts } from "./counts.ts";
@@ -302,4 +304,20 @@ export function handedTo(db: Db, actor: { id: string }, item: Pick<Item, "rowId"
 export function liveHolder(db: Db, assignee: string, timer = false): string | undefined {
 	const pid = sessionRunningPid(db, assignee, timer);
 	return pid !== undefined && pid !== process.pid ? assignee : undefined;
+}
+
+/** Subset of `assignees` whose session processes still run, in one database read (`timer` skips synchronous `ps`). */
+export function liveHolders(db: Db, assignees: readonly string[], timer = false): Set<string> {
+	const unique = [...new Set(assignees)];
+	if (!unique.length) return new Set();
+	const rows = sessions.pidsOf(sessionRowsOf(db), unique);
+	const live = new Set<string>();
+	for (const [id, row] of rows) {
+		const pid =
+			row.pid != null && (timer ? liveProcess(row.pid, row.pid_started) : runningPid(row.pid, row.pid_started))
+				? row.pid
+				: undefined;
+		if (pid !== undefined && pid !== process.pid) live.add(id);
+	}
+	return live;
 }

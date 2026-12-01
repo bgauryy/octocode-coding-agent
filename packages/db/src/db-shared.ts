@@ -76,15 +76,23 @@ function used(locations: DatabaseLocations, key: string, connection: AgentDb): A
 	return connection;
 }
 
+/** Whether the shared connection for `file` is already open in this process. */
+export function hasOpenSharedConnection(file: string): boolean {
+	const fast = shared.get(file);
+	if (fast?.db.isOpen) return true;
+	return shared.get(canonicalPath(file))?.db.isOpen === true;
+}
+
 /**
  * Closes the shared workspace-file connections not handed out for `idleMs`, so a process serving many workspaces (the
  * web daemon) keeps only the busy ones open; the next `sharedDatabase` call opens one again. Returns the closed files.
  */
-export function closeIdleWorkspaceFiles(idleMs: number, now = Date.now()): string[] {
+export function closeIdleWorkspaceFiles(idleMs: number, now = Date.now(), keep?: ReadonlySet<string>): string[] {
 	const closed: string[] = [];
 	for (const [key, at] of lastUsed) {
 		if (now - at < idleMs) continue;
 		const connection = shared.get(key);
+		if (keep && (keep.has(key) || (connection && keep.has(connection.file)))) continue;
 		connection?.close();
 		shared.delete(key);
 		lastUsed.delete(key);

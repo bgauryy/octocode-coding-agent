@@ -53,7 +53,7 @@ export class AltScreenMouseGesture {
 		if (!implicitShown) return false;
 		let component = target.component;
 		for (const owner of owners.slice(0, implicitIndex)) {
-			if (owner instanceof Container && !owner.children.includes(component)) return false;
+			if (owner instanceof Container && !owner.peekChildren().includes(component)) return false;
 			component = owner;
 		}
 		// Keep the painted coordinates, but require a live child.

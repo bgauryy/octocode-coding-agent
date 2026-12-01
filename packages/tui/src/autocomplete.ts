@@ -1,14 +1,18 @@
-import { basename, isAbsolute, relative } from "node:path";
-import { walkDirectoryWithFd } from "./autocomplete/fd.ts";
-import { getFileIndex, getFileIndexStatus, refreshFileIndexNow, type IndexedPath } from "./autocomplete/file-index.ts";
-import { getFileSuggestions, resolveScopedFuzzyQuery, scopedPathForDisplay } from "./autocomplete/file-suggestions.ts";
+import { basename } from "node:path";
+import { getFileIndex, getFileIndexStatus, type IndexedPath, refreshFileIndexNow } from "./autocomplete/file-index.ts";
+import {
+	getFileSuggestions,
+	getScopedEntries,
+	isInsideBasePath,
+	resolveScopedFuzzyQuery,
+	scopedPathForDisplay,
+} from "./autocomplete/file-suggestions.ts";
 import {
 	buildCompletionValue,
 	extractQuotedPrefix,
 	findLastDelimiter,
 	parsePathPrefix,
 	stripLeadingWrappers,
-	toDisplayPath,
 	tokenStartRegex,
 } from "./autocomplete/path-prefix.ts";
 import { basenameMatches, rankPaths, type RankedPath } from "./autocomplete/rank-paths.ts";
@@ -16,6 +20,7 @@ import type {
 	AutocompleteItem,
 	AutocompleteProvider,
 	AutocompleteSuggestions,
+	CombinedAutocompleteOptions,
 	SlashCommand,
 } from "./autocomplete/types.ts";
 import { fuzzyFilter } from "./fuzzy.ts";
@@ -25,13 +30,20 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 	private commands: (SlashCommand | AutocompleteItem)[];
 	private basePath: string;
 	private fdPath: string | null;
+	private excludeDirs: readonly string[];
 	/** Entries that matched the previous query: a query that extends it only needs to rank these. */
 	private lastRank?: { source: readonly IndexedPath[]; query: string; matched: IndexedPath[] };
 
-	constructor(commands: (SlashCommand | AutocompleteItem)[], basePath: string, fdPath: string | null = null) {
+	constructor(
+		commands: (SlashCommand | AutocompleteItem)[],
+		basePath: string,
+		fdPath: string | null = null,
+		options?: CombinedAutocompleteOptions,
+	) {
 		this.commands = commands;
 		this.basePath = basePath;
 		this.fdPath = fdPath;
+		this.excludeDirs = options?.excludeDirs ?? [];
 	}
 
 	async getSuggestions(
@@ -248,46 +260,14 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 		return null;
 	}
 
-	// Entries to rank for a scoped query (`src/x`, `../x`, `~/x`, `/abs/x`), paths relative to the scope directory.
-	private async getScopedEntries(
-		scope: { baseDir: string; query: string },
-		signal: AbortSignal,
-	): Promise<IndexedPath[]> {
-		const inside = relative(this.basePath, scope.baseDir);
-		if (!inside.startsWith("..") && !isAbsolute(inside)) {
-			// Inside the working directory: reuse its index instead of walking again.
-			const prefix = inside === "" ? "" : `${toDisplayPath(inside)}/`;
-			const entries = await getFileIndex(this.basePath, this.fdPath);
-			return entries
-				.filter((entry) => entry.path.startsWith(prefix) && entry.path.length > prefix.length)
-				.map((entry) => ({ path: entry.path.slice(prefix.length), isDirectory: entry.isDirectory }));
-		}
-		if (!this.fdPath) {
-			// Outside the working directory without fd: a bounded walk of just that directory.
-			return [...(await getFileIndex(scope.baseDir, null))];
-		}
-		// Outside the working directory: indexing a whole home or root would be too large, so ask fd for this query only.
-		const [children, nested] = await Promise.all([
-			walkDirectoryWithFd(scope.baseDir, this.fdPath, scope.query, 100, signal, 1),
-			walkDirectoryWithFd(scope.baseDir, this.fdPath, scope.query, 100, signal),
-		]);
-		const seen = new Set<string>();
-		return [...children, ...nested]
-			.map((entry) => ({
-				path: entry.isDirectory ? entry.path.slice(0, -1) : entry.path,
-				isDirectory: entry.isDirectory,
-			}))
-			.filter((entry) => !seen.has(entry.path) && Boolean(seen.add(entry.path)));
-	}
-
 	private async rankIndex(
 		scopedQuery: { baseDir: string; query: string; displayBase: string } | null,
 		fuzzyQuery: string,
 		signal: AbortSignal,
 	): Promise<RankedPath[]> {
 		const entries = scopedQuery
-			? await this.getScopedEntries(scopedQuery, signal)
-			: await getFileIndex(this.basePath, this.fdPath);
+			? await getScopedEntries(this.basePath, this.fdPath, this.excludeDirs, scopedQuery, signal)
+			: await getFileIndex(this.basePath, this.fdPath, { excludeDirs: this.excludeDirs });
 		if (signal.aborted) return [];
 
 		const previous = this.lastRank;
@@ -319,10 +299,13 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 			const scopedQuery = await resolveScopedFuzzyQuery(this.basePath, query);
 			const fuzzyQuery = scopedQuery?.query ?? query;
 			let ranked = await this.rankIndex(scopedQuery, fuzzyQuery, options.signal);
-			// The cached index may predate the file the user means (a new file, a checkout): when nothing matched,
-			// rebuild it now (or join the running rebuild), wait once and rank again.
+			// The cached index may predate the file the user means (a new file, a checkout): when nothing matched inside
+			// the working directory, rebuild after the miss cooldown (or join a running rebuild), wait once and rank again.
+			const canRefreshBase = !scopedQuery || isInsideBasePath(this.basePath, scopedQuery.baseDir);
 			const refresh =
-				ranked.length === 0 && !options.signal.aborted ? refreshFileIndexNow(this.basePath, this.fdPath) : null;
+				ranked.length === 0 && canRefreshBase && !options.signal.aborted
+					? refreshFileIndexNow(this.basePath, this.fdPath, { excludeDirs: this.excludeDirs })
+					: null;
 			if (refresh) {
 				await refresh;
 				ranked = await this.rankIndex(scopedQuery, fuzzyQuery, options.signal);

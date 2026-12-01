@@ -504,8 +504,8 @@ describe("repainting the work clock", () => {
 		expect(frame()).toMatch(/in 30s\s*$/m);
 		const before = repaints();
 		vi.advanceTimersByTime(3_000);
-		// One repaint per second of the clock: no light spins, so nothing repaints faster.
-		expect(repaints()).toBe(before + 3_000 / MOTION.tickMs);
+		// Repaints on the running light's decoration ramp plus the one-second elapsed clock; stops once idle.
+		expect(repaints()).toBe(before + 3_000 / MOTION.spinnerMs + 3_000 / MOTION.tickMs);
 		expect(frame()).toMatch(/23s\s*$/m);
 		expect(frame()).toMatch(/in 27s\s*$/m);
 		work.set("bash", []);
@@ -589,8 +589,8 @@ describe("the motion clock and the minute clock share one subscription", () => {
 		motion.sync();
 		expect(motion.precise).toBe(true);
 		vi.advanceTimersByTime(1_000);
-		// A running row repaints once a second, for its clock: its light is still, so nothing repaints faster.
-		expect(repaints).toBe(1_000 / MOTION.tickMs);
+		// A running row repaints on the light ramp and the one-second clock.
+		expect(repaints).toBe(1_000 / MOTION.spinnerMs + 1_000 / MOTION.tickMs);
 		marks = [];
 		vi.advanceTimersByTime(1_000);
 		expect(motion.precise).toBe(false);

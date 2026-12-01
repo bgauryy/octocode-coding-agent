@@ -365,6 +365,7 @@ export class Agent {
 				await settleAbandonedTools(run.abandoned);
 			}
 		} finally {
+			if (run.abandoned.length > 0) await settleAbandonedTools(run.abandoned);
 			this.finishRun();
 		}
 	}

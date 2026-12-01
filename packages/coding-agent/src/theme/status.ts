@@ -1,6 +1,5 @@
 import {
 	animationClock,
-	breathe,
 	type Color,
 	GLYPH,
 	LIGHT_GLYPH,
@@ -22,29 +21,80 @@ export const STATE_COLOR = {
 	waiting: "warning",
 	done: "success",
 	failed: "error",
-	stopped: "warning",
+	stopped: "error",
 } as const satisfies Readonly<Record<UiState, ThemeColor>>;
 
 /**
  * The colour role of each state on the state light (the mark of tool, agent and work rows and of every activity
- * light): green while it works, yellow when it needs the user, quiet when done, red when it failed or was stopped, dim
- * when idle or queued. Green is only ever running, so a glance finds what is alive.
+ * light): green while it works and settled green when done, yellow when it needs the user, red when it failed or was
+ * stopped, grey when idle or queued.
  */
 export const LIGHT_COLOR = {
 	pending: "dim",
 	running: "success",
 	waiting: "warning",
-	done: "muted",
+	done: "success",
 	failed: "error",
 	stopped: "error",
 } as const satisfies Readonly<Record<UiState, ThemeColor>>;
 
+/** Steps of the running light's green ramp, and how far its brightest step sits from `success` toward the glow. */
+const RAMP_STEPS = 4;
+const RAMP_REACH = 0.55;
+
+/** What a surface needs to draw a state's light. */
+export interface LightOptions {
+	/** Frame time (default: the animation clock's frame time). */
+	now?: number;
+	/** When the state was entered: a `done` light settles from bright to its green once after it. */
+	since?: number;
+}
+
+/** One light as data: the glyph, its colour role, and how far toward the bright green it is drawn (0 = the role colour). */
+export interface Light {
+	glyph: string;
+	color: ThemeColor;
+	/** 0..1 along the green ramp: a running light steps through it; a fresh `done` light settles from 1 to 0. */
+	ramp: number;
+}
+
 /**
- * The state light: one still cell, the state's circle (`LIGHT_GLYPH`) in `LIGHT_COLOR`. It never moves: the one moving
- * indicator is the working line's loader.
+ * The one owner of a state's light. Every surface (footer, tool, agent and work rows, phase line, page badges) takes
+ * its glyph and colour from here. A running light's colour steps up a green ramp, one step per `MOTION.spinnerMs`, then
+ * starts over (reduced motion: solid `success`); a `done` light settles once over `MOTION.flashMs`. No light changes
+ * brightness up and down.
  */
-export function stillLight(theme: Pick<MarkTheme, "fg" | "getColorMode">, state: UiState): string {
-	return theme.fg(LIGHT_COLOR[state], LIGHT_GLYPH[state]);
+export function lightOf(state: UiState, options: LightOptions = {}): Light {
+	const base = { glyph: LIGHT_GLYPH[state], color: LIGHT_COLOR[state] };
+	if (animationClock.isReducedMotion()) return { ...base, ramp: 0 };
+	if (state === "running") {
+		const step = Math.floor((options.now ?? animationClock.frameTime()) / MOTION.spinnerMs) % RAMP_STEPS;
+		return { ...base, ramp: step / (RAMP_STEPS - 1) };
+	}
+	if (state === "done" && options.since !== undefined) {
+		const now = options.now ?? animationClock.decorationTime();
+		return { ...base, ramp: settle(now, options.since) };
+	}
+	return { ...base, ramp: 0 };
+}
+
+/** The bright end of the green ramp, the theme's `success` mixed toward it: lighter on a dark theme, deeper on a light one. */
+function brightGreen(theme: MarkTheme): Color {
+	return theme.appearance === "light" ? rgbColor(0, 150, 60) : rgbColor(150, 255, 170);
+}
+
+/** A state's light painted (`lightOf`) in `theme`; a theme without concrete colours draws the role colour. */
+export function stateLight(theme: MarkTheme, state: UiState, options: LightOptions = {}): string {
+	const { glyph, color, ramp } = lightOf(state, options);
+	return glow(theme, color, brightGreen(theme), ramp * RAMP_REACH, glyph);
+}
+
+/** Whether a light still moves: a running one on the clock, a fresh done one until it has settled. */
+export function lightMoves(state: UiState, options: LightOptions = {}): boolean {
+	if (animationClock.isReducedMotion()) return false;
+	if (state === "running") return true;
+	if (state !== "done" || options.since === undefined) return false;
+	return (options.now ?? Date.now()) - options.since < MOTION.flashMs;
 }
 
 /** The colour of an activity light's word: loud only when it asks for the user or reports a failure. */
@@ -64,7 +114,7 @@ export function activityMark(
 	shown: { state: UiState; label: string },
 	word = true,
 ): string {
-	const light = stillLight(theme, shown.state);
+	const light = stateLight(theme, shown.state);
 	return word ? `${light} ${activityWord(theme, shown)}` : light;
 }
 
@@ -96,7 +146,7 @@ export interface MarkOptions {
 	now?: number;
 	/** When the state was entered: a `done` mark glows briefly after it. */
 	since?: number;
-	/** Draw the state light (`stillLight`) instead of the state's outcome glyph. */
+	/** Draw the state light (`stateLight`) instead of the state's outcome glyph. */
 	light?: boolean;
 }
 
@@ -115,48 +165,26 @@ function glow(theme: MarkTheme, token: ThemeColor, toward: Color | undefined, am
 	return theme.style(text, { fg: mixColors(base, toward, Math.min(1, amount)) });
 }
 
-/** How long a waiting mark pulses (from its `since`) before it holds still. */
-const WAIT_PULSE_MS = 4_000;
-
 /**
- * The mark of `state`, painted. With `light` it is the still state light. Otherwise it is the state's outcome glyph:
- * `waiting` breathes between its colour and `dim`, a fresh `done` glows and settles, and every other state is still
- * (`running` is a full dot, never a spinner). In reduced motion every mark is its static glyph in its colour.
+ * The mark of `state`, painted. With `light` it is the state light. Otherwise it is the state's outcome glyph in its
+ * colour; a fresh `done` glows and settles once, every other state is still. In reduced motion every mark is its static
+ * glyph in its colour.
  */
 export function stateMark(theme: MarkTheme, state: UiState, options: MarkOptions = {}): string {
-	if (options.light) return stillLight(theme, state);
+	if (options.light) return stateLight(theme, state, options);
 	const color = STATE_COLOR[state];
-	if (animationClock.isReducedMotion()) return theme.fg(color, GLYPH[state]);
+	if (state !== "done" || animationClock.isReducedMotion()) return theme.fg(color, GLYPH[state]);
 	const now = options.now ?? animationClock.decorationTime();
-	switch (state) {
-		case "waiting":
-			if (options.since !== undefined && now - options.since >= WAIT_PULSE_MS) return theme.fg(color, GLYPH.waiting);
-			return glow(theme, color, concrete(theme, "dim"), 0.7 * breathe(now), GLYPH.waiting);
-		case "done": {
-			const left = options.since === undefined ? 0 : settle(now, options.since);
-			const light = theme.appearance === "light" ? concrete(theme, "text") : rgbColor(255, 255, 255);
-			return glow(theme, color, light, 0.65 * left, GLYPH.done);
-		}
-		default:
-			return theme.fg(color, GLYPH[state]);
-	}
+	const left = options.since === undefined ? 0 : settle(now, options.since);
+	return glow(theme, color, brightGreen(theme), RAMP_REACH * left, GLYPH.done);
 }
 
-/**
- * Whether an outcome mark in `state` still moves at `now` (a waiting pulse, a done flash): its owner subscribes to the
- * animation clock (`kind: "decor"`, every `MARK_FRAME_MS`) only while this holds, so a still screen writes nothing. A
- * state light never moves.
- */
+/** Whether an outcome mark in `state` still moves at `now` (a done flash): its owner subscribes to the clock only while it does. */
 export function markMoves(state: UiState, options: MarkOptions = {}): boolean {
-	if (options.light || animationClock.isReducedMotion()) return false;
-	// A modal can wait indefinitely: the pulse draws the eye for a few seconds, then the mark holds still.
-	if (state === "waiting")
-		return options.since === undefined || (options.now ?? Date.now()) - options.since < WAIT_PULSE_MS;
-	if (state !== "done" || options.since === undefined) return false;
-	return (options.now ?? Date.now()) - options.since < MOTION.flashMs;
+	return !options.light && lightMoves(state, options) && state === "done";
 }
 
-/** The frame interval of a moving outcome mark (pulse and flash). */
+/** The frame interval of a moving outcome mark (the flash). */
 export const MARK_FRAME_MS: number = MOTION.glowFrameMs;
 
 /** What `liveShimmer` needs from a theme: concrete colours and their colour mode. */

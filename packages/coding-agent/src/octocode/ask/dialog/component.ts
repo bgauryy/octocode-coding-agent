@@ -9,7 +9,6 @@ import {
 import type { Question, Reply } from "@octocodeai/octocode-contracts";
 import { ruleLine } from "../../../theme/dynamic-border.ts";
 import { fitHints, hintText } from "../../../theme/theme-tui-helpers.ts";
-import { Breath } from "./marks.ts";
 import { type AskAnswer, answerOf } from "./answers.ts";
 import { renderReview, tabsLine } from "./tabs.ts";
 import { questionView } from "./view.ts";
@@ -45,8 +44,6 @@ export class AskDialog {
 	/** A confirmation's expiry: shown as a countdown that no key stops; when it ends every question times out. */
 	private readonly expiry: { countdown: Countdown; label: string } | undefined;
 	private readonly onAbort = () => this.finish();
-	/** The unanswered tabs' `◇` breathes while any question waits. */
-	private readonly breath = new Breath(() => this.repaint());
 
 	readonly theme: DialogTheme;
 	private readonly questions: readonly Question[];
@@ -80,7 +77,6 @@ export class AskDialog {
 		if (seconds !== undefined) this.countdown = new Countdown(seconds, this.repaint, this.expire);
 		if (expiry)
 			this.expiry = { countdown: new Countdown(expiry.seconds, this.repaint, this.timeOut), label: expiry.label };
-		this.breath.sync(this.isMulti);
 		this.typing = questions[0]?.type === "text";
 		editor.onSubmit = (value) => this.submitTyped(value);
 		// The run was aborted (e.g. the user interrupted the agent) while the dialog was open.
@@ -108,7 +104,6 @@ export class AskDialog {
 		this.signal?.removeEventListener("abort", this.onAbort);
 		this.countdown?.stop();
 		this.expiry?.countdown.stop();
-		this.breath.dispose();
 	}
 
 	/** A remote client started answering: the same hand-over to the person as a key press, so nothing is auto-taken. */
@@ -133,7 +128,6 @@ export class AskDialog {
 	};
 
 	private refresh(): void {
-		this.breath.sync(this.isMulti && this.answers.size < this.questions.length);
 		this.repaint();
 	}
 

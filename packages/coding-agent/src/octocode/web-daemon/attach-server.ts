@@ -1,4 +1,3 @@
-import { sessionCommand } from "../workspace/terminal-commands.ts";
 import { randomBytes } from "node:crypto";
 import { sameSecret } from "@octocodeai/octocode-common/env";
 import net, { type AddressInfo } from "node:net";
@@ -11,24 +10,22 @@ import {
 	AttachRequestSchema,
 	type AttachEvent,
 	type AttachRecord,
-	type AttachRequest,
 	type AttachResponse,
-	type AttachToolStates,
 } from "@octocodeai/octocode-contracts/daemon";
-import {
-	APPLICATION_PROTOCOL_VERSION,
-	type ApplicationConnection,
-	type ApplicationFrame,
-} from "@octocodeai/octocode-contracts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { processStartTime } from "../shared/process.ts";
-import { redactSecrets } from "@octocodeai/octocode-common/sanitize";
-import type { RevisedWorkspace } from "../workspace/revision.ts";
 import { LineReader } from "@octocodeai/octocode-common/line-splitter";
-import { parseAnchor } from "@octocodeai/octocode-contracts/evidence";
-import { readEvidence } from "../archive/evidence.ts";
+import {
+	answerAttachRequest,
+	attachCapabilities,
+	attachFailure,
+	type AttachPeer,
+	type AttachSource,
+} from "./attach-server-dispatch.ts";
 import { attachRecordPath, webDaemonPaths } from "./paths.ts";
 import { removeRecord, sweepAttachRecords, writeAttachRecord } from "./records.ts";
+
+export type { AttachSource } from "./attach-server-dispatch.ts";
 
 /** A peer that has not said hello by now is dropped: unauthenticated sockets are cheap for a stranger to open. */
 const HELLO_TIMEOUT_MS = 2000;
@@ -36,157 +33,11 @@ const HELLO_TIMEOUT_MS = 2000;
 const MAX_CONNECTIONS = 8;
 /** Sockets waiting for their hello; when full the oldest is dropped, so a stranger cannot keep the daemon out. */
 const MAX_PENDING = 16;
-const MAX_STREAMS = 32;
-
-export interface AttachSource {
-	sessionId: string;
-	cwd: string;
-	repo: AttachRecord["repo"];
-	/** The session's workspace connection (application port, snapshot, commands and change subscription). */
-	workspace: RevisedWorkspace;
-	/** What this session declares of each tool, for the Tools panel of its page; absent: the session cannot say. */
-	tools?: () => AttachToolStates;
-	/** Repaints what the session shows of its board (the footer counts) after the daemon changed the board. */
-	boardChanged?: () => void;
-}
 
 export interface AttachEndpoint {
 	readonly sessionId: string;
 	readonly port: number;
 	close(): Promise<void>;
-}
-
-/** Everything a request needs from the daemon's connection, so the handler stays a plain function of the session. */
-interface Peer {
-	streams: Map<string, ApplicationConnection>;
-	unsubscribe?: () => void;
-	unsubscribeProfiler?: () => void;
-	/** Writes one line; false when an unsolicited event would pass the event cap (nothing is written then). */
-	send(message: AttachResponse | AttachEvent): boolean;
-}
-
-function failure(id: string, code: string, message: string): AttachResponse {
-	return { id, ok: false, error: { code, message: redactSecrets(message).slice(0, 2000) } };
-}
-
-function startStream(source: AttachSource, peer: Peer, streamId: string, cursor: unknown): void {
-	const application = source.workspace.application;
-	if (!application) throw new Error("Application controls are unavailable in this session.");
-	if (peer.streams.has(streamId) || peer.streams.size >= MAX_STREAMS) throw new Error("Too many open streams.");
-	const connection = application.connect({ sessionId: source.sessionId, cursor: cursor as never });
-	peer.streams.set(streamId, connection);
-	// The answer goes out first; frames follow after it.
-	const forward = async () => {
-		// The last cursor a frame carried: a resync names where the stream stood, not an empty position.
-		let last: ApplicationFrame["cursor"] | undefined;
-		try {
-			for await (const frame of connection) {
-				if (peer.streams.get(streamId) !== connection) break;
-				last = (frame as { cursor?: ApplicationFrame["cursor"] }).cursor ?? last;
-				if (peer.send({ event: "application.frame", streamId, frame })) continue;
-				// A frame over the event cap is never sent: the stream resynchronizes instead, and no other stream is touched.
-				const cursor = last ?? { sessionId: source.sessionId, epoch: "", sequence: 0 };
-				peer.send({
-					event: "application.frame",
-					streamId,
-					frame: {
-						protocolVersion: APPLICATION_PROTOCOL_VERSION,
-						cursor,
-						at: Date.now(),
-						type: "resync",
-						reason: "overflow",
-					},
-				});
-				break;
-			}
-		} catch {
-			// The stream ends; the daemon's tab reconnects and resynchronizes.
-		} finally {
-			if (peer.streams.get(streamId) === connection) {
-				peer.streams.delete(streamId);
-				connection.close();
-				peer.send({ event: "application.end", streamId });
-			}
-		}
-	};
-	setImmediate(() => void forward());
-}
-
-async function answer(source: AttachSource, peer: Peer, request: AttachRequest): Promise<unknown> {
-	const { workspace } = source;
-	switch (request.method) {
-		case "attach.hello":
-			return undefined;
-		case "application.connect":
-			return startStream(source, peer, request.params.streamId, request.params.cursor);
-		case "application.disconnect": {
-			const connection = peer.streams.get(request.params.streamId);
-			peer.streams.delete(request.params.streamId);
-			connection?.close();
-			return undefined;
-		}
-		case "application.execute":
-			if (!workspace.application) throw new Error("Application controls are unavailable in this session.");
-			return workspace.application.execute(request.params.command);
-		case "application.readAsset":
-			return workspace.application?.readAsset?.(request.params.id, source.sessionId);
-		case "application.history":
-			if (!workspace.application?.history) throw new Error("History is unavailable in this session.");
-			return workspace.application.history({ ...request.params, sessionId: source.sessionId });
-		case "application.evidence": {
-			const anchor = parseAnchor(request.params.anchor);
-			if (!anchor) throw new Error("Not a source anchor.");
-			return readEvidence(source.cwd, anchor, { cursor: request.params.cursor });
-		}
-		case "workspace.snapshot":
-			return workspace.snapshot();
-		case "workspace.revision":
-			return workspace.revision?.() ?? null;
-		case "workspace.subscribe":
-			peer.unsubscribe ??= workspace.subscribe(() => peer.send({ event: "workspace.changed" }));
-			return undefined;
-		case "profiler.agents":
-			if (!workspace.profiler) throw new Error("The profiler is unavailable in this session.");
-			return workspace.profiler.agents();
-		case "profiler.requests":
-			if (!workspace.profiler) throw new Error("The profiler is unavailable in this session.");
-			return workspace.profiler.requests(request.params.agentId, request.params.after, request.params.detail) ?? null;
-		case "profiler.timeline":
-		case "profiler.insights":
-		case "profiler.trace": {
-			if (!workspace.profiler) throw new Error("The profiler is unavailable in this session.");
-			if (request.method === "profiler.insights") return workspace.profiler.insights();
-			if (request.method === "profiler.trace") return workspace.profiler.trace();
-			return workspace.profiler.timeline(request.params.since);
-		}
-		case "profiler.messages":
-			if (!workspace.profiler) throw new Error("The profiler is unavailable in this session.");
-			return workspace.profiler.messages(request.params.limit, request.params.before);
-		case "profiler.transcript":
-			if (!workspace.profiler) throw new Error("The profiler is unavailable in this session.");
-			return (
-				workspace.profiler.transcript(request.params.agentId, request.params.entry, request.params.sessionId) ?? null
-			);
-		case "profiler.subscribe":
-			peer.unsubscribeProfiler ??= workspace.profiler?.subscribe((data) =>
-				peer.send({ event: "profiler.update", data }),
-			);
-			return undefined;
-		case "profiler.unsubscribe":
-			peer.unsubscribeProfiler?.();
-			peer.unsubscribeProfiler = undefined;
-			return undefined;
-		case "workspace.execute":
-			return workspace.execute(request.params.command);
-		case "session.commands":
-			return sessionCommand(source.sessionId, request.params);
-		case "session.tools":
-			if (!source.tools) throw new Error("Tool states are unavailable in this session.");
-			return source.tools();
-		case "backlog.changed":
-			source.boardChanged?.();
-			return undefined;
-	}
 }
 
 /**
@@ -202,7 +53,7 @@ export async function startAttachServer(
 	const token = randomBytes(32).toString("hex");
 	interface Entry {
 		socket: net.Socket;
-		peer: Peer;
+		peer: AttachPeer;
 	}
 	const peers = new Set<Entry>();
 	const pending = new Set<Entry>();
@@ -220,7 +71,7 @@ export async function startAttachServer(
 			else socket.write(line);
 			return true;
 		};
-		const peer: Peer = { streams: new Map(), send };
+		const peer: AttachPeer = { streams: new Map(), send };
 		const entry: Entry = { socket, peer };
 		if (pending.size >= MAX_PENDING) {
 			const oldest = pending.values().next().value;
@@ -233,7 +84,7 @@ export async function startAttachServer(
 		const timeout = setTimeout(() => socket.destroy(), HELLO_TIMEOUT_MS);
 		timeout.unref();
 		const refuse = (id: string, code: string, message: string) => {
-			send(failure(id, code, message));
+			send(attachFailure(id, code, message));
 			socket.end();
 		};
 		const handle = (line: string) => {
@@ -267,21 +118,17 @@ export async function startAttachServer(
 					result: {
 						sessionId: source.sessionId,
 						protocolVersion: ATTACH_PROTOCOL_VERSION,
-						capabilities: [
-							...(source.workspace.application ? ["application"] : []),
-							"workspace",
-							...(source.workspace.profiler ? ["profiler"] : []),
-							...(source.tools ? ["tools"] : []),
-						],
+						capabilities: attachCapabilities(source),
 					},
 				});
 				return;
 			}
-			if (!Value.Check(AttachRequestSchema, raw)) return void send(failure(id, "invalid", "Invalid attach request."));
+			if (!Value.Check(AttachRequestSchema, raw))
+				return void send(attachFailure(id, "invalid", "Invalid attach request."));
 			const request = raw;
-			void answer(source, peer, request).then(
+			void answerAttachRequest(source, peer, request).then(
 				(result) => send({ id: request.id, ok: true, ...(result === undefined ? {} : { result }) }),
-				(error: unknown) => send(failure(request.id, "failed", errorMessage(error))),
+				(error: unknown) => send(attachFailure(request.id, "failed", errorMessage(error))),
 			);
 		};
 		const reader = new LineReader(
@@ -308,6 +155,7 @@ export async function startAttachServer(
 			pending.delete(entry);
 			peer.unsubscribe?.();
 			peer.unsubscribeProfiler?.();
+			peer.unsubscribeWatch?.();
 			for (const connection of peer.streams.values()) connection.close();
 			peer.streams.clear();
 		});

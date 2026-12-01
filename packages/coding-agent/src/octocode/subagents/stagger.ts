@@ -15,6 +15,8 @@ import { resolveCacheRetention } from "@octocodeai/octocode-ai/utils/cache-polic
 
 /** When a child's own cache lifetime is unknown: shorter than the shortest provider lifetime (5 minutes). */
 const WARM_FOR_MS = 240_000;
+/** Longest a follower waits for a cold leader's first reply before sending on its own, so a pre-stream leader stall cannot freeze slots. */
+export const STAGGER_MAX_WAIT_MS = 20_000;
 
 const cancelled = () => new Error("Subagent cancelled");
 
@@ -36,20 +38,38 @@ export interface StaggerTurn {
 	lost: () => void;
 }
 
-/** Resolves when `promise` does; rejects with a cancellation when either signal aborts. */
-function waitFor(promise: Promise<void>, signal: AbortSignal | undefined, ended: AbortSignal): Promise<void> {
+/** Resolves with `"released"` when `promise` settles or `"timeout"` after `timeoutMs`; rejects with cancellation on abort. */
+function waitFor(
+	promise: Promise<void>,
+	signal: AbortSignal | undefined,
+	ended: AbortSignal,
+	timeoutMs?: number,
+): Promise<"released" | "timeout"> {
 	return new Promise((resolve, reject) => {
-		const onAbort = () => {
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const cleanup = () => {
+			if (timer) clearTimeout(timer);
 			signal?.removeEventListener("abort", onAbort);
 			ended.removeEventListener("abort", onAbort);
+		};
+		const onAbort = () => {
+			cleanup();
 			reject(cancelled());
 		};
 		signal?.addEventListener("abort", onAbort, { once: true });
 		ended.addEventListener("abort", onAbort, { once: true });
+		if (timeoutMs !== undefined) {
+			timer = setTimeout(
+				() => {
+					cleanup();
+					resolve("timeout");
+				},
+				Math.max(0, timeoutMs),
+			);
+		}
 		void promise.then(() => {
-			signal?.removeEventListener("abort", onAbort);
-			ended.removeEventListener("abort", onAbort);
-			resolve();
+			cleanup();
+			resolve("released");
 		});
 	});
 }
@@ -79,10 +99,16 @@ export class PrefixStagger {
 
 	private readonly warmForMs: number;
 	private readonly now: () => number;
+	private readonly maxWaitMs: number | undefined;
 
-	constructor(warmForMs = WARM_FOR_MS, now: () => number = Date.now) {
+	constructor(
+		warmForMs = WARM_FOR_MS,
+		now: () => number = Date.now,
+		maxWaitMs: number | undefined = STAGGER_MAX_WAIT_MS,
+	) {
 		this.warmForMs = warmForMs;
 		this.now = now;
+		this.maxWaitMs = maxWaitMs;
 	}
 
 	/**
@@ -118,15 +144,18 @@ export class PrefixStagger {
 			mine = undefined;
 		};
 		const ready = async () => {
+			const deadline = this.maxWaitMs !== undefined ? this.now() + this.maxWaitMs : undefined;
 			for (;;) {
 				if (signal?.aborted || ended.signal.aborted) throw cancelled();
 				if (mine || isWarm()) return;
+				const remaining = deadline !== undefined ? deadline - this.now() : undefined;
+				if (remaining !== undefined && remaining <= 0) return;
 				const leader = this.leaders.get(key);
 				if (!leader) {
 					mine = this.lead(key);
 					return;
 				}
-				await waitFor(leader.released, signal, ended.signal);
+				if ((await waitFor(leader.released, signal, ended.signal, remaining)) === "timeout") return;
 			}
 		};
 		try {

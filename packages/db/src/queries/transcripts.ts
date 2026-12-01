@@ -1,4 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
+import { allRows, num } from "../rows.ts";
+import { keptStatement } from "../statements.ts";
 import { indexEntries } from "./transcript-search.ts";
 
 /**
@@ -16,28 +18,27 @@ interface TranscriptStamp {
 
 /** The saved stamp of a transcript; `file_binding` is `ino:birth`. */
 export function stamp(db: DatabaseSync, sessionId: string): TranscriptStamp | undefined {
-	return db
-		.prepare("SELECT file,byte_size,mtime,file_binding FROM session_transcripts WHERE session_id=?")
-		.get(sessionId) as TranscriptStamp | undefined;
+	return keptStatement(db, "SELECT file,byte_size,mtime,file_binding FROM session_transcripts WHERE session_id=?").get(
+		sessionId,
+	) as TranscriptStamp | undefined;
 }
 
 /** The session whose transcript is this exact path, including transcripts stored outside its checkout. */
 export function fileOwner(db: DatabaseSync, file: string): string | undefined {
-	const row = db.prepare("SELECT session_id FROM session_transcripts WHERE file=?").get(file);
+	const row = keptStatement(db, "SELECT session_id FROM session_transcripts WHERE file=?").get(file);
 	return row ? String(row.session_id) : undefined;
 }
 
 /** The ids of a transcript's stored entries of `type`, in file order. */
 export function entryIds(db: DatabaseSync, sessionId: string, type: string): string[] {
-	return db
-		.prepare("SELECT entry_id FROM session_entries WHERE session_id=? AND type=? ORDER BY position")
+	return keptStatement(db, "SELECT entry_id FROM session_entries WHERE session_id=? AND type=? ORDER BY position")
 		.all(sessionId, type)
 		.map((row) => String(row.entry_id));
 }
 
 /** Whether a transcript of `sessionId` is stored. */
 export function has(db: DatabaseSync, sessionId: string): boolean {
-	return db.prepare("SELECT 1 FROM session_transcripts WHERE session_id=?").get(sessionId) !== undefined;
+	return keptStatement(db, "SELECT 1 FROM session_transcripts WHERE session_id=?").get(sessionId) !== undefined;
 }
 
 /**
@@ -70,11 +71,12 @@ export function writeStamp(
 	stamp: SavedStamp,
 	previousFile?: string,
 ): void {
-	const result = db
-		.prepare(`INSERT INTO session_transcripts(session_id,file,header,byte_size,mtime,file_binding) VALUES (?,?,?,?,?,?)
+	const result = keptStatement(
+		db,
+		`INSERT INTO session_transcripts(session_id,file,header,byte_size,mtime,file_binding) VALUES (?,?,?,?,?,?)
 		ON CONFLICT(session_id) DO UPDATE SET file=excluded.file,header=excluded.header,
-		byte_size=excluded.byte_size,mtime=excluded.mtime,file_binding=excluded.file_binding WHERE session_transcripts.file=?`)
-		.run(sessionId, file, header, stamp.size, stamp.mtime, stamp.binding, previousFile ?? null);
+		byte_size=excluded.byte_size,mtime=excluded.mtime,file_binding=excluded.file_binding WHERE session_transcripts.file=?`,
+	).run(sessionId, file, header, stamp.size, stamp.mtime, stamp.binding, previousFile ?? null);
 	if (!result.changes) throw new Error("Another transcript claimed this session ID");
 }
 
@@ -85,7 +87,8 @@ export function insertEntries(
 	rows: readonly { position: number; record: EntryRow }[],
 ): void {
 	if (rows.length === 0) return;
-	const insert = db.prepare(
+	const insert = keptStatement(
+		db,
 		"INSERT INTO session_entries(session_id,position,entry_id,parent_id,type,data) VALUES (?,?,?,?,?,?)",
 	);
 	for (const { position, record } of rows)
@@ -99,7 +102,7 @@ export function insertEntries(
 
 /** Delete the stored entries from position `from` on. */
 export function deleteEntriesFrom(db: DatabaseSync, sessionId: string, from: number): void {
-	db.prepare("DELETE FROM session_entries WHERE session_id=? AND position>=?").run(sessionId, from);
+	keptStatement(db, "DELETE FROM session_entries WHERE session_id=? AND position>=?").run(sessionId, from);
 }
 
 /**
@@ -157,11 +160,12 @@ export function storedPrefix(
 
 /** How many entries a transcript stores, the highest position and the id of the entry there. */
 function storedRange(db: DatabaseSync, sessionId: string): { n: number; last: number | null; lastId: string | null } {
-	return db
-		.prepare(`SELECT COUNT(*) AS n, MAX(position) AS last,
+	return keptStatement(
+		db,
+		`SELECT COUNT(*) AS n, MAX(position) AS last,
 		(SELECT entry_id FROM session_entries WHERE session_id=?1 ORDER BY position DESC LIMIT 1) AS lastId
-		FROM session_entries WHERE session_id=?1`)
-		.get(sessionId) as { n: number; last: number | null; lastId: string | null };
+		FROM session_entries WHERE session_id=?1`,
+	).get(sessionId) as { n: number; last: number | null; lastId: string | null };
 }
 
 /**
@@ -231,7 +235,10 @@ export function records(db: DatabaseSync, sessionId: string): string[] {
 
 /** The stored line of the entry `entryId` of a transcript (indexed by session and entry id), or undefined. */
 export function entry(db: DatabaseSync, sessionId: string, entryId: string): string | undefined {
-	const row = db.prepare("SELECT data FROM session_entries WHERE session_id=? AND entry_id=?").get(sessionId, entryId);
+	const row = keptStatement(db, "SELECT data FROM session_entries WHERE session_id=? AND entry_id=?").get(
+		sessionId,
+		entryId,
+	);
 	return row ? String(row.data) : undefined;
 }
 
@@ -239,6 +246,68 @@ export function entry(db: DatabaseSync, sessionId: string, entryId: string): str
 export function* entries(db: DatabaseSync, sessionId: string): Generator<string> {
 	const rows = db.prepare("SELECT data FROM session_entries WHERE session_id=? ORDER BY position").iterate(sessionId);
 	for (const row of rows) yield String(row.data);
+}
+
+/**
+ * A finalized page of entries after `afterPosition` (`-1` starts at 0), so async callers yield between pages without
+ * holding an active SQLite cursor across `await`.
+ */
+export function entriesPage(
+	db: DatabaseSync,
+	sessionId: string,
+	afterPosition = -1,
+	limit = 128,
+): Array<{ position: number; data: string }> {
+	return allRows<{ position: number; data: string }>(
+		keptStatement(
+			db,
+			"SELECT position, data FROM session_entries WHERE session_id=? AND position>? ORDER BY position LIMIT ?",
+		),
+		sessionId,
+		afterPosition,
+		limit,
+	).map((row) => ({ position: num(row.position), data: String(row.data) }));
+}
+
+/**
+ * A finalized page of message entries excluding `toolResult` blobs in SQL (`substr(data,1,400)` stays on the B-tree leaf
+ * without reading multi-MB overflow pages), for vector passage collection.
+ */
+export function userAssistantEntriesPage(
+	db: DatabaseSync,
+	sessionId: string,
+	afterPosition = -1,
+	limit = 128,
+): Array<{ position: number; data: string }> {
+	return allRows<{ position: number; data: string }>(
+		keptStatement(
+			db,
+			`SELECT position, data FROM session_entries
+			 WHERE session_id=? AND position>? AND type='message' AND substr(data,1,400) NOT LIKE '%"role":"toolResult"%'
+			 ORDER BY position LIMIT ?`,
+		),
+		sessionId,
+		afterPosition,
+		limit,
+	).map((row) => ({ position: num(row.position), data: String(row.data) }));
+}
+
+/** Change watermark (`byte_size:mtime:file_binding:count:max_position`) of each stored session in `sessionIds`, in one query. */
+export function sessionWatermarks(db: DatabaseSync, sessionIds: readonly string[]): Map<string, string> {
+	if (sessionIds.length === 0) return new Map();
+	const rows = allRows<{ session_id: string; mark: string }>(
+		keptStatement(
+			db,
+			`SELECT t.session_id,
+				t.byte_size || ':' || t.mtime || ':' || t.file_binding || ':' ||
+				(SELECT COUNT(*) FROM session_entries e WHERE e.session_id = t.session_id) || ':' ||
+				COALESCE((SELECT MAX(e.position) FROM session_entries e WHERE e.session_id = t.session_id), -1) AS mark
+			 FROM session_transcripts t
+			 WHERE t.session_id IN (SELECT value FROM json_each(?))`,
+		),
+		JSON.stringify([...new Set(sessionIds)]),
+	);
+	return new Map(rows.map((row) => [String(row.session_id), String(row.mark)]));
 }
 
 /** The header of every stored transcript: an offline report over all sessions reads each session's start and directory here. */
@@ -260,7 +329,7 @@ export function* scan(db: DatabaseSync, types: readonly string[]): Generator<{ s
 
 /** Explicit transcript deletion (the workspace catalog and independently retained summaries survive it). */
 export function removeFile(db: DatabaseSync, file: string, sessionId: string): void {
-	db.prepare("DELETE FROM session_transcripts WHERE file=? AND session_id=?").run(file, sessionId);
+	keptStatement(db, "DELETE FROM session_transcripts WHERE file=? AND session_id=?").run(file, sessionId);
 }
 
 /** Rows `erase` and `expire` removed: transcripts and their entries. */

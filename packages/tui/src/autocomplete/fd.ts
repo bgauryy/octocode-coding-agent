@@ -31,6 +31,36 @@ function buildFdPathQuery(query: string): string {
 	return pattern;
 }
 
+export interface FdWalkOptions {
+	maxDepth?: number;
+	follow?: boolean;
+	excludeDirs?: readonly string[];
+}
+
+export function normalizeExcludedDirs(excludeDirs?: readonly string[]): string[] {
+	const dirs = new Set<string>([".git"]);
+	for (const entry of excludeDirs ?? []) {
+		const trimmed = toDisplayPath(entry).replace(/^\/+|\/+$/g, "");
+		if (trimmed) dirs.add(trimmed);
+	}
+	return [...dirs];
+}
+
+export function isExcludedPath(path: string, excludedDirs: readonly string[]): boolean {
+	for (const dir of excludedDirs) {
+		if (path === dir || path.startsWith(`${dir}/`) || path.endsWith(`/${dir}`) || path.includes(`/${dir}/`)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+function appendExcludeArgs(args: string[], excludedDirs: readonly string[]): void {
+	for (const dir of excludedDirs) {
+		args.push("--exclude", dir, "--exclude", `${dir}/*`, "--exclude", `${dir}/**`);
+	}
+}
+
 // Use fd to walk directory tree (fast, respects .gitignore)
 export async function walkDirectoryWithFd(
 	baseDir: string,
@@ -38,8 +68,10 @@ export async function walkDirectoryWithFd(
 	query: string,
 	maxResults: number,
 	signal: AbortSignal,
-	maxDepth?: number,
+	options?: number | FdWalkOptions,
 ): Promise<Array<{ path: string; isDirectory: boolean }>> {
+	const resolved: FdWalkOptions = typeof options === "number" ? { maxDepth: options } : (options ?? {});
+	const excludedDirs = normalizeExcludedDirs(resolved.excludeDirs);
 	const args = [
 		"--base-directory",
 		baseDir,
@@ -49,18 +81,15 @@ export async function walkDirectoryWithFd(
 		"f",
 		"--type",
 		"d",
-		"--follow",
 		"--hidden",
-		"--exclude",
-		".git",
-		"--exclude",
-		".git/*",
-		"--exclude",
-		".git/**",
 	];
+	if (resolved.follow !== false) {
+		args.push("--follow");
+	}
+	appendExcludeArgs(args, excludedDirs);
 
-	if (maxDepth !== undefined) {
-		args.push("--max-depth", String(maxDepth));
+	if (resolved.maxDepth !== undefined) {
+		args.push("--max-depth", String(resolved.maxDepth));
 	}
 
 	if (toDisplayPath(query).includes("/")) {
@@ -117,7 +146,7 @@ export async function walkDirectoryWithFd(
 				const displayLine = toDisplayPath(line);
 				const hasTrailingSeparator = displayLine.endsWith("/");
 				const normalizedPath = hasTrailingSeparator ? displayLine.slice(0, -1) : displayLine;
-				if (normalizedPath === ".git" || normalizedPath.startsWith(".git/") || normalizedPath.includes("/.git/")) {
+				if (isExcludedPath(normalizedPath, excludedDirs)) {
 					continue;
 				}
 				// Paths with control characters would write their escapes to the terminal as suggestion labels.
@@ -151,28 +180,13 @@ export function streamFdEntries(
 	cap: number,
 	signal: AbortSignal,
 	onEntries: (entries: FdListEntry[]) => void,
+	excludeDirs?: readonly string[],
 ): Promise<{ ok: boolean; truncated: boolean }> {
+	const excludedDirs = normalizeExcludedDirs(excludeDirs);
+	const args = ["--base-directory", baseDir, "--type", "f", "--type", "d", "--follow", "--hidden"];
+	appendExcludeArgs(args, excludedDirs);
 	return new Promise((resolve) => {
-		const child = spawn(
-			fdPath,
-			[
-				"--base-directory",
-				baseDir,
-				"--type",
-				"f",
-				"--type",
-				"d",
-				"--follow",
-				"--hidden",
-				"--exclude",
-				".git",
-				"--exclude",
-				".git/*",
-				"--exclude",
-				".git/**",
-			],
-			{ stdio: ["ignore", "pipe", "ignore"] },
-		);
+		const child = spawn(fdPath, args, { stdio: ["ignore", "pipe", "ignore"] });
 		let pending = "";
 		let delivered = 0;
 		let truncated = false;
@@ -198,7 +212,7 @@ export function streamFdEntries(
 				const display = toDisplayPath(line);
 				const isDirectory = display.endsWith("/");
 				const path = isDirectory ? display.slice(0, -1) : display;
-				if (!path || path === ".git" || path.startsWith(".git/") || path.includes("/.git/")) continue;
+				if (!path || isExcludedPath(path, excludedDirs)) continue;
 				// Paths with control characters would write their escapes to the terminal as suggestion labels.
 				if (hasControlCharacter(path)) continue;
 				batch.push({ path, isDirectory });

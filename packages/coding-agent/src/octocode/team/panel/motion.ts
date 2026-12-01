@@ -10,12 +10,15 @@ export interface Moving {
 const COARSE_SLOP_MS = 1000;
 
 /**
- * Repaints the panel on the animation clock once a second while one of its rows runs: the rows' clocks count seconds,
- * a working agent's light alternates (`agentLightColor`) and a child's new row is found. Nothing ticks faster. Once no row runs the
- * subscription ends, so an idle panel writes nothing.
+ * Repaints the panel on the animation clock once a second while one of its rows runs: the rows' clocks count seconds
+ * and a child's new row is found. A running row's light steps up its green ramp (`stateLight`) on a decoration tick
+ * every `MOTION.spinnerMs`, which reduced motion drops. Once no row runs both subscriptions end, so an idle panel writes
+ * nothing.
  */
 export class PanelMotion {
 	private stop: (() => void) | undefined;
+	/** The decoration tick of a running light. */
+	private stopLight: (() => void) | undefined;
 	private everyMs = 0;
 	private fine = false;
 	/** When the coarse tick is due: a later sync keeps it unless the wanted minute boundary moved. */
@@ -49,6 +52,8 @@ export class PanelMotion {
 		const fineMs = this.marks(now).some((mark) => mark.state === "running") ? MOTION.tickMs : 0;
 		const everyMs = fineMs > 0 ? fineMs : (this.coarse?.(now) ?? 0);
 		const fine = fineMs > 0;
+		if (fine) this.stopLight ??= animationClock.subscribe(this.repaint, { everyMs: MOTION.spinnerMs, kind: "decor" });
+		else this.releaseLight();
 		// A coarse tick still ahead is kept unless the boundary moved earlier (an older row appeared): a sync right at the
 		// boundary must not push the tick a minute out. The tick itself always re-aims at the next boundary.
 		const kept = fine
@@ -75,7 +80,13 @@ export class PanelMotion {
 		);
 	}
 
+	private releaseLight(): void {
+		this.stopLight?.();
+		this.stopLight = undefined;
+	}
+
 	dispose(): void {
+		this.releaseLight();
 		this.stop?.();
 		this.stop = undefined;
 		this.everyMs = 0;

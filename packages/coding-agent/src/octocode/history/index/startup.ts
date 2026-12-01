@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { compactions, transcriptSearch } from "../../../../../db/src/api.ts";
-import { sharedAgentDb } from "../../../storage/database.ts";
+import { compactions, transcriptSearch, writerErrorKind } from "../../../../../db/src/api.ts";
+import { sharedAgentDb, sharedTranscriptWriter } from "../../../storage/database.ts";
 import { historyFiles, historyScope } from "../transcripts.ts";
 import { backfillVectors } from "../vectors/backfill.ts";
 import { syncArchiveIndex } from "./client.ts";
@@ -15,16 +15,23 @@ const REPAIR_MAX_STEPS = 2_000;
 
 /**
  * Brings the transcript and summary indexes of the mirror level with what is stored: the summary index is made and
- * filled, the transcript index made and its older entries filed in short steps that yield between them. Every
- * session's entries are filed (the index holds all, searches narrow by the searching workspace's sessions), so this
- * serves every workspace and widens no search. A mirror already level costs a few point reads.
+ * filled, the transcript index made and its older entries filed in short steps that run on the mirror writer thread
+ * (falling back to this thread only when the writer is unavailable). Every session's entries are filed (the index holds
+ * all, searches narrow by the searching workspace's sessions), so this serves every workspace and widens no search.
  */
 export async function repairRecallIndexes(signal?: AbortSignal): Promise<void> {
-	const db = sharedAgentDb().mirror.db;
-	compactions.ensureIndex(db);
 	for (let step = 0; step < REPAIR_MAX_STEPS; step++) {
 		signal?.throwIfAborted();
-		if (transcriptSearch.repair(db, REPAIR_STEP_MS)) return;
+		let done = false;
+		try {
+			done = (await sharedTranscriptWriter().submit({ kind: "repair-search", budgetMs: REPAIR_STEP_MS })) === "current";
+		} catch (error) {
+			if (writerErrorKind(error) !== "unavailable") throw error;
+			const db = sharedAgentDb().mirror.db;
+			compactions.ensureIndex(db);
+			done = transcriptSearch.repair(db, REPAIR_STEP_MS);
+		}
+		if (done) return;
 		await sleep(REPAIR_PAUSE_MS, undefined, { ref: false });
 	}
 }

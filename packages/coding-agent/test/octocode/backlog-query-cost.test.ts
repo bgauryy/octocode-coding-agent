@@ -3,8 +3,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { sessionLinks, closeSharedAgentDb } from "../../../db/src/api.ts";
+import { sessionLinks, sessions, closeSharedAgentDb } from "../../../db/src/api.ts";
 import { sharedAgentDb } from "../../src/storage/database.ts";
+import * as exportSecrets from "../../src/octocode/backlog/export-secrets.ts";
+import { backlogSnapshot } from "../../src/octocode/backlog/snapshot.ts";
 
 let tmp: string;
 let savedDb: string | undefined;
@@ -216,5 +218,96 @@ describe("session links use an index (Q4)", () => {
 		expect(sessionLinks.heldItem(db, 1, "held")).toEqual(["session-a"]);
 		expect(sessionLinks.heldItem(db, 1).sort()).toEqual(["session-a", "session-b"]);
 		expect(sessionLinks.linksOf(db, ["session-a"]).get("session-a")?.items).toEqual([1]);
+	});
+});
+
+describe("backlogSnapshot bulk reads and secret memo (DB-C2)", () => {
+	it("loads a large board in O(1) SQL queries and memoizes secret scans across ticks", () => {
+		const buildBoard = (repo: string, count: number) => {
+			const store = fixtureBacklog(() => sharedAgentDb(), repo);
+			const db = sharedAgentDb();
+			sessions.start(db.db, `holder-${repo}`, process.ppid, null, null);
+			store.add({ ...base, title: "root epic", state: "todo", type: "epic" });
+			for (let i = 2; i <= count; i += 1) {
+				store.add({
+					...base,
+					title: `work ${i}`,
+					state: "todo",
+					parentId: i % 3 === 0 ? "B1" : undefined,
+					from: i > 2 && i % 4 === 0 ? "B2" : undefined,
+				});
+				if (i % 5 === 0) store.update(`B${i}`, { state: "ongoing", note: `note ${i}` }, { id: `holder-${repo}` });
+			}
+			return store;
+		};
+
+		const small = buildBoard("snap-small", 8);
+		const large = buildBoard("snap-large", 60);
+		// Warm cached statements once on each board, then count statement executions (.all / .get).
+		const countExecutions = (fn: () => void): number => {
+			let runs = 0;
+			const db = sharedAgentDb().db;
+			const origPrepare = db.prepare.bind(db);
+			// Count both fresh prepare calls and keptStatement executions by spying on sessions.pidsOf + prepare.
+			const spyPrepare = vi.spyOn(db, "prepare").mockImplementation((sql: string) => {
+				const stmt = origPrepare(sql);
+				const origAll = stmt.all.bind(stmt);
+				const origGet = stmt.get.bind(stmt);
+				vi.spyOn(stmt, "all").mockImplementation((...args) => {
+					runs += 1;
+					return origAll(...args);
+				});
+				vi.spyOn(stmt, "get").mockImplementation((...args) => {
+					runs += 1;
+					return origGet(...args);
+				});
+				return stmt;
+			});
+			try {
+				fn();
+			} finally {
+				spyPrepare.mockRestore();
+			}
+			return runs;
+		};
+
+		const pidSpy = vi.spyOn(sessions, "pidOf");
+		const pidsSpy = vi.spyOn(sessions, "pidsOf");
+		const smallRuns = countExecutions(() => backlogSnapshot(small, "small", 1_000));
+		const largeRuns = countExecutions(() => backlogSnapshot(large, "large", 1_000));
+		expect(pidSpy).not.toHaveBeenCalled();
+		expect(pidsSpy).toHaveBeenCalledTimes(2);
+		expect(largeRuns).toBeLessThanOrEqual(smallRuns + 2);
+		expect(largeRuns).toBeLessThan(20);
+
+		// Secret scanning memo: second snapshot of unchanged 60-item board scans 0 items; editing 1 item scans 1 item.
+		const scannedCounts: number[] = [];
+		const origRefuse = exportSecrets.refuseExportSecrets;
+		const secretSpy = vi.spyOn(exportSecrets, "refuseExportSecrets").mockImplementation((repo, items, cmd, extra) => {
+			const list = [...items];
+			scannedCounts.push(list.length);
+			return origRefuse(repo, list, cmd, extra);
+		});
+		backlogSnapshot(large, "large", 2_000);
+		large.update("B2", { note: "updated one item" }, actor);
+		backlogSnapshot(large, "large", 3_000);
+		secretSpy.mockRestore();
+		expect(scannedCounts).toEqual([0, 1]);
+	});
+
+	it("batches distinct ongoing holders in itemMarks into one sessions.pidsOf call", () => {
+		const store = fixtureBacklog(() => sharedAgentDb(), "marks-holders");
+		for (let i = 1; i <= 15; i += 1) {
+			store.add({ ...base, title: `claimed ${i}`, state: "todo" });
+			store.update(`B${i}`, { state: "ongoing" }, { id: `holder-${i}` });
+		}
+		const items = store.list().items;
+		const pidSpy = vi.spyOn(sessions, "pidOf");
+		const pidsSpy = vi.spyOn(sessions, "pidsOf");
+		const marks = store.marks(items, "reader");
+		expect(pidSpy).not.toHaveBeenCalled();
+		expect(pidsSpy).toHaveBeenCalledOnce();
+		expect(marks.get("B1")?.stale).toBe(true);
+		expect(marks.get("B15")?.stale).toBe(true);
 	});
 });

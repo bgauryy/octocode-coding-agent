@@ -288,10 +288,12 @@ export function registerSessionEvents(state: McpFeatureState): void {
 		// server (the desktop's runs Cua Driver probes) only when this session runs that server.
 		const runs = (name: string) =>
 			state.servers.some((server) => server.entry.name === name && isEnabled(server) && !server.unselected);
-		const warnings = [
-			...takeLaunchWarnings(),
-			...(state.options.presets ?? []).flatMap((preset) => (runs(preset.name) ? (preset.takeWarnings?.() ?? []) : [])),
-		];
+		const presetWarnings = await Promise.all(
+			(state.options.presets ?? []).map(async (preset) =>
+				runs(preset.name) ? ((await preset.takeWarnings?.()) ?? []) : [],
+			),
+		);
+		const warnings = [...takeLaunchWarnings(), ...presetWarnings.flat()];
 		for (const warning of warnings) say(ctx, warning, "warning");
 		describeServers(state, event.systemPromptOptions);
 	});

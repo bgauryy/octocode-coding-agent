@@ -3,7 +3,7 @@ import { visibleControls } from "@octocodeai/octocode-common/sanitize";
 import { errorMessage, isRecord } from "@octocodeai/octocode-contracts/guards";
 import { ERR, RpcError, stringParam } from "../protocol.ts";
 import type { Connection } from "../server.ts";
-import { admission, callerFrom, externalContent, type ExternalFacts, externalFacts } from "./caller.ts";
+import { admission, admitSignal, callerFrom, externalContent, type ExternalFacts, externalFacts } from "./caller.ts";
 import type { TurnCeilings } from "./ceiling.ts";
 import type { AgentDirectory } from "./contracts.ts";
 
@@ -48,7 +48,8 @@ export async function tellAgent(
 	const facts = await host.verify(claim, params, connection);
 	const { operations } = host.ceilings;
 	const ceiling = host.ceilings.current();
-	await operations.admit?.(admission(facts, text, ceiling), host.session()).catch((error: unknown) => {
+	const signal = admitSignal(connection as { signal?: AbortSignal });
+	await operations.admit?.(admission(facts, text, ceiling), host.session(), signal).catch((error: unknown) => {
 		throw new RpcError(ERR.unavailable, errorMessage(error), { execution: "not-sent" });
 	});
 	const result = await host.agents.tell(to, facts.verified === true ? text : externalContent(facts, text, Date.now()));

@@ -3,9 +3,11 @@ import * as maintenance from "../queries/maintenance.ts";
 
 /** Commands a busy writer runs between two PASSIVE checkpoints of its file. */
 const PASSIVE_EVERY = 64;
-/** How long the queue stays empty before the writer tries a TRUNCATE checkpoint. */
+/** WAL frames above which an idle writer follows PASSIVE with TRUNCATE to shrink the `-wal` file on disk. */
+const TRUNCATE_THRESHOLD_PAGES = 256;
+/** How long the queue stays empty before the writer checkpoints its WAL. */
 const IDLE_FIRST_MS = 250;
-/** The longest wait between TRUNCATE attempts while a reader keeps one from finishing; each busy attempt doubles the wait. */
+/** The longest wait between idle checkpoint attempts while a reader keeps one from finishing; each busy attempt doubles the wait. */
 const IDLE_MAX_MS = 30_000;
 
 /**
@@ -42,12 +44,18 @@ export class CheckpointDuty {
 		this.attempt(() => maintenance.passiveCheckpoint(this.connection()));
 	}
 
-	/** The queue is empty: try TRUNCATE after a quiet spell, and again later while a reader keeps it from finishing. */
+	/** The queue is empty: flush frames with PASSIVE first, then TRUNCATE only when the WAL grew past threshold and is free. */
 	idle(): void {
 		if (this.timer) return;
 		this.timer = setTimeout(() => {
 			this.timer = undefined;
-			const done = this.attempt(() => !maintenance.checkpoint(this.connection(), 0).busy);
+			const done = this.attempt(() => {
+				const conn = this.connection();
+				const passive = maintenance.passiveCheckpoint(conn);
+				if (passive.busy || passive.checkpointed < passive.log) return false;
+				if (passive.log <= TRUNCATE_THRESHOLD_PAGES) return true;
+				return !maintenance.checkpoint(conn, 0).busy;
+			});
 			if (done) {
 				this.wait = IDLE_FIRST_MS;
 				return;

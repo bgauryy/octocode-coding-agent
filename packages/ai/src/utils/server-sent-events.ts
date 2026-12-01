@@ -1,9 +1,16 @@
 import { EventSourceParserStream } from "@ai-sdk/provider-utils";
+import { readWithIdleTimeout, streamIdleError } from "../api/ai-sdk/stream-idle.ts";
 import { raceWithAbortSignal } from "./abort.ts";
 
 export interface ServerSentEvent {
 	event: string | null;
 	data: string;
+}
+
+export interface SseStreamOptions {
+	/** Maximum wait for a parsed SSE event frame so comment-only `: ping` streams cannot hang forever. */
+	maxEventIdleMs?: number;
+	url?: string;
 }
 
 /**
@@ -26,6 +33,7 @@ export function throwOnSseErrorEvent(event: ServerSentEvent): void {
 export async function* iterateSseMessages(
 	body: ReadableStream<Uint8Array>,
 	signal?: AbortSignal,
+	options?: SseStreamOptions,
 ): AsyncGenerator<ServerSentEvent> {
 	const decoder = new TextDecoder();
 	const parser = new EventSourceParserStream({ maxBufferSize: 16 * 1024 * 1024 });
@@ -50,7 +58,11 @@ export async function* iterateSseMessages(
 	try {
 		while (true) {
 			signal?.throwIfAborted();
-			const { value, done } = await raceWithAbortSignal(events.read(), signal);
+			const { value, done } = await readWithIdleTimeout(
+				raceWithAbortSignal(events.read(), signal),
+				options?.maxEventIdleMs,
+				() => streamIdleError(options!.maxEventIdleMs!, options?.url ?? ""),
+			);
 			signal?.throwIfAborted();
 			if (done) return;
 			yield { event: value.event ?? null, data: value.data };

@@ -9,6 +9,7 @@
 
 import { DEFAULT_MAX_RETRY_DELAY_MS, type RateLimitHint, type RequestPriority } from "@octocodeai/octocode-ai";
 import { createAbortError, sleepUnlessAborted } from "@octocodeai/octocode-ai/utils/abort";
+import { isBusy } from "../../../../db/src/api.ts";
 import { recordProblem } from "../diagnostics-log.ts";
 import { agentDbPacingStore, memoryPacingStore, type PacingStore } from "./pacing-store.ts";
 import { ThroughputShedError } from "./throughput-request.ts";
@@ -18,6 +19,8 @@ export { agentDbPacingStore, memoryPacingStore, type PacingStore } from "./pacin
 /** The most a released waiter is spread over, so a block's end does not send them all at once. */
 const RELEASE_SPREAD_MS = 1_000;
 const MIN_SCALE = 0.1;
+/** Per-request GCRA smoothing applies only to sub-minute windows; multi-hour/daily resets must not stretch intervals. */
+const PACING_WINDOW_MS = 60_000;
 
 /** The spacing and burst of `rpm` requests per minute at `scale` (1 = full pace). */
 export function paceOf(rpm: number, scale = 1): { intervalMs: number; burst: number } {
@@ -59,6 +62,7 @@ export class RequestPacer {
 	private store: PacingStore | undefined;
 	private memory: PacingStore | undefined;
 	private degraded = false;
+	private warned = false;
 
 	private readonly openStore: () => PacingStore;
 	private readonly now: () => number;
@@ -77,15 +81,18 @@ export class RequestPacer {
 		this.warn = warn;
 	}
 
-	/** Runs `use` on the shared store; when that fails the process paces in memory from then on, and says so once. */
+	/** Runs `use` on the shared store; a transient SQLITE_BUSY falls back for that call, a broken store permanently, warning once. */
 	private onStore<T>(use: (store: PacingStore) => T): T {
 		if (!this.degraded) {
 			try {
 				this.store ??= this.openStore();
 				return use(this.store);
 			} catch (error) {
-				this.degraded = true;
-				this.warn(error);
+				if (!isBusy(error)) this.degraded = true;
+				if (!this.warned) {
+					this.warned = true;
+					this.warn(error);
+				}
 			}
 		}
 		this.memory ??= memoryPacingStore();
@@ -136,7 +143,7 @@ export class RequestPacer {
 						`background request shed for ${options.provider}: ${limit} requests per minute leave no slot to spare.`,
 					);
 				}
-				if (claim.blocked && maxWaitMs > 0 && claim.retryAt - started > maxWaitMs) {
+				if (maxWaitMs > 0 && claim.retryAt - started > maxWaitMs) {
 					throw new Error(
 						`Rate limited: ${options.provider} asks for ${claim.retryAt - started}ms in total, longer than this request waits (${maxWaitMs}ms). The request was not sent.`,
 					);
@@ -179,14 +186,17 @@ export class RequestPacer {
 			this.onStore((store) => store.block(key, hint.resetAt as number, now));
 		}
 		const now = this.now();
+		const subMinuteWindow = hint.resetAt === undefined || hint.resetAt - now <= PACING_WINDOW_MS;
 		const spread =
+			subMinuteWindow &&
 			hint.requestsRemaining !== undefined &&
 			hint.requestsRemaining > 0 &&
 			hint.resetAt !== undefined &&
 			hint.resetAt > now
 				? { spreadMs: Math.ceil((hint.resetAt - now) / hint.requestsRemaining), spreadUntil: hint.resetAt }
 				: {};
-		const limit = hint.requestsLimit !== undefined && !explicit ? { limit: hint.requestsLimit } : {};
+		const limit =
+			subMinuteWindow && hint.requestsLimit !== undefined && !explicit ? { limit: hint.requestsLimit } : {};
 		if (Object.keys(spread).length > 0 || Object.keys(limit).length > 0) {
 			this.onStore((store) => store.learn(key, { ...limit, ...spread }, now));
 		}

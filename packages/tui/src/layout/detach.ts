@@ -13,7 +13,7 @@ export function detachScrollViews(...roots: Component[]): void {
 		const node = getLayoutNode(component);
 		if (node?.type === "scroll") visit(node.component);
 		else if (node) for (const entry of node.entries) visit(entry.component);
-		if (component instanceof Container) for (const child of component.children) visit(child);
+		if (component instanceof Container) for (const child of component.peekChildren()) visit(child);
 	};
 	for (const root of roots) visit(root);
 }

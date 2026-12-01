@@ -19,7 +19,12 @@ import {
 } from "./tui.ts";
 import { type AltScreenComposeParts, composeAltScreen } from "./tui-alt-screen/pipeline.ts";
 import { ENTER_ALT_SCREEN, EXIT_ALT_SCREEN } from "./tui-alt-screen/constants.ts";
-import { buildAltScreenExit, buildAltScreenForcedExit, buildAltScreenStop } from "./tui-alt-screen/frame.ts";
+import {
+	buildAltScreenExit,
+	buildAltScreenForcedExit,
+	buildAltScreenStop,
+	capAltScreenExitLines,
+} from "./tui-alt-screen/frame.ts";
 import { AltScreenPainter } from "./tui-alt-screen/painter.ts";
 import { AltScreenImages } from "./tui-alt-screen/images.ts";
 import { MOUSE_CAPTURE_FLASH_MS, mouseCaptureMessage, TerminalSelectionHint } from "./tui-alt-screen/mouse-capture.ts";
@@ -78,7 +83,7 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
 			render: (width) => super.render(width),
 			handleMouse: (event) => super.handleMouse(event),
 			invalidate: () => {
-				for (const child of this.children) child.invalidate();
+				for (const child of this.peekChildren()) child.invalidate();
 			},
 		};
 		this.implicitScrollView = new ScrollView(this.implicitDocument, { follow: "end", primary: true });
@@ -217,7 +222,7 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
 
 	setLayoutRoot(component: Component | undefined): void {
 		if (this.layoutRoot === component) return;
-		detachScrollViews(this.layoutRoot ?? this.implicitScrollView, ...this.children);
+		detachScrollViews(this.layoutRoot ?? this.implicitScrollView, ...this.peekChildren());
 		this.layoutRoot = component;
 		this.currentLayout = undefined;
 		this.requestRender();
@@ -228,12 +233,12 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
 	}
 
 	protected override getMountedRoots(): readonly Component[] {
-		return this.layoutRoot ? [this.layoutRoot] : (readChildren(this) ?? this.children);
+		return this.layoutRoot ? [this.layoutRoot] : (readChildren(this) ?? this.peekChildren());
 	}
 
 	protected override isMouseTargetMounted(target: TuiMouseDispatchTarget): boolean {
 		const document = this.implicitDocument;
-		const implicit = AltScreenMouseGesture.implicitTargetMounted(target, document, !this.layoutRoot, this.children);
+		const implicit = AltScreenMouseGesture.implicitTargetMounted(target, document, !this.layoutRoot, this.peekChildren());
 		return implicit ?? super.isMouseTargetMounted(target);
 	}
 
@@ -282,7 +287,7 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
 	protected override beforeTerminalStop(_options: TuiStopOptions): void {
 		this.terminal.setOutputRecovery?.(undefined);
 		this.modes.stop();
-		detachScrollViews(this.layoutRoot ?? this.implicitScrollView, ...this.children);
+		detachScrollViews(this.layoutRoot ?? this.implicitScrollView, ...this.peekChildren());
 		this.search.closeSearch();
 		this.stopPointerGestures();
 		if (!this.altScreenActive) return;
@@ -296,7 +301,7 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
 			this.terminal.write(`${BEGIN_SYNCHRONIZED_OUTPUT}${EXIT_ALT_SCREEN}\x1b[?25h${END_SYNCHRONIZED_OUTPUT}`);
 		} else {
 			const width = Math.max(1, this.terminal.columns);
-			const documentLines = this.resolveFakeCursors(this.render(width)).map((line) =>
+			const documentLines = this.resolveFakeCursors(capAltScreenExitLines(this.render(width))).map((line) =>
 				line.replace(OSC133_ZONE_PREFIX, "").replaceAll(CURSOR_MARKER, ""),
 			);
 			this.terminal.write(buildAltScreenExit(clipLinesToWidth(this.applyLineResets(documentLines), width)));

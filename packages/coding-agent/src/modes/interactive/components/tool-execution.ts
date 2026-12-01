@@ -56,6 +56,7 @@ export class ToolExecutionComponent extends Container {
 	private cwd: string;
 	/** The call's lifecycle; every flag the renderers see is derived from it. */
 	private lifecycle: life.ToolPhase = life.initialToolPhase;
+	private drawnArgsComplete = false;
 	/** Cache of the last display build: true when it drew nothing. */
 	private hideComponent = false;
 
@@ -103,9 +104,7 @@ export class ToolExecutionComponent extends Container {
 
 		this.addChild(new Spacer(1));
 
-		// Always create all shell variants. contentBox is used for default renderer-based composition.
-		// selfRenderContainer is used when the tool renders its own framing.
-		// The band starts at the header row and ends at the last body row: no vertical padding.
+		// Both shell variants exist up front; the band starts at the header row and ends at the last body row.
 		this.contentBox = new Box(1, 0, (text: string) => toolBand("pending", text));
 		this.selfRenderContainer = new Container();
 
@@ -190,10 +189,24 @@ export class ToolExecutionComponent extends Container {
 		this.ui.requestRender();
 	}
 
+	private markStale(): void {
+		this.displayStale = true;
+		renderChanged(this);
+	}
+
 	/** A streamed reply repeats every call's arguments on each delta: only a call whose arguments changed is redrawn. */
-	updateArgs(args: any): void {
+	updateArgs(args: any, defer = false): void {
+		const argsComplete = life.phaseArgsComplete(this.lifecycle);
+		if (args === this.args && argsComplete === this.drawnArgsComplete && !this.displayStale) return;
+		if (defer) {
+			this.args = args;
+			this.argsKey = undefined;
+			this.markStale();
+			return;
+		}
 		const key = argsKey(args);
-		const same = key !== undefined && key === this.argsKey;
+		const same =
+			key !== undefined && key === this.argsKey && argsComplete === this.drawnArgsComplete && !this.displayStale;
 		this.args = args;
 		this.argsKey = key;
 		if (!same) this.updateDisplay();
@@ -212,9 +225,10 @@ export class ToolExecutionComponent extends Container {
 		this.liveDisplay = display;
 	}
 
-	updateResult(result: ToolExecutionResult, isPartial = false): void {
+	updateResult(result: ToolExecutionResult, isPartial = false, defer = false): void {
 		this.lifecycle = life.resultReceived(this.lifecycle, result, isPartial);
-		this.updateDisplay();
+		if (defer) this.markStale();
+		else this.updateDisplay();
 	}
 
 	setExpanded(expanded: boolean): void {
@@ -222,8 +236,7 @@ export class ToolExecutionComponent extends Container {
 		if (this.expanded && !expanded) this.ui.keepScrollbackOnCollapse?.();
 		this.expanded = expanded;
 		// Expand-all reaches every row of a long transcript: only the rows that are drawn rebuild their display now.
-		this.displayStale = true;
-		renderChanged(this);
+		this.markStale();
 	}
 
 	setOutputPad(outputPad: number): void {
@@ -283,6 +296,7 @@ export class ToolExecutionComponent extends Container {
 
 	private updateDisplay(): void {
 		this.displayStale = false;
+		this.drawnArgsComplete = life.phaseArgsComplete(this.lifecycle);
 		const bgFn = this.isPartial
 			? (text: string) => toolBand("pending", text)
 			: this.result?.isError

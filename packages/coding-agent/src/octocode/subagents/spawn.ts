@@ -103,8 +103,7 @@ export async function spawnAgent(
 				api.settings.get().limits,
 			);
 	refuseLeanItem(plan.profile, linked);
-	// An unknown or disabled server name refuses the task before it claims anything. A resumed child is planned the same
-	// way: its first start's list is not recorded, so a server its task named is named again on resume.
+	// Unknown or disabled server names refuse the task before it claims anything; a resumed child is planned the same way.
 	const taskServers = resolveTaskServers(api.channels, params.mcp, plan.profile);
 	let reserving = planReservation(team, plan.profile, params);
 	const replan = () => planReservation(team, plan.profile, params);
@@ -220,6 +219,7 @@ export async function spawnAgent(
 			taskServers,
 			grants,
 			background: params.background,
+			holdTurn,
 		});
 		const reserved = chained
 			? ""

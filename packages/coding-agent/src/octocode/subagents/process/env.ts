@@ -43,6 +43,7 @@ import {
 	AGENT_GOAL_ENV,
 	AGENT_ID_ENV,
 	AGENT_ROLE_ENV,
+	PARENT_BLOCKED_ENV,
 	PARENT_ID_ENV,
 	PARENT_PID_ENV,
 	PARENT_HOLDS_LEASES_ENV,
@@ -141,6 +142,8 @@ export interface Identity {
 	parentId?: string;
 	/** A foreground run: its parent is blocked in the `agent` call and reads its messages only with its report. */
 	parentWaits?: boolean;
+	/** A foreground run without handover (`holdTurn` or nested): its parent cannot answer `replyRequired` before the report. */
+	parentBlocked?: boolean;
 	/** This run was resumed by a peer's message its parent's process relayed: no parent decided it, so it is no budget grant. */
 	peerResumed?: boolean;
 	goal?: string;
@@ -231,6 +234,7 @@ export function subagentProcessEnv(
 		...(identity?.runId ? { [AGENT_RUN_ID_ENV]: identity.runId } : {}),
 		...(identity?.parentId ? { [PARENT_ID_ENV]: identity.parentId } : {}),
 		...(identity?.parentWaits ? { [PARENT_WAITS_ENV]: "1" } : {}),
+		...(identity?.parentBlocked ? { [PARENT_BLOCKED_ENV]: "1" } : {}),
 		...(identity?.reservedPaths?.length ? { [PARENT_HOLDS_LEASES_ENV]: "1" } : {}),
 		...(identity?.role ? { [AGENT_ROLE_ENV]: identity.role } : {}),
 		...(identity?.goal ? { [AGENT_GOAL_ENV]: identity.goal } : {}),

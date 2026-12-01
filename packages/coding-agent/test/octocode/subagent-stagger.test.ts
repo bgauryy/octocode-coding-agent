@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Api, Model } from "@octocodeai/octocode-ai";
-import { PrefixStagger, staggeredLaunch, staggerPays, type StaggerTurn } from "../../src/octocode/subagents/stagger.ts";
+import {
+	PrefixStagger,
+	STAGGER_MAX_WAIT_MS,
+	staggeredLaunch,
+	staggerPays,
+	type StaggerTurn,
+} from "../../src/octocode/subagents/stagger.ts";
 
 /**
  * A child whose process starts when launched (`spawned`), whose first request goes out once its turn is ready
@@ -54,19 +60,18 @@ describe("PrefixStagger", () => {
 		expect(log).toEqual(["start a", "start b", "start c"]);
 	});
 
-	it("holds siblings while the first child is alive and working, with no time bound", async () => {
+	it("bounds follower wait to STAGGER_MAX_WAIT_MS when the first child stalls pre-reply, and clears timers", async () => {
 		const stagger = new PrefixStagger();
 		const log: string[] = [];
 		const [a, b, c] = ["a", "b", "c"].map((name) => fakeChild(log, name));
 		void stagger.run("k", undefined, a.start);
 		void stagger.run("k", undefined, b.start);
 		void stagger.run("k", undefined, c.start);
-		await vi.advanceTimersByTimeAsync(30 * 60_000);
+		await vi.advanceTimersByTimeAsync(STAGGER_MAX_WAIT_MS - 1);
 		expect(log).toEqual(["start a"]);
-		expect(vi.getTimerCount()).toBe(0);
-		a.reply();
-		await vi.advanceTimersByTimeAsync(0);
+		await vi.advanceTimersByTimeAsync(1);
 		expect(log).toEqual(["start a", "start b", "start c"]);
+		expect(vi.getTimerCount()).toBe(0);
 	});
 
 	it("releases siblings when the first child's process exits before its reply; its retried start waits like a sibling", async () => {

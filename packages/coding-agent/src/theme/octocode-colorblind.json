@@ -72,6 +72,10 @@
 		"thinkingHigh": "purpleDeep",
 		"thinkingXhigh": "purple",
 		"thinkingMax": "#F0E442",
-		"bashMode": "dim"
+		"bashMode": "dim",
+		"brandStart": "#B0568A",
+		"brandMid": "#CC79A7",
+		"brandEnd": "#E3A9C8",
+		"brandGlow": "#F5DCEA"
 	}
 }

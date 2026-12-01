@@ -1,6 +1,12 @@
 import type { DatabaseSync } from "node:sqlite";
 import { allRows, num } from "../rows.ts";
-import { BACKLOG_FTS_COLUMNS, BACKLOG_FTS_FILL, BACKLOG_FTS_SCHEMA } from "../schema-backlog-fts.ts";
+import {
+	BACKLOG_FTS_COLUMNS,
+	BACKLOG_FTS_FILL,
+	BACKLOG_FTS_SCHEMA,
+	BACKLOG_FTS_TRIGGERS,
+	DROP_BACKLOG_FTS_TRIGGERS,
+} from "../schema-backlog-fts.ts";
 
 /** BM25 weights in `BACKLOG_FTS_COLUMNS` order: title, goal, body, why, plan, evidence, paths, notes, completions. */
 const WEIGHTS = "8, 3, 1, 2, 1, 3, 4, 1, 2";
@@ -20,11 +26,18 @@ export function hasBacklogIndex(db: DatabaseSync): boolean {
 	const known = ready.get(db);
 	if (known !== undefined) return known;
 	let found = Boolean(db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'backlog_fts'").get());
-	if (!found) {
+	const triggerRow = found
+		? (db
+				.prepare("SELECT sql FROM sqlite_schema WHERE type = 'trigger' AND name = 'backlog_fts_comments_insert'")
+				.get() as { sql?: string } | undefined)
+		: undefined;
+	const needsTriggerUpgrade = found && !triggerRow?.sql?.includes("note_id IS NULL");
+	if (!found || needsTriggerUpgrade) {
 		try {
 			db.exec("SAVEPOINT backlog_fts_build");
 			try {
-				db.exec(`${BACKLOG_FTS_SCHEMA}\n${BACKLOG_FTS_FILL}`);
+				if (!found) db.exec(`${DROP_BACKLOG_FTS_TRIGGERS}\n${BACKLOG_FTS_SCHEMA}\n${BACKLOG_FTS_FILL}`);
+				else db.exec(`${DROP_BACKLOG_FTS_TRIGGERS}\n${BACKLOG_FTS_TRIGGERS}`);
 				db.exec("RELEASE backlog_fts_build");
 				found = true;
 			} catch (error) {

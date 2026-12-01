@@ -1,7 +1,8 @@
 import type { DatabaseSync } from "node:sqlite";
 import * as schemaVersion from "./queries/schema-version.ts";
 import { BACKLOG_FTS_SCHEMA } from "./schema-backlog-fts.ts";
-import { FTS, SCHEMA } from "./schema-sql.ts";
+import { FTS, MESSAGES_INDEXES, SCHEMA } from "./schema-sql.ts";
+import { isBusy } from "./sqlite.ts";
 import { type AddedColumn, addColumn, BACKLOG_ADDED_COLUMNS, missingColumns } from "./schema-columns.ts";
 import {
 	backupBeforeUpgrade,
@@ -102,7 +103,7 @@ type Transaction = <T>(fn: () => T) => T;
 
 /** What a file holds, read before any lock: usable as it is, at an older version with steps to upgrade it, or empty. */
 type SchemaState =
-	| { status: "current"; fts: boolean; stamped: boolean }
+	| { status: "current"; fts: boolean; stamped: boolean; newer: boolean }
 	| { status: "older"; version: number; steps: Migration[] }
 	| { status: "empty" };
 
@@ -127,13 +128,14 @@ function schemaState(db: DatabaseSync, file: string, kind: FileKind, takesStep: 
 		const base = baseVersion(kind);
 		const newest = takesStep ? kind.version : base;
 		if (version >= base && version <= newest)
-			return { status: "current", fts: Boolean(fts), stamped: schemaVersion.minReader(db) !== undefined };
+			return { status: "current", fts: Boolean(fts), stamped: schemaVersion.minReader(db) !== undefined, newer: false };
 		if (kind.optionalStep && version > newest && version <= kind.version)
 			throw new AgentDbError(kind.optionalStep.refusal(file));
 		if (version > newest) {
 			// A newer file that only added things (stamped min_reader <= this version) is read as it is, never rewritten.
 			const oldest = schemaVersion.minReader(db);
-			if (oldest !== undefined && oldest <= newest) return { status: "current", fts: Boolean(fts), stamped: true };
+			if (oldest !== undefined && oldest <= newest)
+				return { status: "current", fts: Boolean(fts), stamped: true, newer: true };
 			const backup = newestBackup(file, version);
 			throw new AgentDbError(
 				`${file} has Octocode schema version ${version}, newer than this Octocode's ${newest}${oldest === undefined ? "" : `; only schema ${oldest} or newer can read it`}. Nothing in the file changed. Update Octocode, or use a separate file with OCTOCODE_HOME or OCTOCODE_AGENT_DB.${backup ? ` The copy taken before its upgrade is ${backup}.` : ""}`,
@@ -167,6 +169,21 @@ function addMissingColumns(db: DatabaseSync, kind: FileKind): void {
 		addColumn(db, table, column, definition);
 }
 
+/** Adds additive `messages` indexes to an existing file of this version that predates them. */
+function ensureMessageIndexes(db: DatabaseSync, transaction: Transaction): void {
+	const found = db
+		.prepare(
+			"SELECT COUNT(*) AS n FROM sqlite_schema WHERE type='index' AND name IN ('messages_reply_to','messages_team_id','messages_team_sender')",
+		)
+		.get() as { n: number } | undefined;
+	if ((found?.n ?? 0) >= 3) return;
+	try {
+		transaction(() => db.exec(MESSAGES_INDEXES));
+	} catch (error) {
+		if (!isBusy(error)) throw error;
+	}
+}
+
 export function prepareSchema(
 	db: DatabaseSync,
 	file: string,
@@ -177,8 +194,9 @@ export function prepareSchema(
 	for (;;) {
 		const state = schemaState(db, file, kind, takesStep);
 		if (state.status === "current") {
-			if (state.stamped && kind.addedColumns && missingColumns(db, kind.addedColumns).length)
+			if (!state.newer && state.stamped && kind.addedColumns && missingColumns(db, kind.addedColumns).length)
 				transaction(() => addMissingColumns(db, kind));
+			if (!state.newer && state.stamped) ensureMessageIndexes(db, transaction);
 			if (state.stamped) return { fts: state.fts };
 			// A current file written before stamps existed gets the stamp once, additively.
 			transaction(() => {

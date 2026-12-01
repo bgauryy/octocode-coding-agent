@@ -1,9 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { agentRuns, closeSharedAgentDb } from "../../../db/src/api.ts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { agentRuns, closeSharedAgentDb, hasOpenSharedConnection, sessions } from "../../../db/src/api.ts";
 import { sharedAgentDb } from "../../src/storage/database.ts";
-import { registeredWorkspace } from "../../src/storage/workspace-database.ts";
+import { registeredWorkspace, workspaceDb } from "../../src/storage/workspace-database.ts";
 import { registerSessionsCommand } from "../../src/octocode/sessions/command.ts";
 import { SessionIndex } from "../../src/octocode/sessions/store.ts";
 import type { Subcommand, Subcommands } from "../../src/octocode/shared/commands.ts";
@@ -95,5 +95,50 @@ describe("/resume text list", () => {
 		expect(line).toContain("$1.84");
 		expect(line).toContain("worktree old (gone)");
 		expect(line).toContain("feature-x");
+	});
+
+	it("batches session extras via sessions.byIds and scopes/closes foreign workspace DB handles (DB-H6)", async () => {
+		vi.stubEnv("OCTOCODE_TEST_WORKSPACE_FILES", "1");
+		try {
+			const here = fs.realpathSync(tmp("octocode-here-"));
+			const away = fs.realpathSync(tmp("octocode-away-"));
+			const current = workspaceDb(here);
+			const foreign = workspaceDb(away);
+			const foreignFile = foreign.agent.file;
+			// Simulate starting fresh with only the current workspace open in this process.
+			closeSharedAgentDb();
+			const reopenedCurrent = workspaceDb(here);
+			expect(hasOpenSharedConnection(reopenedCurrent.agent.file)).toBe(true);
+			expect(hasOpenSharedConnection(foreignFile)).toBe(false);
+
+			const agent = sharedAgentDb();
+			agent.db
+				.prepare("INSERT INTO sessions (id, workspace_id, cost) VALUES ('s-here', ?, 0.5)")
+				.run(current.workspace.id);
+			agent.db
+				.prepare("INSERT INTO sessions (id, workspace_id, cost) VALUES ('s-away', ?, 1.25)")
+				.run(foreign.workspace.id);
+
+			const index = new SessionIndex(agent);
+			const byIdSpy = vi.spyOn(sessions, "byId");
+			const byIdsSpy = vi.spyOn(sessions, "byIds");
+			const many = index.getMany(["s-here", "s-away"]);
+			expect(many.size).toBe(2);
+			expect(byIdSpy).not.toHaveBeenCalled();
+			expect(byIdsSpy).toHaveBeenCalledOnce();
+
+			// Single-workspace links/childCounts (`all = false`) never opens foreign workspace files.
+			index.links(["s-here"], false, here);
+			index.childCounts(["s-here"], false, here);
+			expect(hasOpenSharedConnection(foreignFile)).toBe(false);
+
+			// Cross-workspace links/childCounts (`all = true`) closes transient foreign workspace files afterwards,
+			// while keeping the already-open current workspace connection open.
+			index.links(["s-here", "s-away"], true, here);
+			expect(hasOpenSharedConnection(foreignFile)).toBe(false);
+			expect(hasOpenSharedConnection(reopenedCurrent.agent.file)).toBe(true);
+		} finally {
+			vi.unstubAllEnvs();
+		}
 	});
 });

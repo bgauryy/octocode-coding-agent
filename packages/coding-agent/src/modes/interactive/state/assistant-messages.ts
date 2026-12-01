@@ -6,7 +6,7 @@ export function forEachAssistantMessage(
 	container: Container,
 	visit: (message: AssistantMessageComponent) => void,
 ): void {
-	for (const child of container.children) {
+	for (const child of container.peekChildren()) {
 		if (child instanceof AssistantMessageComponent) visit(child);
 		else if (child instanceof Container) forEachAssistantMessage(child, visit);
 	}

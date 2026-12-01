@@ -18,6 +18,7 @@ import { eventWindowMs } from "../../src/octocode/wake/session-signals.ts";
 import { MemoryEventStore } from "../../src/octocode/events/loop/store.ts";
 import { collapsedWakeRow, wakeLines } from "../../src/octocode/ui/wake-row.ts";
 import { sendAgentReport } from "../../src/octocode/subagents/handoff/wake.ts";
+import { carryCustomReceipt, markCustomMessageAdmitted } from "../../src/core/agent-session/custom-receipt.ts";
 import { RUNTIME_DEFAULTS } from "../../src/core/settings-schema/runtime.ts";
 import { fakeCtx, fakeHost } from "./fake-host.ts";
 
@@ -565,5 +566,46 @@ describe("woke row lines", () => {
 		expect(s.store.unread().map((event) => event.topic)).toEqual(["agent.message"]);
 		await s.fake.emit("agent_start", {}, s.ctx);
 		expect(s.fake.entries).toHaveLength(0);
+	});
+
+	it("keeps the live loop attached and never calls onDropped when an admitted woken run later errors", async () => {
+		vi.useFakeTimers();
+		const s = await active({ runtime: { eventWindowSeconds: 2 } });
+		const realSend = s.fake.api.session.sendMessage;
+		let rejectRun!: (error: Error) => void;
+		(s.fake.api.session as unknown as { sendMessage: typeof realSend }).sendMessage = (message, options) => {
+			realSend(message, options);
+			const appMessage = {
+				role: "custom" as const,
+				customType: message.customType,
+				content: message.content ?? [],
+				display: message.display,
+				details: message.details,
+				timestamp: Date.now(),
+			};
+			carryCustomReceipt(message, appMessage);
+			markCustomMessageAdmitted(appMessage);
+			return new Promise<void>((_resolve, reject) => {
+				rejectRun = reject;
+			});
+		};
+		const dropped: unknown[] = [];
+		await s.gate.emit(mail(10), msg, { triggerTurn: true }, true, undefined, (err) => dropped.push(err));
+		await vi.advanceTimersByTimeAsync(2000);
+		expect(s.fake.sent).toHaveLength(1);
+		await s.fake.emit("agent_start", {}, s.ctx);
+		// Woken LLM run throws mid-execution after message admission.
+		rejectRun(new Error("529 provider overloaded"));
+		await s.fake.emit("agent_settled", { aborted: false }, s.ctx);
+		await Promise.resolve();
+		expect(dropped).toEqual([]);
+
+		// Subsequent wake must still be held by the attached LiveLoop (not bypassed straight to sendMessage).
+		(s.fake.api.session as unknown as { sendMessage: typeof realSend }).sendMessage = realSend;
+		await s.gate.emit(mail(11), msg, { triggerTurn: true }, true, undefined, (err) => dropped.push(err));
+		expect(s.fake.sent).toHaveLength(1);
+		await vi.advanceTimersByTimeAsync(2000);
+		expect(s.fake.sent).toHaveLength(2);
+		expect(dropped).toEqual([]);
 	});
 });

@@ -950,4 +950,41 @@ describe("@ file picker index", { skip: process.platform === "win32" }, () => {
 			["@src/editor-component.ts"],
 		);
 	});
+
+	test("excludes configured directories and bounds external directory walks without --follow", async () => {
+		const argsLog = join(rootDir, "fd-args.log");
+		const fd = join(rootDir, "fd");
+		writeFileSync(
+			fd,
+			`#!/bin/sh\nprintf 'CALL:%s\\n' "$*" >> "${argsLog}"\nprintf 'keep.ts\\n.octocode/hidden.json\\n'\n`,
+		);
+		chmodSync(fd, 0o755);
+		const externalDir = join(rootDir, "external");
+		mkdirSync(externalDir, { recursive: true });
+
+		const provider = new CombinedAutocompleteProvider([], baseDir, fd, { excludeDirs: [".octocode"] });
+		const local = await getSuggestions(provider, ["@"], 0, 1);
+		assert.deepStrictEqual(
+			local?.items.map((item) => item.value),
+			["@keep.ts"],
+		);
+
+		const externalEmpty = await getSuggestions(provider, [`@${externalDir}/`], 0, `@${externalDir}/`.length);
+		assert.deepStrictEqual(
+			externalEmpty?.items.map((item) => item.value),
+			[`@${externalDir}/keep.ts`],
+		);
+
+		const externalQuery = await getSuggestions(provider, [`@${externalDir}/zzz`], 0, `@${externalDir}/zzz`.length);
+		assert.strictEqual(externalQuery, null);
+
+		const calls = readFileSync(argsLog, "utf-8").trim().split("\n");
+		// Call 1: base index; Call 2: empty external query (depth 1 only); Calls 3-4: external query (depth 1 + depth 3, no base refresh).
+		assert.strictEqual(calls.length, 4);
+		for (const externalCall of calls.slice(1)) {
+			assert.ok(!externalCall.includes("--follow"), externalCall);
+			assert.ok(externalCall.includes("--max-depth 1") || externalCall.includes("--max-depth 3"), externalCall);
+			assert.ok(externalCall.includes(".octocode"), externalCall);
+		}
+	});
 });

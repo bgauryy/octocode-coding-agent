@@ -20,7 +20,7 @@ export type PurgeKind =
 	| "transcript"
 	/** An entry of `.octocode/agent/session-data` or of the global `agent/sessions`. */
 	| "session-data"
-	/** An entry of `.octocode/agent/temp` (session temp, subagent scratch). */
+	/** An entry of `.octocode/agent/temp` (session temp, subagent scratch) or a stale/legacy database backup in `all`. */
 	| "temp"
 	/** An entry of `<root>/.octocode/agent/tmp`. */
 	| "scratch";
@@ -169,9 +169,34 @@ export async function planPurge(index: SessionIndex, scope: PurgeScope, options:
 	}
 
 	if (scope === "all") {
-		const agentState = globalPaths(env).agentState;
+		const paths = globalPaths(env);
+		const { agentState } = paths;
 		const global = path.join(agentState, "sessions");
 		for (const entry of await entriesOf(global)) if (notCurrent(entry)) await add("session-data", entry, global);
+		const isRemovableFile = async (entry: string) =>
+			Boolean((await fs.promises.lstat(entry).catch(() => undefined)) && !(await realDirectory(entry)));
+		for (const entry of await entriesOf(agentState)) {
+			const name = path.basename(entry);
+			if ((name.endsWith(".bak") || name.includes(".v11-empty")) && (await isRemovableFile(entry)))
+				await add("temp", entry, agentState);
+		}
+		const activeDbDir = env.OCTOCODE_AGENT_DB?.trim()
+			? canonicalPath(path.dirname(path.resolve(env.OCTOCODE_AGENT_DB.trim())))
+			: undefined;
+		const canonicalAgentState = canonicalPath(agentState);
+		const legacyDirs = new Set([
+			path.join(paths.home, "agent"),
+			path.join(path.dirname(agentState), "octocodecode", "agent"),
+		]);
+		for (const legacyDir of legacyDirs) {
+			const canonicalLegacy = canonicalPath(legacyDir);
+			if (canonicalLegacy === canonicalAgentState || canonicalLegacy === activeDbDir) continue;
+			for (const entry of await entriesOf(legacyDir)) {
+				const name = path.basename(entry);
+				if ((/\.(?:db(?:$|[-.])|bak$)/.test(name) || name.includes(".v11-empty")) && (await isRemovableFile(entry)))
+					await add("temp", entry, legacyDir);
+			}
+		}
 	}
 
 	const ids = scope === "all" ? undefined : new Set(plan.workspaces.map((workspace) => workspace.id));

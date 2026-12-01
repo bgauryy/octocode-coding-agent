@@ -10,6 +10,7 @@ import { peerEnd } from "./peer-end.ts";
 import { getAgentDir } from "../../config.ts";
 import { SettingsManager } from "../../core/settings-manager.ts";
 import { say } from "../shared/commands.ts";
+import { withDialog } from "../shared/locks.ts";
 import { TIMER_TYPE } from "../shared/messages.ts";
 import { runningWorkOf } from "../shared/running-work.ts";
 import { STATUS } from "../shared/status.ts";
@@ -73,10 +74,8 @@ const itemSeq = (ref: string) => {
 };
 
 /**
- * The `notify` tool and its scheduler: each session loads its own active timers from the agent database at start, fires
- * them while it runs (a wake is a steer message: a busy session reads it at its next step, an idle one starts a turn; retried by `wake-retry.ts` like a job report),
- * and leaves them active at shutdown for a resumed session. `settle()` lets a headless run's hold wait for the next wake
- * of a timer this run set; timers from an earlier run never hold an exit.
+ * The `notify` tool and its scheduler: loads active timers from the agent database at start, fires them while running, and
+ * leaves them active at shutdown for a resumed session. `settle()` lets a headless run hold for timers this run set.
  */
 export function registerTimers(
 	api: FeatureSetup,
@@ -95,10 +94,11 @@ export function registerTimers(
 	/** The user said yes to judging once this session, with `timer.check.enabled` off. */
 	let approved = false;
 	let approvalGeneration = 0;
+	let approvalAbort = new AbortController();
 	/** The user said yes to scheduled tasks once this session, with `timer.cron.enabled` off. */
 	let cronApproved = false;
-	/** Cron timers whose last run was sent and may still be queued or running: while the session is busy, a second due run of the same timer is not queued behind it. */
-	const queuedRuns = new Set<number>();
+	/** Cron timers whose last run was sent and may still be queued or running: while busy, a second due run is not queued behind it. */
+	const queuedRuns = new Map<number, { details: object; tracked: boolean }>();
 	/** Read from the global settings only, as `bash.inheritProviderKeys` is: a project file must not start paid calls. */
 	const checkAllowed = () => approved || checkEnabledSetting(options.agentDir);
 	// Both files: a peer's end is an agent event in the workspace file or a session row in the machine file.
@@ -151,6 +151,10 @@ export function registerTimers(
 	};
 	const check = conditionChecker(deps);
 	const watch = conditionWatcher(deps);
+	const confirmForSession = (ctx: FeatureContext, title: string, message: string): Promise<boolean> => {
+		const signal = ctx.signal ? AbortSignal.any([approvalAbort.signal, ctx.signal]) : approvalAbort.signal;
+		return withDialog(() => ctx.ui.confirm(title, message, { signal }), signal, ctx.ui);
+	};
 	/** What `set` must settle before a `check` wait starts: the setting or the user's first-use answer, and a cheaper model. */
 	const checkRefusal = async (ctx: FeatureContext): Promise<string | undefined> => {
 		if (!checkAllowed()) {
@@ -158,7 +162,8 @@ export function registerTimers(
 			if (!ctx.hasUI)
 				return "check spends money on a small model and is off: set timer.check.enabled to true, or use a deterministic event.";
 			const caps = `at most ${CHECK_CAPS.perWaitChecks} judgments and $${CHECK_CAPS.perWaitUsd.toFixed(2)} per request, $${CHECK_CAPS.perSessionUsd.toFixed(2)} per session`;
-			const yes = await ctx.ui.confirm(
+			const yes = await confirmForSession(
+				ctx,
 				"Allow paid judging for notifications?",
 				`A notification with check pays a cheaper model to judge its question once the event holds, ${caps}. Allow for this session?`,
 			);
@@ -176,7 +181,8 @@ export function registerTimers(
 		if (settings.enabled || cronApproved) return undefined;
 		if (!ctx.hasUI) return renderPrompt("notices/timer/cron-headless.md");
 		const generation = approvalGeneration;
-		const yes = await ctx.ui.confirm(
+		const yes = await confirmForSession(
+			ctx,
 			"Allow scheduled tasks?",
 			`The agent wants to run a prompt on a schedule (cron ${schedule}, first run ${new Date(firstRun).toLocaleString()}). Each run is a model turn with nobody watching, once this session is idle, for at most 20 runs or 7 days, and stops past $${settings.maxUsd.toFixed(2)} of spending in this session. Allow scheduled tasks for this session?`,
 		);
@@ -210,15 +216,25 @@ export function registerTimers(
 			// The session was replaced.
 		}
 	};
+	const stillQueuedCron = (ctx: FeatureContext | undefined, entry: { details: object; tracked: boolean }): boolean => {
+		if (!ctx || ctx.isIdle()) return false;
+		const inQueue = typeof ctx.isMessageQueued === "function" && ctx.isMessageQueued(entry.details);
+		if (inQueue) {
+			entry.tracked = true;
+			return true;
+		}
+		// Once observed in `isMessageQueued`, its disappearance without entering the active branch means it was dequeued/dropped.
+		if (!entry.tracked) return true;
+		return ctx.sessionManager.getBranch().some((item) => (item as { details?: unknown })?.details === entry.details);
+	};
 	const wake = (row: TimerRow) => {
 		const context = current;
-		// A cron run is a standalone prompt: it waits for the session to be idle (followUp) instead of joining a turn (steer).
 		const cron = cronOf(row) !== undefined;
+		const details = wakeDetails(row);
 		if (cron) {
-			// An idle session has nothing queued ahead of this run; a busy one that still holds the timer's previous run takes no second.
-			if (context?.isIdle()) queuedRuns.delete(row.id);
-			else if (queuedRuns.has(row.id)) return;
-			queuedRuns.add(row.id);
+			const previous = queuedRuns.get(row.id);
+			if (previous && stillQueuedCron(context, previous)) return;
+			queuedRuns.set(row.id, { details, tracked: false });
 		}
 		const failed = (error: unknown) => {
 			queuedRuns.delete(row.id);
@@ -227,9 +243,13 @@ export function registerTimers(
 		try {
 			const sending = wakeGateOf(api).emit(
 				wakeEvent(row),
-				{ customType: TIMER_TYPE, content: wakeText(row), display: true, details: wakeDetails(row) },
+				{ customType: TIMER_TYPE, content: wakeText(row), display: true, details },
 				{ triggerTurn: true, deliverAs: cron ? "followUp" : "steer" },
+				undefined,
+				undefined,
+				() => queuedRuns.delete(row.id),
 			);
+			if (cron && context?.isMessageQueued?.(details)) queuedRuns.set(row.id, { details, tracked: true });
 			if (sending && typeof sending.then === "function") void Promise.resolve(sending).catch(failed);
 		} catch (error) {
 			failed(error);
@@ -263,6 +283,8 @@ export function registerTimers(
 	api.bus.on("session_start", async (_event, ctx) => {
 		scheduler?.stop();
 		approvalGeneration++;
+		approvalAbort.abort();
+		approvalAbort = new AbortController();
 		approved = false;
 		cronApproved = false;
 		queuedRuns.clear();
@@ -301,6 +323,7 @@ export function registerTimers(
 	});
 	api.bus.on("session_shutdown", async () => {
 		approvalGeneration++;
+		approvalAbort.abort();
 		work.set("timer", []);
 		scheduler?.stop();
 		scheduler = undefined;

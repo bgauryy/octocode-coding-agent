@@ -42,9 +42,10 @@ export async function handleApplicationDataRequest(
 	reply: Reply,
 ): Promise<boolean> {
 	const isHistory = url.pathname === WORKSPACE_ROUTES.history;
+	const isWarnings = url.pathname === WORKSPACE_ROUTES.warnings;
 	const isAssets = url.pathname === WORKSPACE_ROUTES.assets;
 	const isAsset = url.pathname.startsWith(WORKSPACE_ROUTES.assets + "/");
-	if (!isHistory && !isAssets && !isAsset) return false;
+	if (!isHistory && !isWarnings && !isAssets && !isAsset) return false;
 	if (!port) {
 		reply(503, { error: "Application data is unavailable in this session" });
 		return true;
@@ -71,6 +72,10 @@ export async function handleApplicationDataRequest(
 					}),
 				),
 			);
+			return true;
+		}
+		if (isWarnings && port.readWarnings) {
+			reply(200, redactData(await port.readWarnings(sessionId)));
 			return true;
 		}
 		if (isAsset && port.readAsset) {

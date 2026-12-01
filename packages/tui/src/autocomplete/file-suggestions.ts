@@ -1,9 +1,72 @@
 import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { hasControlCharacter } from "../utils/chars.ts";
+import { walkDirectoryWithFd } from "./fd.ts";
+import { getFileIndex, type IndexedPath, walkBoundedDirectory } from "./file-index.ts";
 import { buildCompletionValue, parsePathPrefix, toDisplayPath } from "./path-prefix.ts";
 import type { AutocompleteItem } from "./types.ts";
+
+const EXTERNAL_WALK_MAX_DEPTH = 3;
+const EXTERNAL_WALK_MAX_RESULTS = 100;
+const EXTERNAL_WALK_TIMEOUT_MS = 1_500;
+
+export function isInsideBasePath(basePath: string, targetDir: string): boolean {
+	const inside = relative(basePath, targetDir);
+	return !inside.startsWith("..") && !isAbsolute(inside);
+}
+
+/** Entries to rank for a scoped query (`src/x`, `../x`, `~/x`, `/abs/x`), paths relative to the scope directory. */
+export async function getScopedEntries(
+	basePath: string,
+	fdPath: string | null,
+	excludeDirs: readonly string[],
+	scope: { baseDir: string; query: string },
+	signal: AbortSignal,
+): Promise<IndexedPath[]> {
+	const inside = relative(basePath, scope.baseDir);
+	if (!inside.startsWith("..") && !isAbsolute(inside)) {
+		// Inside the working directory: reuse its index instead of walking again.
+		const prefix = inside === "" ? "" : `${toDisplayPath(inside)}/`;
+		const entries = await getFileIndex(basePath, fdPath, { excludeDirs });
+		return entries
+			.filter((entry) => entry.path.startsWith(prefix) && entry.path.length > prefix.length)
+			.map((entry) => ({ path: entry.path.slice(prefix.length), isDirectory: entry.isDirectory }));
+	}
+	const externalSignal = AbortSignal.any([signal, AbortSignal.timeout(EXTERNAL_WALK_TIMEOUT_MS)]);
+	if (!fdPath) {
+		// Outside the working directory without fd: a shallow, non-following walk of just that directory.
+		const { entries } = await walkBoundedDirectory(scope.baseDir, {
+			maxDepth: scope.query === "" ? 1 : EXTERNAL_WALK_MAX_DEPTH,
+			maxEntries: EXTERNAL_WALK_MAX_RESULTS * 5,
+			excludeDirs,
+			signal: externalSignal,
+		});
+		return entries;
+	}
+	// Outside the working directory: do not follow symlinks, bound depth and runtime so `@/` or `@~/` cannot stall.
+	const [children, nested] = await Promise.all([
+		walkDirectoryWithFd(scope.baseDir, fdPath, scope.query, EXTERNAL_WALK_MAX_RESULTS, externalSignal, {
+			maxDepth: 1,
+			follow: false,
+			excludeDirs,
+		}),
+		scope.query === ""
+			? Promise.resolve([])
+			: walkDirectoryWithFd(scope.baseDir, fdPath, scope.query, EXTERNAL_WALK_MAX_RESULTS, externalSignal, {
+					maxDepth: EXTERNAL_WALK_MAX_DEPTH,
+					follow: false,
+					excludeDirs,
+				}),
+	]);
+	const seen = new Set<string>();
+	return [...children, ...nested]
+		.map((entry) => ({
+			path: entry.isDirectory ? entry.path.slice(0, -1) : entry.path,
+			isDirectory: entry.isDirectory,
+		}))
+		.filter((entry) => !seen.has(entry.path) && Boolean(seen.add(entry.path)));
+}
 
 function expandHomePath(path: string): string {
 	if (path.startsWith("~/")) {

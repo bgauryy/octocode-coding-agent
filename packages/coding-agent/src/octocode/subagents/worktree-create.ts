@@ -35,23 +35,31 @@ export async function createWorktree(
 	workingCopy = false,
 	item?: string,
 	ask?: WorktreeTrustAsk,
+	signal?: AbortSignal,
 ): Promise<Worktree> {
+	signal?.throwIfAborted();
 	if (!ID_PATTERN.test(agentId)) throw new Error(`Invalid agent id "${agentId}"`);
 	const repo = repoRoot(cwd);
 	refuseLinkedIsolation(cwd);
-	const base = await gitQuiet(repo, ["rev-parse", "--verify", "HEAD"]);
+	const gitOpts = signal ? { signal } : undefined;
+	const base = await gitQuiet(repo, ["rev-parse", "--verify", "HEAD"], gitOpts);
+	signal?.throwIfAborted();
 	if (!base) throw new Error("isolate needs at least one commit to start the worktree from.");
 	await rejectTrackedWorkspaceState(repo, base);
-	const dirty = workingCopy ? "" : await git(repo, ["status", "--porcelain", "--", ...EXCLUDE_WORKSPACE_STATE]);
+	const dirty = workingCopy
+		? ""
+		: await git(repo, ["status", "--porcelain", "--", ...EXCLUDE_WORKSPACE_STATE], gitOpts);
 	const dir = worktreesDir(repo, home);
 	const worktree = path.join(dir, agentId);
 	// Settled before anything is created, so a "No" leaves nothing behind.
 	const recordTrust = await approveWorktree({ path: worktree, from: repo }, "worktree", ask);
+	signal?.throwIfAborted();
 	fs.mkdirSync(dir, { recursive: true });
 	// Never reuse a kept worktree's id: overwriting (then removing) its record would hide it from prune and reports.
 	if (fs.existsSync(worktree) || fs.existsSync(`${worktree}.json`))
 		throw new Error(`A worktree for ${agentId} already exists at ${worktree}; start the agent again for a new id.`);
-	const snapshot = workingCopy ? await snapshotWorkingCopy(repo, base) : undefined;
+	const snapshot = workingCopy ? await snapshotWorkingCopy(repo, base, signal) : undefined;
+	signal?.throwIfAborted();
 	// The owner record lets a later session prune worktrees whose parent process died.
 	atomicWriteFileSync(
 		`${worktree}.json`,
@@ -65,13 +73,13 @@ export async function createWorktree(
 		}),
 	);
 	try {
-		await git(repo, [...NO_HOOKS, "worktree", "add", "--detach", worktree, snapshot ?? base]);
+		await git(repo, [...NO_HOOKS, "worktree", "add", "--detach", worktree, snapshot ?? base], gitOpts);
 	} catch (error) {
 		fs.rmSync(`${worktree}.json`, { force: true });
 		throw error;
 	}
 	await recordTrust();
-	const included = await copyIgnoredIncludes(repo, worktree);
+	const included = await copyIgnoredIncludes(repo, worktree, signal);
 	const dependencies = await linkIgnoredDependencies(repo, worktree);
 	// `worktree add` does not fetch submodules (that would reach the network from URLs the branch names), so they are empty.
 	const submodules = fs.existsSync(path.join(worktree, ".gitmodules"))
@@ -110,36 +118,42 @@ export async function reopenWorktree(
 	at: { ref: string; path: string },
 	item?: string,
 	ask?: WorktreeTrustAsk,
+	signal?: AbortSignal,
 ): Promise<Worktree> {
+	signal?.throwIfAborted();
 	if (!ID_PATTERN.test(agentId)) throw new Error(`Invalid agent id "${agentId}"`);
 	const repo = repoRoot(cwd);
+	const gitOpts = signal ? { signal } : undefined;
 	if (fs.existsSync(at.path) || fs.existsSync(`${at.path}.json`))
 		throw new Error(
 			`${agentId}'s worktree ${at.path} already exists (kept when its changes could not be saved, or in use); save or remove it, then resume.`,
 		);
-	const head = await gitQuiet(repo, ["rev-parse", "--verify", "--quiet", `${at.ref}^{commit}`]);
+	const head = await gitQuiet(repo, ["rev-parse", "--verify", "--quiet", `${at.ref}^{commit}`], gitOpts);
+	signal?.throwIfAborted();
 	if (!head)
 		throw new Error(
 			`${agentId} has no saved changes on ${at.ref} (merged or discarded); start a new agent with the context it needs.`,
 		);
-	const main = await gitQuiet(repo, ["rev-parse", "--verify", "HEAD"]);
-	const base = main && (await gitQuiet(repo, ["merge-base", head, main]));
+	const main = await gitQuiet(repo, ["rev-parse", "--verify", "HEAD"], gitOpts);
+	const base = main && (await gitQuiet(repo, ["merge-base", head, main], gitOpts));
+	signal?.throwIfAborted();
 	if (!base) throw new Error(`${at.ref} shares no commit with this checkout's HEAD; its worktree cannot be recreated.`);
 	const recordTrust = await approveWorktree({ path: at.path, from: repo }, "worktree", ask);
+	signal?.throwIfAborted();
 	fs.mkdirSync(path.dirname(at.path), { recursive: true });
 	atomicWriteFileSync(
 		`${at.path}.json`,
 		JSON.stringify({ owners: [owner(process.pid)], repo, base, ...(item ? { item } : {}), createdAt: Date.now() }),
 	);
 	try {
-		await git(repo, [...NO_HOOKS, "worktree", "add", "--detach", at.path, head]);
+		await git(repo, [...NO_HOOKS, "worktree", "add", "--detach", at.path, head], gitOpts);
 	} catch (error) {
 		fs.rmSync(`${at.path}.json`, { force: true });
 		throw error;
 	}
-	await git(repo, ["update-ref", "-d", at.ref, head]);
+	await git(repo, ["update-ref", "-d", at.ref, head], gitOpts);
 	await recordTrust();
-	const included = await copyIgnoredIncludes(repo, at.path);
+	const included = await copyIgnoredIncludes(repo, at.path, signal);
 	const dependencies = await linkIgnoredDependencies(repo, at.path);
 	const warning = [included, dependencies].filter(Boolean).join(" ");
 	return {
@@ -164,10 +178,12 @@ function childCwd(repo: string, cwd: string, worktree: string): string {
  * ignores in the worktree: finishing commits every other untracked file into the child's result. Returns a warning
  * naming what was left out, or "".
  */
-async function copyIgnoredIncludes(repo: string, worktree: string): Promise<string> {
+async function copyIgnoredIncludes(repo: string, worktree: string, signal?: AbortSignal): Promise<string> {
 	try {
 		const { copied, skipped } = await copyIncluded(repo, worktree);
-		const listed = copied.length ? await gitQuiet(worktree, ["check-ignore", "--", ...copied]) : undefined;
+		const listed = copied.length
+			? await gitQuiet(worktree, ["check-ignore", "--", ...copied], signal ? { signal } : undefined)
+			: undefined;
 		// A path git quotes in its output does not match, so its copy is removed: the safe side.
 		const ignored = new Set(listed?.split("\n"));
 		const tracked = copied.filter((file) => !ignored.has(file));

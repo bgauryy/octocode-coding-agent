@@ -144,15 +144,20 @@ describe("FooterDataProvider reftable branch detection", () => {
 		}
 	});
 
-	it("resolves the branch via git in a reftable-backed worktree", () => {
+	it("resolves the branch via git in a reftable-backed worktree and reuses the signature cache across providers", () => {
 		const { worktreeDir } = createReftableWorktree(tempDir);
 		process.chdir(worktreeDir);
 
 		const provider = new FooterDataProvider(worktreeDir);
+		const second = new FooterDataProvider(worktreeDir);
 		try {
 			expect(provider.getGitBranch()).toBe("main");
+			vi.mocked(spawnSync).mockClear();
+			expect(second.getGitBranch()).toBe("main");
+			expect(vi.mocked(spawnSync)).not.toHaveBeenCalled();
 		} finally {
 			provider.dispose();
+			second.dispose();
 		}
 	});
 

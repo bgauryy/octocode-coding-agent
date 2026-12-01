@@ -34,12 +34,84 @@ export function createApplicationFrame(cursor: ApplicationCursor, payload: Appli
  * from another process) is redacted here.
  */
 export function encodeApplicationFrame(frame: ApplicationFrame): string {
-	return encoded.get(frame) ?? JSON.stringify(redactData(frame));
+	const existing = encoded.get(frame);
+	if (existing !== undefined) return existing;
+	const safe = redactData(frame);
+	const json = JSON.stringify(safe);
+	encoded.set(safe, json);
+	return json;
 }
 
-/** Whether `frame` was created, redacted, by this process. */
+/** Whether `frame` was created, redacted, by this process (or verified redacted on an authenticated attach stream). */
 export function isEncodedApplicationFrame(frame: ApplicationFrame): boolean {
 	return encoded.has(frame);
+}
+
+/** Record an already-redacted frame so downstream relays and sockets do not redact or stringify it again. */
+export function markApplicationFrameRedacted<T extends ApplicationFrame>(frame: T, json?: string): T {
+	if (!encoded.has(frame)) encoded.set(frame, json ?? JSON.stringify(frame));
+	return frame;
+}
+
+/** Redact an untrusted/relayed frame once and memoize its serialized JSON so later sends reuse it. */
+export function cacheApplicationFrame(frame: ApplicationFrame): ApplicationFrame {
+	if (encoded.has(frame)) return frame;
+	const safe = redactData(frame);
+	encoded.set(safe, JSON.stringify(safe));
+	return safe;
+}
+
+type EventFrame = Extract<ApplicationFrame, { type: "event" }>;
+export type DeltaFrame = EventFrame & { event: Extract<EventFrame["event"], { type: "message.delta" }> };
+
+export function isDeltaFrame(frame: ApplicationFrame | undefined): frame is DeltaFrame {
+	return frame?.type === "event" && frame.event.type === "message.delta";
+}
+
+/**
+ * Joins `next` onto `pending` when both update the same message (and block, for append-only deltas). Undefined when
+ * they belong to different messages or blocks.
+ */
+export function joinDeltaFrame(pending: DeltaFrame, next: DeltaFrame): DeltaFrame | undefined {
+	if (pending.event.messageId !== next.event.messageId) return undefined;
+	const fromSequence = pending.fromSequence ?? pending.cursor.sequence;
+	if (!next.event.block) return { ...next, fromSequence };
+	if (!pending.event.block || pending.event.block.index !== next.event.block.index) return undefined;
+	const full = next.event.block.full ?? pending.event.block.full;
+	return {
+		...next,
+		fromSequence,
+		event: {
+			...next.event,
+			delta: pending.event.delta + next.event.delta,
+			block: { ...pending.event.block, ...(full ? { full } : {}) },
+		},
+	};
+}
+
+function compactQueuedDeltas(entries: { frame: ApplicationFrame; size: number }[]): {
+	queue: { frame: ApplicationFrame; size: number }[];
+	bytes: number;
+} {
+	const compacted: { frame: ApplicationFrame; size: number }[] = [];
+	let total = 0;
+	for (const entry of entries) {
+		const prev = compacted.at(-1);
+		if (prev && isDeltaFrame(prev.frame) && isDeltaFrame(entry.frame)) {
+			const joined = joinDeltaFrame(prev.frame, entry.frame);
+			if (joined) {
+				const bothEncoded = encoded.has(prev.frame) && encoded.has(entry.frame);
+				const prepared = bothEncoded ? markApplicationFrameRedacted(joined) : cacheApplicationFrame(joined);
+				const size = encodeApplicationFrame(prepared).length;
+				total = total - prev.size + size;
+				compacted[compacted.length - 1] = { frame: prepared, size };
+				continue;
+			}
+		}
+		compacted.push(entry);
+		total += entry.size;
+	}
+	return { queue: compacted, bytes: total };
 }
 
 /** Event frames kept for reconnecting views: at most 200 within 256 KB, measured by their encoded length. */
@@ -101,6 +173,12 @@ export function createFrameQueue(
 		}
 		const size = encodeApplicationFrame(frame).length;
 		if (queue.length >= 200 || bytes + size > 262144) {
+			const compacted = compactQueuedDeltas([...queue, { frame, size }]);
+			if (compacted.queue.length <= 200 && compacted.bytes <= 262144) {
+				queue = compacted.queue;
+				bytes = compacted.bytes;
+				return;
+			}
 			overflowed = true;
 			const resync = overflowFrame();
 			queue = [{ frame: resync, size: encodeApplicationFrame(resync).length }];

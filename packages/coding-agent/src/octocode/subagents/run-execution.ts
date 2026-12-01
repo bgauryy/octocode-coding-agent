@@ -303,7 +303,7 @@ export async function runForeground(
 	const exited = () => runs.team.approvals.noteExited(identity.id);
 	try {
 		const running = launch(controller.signal).finally(exited);
-		const first = handOver ? await untilBudget(running, handOver.afterMs) : await running;
+		const first = handOver ? await untilBudget(running, handOver.afterMs, handOver.early) : await running;
 		// An abort that raced the budget is the call's end, not a hand-over.
 		if (first === SPENT && handOver && !controller.signal.aborted) {
 			handedOver = true;
@@ -329,8 +329,7 @@ export async function runForeground(
 			outcome: entry.stoppedBy ? "stopped" : "failed",
 			headline: firstLine(errorMessage(reason)),
 		});
-		// The result keeps the run's details, so the session records the child (its folder, a startup failure) for `resume`,
-		// and what it spent until it stopped, so this session's totals count it.
+		// Keeps the run's details for `resume` and spent tokens for this session's totals.
 		details.status = "failed";
 		if (!entry.stoppedBy) details.outcome = "failed";
 		const { usage } = reportFacts(details);
@@ -341,6 +340,7 @@ export async function runForeground(
 		});
 	} finally {
 		signal?.removeEventListener("abort", abort);
+		handOver?.dispose?.();
 		runs.foreground.delete(identity.id);
 		// A handed-over child is still running: the background run leaves its group when it ends.
 		if (!handedOver) {

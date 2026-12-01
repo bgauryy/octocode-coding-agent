@@ -1,13 +1,14 @@
 import path from "node:path";
 import { formatAnchor, parseAnchor } from "@octocodeai/octocode-contracts/evidence";
-import { redactSecrets } from "@octocodeai/octocode-common/sanitize";
 import { compactions, sessions as sessionRows, transcriptSearch } from "../../../../db/src/api.ts";
 import { sharedAgentDb } from "../../storage/database.ts";
-import { clip } from "../shared/text.ts";
 import { SEGMENT_NAME } from "./archive/segments.ts";
 import type { Candidate } from "./fuse.ts";
 import { formatPassageId } from "./passage-id.ts";
+import { entryKey, oneLine } from "./recall-key.ts";
 import type { HistorySession } from "./transcripts.ts";
+
+export { entryKey, oneLine };
 
 /**
  * Ranked hits from the stores the archive files do not hold: transcript entries (messages, tool calls with their
@@ -33,14 +34,10 @@ export interface RecallLists {
 }
 
 const stamp = (time?: string): string => (time ? ` · ${time}` : "");
-export const oneLine = (text: string): string => clip(redactSecrets(text.replace(/\s+/g, " ").trim()), 300);
 const millis = (time?: string): number | undefined => {
 	const at = time ? Date.parse(time) : Number.NaN;
 	return Number.isFinite(at) ? at : undefined;
 };
-
-/** The key an entry has in every store: a transcript entry and an archive passage of the same message share it. */
-export const entryKey = (sessionId: string, entryId: string): string => `entry:${sessionId}/${entryId}`;
 
 /** The transcript entries and (with `summaries`) compaction summaries of `sessions` that match `keywords`, best first. */
 export function recallHits(
@@ -49,9 +46,11 @@ export function recallHits(
 	summaries?: { workspace: string; own: readonly string[]; sessionIds?: readonly string[] },
 ): RecallLists {
 	const agent = sharedAgentDb();
-	const readable = sessions.filter(
-		(session) => sessionRows.byId(agent.db, session.id)?.workspace_id === session.workspaceId,
+	const extras = sessionRows.byIds(
+		agent.db,
+		sessions.map((session) => session.id),
 	);
+	const readable = sessions.filter((session) => extras.get(session.id)?.workspace_id === session.workspaceId);
 	const ids = readable.map((session) => session.id);
 	const relation = new Map(readable.map((session) => [session.id, session.relation]));
 	const found = transcriptSearch.search(agent.mirror.db, keywords, ids, PER_STORE);

@@ -54,7 +54,7 @@ export function bindViewState(host: BindViewHost): () => void {
 		watchSelection(store, selectOutputPad, (pad) => {
 			let changed = false;
 			for (const container of [host.chatContainer, host.pendingMessagesContainer])
-				for (const child of container.children)
+				for (const child of container.peekChildren?.() ?? container.children)
 					if ("setOutputPad" in child && typeof child.setOutputPad === "function") {
 						child.setOutputPad(pad);
 						changed = true;

@@ -258,11 +258,22 @@ function retainTranscript(source: readonly ApplicationMessage[], tools: readonly
 	return { messages, tools: live };
 }
 
+const activityBytes = new WeakMap<ApplicationActivity, number>();
+
+function sizeOfActivity(activity: ApplicationActivity): number {
+	let size = activityBytes.get(activity);
+	if (size === undefined) {
+		size = JSON.stringify(activity).length;
+		activityBytes.set(activity, size);
+	}
+	return size;
+}
+
 /** Match the host's retained window so a reconnect does not change which notices need paging. */
 function retainActivities(source: ApplicationActivity[], hasMoreActivities?: boolean) {
 	const activities = source.slice(-50);
 	// The JSON length of the array: its items, a comma between them and the brackets. Sizes are measured once.
-	const sizes = activities.map((activity) => JSON.stringify(activity).length);
+	const sizes = activities.map(sizeOfActivity);
 	let bytes = sizes.reduce((sum, size) => sum + size, 0) + Math.max(0, sizes.length - 1) + 2;
 	let drop = 0;
 	while (activities.length - drop > 1 && bytes > 32768) bytes -= sizes[drop++] + 1;

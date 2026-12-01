@@ -2,7 +2,9 @@ export type { CatalogEntry, CatalogRow, SessionExtra, SessionLinks };
 import type { ActivityTone } from "@octocodeai/octocode-contracts";
 import {
 	type AgentDb,
+	agentRunChildren,
 	type CatalogEntry,
+	closeIdleWorkspaceFiles,
 	type DbWriter,
 	type CatalogRow,
 	meta,
@@ -12,8 +14,14 @@ import {
 	sessions,
 } from "../../../../db/src/api.ts";
 import { agentDbWriter } from "../../storage/database.ts";
-import { everyWorkspaceFile } from "../../storage/workspace-database.ts";
+import {
+	everyWorkspaceFile,
+	existingWorkspaceFile,
+	existingWorkspaceFileById,
+	openWorkspacePaths,
+} from "../../storage/workspace-database.ts";
 import { EXCLUDE_WORKSPACE_STATE, git } from "../../utils/git-run.ts";
+import { currentSessionWorkspace } from "../shared/home.ts";
 import { processStartTime } from "../shared/process.ts";
 import { sanitizeTerminalText } from "@octocodeai/octocode-common/sanitize";
 
@@ -79,22 +87,54 @@ export async function gitCommitsBetween(cwd: string, from: string, to: string): 
 	}
 }
 
+const WORKSPACE_IDLE_MS = 60_000;
+
 /** The session extras: one row per Octocode session this feature has run. */
 export class SessionIndex {
 	readonly agent: AgentDb;
 	/** The writer of the same database file: the per-turn bookkeeping (`…Later`) goes there, off this thread. */
 	private readonly writer: () => DbWriter;
 	private readonly workspaceFiles: () => readonly AgentDb[];
+	private readonly customWorkspaceFiles: boolean;
 	/** `workspaceFiles`: the files holding workspace rows apart from `agent` (default: every one beside it). */
 	constructor(agent: AgentDb, writer?: () => DbWriter, workspaceFiles?: () => readonly AgentDb[]) {
 		this.agent = agent;
 		this.writer = writer ?? (() => agentDbWriter(agent));
+		this.customWorkspaceFiles = workspaceFiles !== undefined;
 		this.workspaceFiles = workspaceFiles ?? (() => everyWorkspaceFile(agent));
 	}
 
-	/** The files holding workspace rows (backlog, agents, runs, events): the machine file and every workspace file. */
-	files(): AgentDb[] {
+	/** The file holding the active workspace's rows (`cwd` or `currentSessionWorkspace()`), or `agent` when unsplit. */
+	current(cwd = currentSessionWorkspace()): AgentDb {
+		if (this.customWorkspaceFiles || !cwd) return this.agent;
+		return existingWorkspaceFile(this.agent, cwd) ?? this.agent;
+	}
+
+	/** The files holding workspace rows: all of them when `all` is true, or only `agent` and `current(cwd)` when false. */
+	files(all = true, cwd?: string): AgentDb[] {
+		if (!all && !this.customWorkspaceFiles) {
+			const current = this.current(cwd);
+			return current === this.agent ? [this.agent] : [this.agent, current];
+		}
 		return [this.agent, ...this.workspaceFiles()];
+	}
+
+	private withFiles<T>(all: boolean, cwd: string | undefined, fn: (files: readonly AgentDb[]) => T): T {
+		if (this.customWorkspaceFiles) return fn(this.files(all, cwd));
+		if (!all) {
+			const current = this.current(cwd);
+			const result = fn(current === this.agent ? [this.agent] : [this.agent, current]);
+			closeIdleWorkspaceFiles(WORKSPACE_IDLE_MS, Date.now(), new Set([current.file]));
+			return result;
+		}
+		const keep = openWorkspacePaths(this.agent);
+		const current = this.current(cwd);
+		if (current !== this.agent) keep.add(current.file);
+		try {
+			return fn(this.files(true, cwd));
+		} finally {
+			closeIdleWorkspaceFiles(0, Date.now() + 1, keep);
+		}
 	}
 
 	/*
@@ -142,34 +182,62 @@ export class SessionIndex {
 		return sessions.byId(this.agent.db, id);
 	}
 
+	/** Extras of the given sessions in one query, by id; sessions without a row are absent. */
+	getMany(ids: readonly string[]): Map<string, SessionExtra> {
+		return sessions.byIds(this.agent.db, ids);
+	}
+
 	/** Extras of the given sessions, by id. */
 	extras(ids: readonly string[]): Map<string, SessionExtra> {
-		const rows = new Map<string, SessionExtra>();
-		for (const id of ids) {
-			const row = sessions.byId(this.agent.db, id);
-			if (row) rows.set(id, row);
-		}
-		return rows;
+		return this.getMany(ids);
 	}
 
 	/** What the database links to each of the given sessions: the `ongoing` backlog items it holds and the team agent it runs as. */
-	links(ids: readonly string[]): Map<string, SessionLinks> {
-		const links = new Map<string, SessionLinks>();
-		for (const file of this.files())
-			for (const [id, found] of sessionLinks.linksOf(file.db, ids)) {
-				const known = links.get(id);
-				if (!known) links.set(id, found);
-				else {
-					known.items = [...known.items, ...found.items].slice(0, sessionLinks.MAX_SESSION_ITEMS);
-					known.agent = found.agent ?? known.agent;
+	links(ids: readonly string[], all = true, cwd?: string): Map<string, SessionLinks> {
+		return this.withFiles(all, cwd, (files) => {
+			const links = new Map<string, SessionLinks>();
+			for (const file of files)
+				for (const [id, found] of sessionLinks.linksOf(file.db, ids)) {
+					const known = links.get(id);
+					if (!known) links.set(id, found);
+					else {
+						known.items = [...known.items, ...found.items].slice(0, sessionLinks.MAX_SESSION_ITEMS);
+						known.agent = found.agent ?? known.agent;
+					}
 				}
-			}
-		return links;
+			return links;
+		});
+	}
+
+	/** How many child agents each of `ids` started directly, from the agent run history. */
+	childCounts(ids: readonly string[], all = true, cwd?: string): Map<string, number> {
+		return this.withFiles(all, cwd, (files) => {
+			const counts = new Map<string, number>();
+			for (const file of files)
+				for (const [id, n] of agentRunChildren.countBySession(file.db, ids)) counts.set(id, (counts.get(id) ?? 0) + n);
+			return counts;
+		});
 	}
 
 	/** Ids of the sessions that held or hold item `B<seq>` (of repository `repo`, or of any without it). */
 	heldItem(seq: number, repo?: string): Set<string> {
-		return new Set(this.files().flatMap((file) => sessionLinks.heldItem(file.db, seq, repo)));
+		if (repo !== undefined && !this.customWorkspaceFiles) {
+			const keep = openWorkspacePaths(this.agent);
+			const current = this.current();
+			if (current !== this.agent) keep.add(current.file);
+			try {
+				const target = existingWorkspaceFileById(this.agent, repo);
+				const files = target && target !== this.agent ? [this.agent, target] : [this.agent];
+				return new Set(files.flatMap((file) => sessionLinks.heldItem(file.db, seq, repo)));
+			} finally {
+				closeIdleWorkspaceFiles(0, Date.now() + 1, keep);
+			}
+		}
+		return this.withFiles(
+			true,
+			undefined,
+			(files) => new Set(files.flatMap((file) => sessionLinks.heldItem(file.db, seq, repo))),
+		);
 	}
 
 	/** This process has the session open now, from session dir `dir` when known. Keeps what earlier runs recorded. */
@@ -203,7 +271,14 @@ export class SessionIndex {
 	/** Removes everything the database holds for the given sessions, mirror included (`sessions.erase`). */
 	erase(ids: readonly string[]): void {
 		sessions.erase(this.agent.db, this.agent.mirror.db, ids);
-		for (const file of this.workspaceFiles()) sessions.eraseRows(file.db, ids);
+		const keep = this.customWorkspaceFiles ? undefined : openWorkspacePaths(this.agent);
+		const current = this.current();
+		if (keep && current !== this.agent) keep.add(current.file);
+		try {
+			for (const file of this.workspaceFiles()) sessions.eraseRows(file.db, ids);
+		} finally {
+			if (keep) closeIdleWorkspaceFiles(0, Date.now() + 1, keep);
+		}
 	}
 
 	/** Session dirs other than Octocode's default that a session ran from (meta `session_dirs`): the sweep lists their sessions too. */

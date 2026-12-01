@@ -12,6 +12,7 @@ export { ApplicationActivitySchema, type ApplicationActivity } from "./applicati
 import { AwaitingSchema } from "./application-awaiting.ts";
 import { ApplicationPhaseSchema, SessionStatusEventSchema, SessionStatusSchema } from "./application-phase.ts";
 import { ReplySchema } from "./question.ts";
+import type { WarningsSnapshot } from "./warnings.ts";
 import { ApplicationToolProgressSchema } from "./tool-progress.ts";
 import { ToolDisplaySchema } from "./tool-display.ts";
 import {
@@ -107,6 +108,7 @@ export interface ApplicationPort {
 		limit?: number;
 		sessionId?: string;
 	}): ApplicationHistory | Promise<ApplicationHistory>;
+	readWarnings?(sessionId?: string): WarningsSnapshot | Promise<WarningsSnapshot>;
 }
 
 /** Where an item first appeared among the session's messages and tools, so a snapshot keeps their interleaving. */

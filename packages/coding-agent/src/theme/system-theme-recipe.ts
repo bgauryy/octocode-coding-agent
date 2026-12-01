@@ -67,6 +67,10 @@ export const TOKEN_FAMILIES: Record<ThemeToken, FamilyName> = {
 
 	accent: "violet",
 	borderAccent: "violet",
+	brandStart: "violet",
+	brandMid: "violet",
+	brandEnd: "violet",
+	brandGlow: "violet",
 	customMessageLabel: "violet",
 	mdCode: "violet",
 	mdListBullet: "violet",

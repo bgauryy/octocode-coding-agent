@@ -1,14 +1,18 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import { isMainThread } from "node:worker_threads";
 import { privateDir } from "../../common/src/file-mode.ts";
-import { beginImmediate, loadSqlite, threadBusyMs } from "./sqlite.ts";
+import { clearStampMemo, dbStamp, isNotADatabase, tightenDbFiles } from "./db-stamp.ts";
+import { beginImmediate, forgetBusyTimeout, loadSqlite, setBusyTimeout, threadBusyMs } from "./sqlite.ts";
 import * as agentEvents from "./queries/agent-events.ts";
 import { AgentDbError, COORDINATION_FILE, type FileKind, prepareSchema, WORKSPACE_FILE } from "./schema.ts";
 import * as meta from "./queries/meta.ts";
 import { needsSplit, SplitBusyError, splitWorkspaces, WORKSPACE_KEY } from "./schema-split.ts";
 import * as archiveIndex from "./queries/archive-index.ts";
 import { createMirrorSchema, MIRROR_APPLICATION_ID } from "./schema-mirror.ts";
+
+export { dbStamp };
 
 /** The open SQLite handle of an agent database; features pass it to `api.ts` functions and never call it themselves. */
 export type Db = DatabaseSync;
@@ -123,6 +127,18 @@ export interface ArchiveIndexDb {
 export function openArchiveIndex(file: string, waitMs = 5000): ArchiveIndexDb {
 	const { db, transaction, close } = connect(file, false, ARCHIVE_INDEX_FILE, waitMs);
 	return { file, db, fts: archiveIndex.hasFts(db), transaction, close };
+}
+
+/** Opens an independent connection on a transcript mirror file (`transcripts.db`) for background workers. */
+export function openMirrorDb(file: string, waitMs = 5000): MirrorDb & { close(): void } {
+	const { db, transaction, close } = connect(file, false, MIRROR_FILE, waitMs);
+	return { file, db, transaction, close };
+}
+
+/** Restores SQLite's own autocheckpoint when a database writer falls back to running on the main thread. */
+export function enableAutoCheckpoint(agent: AgentDb, mirror = false): void {
+	const target = mirror ? agent.mirror.db : agent.db;
+	if (target.isOpen) target.exec("PRAGMA wal_autocheckpoint=1000");
 }
 
 /**
@@ -266,6 +282,11 @@ function connect(
 	fs.closeSync(fs.openSync(target, "a", 0o600));
 	const { DatabaseSync: Database } = loadSqlite();
 	const db = new Database(target);
+	const rawExec = db.exec.bind(db);
+	db.exec = (sql: string) => {
+		if (/busy_timeout/i.test(sql)) forgetBusyTimeout(db);
+		return rawExec(sql);
+	};
 	db.function("octocode_backlog_writer", () => 1);
 	let auditActor = JSON.stringify({ id: "system", kind: "system" });
 	db.function("octocode_audit_actor", () => auditActor);
@@ -312,7 +333,7 @@ function connect(
 					/* An observer cannot undo a completed transaction. */
 				}
 			}
-		stampMemo.clear();
+		clearStampMemo();
 		for (const listener of committed) {
 			try {
 				listener();
@@ -323,12 +344,18 @@ function connect(
 		return result;
 	};
 	try {
-		db.exec(`PRAGMA busy_timeout=${waitMs}; PRAGMA foreign_keys=ON;`);
+		setBusyTimeout(db, waitMs);
+		db.exec("PRAGMA foreign_keys=ON; PRAGMA cache_size=-16000; PRAGMA temp_store=MEMORY;");
 		const { fts } = prepareSchema(db, target, transaction, kind, takesStep);
-		db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;");
+		const mmap = kind === MIRROR_FILE || kind === ARCHIVE_INDEX_FILE ? " PRAGMA mmap_size=134217728;" : "";
+		const autocheckpoint =
+			isMainThread && typeof process.versions.bun !== "string" && kind !== ARCHIVE_INDEX_FILE
+				? " PRAGMA wal_autocheckpoint=0;"
+				: "";
+		db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;${mmap}${autocheckpoint}`);
 		// Opening and migrating waited `waitMs`; statements from here on wait at most a frame on the main thread.
-		db.exec(`PRAGMA busy_timeout=${threadBusyMs(5000)}`);
-		tighten(target);
+		setBusyTimeout(db, threadBusyMs(5000));
+		tightenDbFiles(target);
 		let open = true;
 		return {
 			db,
@@ -359,42 +386,5 @@ function connect(
 		if (isNotADatabase(error))
 			throw new AgentDbError(`${target} is not an SQLite database; set OCTOCODE_AGENT_DB to another file.`);
 		throw error;
-	}
-}
-
-/** Stamps read in the current event-loop turn; emptied by a microtask and by every transaction commit of this process. */
-const stampMemo = new Map<string, string>();
-
-/**
- * A cheap change marker for the database file and its WAL: a write by any process moves it. Constant for a file that
- * does not exist. Callers of one turn (the shared clock runs the team ticker and every follower in one dispatch) share one
- * stat pair. The memo ends with the turn, and at once when this process commits a transaction, so it can lag only a
- * write made outside `transaction` in the same synchronous run; no other process's write is seen late by more than that turn.
- */
-export function dbStamp(file: string): string {
-	const known = stampMemo.get(file);
-	if (known !== undefined) return known;
-	const stamp = [file, `${file}-wal`]
-		.map((entry) => {
-			const stat = fs.statSync(entry, { throwIfNoEntry: false });
-			return stat ? `${stat.mtimeMs}:${stat.size}` : "-";
-		})
-		.join("|");
-	if (stampMemo.size === 0) queueMicrotask(() => stampMemo.clear());
-	stampMemo.set(file, stamp);
-	return stamp;
-}
-
-/** SQLITE_NOTADB (26): the file has no SQLite header. */
-const isNotADatabase = (error: unknown) => (error as { errcode?: number } | null)?.errcode === 26;
-
-/** Owner-only modes for an existing database of ours and its WAL files (an older or copied file may be looser). */
-function tighten(target: string): void {
-	for (const each of [target, `${target}-wal`, `${target}-shm`]) {
-		try {
-			if ((fs.statSync(each).mode & 0o077) !== 0) fs.chmodSync(each, 0o600);
-		} catch {
-			// Missing, or not ours to change.
-		}
 	}
 }

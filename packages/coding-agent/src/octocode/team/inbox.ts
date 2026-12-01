@@ -33,7 +33,8 @@ export class Inbox {
 	 * that arrived below it (a forward or relay of an older message), so mail still in flight is not handed over twice.
 	 */
 	private readonly retry = new Set<number>();
-	private urgent: number | undefined;
+	private urgentWake: number | undefined;
+	private urgentInterrupt: number | undefined;
 	/** Seen by the model, not yet recorded (the database was busy): recorded on the next tick. */
 	private readonly seenIds = new Set<number>();
 	/** The recipient, hand-off point and database stamp at which a read found nothing waiting. */
@@ -45,6 +46,11 @@ export class Inbox {
 	/** Only newly handed mail needs a context scan; earlier conversation mail is already accounted for. */
 	get awaitingContext(): boolean {
 		return this.unseen.size > 0;
+	}
+
+	/** Whether message `id` was already handed over and awaits model acknowledgement. */
+	isUnseen(id: number): boolean {
+		return this.unseen.has(id);
 	}
 
 	/** Forgets everything (the agent left); with the database, first records what the model saw, if it can. */
@@ -60,7 +66,8 @@ export class Inbox {
 		this.handed = 0;
 		this.unseen.clear();
 		this.retry.clear();
-		this.urgent = undefined;
+		this.urgentWake = undefined;
+		this.urgentInterrupt = undefined;
 		this.seenIds.clear();
 		this.idleAt = undefined;
 	}
@@ -109,14 +116,20 @@ export class Inbox {
 			return;
 		}
 		if (this.unseen.size > 0) {
-			if (this.urgent !== undefined) return;
-			const urgent = db.pendingUrgent(id, this.handed, idle);
-			if (!urgent || this.unseen.has(urgent.id)) return;
-			this.urgent = urgent.id;
-			this.unseen.add(urgent.id);
-			if (!send([urgent], this.onRejected([urgent]))) {
+			if (this.urgentInterrupt !== undefined) return;
+			const candidates = db.pendingUrgentList
+				? db.pendingUrgentList(id, this.handed, idle)
+				: [db.pendingUrgent(id, this.handed, idle)].filter((each): each is Message => each !== undefined);
+			for (const urgent of candidates) {
+				if (this.unseen.has(urgent.id) || this.retry.has(urgent.id)) continue;
+				if (this.urgentWake !== undefined && !urgent.interrupt) continue;
+				if (urgent.interrupt) this.urgentInterrupt = urgent.id;
+				else this.urgentWake = urgent.id;
+				this.unseen.add(urgent.id);
+				if (send([urgent], this.onRejected([urgent]))) return;
 				this.unseen.delete(urgent.id);
-				this.urgent = undefined;
+				if (urgent.interrupt) this.urgentInterrupt = undefined;
+				else this.urgentWake = undefined;
 			}
 			return;
 		}
@@ -137,7 +150,8 @@ export class Inbox {
 			if (generation !== this.generation) return;
 			for (const message of batch) {
 				if (this.unseen.delete(message.id)) this.retry.add(message.id);
-				if (this.urgent === message.id) this.urgent = undefined;
+				if (this.urgentWake === message.id) this.urgentWake = undefined;
+				if (this.urgentInterrupt === message.id) this.urgentInterrupt = undefined;
 			}
 			this.idleAt = undefined;
 		};
@@ -151,7 +165,8 @@ export class Inbox {
 	seen(db: TeamStore, id: string, messages: number[]): void {
 		for (const message of messages) {
 			if (this.unseen.delete(message)) this.seenIds.add(message);
-			if (this.urgent === message) this.urgent = undefined;
+			if (this.urgentWake === message) this.urgentWake = undefined;
+			if (this.urgentInterrupt === message) this.urgentInterrupt = undefined;
 		}
 		this.record(db, id);
 	}

@@ -1,7 +1,13 @@
 import type { DatabaseSync } from "node:sqlite";
+import { keptStatement } from "../statements.ts";
 
 /** The most source anchors one note revision keeps. */
 export const MAX_MEMORY_SOURCES = 8;
+
+/** Whether any note has unfinalized pending source rows, checked via the partial index without taking a write lock. */
+export function hasPending(db: DatabaseSync): boolean {
+	return keptStatement(db, "SELECT 1 FROM memory_sources WHERE state = 'pending' LIMIT 1").get() !== undefined;
+}
 
 /**
  * Records `anchors` (already validated text forms, at most `MAX_MEMORY_SOURCES`) as pending for revision `revision` of
@@ -14,8 +20,9 @@ export function addPending(
 	anchors: readonly string[],
 	now: number,
 ): void {
-	db.prepare("DELETE FROM memory_sources WHERE memory_id = ? AND state = 'pending'").run(memoryId);
-	const insert = db.prepare(
+	keptStatement(db, "DELETE FROM memory_sources WHERE memory_id = ? AND state = 'pending'").run(memoryId);
+	const insert = keptStatement(
+		db,
 		"INSERT OR IGNORE INTO memory_sources (memory_id, revision, anchor, state, created_at) VALUES (?, ?, ?, 'pending', ?)",
 	);
 	for (const anchor of anchors.slice(0, MAX_MEMORY_SOURCES)) insert.run(memoryId, revision, anchor, now);
@@ -23,8 +30,9 @@ export function addPending(
 
 /** Makes the pending rows of `memoryId` at `revision` final and drops the note's rows of other revisions. */
 export function finalize(db: DatabaseSync, memoryId: number, revision: number): void {
-	db.prepare("DELETE FROM memory_sources WHERE memory_id = ? AND revision <> ?").run(memoryId, revision);
-	db.prepare(
+	keptStatement(db, "DELETE FROM memory_sources WHERE memory_id = ? AND revision <> ?").run(memoryId, revision);
+	keptStatement(
+		db,
 		"UPDATE memory_sources SET state = 'final' WHERE memory_id = ? AND revision = ? AND state = 'pending'",
 	).run(memoryId, revision);
 }
@@ -53,10 +61,10 @@ export function reconcile(db: DatabaseSync): number {
 
 /** The final anchors of `memoryId` at `revision`, oldest first: links whose note still has the content they were made for. */
 export function finalAnchors(db: DatabaseSync, memoryId: number, revision: number): string[] {
-	return db
-		.prepare(
-			"SELECT anchor FROM memory_sources WHERE memory_id = ? AND revision = ? AND state = 'final' ORDER BY created_at, anchor LIMIT ?",
-		)
+	return keptStatement(
+		db,
+		"SELECT anchor FROM memory_sources WHERE memory_id = ? AND revision = ? AND state = 'final' ORDER BY created_at, anchor LIMIT ?",
+	)
 		.all(memoryId, revision, MAX_MEMORY_SOURCES)
 		.map((row) => String(row.anchor));
 }

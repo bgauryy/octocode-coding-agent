@@ -33,6 +33,10 @@ export function registerPostToolUseHook(
 			event.details.exitCode !== 0;
 		const patch = patches.get(event.toolCallId);
 		patches.delete(event.toolCallId);
+		let cachedResultText: string | undefined;
+		const resultText = () => (cachedResultText ??= contentText(event.content));
+		let cachedStructuredResponse: { content: typeof event.content; text: string } | undefined;
+		const structuredResponse = () => (cachedStructuredResponse ??= { content: event.content, text: resultText() });
 		const feedback: string[] = [];
 		let replaceResult = false;
 		let rejectNested = false;
@@ -85,13 +89,10 @@ export function registerPostToolUseHook(
 						octocode_tool_name: event.toolName,
 						tool_input: call.tool_input,
 						...(hookEvent === "PostToolUseFailure"
-							? { error: contentText(event.content), ...(ctx.signal?.aborted ? { is_interrupt: true } : {}) }
+							? { error: resultText(), ...(ctx.signal?.aborted ? { is_interrupt: true } : {}) }
 							: {
 									// Codex documents a text `tool_response`; Claude and Octocode hooks get the result blocks.
-									tool_response:
-										protocol === "codex"
-											? contentText(event.content)
-											: { content: event.content, text: contentText(event.content) },
+									tool_response: protocol === "codex" ? resultText() : structuredResponse(),
 								}),
 					}),
 					ctx.signal,

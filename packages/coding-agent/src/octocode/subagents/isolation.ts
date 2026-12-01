@@ -49,8 +49,8 @@ export class Isolation {
 				}
 			: undefined;
 		this.worktree = this.reopen
-			? await reopenWorktree(ctx.cwd, this.id, this.reopen, this.item, approve)
-			: await createWorktree(ctx.cwd, this.id, undefined, workingCopy, this.item, approve);
+			? await reopenWorktree(ctx.cwd, this.id, this.reopen, this.item, approve, signal)
+			: await createWorktree(ctx.cwd, this.id, undefined, workingCopy, this.item, approve, signal);
 		// The parent made it for the child, so the parent is the opener (a top-level run's own id stands in for none).
 		recordWorktreeOpening(this.worktree.path, { id: identity.parentId ?? identity.id, sessionId: identity.sessionId });
 		identity.isolation = {

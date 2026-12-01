@@ -8,7 +8,10 @@ import { EXCLUDE_WORKSPACE_STATE, git, gitQuiet, type GitOptions } from "../../u
 const IDENTITY = ["-c", "user.name=Octocode", "-c", "user.email=octocode@localhost"];
 
 /** Git options that run a command against a private index file instead of the repository's own. */
-const onIndex = (index: string): GitOptions => ({ env: { GIT_INDEX_FILE: index } });
+const onIndex = (index: string, signal?: AbortSignal): GitOptions => ({
+	env: { GIT_INDEX_FILE: index },
+	...(signal ? { signal } : {}),
+});
 
 /** Diff output that `git apply` and a report can read whatever the user's Git configuration (color, prefixes) says. */
 export const PLAIN_DIFF = ["--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/"];
@@ -24,16 +27,31 @@ async function withIndex<T>(repo: string, work: (index: string, dir: string) => 
 }
 
 /** The paths of `git ls-files` with `flags` in `repo` (NUL separated, so any file name is safe). */
-const listFiles = async (repo: string, flags: string[], config: string[] = []): Promise<string[]> =>
-	(await git(repo, [...config, "ls-files", ...flags, "-z", "--", ...EXCLUDE_WORKSPACE_STATE]))
+const listFiles = async (
+	repo: string,
+	flags: string[],
+	config: string[] = [],
+	signal?: AbortSignal,
+): Promise<string[]> =>
+	(
+		await git(
+			repo,
+			[...config, "ls-files", ...flags, "-z", "--", ...EXCLUDE_WORKSPACE_STATE],
+			signal ? { signal } : undefined,
+		)
+	)
 		.split("\0")
 		.filter(Boolean);
 
 /** The Git filter driver of each of `files` that has one: `git add` would run its configured clean/process command. */
-async function filterDrivers(repo: string, files: string[]): Promise<Map<string, string>> {
+async function filterDrivers(repo: string, files: string[], signal?: AbortSignal): Promise<Map<string, string>> {
 	const drivers = new Map<string, string>();
 	for (let offset = 0; offset < files.length; offset += 256) {
-		const attributes = await git(repo, ["check-attr", "-z", "filter", "--", ...files.slice(offset, offset + 256)]);
+		const attributes = await git(
+			repo,
+			["check-attr", "-z", "filter", "--", ...files.slice(offset, offset + 256)],
+			signal ? { signal } : undefined,
+		);
 		const fields = attributes.split("\0");
 		for (let at = 0; at + 2 < fields.length; at += 3)
 			if (fields[at + 2] !== "unspecified" && fields[at + 2] !== "unset") drivers.set(fields[at], fields[at + 2]);
@@ -42,8 +60,12 @@ async function filterDrivers(repo: string, files: string[]): Promise<Map<string,
 }
 
 /** A snapshot never runs configured clean/process filters implicitly. */
-async function rejectCleanFilters(repo: string): Promise<void> {
-	const [file] = await filterDrivers(repo, await listFiles(repo, ["--cached", "--others", "--exclude-standard"]));
+async function rejectCleanFilters(repo: string, signal?: AbortSignal): Promise<void> {
+	const [file] = await filterDrivers(
+		repo,
+		await listFiles(repo, ["--cached", "--others", "--exclude-standard"], [], signal),
+		signal,
+	);
 	if (file) throw new Error(`Working-copy snapshot refuses Git filter on ${file[0]}; capture it separately.`);
 }
 
@@ -126,28 +148,36 @@ export async function rejectOutsideLinks(repo: string, from: string, head: strin
 }
 
 /** Capture tracked and non-ignored untracked files as a private commit, without touching the parent's index. */
-export function snapshotWorkingCopy(repo: string, base: string): Promise<string> {
+export function snapshotWorkingCopy(repo: string, base: string, signal?: AbortSignal): Promise<string> {
+	const gitOpts = signal ? { signal } : undefined;
 	return withIndex(repo, async (index) => {
-		if ((await git(repo, ["rev-parse", "HEAD"])) !== base)
+		if ((await git(repo, ["rev-parse", "HEAD"], gitOpts)) !== base)
 			throw new Error("HEAD changed before the working-copy snapshot; retry after the checkout settles.");
-		await rejectCleanFilters(repo);
-		await git(repo, ["read-tree", base], onIndex(index));
-		await git(repo, ["add", "-A", "--", ...EXCLUDE_WORKSPACE_STATE], onIndex(index));
-		const tree = await git(repo, ["write-tree"], onIndex(index));
-		await git(repo, ["add", "-A", "--", ...EXCLUDE_WORKSPACE_STATE], onIndex(index));
-		if ((await git(repo, ["write-tree"], onIndex(index))) !== tree || (await git(repo, ["rev-parse", "HEAD"])) !== base)
+		await rejectCleanFilters(repo, signal);
+		await git(repo, ["read-tree", base], onIndex(index, signal));
+		await git(repo, ["add", "-A", "--", ...EXCLUDE_WORKSPACE_STATE], onIndex(index, signal));
+		const tree = await git(repo, ["write-tree"], onIndex(index, signal));
+		await git(repo, ["add", "-A", "--", ...EXCLUDE_WORKSPACE_STATE], onIndex(index, signal));
+		if (
+			(await git(repo, ["write-tree"], onIndex(index, signal))) !== tree ||
+			(await git(repo, ["rev-parse", "HEAD"], gitOpts)) !== base
+		)
 			throw new Error("Working copy or HEAD changed while snapshotting; retry when edits settle.");
-		return git(repo, [
-			...IDENTITY,
-			"-c",
-			"commit.gpgsign=false",
-			"commit-tree",
-			tree,
-			"-p",
-			base,
-			"-m",
-			"octocode working-copy snapshot",
-		]);
+		return git(
+			repo,
+			[
+				...IDENTITY,
+				"-c",
+				"commit.gpgsign=false",
+				"commit-tree",
+				tree,
+				"-p",
+				base,
+				"-m",
+				"octocode working-copy snapshot",
+			],
+			gitOpts,
+		);
 	});
 }
 

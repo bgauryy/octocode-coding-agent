@@ -5,6 +5,7 @@ import {
 	type Db,
 	type WorkspaceGit,
 	type WorkspaceIdentity,
+	hasOpenSharedConnection,
 	isBusy,
 	transactionWhenReady,
 	withoutWaiting,
@@ -12,7 +13,7 @@ import {
 } from "../../../db/src/api.ts";
 import { workspaceGit } from "../utils/git-repository.ts";
 import { openWorkspaceFile, sharedAgentDb, sharedWorkspaceFile, workspaceFilesDir } from "./database.ts";
-import { workspaceIdentity } from "./workspace.ts";
+import { readWorkspaceIdentity, workspaceIdentity } from "./workspace.ts";
 
 type Registration = WorkspaceIdentity & { git?: WorkspaceGit | null };
 
@@ -109,6 +110,44 @@ export function everyWorkspaceFile(machine: AgentDb, env: NodeJS.ProcessEnv = pr
 			machines.set(file.db, machine.db);
 			return file;
 		});
+}
+
+/** Paths of workspace files of `machine` whose shared connections are already open in this process. */
+export function openWorkspacePaths(machine: AgentDb): Set<string> {
+	const dir = workspaceFilesDir(machine.file);
+	if (dir === undefined) return new Set();
+	const keys = new Set(workspaces.list(machine.db).flatMap((workspace) => workspace.dbKey ?? []));
+	const open = new Set<string>();
+	for (const key of keys) {
+		const file = path.join(dir, `${key}.db`);
+		if (hasOpenSharedConnection(file)) open.add(file);
+	}
+	return open;
+}
+
+/** Existing workspace file for `id` without registering or creating state; undefined when unsplit or absent on disk. */
+export function existingWorkspaceFileById(
+	machine: AgentDb,
+	id: string,
+	env: NodeJS.ProcessEnv = process.env,
+): AgentDb | undefined {
+	const dir = workspaceFilesDir(machine.file);
+	if (dir === undefined) return undefined;
+	const key = boundKeys.get(`${machine.file}\0${id}`) ?? workspaces.byId(machine.db, id)?.dbKey;
+	if (!key || !fs.existsSync(path.join(dir, `${key}.db`))) return undefined;
+	const file = sharedWorkspaceFile(key, env, machine.file);
+	machines.set(file.db, machine.db);
+	return file;
+}
+
+/** Existing workspace file for `source` without creating a marker or registering it; undefined when unsplit or absent. */
+export function existingWorkspaceFile(
+	machine: AgentDb,
+	source: string | WorkspaceIdentity,
+	env: NodeJS.ProcessEnv = process.env,
+): AgentDb | undefined {
+	const identity = typeof source === "string" ? readWorkspaceIdentity(source) : source;
+	return identity ? existingWorkspaceFileById(machine, identity.id, env) : undefined;
 }
 
 /**

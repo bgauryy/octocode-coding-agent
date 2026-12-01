@@ -34,6 +34,8 @@ export class Mail {
 	/** Exact messages this process created for the user; shared database ids and sender columns alone are forgeable. */
 	private readonly forUser = new Map<number, { text: string; recipients: Set<string> }>();
 	private lastProvenancePrune = 0;
+	/** In-flight asynchronous wake deliveries (such as durable `LiveLoop` appends) that `onAgentSettled` awaits before checking `hasPendingWake`. */
+	private readonly wakingSends = new Set<Promise<void>>();
 
 	/** `secret`: what the parent gave this process (a subagent), which checks a user message the parent signed (`userProof`). */
 	private readonly api: SetupPick<"session", "sendMessage">;
@@ -178,6 +180,11 @@ export class Mail {
 		return wakeGateOf(this.api).releaseHeld();
 	}
 
+	/** Waits for any in-flight waking handoffs to reach the session or event loop before settlement decides whether to leave. */
+	async awaitWakes(): Promise<void> {
+		while (this.wakingSends.size > 0) await Promise.all(this.wakingSends);
+	}
+
 	/** Forgets held mail (the agent left): never started, it stays undelivered. */
 	reset(): void {
 		this.generation++;
@@ -185,6 +192,7 @@ export class Mail {
 		this.noticePending = false;
 		this.forUser.clear();
 		this.lastProvenancePrune = 0;
+		this.wakingSends.clear();
 		wakeGateOf(this.api).forgetHeld();
 		this.questions.renew();
 		this.peers?.stop();
@@ -264,8 +272,17 @@ export class Mail {
 		} catch {
 			return false; // The session ended or is not ready.
 		}
-		if (sending && typeof sending.then === "function")
-			void Promise.resolve(sending).then(
+		if (sending && typeof sending.then === "function") {
+			const settled = Promise.resolve(sending);
+			if (options.triggerTurn) {
+				const tracked = settled.then(
+					() => undefined,
+					() => undefined,
+				);
+				this.wakingSends.add(tracked);
+				void tracked.finally(() => this.wakingSends.delete(tracked));
+			}
+			void settled.then(
 				() => {
 					try {
 						onAccepted?.();
@@ -275,7 +292,7 @@ export class Mail {
 				},
 				() => onRejected?.(),
 			);
-		else {
+		} else {
 			try {
 				onAccepted?.();
 			} catch {

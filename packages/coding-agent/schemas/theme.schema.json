@@ -322,9 +322,25 @@
         "bashMode": {
           "$ref": "#/$defs/ColorValue",
           "description": "Editor border color in bash mode"
+        },
+        "brandStart": {
+          "$ref": "#/$defs/ColorValue",
+          "description": "Brand ramp start: wordmark, banner and working spinner (falls back to accent when omitted)"
+        },
+        "brandMid": {
+          "$ref": "#/$defs/ColorValue",
+          "description": "Brand ramp middle (falls back to borderAccent when omitted)"
+        },
+        "brandEnd": {
+          "$ref": "#/$defs/ColorValue",
+          "description": "Brand ramp end (falls back to mdLink when omitted)"
+        },
+        "brandGlow": {
+          "$ref": "#/$defs/ColorValue",
+          "description": "Brand highlight: typing cursor and shimmer crest (falls back to accent when omitted)"
         }
       },
-      "description": "Theme color definitions (scrollbar, thinkingMax, and search highlight colors are optional and use compatible fallbacks)",
+      "description": "Theme color definitions (scrollbar, thinkingMax, brand, and search highlight colors are optional and use compatible fallbacks)",
       "additionalProperties": false
     },
     "export": {

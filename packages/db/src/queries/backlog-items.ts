@@ -43,7 +43,7 @@ export interface ItemRow<State extends string> {
 /** Items with the number of the item each came from; filters and order use the `b.` alias. */
 const SELECT = "SELECT b.*, f.seq AS from_seq FROM backlog b LEFT JOIN backlog f ON f.id = b.from_item";
 
-const BOARD_ORDER = `CASE b.state WHEN 'ongoing' THEN 0 WHEN 'todo' THEN 1 WHEN 'backlog' THEN 2 ELSE 3 END, b.rank IS NULL, b.rank, b.priority, b.updated_at DESC, b.seq DESC`;
+export const BOARD_ORDER = `CASE b.state WHEN 'ongoing' THEN 0 WHEN 'todo' THEN 1 WHEN 'backlog' THEN 2 ELSE 3 END, b.rank IS NULL, b.rank, b.priority, b.updated_at DESC, b.seq DESC`;
 
 /** How a listing is ordered: `board` (state, priority, most recently updated), or newest first by update or creation. */
 export const ITEM_SORTS = ["board", "updated", "created"] as const;

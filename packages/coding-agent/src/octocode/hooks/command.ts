@@ -3,7 +3,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { leadsProcessGroup } from "../../utils/shell.ts";
 import { KILL_GRACE_MS, reapWithParent, stopTree } from "../shared/process.ts";
-import { HOOK_COMMAND_OUTPUT_MAX_BYTES, type HookCommand, type HookRun } from "./contracts.ts";
+import { HOOK_COMMAND_OUTPUT_MAX_BYTES, type HookCommand, type HookRun, serializeHookInput } from "./contracts.ts";
 
 /** Drain inherited pipes after natural exit without hiding a hook's decision. */
 const EXIT_DRAIN_MS = 150;
@@ -145,6 +145,6 @@ export function runCommandHook(
 		});
 		// A hook that ignores stdin closes the pipe early; that is not an error.
 		child.stdin.on("error", () => undefined);
-		child.stdin.end(JSON.stringify(input));
+		child.stdin.end(serializeHookInput(input));
 	});
 }

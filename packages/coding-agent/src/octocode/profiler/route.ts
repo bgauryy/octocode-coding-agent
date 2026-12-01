@@ -53,6 +53,7 @@ export async function handleProfilerRequest(
 	url: URL,
 	port: ProfilerRoutePort | undefined,
 	reply: Reply,
+	onWatch?: (watching: boolean, viewer?: string) => void,
 ): Promise<boolean> {
 	const route = WORKSPACE_ROUTES.profiler;
 	if (url.pathname !== route && !url.pathname.startsWith(`${route}/`)) return false;
@@ -71,6 +72,14 @@ export async function handleProfilerRequest(
 		return /^(0|[1-9][0-9]{0,15})$/.test(value) ? Number(value) : null;
 	};
 	if (rest === "" || rest === PROFILER_PATHS.agents) {
+		const rawViewer = url.searchParams.get("viewer") ?? undefined;
+		const viewer = rawViewer && AGENT_ID.test(rawViewer) ? rawViewer : undefined;
+		if (url.searchParams.get("watch") === "0") {
+			onWatch?.(false, viewer);
+			reply(200, { ok: true });
+			return true;
+		}
+		onWatch?.(true, viewer);
 		reply(200, redactData(await port.agents()));
 		return true;
 	}

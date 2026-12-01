@@ -1,13 +1,14 @@
 import { setImmediate } from "node:timers/promises";
 import { sessions as sessionRows, transcripts } from "../../../../db/src/api.ts";
 import { sharedAgentDb } from "../../storage/database.ts";
-import type { HistorySession } from "./transcripts.ts";
-import { paginate } from "./transcripts.ts";
+import { clip, oneLine } from "../shared/text.ts";
+import { type ErrorGroup, type HistoryErrors, renderErrors } from "./errors-render.ts";
+import { attachEmitted } from "./errors-samples.ts";
 import { classifyError } from "./errors-signature.ts";
 import { matchTexts } from "./search.ts";
-import { clip, oneLine, plural } from "../shared/text.ts";
-import { attachEmitted, type Sample, sampleAnchors } from "./errors-samples.ts";
+import type { HistorySession } from "./transcripts.ts";
 
+export { type HistoryErrors, renderErrors };
 export { errorSignature } from "./errors-signature.ts";
 
 /**
@@ -25,8 +26,9 @@ const SAMPLES = 2;
 const SAMPLE_CHARS = 240;
 /** How far into a line the entry kind, time and tool name are looked for before the line is parsed. */
 const HEAD_CHARS = 400;
-/** Days shown in the trend, the latest ones. */
-const TREND_DAYS = 14;
+const PAGE_SIZE = 128;
+/** Wall time one error scan spends reading transcript pages before returning what was gathered so far. */
+const ERRORS_BUDGET_MS = 15_000;
 /** Characters of error text gathered before a query filter tests them in the archive-search worker. */
 const FILTER_BATCH_CHARS = 8 * 1024 * 1024;
 
@@ -45,53 +47,13 @@ interface ToolResult {
 	};
 }
 
-/** What the next call to the same tool, later in the same transcript, was. */
-interface Followed {
-	/** It succeeded: the mistake was corrected, or the call changed. */
-	ok: number;
-	/** It failed too. */
-	error: number;
-	/** There was none: the session ended or moved on. */
-	none: number;
-}
-
-interface ErrorGroup {
-	tool: string;
-	signature: string;
-	/** A bash command's own failure, not a refusal or a tool mistake. */
-	command: boolean;
-	followed: Followed;
-	count: number;
-	sessions: Set<string>;
-	models: Map<string, number>;
-	first: string;
-	last: string;
-	samples: Sample[];
-}
-
-export interface HistoryErrors {
-	sessions: number;
-	transcripts: number;
-	/** Sessions whose record names no transcript this session may read. */
-	unread: number;
-	/** The ISO time results were counted from, when a window was asked for. */
-	since?: string;
-	results: number;
-	errors: number;
-	/** Tool results per tool, errors included. */
-	resultsByTool: Map<string, number>;
-	errorsByTool: Map<string, number>;
-	errorsByModel: Map<string, number>;
-	/** Tool results and errors per UTC day (`YYYY-MM-DD`). */
-	byDay: Map<string, { results: number; errors: number }>;
-	groups: ErrorGroup[];
-}
-
 export interface FindErrorsOptions {
 	/** Keeps errors whose tool name or text it matches; the totals still count every result. */
 	filter?: RegExp;
 	/** An ISO time: only results at or after it count, errors and totals alike. */
 	since?: string;
+	/** Wall-clock scan budget in milliseconds (default `ERRORS_BUDGET_MS`). */
+	budgetMs?: number;
 	signal?: AbortSignal;
 	env?: NodeJS.ProcessEnv;
 }
@@ -140,11 +102,11 @@ function parse(line: string): Record<string, unknown> | undefined {
 
 /**
  * Every error tool result in the transcripts of `sessions`, grouped and ranked by count. Only lines that look like tool
- * results are parsed, so large transcripts stream cheaply.
+ * results are parsed, and each SQLite page is finalized before yielding so no statement cursor stays open across `await`.
  */
 export async function findErrors(
 	sessions: readonly HistorySession[],
-	{ filter, since, signal, env = process.env }: FindErrorsOptions = {},
+	{ filter, since, budgetMs = ERRORS_BUDGET_MS, signal, env = process.env }: FindErrorsOptions = {},
 ): Promise<HistoryErrors> {
 	const found: HistoryErrors = {
 		sessions: sessions.length,
@@ -162,11 +124,17 @@ export async function findErrors(
 	const groups = new Map<string, ErrorGroup>();
 	const agent = sharedAgentDb(env);
 	const db = agent.mirror.db;
+	const deadline = Date.now() + budgetMs;
+	const knownSessions = sessionRows.byIds(
+		agent.db,
+		sessions.map((session) => session.id),
+	);
 	// Transcripts read but not yet grouped: a query filter is a model-supplied regex, so it runs over their error texts
 	// in the bounded search worker, never on this thread.
 	const batch: Array<{ session: string; results: ToolResult[] }> = [];
 	let batched = 0;
 	const flush = async (): Promise<void> => {
+		if (batch.length === 0) return;
 		const errors = batch.flatMap(({ results }) =>
 			results.flatMap(({ tool, error }) => (error ? [`${tool}\n${error.text}`] : [])),
 		);
@@ -192,77 +160,82 @@ export async function findErrors(
 	};
 	for (const session of sessions) {
 		signal?.throwIfAborted();
+		if (Date.now() > deadline) break;
 		const mirror = transcripts.stamp(db, session.id);
-		if (!mirror || sessionRows.byId(agent.db, session.id)?.workspace_id !== session.workspaceId) {
+		if (!mirror || knownSessions.get(session.id)?.workspace_id !== session.workspaceId) {
 			found.unread++;
 			continue;
 		}
 		found.transcripts++;
 		let model = "unknown model";
-		// Shell commands by call id, to name the program of a command that failed.
 		const commands = new Map<string, string>();
-		// The assistant entry that emitted each call, so an error sample can open the call (name and arguments).
 		const callEntries = new Map<string, string>();
 		const results: ToolResult[] = [];
 		try {
 			let scanned = 0;
-			for (const line of transcripts.entries(db, session.id)) {
-				scanned += line.length;
+			for (let after = -1; ;) {
+				const page = transcripts.entriesPage(db, session.id, after, PAGE_SIZE);
+				if (page.length === 0) break;
+				after = page.at(-1)!.position;
+				for (const { data: line } of page) {
+					scanned += line.length;
+					const head = line.slice(0, HEAD_CHARS);
+					if (head.includes('"type":"model_change"')) {
+						const entry = parse(line);
+						if (typeof entry?.modelId === "string") model = entry.modelId;
+						continue;
+					}
+					if (head.includes('"role":"assistant"')) {
+						if (line.includes('"type":"toolCall"')) {
+							const entry = /"id":"([^"]+)"/.exec(head)?.[1];
+							if (entry) for (const call of line.matchAll(TOOL_CALL)) callEntries.set(call[1], entry);
+						}
+						if (line.includes('"name":"bash"'))
+							for (const call of line.matchAll(BASH_CALL)) commands.set(call[1], unescape(call[2]));
+						continue;
+					}
+					if (!head.includes('"role":"toolResult"')) continue;
+					const at = /"timestamp":"([^"]+)"/.exec(head)?.[1] ?? "";
+					if (since && !(at >= since)) continue;
+					const tool = /"toolName":"([^"]+)"/.exec(head)?.[1] ?? "unknown tool";
+					const day = found.byDay.get(at.slice(0, 10)) ?? { results: 0, errors: 0 };
+					if (at) found.byDay.set(at.slice(0, 10), day);
+					found.results++;
+					day.results++;
+					bump(found.resultsByTool, tool);
+					// A line that names the flag is parsed to be sure: an ordinary result's text may quote it.
+					const message = line.includes('"isError":true')
+						? (parse(line)?.message as Record<string, unknown> | undefined)
+						: undefined;
+					if (message?.isError !== true) {
+						results.push({ tool });
+						continue;
+					}
+					const text = errorText(message.content);
+					const callId = typeof message.toolCallId === "string" ? message.toolCallId : undefined;
+					const command = callId ? commands.get(callId) : undefined;
+					const entry = /"id":"([^"]+)"/.exec(head)?.[1];
+					const callEntry = callId ? callEntries.get(callId) : undefined;
+					results.push({
+						tool,
+						error: {
+							text,
+							at,
+							model,
+							...(callId ? { callId } : {}),
+							...(command ? { command } : {}),
+							...(entry ? { entry } : {}),
+							...(callEntry ? { callEntry } : {}),
+						},
+					});
+					batched += text.length;
+				}
+				signal?.throwIfAborted();
 				if (scanned >= 1024 * 1024) {
 					scanned = 0;
 					await setImmediate();
 				}
-				signal?.throwIfAborted();
-				const head = line.slice(0, HEAD_CHARS);
-				if (head.includes('"type":"model_change"')) {
-					const entry = parse(line);
-					if (typeof entry?.modelId === "string") model = entry.modelId;
-					continue;
-				}
-				if (head.includes('"role":"assistant"')) {
-					if (line.includes('"type":"toolCall"')) {
-						const entry = /"id":"([^"]+)"/.exec(head)?.[1];
-						if (entry) for (const call of line.matchAll(TOOL_CALL)) callEntries.set(call[1], entry);
-					}
-					if (line.includes('"name":"bash"'))
-						for (const call of line.matchAll(BASH_CALL)) commands.set(call[1], unescape(call[2]));
-					continue;
-				}
-				if (!head.includes('"role":"toolResult"')) continue;
-				const at = /"timestamp":"([^"]+)"/.exec(head)?.[1] ?? "";
-				if (since && !(at >= since)) continue;
-				const tool = /"toolName":"([^"]+)"/.exec(head)?.[1] ?? "unknown tool";
-				const day = found.byDay.get(at.slice(0, 10)) ?? { results: 0, errors: 0 };
-				if (at) found.byDay.set(at.slice(0, 10), day);
-				found.results++;
-				day.results++;
-				bump(found.resultsByTool, tool);
-				// A line that names the flag is parsed to be sure: an ordinary result's text may quote it.
-				const message = line.includes('"isError":true')
-					? (parse(line)?.message as Record<string, unknown> | undefined)
-					: undefined;
-				if (message?.isError !== true) {
-					results.push({ tool });
-					continue;
-				}
-				const text = errorText(message.content);
-				const callId = typeof message.toolCallId === "string" ? message.toolCallId : undefined;
-				const command = callId ? commands.get(callId) : undefined;
-				const entry = /"id":"([^"]+)"/.exec(head)?.[1];
-				const callEntry = callId ? callEntries.get(callId) : undefined;
-				results.push({
-					tool,
-					error: {
-						text,
-						at,
-						model,
-						...(callId ? { callId } : {}),
-						...(command ? { command } : {}),
-						...(entry ? { entry } : {}),
-						...(callEntry ? { callEntry } : {}),
-					},
-				});
-				batched += text.length;
+				if (Date.now() > deadline) break;
 			}
 		} catch (error) {
 			if (signal?.aborted) throw error;
@@ -329,66 +302,4 @@ function addError(
 	bump(found.errorsByTool, tool);
 	bump(found.errorsByModel, model);
 	return group;
-}
-
-const ranked = (counts: Map<string, number>): Array<[string, number]> => [...counts].sort((a, b) => b[1] - a[1]);
-const percent = (part: number, whole: number): string => (whole ? `${((part / whole) * 100).toFixed(1)}%` : "0%");
-const dayOf = (iso: string): string => iso.slice(0, 10) || "?";
-
-/** What the next call to the group's tool did after its errors: succeeded (the mistake was corrected), failed again, or never came. */
-function followedLine({ tool, followed, count }: ErrorGroup): string {
-	const part = (label: string, n: number) => `${label} ${n} (${percent(n, count)})`;
-	return `next ${tool} call: ${part("ok", followed.ok)} · ${part("error again", followed.error)} · ${part("none", followed.none)}`;
-}
-
-/** The errors as text: totals, error rates by tool, model and day, then the groups ranked by count, paged. */
-export function renderErrors(found: HistoryErrors, page = 1): { text: string; page: number; pages: number } {
-	const { results, errors } = found;
-	const commandErrors = found.groups.reduce((sum, group) => sum + (group.command ? group.count : 0), 0);
-	const days = [...found.byDay].sort((a, b) => a[0].localeCompare(b[0])).slice(-TREND_DAYS);
-	const summary = [
-		`${plural(errors, "tool error")} in ${plural(results, "tool result")} (${percent(errors, results)})${found.since ? ` since ${found.since}` : ""}, from ${plural(found.transcripts, "transcript")} of ${plural(found.sessions, "session")}; ${plural(found.unread, "session")} without a readable transcript.`,
-		`By tool: ${
-			ranked(found.errorsByTool)
-				.map(([tool, count]) => {
-					const total = found.resultsByTool.get(tool) ?? count;
-					return `${tool} ${count}/${total} (${percent(count, total)})`;
-				})
-				.join(" · ") || "none"
-		}`,
-		...(commandErrors
-			? [
-					`Of the ${plural(errors, "error")}, ${commandErrors} (${percent(commandErrors, errors)}) are a bash command's own failure (a test, linter or formatter exiting non-zero: the work, not a tool mistake); those groups come after the refusals and tool mistakes.`,
-				]
-			: []),
-		`By model: ${
-			ranked(found.errorsByModel)
-				.map(([model, count]) => `${model} ${count}`)
-				.join(" · ") || "none"
-		}`,
-		`By day (UTC, latest ${TREND_DAYS}): ${
-			days
-				.map(([day, count]) => `${day} ${count.errors}/${count.results} (${percent(count.errors, count.results)})`)
-				.join(" · ") || "none"
-		}`,
-	];
-	const blocks = found.groups.map((group, index) => ({
-		heading: `## ${index + 1}. ${group.tool} · ${plural(group.count, "error")} · ${plural(group.sessions.size, "session")} · ${dayOf(group.first)} → ${dayOf(group.last)}${group.command ? " · command failure" : ""}`,
-		lines: [
-			group.signature,
-			followedLine(group),
-			`models: ${ranked(group.models)
-				.map(([model, count]) => `${model} ${count}`)
-				.join(" · ")}`,
-			...group.samples.flatMap((sample) => [
-				`- ${sample.session} · ${sample.at || "?"} · ${sample.call}: ${sample.text}`,
-				...(sample.emitted ? [`  emitted: ${sample.emitted}`] : []),
-				...sampleAnchors(sample),
-			]),
-			"",
-		],
-	}));
-	const pages = paginate([{ lines: [...summary, ""] }, ...blocks]);
-	const index = Math.min(Math.max(page, 1), pages.length);
-	return { text: pages[index - 1] ?? "", page: index, pages: pages.length };
 }

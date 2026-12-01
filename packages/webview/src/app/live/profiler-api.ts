@@ -35,8 +35,9 @@ export function createProfilerApi(access: string) {
 	const read = (path: string, signal: AbortSignal | undefined, failure: string) =>
 		requestJson(profilerRoute(path), { headers, signal }, failure);
 	return {
-		profilerAgents: async (signal?: AbortSignal): Promise<ProfileAgents> => {
-			const value = await read(PROFILER_PATHS.agents, signal, "Could not load the profiler");
+		profilerAgents: async (signal?: AbortSignal, viewer?: string): Promise<ProfileAgents> => {
+			const query = viewer ? `?${new URLSearchParams({ viewer })}` : "";
+			const value = await read(`${PROFILER_PATHS.agents}${query}`, signal, "Could not load the profiler");
 			if (
 				!isRecord(value) ||
 				typeof value.sessionId !== "string" ||
@@ -45,6 +46,10 @@ export function createProfilerApi(access: string) {
 			)
 				throw new Error("Invalid profiler response");
 			return value as unknown as ProfileAgents;
+		},
+		profilerUnwatch: (viewer?: string): Promise<unknown> => {
+			const query = new URLSearchParams({ watch: "0", ...(viewer ? { viewer } : {}) });
+			return read(`${PROFILER_PATHS.agents}?${query}`, undefined, "Could not release the profiler");
 		},
 		/** One page of an agent's requests after `after` (all from the start when absent). */
 		profilerRequests: async (agentId: string, after?: number, signal?: AbortSignal): Promise<ProfileRequests> => {

@@ -1,4 +1,4 @@
-import type { Component, TuiMouseEvent } from "@octocodeai/octocode-tui";
+import { animationClock, type Component, MOTION, type TuiMouseEvent } from "@octocodeai/octocode-tui";
 import type { Member, Traffic } from "@octocodeai/octocode-contracts/team";
 import type { FeatureContext } from "../../core/features/index.ts";
 import { billingFacts, runBilling } from "../../core/usage-totals.ts";
@@ -54,6 +54,7 @@ export class AgentsView {
 	private render: (() => void) | undefined;
 	/** Bumped whenever the roster, traffic, work rows or open details change: a frame with the same stamp reuses its rows. */
 	private revision = 0;
+	private lastPollAt = 0;
 	private drawn: { key: string; theme: unknown; lines: string[] } | undefined;
 	/** Repaints once a second on the animation clock while an agent works or any work row runs, and not otherwise. */
 	private readonly motion = new PanelMotion(
@@ -65,8 +66,13 @@ export class AgentsView {
 				.map((): Moving => ({ state: "running" })),
 		],
 		() => {
-			// While a row runs the panel's own clock ticks: it also looks for a child's new row, so lines follow within a second.
-			this.team.poll();
+			// Decoration ticks step the running light at 5 Hz; poll the team database at most once per second and only
+			// while agents or unlisted background subagents are active.
+			const now = Date.now();
+			if ((this.liveIds.size > 0 || this.work.background().length > 0) && now - this.lastPollAt >= MOTION.tickMs) {
+				this.lastPollAt = now;
+				this.team.poll();
+			}
 			this.render?.();
 		},
 		// With no row running, work that still has a clock repaints once a minute, on the oldest row's boundary.
@@ -248,6 +254,7 @@ export class AgentsView {
 		}
 		if (ctx && (this.shown || this.status !== undefined)) this.clear(ctx);
 		this.render = undefined;
+		this.lastPollAt = 0;
 		this.revision++;
 		this.members = [];
 		this.traffic = [];
@@ -289,9 +296,14 @@ export class AgentsView {
 					render: (width: number) => {
 						const now = Date.now();
 						const rows = tui.terminal?.rows;
-						// Rows change with the second (elapsed clocks) and with the revision: a frame between two ticks while
-						// the assistant streams draws the same rows, so they are not computed again.
-						const key = `${this.revision}|${Math.floor(now / 1000)}|${width}|${rows}|${this.motion.precise}`;
+						// Rows change with the second (elapsed clocks), with the green ramp step when concrete colors animate, and
+						// with the revision: a frame between ticks while the assistant streams reuses the same rows.
+						const animatesLight =
+							this.motion.precise &&
+							!animationClock.isReducedMotion() &&
+							Boolean((theme as { colors?: unknown }).colors);
+						const tick = animatesLight ? Math.floor(now / MOTION.spinnerMs) : Math.floor(now / 1000);
+						const key = `${this.revision}|${tick}|${width}|${rows}|${this.motion.precise}`;
 						if (this.drawn?.key === key && this.drawn.theme === theme) return this.drawn.lines;
 						const drawn = widgetRows(
 							this.hold.apply(this.members, now),

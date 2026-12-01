@@ -167,6 +167,11 @@ async function executeToolCallsParallel(
 	const schedule = new ToolSchedule();
 	let halted = false;
 	let orderedFinalizedCalls: AgentToolCallOutcome[];
+	const abandonUnconsumedEarly = (reason: unknown): Promise<void>[] =>
+		early.flatMap((run) => {
+			const settled = run?.abandon(reason);
+			return settled ? [settled] : [];
+		});
 
 	try {
 		for (const [index, toolCall] of toolCalls.entries()) {
@@ -177,9 +182,24 @@ async function executeToolCallsParallel(
 				args: toolCall.arguments,
 			});
 
+			if (signal?.aborted) {
+				const abandoned = abandonUnconsumedEarly(signal.reason ?? new Error("Operation aborted"));
+				if (abandoned.length > 0) config.onAbandonedTools?.(allEnded(abandoned));
+				const finalized: AgentToolCallOutcome = {
+					toolCall,
+					result: createErrorToolResult("Operation aborted"),
+					isError: true,
+				};
+				await emitToolExecutionEnd(finalized, emit);
+				finalizedCalls.push(finalized);
+				finalizedCalls.push(...(await skipRemainingToolCalls(toolCalls.slice(index + 1), emit)));
+				break;
+			}
+
 			const earlyPreparation = await early[index]?.preparation;
 			// A deferred early attempt left no trace: the call is prepared now, as any call that was not started early.
 			const earlyRun = earlyPreparation?.kind === "deferred" ? undefined : early[index];
+			earlyRun?.consume();
 			const preparation =
 				earlyPreparation && earlyPreparation.kind !== "deferred"
 					? earlyPreparation
@@ -190,6 +210,10 @@ async function executeToolCallsParallel(
 				await emitToolExecutionEnd(finalized, emit);
 				finalizedCalls.push(finalized);
 				if (signal?.aborted || halted) {
+					const abandoned = abandonUnconsumedEarly(
+						halted ? new Error("Tool batch halted") : (signal?.reason ?? new Error("Operation aborted")),
+					);
+					if (abandoned.length > 0) config.onAbandonedTools?.(allEnded(abandoned));
 					finalizedCalls.push(...(await skipRemainingToolCalls(toolCalls.slice(index + 1), emit)));
 					break;
 				}
@@ -218,6 +242,12 @@ async function executeToolCallsParallel(
 						return finalized;
 					}),
 				);
+				if (signal?.aborted) {
+					const abandoned = abandonUnconsumedEarly(signal.reason ?? new Error("Operation aborted"));
+					if (abandoned.length > 0) config.onAbandonedTools?.(allEnded(abandoned));
+					finalizedCalls.push(...(await skipRemainingToolCalls(toolCalls.slice(index + 1), emit)));
+					break;
+				}
 				continue;
 			}
 			const concurrency = resolveToolConcurrency(preparation.tool, preparation.args);
@@ -228,6 +258,8 @@ async function executeToolCallsParallel(
 				),
 			);
 			if (signal?.aborted) {
+				const abandoned = abandonUnconsumedEarly(signal.reason ?? new Error("Operation aborted"));
+				if (abandoned.length > 0) config.onAbandonedTools?.(allEnded(abandoned));
 				finalizedCalls.push(...(await skipRemainingToolCalls(toolCalls.slice(index + 1), emit)));
 				break;
 			}
@@ -236,7 +268,8 @@ async function executeToolCallsParallel(
 		const pending = finalizedCalls.map(async (entry) => entry);
 		orderedFinalizedCalls = await Promise.all(pending);
 	} catch (error) {
-		const pending = finalizedCalls.map(async (entry) => entry);
+		const abandoned = abandonUnconsumedEarly(error);
+		const pending = [...finalizedCalls.map(async (entry) => entry), ...abandoned];
 		if (pending.length > 0) config.onAbandonedTools?.(allEnded(pending));
 		throw error;
 	}

@@ -164,6 +164,7 @@ export class MemoryStore {
 
 	/** Settles sources an interrupted save left pending (see `memorySources.reconcile`); run when the store opens. */
 	reconcileSources(): number {
+		if (!memorySources.hasPending(this.db)) return 0;
 		return this.agentDb.transaction(() => memorySources.reconcile(this.db));
 	}
 

@@ -14,17 +14,20 @@ import { SESSION_ACTIVITY_BY_COLUMN, SESSION_ACTIVITY_COLUMN, WORKSPACE_DB_KEY_C
 const AGENT_STATUS_CHECK = "CHECK(status IN ('idle','working','settled'))";
 /** The capability a main session declares; NULL leaves it unset. */
 const AGENT_MAILBOX_COLUMN = "mailbox TEXT CHECK(mailbox IS NULL OR mailbox = 'pull')";
-
 /** How the run's model was reached and billed (`AgentRoute`); NULL when unknown. */
 const AGENT_RUN_ROUTE_COLUMN =
 	"route TEXT CHECK(route IS NULL OR route IN ('config','subscription','remote','external'))";
-
 /** The parent-session index of `agent_runs` (`queries/agent-run-children.ts`); created with IF NOT EXISTS like `ITEM_HANDOFFS_SCHEMA`. */
 const AGENT_RUNS_PARENT_INDEX =
 	"CREATE INDEX IF NOT EXISTS agent_runs_parent_session ON agent_runs(parent_session_id);";
-
+/** Additive indexes on `messages` (`reply_to` foreign-key cascade + team timelines); safe for older readers (`min_reader` unchanged). */
+export const MESSAGES_INDEXES = `
+CREATE INDEX IF NOT EXISTS messages_reply_to ON messages(reply_to);
+CREATE INDEX IF NOT EXISTS messages_team_id ON messages(team, id DESC);
+CREATE INDEX IF NOT EXISTS messages_team_sender ON messages(team, sender, created_at);
+`;
 /** The objects an existing file of this version may lack; run each time the coordination file is opened. */
-export const ENSURED_OBJECTS = `${AGENT_RUNS_PARENT_INDEX}\n${ITEM_HANDOFFS_SCHEMA}\n${EVENTS_SCHEMA}\n${MACHINE_ALERTS_SCHEMA}\n${PROVIDER_COOLDOWNS_SCHEMA}\n${PROVIDER_QUOTA_SCHEMA}\n${PROVIDER_PACING_SCHEMA}\n${PROVIDER_THROUGHPUT_SCHEMA}\n${USAGE_DAILY_SCHEMA}\n${MEMORY_SOURCES_SCHEMA}`;
+export const ENSURED_OBJECTS = `${AGENT_RUNS_PARENT_INDEX}\n${MESSAGES_INDEXES}\n${ITEM_HANDOFFS_SCHEMA}\n${EVENTS_SCHEMA}\n${MACHINE_ALERTS_SCHEMA}\n${PROVIDER_COOLDOWNS_SCHEMA}\n${PROVIDER_QUOTA_SCHEMA}\n${PROVIDER_PACING_SCHEMA}\n${PROVIDER_THROUGHPUT_SCHEMA}\n${USAGE_DAILY_SCHEMA}\n${MEMORY_SOURCES_SCHEMA}`;
 
 /** `shell_history`: the commands the user ran with `!`, one row per folder and command, for the editor's suggestions. */
 const SHELL_HISTORY_SCHEMA = `
@@ -33,31 +36,20 @@ CREATE TABLE shell_history (
   PRIMARY KEY (cwd, command));
 CREATE INDEX shell_history_recent ON shell_history(last_at);
 `;
-
-/**
- * `worktree_openings`: who opened a worktree or a tmux window or pane, one row per thing (`queries/openings.ts`).
- */
+/** `worktree_openings`: who opened a worktree or a tmux window or pane, one row per thing (`queries/openings.ts`). */
 const WORKTREE_OPENINGS_SCHEMA = `
 CREATE TABLE worktree_openings (
   kind TEXT NOT NULL CHECK(kind IN ('worktree','tmux')), ref TEXT NOT NULL, opener TEXT NOT NULL, session_id TEXT,
   opened_at INTEGER NOT NULL, PRIMARY KEY (kind, ref));
 `;
-
-/**
- * `api_message_receipts`: the keyed `message.send` calls of the external API, one row per session and key, so a retry
- * after a restart finds what became of the message (`queries/api-receipts.ts`).
- */
+/** `api_message_receipts`: keyed external-API `message.send` calls (`queries/api-receipts.ts`). */
 const API_MESSAGE_RECEIPTS_SCHEMA = `
 CREATE TABLE api_message_receipts (
   session_id TEXT NOT NULL, key TEXT NOT NULL, fingerprint TEXT NOT NULL, message_id TEXT NOT NULL, queued TEXT NOT NULL,
   phase TEXT NOT NULL CHECK(phase IN ('preparing','accepted','uncertain')), updated_at INTEGER NOT NULL,
   PRIMARY KEY (session_id, key));
 `;
-
-/**
- * `item_reviews`: the user's review decisions about hooks, MCP servers and skills that Octocode did not ship, one row
- * per item and scope (`queries/guard.ts`).
- */
+/** `item_reviews`: review decisions for external hooks, MCP servers and skills (`queries/guard.ts`). */
 const ITEM_REVIEWS_SCHEMA = `
 CREATE TABLE item_reviews (
   id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, identity TEXT NOT NULL, scope TEXT NOT NULL,
@@ -124,7 +116,7 @@ CREATE TRIGGER backlog_audits_insert AFTER INSERT ON backlog BEGIN
  INSERT INTO backlog_audits(workspace_id, backlog_id, at, actor, action, entity, before_value, after_value)
  SELECT NEW.workspace_id, 'B' || NEW.seq, CAST(unixepoch('subsec') * 1000 AS INTEGER), octocode_audit_actor(), 'insert', 'backlog', NULL, json_object('id', NEW.id, 'workspace_id', NEW.workspace_id, 'seq', NEW.seq, 'title', NEW.title, 'goal', NEW.goal, 'body', NEW.body, 'paths', NEW.paths, 'why', NEW.why, 'evidence', NEW.evidence, 'plan', NEW.plan, 'state', NEW.state, 'priority', NEW.priority, 'tags', NEW.tags, 'assignee', NEW.assignee, 'created_by', NEW.created_by, 'source_session', NEW.source_session, 'created_at', NEW.created_at, 'updated_at', NEW.updated_at, 'started_at', NEW.started_at, 'done_at', NEW.done_at, 'from_item', NEW.from_item, 'version', NEW.version, 'type', NEW.type, 'parent_id', NEW.parent_id, 'closed', NEW.closed, 'rank', NEW.rank);
 END;
-CREATE TRIGGER backlog_audits_update AFTER UPDATE ON backlog BEGIN
+CREATE TRIGGER backlog_audits_update AFTER UPDATE OF workspace_id, seq, title, goal, body, paths, why, evidence, plan, state, priority, tags, assignee, created_by, source_session, created_at, updated_at, started_at, done_at, from_item, version, type, parent_id, closed, rank ON backlog BEGIN
  INSERT INTO backlog_audits(workspace_id, backlog_id, at, actor, action, entity, before_value, after_value)
  SELECT NEW.workspace_id, 'B' || NEW.seq, CAST(unixepoch('subsec') * 1000 AS INTEGER), octocode_audit_actor(), 'update', 'backlog', json_object('id', OLD.id, 'workspace_id', OLD.workspace_id, 'seq', OLD.seq, 'title', OLD.title, 'goal', OLD.goal, 'body', OLD.body, 'paths', OLD.paths, 'why', OLD.why, 'evidence', OLD.evidence, 'plan', OLD.plan, 'state', OLD.state, 'priority', OLD.priority, 'tags', OLD.tags, 'assignee', OLD.assignee, 'created_by', OLD.created_by, 'source_session', OLD.source_session, 'created_at', OLD.created_at, 'updated_at', OLD.updated_at, 'started_at', OLD.started_at, 'done_at', OLD.done_at, 'from_item', OLD.from_item, 'version', OLD.version, 'type', OLD.type, 'parent_id', OLD.parent_id, 'closed', OLD.closed, 'rank', OLD.rank), json_object('id', NEW.id, 'workspace_id', NEW.workspace_id, 'seq', NEW.seq, 'title', NEW.title, 'goal', NEW.goal, 'body', NEW.body, 'paths', NEW.paths, 'why', NEW.why, 'evidence', NEW.evidence, 'plan', NEW.plan, 'state', NEW.state, 'priority', NEW.priority, 'tags', NEW.tags, 'assignee', NEW.assignee, 'created_by', NEW.created_by, 'source_session', NEW.source_session, 'created_at', NEW.created_at, 'updated_at', NEW.updated_at, 'started_at', NEW.started_at, 'done_at', NEW.done_at, 'from_item', NEW.from_item, 'version', NEW.version, 'type', NEW.type, 'parent_id', NEW.parent_id, 'closed', NEW.closed, 'rank', NEW.rank);
 END;

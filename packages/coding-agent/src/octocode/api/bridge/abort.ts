@@ -3,7 +3,7 @@ import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { ERR, MESSAGE_KEY_MAX, RpcError, stringParam } from "../protocol.ts";
 import type { SendReceipts } from "../receipts.ts";
 import type { Connection } from "../server.ts";
-import { admission, callerFrom, callerOwner, type ExternalFacts, externalFacts } from "./caller.ts";
+import { admission, admitSignal, callerFrom, callerOwner, type ExternalFacts, externalFacts } from "./caller.ts";
 import type { TurnCeilings } from "./ceiling.ts";
 
 /** What `turn.abort` needs of the API it runs in; `OctocodeApi` passes its own state. */
@@ -47,8 +47,9 @@ export async function abortTurn(
 		connection,
 	);
 	const { operations } = host.ceilings;
+	const signal = admitSignal(connection as { signal?: AbortSignal });
 	await operations
-		.admit?.(admission(facts, "Stop the turn this session is running.", host.ceilings.current()), ctx)
+		.admit?.(admission(facts, "Stop the turn this session is running.", host.ceilings.current()), ctx, signal)
 		.catch((error: unknown) => {
 			throw new RpcError(ERR.unavailable, errorMessage(error), { execution: "not-sent" });
 		});

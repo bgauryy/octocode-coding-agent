@@ -3,15 +3,18 @@ import { activity } from "@octocodeai/octocode-projections";
 import { animationClock, GLYPH, LIGHT_GLYPH, MOTION, SPINNER } from "@octocodeai/octocode-tui";
 import { afterEach, describe, expect, it } from "vitest";
 import { moreLine } from "../../src/octocode/team/panel/rows.ts";
+import { panelMark } from "../../src/octocode/team/panel/state.ts";
+import { rowMark } from "../../src/octocode/render/motion.ts";
 import { footerLines } from "../../src/octocode/ui/footer/rows.ts";
 import { activityBadge } from "../../src/theme/page-kit.ts";
-import { activityMark, markMoves, stateMark, stillLight } from "../../src/theme/status.ts";
+import { activityMark, LIGHT_COLOR, lightMoves, stateLight, stateMark, type UiState } from "../../src/theme/status.ts";
 import { openWidgetLines as widgetLines } from "./two-line-panel.ts";
 import { theme } from "./fake-host.ts";
 
 /**
- * The rule for a running state: a full still ⏺ on every surface, with motion on or reduced; never a spinner frame and
- * never a half-filled circle (◐ is the waiting light). One mapping drives every terminal surface, so each is checked here.
+ * The rule for a running state: a full ⏺ on every surface, with motion on or reduced; never a spinner frame and never a
+ * half-filled circle (◐ is the waiting light). Its colour steps along a green ramp; the glyph never changes. One
+ * mapping (`lightOf`) drives every terminal surface, so each is checked here.
  */
 const HALF = /[◒◐◓◑]/;
 const BRAILLE = new RegExp(`[${SPINNER.braille.join("")}]`);
@@ -38,14 +41,14 @@ const plain = { fg: (_tone: string, text: string) => text, bold: (text: string) 
 afterEach(() => animationClock.setReducedMotion(false));
 
 describe("the running light on every surface", () => {
-	it("holds the full ⏺ still with motion on, on rows and the agents panel, at every spinner frame time", () => {
+	it("keeps the full ⏺ glyph with motion on, on rows and the agents panel, at every spinner frame time", () => {
 		animationClock.setReducedMotion(false);
-		expect(markMoves("running", { light: true })).toBe(false);
+		expect(lightMoves("running")).toBe(true);
 		for (let frame = 0; frame < SPINNER.braille.length * 2; frame++) {
 			const now = NOW + frame * MOTION.spinnerMs;
 			const mark = stateMark(theme, "running", { light: true, now });
 			expect(mark).toBe(LIGHT_GLYPH.running);
-			expect(mark).toBe(stillLight(theme, "running"));
+			expect(mark).toBe(stateLight(theme, "running", { now }));
 			const panel = widgetLines(team, "main-aaaa", now, theme, 120).join("\n");
 			expect(panel).toContain(`${LIGHT_GLYPH.running} busy-bbbb`);
 			expect(panel).not.toMatch(BRAILLE);
@@ -62,7 +65,7 @@ describe("the running light on every surface", () => {
 		expect(panel).not.toMatch(HALF);
 		animationClock.setReducedMotion(false);
 		// Still surfaces stay full even with motion on.
-		expect(stillLight(colourless, "running")).toBe(LIGHT_GLYPH.running);
+		expect(stateLight(colourless, "running")).toBe(LIGHT_GLYPH.running);
 		expect(activityMark(colourless, activity({ streaming: true }))).toBe(`${LIGHT_GLYPH.running} working`);
 		expect(activityBadge("working").text).toBe(`${LIGHT_GLYPH.running} working`);
 		const footer = footerLines(
@@ -85,11 +88,11 @@ describe("the running light on every surface", () => {
 
 	it("keeps settled lights apart without colour, and the working ⏺ apart from every settled glyph", () => {
 		const shown = (["pending", "waiting", "done", "failed", "stopped"] as const).map((state) =>
-			stillLight(colourless, state),
+			stateLight(colourless, state),
 		);
 		expect(shown).toEqual(["○", "◐", "◉", "⊗", "⊘"]);
 		expect(new Set(shown).size).toBe(shown.length);
-		expect(shown).not.toContain(stillLight(colourless, "running"));
+		expect(shown).not.toContain(stateLight(colourless, "running"));
 	});
 
 	it("never draws ⏺ for a settled state, in colour or not, moving or still: a done light is ◉ everywhere", () => {
@@ -104,10 +107,10 @@ describe("the running light on every surface", () => {
 			animationClock.setReducedMotion(reduced);
 			for (const paint of [theme, tagged, colourless]) {
 				for (const state of settled) {
-					const marks = [stateMark(paint, state, { light: true, now: NOW, since: NOW }), stillLight(paint, state)];
+					const marks = [stateMark(paint, state, { light: true, now: NOW, since: NOW }), stateLight(paint, state)];
 					for (const mark of marks) expect(mark, `${state} reduced=${reduced}`).not.toContain(LIGHT_GLYPH.running);
 				}
-				expect(stillLight(paint, "done")).toContain("◉");
+				expect(stateLight(paint, "done")).toContain("◉");
 			}
 			// The agents panel's finished rows and its `+N more` count.
 			const panel = widgetLines([team[0]], "main-aaaa", NOW, theme, 120, [], undefined, [
@@ -140,5 +143,33 @@ describe("the running light on every surface", () => {
 			80,
 		).join("\n");
 		expect(footer).not.toContain(LIGHT_GLYPH.running);
+	});
+});
+
+describe("one light per state on every surface", () => {
+	const states: UiState[] = ["pending", "running", "waiting", "done", "failed", "stopped"];
+	const tagged = { fg: (role: string, text: string) => `<${role}>${text}`, getColorMode: () => "truecolor" };
+	const surfaces: Record<string, (state: UiState) => string> = {
+		light: (state) => stateLight(tagged, state),
+		"outcome mark as light": (state) => stateMark(tagged, state, { light: true }),
+		"tool row": (state) => rowMark(tagged, state),
+		"agent row": (state) => panelMark(tagged as never, { state, label: "working" }, NOW),
+		"footer light": (state) => activityMark(tagged, { state, label: "x" }, false),
+	};
+
+	for (const reduced of [false, true]) {
+		it.each(states)(`draws ${"%s"} the same on every surface (reduced motion ${reduced})`, (state) => {
+			animationClock.setReducedMotion(reduced);
+			const expected = `<${LIGHT_COLOR[state]}>${LIGHT_GLYPH[state]}`;
+			for (const [name, paint] of Object.entries(surfaces)) expect(paint(state), name).toBe(expected);
+		});
+	}
+
+	it.each(states)("gives the page badge of %s the same glyph and colour role", (state) => {
+		const tone = { pending: "idle", running: "working", waiting: "waiting", failed: "error" } as const;
+		if (!(state in tone)) return;
+		const badge = activityBadge(tone[state as keyof typeof tone]);
+		expect(badge.glyph).toBe(LIGHT_GLYPH[state]);
+		expect(badge.tone).toBe(LIGHT_COLOR[state] === "dim" ? "muted" : LIGHT_COLOR[state]);
 	});
 });

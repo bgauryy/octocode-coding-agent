@@ -71,7 +71,11 @@
 		"thinkingHigh": "okhsl(295 62% 56.1%)",
 		"thinkingXhigh": "okhsl(337 74% 57.5%)",
 		"thinkingMax": "okhsl(20 98% 58%)",
-		"bashMode": "dim"
+		"bashMode": "dim",
+		"brandStart": "#5B21B6",
+		"brandMid": "#6D28D9",
+		"brandEnd": "#8B5CF6",
+		"brandGlow": "#A78BFA"
 	},
 	"export": {
 		"pageBg": "okhsl(17 3% 94%)",

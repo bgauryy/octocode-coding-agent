@@ -8,7 +8,11 @@ import { capContext, failureOf, interpret } from "./runner.ts";
 import { sendHookFeedback } from "../wake/senders.ts";
 import { validateCodexOutput } from "./codex-output.ts";
 import { limitCodexContext } from "./context-limit.ts";
+import { STOP_CONTINUE_CAP, STOP_CONTINUE_RUN_CAP } from "./register/types.ts";
 import { asRecord, isRecord } from "@octocodeai/octocode-contracts/guards";
+
+/** Concurrent background hook processes allowed per session across all protocols; extras queue in arrival order. */
+export const MAX_BACKGROUND_HOOKS = 8;
 
 function codexContext(event: HookEvent, stdout: string, warn: (message: string) => void): string | undefined {
 	const value = parseJson(stdout);
@@ -45,12 +49,16 @@ export function registerBackgroundHooks(api: FeatureSetup) {
 	let controller = new AbortController();
 	let closed = false;
 	const active = new Set<Promise<void>>();
-	let codexRunning = 0;
-	const codexQueue: Array<() => void> = [];
+	let running = 0;
+	const queue: Array<() => void> = [];
+	let consecutiveRewakes = 0;
+	let runRewakes = 0;
 	let pending: string[] = [];
 	const reset = async (shutdown: boolean) => {
 		closed = true;
-		codexQueue.length = 0;
+		queue.length = 0;
+		consecutiveRewakes = 0;
+		runRewakes = 0;
 		controller.abort();
 		pending = [];
 		await Promise.allSettled(active);
@@ -67,7 +75,11 @@ export function registerBackgroundHooks(api: FeatureSetup) {
 		pending = [];
 		return { customType: "octocode-hook-context", content, display: false };
 	};
-	api.bus.on("before_agent_start", async (_event, ctx) => {
+	api.bus.on("before_agent_start", async (event, ctx) => {
+		if (event?.messageType !== "custom") {
+			consecutiveRewakes = 0;
+			runRewakes = 0;
+		}
 		if (ctx.signal?.aborted) return;
 		const message = takeContext();
 		return message ? { message } : undefined;
@@ -105,7 +117,7 @@ export function registerBackgroundHooks(api: FeatureSetup) {
 			const signal = controller.signal;
 			const launch = () => {
 				if (signal.aborted) return;
-				if (hook.protocol === "codex") codexRunning++;
+				running++;
 				const task = run(signal)
 					.then((result) => {
 						if (signal.aborted) return;
@@ -128,9 +140,23 @@ export function registerBackgroundHooks(api: FeatureSetup) {
 						}
 						if (hook.asyncRewake && result.code === 2) {
 							const reason = visibleControls(result.stderr.trim() || result.stdout.trim());
+							if (consecutiveRewakes >= STOP_CONTINUE_CAP || runRewakes >= STOP_CONTINUE_RUN_CAP) {
+								if (consecutiveRewakes === STOP_CONTINUE_CAP || runRewakes === STOP_CONTINUE_RUN_CAP) {
+									consecutiveRewakes++;
+									runRewakes++;
+									warn(
+										`Background asyncRewake hook reached continuation cap (${STOP_CONTINUE_CAP}); queuing feedback passively`,
+									);
+								}
+								if (reason) pending.push(capContext(`Background hook feedback:\n${reason}`));
+								return;
+							}
+							consecutiveRewakes++;
+							runRewakes++;
 							sendRewake(reason);
 							return;
 						}
+						if (hook.asyncRewake && result.code === 0) consecutiveRewakes = 0;
 						if (result.code !== 0) return;
 						const context = backgroundContext(result.stdout);
 						if (context) pending.push(capContext(context));
@@ -138,14 +164,12 @@ export function registerBackgroundHooks(api: FeatureSetup) {
 					.catch(() => undefined)
 					.finally(() => {
 						active.delete(task);
-						if (hook.protocol === "codex") {
-							codexRunning--;
-							if (!closed && !signal.aborted) codexQueue.shift()?.();
-						}
+						running--;
+						if (!closed && !signal.aborted) queue.shift()?.();
 					});
 				active.add(task);
 			};
-			if (hook.protocol === "codex" && codexRunning >= 8) codexQueue.push(launch);
+			if (running >= MAX_BACKGROUND_HOOKS) queue.push(launch);
 			else launch();
 		},
 	};

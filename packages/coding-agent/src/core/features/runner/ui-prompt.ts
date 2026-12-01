@@ -109,7 +109,9 @@ export class UIPromptTracker {
 					{ kind: "confirm", title, options: [...CONFIRM_OPTIONS], allowsText: false, ...dialogFlags(opts) },
 					// A confirmation a web prompt triggered is the web client's to answer: the terminal draws no dialog for it.
 					(signal) =>
-						inputOrigin() === "web" ? closedOnAbort(signal, false) : ui.confirm(title, message, { ...opts, signal }),
+						inputOrigin() === "web"
+							? closedOnAbort(signal, false, opts?.timeout)
+							: ui.confirm(title, message, { ...opts, signal }),
 					opts,
 					(answer) => (answer.choice === "Yes" ? true : answer.choice === "No" ? false : REFUSED),
 				),
@@ -299,11 +301,21 @@ export class UIPromptTracker {
 	}
 }
 
-/** A dialog drawn only in a remote client: it stays open until `signal` aborts (an answer or the caller's abort), then closes as `closed`. */
-function closedOnAbort<T>(signal: AbortSignal | undefined, closed: T): Promise<T> {
+/** A dialog drawn only in a remote client: it stays open until `signal` aborts or `timeout` elapses, then closes as `closed`. */
+function closedOnAbort<T>(signal: AbortSignal | undefined, closed: T, timeout?: number): Promise<T> {
 	return new Promise<T>((resolve) => {
-		if (!signal || signal.aborted) resolve(closed);
-		else signal.addEventListener("abort", () => resolve(closed), { once: true });
+		if ((!signal && timeout === undefined) || signal?.aborted) {
+			resolve(closed);
+			return;
+		}
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const finish = () => {
+			if (timer) clearTimeout(timer);
+			signal?.removeEventListener("abort", finish);
+			resolve(closed);
+		};
+		signal?.addEventListener("abort", finish, { once: true });
+		if (timeout !== undefined && timeout > 0) timer = setTimeout(finish, timeout);
 	});
 }
 

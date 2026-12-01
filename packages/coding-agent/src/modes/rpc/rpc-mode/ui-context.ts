@@ -29,9 +29,11 @@ function createDialogPromise<T>(
 	defaultValue: T | (() => T),
 	request: Record<string, unknown>,
 	parseResponse: (response: RpcExtensionUIResponse) => T,
+	hostSignal?: AbortSignal,
 ): Promise<T> {
+	const signal = opts?.signal && hostSignal ? AbortSignal.any([opts.signal, hostSignal]) : (opts?.signal ?? hostSignal);
 	const dismissed = (): T => (typeof defaultValue === "function" ? (defaultValue as () => T)() : defaultValue);
-	if (opts?.signal?.aborted) return Promise.resolve(dismissed());
+	if (signal?.aborted) return Promise.resolve(dismissed());
 
 	const id = crypto.randomUUID();
 	return new Promise((resolve) => {
@@ -39,16 +41,20 @@ function createDialogPromise<T>(
 
 		const cleanup = () => {
 			if (timeoutId) clearTimeout(timeoutId);
-			opts?.signal?.removeEventListener("abort", dismiss);
+			signal?.removeEventListener("abort", dismiss);
 			pendingUiRequests.delete(id);
 		};
 
 		const dismiss = () => {
 			cleanup();
-			output({ type: "extension_ui_dismiss", id } satisfies RpcExtensionUIDismiss);
+			try {
+				output({ type: "extension_ui_dismiss", id } satisfies RpcExtensionUIDismiss);
+			} catch {
+				// Host transport already closed.
+			}
 			resolve(dismissed());
 		};
-		opts?.signal?.addEventListener("abort", dismiss, { once: true });
+		signal?.addEventListener("abort", dismiss, { once: true });
 
 		if (opts?.timeout) {
 			timeoutId = setTimeout(dismiss, opts.timeout);
@@ -60,7 +66,12 @@ function createDialogPromise<T>(
 				resolve(parseResponse(response));
 			},
 		});
-		output({ type: "extension_ui_request", id, ...request });
+		try {
+			output({ type: "extension_ui_request", id, ...request });
+		} catch {
+			cleanup();
+			resolve(dismissed());
+		}
 	});
 }
 
@@ -68,6 +79,8 @@ function createDialogPromise<T>(
 interface RpcUiOptions {
 	/** `--rpc-ask`: the client answers `ask` requests, so `ui.ask` exists; otherwise questions reach it as select, confirm and input. */
 	ask?: boolean;
+	/** Aborted when the RPC host disconnects, closing any unanswered UI requests instead of leaving them pending forever. */
+	signal?: AbortSignal;
 }
 
 const cancelledAll = (questions: readonly Question[], cancelled: "declined" | "aborted" | "timeout"): Reply[] =>
@@ -80,13 +93,13 @@ const cancelledAll = (questions: readonly Question[], cancelled: "declined" | "a
  * `header` (`AskOptions.header`), the parent's way to answer it without a dialog (see `subagents/relay.ts`).
  */
 const rpcAsk =
-	(output: RpcOutput, pending: PendingUiRequests): NonNullable<SessionUI["ask"]> =>
+	(output: RpcOutput, pending: PendingUiRequests, hostSignal?: AbortSignal): NonNullable<SessionUI["ask"]> =>
 	(questions, opts) =>
 		createDialogPromise<Reply[]>(
 			output,
 			pending,
 			opts,
-			() => cancelledAll(questions, opts?.signal?.aborted ? "aborted" : "timeout"),
+			() => cancelledAll(questions, opts?.signal?.aborted || hostSignal?.aborted ? "aborted" : "timeout"),
 			{
 				method: "ask",
 				questions,
@@ -98,6 +111,7 @@ const rpcAsk =
 				"replies" in response
 					? (checkedReplies(questions, response.replies) ?? cancelledAll(questions, "declined"))
 					: cancelledAll(questions, "declined"),
+			hostSignal,
 		);
 
 /**
@@ -108,13 +122,13 @@ export const createSessionUI = (
 	pendingUiRequests: PendingUiRequests,
 	options: RpcUiOptions = {},
 ): SessionUI => {
-	const ui = dialogContext(output, pendingUiRequests);
+	const ui = dialogContext(output, pendingUiRequests, options.signal);
 	return {
 		...ui,
 		// A client that did not declare `ask` gets the questions as select, confirm and input requests, as it always has.
 		ask: options.ask
-			? rpcAsk(output, pendingUiRequests)
-			: (questions, opts) => degrade(wireDialogs(output, pendingUiRequests, ui), questions, opts),
+			? rpcAsk(output, pendingUiRequests, options.signal)
+			: (questions, opts) => degrade(wireDialogs(output, pendingUiRequests, ui, options.signal), questions, opts),
 	};
 };
 
@@ -123,6 +137,7 @@ const wireDialogs = (
 	output: RpcOutput,
 	pending: PendingUiRequests,
 	ui: Pick<SessionUI, "select" | "confirm" | "input">,
+	hostSignal?: AbortSignal,
 ): DialogUi => ({
 	...ui,
 	approve: async (question, dialog) => {
@@ -146,12 +161,17 @@ const wireDialogs = (
 					: {}),
 			},
 			(r) => ("cancelled" in r && r.cancelled ? undefined : "value" in r ? r.value : undefined),
+			hostSignal,
 		);
 		return label === undefined ? undefined : { label };
 	},
 });
 
-const dialogContext = (output: RpcOutput, pendingUiRequests: PendingUiRequests): SessionUI => ({
+const dialogContext = (
+	output: RpcOutput,
+	pendingUiRequests: PendingUiRequests,
+	hostSignal?: AbortSignal,
+): SessionUI => ({
 	select: (title, options, opts) =>
 		createDialogPromise(
 			output,
@@ -165,6 +185,7 @@ const dialogContext = (output: RpcOutput, pendingUiRequests: PendingUiRequests):
 				timeout: opts?.timeout,
 			},
 			(r) => ("cancelled" in r && r.cancelled ? undefined : "value" in r ? r.value : undefined),
+			hostSignal,
 		),
 
 	confirm: (title, message, opts) =>
@@ -175,6 +196,7 @@ const dialogContext = (output: RpcOutput, pendingUiRequests: PendingUiRequests):
 			false,
 			{ method: "confirm", title, message, timeout: opts?.timeout },
 			(r) => ("cancelled" in r && r.cancelled ? false : "confirmed" in r ? r.confirmed : false),
+			hostSignal,
 		),
 
 	input: (title, placeholder, opts) =>
@@ -185,6 +207,7 @@ const dialogContext = (output: RpcOutput, pendingUiRequests: PendingUiRequests):
 			undefined,
 			{ method: "input", title, placeholder, timeout: opts?.timeout },
 			(r) => ("cancelled" in r && r.cancelled ? undefined : "value" in r ? r.value : undefined),
+			hostSignal,
 		),
 
 	notify(message: string, type?: "info" | "warning" | "error"): void {
@@ -279,6 +302,7 @@ const dialogContext = (output: RpcOutput, pendingUiRequests: PendingUiRequests):
 			undefined,
 			{ method: "editor", title, prefill, timeout: opts?.timeout },
 			(r) => ("cancelled" in r && r.cancelled ? undefined : "value" in r ? r.value : undefined),
+			hostSignal,
 		),
 
 	addAutocompleteProvider(): void {

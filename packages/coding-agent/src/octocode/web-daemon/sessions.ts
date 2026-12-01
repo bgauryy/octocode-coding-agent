@@ -119,7 +119,13 @@ export class SessionRegistry {
 				current.client = client;
 				current.problem = undefined;
 				current.watch?.close();
-				current.watch = new SessionWatch(client.application, record.sessionId, this.changed);
+				current.watch = new SessionWatch(
+					client.application,
+					record.sessionId,
+					this.changed,
+					undefined,
+					client.hasCapability("session.watch") ? (listener) => client.watchSession(listener) : undefined,
+				);
 				client.onClose(() => {
 					current.watch?.close();
 					current.watch = undefined;

@@ -7,7 +7,7 @@ import { INTERNAL_MESSAGE_TYPE } from "../../shared/messages.ts";
 import { resultBlock, toolHeader } from "../../render/tool.ts";
 import { contentText, firstLine, textResult } from "../../shared/util.ts";
 import type { Team } from "../session.ts";
-import { PARENT_WAITS_ENV } from "../store/env.ts";
+import { PARENT_BLOCKED_ENV, PARENT_WAITS_ENV } from "../store/env.ts";
 import { timedTool, timingOf } from "../../render/rows.ts";
 import { asRecord, isRecord } from "@octocodeai/octocode-contracts/guards";
 import { liveEndpoints, type LiveTeam } from "../endpoint-live.ts";
@@ -161,23 +161,41 @@ export function registerSendMessageTool(
 		const body = params.attach
 			? `${await attachmentText(ctx.cwd, params.attach)}\n\n${params.message}`
 			: params.message;
+		const blockedParentAsk =
+			process.env[PARENT_BLOCKED_ENV] === "1" &&
+			params.replyRequired === true &&
+			team.parentId !== undefined &&
+			(trimmedTo === "parent" || trimmedTo === team.parentId);
+		const replyRequired = blockedParentAsk ? false : params.replyRequired;
+		const wake = blockedParentAsk ? false : params.wake;
 		const result = await team.send(params.to, body, {
 			...(signal ? { signal } : {}),
-			...(params.replyRequired !== undefined ? { replyRequired: params.replyRequired } : {}),
+			...(replyRequired !== undefined ? { replyRequired } : {}),
 			...(params.callback ? { callback: params.callback } : {}),
 			...(params.replyTo !== undefined ? { replyTo: params.replyTo } : {}),
 			...(params.interrupt ? { interrupt: true } : {}),
-			...(params.wake !== undefined ? { wake: params.wake } : {}),
+			...(wake !== undefined ? { wake } : {}),
 		});
 		if ("error" in result) throw new Error(result.error);
+		const blockedDelivery =
+			blockedParentAsk && team.parentId && result.sent.includes(team.parentId)
+				? { ...result.delivery, [team.parentId]: "parent-waiting-for-report" }
+				: result.delivery;
 		const details = {
 			to: result.sent,
 			id: result.id,
-			...(result.delivery ? { delivery: result.delivery } : {}),
+			...(blockedDelivery ? { delivery: blockedDelivery } : {}),
+			...(blockedParentAsk ? { parentWaiting: true } : {}),
 			...(result.departed?.length ? { departed: result.departed } : {}),
 			...(result.starting?.length ? { starting: result.starting } : {}),
 		};
 		if (result.resumed) return textResult(result.resumed, details);
+		if (blockedParentAsk && team.parentId && result.sent.includes(team.parentId)) {
+			return textResult(
+				`Sent #${result.id} to ${result.sent.join(", ")}. ${renderPrompt("shared/parent-waits.md")} Handover is unavailable for this foreground run, so do not wait or poll for a reply — finish immediately with a \`blocked\` report stating your question.`,
+				details,
+			);
+		}
 		// A foreground child's parent is inside this child's `agent` call: nothing it sends is read before its report.
 		const waits =
 			process.env[PARENT_WAITS_ENV] === "1" && team.parentId !== undefined && result.sent.includes(team.parentId)

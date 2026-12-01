@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fetchSdkResponse } from "../src/api/ai-sdk/transport.ts";
-import { DEFAULT_STREAM_IDLE_TIMEOUT_MS, resolveStreamIdleTimeoutMs } from "../src/api/ai-sdk/stream-idle.ts";
+import { fetchSdkResponse, observeSdkResponse } from "../src/api/ai-sdk/transport.ts";
+import {
+	DEFAULT_STREAM_IDLE_TIMEOUT_MS,
+	MIN_SEMANTIC_IDLE_TIMEOUT_MS,
+	resolveStreamIdleTimeoutMs,
+} from "../src/api/ai-sdk/stream-idle.ts";
+import { requestJsonEventStream } from "../src/utils/json-event-stream.ts";
 import { isRetryableErrorText } from "../src/utils/retry-classes.ts";
 import { getBuiltinModel } from "../src/providers/all.ts";
 
@@ -60,5 +65,43 @@ describe("stream idle timeout", () => {
 		expect(resolveStreamIdleTimeoutMs(undefined)).toBe(DEFAULT_STREAM_IDLE_TIMEOUT_MS);
 		expect(DEFAULT_STREAM_IDLE_TIMEOUT_MS).toBe(300_000);
 		expect(() => resolveStreamIdleTimeoutMs(-1)).toThrow("Invalid streamIdleTimeoutMs");
+	});
+
+	it("aborts a stalled JSON SSE stream mid-body after headers clear the connection deadline", async () => {
+		vi.useFakeTimers();
+		const stalled = stalledFetch();
+		const stream = await requestJsonEventStream(new URL(url), {}, {}, {
+			fetch: stalled.fetch,
+			timeoutScope: "headers",
+			timeoutMs: 50,
+			streamIdleTimeoutMs: 1000,
+		});
+		stalled.push('data: {"ok":true}\n\n');
+		expect(await stream.events.next()).toEqual({ value: { ok: true }, done: false });
+		const hung = stream.events.next();
+		const assertion = expect(hung).rejects.toSatisfy((error: Error) => isRetryableErrorText(error.message));
+		await vi.advanceTimersByTimeAsync(1000);
+		await assertion;
+		stream.dispose();
+		expect(stalled.cancel).toHaveBeenCalled();
+	});
+
+	it("bounds endless keep-alive comment streams that never emit an SSE event frame", async () => {
+		vi.useFakeTimers();
+		const stalled = stalledFetch();
+		const raw = await fetchSdkResponse(model, { fetch: stalled.fetch, streamIdleTimeoutMs: 1000 }, url);
+		const observed = observeSdkResponse(raw, {}, model, { streamIdleTimeoutMs: 1000 });
+		const reader = observed.body!.getReader();
+		const read = reader.read();
+		const assertion = expect(read).rejects.toSatisfy((error: Error) => isRetryableErrorText(error.message));
+		const heartbeat = setInterval(() => stalled.push(": ping\n\n"), 500);
+		try {
+			await vi.advanceTimersByTimeAsync(MIN_SEMANTIC_IDLE_TIMEOUT_MS);
+			await assertion;
+		} finally {
+			clearInterval(heartbeat);
+		}
+		expect(stalled.cancel).toHaveBeenCalledOnce();
+		expect(vi.getTimerCount()).toBe(0);
 	});
 });

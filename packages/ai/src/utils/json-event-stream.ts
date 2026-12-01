@@ -1,5 +1,12 @@
 import { APICallError } from "@ai-sdk/provider";
 import { createStatusCodeErrorResponseHandler, postJsonToApi } from "@ai-sdk/provider-utils";
+import {
+	DEFAULT_STREAM_IDLE_TIMEOUT_MS,
+	readWithIdleTimeout,
+	resolveSemanticIdleTimeoutMs,
+	resolveStreamIdleTimeoutMs,
+	streamIdleError,
+} from "../api/ai-sdk/stream-idle.ts";
 import type { ProviderRequestOptions } from "../types.ts";
 import { raceWithAbortSignal } from "./abort.ts";
 import { redactProviderText } from "./error-body.ts";
@@ -55,7 +62,12 @@ export async function requestJsonEventStream(
 		// Custom fetch implementations may ignore the signal. Stop waiting and close any late response.
 		const { value: response } = await raceWithAbortSignal(request, signal);
 		if (!response.body) throw new Error("Provider returned no response body");
-		return { response, events: iterateJsonEvents(response.body, signal, options?.label ?? "Provider"), dispose };
+		const idleMs = resolveStreamIdleTimeoutMs(options?.streamIdleTimeoutMs ?? DEFAULT_STREAM_IDLE_TIMEOUT_MS);
+		return {
+			response,
+			events: iterateJsonEvents(response.body, signal, options?.label ?? "Provider", url.href, idleMs),
+			dispose,
+		};
 	} catch (error) {
 		dispose();
 		if (error instanceof Error && !APICallError.isInstance(error) && !("status" in error)) {
@@ -65,12 +77,49 @@ export async function requestJsonEventStream(
 	}
 }
 
+function withChunkIdleTimeout(
+	body: ReadableStream<Uint8Array>,
+	signal: AbortSignal,
+	idleMs: number | undefined,
+	url: string,
+): ReadableStream<Uint8Array> {
+	if (idleMs === undefined) return body;
+	const reader = body.getReader();
+	return new ReadableStream<Uint8Array>({
+		async pull(controller) {
+			try {
+				const next = await readWithIdleTimeout(raceWithAbortSignal(reader.read(), signal), idleMs, () =>
+					streamIdleError(idleMs, url),
+				);
+				if (next.done) {
+					reader.releaseLock();
+					controller.close();
+				} else controller.enqueue(next.value);
+			} catch (error) {
+				await reader.cancel(error).catch(() => {});
+				reader.releaseLock();
+				controller.error(error);
+			}
+		},
+		async cancel(reason) {
+			await reader.cancel(reason).catch(() => {});
+			reader.releaseLock();
+		},
+	});
+}
+
 async function* iterateJsonEvents(
 	body: ReadableStream<Uint8Array>,
 	signal: AbortSignal,
 	label: string,
+	url: string,
+	idleMs: number | undefined,
 ): AsyncGenerator {
-	for await (const event of iterateSseMessages(body, signal)) {
+	const guardedBody = withChunkIdleTimeout(body, signal, idleMs, url);
+	for await (const event of iterateSseMessages(guardedBody, signal, {
+		maxEventIdleMs: resolveSemanticIdleTimeoutMs(idleMs),
+		url,
+	})) {
 		throwOnSseErrorEvent(event);
 		if (event.data === "[DONE]") return;
 		let parsed: unknown;

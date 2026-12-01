@@ -24,6 +24,7 @@ const LINE_CHARS = 20_000;
 const BATCH_CHARS = 4 * 1024 * 1024;
 /** How far into a stored line its entry kind is looked for before the line is parsed. */
 const HEAD_CHARS = 400;
+const PAGE_SIZE = 128;
 const TESTED_TYPES = ['"type":"message"', '"type":"custom_message"', '"type":"compaction"'];
 
 interface TranscriptHit {
@@ -88,45 +89,56 @@ export async function searchTranscripts(
 			if (found.hits.length < MAX_HITS) found.hits.push({ ...owner, line: lines[index] });
 		}
 	};
+	const knownSessions = sessionRows.byIds(
+		agent.db,
+		sessions.map((session) => session.id),
+	);
 	for (const session of sessions) {
 		signal?.throwIfAborted();
 		if (Date.now() > deadline) {
 			found.stopped = true;
 			break;
 		}
-		if (
-			!transcripts.stamp(db, session.id) ||
-			sessionRows.byId(agent.db, session.id)?.workspace_id !== session.workspaceId
-		) {
+		if (!transcripts.stamp(db, session.id) || knownSessions.get(session.id)?.workspace_id !== session.workspaceId) {
 			found.unread++;
 			continue;
 		}
 		let read = 0;
 		let complete = true;
-		for (const line of transcripts.entries(db, session.id)) {
-			read += line.length;
+		for (let after = -1; ;) {
+			const page = transcripts.entriesPage(db, session.id, after, PAGE_SIZE);
+			if (page.length === 0) break;
+			after = page.at(-1)!.position;
+			for (const { data: line } of page) {
+				read += line.length;
+				const head = line.slice(0, HEAD_CHARS);
+				if (!TESTED_TYPES.some((type) => head.includes(type))) continue;
+				const entry: unknown = JSON.parse(line);
+				const read_ = transcriptText(entry);
+				const id = (entry as { id?: unknown }).id;
+				if (!read_?.text || typeof id !== "string") continue;
+				const owner = {
+					session: session.id,
+					entryId: id,
+					role: read_.role,
+					...(read_.time ? { time: read_.time } : {}),
+				};
+				for (const text of read_.text.slice(0, ENTRY_CHARS).split("\n")) {
+					if (!text) continue;
+					pending.lines.push(text.slice(0, LINE_CHARS));
+					pending.owners.push(owner);
+					pending.chars += Math.min(text.length, LINE_CHARS);
+				}
+			}
+			if (pending.chars >= BATCH_CHARS) await flush();
 			if (read >= 1024 * 1024) {
 				read = 0;
 				await setImmediate();
-				if (Date.now() > deadline) {
-					complete = false;
-					break;
-				}
 			}
-			const head = line.slice(0, HEAD_CHARS);
-			if (!TESTED_TYPES.some((type) => head.includes(type))) continue;
-			const entry: unknown = JSON.parse(line);
-			const read_ = transcriptText(entry);
-			const id = (entry as { id?: unknown }).id;
-			if (!read_?.text || typeof id !== "string") continue;
-			const owner = { session: session.id, entryId: id, role: read_.role, ...(read_.time ? { time: read_.time } : {}) };
-			for (const text of read_.text.slice(0, ENTRY_CHARS).split("\n")) {
-				if (!text) continue;
-				pending.lines.push(text.slice(0, LINE_CHARS));
-				pending.owners.push(owner);
-				pending.chars += Math.min(text.length, LINE_CHARS);
+			if (Date.now() > deadline) {
+				complete = false;
+				break;
 			}
-			if (pending.chars >= BATCH_CHARS) await flush();
 		}
 		if (!complete) {
 			found.stopped = true;

@@ -179,7 +179,7 @@ describe("desktop MCP preset", () => {
 });
 
 describe("the desktop preset's user warnings", () => {
-	it("keeps the description the model reads plain and speaks to the user through takeWarnings, once", () => {
+	it("keeps the description the model reads plain and speaks to the user through takeWarnings, once", async () => {
 		const configured = pathWithDriver();
 		const driver = join(configured.PATH!, DESKTOP_BIN);
 		const env = { PATH: tmp(), OCTOCODE_CUA_DRIVER_PATH: driver };
@@ -188,12 +188,12 @@ describe("the desktop preset's user warnings", () => {
 			return { stdout: args[0] === "--version" ? "cua-driver 0.20.0" : "{}", status: 0 };
 		});
 		expect(presetEntries([preset])[0].config.description).not.toMatch(/older|0\.20/);
-		const first = preset.takeWarnings?.() ?? [];
+		const first = (await preset.takeWarnings?.()) ?? [];
 		expect(first.join(" ")).toMatch(/Cua Driver 0\.20\.0 is older than 0\.30\.4/);
-		expect(preset.takeWarnings?.() ?? []).toEqual([]);
+		expect((await preset.takeWarnings?.()) ?? []).toEqual([]);
 	});
 
-	it("probes the executable found on each supplied PATH and deduplicates across rebuilt presets", () => {
+	it("probes the executable found on each supplied PATH and deduplicates across rebuilt presets", async () => {
 		for (const version of ["0.20.1", "0.20.2"]) {
 			const env = pathWithDriver();
 			const seen: string[] = [];
@@ -201,18 +201,18 @@ describe("the desktop preset's user warnings", () => {
 				seen.push(command);
 				return { stdout: args[0] === "--version" ? `cua-driver ${version}` : "{}", status: 0 };
 			};
-			expect(desktopPreset(env, runner).takeWarnings?.().join(" ")).toContain(version);
+			expect(((await desktopPreset(env, runner).takeWarnings?.()) ?? []).join(" ")).toContain(version);
 			expect(new Set(seen)).toEqual(new Set([join(env.PATH!, DESKTOP_BIN)]));
 			const calls = seen.length;
-			expect(desktopPreset(env, runner).takeWarnings?.()).toEqual([]);
+			expect(await desktopPreset(env, runner).takeWarnings?.()).toEqual([]);
 			expect(seen).toHaveLength(calls);
 		}
 	});
 
-	it("says nothing for a disabled server", () => {
+	it("says nothing for a disabled server", async () => {
 		const preset = desktopPreset({ ...pathWithDriver(), OCTOCODE_MCP_DESKTOP: "0" }, () => {
 			throw new Error("disabled desktop probes must stay off");
 		});
-		expect(preset.takeWarnings?.() ?? []).toEqual([]);
+		expect((await preset.takeWarnings?.()) ?? []).toEqual([]);
 	});
 });

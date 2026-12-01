@@ -6,7 +6,7 @@ header.top { box-shadow: 0 1px 0 var(--border), var(--shadow-sm); background: co
 .header-row { -webkit-app-region: drag; }
 .header-row :is(button, a, input, summary, select, output, .notify-control, .menu-panel) { -webkit-app-region: no-drag; }
 .brand { font-size: var(--fs-md); letter-spacing: -.005em; }
-.brand-mark { width: 20px; height: 20px; border-radius: 6px; box-shadow: var(--shadow-sm), inset 0 0 0 1px rgb(255 255 255 / .18); }
+.brand-mark { width: 20px; height: 20px; border-radius: 6px; box-shadow: var(--shadow-sm), inset 0 0 0 1px color-mix(in srgb, var(--brand-glow) 45%, transparent); }
 main { max-width: 1680px; margin: 0 auto; }
 .btn:focus-visible, .palette-trigger:focus-visible, .tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .notify-control { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }

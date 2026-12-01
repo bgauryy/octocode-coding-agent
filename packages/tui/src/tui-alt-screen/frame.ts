@@ -282,6 +282,13 @@ export function buildAltScreenForcedExit(mouseEnabled: boolean): string {
 	return `${FORCED_EXIT_SEQUENCE_RESET}${mouseEnabled ? DISABLE_MOUSE : ""}${ENABLE_AUTOWRAP}${EXIT_ALT_SCREEN}\x1b[?25h`;
 }
 
+export const ALT_SCREEN_EXIT_MAX_LINES = 4_000;
+
+/** Cap the exit scrollback dump so leaving a long session never blocks writing tens of thousands of lines. */
+export function capAltScreenExitLines(lines: readonly string[], maxLines = ALT_SCREEN_EXIT_MAX_LINES): string[] {
+	return lines.length > maxLines ? ["[... earlier lines omitted ...]", ...lines.slice(-maxLines)] : [...lines];
+}
+
 /** Leave the alternate screen and print the final document into the normal screen's scrollback. */
 export function buildAltScreenExit(lastDocument: string[]): string {
 	let buffer = `${BEGIN_SYNCHRONIZED_OUTPUT}${EXIT_ALT_SCREEN}${DISABLE_AUTOWRAP}`;

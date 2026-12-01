@@ -6,9 +6,11 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import {
 	FILE_INDEX_CAP,
+	FILE_INDEX_MISS_REFRESH_MS,
 	FILE_INDEX_REFRESH_MS,
 	getFileIndex,
 	getFileIndexStatus,
+	refreshFileIndexNow,
 	resetFileIndexCache,
 } from "../src/autocomplete/file-index.ts";
 
@@ -218,5 +220,40 @@ describe("file index", { skip }, () => {
 		const paths = entries.map((entry) => entry.path).sort();
 		assert.deepStrictEqual(paths, ["a", "a/b", "a/b/c.txt"]);
 		assert.strictEqual(getFileIndexStatus(cwd).source, "walk");
+	});
+
+	it("excludes configured directories across fd, git and walk sources and enforces the 15s miss cooldown", async () => {
+		assert.strictEqual(FILE_INDEX_MISS_REFRESH_MS, 15_000);
+		mock.method(Date, "now", () => 1_000_000);
+		const argsLog = join(root, "args.log");
+		const fd = fakeFd(`printf '%s\\n' "$@" > "${argsLog}"\nprintf 'src/\\nsrc/a.ts\\n.octocode/\\n.octocode/state.db\\n'`);
+		const entries = await getFileIndex(cwd, fd, { excludeDirs: [".octocode"] });
+		assert.deepStrictEqual(
+			entries.map((entry) => entry.path),
+			["src", "src/a.ts"],
+		);
+		const passedArgs = readFileSync(argsLog, "utf-8").split("\n");
+		assert.ok(passedArgs.includes(".octocode"));
+		assert.ok(passedArgs.includes(".octocode/**"));
+
+		// Within 15s, a query miss does not respawn fd.
+		mock.method(Date, "now", () => 1_000_000 + 14_999);
+		assert.strictEqual(refreshFileIndexNow(cwd, fd, { excludeDirs: [".octocode"] }), null);
+		assert.strictEqual(spawns(), 1);
+
+		// At 15s, a query miss refreshes once.
+		mock.method(Date, "now", () => 1_000_000 + FILE_INDEX_MISS_REFRESH_MS);
+		await refreshFileIndexNow(cwd, fd, { excludeDirs: [".octocode"] });
+		assert.strictEqual(spawns(), 2);
+
+		// Walk fallback also skips excludeDirs.
+		resetFileIndexCache();
+		write("keep/file.ts");
+		write(".octocode/state.db");
+		const walked = await getFileIndex(cwd, null, { excludeDirs: [".octocode"] });
+		assert.deepStrictEqual(
+			walked.map((entry) => entry.path).sort(),
+			["keep", "keep/file.ts"],
+		);
 	});
 });

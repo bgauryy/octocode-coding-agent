@@ -78,24 +78,49 @@ export function exclusive<A extends unknown[], R>(execute: (...args: A) => Promi
 }
 
 const dialogListeners = new Set<() => void>();
-const dialogs = new Queue(() => {
+const notifyDialogsChange = (): void => {
 	for (const listener of dialogListeners) listener();
-});
+};
+const waitingQueues = new Set<Queue>();
+const makeDialogQueue = (): Queue => {
+	const queue = new Queue(() => {
+		if (queue.waiting > 0) waitingQueues.add(queue);
+		else waitingQueues.delete(queue);
+		notifyDialogsChange();
+	});
+	return queue;
+};
+const defaultDialogs = makeDialogQueue();
+const sessionDialogs = new WeakMap<object, Queue>();
+
+function dialogQueueFor(ui?: object): Queue {
+	if (!ui) return defaultDialogs;
+	let queue = sessionDialogs.get(ui);
+	if (!queue) {
+		queue = makeDialogQueue();
+		sessionDialogs.set(ui, queue);
+	}
+	return queue;
+}
 
 /**
  * Run one user interaction (every select, confirm and input of one `askUser` call, one file review, one confirm) while
  * no other interaction shows. Octocode's TUI shows one dialog at a time: a second dialog replaces the first, which then
  * resolves as cancelled (undefined or false), so an unqueued interaction would read a dismissal the user never gave.
- * Interactions queue in call order; one
- * nested in another (an interaction that opens a follow-up) runs at once. Aborting a queued interaction runs it at
- * once, so its own aborted dialog returns without showing.
+ * Interactions queue in call order per session UI (`ui`, falling back to a default queue when omitted); one nested in
+ * another runs at once. Aborting a queued interaction runs it at once, so its own aborted dialog returns without showing.
  */
-export function withDialog<R>(run: () => Promise<R>, signal?: AbortSignal): Promise<R> {
-	return dialogs.run(run, signal);
+export function withDialog<R>(run: () => Promise<R>, signal?: AbortSignal, ui?: object): Promise<R> {
+	return dialogQueueFor(ui).run(run, signal);
 }
 
-/** How many interactions wait for another one's dialog to close. */
-export const dialogsWaiting = (): number => dialogs.waiting;
+/** How many interactions wait for another one's dialog to close (`ui`: in that session; omitted: across active queues). */
+export function dialogsWaiting(ui?: object): number {
+	if (ui) return dialogQueueFor(ui).waiting;
+	let total = 0;
+	for (const queue of waitingQueues) total += queue.waiting;
+	return total;
+}
 
 /** Called when `dialogsWaiting` may have changed; returns the unsubscribe. */
 export function onDialogsChange(listener: () => void): () => void {

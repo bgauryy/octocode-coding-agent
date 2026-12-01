@@ -7,11 +7,19 @@ import { APICallError } from "@ai-sdk/provider";
  */
 export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 300_000;
 
+/** Minimum frame-level deadline when keep-alive comments keep resetting the chunk-idle timer without any SSE event. */
+export const MIN_SEMANTIC_IDLE_TIMEOUT_MS = 600_000;
+
 /** Resolves the effective idle limit; `0` disables it. */
 export function resolveStreamIdleTimeoutMs(value: number | undefined): number | undefined {
 	if (value === undefined) return DEFAULT_STREAM_IDLE_TIMEOUT_MS;
 	if (!Number.isFinite(value) || value < 0) throw new Error(`Invalid streamIdleTimeoutMs: ${String(value)}`);
 	return value === 0 ? undefined : value;
+}
+
+/** Longest wait for an actual SSE event frame while comment-only keep-alives arrive; `undefined` when idle checks are off. */
+export function resolveSemanticIdleTimeoutMs(idleMs: number | undefined): number | undefined {
+	return idleMs === undefined ? undefined : Math.max(idleMs * 10, MIN_SEMANTIC_IDLE_TIMEOUT_MS);
 }
 
 /** Retryable by the session retry policy: the message contains "timed out". */

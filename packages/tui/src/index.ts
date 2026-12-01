@@ -6,6 +6,7 @@ export type {
 	AutocompleteItem,
 	AutocompleteProvider,
 	AutocompleteSuggestions,
+	CombinedAutocompleteOptions,
 	SlashCommand,
 } from "./autocomplete/types.ts";
 export { CombinedAutocompleteProvider } from "./autocomplete.ts";
@@ -49,7 +50,6 @@ export {
 	spinnerFrame,
 } from "./tokens/clock.ts";
 export {
-	breathe,
 	ELLIPSIS,
 	GLYPH,
 	LIGHT_GLYPH,

@@ -9,8 +9,17 @@ import { processStartTime, sameProcessAsync } from "../../shared/process.ts";
 import { resolveRetention } from "../../../storage/retention.ts";
 import { DAY_MS } from "../../shared/util.ts";
 import { canonicalPath } from "@octocodeai/octocode-common/canonical-path";
+import { pathSize } from "../../sessions/sweep-fs.ts";
 import { teamWorkspace } from "../../team/store/workspace.ts";
 import type { ReportArtifact } from "../../child-sessions/report-artifact.ts";
+
+/** Maximum total bytes retained across dead-owner subagent scratch folders after age cleanup. */
+export const MAX_SCRATCH_BYTES = 512 * 1024 * 1024;
+
+function scratchByteCap(env: NodeJS.ProcessEnv): number {
+	const raw = env.OCTOCODE_MAX_SCRATCH_BYTES?.trim() ?? "";
+	return /^\d+$/.test(raw) && Number.isSafeInteger(Number(raw)) ? Number(raw) : MAX_SCRATCH_BYTES;
+}
 
 /**
  * `<team workspace>/.octocode/agent/temp/agents`: one folder per subagent for the files it hands back. The team workspace
@@ -65,16 +74,26 @@ async function ownerRunning(dir: string): Promise<boolean> {
 }
 
 /**
- * Newest write in a scratch folder: the folder, its saved conversation (`session/` and every file in it: appends to a
- * transcript do not touch the folder) and its report. 0 when it is missing.
+ * Newest write in a scratch folder: the folder, its direct entries (excluding `.owner`) and 1-level nested
+ * subdirectories with their direct entries (so appends to `session/` transcripts or artifact subfolders count).
+ * 0 when missing.
  */
 async function lastWrite(dir: string): Promise<number> {
-	const session = path.join(dir, "session");
-	const transcripts = await fs.promises.readdir(session).catch((): string[] => []);
-	const files = [dir, session, path.join(dir, "report.md"), ...transcripts.map((name) => path.join(session, name))];
+	const entries = await fs.promises.readdir(dir, { withFileTypes: true }).catch((): fs.Dirent[] => []);
+	const children = entries.filter((entry) => entry.name !== OWNER_FILE);
+	const nested = await Promise.all(
+		children
+			.filter((entry) => entry.isDirectory())
+			.map(async (subdir) => {
+				const subPath = path.join(dir, subdir.name);
+				const names = await fs.promises.readdir(subPath).catch((): string[] => []);
+				return names.map((name) => path.join(subPath, name));
+			}),
+	);
+	const files = [dir, ...children.map((entry) => path.join(dir, entry.name)), ...nested.flat()];
 	const times = await Promise.all(
 		files.map((file) =>
-			fs.promises.stat(file).then(
+			fs.promises.lstat(file).then(
 				(stat) => stat.mtimeMs,
 				() => 0,
 			),
@@ -84,8 +103,9 @@ async function lastWrite(dir: string): Promise<number> {
 }
 
 /**
- * Removes scratch folders nothing wrote to for the retention `days` (`resolveRetention`: default 30; `0` keeps them), except those whose
- * owning Octocode process (this or another session) is alive. Never rejects.
+ * Removes scratch folders nothing wrote to for the retention `days` (`resolveRetention`: default 30; `0` keeps them),
+ * and then evicts the oldest remaining dead-owner folders while their combined size exceeds `MAX_SCRATCH_BYTES`,
+ * never touching a folder whose owning Octocode process is alive. Never rejects.
  */
 export async function sweepScratch(
 	root: string,
@@ -100,11 +120,30 @@ export async function sweepScratch(
 	} catch {
 		return;
 	}
+	const remaining: { dir: string; last: number }[] = [];
 	for (const name of names) {
 		const dir = path.join(root, name);
 		if (!(await fs.promises.lstat(dir).catch(() => undefined))?.isDirectory() || (await ownerRunning(dir))) continue;
 		try {
-			if (now - (await lastWrite(dir)) > days * DAY_MS) await fs.promises.rm(dir, { recursive: true, force: true });
+			const last = await lastWrite(dir);
+			if (now - last > days * DAY_MS) await fs.promises.rm(dir, { recursive: true, force: true });
+			else remaining.push({ dir, last });
+		} catch {
+			// Removed meanwhile, or not ours to remove.
+		}
+	}
+	const maxBytes = scratchByteCap(env);
+	if (remaining.length === 0) return;
+	const sized = await Promise.all(remaining.map(async (entry) => ({ ...entry, bytes: await pathSize(entry.dir) })));
+	let totalBytes = sized.reduce((sum, entry) => sum + entry.bytes, 0);
+	if (totalBytes <= maxBytes) return;
+	sized.sort((a, b) => a.last - b.last || a.dir.localeCompare(b.dir));
+	for (const entry of sized) {
+		if (totalBytes <= maxBytes) break;
+		if (await ownerRunning(entry.dir)) continue;
+		try {
+			await fs.promises.rm(entry.dir, { recursive: true, force: true });
+			totalBytes -= entry.bytes;
 		} catch {
 			// Removed meanwhile, or not ours to remove.
 		}

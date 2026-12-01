@@ -138,10 +138,16 @@ export function createDispatcher(options: DispatcherOptions): {
 				: undefined,
 		};
 		// Codex: "Subagent hooks use the parent session id" (hooks reference, Common input fields).
+		const payloads = new Map<string, Record<string, unknown>>();
 		const payloadFor = (hook: HookHandler): Record<string, unknown> => {
 			const protocolName = hook.protocol ?? "octocode";
-			const projected = hookPayload(protocolName, payload, dispatchMetadata);
-			return protocolName === "codex" && parentSession ? { ...projected, session_id: parentSession } : projected;
+			let cached = payloads.get(protocolName);
+			if (!cached) {
+				const projected = hookPayload(protocolName, payload, dispatchMetadata);
+				cached = protocolName === "codex" && parentSession ? { ...projected, session_id: parentSession } : projected;
+				payloads.set(protocolName, cached);
+			}
+			return cached;
 		};
 		const policy = policyFor(event);
 		const guarded = policy.guarded?.(protocol) === true;

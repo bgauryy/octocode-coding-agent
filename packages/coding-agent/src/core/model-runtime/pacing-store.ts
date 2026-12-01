@@ -7,6 +7,7 @@
 
 import {
 	type AgentDb,
+	type Db,
 	type PacingClaimInput,
 	type PacingClaimResult,
 	type PacingHints,
@@ -16,6 +17,18 @@ import {
 	type ThroughputState,
 } from "../../../../db/src/api.ts";
 import { sharedAgentDb } from "../../storage/database.ts";
+
+/** Pruning runs at most once per minute per store or database handle. */
+const PRUNE_INTERVAL_MS = 60_000;
+const MEMORY_KEEP_MS = 60 * 60_000;
+const lastDbPruneAt = new WeakMap<object, number>();
+
+function maybePrunePacingDb(db: Db, now: number): void {
+	const previous = lastDbPruneAt.get(db) ?? Number.NEGATIVE_INFINITY;
+	if (now - previous < PRUNE_INTERVAL_MS) return;
+	lastDbPruneAt.set(db, now);
+	(providerPacing as { prune?: (db: Db, now: number) => void }).prune?.(db, now);
+}
 
 export interface PacingStore {
 	/** Takes one send of the key's budget, or says when to ask again. */
@@ -39,8 +52,20 @@ export function memoryPacingStore(): PacingStore & { keys(): string[] } {
 	const scales = new Map<string, ThroughputState>();
 	const learned = new Map<string, { limit?: number; spreadMs: number; spreadUntil: number }>();
 	const full: ThroughputState = { scale: 1, successes: 0 };
+	let lastPrunedAt = Number.NEGATIVE_INFINITY;
+	const maybePrune = (now: number) => {
+		if (now - lastPrunedAt < PRUNE_INTERVAL_MS) return;
+		lastPrunedAt = now;
+		for (const [k, state] of pacing) {
+			if (state.tat < now - MEMORY_KEEP_MS && state.blockedUntil < now - MEMORY_KEEP_MS) pacing.delete(k);
+		}
+		for (const [k, hint] of learned) {
+			if (hint.limit === undefined && hint.spreadUntil <= now - MEMORY_KEEP_MS) learned.delete(k);
+		}
+	};
 	return {
 		claim(input) {
+			maybePrune(input.now);
 			const { key, ...rest } = input;
 			const { result, next } = providerPacing.decide(pacing.get(key) ?? { tat: 0, blockedUntil: 0 }, rest);
 			if (result.admitted) pacing.set(key, next);
@@ -99,13 +124,34 @@ export function agentDbPacingStore(
 		return agent.db;
 	};
 	return {
-		claim: (input) => providerPacing.claim(db(), input),
+		claim: (input) => {
+			const conn = db();
+			maybePrunePacingDb(conn, input.now);
+			return providerPacing.claim(conn, input);
+		},
 		release: (key, intervalMs, now, claimTat) => providerPacing.release(db(), key, intervalMs, now, claimTat),
 		block: (key, until, now) => providerPacing.block(db(), key, until, now),
 		hints: (key, now) => providerPacing.hints(db(), key, now),
-		learn: (key, hint, now) => providerPacing.learn(db(), key, hint, now),
+		learn: (key, hint, now) => {
+			const conn = db();
+			if (
+				hint.spreadMs === undefined &&
+				hint.spreadUntil === undefined &&
+				hint.limit !== undefined &&
+				providerPacing.hints(conn, key, now).learnedRpm === hint.limit
+			)
+				return;
+			maybePrunePacingDb(conn, now);
+			providerPacing.learn(conn, key, hint, now);
+		},
 		state: (key) => providerThroughput.state(db(), scaleKey(key)),
 		throttle: (key, now) => providerThroughput.recordThrottle(db(), scaleKey(key), now),
-		succeed: (key, now) => providerThroughput.recordSuccess(db(), scaleKey(key), now),
+		succeed: (key, now) => {
+			const conn = db();
+			const k = scaleKey(key);
+			const current = providerThroughput.state(conn, k);
+			if (current.scale >= 1 && current.successes === 0) return current;
+			return providerThroughput.recordSuccess(conn, k, now);
+		},
 	};
 }

@@ -3,8 +3,11 @@ import net from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import { Value } from "typebox/value";
 import { AttachRecordSchema } from "@octocodeai/octocode-contracts/daemon";
+import type { AgentSession, AgentSessionEvent } from "../../src/core/agent-session.ts";
+import { ApplicationService } from "../../src/core/application/service.ts";
 import { AttachClient, STREAM_QUEUE_FRAMES } from "../../src/octocode/web-daemon/attach-client.ts";
 import { startAttachServer, type AttachEndpoint } from "../../src/octocode/web-daemon/attach-server.ts";
+import { SessionWatch } from "../../src/octocode/web-daemon/session-state.ts";
 import { attachRecordPath } from "../../src/octocode/web-daemon/paths.ts";
 import { readAttachRecord } from "../../src/octocode/web-daemon/records.ts";
 import { fakeSession, frame, isolatedEnv } from "./web-daemon-fixture.ts";
@@ -149,5 +152,68 @@ describe("session attach endpoint", () => {
 		});
 		const { replies } = await raw(record.port, [big]);
 		expect(replies).toEqual([]);
+	});
+
+	it("watches real ApplicationService session state via session.watch with zero frame sinks open", async () => {
+		const { env } = isolatedEnv();
+		let emit!: (event: AgentSessionEvent) => void;
+		const agentSession = {
+			sessionId: "s-watch",
+			messages: [] as unknown[],
+			isStreaming: false,
+			subscribe(listener: typeof emit) {
+				emit = listener;
+				return () => {};
+			},
+		} as unknown as AgentSession;
+		const service = new ApplicationService(agentSession);
+		cleanup.push(() => service.dispose());
+		service.start();
+		const fake = fakeSession("s-watch");
+		const server = await startAttachServer(
+			{
+				sessionId: "s-watch",
+				cwd: "/repo",
+				repo,
+				workspace: { ...fake.workspace, application: service },
+			},
+			env,
+		);
+		cleanup.push(() => server.close());
+		const record = readAttachRecord(attachRecordPath(env, "s-watch"))!;
+		const client = await AttachClient.connect(record);
+		cleanup.push(() => client.close());
+
+		expect(client.hasCapability("session.watch")).toBe(true);
+		const watch = new SessionWatch(client.application, "s-watch", () => {}, undefined, (listener) =>
+			client.watchSession(listener),
+		);
+		cleanup.push(() => watch.close());
+
+		await new Promise((resolve) => setTimeout(resolve, 60));
+		expect(watch.state?.busy).toBe(false);
+		expect(watch.state?.activity.tone).toBe("idle");
+
+		emit({ type: "agent_start" });
+		const partial = { role: "assistant", content: [{ type: "text", text: "" }], stopReason: "stop" };
+		emit({ type: "message_start", message: partial as never });
+		for (let i = 0; i < 30; i++) {
+			partial.content[0].text += `tok${i} `;
+			emit({
+				type: "message_update",
+				message: partial as never,
+				assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: `tok${i} `, partial } as never,
+			});
+		}
+		await new Promise((resolve) => setTimeout(resolve, 60));
+		expect(watch.state?.busy).toBe(true);
+		expect(watch.state?.activity.tone).toBe("working");
+		// Zero browser tabs connected -> ApplicationFrameStream stays at 0 sinks and 0 replay frames!
+		const internal = service as unknown as {
+			stream: { open: boolean };
+			replay: { frames: unknown[] };
+		};
+		expect(internal.stream.open).toBe(false);
+		expect(internal.replay.frames).toEqual([]);
 	});
 });

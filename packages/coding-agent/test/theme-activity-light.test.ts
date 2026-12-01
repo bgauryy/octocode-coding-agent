@@ -2,7 +2,7 @@ import { activity } from "@octocodeai/octocode-projections";
 import { animationClock, visibleWidth } from "@octocodeai/octocode-tui";
 import { afterEach, describe, expect, it } from "vitest";
 import { activityBadge } from "../src/theme/page-kit.ts";
-import { activityMark, LIGHT_COLOR, stateMark, stillLight, type UiState } from "../src/theme/status.ts";
+import { activityMark, LIGHT_COLOR, stateMark, stateLight, type UiState } from "../src/theme/status.ts";
 import { loadTheme } from "../src/theme/theme-loader.ts";
 
 const tagged = (mode = "truecolor") => ({
@@ -19,22 +19,22 @@ describe("activity lights", () => {
 		expect(LIGHT_COLOR).toEqual({
 			running: "success",
 			waiting: "warning",
-			done: "muted",
+			done: "success",
 			failed: "error",
 			stopped: "error",
 			pending: "dim",
 		});
 		// Still, a working light is the full ⏺ in green: never a spinner frame held still, which reads as half done.
 		// ⏺ means running only: each settled light draws its state's circle in its colour.
-		expect(stillLight(tagged(), "running")).toBe("<success>⏺");
-		expect(stillLight(tagged(), "waiting")).toBe("<warning>◐");
-		expect(stillLight(tagged(), "failed")).toBe("<error>⊗");
-		expect(stillLight(tagged(), "pending")).toBe("<dim>○");
+		expect(stateLight(tagged(), "running")).toBe("<success>⏺");
+		expect(stateLight(tagged(), "waiting")).toBe("<warning>◐");
+		expect(stateLight(tagged(), "failed")).toBe("<error>⊗");
+		expect(stateLight(tagged(), "pending")).toBe("<dim>○");
 	});
 
 	it("draw each state's own glyph without colour (NO_COLOR), never one dot for all", () => {
 		const none = tagged("none");
-		const glyphs = states.map((state) => stillLight(none, state).replace(/^<\w+>/, ""));
+		const glyphs = states.map((state) => stateLight(none, state).replace(/^<\w+>/, ""));
 		expect(new Set(glyphs).size).toBe(states.length);
 		// Without colour no settled state uses ⏺, so the full ⏺ stands for working.
 		expect(glyphs).toEqual(["○", "⏺", "◐", "◉", "⊗", "⊘"]);
@@ -52,16 +52,16 @@ describe("activity lights", () => {
 
 	it("tell the states apart in a real theme without colour, as plain text", () => {
 		const theme = loadTheme("octocode-dark", "none");
-		const shown = states.map((state) => stillLight(theme, state));
+		const shown = states.map((state) => stateLight(theme, state));
 		for (const mark of shown) expect(mark).not.toContain("\x1b[3");
 		expect(new Set(shown.map(strip)).size).toBe(states.length);
 		// In colour each settled light keeps its glyph too: the colour adds to the shape, never replaces it.
 		const coloured = loadTheme("octocode-dark", "16color");
-		expect(strip(stillLight(coloured, "failed"))).toBe("⊗");
-		expect(strip(stillLight(coloured, "done"))).toBe("◉");
-		expect(strip(stillLight(coloured, "running"))).toBe("⏺");
-		expect(stillLight(coloured, "failed")).not.toBe(stillLight(coloured, "done"));
-		expect(stillLight(coloured, "waiting")).not.toBe(stillLight(coloured, "pending"));
+		expect(strip(stateLight(coloured, "failed"))).toBe("⊗");
+		expect(strip(stateLight(coloured, "done"))).toBe("◉");
+		expect(strip(stateLight(coloured, "running"))).toBe("⏺");
+		expect(stateLight(coloured, "failed")).not.toBe(stateLight(coloured, "done"));
+		expect(stateLight(coloured, "waiting")).not.toBe(stateLight(coloured, "pending"));
 	});
 
 	it("say a word beside the light, loud only when it asks for attention", () => {

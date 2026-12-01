@@ -128,6 +128,42 @@ describe("/purge", () => {
 		expect(rowCount(b.id)).toBe(0);
 	});
 
+	it("all reclaims stale schema backups in agentState and orphaned legacy octocodecode/agent DBs safely", async () => {
+		const index = new SessionIndex(sharedAgentDb());
+		const a = workspace("legacy", ["cur", "old"]);
+		const agentState = path.join(home, "agent");
+		const preSplitBak = write(path.join(agentState, "workspaces.db.pre-split.bak"), "bak");
+		const v11Empty = write(path.join(agentState, "workspaces.db.v11-empty"), "empty");
+		const v11EmptyWal = write(path.join(agentState, "workspaces.db.v11-empty-wal"), "wal");
+		const legacyAgent = path.join(home, "octocodecode", "agent");
+		const legacyDb = write(path.join(legacyAgent, "workspaces.db"), "legacy-db");
+		const legacyWal = write(path.join(legacyAgent, "workspaces.db-wal"), "legacy-wal");
+		const legacyBak = write(path.join(legacyAgent, "transcripts.db.v9.bak"), "legacy-bak");
+		const legacyKeep = write(path.join(legacyAgent, "settings.json"), "{}");
+
+		const outcome = await executePurge(index, "all", { cwd: a.root, current: "cur" });
+		expect("result" in outcome && outcome.result.failed).toEqual([]);
+
+		for (const removed of [preSplitBak, v11Empty, v11EmptyWal, legacyDb, legacyWal, legacyBak])
+			expect(fs.existsSync(removed)).toBe(false);
+		// Live databases and non-DB config stay intact.
+		expect(fs.existsSync(path.join(agentState, "workspaces.db"))).toBe(true);
+		expect(fs.existsSync(legacyKeep)).toBe(true);
+
+		// When OCTOCODE_HOME itself ends at `octocodecode` so agentState IS `<home>/agent`, live `*.db` files are never treated as legacy.
+		const octocodecodeHome = path.join(fs.realpathSync(tmp("octocode-same-home-")), "octocodecode");
+		const sameAgent = path.join(octocodecodeHome, "agent");
+		const liveSameDb = write(path.join(sameAgent, "workspaces.db"), "live");
+		const staleSameBak = write(path.join(sameAgent, "workspaces.db.v10.bak"), "stale");
+		const plan = await planPurge(index, "all", {
+			cwd: a.root,
+			current: "cur",
+			env: { ...process.env, OCTOCODE_HOME: octocodecodeHome },
+		});
+		expect(plan.items.map((item) => item.path)).toContain(staleSameBak);
+		expect(plan.items.map((item) => item.path)).not.toContain(liveSameDb);
+	});
+
 	it("is refused while another live process holds a session in scope, naming it, and deletes nothing", async () => {
 		const index = new SessionIndex(sharedAgentDb());
 		// The parent process is alive and is not this one.

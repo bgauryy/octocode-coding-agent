@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Args } from "../src/cli/args.ts";
 import { ENV_AGENT_DIR } from "../src/config.ts";
+import * as sessionStorage from "../src/core/session-manager/storage.ts";
 import { SessionManager } from "../src/core/session-manager.ts";
 import { SettingsManager } from "../src/core/settings-manager.ts";
 import { createSessionManager } from "../src/main.ts";
@@ -184,6 +185,23 @@ describe("--session-id", () => {
 
 		expect(SessionManager.findById(projectA, "foreign-id", sessionDir)).toBeUndefined();
 		expect(SessionManager.findById(projectB, "foreign-id", sessionDir)).toBe(foreign.getSessionFile());
+	});
+
+	it("checks files ending with _<id>.jsonl first before scanning other transcripts", () => {
+		const tempRoot = createTempDir();
+		const projectDir = join(tempRoot, "project");
+		const sessionDir = join(tempRoot, "sessions");
+		mkdirSync(projectDir, { recursive: true });
+		for (let i = 0; i < 10; i++) {
+			const other = SessionManager.create(projectDir, sessionDir, { id: `0000-other-${i}` });
+			persistSession(other, `other ${i}`);
+		}
+		const wanted = SessionManager.create(projectDir, sessionDir, { id: "zzzz-target-id" });
+		persistSession(wanted, "target session");
+
+		const spy = vi.spyOn(sessionStorage, "readSessionHeaderForDiscovery");
+		expect(SessionManager.findById(projectDir, "zzzz-target-id", sessionDir)).toBe(wanted.getSessionFile());
+		expect(spy).toHaveBeenCalledTimes(1);
 	});
 
 	it("rejects an existing fork target in process", async () => {

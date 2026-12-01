@@ -1,5 +1,6 @@
 import { TerminalCommandRequestSchema } from "./terminal-command.ts";
 import { Type, type Static } from "typebox";
+import { ActivitySchema } from "./activity-light.ts";
 import { ApplicationCommandSchema, ApplicationCursorSchema } from "./application.ts";
 import { WorkspaceCommandSchema } from "./protocol.ts";
 import { TOOL_DECIDED_BY, ToolAuditSchema, ToolExposureStateSchema } from "./tool-exposure.ts";
@@ -127,6 +128,7 @@ export const AttachRequestSchema = Type.Union([
 			{ additionalProperties: false },
 		),
 	}),
+	Type.Object({ ...requestId, method: Type.Literal("application.warnings") }),
 	Type.Object({
 		...requestId,
 		method: Type.Literal("application.evidence"),
@@ -186,6 +188,9 @@ export const AttachRequestSchema = Type.Union([
 	/** What the running session declares of each tool (`AttachToolStates`), for the Settings → Tools panel of its page. */
 	Type.Object({ ...requestId, method: Type.Literal("session.tools") }),
 	Type.Object({ ...requestId, method: Type.Literal("session.commands"), params: TerminalCommandRequestSchema }),
+	/** Lightweight status subscription for the daemon's session list without opening a full application frame stream. */
+	Type.Object({ ...requestId, method: Type.Literal("session.watch") }),
+	Type.Object({ ...requestId, method: Type.Literal("session.unwatch") }),
 	/** The daemon changed this session's board: the session repaints what it shows of it (the terminal footer counts). */
 	Type.Object({ ...requestId, method: Type.Literal("backlog.changed") }),
 ]);
@@ -259,10 +264,26 @@ export const AttachToolStatesSchema = Type.Object(
 	{ additionalProperties: false },
 );
 
+/** Lightweight attention and light state pushed for `session.watch`. */
+export const AttachSessionStateSchema = Type.Object(
+	{
+		busy: Type.Boolean(),
+		needsYou: Type.Optional(Type.String({ minLength: 1, maxLength: 300 })),
+		activity: ActivitySchema,
+	},
+	{ additionalProperties: false },
+);
+
 /** Unrequested lines from a session: a frame of a stream the daemon opened, a changed workspace, or the end of the session. */
 export const AttachEventSchema = Type.Union([
-	Type.Object({ event: Type.Literal("application.frame"), streamId, frame: Type.Unknown() }),
+	Type.Object({
+		event: Type.Literal("application.frame"),
+		streamId,
+		frame: Type.Unknown(),
+		redacted: Type.Optional(Type.Boolean()),
+	}),
 	Type.Object({ event: Type.Literal("application.end"), streamId }),
+	Type.Object({ event: Type.Literal("session.state"), state: AttachSessionStateSchema }),
 	Type.Object({ event: Type.Literal("workspace.changed") }),
 	Type.Object({ event: Type.Literal("profiler.update"), data: Type.Unknown() }),
 	Type.Object({ event: Type.Literal("session.closed") }),
@@ -279,4 +300,5 @@ export type AttachRequest = Static<typeof AttachRequestSchema>;
 export type AttachResponse = Static<typeof AttachResponseSchema>;
 export type AttachHelloResult = Static<typeof AttachHelloResultSchema>;
 export type AttachToolStates = Static<typeof AttachToolStatesSchema>;
+export type AttachSessionState = Static<typeof AttachSessionStateSchema>;
 export type AttachEvent = Static<typeof AttachEventSchema>;

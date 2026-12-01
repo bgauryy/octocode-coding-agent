@@ -11,17 +11,16 @@ import {
 	AttachToolStatesSchema,
 	type AttachEvent,
 	type AttachRecord,
+	type AttachSessionState,
 	type AttachToolStates,
 } from "@octocodeai/octocode-contracts/daemon";
-import {
-	APPLICATION_PROTOCOL_VERSION,
-	type ApplicationCommand,
-	type ApplicationConnection,
-	type ApplicationCursor,
-	type ApplicationFrame,
-	type ApplicationHistory,
-	type ApplicationPort,
-	type ApplicationReceipt,
+import type {
+	ApplicationCommand,
+	ApplicationFrame,
+	ApplicationHistory,
+	WarningsSnapshot,
+	ApplicationPort,
+	ApplicationReceipt,
 } from "@octocodeai/octocode-contracts";
 import type { ChromeTrace } from "../profiler/trace.ts";
 import type {
@@ -36,102 +35,14 @@ import type {
 import type { FeedCursor } from "@octocodeai/octocode-contracts/team";
 import type { WorkspaceCommand, WorkspaceReceipt, WorkspaceSnapshot } from "@octocodeai/octocode-contracts/workspace";
 import { LineReader } from "@octocodeai/octocode-common/line-splitter";
+import { markApplicationFrameRedacted } from "../../core/application/service/frames.ts";
+import { FrameStream, STREAM_QUEUE_BYTES, STREAM_QUEUE_FRAMES } from "./attach-frame-stream.ts";
+import { SharedSessionStream } from "./shared-stream.ts";
+
+export { STREAM_QUEUE_BYTES, STREAM_QUEUE_FRAMES };
 
 const CONNECT_TIMEOUT_MS = 3000;
 const REQUEST_TIMEOUT_MS = 15_000;
-/** Frames a slow tab may leave unread before its stream is replaced by one resync. */
-export const STREAM_QUEUE_FRAMES = 512;
-/** Bytes a slow tab may leave unread (the sum of its queued frames' lines) before the same happens. */
-export const STREAM_QUEUE_BYTES = 8 * 1024 * 1024;
-
-/** A frame stream bounded at `STREAM_QUEUE_FRAMES` frames and `STREAM_QUEUE_BYTES` bytes: past either the backlog is dropped and the tab resynchronizes. */
-class FrameStream implements ApplicationConnection {
-	private readonly queue: Array<{ frame: ApplicationFrame; bytes: number }> = [];
-	private queuedBytes = 0;
-	private waiter: (() => void) | undefined;
-	private ended = false;
-	private cursor: ApplicationCursor;
-	private readonly release: (stream: FrameStream, remoteStillOpen: boolean) => void;
-	private readonly run: (command: ApplicationCommand) => Promise<ApplicationReceipt>;
-	constructor(
-		cursor: ApplicationCursor,
-		release: (stream: FrameStream, remoteStillOpen: boolean) => void,
-		run: (command: ApplicationCommand) => Promise<ApplicationReceipt>,
-	) {
-		this.cursor = cursor;
-		this.release = release;
-		this.run = run;
-	}
-
-	push(frame: ApplicationFrame, bytes: number): void {
-		if (this.ended) return;
-		const next = (frame as { cursor?: ApplicationCursor }).cursor;
-		if (next) this.cursor = next;
-		if (this.queue.length >= STREAM_QUEUE_FRAMES || this.queuedBytes + bytes > STREAM_QUEUE_BYTES)
-			return this.overflow();
-		this.queue.push({ frame, bytes });
-		this.queuedBytes += bytes;
-		this.wake();
-	}
-
-	/** Drops what is queued, leaves one resync and releases the remote stream; only this stream is affected. */
-	overflow(): void {
-		this.queue.length = 0;
-		this.queuedBytes = 0;
-		this.resync("overflow");
-		this.release(this, true);
-	}
-
-	/** Ends the stream after the frames already queued, with one resync first when `reason` is given. */
-	resync(reason: "overflow" | "session-changed"): void {
-		if (this.ended) return;
-		this.queue.push({
-			frame: {
-				protocolVersion: APPLICATION_PROTOCOL_VERSION,
-				cursor: this.cursor,
-				at: Date.now(),
-				type: "resync",
-				reason,
-			},
-			bytes: 0,
-		});
-		this.end();
-	}
-
-	end(): void {
-		this.ended = true;
-		this.wake();
-	}
-
-	private wake(): void {
-		const waiter = this.waiter;
-		this.waiter = undefined;
-		waiter?.();
-	}
-
-	async *[Symbol.asyncIterator](): AsyncIterator<ApplicationFrame> {
-		for (;;) {
-			const next = this.queue.shift();
-			if (next) {
-				this.queuedBytes -= next.bytes;
-				yield next.frame;
-			} else if (this.ended) return;
-			else await new Promise<void>((resolve) => (this.waiter = resolve));
-		}
-	}
-
-	execute(command: ApplicationCommand): Promise<ApplicationReceipt> {
-		return this.run(command);
-	}
-
-	close(): void {
-		if (this.ended) return;
-		this.queue.length = 0;
-		this.queuedBytes = 0;
-		this.end();
-		this.release(this, true);
-	}
-}
 
 interface Pending {
 	resolve: (value: unknown) => void;
@@ -150,8 +61,13 @@ export class AttachClient {
 	private readonly pending = new Map<string, Pending>();
 	private readonly streams = new Map<string, FrameStream>();
 	private readonly changeListeners = new Set<() => void>();
+	private readonly stateListeners = new Set<(state: AttachSessionState) => void>();
 	private readonly profilerListeners = new Set<(update: ProfileUpdate) => void>();
 	private readonly closeListeners = new Set<(sessionEnded: boolean) => void>();
+	private capabilities = new Set<string>();
+	private lastSessionState?: AttachSessionState;
+	private workspaceSubscribed?: Promise<unknown>;
+	private readonly sharedStream: SharedSessionStream;
 	private ended = false;
 	private sessionEnded = false;
 	private sequence = 0;
@@ -159,6 +75,7 @@ export class AttachClient {
 	private constructor(socket: net.Socket, sessionId: string) {
 		this.socket = socket;
 		this.sessionId = sessionId;
+		this.sharedStream = new SharedSessionStream(this.application, sessionId);
 		const reader = new LineReader(
 			ATTACH_MAX_RESPONSE_BYTES,
 			(line) => this.accept(line),
@@ -193,6 +110,7 @@ export class AttachClient {
 			});
 			if (!Value.Check(AttachHelloResultSchema, hello) || hello.sessionId !== record.sessionId)
 				throw new Error("Unexpected attach answer");
+			client.capabilities = new Set(hello.capabilities);
 		} catch (error) {
 			client.close();
 			throw error;
@@ -202,6 +120,24 @@ export class AttachClient {
 
 	get connected(): boolean {
 		return !this.ended;
+	}
+
+	hasCapability(name: string): boolean {
+		return this.capabilities.has(name);
+	}
+
+	watchSession(listener: (state: AttachSessionState) => void): () => void {
+		const first = this.stateListeners.size === 0;
+		this.stateListeners.add(listener);
+		if (this.lastSessionState) listener(this.lastSessionState);
+		if (first && !this.ended) void this.request("session.watch").catch(() => undefined);
+		return () => {
+			this.stateListeners.delete(listener);
+			if (this.stateListeners.size === 0) {
+				this.lastSessionState = undefined;
+				if (!this.ended) void this.request("session.unwatch").catch(() => undefined);
+			}
+		};
 	}
 
 	onWorkspaceChange(listener: () => void): () => void {
@@ -260,15 +196,22 @@ export class AttachClient {
 
 	private event(event: AttachEvent, bytes: number): void {
 		switch (event.event) {
-			case "application.frame":
-				this.streams.get(event.streamId)?.push(event.frame as ApplicationFrame, bytes);
+			case "application.frame": {
+				const frame = event.frame as ApplicationFrame;
+				if (event.redacted) markApplicationFrameRedacted(frame);
+				this.streams.get(event.streamId)?.push(frame, bytes);
 				return;
+			}
 			case "application.end": {
 				const stream = this.streams.get(event.streamId);
 				this.streams.delete(event.streamId);
 				stream?.end();
 				return;
 			}
+			case "session.state":
+				this.lastSessionState = event.state;
+				for (const listener of this.stateListeners) listener(event.state);
+				return;
 			case "workspace.changed":
 				for (const listener of this.changeListeners) listener();
 				return;
@@ -283,6 +226,7 @@ export class AttachClient {
 	private finish(): void {
 		if (this.ended) return;
 		this.ended = true;
+		this.sharedStream.close();
 		for (const entry of this.pending.values()) {
 			clearTimeout(entry.timer);
 			entry.reject(new Error("The session is no longer attached."));
@@ -322,6 +266,7 @@ export class AttachClient {
 		},
 		execute: (command) => this.execute(command),
 		readAsset: (id) => this.request("application.readAsset", { id }),
+		readWarnings: () => this.request<WarningsSnapshot>("application.warnings"),
 		history: (options) =>
 			this.request<ApplicationHistory>("application.history", {
 				...(options?.before ? { before: options.before } : {}),
@@ -329,6 +274,14 @@ export class AttachClient {
 				...(options?.limit ? { limit: options.limit } : {}),
 			}),
 	};
+
+	/** Multiplexed application port shared across open browser tabs of this session. */
+	get sharedApplication(): ApplicationPort {
+		return {
+			...this.application,
+			connect: (options) => this.sharedStream.connect(options),
+		};
+	}
 
 	/** One bounded read of a source anchor in the session's history scope, as the session resolves it. */
 	readonly evidence = (anchor: string, cursor?: string): Promise<unknown> =>
@@ -384,6 +337,6 @@ export class AttachClient {
 		snapshot: () => this.request<WorkspaceSnapshot>("workspace.snapshot"),
 		execute: (command: WorkspaceCommand) => this.request<WorkspaceReceipt>("workspace.execute", { command }),
 		revision: () => this.request<string | null>("workspace.revision"),
-		subscribe: () => this.request("workspace.subscribe"),
+		subscribe: () => (this.workspaceSubscribed ??= this.request("workspace.subscribe")),
 	};
 }

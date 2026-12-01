@@ -1,12 +1,20 @@
-import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { unlink } from "node:fs/promises";
 import { canonicalPath } from "@octocodeai/octocode-common/canonical-path";
-import { sessions, transcripts, workspaces } from "../../../../db/src/api.ts";
+import { sessions, transcripts, workspaces, writerErrorKind } from "../../../../db/src/api.ts";
 import { isCurrentWorkspace } from "../../storage/workspace.ts";
-import { sharedAgentDb } from "../../storage/database.ts";
+import { sharedAgentDb, sharedTranscriptWriter } from "../../storage/database.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { readSessionHeaderForDiscovery } from "./storage.ts";
+
+function runTrash(args: readonly string[]): Promise<{ ok: boolean; error?: Error; stderr: string }> {
+	return new Promise((resolve) => {
+		execFile("trash", args, { encoding: "utf8", timeout: 10_000, killSignal: "SIGKILL" }, (error, _stdout, stderr) => {
+			resolve({ ok: error === null, ...(error ? { error } : {}), stderr: stderr ?? "" });
+		});
+	});
+}
 
 /**
  * Delete a session file, trying the `trash` CLI first, then falling back to unlink
@@ -18,15 +26,19 @@ export async function deleteSessionFile(
 	const header = readSessionHeaderForDiscovery(sessionPath);
 	// Try `trash` first (if installed)
 	const trashArgs = sessionPath.startsWith("-") ? ["--", sessionPath] : [sessionPath];
-	// Bounded: a `trash` that stalls (a Finder prompt, a slow volume) falls back to unlink instead of freezing the process.
-	const trashResult = spawnSync("trash", trashArgs, { encoding: "utf-8", timeout: 10_000, killSignal: "SIGKILL" });
+	// Bounded and asynchronous: a `trash` that stalls (a Finder prompt, a slow volume) never blocks the event loop.
+	const trashResult = await runTrash(trashArgs);
 
 	const getTrashErrorHint = (): string | null => {
 		const parts: string[] = [];
+		const stderr = trashResult.stderr.trim();
 		if (trashResult.error) {
-			parts.push(trashResult.error.message);
+			const code = (trashResult.error as NodeJS.ErrnoException).code;
+			const killed = (trashResult.error as { killed?: boolean }).killed;
+			if (!stderr || typeof code === "string" || killed) {
+				parts.push(trashResult.error.message.split("\n")[0] ?? trashResult.error.message);
+			}
 		}
-		const stderr = trashResult.stderr?.trim();
 		if (stderr) {
 			parts.push(stderr.split("\n")[0] ?? stderr);
 		}
@@ -34,18 +46,27 @@ export async function deleteSessionFile(
 		return `trash: ${parts.join(" · ").slice(0, 200)}`;
 	};
 
-	const clearMirror = (method: "trash" | "unlink") => {
+	const clearMirror = async (method: "trash" | "unlink") => {
 		try {
 			if (header && !existsSync(target)) {
 				const agent = sharedAgentDb();
 				const saved = transcripts.stamp(agent.mirror.db, header.id);
-				if (saved?.file === target) {
-					const bound = sessions.byId(agent.db, header.id)?.workspace_id;
-					if (bound) {
-						const owner = workspaces.byId(agent.db, bound);
-						if (!owner || !isCurrentWorkspace(owner)) throw new Error("Workspace identity changed");
+				const writer = sharedTranscriptWriter();
+				if (saved?.file === target || (!saved && writer.pending > 0)) {
+					if (saved?.file === target) {
+						const bound = sessions.workspaceOf(agent.db, header.id);
+						if (bound) {
+							const owner = workspaces.byId(agent.db, bound);
+							if (!owner || !isCurrentWorkspace(owner)) throw new Error("Workspace identity changed");
+						}
 					}
-					agent.mirror.transaction(() => transcripts.removeFile(agent.mirror.db, saved.file, header.id));
+					try {
+						await writer.submit({ kind: "remove-file", sessionId: header.id, file: target });
+					} catch (writerError) {
+						const kind = writerErrorKind(writerError);
+						if (kind !== "unavailable" && kind !== "queue-full") throw writerError;
+						agent.mirror.transaction(() => transcripts.removeFile(agent.mirror.db, target, header.id));
+					}
 				}
 			}
 			return { ok: true, method };
@@ -59,7 +80,7 @@ export async function deleteSessionFile(
 	};
 
 	// If trash reports success, or the file is gone afterwards, treat it as successful
-	if (trashResult.status === 0 || !existsSync(sessionPath)) {
+	if (trashResult.ok || !existsSync(sessionPath)) {
 		return clearMirror("trash");
 	}
 

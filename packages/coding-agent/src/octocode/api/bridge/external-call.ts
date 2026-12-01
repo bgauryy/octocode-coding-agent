@@ -4,7 +4,7 @@ import { redactData, redactSecrets } from "@octocodeai/octocode-common/sanitize"
 import { ERR, RpcError } from "../protocol.ts";
 import { boundedExternal } from "./bounded.ts";
 import type { Connection } from "../server.ts";
-import { admission, callerFrom, type ExternalFacts, externalFacts } from "./caller.ts";
+import { admission, admitSignal, callerFrom, type ExternalFacts, externalFacts } from "./caller.ts";
 import type { TurnCeilings } from "./ceiling.ts";
 import { recordRead } from "./reads.ts";
 
@@ -44,9 +44,12 @@ export async function callExternal(
 		// The ticket goes back to the claimed instance only (`bridge/verify.ts`): the dialog and the audit never show it.
 		const caller = isRecord(params.caller) ? { ...params.caller, ticket: undefined } : params.caller;
 		const request = JSON.stringify(redactData({ ...params, caller }));
-		await operations.admit?.(admission(facts, request, ceilings.current()), host.session()).catch((error: unknown) => {
-			throw new RpcError(ERR.unavailable, errorMessage(error), { execution: "not-sent" });
-		});
+		const signal = admitSignal(connection as { signal?: AbortSignal });
+		await operations
+			.admit?.(admission(facts, request, ceilings.current()), host.session(), signal)
+			.catch((error: unknown) => {
+				throw new RpcError(ERR.unavailable, errorMessage(error), { execution: "not-sent" });
+			});
 	}
 	try {
 		return boundedExternal(await ceilings.hold(async () => operations.externalCall!(params, host.session())));

@@ -1359,6 +1359,25 @@
           ],
           "description": "Where /web opens the workspace: \"app\" is a Chrome, Edge, Chromium or Brave app window with a temporary profile apart from your own (no extensions, cookies or history; removed when it closes); \"browser\" uses the default browser. Without an installed Chromium browser \"app\" falls back to the default browser. Applies to the next /web.",
           "default": "app"
+        },
+        "workspaces": {
+          "type": "object",
+          "properties": {
+            "recent": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "pinned": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "description": "Workspaces the web page's switcher remembers: `recent` (newest first) and `pinned`, as workspace ids. The page writes this; unregistered ids are dropped when it reads them.",
+          "additionalProperties": false
         }
       },
       "additionalProperties": false
@@ -1488,6 +1507,12 @@
         "idleAgentMinutes": {
           "type": "number",
           "description": "Minutes a working agent may make no progress (no model reply or tool event) before the agent responsible for it is told, once per silence: a subagent's parent, or a main session itself (a note and a footer mark). Checked once a minute; an agent waiting on the user, its children or its jobs is excused, and nothing is stopped. 0 turns it off.",
+          "default": 5,
+          "minimum": 0
+        },
+        "repeatedWorkCalls": {
+          "type": "number",
+          "description": "Times the same command shape may run in a main session before the agent is told, once per shape, to propose a reusable form to the user (a memory procedure, script, saved codemode block, skill or MCP tool). 0 turns it off.",
           "default": 5,
           "minimum": 0
         },

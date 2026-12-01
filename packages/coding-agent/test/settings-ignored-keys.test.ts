@@ -151,6 +151,18 @@ describe("settings keys Octocode ignores", () => {
 		expect(collectSettingsDiagnostics(SettingsManager.createForStartup(cwd, agentDir, true))).toHaveLength(1);
 	});
 
+	it("accepts the web page's remembered workspaces and still reports an unknown web key", () => {
+		writeFileSync(
+			globalPath,
+			JSON.stringify({ web: { workspaces: { recent: ["w1"], pinned: [] }, bogus: true } }),
+		);
+
+		const [warning, ...rest] = collectSettingsDiagnostics(SettingsManager.create(cwd, agentDir));
+
+		expect(rest).toEqual([]);
+		expect(warning?.message).toBe(`${globalPath}: 1 ignored key (web.bogus): /settings unset web.bogus`);
+	});
+
 	it("does not touch the file: the unknown key survives a settings save", async () => {
 		writeFileSync(globalPath, JSON.stringify({ compaction: { reserveTokens: 40000 } }));
 		const manager = SettingsManager.create(cwd, agentDir);

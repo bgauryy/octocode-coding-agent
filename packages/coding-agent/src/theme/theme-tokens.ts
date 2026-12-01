@@ -103,6 +103,26 @@ export const THEME_TOKENS = defineThemeTokens({
 		fallback: "thinkingXhigh",
 	},
 	bashMode: { slot: "foreground", description: "Editor border color in bash mode" },
+	brandStart: {
+		slot: "foreground",
+		description: "Brand ramp start: wordmark, banner and working spinner (falls back to accent when omitted)",
+		fallback: "accent",
+	},
+	brandMid: {
+		slot: "foreground",
+		description: "Brand ramp middle (falls back to borderAccent when omitted)",
+		fallback: "borderAccent",
+	},
+	brandEnd: {
+		slot: "foreground",
+		description: "Brand ramp end (falls back to mdLink when omitted)",
+		fallback: "mdLink",
+	},
+	brandGlow: {
+		slot: "foreground",
+		description: "Brand highlight: typing cursor and shimmer crest (falls back to accent when omitted)",
+		fallback: "accent",
+	},
 });
 
 export type ThemeToken = keyof typeof THEME_TOKENS;

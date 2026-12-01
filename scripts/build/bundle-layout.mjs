@@ -11,6 +11,12 @@ import { join } from "node:path";
 export const FAST_COMMANDS = [
 	{ file: "version.js", entry: join("cli", "version-only.ts"), run: "printVersionOnly", flags: ["--version", "-v"] },
 	{ file: "help.js", entry: join("cli", "args", "help-only.ts"), run: "printHelpOnly", flags: ["--help", "-h"] },
+	{
+		file: "codemode-executor.js",
+		entry: join("octocode", "native", "tools", "codemode", "executor.ts"),
+		run: "runCodemodeExecutor",
+		flags: ["__codemode-executor"],
+	},
 ];
 
 /** The code files beside the launchers: the bundle, its workers (each its own file by design) and the fast commands. */
@@ -68,7 +74,9 @@ export function launcherSource(run, fast = []) {
 	lines.push("const only = process.argv.length === 3 ? process.argv[2] : undefined;");
 	fast.forEach((command, index) => {
 		const test = command.flags.map((flag) => `only === ${JSON.stringify(flag)}`).join(" || ");
-		lines.push(`${index === 0 ? "if" : "else if"} (${test}) (await import("./${command.file}")).${command.run}();`);
+		lines.push(
+			`${index === 0 ? "if" : "else if"} (${test}) await (await import("./${command.file}")).${command.run}();`,
+		);
 	});
 	lines.push(`else await (await import("./octocode.js")).${run}();`);
 	return `${lines.join("\n")}\n`;

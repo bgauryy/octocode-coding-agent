@@ -46,8 +46,10 @@ export const HELD_LOCK_WAIT_MS = 0;
  */
 export const READER_LOCK_WAIT_MS = 0;
 
+const SLEEP_ARRAY = new Int32Array(new SharedArrayBuffer(4));
+
 function pause(ms: number): void {
-	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+	Atomics.wait(SLEEP_ARRAY, 0, 0, ms);
 }
 
 /**

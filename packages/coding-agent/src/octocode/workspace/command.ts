@@ -3,12 +3,19 @@ import { say, type Subcommand, wordCompletions } from "../shared/commands.ts";
 import { ITEM_REF } from "../shared/item-ref.ts";
 import { plural } from "../shared/text.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
+import type { WarningEntry } from "@octocodeai/octocode-contracts";
+import { formatWarnings } from "../../core/application/warnings-format.ts";
+
+/** The pages `/web` opens, which this session's own server can also serve. */
+export type WorkspaceView = "board" | "activity";
+/** The pages the user-level daemon opens (`view` in the launch URL). */
+export type WebView = WorkspaceView | "warnings";
 
 /** The usage line: `stop` only where a daemon can be stopped. */
 const usage = (stop: boolean) => `Usage: /web [backlogs | item <id>${stop ? " | stop" : ""}]`;
 
 /** `/web` arguments: the view to open and, for `item B12`, the item. Undefined when the arguments are not valid. */
-export function parseWebArgs(args: string): { view: "board" | "activity"; item?: string } | undefined {
+export function parseWebArgs(args: string): { view: WorkspaceView; item?: string } | undefined {
 	const [word, id, ...extra] = args.trim().split(/\s+/).filter(Boolean);
 	if (word === undefined) return { view: "activity" };
 	if (word === "backlogs" && id === undefined) return { view: "board" };
@@ -42,9 +49,9 @@ function daemonText(result: DaemonOpened | undefined): string {
  */
 export function webCommand(
 	/** This session's own server, the fallback: opens the page and resolves to its address. */
-	open: (ctx: FeatureContext, view: "board" | "activity", item?: string) => Promise<string>,
+	open: (ctx: FeatureContext, view: WorkspaceView, item?: string) => Promise<string>,
 	/** The user-level daemon: opens its page on this session; throws when it cannot. */
-	daemon?: (ctx: FeatureContext, view: "board" | "activity", item?: string) => Promise<DaemonOpened | undefined>,
+	daemon?: (ctx: FeatureContext, view: WorkspaceView, item?: string) => Promise<DaemonOpened | undefined>,
 	/** Stops the user-level daemon: the pid it stopped, or undefined when none runs. */
 	stop?: () => Promise<number | undefined>,
 ): Subcommand {
@@ -94,6 +101,46 @@ export function webCommand(
 				);
 			} catch (error) {
 				say(ctx, "Could not open the web workspace: " + errorMessage(error), "error");
+			}
+		},
+	};
+}
+
+/**
+ * `/warnings`: opens the web workspace on the warnings page through the user-level daemon (`daemon`). Where no page
+ * opens (the daemon cannot start, or only its address was given: SSH, headless) the list is printed in the terminal
+ * too, from the same formatter. With nothing unresolved it says so and opens nothing; `/warnings text` only prints.
+ */
+export function warningsCommand(
+	daemon: ((ctx: FeatureContext, view: WebView) => Promise<DaemonOpened | undefined>) | undefined,
+	list: () => readonly WarningEntry[],
+): Subcommand {
+	return {
+		description: "Show warnings and how to fix them",
+		argumentHint: "[text]",
+		complete: (prefix) => wordCompletions(["text"], prefix),
+		async handler(args, ctx) {
+			const word = args.trim();
+			if (word !== "" && word !== "text") {
+				say(ctx, "Usage: /warnings [text]", "warning");
+				return;
+			}
+			const lines = formatWarnings(list());
+			if (lines.length === 0) {
+				say(ctx, "No warnings.");
+				return;
+			}
+			const printList = () => say(ctx, lines.join("\n"), "warning");
+			if (word === "text" || !daemon) {
+				printList();
+				return;
+			}
+			try {
+				const opened = await daemon(ctx, "warnings");
+				if (opened?.opened === false) printList();
+			} catch (error) {
+				say(ctx, `The web workspace could not open (${errorMessage(error)}).`, "warning");
+				printList();
 			}
 		},
 	};

@@ -125,7 +125,7 @@ export function applicationRenderer(host: Host, port: ApplicationService): (even
 				if (!tool && !previous?.complete) {
 					tool = addToolExecution(host, block.name, block.toolCallId, block.arguments, component);
 					host.pendingTools.set(block.toolCallId, tool);
-				} else if (tool) tool.updateArgs(block.arguments);
+				} else if (tool) tool.updateArgs(block.arguments, !message.complete);
 				if (!tool || !message.complete) continue;
 				tool.setArgsComplete();
 				if (message.status === "failed" || message.status === "aborted") {
@@ -141,16 +141,17 @@ export function applicationRenderer(host: Host, port: ApplicationService): (even
 	};
 	return (received) => {
 		let event = received;
+		let fullData: ReturnType<typeof fullContent.data>;
 		if (event.type === "tool.started" || event.type === "tool.progress" || event.type === "tool.completed") {
-			const data = fullContent.data(event.full, readAsset);
-			if (data)
+			fullData = fullContent.data(event.full, readAsset);
+			if (fullData)
 				event = {
 					...event,
-					arguments: data.arguments ?? event.arguments,
-					content: Array.isArray(data.content) ? (data.content as ApplicationContentBlock[]) : event.content,
-					details: data.details ?? event.details,
-					structuredContent: data.structuredContent ?? event.structuredContent,
-					display: (data.display as typeof event.display) ?? event.display,
+					arguments: fullData.arguments ?? event.arguments,
+					content: Array.isArray(fullData.content) ? (fullData.content as ApplicationContentBlock[]) : event.content,
+					details: fullData.details ?? event.details,
+					structuredContent: fullData.structuredContent ?? event.structuredContent,
+					display: (fullData.display as typeof event.display) ?? event.display,
 				};
 		}
 		switch (event.type) {
@@ -218,7 +219,7 @@ export function applicationRenderer(host: Host, port: ApplicationService): (even
 				const component = host.pendingTools.get(event.toolCallId);
 				if (!component) break;
 				const asset = event.full;
-				const full = fullContent.data(asset, readAsset);
+				const full = fullData;
 				const content = event.content
 					? toolContent(event.content, readAsset)
 					: [{ type: "text", text: event.text ?? "" }];
@@ -226,6 +227,7 @@ export function applicationRenderer(host: Host, port: ApplicationService): (even
 				// The row keeps its own copy: a finished call's decoded asset need not stay in the reader too.
 				if (event.type === "tool.completed") fullContent.forget(asset);
 				const structured = full?.structuredContent ?? event.structuredContent;
+				const isProgress = event.type === "tool.progress";
 				component.setDisplay(event.display);
 				component.updateResult(
 					{
@@ -240,7 +242,8 @@ export function applicationRenderer(host: Host, port: ApplicationService): (even
 						...(event.progress ? { progress: event.progress } : {}),
 						durationMs: event.durationMs,
 					},
-					event.type === "tool.progress",
+					isProgress,
+					isProgress,
 				);
 				if (event.type === "tool.completed") host.pendingTools.delete(event.toolCallId);
 				host.ui.requestRender();

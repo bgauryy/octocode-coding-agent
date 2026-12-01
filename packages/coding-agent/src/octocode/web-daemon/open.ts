@@ -2,7 +2,7 @@ import type { FeatureContext } from "../../core/features/index.ts";
 import { createAppWindow, type WebWindowMode } from "../browser/app-window.ts";
 import { setItemDaemonOrigin } from "../shared/item-ref.ts";
 import { say } from "../shared/commands.ts";
-import type { DaemonOpened } from "../workspace/command.ts";
+import type { DaemonOpened, WebView } from "../workspace/command.ts";
 import type { SessionAttach } from "./attach-register.ts";
 import { openOnHost, planOpen } from "../browser/host-opener.ts";
 import { registerSecretValue } from "@octocodeai/octocode-common/sanitize";
@@ -54,7 +54,7 @@ export function daemonOpener(
 		window?: () => WebWindowMode;
 		sessionWaitMs?: number;
 	} = {},
-): (ctx: FeatureContext, view: "board" | "activity", item?: string) => Promise<DaemonOpened> {
+): (ctx: FeatureContext, view: WebView, item?: string) => Promise<DaemonOpened> {
 	// The daemon outlives this session, so its window is never closed with it: it ends with the browser, and a profile
 	// left by an earlier crash is removed at the next launch.
 	const appWindow = createAppWindow(options.window ? { mode: options.window } : {});

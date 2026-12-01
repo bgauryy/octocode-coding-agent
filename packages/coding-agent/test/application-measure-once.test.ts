@@ -224,13 +224,13 @@ describe("display sizes are measured once", () => {
 		expect([...transcript.messages.values()].at(-1)?.content?.[0]).toHaveProperty("full");
 	});
 
-	it("still replaces a streaming message that outgrows the inline limit with its asset", () => {
+	it("keeps a streaming message past 60 KB incremental until it settles, then replaces it with its asset", () => {
 		const transcript = new ApplicationTranscript(createApplicationState("s"));
 		const partial = { role: "assistant", content: [] as { type: string; text: string }[], stopReason: "stop" };
 		const update = (assistantMessageEvent: object) =>
 			transcript.message({ type: "message_update", message: partial, assistantMessageEvent } as never, () => {});
 		transcript.message({ type: "message_start", message: partial } as never, () => {});
-		// Each block is shown whole (under the preview size); together they pass the message limit on a later delta.
+		// Each block is shown whole (under the preview size); together they pass the 60 KB settled limit mid-stream.
 		for (let index = 0; index < 20; index++) {
 			partial.content.push({ type: "text", text: "" });
 			update({ type: "text_start", contentIndex: index });
@@ -239,10 +239,14 @@ describe("display sizes are measured once", () => {
 				update({ type: "text_delta", contentIndex: index, delta: "x".repeat(500) });
 				const shown = [...transcript.messages.values()].at(-1)!;
 				const whole = normalizeApplicationMessage({ ...partial, stopReason: "pending" }, shown.id, transcript.assets);
-				// At every delta the message shown equals normalizing the whole partial message.
+				// At every delta the message shown equals normalizing the whole partial message, without whole-message spill.
+				expect(shown.full).toBeUndefined();
 				expect({ ...shown, order: undefined }).toEqual({ ...whole, order: undefined });
 			}
 		}
-		expect([...transcript.messages.values()].at(-1)?.text).toBe("[Full message available]");
+		transcript.message({ type: "message_end", message: partial } as never, () => {});
+		const settled = [...transcript.messages.values()].at(-1)!;
+		expect(settled.text).toBe("[Full message available]");
+		expect(settled.full).toBeDefined();
 	});
 });

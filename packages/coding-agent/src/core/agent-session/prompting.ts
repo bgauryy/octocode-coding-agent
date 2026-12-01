@@ -1,4 +1,4 @@
-import { carryCustomReceipt } from "./custom-receipt.ts";
+import { carryCustomReceipt, markCustomMessageAdmitted } from "./custom-receipt.ts";
 /** Sending user and custom messages to a session: start a run, queue into the current one, or append. */
 
 import type { PromptAttachment } from "@octocodeai/octocode-ai/compat";
@@ -227,6 +227,7 @@ export async function sendCustomMessage<T = unknown>(
 	const holding = session.isStreaming || host.compaction.isManualRunning;
 	if (options?.deliverAs === "nextTurn") {
 		host.inputs.addNextTurnMessage(appMessage);
+		markCustomMessageAdmitted(appMessage);
 	} else if (holding && options?.triggerTurn !== false) {
 		host.inputs.noteQueuedCustomMessage(appMessage);
 		if (options?.deliverAs === "followUp") {
@@ -235,20 +236,26 @@ export async function sendCustomMessage<T = unknown>(
 			session.agent.steer(appMessage);
 			host.inputs.noteSteeredCustomMessage(appMessage);
 		}
+		markCustomMessageAdmitted(appMessage);
 	} else if (options?.triggerTurn) {
 		if (run.isEmittingAgentSettled) {
 			run.deferredSettledActions.push(async () => session.sendCustomMessage(message, options));
+			markCustomMessageAdmitted(appMessage);
 			return;
 		}
-		await host.runLoop.startRun({ messageType: "custom", message: appMessage });
+		await host.runLoop.startRun({ messageType: "custom", message: appMessage }, () => {
+			if (!run.agentRunAbortRequested) markCustomMessageAdmitted(appMessage);
+		});
 	} else if (holding) {
 		// Appending now would put the message between an assistant tool call and its
 		// result, which providers that validate message order reject on replay. Defer
 		// to the end of the turn. Nothing is emitted yet: message events must not
 		// describe messages the session tree does not contain.
 		host.inputs.addPendingCustomMessage(appMessage);
+		markCustomMessageAdmitted(appMessage);
 	} else {
 		host.inputs.appendCustomMessage(appMessage);
+		markCustomMessageAdmitted(appMessage);
 	}
 }
 

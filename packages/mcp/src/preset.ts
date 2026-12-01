@@ -14,7 +14,7 @@ export interface McpServerPreset {
 	 */
 	instructionsOnDemand?: boolean;
 	/** Warnings raised while preparing launches since the last call, for the host to show the user. */
-	takeWarnings?: () => string[];
+	takeWarnings?: () => string[] | Promise<string[]>;
 	/**
 	 * What starting the server starts besides it, when that outlives the connection (the desktop's starts the Cua Driver
 	 * app). A listing command (`octocode mcp list --check`, `mcp tools`) connects such a server only when it names it.

@@ -216,6 +216,7 @@ function Item(props: ItemProps) {
 
 interface LaneBarsProps {
 	layout: LaneLayout;
+	width: number;
 	patternId: string;
 	selection: ProfileSelection | undefined;
 	evidence: readonly Evidence[] | undefined;
@@ -223,9 +224,50 @@ interface LaneBarsProps {
 	onSelect(selection: ProfileSelection): void;
 }
 
+const SUBPIXEL_COALESCE_ABOVE = 500;
+const MAX_RENDERED_LANE_ITEMS = 900;
+
+function visibleLaneItems(
+	items: readonly LaneItem[],
+	width: number,
+	selection: ProfileSelection | undefined,
+	evidence: readonly Evidence[] | undefined,
+): LaneItem[] {
+	const inBounds = items.filter((item) => item.x + Math.max(item.width, 8) >= 0 && item.x - 8 <= width);
+	if (inBounds.length <= SUBPIXEL_COALESCE_ABOVE) {
+		return [...inBounds].sort((a, b) => Number(b.background) - Number(a.background));
+	}
+	// When zoomed out over hundreds of tiny calls, collapse overlapping sub-pixel bars on the same integer column.
+	const occupied = new Set<string>();
+	const kept: LaneItem[] = [];
+	for (const item of inBounds) {
+		const priority =
+			item.open ||
+			item.event.outcome === "error" ||
+			isSelected(item, selection) ||
+			isEvidence(item, evidence);
+		if (!priority && item.width <= 3) {
+			const bucket = `${item.track}:${item.row}:${Number(item.span)}:${Math.floor(item.x)}`;
+			if (occupied.has(bucket)) continue;
+			occupied.add(bucket);
+		}
+		kept.push(item);
+	}
+	const capped = kept.length > MAX_RENDERED_LANE_ITEMS ? kept.slice(-MAX_RENDERED_LANE_ITEMS) : kept;
+	return capped.sort((a, b) => Number(b.background) - Number(a.background));
+}
+
 /** All bars of one lane, idle gaps first so spans draw over them. Memoised: a hover or a tick elsewhere skips it. */
-const LaneBars = memo(function LaneBars({ layout, patternId, selection, evidence, tabbable, onSelect }: LaneBarsProps) {
-	const ordered = [...layout.items].sort((a, b) => Number(b.background) - Number(a.background));
+const LaneBars = memo(function LaneBars({
+	layout,
+	width,
+	patternId,
+	selection,
+	evidence,
+	tabbable,
+	onSelect,
+}: LaneBarsProps) {
+	const ordered = visibleLaneItems(layout.items, width, selection, evidence);
 	return (
 		<>
 			{ordered.map((item) => (
@@ -321,7 +363,7 @@ export function LaneGroup(props: LaneGroupProps) {
 				width={width}
 				height={layout.geo.height}
 			/>
-			<LaneBars layout={layout} {...bars} />
+			<LaneBars layout={layout} width={width} {...bars} />
 			{context ? (
 				<ContextLane
 					points={context}

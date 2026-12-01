@@ -45,17 +45,17 @@ const RESULT_CHARS = 30_000;
 
 const parameters = Type.Object({
 	code: Type.String({ description: "Async function body: `await`, `return`" }),
-	input: Type.Optional(Type.Any({ description: "JSON bound to `input` in the script; a saved block reads it too" })),
+	input: Type.Optional(Type.Any({ description: "JSON bound to `input`" })),
 	use: Type.Optional(
 		Type.Array(Type.String(), {
-			description: "Saved blocks to define as `await name(input)`; list them with `blocks()`",
+			description: "Saved blocks, called as `await name(input)`",
 		}),
 	),
-	save_as: Type.Optional(Type.String({ description: "On success, save this script as a block; it reads `input`" })),
-	description: Type.Optional(Type.String({ description: "With save_as: one line saying what the block does" })),
+	save_as: Type.Optional(Type.String({ description: "Save as a block on success" })),
+	description: Type.Optional(Type.String({ description: "With save_as: what the block does" })),
 	timeout_ms: Type.Optional(
 		Type.Integer({
-			description: `Deadline in ms, nested calls included: ${CODEMODE_LIMITS.minTimeoutMs} to ${CODEMODE_LIMITS.maxTimeoutMs}, default ${CODEMODE_LIMITS.defaultTimeoutMs}`,
+			description: `ms, nested calls included: ${CODEMODE_LIMITS.minTimeoutMs}-${CODEMODE_LIMITS.maxTimeoutMs}, default ${CODEMODE_LIMITS.defaultTimeoutMs}`,
 		}),
 	),
 });
@@ -158,7 +158,7 @@ export function registerCodemode(
 			effect: { kind: "read" },
 			promptSnippet: renderPrompt("tools/codemode/snippet.md"),
 			description:
-				"JavaScript with only `fs.read|readJson|list|exists` (workspace) and `await tools.<name>(args)` (full names, `ALL_TOOLS`; calls and `fs` are async); `print`. Helpers: `json(r)` unwraps an MCP result, `paged(name,args,max)` follows `next` cursors, `describe(name)`/`search(words)` show tool schemas, `blocks()` lists saved blocks; `input` is the script's argument; `save_as` keeps a script as a block, `use` loads blocks. For loops, fan-out, filtering, `node -e`/`jq` work; one call: use the tool; builds: `bash`.",
+				"JavaScript with async `fs.read|readJson|list|exists` (workspace), `await tools.<name>(args)` (full names, `ALL_TOOLS`), `print`, `json(r)` (unwrap MCP), `paged(name,args,max)` (follow `next`), `describe(name)`/`search(words)` (schemas), `blocks()`. For loops, fan-out, filtering; one call: the tool; builds: `bash`.",
 			parameters,
 			async execute(_id, params, signal, _onUpdate, ctx) {
 				const { code: body, timeout_ms, use, save_as, description: blockNote, input } = params;

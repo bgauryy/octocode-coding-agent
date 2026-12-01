@@ -54,21 +54,18 @@ describe("agents panel lights", () => {
 			`<warning>${LIGHT_GLYPH.waiting}`,
 		]);
 		expect([idle, left].map((entry) => at(entry))).toEqual([
-			`<warning>${LIGHT_GLYPH.pending}`,
-			`<warning>${LIGHT_GLYPH.pending}`,
+			`<dim>${LIGHT_GLYPH.pending}`,
+			`<dim>${LIGHT_GLYPH.pending}`,
 		]);
-		// Steady lights do not change from one second to the next; the working light alternates.
+		// Steady lights do not change from one second to the next; the working light is green and steps only in colour.
 		for (const entry of [needs, failed, done, idle]) expect(at(entry, NOW + 1_000)).toBe(at(entry, NOW));
-		const frames = [0, 1, 2, 3].map((second) => at(working, NOW + second * 1_000));
-		expect(new Set(frames)).toEqual(new Set([`<warning>${LIGHT_GLYPH.running}`, `<muted>${LIGHT_GLYPH.running}`]));
-		expect(frames[0]).not.toBe(frames[1]);
-		expect(frames[0]).toBe(frames[2]);
-		expect(frames[1]).toBe(frames[3]);
-		// Reduced motion holds the first colour.
+		for (const second of [0, 1, 2, 3])
+			expect(at(working, NOW + second * 1_000)).toBe(`<success>${LIGHT_GLYPH.running}`);
+		// Reduced motion holds solid green.
 		animationClock.setReducedMotion(true);
 		expect([0, 1].map((second) => at(working, NOW + second * 1_000))).toEqual([
-			`<warning>${LIGHT_GLYPH.running}`,
-			`<warning>${LIGHT_GLYPH.running}`,
+			`<success>${LIGHT_GLYPH.running}`,
+			`<success>${LIGHT_GLYPH.running}`,
 		]);
 	});
 

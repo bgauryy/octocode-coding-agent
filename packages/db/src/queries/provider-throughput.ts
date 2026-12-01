@@ -10,6 +10,7 @@ const KEEP_MS = 2 * WINDOW_MS;
 const PENDING_KEEP_MS = 15 * 60_000;
 /** Rows one write deletes at most, so a long idle gap cannot stall a request. */
 const PRUNE_BATCH = 200;
+const lastPruned = new WeakMap<DatabaseSync, number>();
 const MIN_SCALE = 0.1;
 const SCALE_STEP = 0.1;
 const SUCCESSES_PER_STEP = 5;
@@ -123,6 +124,9 @@ function readUsage(db: DatabaseSync, key: string, windowStart: number): Throughp
 }
 
 function prune(db: DatabaseSync, now: number): void {
+	const previous = lastPruned.get(db);
+	if (previous !== undefined && now >= previous && now - previous < WINDOW_MS) return;
+	lastPruned.set(db, now);
 	keptStatement(
 		db,
 		`DELETE FROM ${RESERVATIONS} WHERE rowid IN

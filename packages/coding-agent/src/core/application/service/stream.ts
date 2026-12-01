@@ -17,6 +17,8 @@ export class ApplicationFrameStream {
 	private readonly wire = new ApplicationWire();
 	/** Whether a view connected in this epoch: until one does (or one of an earlier epoch is still open), no view needs frames. */
 	private connected = false;
+	/** Sequence when the last sink closed; once 200 events pass with 0 sinks, no disconnected cursor can resume anyway. */
+	private disconnectedAtSequence?: number;
 
 	private readonly sessionId: () => string;
 	private readonly replay: ReplayBuffer;
@@ -45,6 +47,7 @@ export class ApplicationFrameStream {
 		this.sequence = 0;
 		this.replay.clear();
 		this.connected = false;
+		this.disconnectedAtSequence = undefined;
 		if (clearWire) this.wire.clear();
 	}
 
@@ -54,9 +57,18 @@ export class ApplicationFrameStream {
 	}
 
 	// A streamed delta that releases nothing yet becomes no frame and uses no sequence. While no view is open and none
-	// connected in this epoch, no cursor exists to resume from: events are counted but nothing is redacted, encoded or
-	// kept for replay, and a view that connects starts from a snapshot.
+	// connected in this epoch (or the replay window since the last view left has already rolled over), no cursor can
+	// resume: events are counted but nothing is redacted, encoded or kept for replay, and a view starts from a snapshot.
 	emit(event: ApplicationEvent, hint?: StreamHint): void {
+		if (
+			this.sinks.size === 0 &&
+			this.disconnectedAtSequence !== undefined &&
+			this.sequence - this.disconnectedAtSequence >= 200
+		) {
+			this.connected = false;
+			this.disconnectedAtSequence = undefined;
+			this.replay.clear();
+		}
 		if (!this.connected && this.sinks.size === 0) {
 			if (this.wire.follow(event, hint)) this.sequence++;
 			return;
@@ -77,10 +89,12 @@ export class ApplicationFrameStream {
 			() => {
 				this.closes.delete(connection.close);
 				this.sinks.delete(connection.push);
+				if (this.sinks.size === 0) this.disconnectedAtSequence = this.sequence;
 			},
 		);
 		const { push, close } = connection;
 		this.connected = true;
+		this.disconnectedAtSequence = undefined;
 		if (
 			cursor &&
 			cursor.sessionId === this.sessionId() &&
@@ -104,6 +118,7 @@ export class ApplicationFrameStream {
 		this.sinks.clear();
 		this.replay.clear();
 		this.connected = false;
+		this.disconnectedAtSequence = undefined;
 		this.wire.clear();
 	}
 }

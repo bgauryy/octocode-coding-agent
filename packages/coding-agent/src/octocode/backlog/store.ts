@@ -35,6 +35,7 @@ import {
 	stat as itemStats,
 	type ItemStats,
 	liveHolder as holderOf,
+	liveHolders as holdersOf,
 	noteCount as countNotes,
 	notes as itemNotes,
 } from "./reads.ts";
@@ -295,6 +296,14 @@ export class BacklogStore {
 	/** `assignee` when it is a session whose process still runs, else undefined (a finished session's claim can be taken over). */
 	liveHolder(assignee: string, timer = false): string | undefined {
 		return holderOf(this.db, assignee, timer);
+	}
+
+	/** Subset of `assignees` whose session processes still run (`timer` skips synchronous `ps`). */
+	liveHolders(assignees: readonly string[], timer = false): Set<string> {
+		if ("mock" in this.liveHolder || this.liveHolder !== BacklogStore.prototype.liveHolder) {
+			return new Set([...new Set(assignees)].filter((id) => this.liveHolder(id, timer) !== undefined));
+		}
+		return holdersOf(this.db, assignees, timer);
 	}
 
 	/** Lets running subagent `agent`, started by `by`, update `item` besides its start item (`sendMessage` with `item`). */

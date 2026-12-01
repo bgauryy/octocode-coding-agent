@@ -380,4 +380,54 @@ describe("early start cleanup", () => {
 		expect(active.size).toBe(0);
 		expect(log.filter((line) => line.startsWith("end:"))).toEqual([]);
 	});
+
+	it("aborts, discards once, and reports unconsumed early runs to onAbandonedTools when call 0 halts", async () => {
+		const discarded: string[] = [];
+		const abandoned: Promise<void>[] = [];
+		const abortedSignals: string[] = [];
+		let callBStarted = false;
+		let callBFinishedCleanup = false;
+		const slowRead: AgentTool<typeof schema, undefined> = {
+			name: "read",
+			label: "read",
+			description: "read",
+			parameters: schema,
+			async execute(_id, params, signal) {
+				if (params.value === "b") callBStarted = true;
+				await new Promise<void>((resolve) => {
+					if (signal?.aborted) resolve();
+					else signal?.addEventListener("abort", () => resolve(), { once: true });
+				});
+				abortedSignals.push(params.value);
+				await sleep(10);
+				if (params.value === "b") callBFinishedCleanup = true;
+				throw new Error("aborted");
+			},
+		};
+		const log: string[] = [];
+		const { results } = await run(
+			[call("a"), call("b"), { type: "text", text: "tail" }],
+			"toolUse",
+			[slowRead],
+			log,
+			{ mayStart: () => true, onDiscarded: (id) => discarded.push(id) },
+			{
+				beforeToolCall: async ({ toolCall }) => {
+					if (toolCall.id === "call-a") return { block: true, halt: true, reason: "policy halt" };
+					return undefined;
+				},
+				onAbandonedTools: (settled) => abandoned.push(settled),
+			},
+		);
+		expect(callBStarted).toBe(true);
+		expect(discarded).toEqual(["call-b"]);
+		expect(abandoned).toHaveLength(1);
+		await Promise.all(abandoned);
+		expect(abortedSignals).toEqual(["b"]);
+		expect(callBFinishedCleanup).toBe(true);
+		expect(results.map((r) => [r.toolCallId, r.isError])).toEqual([
+			["call-a", true],
+			["call-b", true],
+		]);
+	});
 });

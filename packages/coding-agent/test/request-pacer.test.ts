@@ -284,6 +284,25 @@ describe("learning and recovery", () => {
 		await advance(5_000);
 		expect(await Promise.all(times)).toEqual([0, 0]);
 	});
+
+	it("ignores multi-hour and daily reset horizons for per-request GCRA pacing", async () => {
+		const pacer = newPacer();
+		// Gateway sends 20h daily quota window (remaining = 2, limit = 50) on a 200 OK.
+		pacer.learn("k", { requestsLimit: 50, requestsRemaining: 2, resetAt: START + 20 * 3_600_000 }, false);
+		const times = [0, 1, 2].map(() => at(pacer, "k", 20));
+		await advance(3_000);
+		expect(await Promise.all(times)).toEqual([0, 0, 3_000]);
+	});
+
+	it("enforces maxRetryDelayMs on unblocked GCRA waits instead of sleeping past the cap", async () => {
+		const pacer = newPacer();
+		// 1 RPM throttled to 0.5 scale = 120,000 ms interval (burst 1), unblocked GCRA wait.
+		pacer.throttle("k");
+		await pacer.take("k", 1, { provider: "p" });
+		await expect(pacer.take("k", 1, { provider: "p", maxRetryDelayMs: 60_000 })).rejects.toThrow(
+			/Rate limited: p asks for 120000ms in total, longer than this request waits \(60000ms\)/,
+		);
+	});
 });
 
 describe("when the store fails", () => {
@@ -303,6 +322,33 @@ describe("when the store fails", () => {
 		const third = at(pacer, "k", 20);
 		await advance(3_000);
 		expect(await third).toBe(3_000);
+		expect(warn).toHaveBeenCalledTimes(1);
+	});
+
+	it("falls back only for the busy call on transient SQLITE_BUSY and resumes shared store afterwards", async () => {
+		const warn = vi.fn();
+		const backing = memoryPacingStore();
+		let busyOnce = true;
+		const store = {
+			...backing,
+			claim(input: Parameters<typeof backing.claim>[0]) {
+				if (busyOnce) {
+					busyOnce = false;
+					throw Object.assign(new Error("database is locked"), { errcode: 5 });
+				}
+				return backing.claim(input);
+			},
+		};
+		const pacer = new RequestPacer(
+			() => store,
+			Date.now,
+			() => 0,
+			warn,
+		);
+		expect((await pacer.take("k", 20, { provider: "p" })).waitedMs).toBe(0);
+		expect(backing.keys()).toEqual([]);
+		expect((await pacer.take("k", 20, { provider: "p" })).waitedMs).toBe(0);
+		expect(backing.keys()).toEqual(["k"]);
 		expect(warn).toHaveBeenCalledTimes(1);
 	});
 });

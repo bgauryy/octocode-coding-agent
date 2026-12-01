@@ -34,7 +34,10 @@ function panelOf(value: string | undefined): PanelName {
 const DRAWER_DEFAULT = 380;
 /** Team messages each "load older" adds. */
 const OLDER_PAGE = 30;
+/** Automatic timeline backfill pages on initial open (2,000 events/page -> 10,000 events max before live updates). */
+const MAX_AUTO_TIMELINE_PAGES = 5;
 const TAB_KEYS = ["ArrowRight", "ArrowLeft", "Home", "End"];
+let nextViewerSeq = 0;
 
 /**
  * A DevTools-style profiler: Overview, Trace, Messages and Insights share one toolbar, one selection (shown in one
@@ -59,6 +62,7 @@ export function ProfilerView({ params, setParams }: ViewProps) {
 
 	// Subscribe before reading so a request that finishes in between is merged, not lost.
 	useEffect(() => {
+		const viewer = `v${++nextViewerSeq}`;
 		const stop = profiler.subscribe((update) => dispatch({ type: "update", value: update }));
 		const controller = new AbortController();
 		const { signal } = controller;
@@ -66,7 +70,7 @@ export function ProfilerView({ params, setParams }: ViewProps) {
 			if (!signal.aborted) setError(errorMessage(reason));
 		};
 		api
-			.profilerAgents(signal)
+			.profilerAgents(signal, viewer)
 			.then((value) => {
 				setClockSkew(Date.now() - value.generatedAt);
 				dispatch({ type: "agents", value });
@@ -76,7 +80,7 @@ export function ProfilerView({ params, setParams }: ViewProps) {
 			.catch(fail);
 		void (async () => {
 			let since: number | undefined;
-			for (;;) {
+			for (let pageIndex = 0; pageIndex < MAX_AUTO_TIMELINE_PAGES && !signal.aborted; pageIndex++) {
 				const page = await api.profilerTimeline(since, signal);
 				dispatch({ type: "timeline", value: page });
 				if (!page.hasMore || page.until === since) return;
@@ -90,6 +94,9 @@ export function ProfilerView({ params, setParams }: ViewProps) {
 		return () => {
 			stop();
 			controller.abort();
+			void (api as { profilerUnwatch?: (v?: string) => Promise<unknown> }).profilerUnwatch
+				?.(viewer)
+				.catch(() => undefined);
 		};
 	}, [api, profiler, reload]);
 

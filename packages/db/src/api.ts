@@ -80,10 +80,16 @@ export {
 	dbStamp,
 	type MirrorDb,
 	openDatabase,
+	openMirrorDb,
 	openArchiveIndex,
 	type ArchiveIndexDb,
 } from "./db.ts";
-export { closeIdleWorkspaceFiles, prepareSharedDatabase, sharedDatabase } from "./db-shared.ts";
+export {
+	closeIdleWorkspaceFiles,
+	hasOpenSharedConnection,
+	prepareSharedDatabase,
+	sharedDatabase,
+} from "./db-shared.ts";
 export { WORKSPACE_TABLES } from "./schema-split.ts";
 export { isBusy, withoutWaiting } from "./sqlite.ts";
 export { transactionWhenReady } from "./transaction-ready.ts";

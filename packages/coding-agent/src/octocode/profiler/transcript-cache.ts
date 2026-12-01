@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { SessionCodec } from "../../core/session-manager/codec.ts";
-import { parseTranscript, prepare, type Prepared } from "./entries.ts";
+import { appendPrepared, parseTranscript, prepare, type Prepared } from "./entries.ts";
 
 /** A transcript larger than this is listed without requests instead of being held in memory. */
 const MAX_BYTES = 256 * 1024 * 1024;
@@ -20,6 +20,8 @@ interface Parsed {
 	/** Has read the lines up to `offset`, so appended lines stored against them read whole. */
 	codec: SessionCodec;
 	usedAt: number;
+	/** Whether the owning agent is still actively running; ended subagent transcripts may evict immediately. */
+	active: boolean;
 }
 
 /**
@@ -43,7 +45,7 @@ export class TranscriptCache {
 		return this.held;
 	}
 
-	load(file: string): Prepared | undefined {
+	load(file: string, options?: { active?: boolean }): Prepared | undefined {
 		let stat: fs.Stats;
 		try {
 			stat = fs.statSync(file);
@@ -56,11 +58,14 @@ export class TranscriptCache {
 			return undefined;
 		}
 		const now = Date.now();
+		const active = options?.active ?? true;
 		const known = this.files.get(file);
 		if (known && known.size === stat.size && known.mtimeMs === stat.mtimeMs && known.ino === stat.ino) {
 			known.usedAt = now;
+			known.active = active;
 			this.files.delete(file);
 			this.files.set(file, known);
+			this.evict(now);
 			return known.prepared;
 		}
 		const grown = known !== undefined && known.ino === stat.ino && stat.size > known.offset;
@@ -81,8 +86,8 @@ export class TranscriptCache {
 		}
 		const complete = text.lastIndexOf("\n") + 1;
 		const codec = grown ? known.codec : new SessionCodec();
-		const entries = [...(grown ? known.prepared.entries : []), ...parseTranscript(text.slice(0, complete), codec)];
-		const prepared = prepare(entries);
+		const added = parseTranscript(text.slice(0, complete), codec);
+		const prepared = grown ? appendPrepared(known.prepared, added) : prepare(added);
 		this.forget(file);
 		const parsed: Parsed = {
 			size: stat.size,
@@ -92,6 +97,7 @@ export class TranscriptCache {
 			prepared,
 			codec,
 			usedAt: now,
+			active,
 		};
 		this.files.set(file, parsed);
 		this.held += parsed.offset;
@@ -106,10 +112,16 @@ export class TranscriptCache {
 		this.held -= known.offset;
 	}
 
-	/** Drops the least recently used transcripts until the cap holds; one in use stops it, as every later one is newer. */
+	/** Drops ended or stale transcripts first until `maxBytes` holds, then enforces a hard 2× ceiling on active ones. */
 	private evict(now: number): void {
+		if (this.held <= this.maxBytes) return;
 		for (const [file, parsed] of this.files) {
-			if (this.held <= this.maxBytes || now - parsed.usedAt < IN_USE_MS) return;
+			if (this.held <= this.maxBytes) return;
+			if (!parsed.active || now - parsed.usedAt >= IN_USE_MS) this.forget(file);
+		}
+		const hardCap = this.maxBytes * 2;
+		for (const [file] of this.files) {
+			if (this.held <= hardCap || this.files.size <= 1) return;
 			this.forget(file);
 		}
 	}

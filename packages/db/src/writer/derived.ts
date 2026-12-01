@@ -90,6 +90,8 @@ function runWriterCommand(
  * `runWriterCommand` with every connection the command uses waiting at most `ms` for another process's lock: the
  * coordination file's, and the transcript mirror's for a mirror command (a bookkeeping one never opens the mirror).
  */
+const MIRROR_ONLY = new Set<DbWriterCommand["kind"]>(["remove-file", "repair-search", "recall-put", "recall-prune"]);
+
 export function runWriterCommandWithin(
 	agent: AgentDb,
 	command: DbWriterCommand,
@@ -100,6 +102,7 @@ export function runWriterCommandWithin(
 	const run = () => runWriterCommand(agent, command, steps, assertActive);
 	if (command.kind === "archive-history" || command.kind === "archive-audits" || isDerived(command))
 		return withBusyTimeout(agent.db, ms, run);
+	if (MIRROR_ONLY.has(command.kind)) return withBusyTimeout(agent.mirror.db, ms, run);
 	return withBusyTimeout(agent.db, ms, () => withBusyTimeout(agent.mirror.db, ms, run));
 }
 

@@ -248,6 +248,7 @@ export function createBaseAutocompleteProvider(host: AutocompleteHost): Autocomp
 		menuCommands(host.getSlashCommands()),
 		host.sessionManager.getCwd(),
 		selectFdPath(host.uiStore.getState()),
+		{ excludeDirs: [".octocode"] },
 	);
 }
 

@@ -77,6 +77,12 @@ export function pendingUrgent(db: Db, id: string, after: number, idle: boolean):
 	return row ? toMessage(row, id) : undefined;
 }
 
+export function pendingUrgentList(db: Db, id: string, after: number, idle: boolean, limit = 16): Message[] {
+	return deliveries
+		.urgentList(db, id, after, idle ? WAKE.wake : WAKE.interrupt, limit)
+		.map((row) => toMessage(row, id));
+}
+
 export function recent(db: Db, team: string, limit = 30, now = Date.now(), windowMs = 10 * 60_000): Traffic[] {
 	return deliveries
 		.recentTraffic(db, team, now - windowMs, limit)

@@ -1,5 +1,5 @@
 import type { Member, Traffic } from "@octocodeai/octocode-contracts/team";
-import { stillLight } from "../../../theme/status.ts";
+import { stateLight } from "../../../theme/status.ts";
 import type { Theme } from "../../../theme/theme.ts";
 import type { WorkRow } from "../../shared/running-work.ts";
 import { needsYou } from "./attention.ts";
@@ -16,8 +16,8 @@ const MAX_PEERS = 2;
 
 /** The marks of work rows: the still state light the agents' rows use, running or (a timer) waiting. */
 const workMarks = (theme: Theme): Marks => ({
-	live: stillLight(theme, "running"),
-	waiting: stillLight(theme, "waiting"),
+	live: stateLight(theme, "running"),
+	waiting: stateLight(theme, "waiting"),
 });
 
 type Step = Detail & { peers: "rows" | "one" | "none" };

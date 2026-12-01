@@ -38,6 +38,7 @@ const TITLE_MAX = 300;
 export class SessionWatch {
 	state: SessionState | undefined;
 	private connection: ApplicationConnection | undefined;
+	private unwatch: (() => void) | undefined;
 	private timer: ReturnType<typeof setTimeout> | undefined;
 	private stopped = false;
 	private readonly port: ApplicationPort;
@@ -57,12 +58,30 @@ export class SessionWatch {
 		sessionId: string,
 		changed: () => void,
 		report: (error: unknown) => void = (error) => void Promise.reject(error),
+		watch?: (listener: (state: SessionState) => void) => () => void,
 	) {
 		this.port = port;
 		this.sessionId = sessionId;
 		this.changed = changed;
 		this.report = report;
-		this.start();
+		if (watch) {
+			this.unwatch = watch((next) => this.acceptState(next));
+		} else {
+			this.start();
+		}
+	}
+
+	private acceptState(next: SessionState): void {
+		if (this.stopped) return;
+		const previous = this.state;
+		this.state = {
+			busy: next.busy,
+			...(next.needsYou ? { needsYou: next.needsYou.slice(0, TITLE_MAX) } : {}),
+			activity: { ...next.activity },
+		};
+		const shown = (state: SessionState | undefined) =>
+			state && `${state.busy}\0${state.needsYou ?? ""}\0${state.activity.tone}\0${state.activity.label}`;
+		if (shown(previous) !== shown(this.state)) this.changed();
 	}
 
 	/** Follows the session. A throw (a frame `apply` cannot read, a broken stream) still reconnects, later each time. */
@@ -151,6 +170,8 @@ export class SessionWatch {
 	close(): void {
 		this.stopped = true;
 		clearTimeout(this.timer);
+		this.unwatch?.();
+		this.unwatch = undefined;
 		this.connection?.close();
 		this.connection = undefined;
 	}

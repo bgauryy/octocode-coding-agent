@@ -90,13 +90,18 @@ export function createProfiler(
 	const breakdowns: AgentContext["cache"] = new Map();
 	let primed = false;
 
+	const isActiveMember = (base: ProfilerMember): boolean =>
+		!base.outcome && (base.role === "main" || base.status === "working");
+
 	const listed = (): Array<{ base: ProfilerMember; prepared: Prepared | undefined }> => {
 		const self = source.self();
 		const file = source.coordinatorFile();
-		const rows = self ? [{ base: self, prepared: file ? cache.load(file) : undefined }] : [];
+		const rows = self
+			? [{ base: self, prepared: file ? cache.load(file, { active: isActiveMember(self) }) : undefined }]
+			: [];
 		for (const base of source.members()) {
 			const path = source.transcript(base.id);
-			rows.push({ base, prepared: path ? cache.load(path) : undefined });
+			rows.push({ base, prepared: path ? cache.load(path, { active: isActiveMember(base) }) : undefined });
 		}
 		return rows;
 	};

@@ -148,7 +148,7 @@ describe("panel motion", () => {
 		expect(animationClock.isRunning()).toBe(false);
 	});
 
-	it("repaints a running row once a second, never at a spinner cadence, and stops once nothing runs", () => {
+	it("repaints a running row on the light ramp and second clock, drops the ramp in reduced motion, and stops once nothing runs", () => {
 		vi.useFakeTimers();
 		let marks: Moving[] = [working];
 		const repaint = vi.fn();
@@ -156,7 +156,7 @@ describe("panel motion", () => {
 		motion.sync();
 		vi.advanceTimersByTime(2_000);
 		expect(motion.precise).toBe(true);
-		expect(repaint).toHaveBeenCalledTimes(2_000 / MOTION.tickMs);
+		expect(repaint).toHaveBeenCalledTimes(2_000 / MOTION.spinnerMs + 2_000 / MOTION.tickMs);
 		marks = [{ state: "failed" }, { state: "waiting" }];
 		vi.advanceTimersByTime(MOTION.tickMs);
 		expect(motion.precise).toBe(false);

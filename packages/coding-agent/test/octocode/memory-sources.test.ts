@@ -1,5 +1,5 @@
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { memorySources } from "../../../db/src/api.ts";
 import { openAgentDb } from "../../src/storage/database.ts";
 import { MAX_MEMORY_SOURCES } from "../../src/octocode/memory/sources.ts";
@@ -54,11 +54,13 @@ describe("memory provenance", () => {
 		},
 	);
 
-	it("after finalize, a reopen changes nothing", () => {
+	it("after finalize, a reopen changes nothing and skips the write transaction", () => {
 		withStore((store, db) => {
 			const { memory } = store.set({ title: "Use pnpm here", author: "agent" }, 1_000, undefined, [A]);
 			store.finalizeSources(memory);
-			store.reconcileSources();
+			const txSpy = vi.spyOn(db, "transaction");
+			expect(store.reconcileSources()).toBe(0);
+			expect(txSpy).not.toHaveBeenCalled();
 			expect(rows(db, memory.id)).toHaveLength(1);
 		});
 	});

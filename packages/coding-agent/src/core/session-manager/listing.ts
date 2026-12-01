@@ -245,18 +245,29 @@ export function cwdFolders(cwd: string, sessionDir?: string): CwdSessionDirector
 /** Find an exact session ID without loading transcript bodies (`SessionManager.findById()`). */
 export function findSessionFileById(cwd: string, id: string, sessionDir?: string): string | undefined {
 	const resolvedCwd = resolvePath(cwd);
+	const suffix = `_${id}.jsonl`;
+	const exact = `${id}.jsonl`;
+	const isNamedForId = (file: string) => file === exact || file.endsWith(suffix);
+	const matches = (path: string, filterCwd: boolean): boolean => {
+		const header = readSessionHeaderForDiscovery(path);
+		if (header?.id !== id) return false;
+		return !filterCwd || sessionCwdMatches(getSessionHeaderCwd(header), resolvedCwd);
+	};
+	const folders: Array<{ dir: string; filterCwd: boolean; files: string[] }> = [];
 	for (const { dir, filterCwd } of cwdFolders(cwd, sessionDir)) {
 		try {
-			for (const file of readdirSync(dir)) {
-				if (!file.endsWith(".jsonl")) continue;
-				const path = join(dir, file);
-				const header = readSessionHeaderForDiscovery(path);
-				if (header?.id !== id) continue;
-				if (filterCwd && !sessionCwdMatches(getSessionHeaderCwd(header), resolvedCwd)) continue;
-				return path;
+			const files = readdirSync(dir).filter((file) => file.endsWith(".jsonl"));
+			for (const file of files) {
+				if (isNamedForId(file) && matches(join(dir, file), filterCwd)) return join(dir, file);
 			}
+			folders.push({ dir, filterCwd, files });
 		} catch {
 			// Exact session discovery is best-effort, matching list().
+		}
+	}
+	for (const { dir, filterCwd, files } of folders) {
+		for (const file of files) {
+			if (!isNamedForId(file) && matches(join(dir, file), filterCwd)) return join(dir, file);
 		}
 	}
 	return undefined;

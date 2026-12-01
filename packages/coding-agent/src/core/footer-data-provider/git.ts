@@ -48,43 +48,65 @@ export function findGitPaths(cwd: string): GitPaths | null {
  * (Ctrl+C, Ctrl+Z) or open `/dev/tty` (a credential or pager prompt). Windows has no sessions and would open a console.
  */
 const OFF_TERMINAL = { detached: process.platform !== "win32", windowsHide: true } as const;
+const GIT_SYNC_TIMEOUT_MS = 500;
+const GIT_ASYNC_TIMEOUT_MS = 2_000;
+const reftableBranchCache = new Map<string, { signature: string; branch: string | null }>();
+const inFlightBranch = new Map<string, Promise<string | null>>();
 
 /** Ask git for the current branch. Returns null on detached HEAD or if git is unavailable. */
 export function resolveBranchWithGitSync(repoDir: string): string | null {
+	const signature = readGitStateSignature(findGitPaths(repoDir));
+	if (signature !== null) {
+		const cached = reftableBranchCache.get(repoDir);
+		if (cached?.signature === signature) return cached.branch;
+	}
 	const result = spawnSync("git", ["--no-optional-locks", "symbolic-ref", "--quiet", "--short", "HEAD"], {
 		cwd: repoDir,
 		encoding: "utf8",
 		stdio: ["ignore", "pipe", "ignore"],
 		// The footer asks while rendering: a hung git (network filesystem, fsmonitor) must not freeze the terminal.
-		timeout: 2000,
+		timeout: GIT_SYNC_TIMEOUT_MS,
 		killSignal: "SIGKILL",
 		...OFF_TERMINAL,
 	});
-	const branch = result.status === 0 ? result.stdout.trim() : "";
-	return branch || null;
+	const branch = result.status === 0 ? result.stdout.trim() || null : null;
+	if (!result.error && signature !== null) reftableBranchCache.set(repoDir, { signature, branch });
+	return branch;
 }
 
 /** Ask git for the current branch asynchronously. Returns null on detached HEAD or if git is unavailable. */
 export function resolveBranchWithGitAsync(repoDir: string): Promise<string | null> {
-	return new Promise((resolvePromise) => {
+	const existing = inFlightBranch.get(repoDir);
+	if (existing) return existing;
+	const signature = readGitStateSignature(findGitPaths(repoDir));
+	const pending = new Promise<string | null>((resolvePromise) => {
 		execFile(
 			"git",
 			["--no-optional-locks", "symbolic-ref", "--quiet", "--short", "HEAD"],
 			{
 				cwd: repoDir,
 				encoding: "utf8",
+				timeout: GIT_ASYNC_TIMEOUT_MS,
+				killSignal: "SIGKILL",
 				...OFF_TERMINAL,
 			},
 			(error: ExecFileException | null, stdout: string) => {
 				if (error) {
+					if (typeof error.code === "number" && signature !== null)
+						reftableBranchCache.set(repoDir, { signature, branch: null });
 					resolvePromise(null);
 					return;
 				}
-				const branch = stdout.trim();
-				resolvePromise(branch || null);
+				const branch = stdout.trim() || null;
+				if (signature !== null) reftableBranchCache.set(repoDir, { signature, branch });
+				resolvePromise(branch);
 			},
 		);
+	}).finally(() => {
+		inFlightBranch.delete(repoDir);
 	});
+	inFlightBranch.set(repoDir, pending);
+	return pending;
 }
 
 function isWslEnvironment(): boolean {

@@ -114,13 +114,13 @@ export class TitlePainter {
 			return;
 		}
 		if (this.animation) return;
-		// `info`: the title is the tab's status, so it keeps its pace in reduced motion and without focus.
+		// `decor`: the frames are decoration; the state word beside them is the status, so reduced motion holds the first frame.
 		this.animation = animationClock.subscribe(
 			() => {
 				this.frame += 1;
 				this.write(false);
 			},
-			{ everyMs: TITLE_FRAME_MS, kind: "info" },
+			{ everyMs: TITLE_FRAME_MS, kind: "decor" },
 		);
 	}
 

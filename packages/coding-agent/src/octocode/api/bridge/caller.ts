@@ -153,6 +153,15 @@ export function externalFooter(facts: ExternalFacts): string {
 	}).trim();
 }
 
+/** Longest an external RPC call or fire-and-forget `message.send` holds the session's interactive dialog lock unanswered. */
+export const EXTERNAL_ADMIT_TIMEOUT_MS = 60_000;
+
+/** Bounds an external admission prompt by `timeoutMs` and any connection abort signal, so a closed/abandoned caller releases `withDialog`. */
+export function admitSignal(connection?: { signal?: AbortSignal }, timeoutMs = EXTERNAL_ADMIT_TIMEOUT_MS): AbortSignal {
+	const timed = AbortSignal.timeout(timeoutMs);
+	return connection?.signal ? AbortSignal.any([connection.signal, timed]) : timed;
+}
+
 /** The text of an API message as the model reads it: the source header, the fenced header and body, and the footer. Shared by `message.send` and `agents.tell`. */
 export function externalContent(facts: ExternalFacts, text: string, at: number): string {
 	return withSource({ content: fenceUntrusted(externalHeader(facts, at), text, { footer: externalFooter(facts) }) }, [

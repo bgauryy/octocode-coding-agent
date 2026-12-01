@@ -4,6 +4,7 @@ import {
 	type ApplicationAssetPayload,
 	type ApplicationHistory,
 	type EvidenceRead,
+	type WarningsSnapshot,
 } from "@octocodeai/octocode-contracts";
 
 import { bearer } from "../../access.ts";
@@ -58,6 +59,17 @@ export function createApplicationApi(access: string) {
 			);
 			if (!isEvidenceRead(value)) throw new Error("Invalid evidence response");
 			return value;
+		},
+		/** The session's warnings (`WarningRegistry`), resolved ones included. */
+		async warnings(sessionId: string, signal?: AbortSignal): Promise<WarningsSnapshot> {
+			const value = await requestJson(
+				`${scopedRoute(WORKSPACE_ROUTES.warnings)}?${new URLSearchParams({ sessionId })}`,
+				{ headers: authorization, signal },
+				"Could not load the warnings",
+			);
+			if (!isRecord(value) || !Array.isArray(value.warnings) || typeof value.revision !== "number")
+				throw new Error("Invalid warnings response");
+			return value as unknown as WarningsSnapshot;
 		},
 		async history(sessionId: string, before?: string, activityBefore?: string): Promise<ApplicationHistory> {
 			const value = await requestJson(

@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { ApplicationEvent } from "@octocodeai/octocode-contracts";
 import type { AgentSessionEvent } from "../src/core/agent-session.ts";
@@ -5,6 +8,7 @@ import { ApplicationAssets } from "../src/core/application/assets.ts";
 import { normalizeApplicationMessage } from "../src/core/application/normalize.ts";
 import { createApplicationState } from "../src/core/application/state.ts";
 import { ApplicationTranscript } from "../src/core/application/transcript.ts";
+import { TranscriptStream } from "../src/core/application/transcript-stream.ts";
 
 type Block = { type: string; text?: string; thinking?: string; annotations?: object[] };
 
@@ -101,5 +105,56 @@ describe("transcript streaming", () => {
 		// objects and never mutated the earlier message in place.
 		expect(early).toEqual(frozen);
 		expect(early).toEqual({ ...earlyExpected, complete: false, status: "streaming", order: early.order });
+	});
+
+	it("streams >60 KB multi-block assistant messages via extend() with zero disk writes during message_update", () => {
+		const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "transcript-stream-60kb-"));
+		const transcript = new ApplicationTranscript(createApplicationState("s"), () => ({
+			sessionManager: undefined as never,
+		}));
+		// Point the transcript's asset spill directory at tempRoot so any premature writeFileSync creates a temp dir.
+		Object.assign(transcript, { assets: new ApplicationAssets({ tempDir: () => tempRoot }) });
+		Object.assign(transcript, { stream: new TranscriptStream(transcript.assets) });
+		try {
+			const published: ApplicationEvent[] = [];
+			const p = provider(transcript, published);
+			const extendSpy = vi.spyOn(TranscriptStream.prototype, "extend");
+			const normalizeSpy = vi.spyOn(transcript, "normalize");
+
+			p.start();
+			// Open 18 blocks of 5 KB each (90 KB raw, >60 KB even after 4 KB block previews) to cross MESSAGE_CHARS.
+			for (let blockIndex = 0; blockIndex < 18; blockIndex++) {
+				p.open(blockIndex % 2 === 0 ? "thinking" : "text");
+				normalizeSpy.mockClear();
+				extendSpy.mockClear();
+				for (let chunk = 0; chunk < 50; chunk++) {
+					p.delta(blockIndex, `chunk-${blockIndex}-${chunk}-${"x".repeat(85)} `);
+				}
+				// Every single delta in the block must succeed via TranscriptStream.extend() with zero whole normalizes.
+				expect(normalizeSpy).not.toHaveBeenCalled();
+				expect(extendSpy.mock.results.every((r) => r.value !== undefined)).toBe(true);
+				// Zero asset spill directories or files written synchronously during message_update!
+				expect(fs.readdirSync(tempRoot)).toEqual([]);
+			}
+
+			const id = published[0].type === "message.started" ? published[0].message.id : "";
+			const midStream = transcript.messages.get(id)!;
+			expect(midStream.full).toBeUndefined();
+			expect(midStream.status).toBe("streaming");
+
+			// Settle the message: whole-message ${id}:full materializes once on message_end.
+			transcript.message({ type: "message_end", message: p.partial } as never, (out) => {
+				published.push(out);
+			});
+			const settled = transcript.messages.get(id)!;
+			expect(settled.complete).toBe(true);
+			expect(settled.text).toBe("[Full message available]");
+			expect(settled.full).toBeDefined();
+			expect(fs.readdirSync(tempRoot).length).toBeGreaterThan(0);
+		} finally {
+			transcript.clear();
+			fs.rmSync(tempRoot, { recursive: true, force: true });
+			vi.restoreAllMocks();
+		}
 	});
 });

@@ -4,7 +4,8 @@ import type { Component, Container } from "@octocodeai/octocode-tui";
 export function disposeComponent(component: Component, keep?: ReadonlySet<Component>): void {
 	if (keep?.has(component)) return;
 	(component as { dispose?(): void }).dispose?.();
-	const children = (component as { children?: Component[] }).children;
+	const candidate = component as { peekChildren?: () => readonly Component[]; children?: readonly Component[] };
+	const children = candidate.peekChildren ? candidate.peekChildren() : candidate.children;
 	if (Array.isArray(children)) for (const child of children) disposeComponent(child, keep);
 }
 
@@ -15,5 +16,5 @@ export function disposeComponent(component: Component, keep?: ReadonlySet<Compon
  */
 export function disposeTranscript(container: Container, keep: Iterable<Component> = []): void {
 	const kept = new Set<Component>(keep);
-	for (const child of container.children) disposeComponent(child, kept);
+	for (const child of container.peekChildren()) disposeComponent(child, kept);
 }

@@ -108,3 +108,15 @@ export interface HookVerdict {
 	/** Set when a PreToolUse hook answers `permissionDecision: "ask"`: the reason the user is asked with, in every mode. */
 	ask?: string;
 }
+
+const serializedInputs = new WeakMap<object, string>();
+
+/** Serializes a hook payload once across all handlers sharing the same projected payload reference. */
+export function serializeHookInput(input: Record<string, unknown>): string {
+	let json = serializedInputs.get(input);
+	if (json === undefined) {
+		json = JSON.stringify(input);
+		serializedInputs.set(input, json);
+	}
+	return json;
+}

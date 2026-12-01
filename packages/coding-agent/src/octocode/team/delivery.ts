@@ -176,6 +176,32 @@ export class Delivery {
 		this.pending = false;
 	}
 
+	/**
+	 * Before a headless subagent leaves on settlement: if waking mail arrived during its final turn (when `turn_end` ran no
+	 * tools and the ticker had not fired yet), hand it over now so the subagent continues instead of dead-lettering it.
+	 */
+	deliverBeforeLeave(db: TeamStore | undefined): boolean {
+		const id = this.host.id();
+		if (!id || !db) return false;
+		let woke = false;
+		db.quick(() => {
+			this.host.relays(db);
+			const waiting = db.pendingUrgentList(id, 0, true).some((message) => !this.inbox.isUnseen(message.id));
+			if (!waiting) return;
+			this.inbox.deliver(
+				db,
+				id,
+				(batch, onRejected) => {
+					const handed = this.handOver(db, id, batch, onRejected, true);
+					if (handed && batch.some((message) => message.wake)) woke = true;
+					return handed;
+				},
+				true,
+			);
+		});
+		return woke;
+	}
+
 	/** `moved`: the database changed since the last pass, so a recipient may have left with this agent's mail unread. */
 	private deliverNow(db: TeamStore, beaten: boolean, moved: boolean): void {
 		const id = this.host.id();
@@ -219,13 +245,13 @@ export class Delivery {
 	 * An idle agent whose batch is woken only by peers' messages waits while `WakePace` does not allow another peer-started turn:
 	 * refusing keeps the mail in the inbox, which offers it again on the next tick together with whatever arrived meanwhile.
 	 */
-	private handOver(db: TeamStore, me: string, batch: Message[], onRejected: () => void): boolean {
+	private handOver(db: TeamStore, me: string, batch: Message[], onRejected: () => void, unpaced = false): boolean {
 		// Handed or refused, the inbox has more to do on the next tick (the rest of a backlog, or this batch again).
 		this.pending = true;
 		const ctx = this.host.ctx();
 		const idle = ctx?.isIdle() === true;
 		const waking = batch.filter((message) => message.wake);
-		const paced = idle ? waking.filter((message) => this.paced(db, me, message)) : [];
+		const paced = idle && !unpaced ? waking.filter((message) => this.paced(db, me, message)) : [];
 		const pacedSenders = [...new Set(paced.map((message) => message.from))];
 		if (paced.length > 0 && paced.length === waking.length && !this.pace.allows(pacedSenders)) return false;
 		// Octocode can refuse the handoff after accepting the call (no model, a turn it cannot start): that turn never ran.

@@ -168,13 +168,6 @@ async function buildBundle() {
 		unresolved,
 	);
 	if (indexWorker.length !== 1) throw new Error(`Expected one archive index worker file, got ${indexWorker.length}`);
-	for (const chunk of [...worker, ...indexWorker]) {
-		const foreign = workerForeignModules(Object.keys(chunk.modules));
-		if (foreign.length > 0)
-			throw new Error(
-				`${chunk.fileName} bundles ${foreign.length} provider or terminal modules, first ${foreign[0]}: import leaf modules, not hubs`,
-			);
-	}
 	const fast = [];
 	for (const command of FAST_COMMANDS) {
 		const name = command.file.replace(/\.js$/, "");
@@ -185,6 +178,13 @@ async function buildBundle() {
 		);
 		if (files.length !== 1) throw new Error(`Expected one ${command.file}, got ${files.length}`);
 		fast.push(...files);
+	}
+	for (const chunk of [...worker, ...indexWorker, ...fast]) {
+		const foreign = workerForeignModules(Object.keys(chunk.modules));
+		if (foreign.length > 0)
+			throw new Error(
+				`${chunk.fileName} bundles ${foreign.length} provider or terminal modules, first ${foreign[0]}: import leaf modules, not hubs`,
+			);
 	}
 
 	const unexpected = [...unresolved].filter((path) => !isBuiltin(path) && !allowedExternalPackages.has(path));

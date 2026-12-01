@@ -5,6 +5,7 @@ import {
 	HOOK_MAX_TIMEOUT_S,
 	HOOK_OUTPUT_MAX_BYTES,
 	type HookRun,
+	serializeHookInput,
 } from "./contracts.ts";
 import { errorMessage, isRecord } from "@octocodeai/octocode-contracts/guards";
 import { isLinkLocalIp, isLoopbackIp, isMetadataIp } from "@octocodeai/octocode-common/ip-address";
@@ -186,7 +187,7 @@ export async function runHttpHook(
 			{
 				method: "POST",
 				headers: Object.fromEntries(headers),
-				body: JSON.stringify(input),
+				body: serializeHookInput(input),
 				redirect: "error",
 				signal: abort.signal,
 			},

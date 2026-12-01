@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { ActivityTone } from "@octocodeai/octocode-contracts";
 import { allRows } from "../rows.ts";
+import { keptStatement } from "../statements.ts";
 import * as compactions from "./compactions.ts";
 import * as recallVectors from "./recall-vectors.ts";
 import { inTransaction } from "./transaction.ts";
@@ -77,7 +78,8 @@ export interface CatalogRow {
  * different folder and file (the same file or the same folder may always be refreshed).
  */
 export function saveCatalog(db: DatabaseSync, id: string, entry: CatalogEntry): void {
-	db.prepare(
+	keptStatement(
+		db,
 		`INSERT INTO sessions (id, title, title_source, cwd, file, parent_file, created_at, last_active, message_count, first_prompt, file_mtime)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET title = excluded.title, title_source = excluded.title_source, cwd = excluded.cwd,
@@ -113,7 +115,8 @@ export function saveTitle(
 	fileMtime: number | null,
 	owner: { cwd: string; file: string },
 ): void {
-	db.prepare(
+	keptStatement(
+		db,
 		"UPDATE sessions SET title = ?, title_source = ?, file_mtime = ? WHERE id = ? AND file IS NOT NULL AND (cwd = ? OR file = ?)",
 	).run(title, titleSource, fileMtime, id, owner.cwd, owner.file);
 }
@@ -123,8 +126,8 @@ export function catalog(db: DatabaseSync, cwd?: string): CatalogRow[] {
 	const columns =
 		"id, title, title_source, cwd, file, parent_file, created_at, last_active, message_count, first_prompt, file_mtime";
 	return cwd === undefined
-		? allRows<CatalogRow>(db.prepare(`SELECT ${columns} FROM sessions WHERE file IS NOT NULL`))
-		: allRows<CatalogRow>(db.prepare(`SELECT ${columns} FROM sessions WHERE file IS NOT NULL AND cwd = ?`), cwd);
+		? allRows<CatalogRow>(keptStatement(db, `SELECT ${columns} FROM sessions WHERE file IS NOT NULL`))
+		: allRows<CatalogRow>(keptStatement(db, `SELECT ${columns} FROM sessions WHERE file IS NOT NULL AND cwd = ?`), cwd);
 }
 
 /** The process a row names now, as `activity_by` records a writer: a light is read only when the two agree. */
@@ -135,23 +138,54 @@ const EXTRA_COLUMNS = `id, workspace_id, branch, head, cost, tokens, files_chang
 
 /** The session extras of `id`, or undefined when it has no row. */
 export function byId(db: DatabaseSync, id: string): SessionExtra | undefined {
-	return db.prepare(`SELECT ${EXTRA_COLUMNS} FROM sessions WHERE id = ?`).get(id) as SessionExtra | undefined;
+	return keptStatement(db, `SELECT ${EXTRA_COLUMNS} FROM sessions WHERE id = ?`).get(id) as SessionExtra | undefined;
+}
+
+/** The session extras of `ids`, by id; sessions without a row are absent. */
+export function byIds(db: DatabaseSync, ids: readonly string[]): Map<string, SessionExtra> {
+	if (ids.length === 0) return new Map();
+	const rows = allRows<SessionExtra>(
+		keptStatement(db, `SELECT ${EXTRA_COLUMNS} FROM sessions WHERE id IN (SELECT value FROM json_each(?))`),
+		JSON.stringify([...new Set(ids)]),
+	);
+	return new Map(rows.map((row) => [row.id, row]));
+}
+
+/** The bound `workspace_id` of session `id` (`null` when unbound), or `undefined` when `id` has no row. */
+export function workspaceOf(db: DatabaseSync, id: string): string | null | undefined {
+	const row = keptStatement(db, "SELECT workspace_id FROM sessions WHERE id = ?").get(id) as
+		| { workspace_id: string | null }
+		| undefined;
+	return row ? row.workspace_id : undefined;
 }
 
 export function all(db: DatabaseSync): SessionExtra[] {
-	return allRows<SessionExtra>(db.prepare(`SELECT ${EXTRA_COLUMNS} FROM sessions`));
+	return allRows<SessionExtra>(keptStatement(db, `SELECT ${EXTRA_COLUMNS} FROM sessions`));
 }
 
 /** The pid and process start time recorded for session `id`, or undefined when it has no row. */
 export function pidOf(db: DatabaseSync, id: string): { pid: number | null; pid_started: string | null } | undefined {
-	return db.prepare("SELECT pid, pid_started FROM sessions WHERE id = ?").get(id) as
+	return keptStatement(db, "SELECT pid, pid_started FROM sessions WHERE id = ?").get(id) as
 		| { pid: number | null; pid_started: string | null }
 		| undefined;
 }
 
+/** The recorded pid and start time of each of `ids` that has a row, in one query. */
+export function pidsOf(
+	db: DatabaseSync,
+	ids: readonly string[],
+): Map<string, { pid: number | null; pid_started: string | null }> {
+	if (ids.length === 0) return new Map();
+	const rows = allRows<{ id: string; pid: number | null; pid_started: string | null }>(
+		keptStatement(db, "SELECT id, pid, pid_started FROM sessions WHERE id IN (SELECT value FROM json_each(?))"),
+		JSON.stringify([...new Set(ids)]),
+	);
+	return new Map(rows.map((row) => [row.id, { pid: row.pid, pid_started: row.pid_started }]));
+}
+
 /** Every session with a recorded process: its id, pid and the process start time recorded with it. */
 export function processes(db: DatabaseSync): Array<{ id: string; pid: number; pid_started: string | null }> {
-	return allRows(db.prepare("SELECT id, pid, pid_started FROM sessions WHERE pid IS NOT NULL ORDER BY id"));
+	return allRows(keptStatement(db, "SELECT id, pid, pid_started FROM sessions WHERE pid IS NOT NULL ORDER BY id"));
 }
 
 /**
@@ -159,14 +193,15 @@ export function processes(db: DatabaseSync): Array<{ id: string; pid: number; pi
  * light: a session that just started runs nothing (`idle`), whatever an earlier process last wrote.
  */
 export function start(db: DatabaseSync, id: string, pid: number, pidStarted: string | null, dir: string | null): void {
-	db.prepare(
+	keptStatement(
+		db,
 		"INSERT INTO sessions (id, pid, pid_started, dir, activity, activity_by) VALUES (?, ?, ?, ?, 'idle', ?) ON CONFLICT(id) DO UPDATE SET pid = excluded.pid, pid_started = excluded.pid_started, dir = COALESCE(excluded.dir, sessions.dir), activity = 'idle', activity_by = excluded.activity_by",
 	).run(id, pid, pidStarted, dir, `${pid}:${pidStarted ?? ""}`);
 }
 
 /** The light of session `id` as process `pid`, which has it open, shows it now; a row another process owns is left alone. */
 export function setActivity(db: DatabaseSync, id: string, pid: number, activity: ActivityTone | null): void {
-	db.prepare(`UPDATE sessions SET activity = ?, activity_by = ${ROW_PROCESS} WHERE id = ? AND pid = ?`).run(
+	keptStatement(db, `UPDATE sessions SET activity = ?, activity_by = ${ROW_PROCESS} WHERE id = ? AND pid = ?`).run(
 		activity,
 		id,
 		pid,
@@ -178,7 +213,8 @@ export function setActivity(db: DatabaseSync, id: string, pid: number, activity:
  * what is recorded. `file` is not written: it marks an indexed session (`catalog`), which a subagent's session is not.
  */
 export function locate(db: DatabaseSync, id: string, cwd: string | null, dir: string | null): void {
-	db.prepare(
+	keptStatement(
+		db,
 		"INSERT INTO sessions (id, cwd, dir) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET cwd = COALESCE(sessions.cwd, excluded.cwd), dir = COALESCE(sessions.dir, excluded.dir)",
 	).run(id, cwd, dir);
 }
@@ -201,7 +237,8 @@ export interface StatsRow {
  * its recorded start time when `ps` could not read one now; a different pid replaces both, as `start` does.
  */
 export function saveStats(db: DatabaseSync, id: string, stats: StatsRow): void {
-	db.prepare(
+	keptStatement(
+		db,
 		`INSERT INTO sessions (id, cost, tokens, files_changed, unpriced, branch, head, pid, pid_started) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET cost = excluded.cost, tokens = excluded.tokens, files_changed = excluded.files_changed,
            unpriced = excluded.unpriced, branch = COALESCE(excluded.branch, sessions.branch), head = COALESCE(excluded.head, sessions.head),
@@ -222,7 +259,7 @@ export function saveStats(db: DatabaseSync, id: string, stats: StatsRow): void {
 
 /** Records where git stood, without touching the stats. */
 export function saveGit(db: DatabaseSync, id: string, branch: string | null, head: string | null): void {
-	db.prepare("UPDATE sessions SET branch = COALESCE(?, branch), head = COALESCE(?, head) WHERE id = ?").run(
+	keptStatement(db, "UPDATE sessions SET branch = COALESCE(?, branch), head = COALESCE(?, head) WHERE id = ?").run(
 		branch,
 		head,
 		id,
@@ -231,7 +268,8 @@ export function saveGit(db: DatabaseSync, id: string, branch: string | null, hea
 
 /** The process `pid` no longer has session `id` open: no process, so no light. */
 export function clearPid(db: DatabaseSync, id: string, pid: number): void {
-	db.prepare(
+	keptStatement(
+		db,
 		"UPDATE sessions SET pid = NULL, pid_started = NULL, activity = NULL, activity_by = NULL WHERE id = ? AND pid = ?",
 	).run(id, pid);
 }
@@ -317,10 +355,11 @@ export function forget(db: DatabaseSync, mirror: DatabaseSync, id: string): void
 
 /** Bind once. A copied file with an existing ID cannot replace another workspace's history. */
 export function bind(db: DatabaseSync, id: string, workspaceId: string | null): void {
-	const result = db
-		.prepare(`INSERT INTO sessions(id,workspace_id) VALUES (?,?)
+	const result = keptStatement(
+		db,
+		`INSERT INTO sessions(id,workspace_id) VALUES (?,?)
 		ON CONFLICT(id) DO UPDATE SET workspace_id=COALESCE(sessions.workspace_id,excluded.workspace_id)
-		WHERE sessions.workspace_id IS NULL OR excluded.workspace_id IS NULL OR sessions.workspace_id=excluded.workspace_id`)
-		.run(id, workspaceId);
+		WHERE sessions.workspace_id IS NULL OR excluded.workspace_id IS NULL OR sessions.workspace_id=excluded.workspace_id`,
+	).run(id, workspaceId);
 	if (!result.changes) throw new Error("Session ID is already bound to another workspace");
 }

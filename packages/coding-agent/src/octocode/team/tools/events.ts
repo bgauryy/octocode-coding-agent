@@ -35,7 +35,7 @@ export function registerTeamEvents(
 	api.bus.on("message_start", async () => team.onProgress());
 	api.bus.on("message_update", async () => team.onProgress());
 	api.bus.on("tool_execution_update", async () => team.onProgress());
-	api.bus.on("agent_settled", async (event) => team.onAgentSettled(event.outcome?.status));
+	api.bus.on("agent_settled", async (event) => team.onAgentSettled(event.outcome?.status, event.aborted));
 	// The loop reads queued steering right after `turn_end`: mail that arrived while the tools ran joins the next request
 	// instead of waiting for the tick. A final turn (no tools) is left to the tick, so waiting mail adds no model call.
 	api.bus.on("turn_end", async (event) => {

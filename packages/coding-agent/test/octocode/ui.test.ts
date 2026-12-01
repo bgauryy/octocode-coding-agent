@@ -91,7 +91,7 @@ describe("chrome", () => {
 		const lines = header.render(120);
 		expect(lines).toHaveLength(3);
 		expect(lines[0]).toContain("█▀█");
-		expect(lines.join("\n")).toContain("BETA version");
+		expect(lines.join("\n")).toMatch(/beta · .*report issues: github\.com\/bgauryy\/octocodecode\/issues/);
 		// Static: building and drawing the header never asks for another frame.
 		expect(requestRender).not.toHaveBeenCalled();
 		expect(animationClock.isRunning()).toBe(false);

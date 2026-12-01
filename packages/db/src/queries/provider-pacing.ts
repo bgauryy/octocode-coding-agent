@@ -4,7 +4,9 @@ import { inTransaction } from "./transaction.ts";
 
 /** Rows idle this long are deleted by the next write, in batches. */
 const KEEP_MS = 60 * 60_000;
+const PRUNE_INTERVAL_MS = 60_000;
 const PRUNE_BATCH = 50;
+const lastPruned = new WeakMap<DatabaseSync, number>();
 
 export interface PacingClaimInput {
 	key: string;
@@ -50,6 +52,9 @@ function write(db: DatabaseSync, key: string, row: Row, now: number): void {
 }
 
 function prune(db: DatabaseSync, now: number): void {
+	const previous = lastPruned.get(db);
+	if (previous !== undefined && now >= previous && now - previous < PRUNE_INTERVAL_MS) return;
+	lastPruned.set(db, now);
 	keptStatement(
 		db,
 		`DELETE FROM provider_pacing_hints WHERE key IN (SELECT key FROM provider_pacing_hints WHERE updated_at < ? LIMIT ${PRUNE_BATCH})`,

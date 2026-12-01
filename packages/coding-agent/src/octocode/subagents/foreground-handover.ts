@@ -37,12 +37,34 @@ interface HandOverCall {
 export function foregroundHandOver(call: HandOverCall, holdTurn: boolean): ForegroundHandOver | undefined {
 	if (holdTurn || envFlag(process.env, SUBAGENT_ENV)) return undefined;
 	let returned = false;
+	let asked = false;
+	let resolveEarly: (() => void) | undefined;
+	const early = new Promise<void>((resolve) => {
+		resolveEarly = resolve;
+	});
+	const checkAsked = () => {
+		if (returned || asked) return;
+		const parentId = call.runs.team.id;
+		if (!parentId) return;
+		if (call.runs.team.asks(call.run.identity.id, parentId, call.details.startedAt).some((ask) => !ask.answer)) {
+			asked = true;
+			resolveEarly?.();
+		}
+	};
+	const unwatch = call.runs.team.watch(checkAsked);
+	const dispose = () => unwatch();
 	return {
-		onUpdate: call.onUpdate && ((update) => !returned && call.onUpdate?.(update)),
+		onUpdate: (update) => {
+			checkAsked();
+			if (!returned) call.onUpdate?.(update);
+		},
 		handOver: {
 			afterMs: TOOL_FOREGROUND_MS,
+			early,
+			dispose,
 			takeOver: (running, controller) => {
 				returned = true;
+				dispose();
 				const { runs, run, details } = call;
 				details.status = "background";
 				call.onHandOver?.();
@@ -58,8 +80,9 @@ export function foregroundHandOver(call: HandOverCall, holdTurn: boolean): Foreg
 					controller,
 				);
 				const seconds = Math.round(TOOL_FOREGROUND_MS / 1000);
+				const why = asked ? "asked a question" : `is still running after ${seconds}s`;
 				return textResult(
-					`${run.identity.id} (${run.identity.role}) is still running after ${seconds}s, so it continues in the background; its report arrives as a message. Runs on ${routeSummary(run.route)}.${call.warning}`,
+					`${run.identity.id} (${run.identity.role}) ${why}, so it continues in the background; its report arrives as a message. Runs on ${routeSummary(run.route)}.${call.warning}`,
 					details,
 				);
 			},

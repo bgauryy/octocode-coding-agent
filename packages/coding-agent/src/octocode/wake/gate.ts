@@ -12,7 +12,7 @@ import { priorityOfEvents } from "./loop-catalog.ts";
 import { asRegular, type HeldSend, Interrupts } from "./interrupts.ts";
 import { PendingRows } from "./pending-rows.ts";
 import { RunWrites } from "./run-writes.ts";
-import { type RoutedHost, sendRouted } from "./send-routed.ts";
+import { type RoutedHost, sendRouted, sendRoutedMessage } from "./send-routed.ts";
 import { firstWakeLabel, Routed } from "./routed.ts";
 import {
 	itemKey,
@@ -254,21 +254,13 @@ export class WakeGate {
 	/** Hands one batch to the transcript (`send-routed.ts`). */
 	sendRouted(batch: Batch<Held>, host: RoutedHost): void | Promise<void> {
 		return sendRouted(batch, host, {
-			send: (message, options) => {
-				let sending: void | Promise<void>;
-				try {
-					sending = this.api.session.sendMessage(message, options);
-				} catch (error) {
-					this.setRoute(undefined);
-					throw error;
-				}
-				if (isPromise(sending))
-					return sending.catch((error: unknown) => {
-						this.setRoute(undefined);
-						throw error;
-					});
-				return sending;
-			},
+			send: (message, options) =>
+				sendRoutedMessage(
+					(msg, opts) => this.api.session.sendMessage(msg, opts),
+					message,
+					options,
+					() => this.setRoute(undefined),
+				),
 			release: (held) => this.routed.release(held),
 			track: (labels, sending) => this.track(labels, sending),
 			publish: () => this.publish(),

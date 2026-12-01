@@ -17,6 +17,7 @@ import {
 	type ApplicationOperationArgs,
 	type ApplicationOperationResult,
 	type ApplicationNoticeLevel,
+	type WarningsSnapshot,
 } from "@octocodeai/octocode-contracts";
 import type { AgentSessionEvent } from "../agent-session/types.ts";
 import { type ApplicationOperations, type ApplicationSession, invokeOperation } from "./session-port.ts";
@@ -32,6 +33,7 @@ import { ApplicationActivities } from "./service/activities.ts";
 import { ApplicationDelivery, type ListenerErrorHandler, type NativeListener } from "./service/delivery.ts";
 import { ContextSource } from "./service/context-source.ts";
 import { cloneDisplay } from "./normalize.ts";
+import { getWarningRegistry } from "./warnings.ts";
 import { ReplayBuffer } from "./service/frames.ts";
 import { ApplicationFrameStream } from "./service/stream.ts";
 import type { StreamHint } from "./service/wire.ts";
@@ -100,6 +102,22 @@ export class ApplicationService implements LocalApplicationPort<AgentSessionEven
 		this.session = session;
 		this.state.setState({ sessionId: session.sessionId, model: applicationModel(session) });
 		this.source.reset(session);
+		this.stopWarnings = this.warnings.onChange(() => this.announceWarnings());
+	}
+	/** The process's warnings registry (`WarningRegistry`): reporters add to it, this port tells its views when it changes. */
+	readonly warnings = getWarningRegistry();
+	private readonly stopWarnings: () => void;
+	private announceWarnings(): void {
+		if (this.disposed) return;
+		this.delivery.run(() => {
+			const activity = this.activities.warningsChanged(this.warnings.revision);
+			this.publish({ type: "session.activity", activity });
+		});
+	}
+	/** The warnings list a page reads after `warningsChanged` moved (`WARNINGS_ACTIVITY_KIND`). */
+	readWarnings(sessionId?: string): WarningsSnapshot {
+		this.assertOpen(sessionId);
+		return this.warnings.snapshot();
 	}
 	get sessionId(): string {
 		return this.session.sessionId;
@@ -383,6 +401,7 @@ export class ApplicationService implements LocalApplicationPort<AgentSessionEven
 	dispose(): void {
 		if (this.disposed) return;
 		this.disposed = true;
+		this.stopWarnings();
 		this.delivery.close();
 		this.stream.closeConnections();
 		this.unsubscribe?.();

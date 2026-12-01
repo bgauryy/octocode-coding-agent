@@ -208,7 +208,9 @@ describe("profiler routes on the workspace server", () => {
 		socket.on("message", (data) => frames.push(JSON.parse(String(data))));
 		await new Promise((resolve) => socket.once("open", resolve));
 		socket.send(url.hash.slice("#access=".length));
-		await new Promise((resolve) => setTimeout(resolve, 300));
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		// Opening the page activates profiler live updates when #profiler fetches agents.
+		expect((await get(url, `${WORKSPACE_ROUTES.profiler}/agents`)).status).toBe(200);
 		// The requests that existed when the page connected are its baseline, not frames.
 		expect(frames.some((frame) => frame.type === "profiler")).toBe(false);
 		fs.appendFileSync(child, user(0) + assistant(0, cached));

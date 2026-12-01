@@ -30,14 +30,45 @@ const entryAt = (entry: Entry): number => {
 	return Number.isFinite(at) ? at : 0;
 };
 
-const sizeOf = (value: unknown): number =>
-	Math.ceil((typeof value === "string" ? value : JSON.stringify(value ?? "")).length / 4);
+function contentChars(value: unknown, depth = 0): number {
+	if (typeof value === "string") return value.length;
+	if (value === null || value === undefined) return 0;
+	if (typeof value === "number" || typeof value === "boolean") return String(value).length;
+	if (Array.isArray(value)) {
+		let sum = 2 + Math.max(0, value.length - 1);
+		for (const item of value) sum += contentChars(item, depth + 1);
+		return sum;
+	}
+	if (typeof value === "object") {
+		const record = value as Record<string, unknown>;
+		if (typeof record.type === "string" && depth <= 1) {
+			if (typeof record.text === "string") return record.text.length + 20;
+			if (typeof record.thinking === "string") return record.thinking.length + 24;
+			if (typeof record.data === "string") return record.data.length + 24;
+			if (record.arguments !== undefined) return contentChars(record.arguments, depth + 1) + 32;
+		}
+		if (depth >= 4) return 16;
+		let sum = 2;
+		for (const [key, entry] of Object.entries(record)) {
+			if (entry !== undefined) sum += key.length + 4 + contentChars(entry, depth + 1);
+		}
+		return sum;
+	}
+	return 0;
+}
+
+const sizeOf = (value: unknown): number => Math.ceil(contentChars(value) / 4);
+
+const cachedTranscriptEvents = new WeakMap<Prepared, Map<string, ProfileEvent[]>>();
 
 /**
  * Events a transcript holds: requests, tool calls (their execution), interrupts, steers, notices, compactions,
  * permission asks, event-loop stalls, and the waits from a prompt to its first request and from a failure to its retry.
  */
 function transcriptEvents(agentId: string, prepared: Prepared): ProfileEvent[] {
+	let byAgent = cachedTranscriptEvents.get(prepared);
+	const cached = byAgent?.get(agentId);
+	if (cached) return cached;
 	const events: ProfileEvent[] = [];
 	const requestIndex = new Map(prepared.requests.map((position, index) => [position, index]));
 	const waits = new LaneWaits(agentId);
@@ -159,6 +190,11 @@ function transcriptEvents(agentId: string, prepared: Prepared): ProfileEvent[] {
 				});
 		}
 	});
+	if (!byAgent) {
+		byAgent = new Map();
+		cachedTranscriptEvents.set(prepared, byAgent);
+	}
+	byAgent.set(agentId, events);
 	return events;
 }
 

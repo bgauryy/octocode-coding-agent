@@ -124,23 +124,43 @@ export async function startWorkspaceWeb(
 	};
 	/** After a write: every open page gets the new board now. */
 	const boardWritten = () => boards.written(BOARD);
-	// One profiler subscription while a page is connected: a finished request of a listed agent goes to every page.
+	// One profiler subscription while at least one connected page is actively viewing #profiler.
 	let stopProfiler: (() => void) | undefined;
-	const profilerLive = () => {
-		if (!workspace?.profiler || stopProfiler || !authenticated.size) return;
-		stopProfiler = workspace.profiler.subscribe((update) => {
-			const text = JSON.stringify({ type: "profiler", data: redactData(update) } satisfies WorkspaceServerEvent);
-			for (const socket of authenticated) {
-				if (socket.readyState !== WebSocket.OPEN) continue;
-				if (readerStalled(socket)) socket.terminate();
-				else socket.send(text);
-			}
-		});
-	};
-	const profilerIdle = () => {
-		if (authenticated.size) return;
+	const profilerViewers = new Set<string>();
+	let anonymousProfilerViewers = 0;
+	const stopProfilerNow = () => {
+		profilerViewers.clear();
+		anonymousProfilerViewers = 0;
 		stopProfiler?.();
 		stopProfiler = undefined;
+	};
+	const watchProfiler = (watching: boolean, viewer?: string) => {
+		if (!workspace?.profiler || !authenticated.size) return;
+		if (watching) {
+			if (viewer) {
+				if (profilerViewers.size < 32) profilerViewers.add(viewer);
+			} else {
+				anonymousProfilerViewers = Math.min(authenticated.size, anonymousProfilerViewers + 1);
+			}
+			if (stopProfiler) return;
+			stopProfiler = workspace.profiler.subscribe((update) => {
+				const text = JSON.stringify({ type: "profiler", data: redactData(update) } satisfies WorkspaceServerEvent);
+				for (const socket of authenticated) {
+					if (socket.readyState !== WebSocket.OPEN) continue;
+					if (readerStalled(socket)) socket.terminate();
+					else socket.send(text);
+				}
+			});
+			return;
+		}
+		if (viewer) profilerViewers.delete(viewer);
+		else anonymousProfilerViewers = Math.max(0, anonymousProfilerViewers - 1);
+		if (profilerViewers.size === 0 && anonymousProfilerViewers === 0) stopProfilerNow();
+	};
+	const profilerIdle = () => {
+		if (!authenticated.size) return stopProfilerNow();
+		anonymousProfilerViewers = Math.min(anonymousProfilerViewers, authenticated.size);
+		if (profilerViewers.size === 0 && anonymousProfilerViewers === 0) stopProfilerNow();
 	};
 	const workspaceChanged = workspace && workspaceChanges(workspace);
 	const workspaceUpdates = () => {
@@ -205,7 +225,7 @@ export async function startWorkspaceWeb(
 			)
 				return;
 			if (await sessionConfig?.handle(req, requestUrl, reply)) return;
-			if (await handleProfilerRequest(req, requestUrl, workspace?.profiler, reply)) return;
+			if (await handleProfilerRequest(req, requestUrl, workspace?.profiler, reply, watchProfiler)) return;
 			if (requestUrl.pathname === WORKSPACE_ROUTES.audit && req.method === "GET") {
 				const before = requestUrl.searchParams.get("before");
 				if (before !== null && !/^[1-9][0-9]*$/.test(before)) return reply(400, { error: "Invalid audit cursor" });
@@ -308,7 +328,6 @@ export async function startWorkspaceWeb(
 				if (!authorized(supplied)) return client.close(1008, "Reopen /web");
 				clearTimeout(timeout);
 				authenticated.add(client);
-				profilerLive();
 				try {
 					joinBoard(client);
 					sendWorkspace(client);

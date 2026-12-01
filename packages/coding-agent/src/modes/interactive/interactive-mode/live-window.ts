@@ -44,7 +44,8 @@ function currentFold(container: Container, children: readonly Component[]): Fold
 
 function holdsLive(component: Component, live: ReadonlySet<Component>): boolean {
 	if (live.has(component)) return true;
-	const children = (component as { children?: Component[] }).children;
+	const candidate = component as { peekChildren?: () => readonly Component[]; children?: readonly Component[] };
+	const children = candidate.peekChildren ? candidate.peekChildren() : candidate.children;
 	return Array.isArray(children) && children.some((child) => holdsLive(child, live));
 }
 

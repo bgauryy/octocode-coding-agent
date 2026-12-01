@@ -20,6 +20,8 @@ const MAX_PENDING = 32;
 /** A page sends its hello as soon as the socket opens. */
 const HELLO_MS = 2000;
 const TICK_MS = 500;
+/** Slow fallback for external SQLite writers that do not emit in-process workspace events. */
+const WORKSPACE_POLL_MS = 5000;
 
 export interface TabScope {
 	repo: RepoInfo;
@@ -61,8 +63,14 @@ export class TabHub {
 	private readonly activity: () => void;
 	private readonly accepting: () => boolean;
 	private stopTimer: (() => void) | undefined;
+	private lastWorkspacePoll = 0;
 	private lastWorkspace = new Map<string, { revision: string | null; text: string }>();
 	private readonly workspaceRefreshes = new Map<string, WorkspaceRefresh>();
+	private readonly workspaceSubscriptions = new Map<string, () => void>();
+	private readonly profilerWatchers = new Map<
+		string,
+		{ viewers: Set<string>; anonymous: number; subscribed: boolean }
+	>();
 	private readonly boards = new BoardFeed();
 
 	constructor(options: {
@@ -97,7 +105,7 @@ export class TabHub {
 	}
 
 	start(): void {
-		this.stopTimer = sharedClock.subscribe(() => this.check(), { everyMs: TICK_MS });
+		this.stopTimer = sharedClock.subscribe(() => this.tick(), { everyMs: TICK_MS });
 	}
 
 	/** Called by the router after the Host header passed; the Origin must be exactly the daemon's. */
@@ -138,7 +146,11 @@ export class TabHub {
 			if (authenticated) {
 				this.activity();
 				const id = scope.session?.id;
-				if (id && ![...this.tabs].some((other) => other.scope.session?.id === id)) this.lastWorkspace.delete(id);
+				if (id && ![...this.tabs].some((other) => other.scope.session?.id === id)) {
+					this.lastWorkspace.delete(id);
+					this.workspaceSubscriptions.get(id)?.();
+					this.workspaceSubscriptions.delete(id);
+				}
 				if (tab.board) this.boards.leave(tab.board);
 			}
 		});
@@ -165,15 +177,16 @@ export class TabHub {
 		this.joinBoard(tab);
 		const session = tab.scope.session;
 		if (!session) return;
+		this.watchSessionWorkspace(session.id, session.client);
 		// The workspace read and the transcript stream are independent: a slow read must not hold the stream back.
 		const workspace = this.workspaceChanged(session.id, true);
-		// Live request frames of this session's agents: the session sends them to the daemon once it is subscribed.
+		// Live request frames of this session's agents: sent only while at least one tab has #profiler open.
 		tab.profilerOff = session.client.profiler.onUpdate((update) =>
 			this.post(tab, { type: "profiler", data: redactData(update) }),
 		);
-		void session.client.profiler.subscribe().catch(() => undefined);
 		if (tab.socket.readyState !== WebSocket.OPEN) this.releaseProfiler(tab);
-		const connection = session.client.application.connect({ sessionId: session.id, cursor });
+		const port = session.client.sharedApplication ?? session.client.application;
+		const connection = port.connect({ sessionId: session.id, cursor });
 		tab.connection = connection;
 		if (tab.socket.readyState !== WebSocket.OPEN) {
 			connection.close();
@@ -182,14 +195,65 @@ export class TabHub {
 		await Promise.all([workspace, pumpApplicationFrames(tab.socket, connection, { access: tab.access })]);
 	}
 
+	private watchSessionWorkspace(sessionId: string, client: AttachClient): void {
+		if (this.workspaceSubscriptions.has(sessionId) || typeof client.onWorkspaceChange !== "function") return;
+		const off = client.onWorkspaceChange(() => {
+			void this.workspaceChanged(sessionId).catch(() => undefined);
+		});
+		this.workspaceSubscriptions.set(sessionId, off);
+		void client.workspace.subscribe?.().catch(() => undefined);
+	}
+
+	/** Starts or stops 1 Hz profiler updates on demand when a tab mounts or unmounts `#profiler`. */
+	watchProfiler(sessionId: string, watching: boolean, viewer?: string): void {
+		const tabs = [...this.tabs].filter((tab) => tab.scope.session?.id === sessionId);
+		const client = tabs[0]?.scope.session?.client;
+		if (tabs.length === 0 || !client?.connected) {
+			this.profilerWatchers.delete(sessionId);
+			return;
+		}
+		let state = this.profilerWatchers.get(sessionId);
+		if (watching) {
+			if (!state) {
+				state = { viewers: new Set(), anonymous: 0, subscribed: false };
+				this.profilerWatchers.set(sessionId, state);
+			}
+			if (viewer) {
+				if (state.viewers.size < MAX_TABS) state.viewers.add(viewer);
+			} else {
+				state.anonymous = Math.min(tabs.length, state.anonymous + 1);
+			}
+			if (!state.subscribed) {
+				state.subscribed = true;
+				void client.profiler.subscribe().catch(() => undefined);
+			}
+			return;
+		}
+		if (!state) return;
+		if (viewer) state.viewers.delete(viewer);
+		else state.anonymous = Math.max(0, state.anonymous - 1);
+		if (state.viewers.size === 0 && state.anonymous === 0) {
+			this.profilerWatchers.delete(sessionId);
+			if (state.subscribed) void client.profiler.unsubscribe().catch(() => undefined);
+		}
+	}
+
 	/** Stops a tab's profiler frames; the session stops sending them (and polling) once no tab of it is left. */
 	private releaseProfiler(tab: Tab): void {
 		if (!tab.profilerOff) return;
 		tab.profilerOff();
 		tab.profilerOff = undefined;
 		const session = tab.scope.session;
-		if (!session?.client.connected || [...this.tabs].some((other) => other.scope.session?.id === session.id)) return;
-		void session.client.profiler.unsubscribe().catch(() => undefined);
+		if (!session) return;
+		const remaining = [...this.tabs].filter((other) => other.scope.session?.id === session.id).length;
+		const state = this.profilerWatchers.get(session.id);
+		if (remaining > 0) {
+			if (state) state.anonymous = Math.min(state.anonymous, remaining);
+			return;
+		}
+		this.profilerWatchers.delete(session.id);
+		if (state?.subscribed && session.client.connected)
+			void session.client.profiler.unsubscribe().catch(() => undefined);
 	}
 
 	private post(tab: Tab, event: WorkspaceServerEvent | { type: "daemon"; data: { draining: boolean } }): void {
@@ -260,9 +324,22 @@ export class TabHub {
 		for (const tab of tabs) this.post(tab, { type: "workspace", data });
 	}
 
+	private tick(): void {
+		if (this.tabs.size === 0) return;
+		this.boards.tick();
+		const now = Date.now();
+		if (now - this.lastWorkspacePoll < WORKSPACE_POLL_MS) return;
+		this.lastWorkspacePoll = now;
+		this.checkWorkspaces();
+	}
+
 	private check(): void {
 		if (this.tabs.size === 0) return;
 		this.boards.tick();
+		this.checkWorkspaces();
+	}
+
+	private checkWorkspaces(): void {
 		const sessions = new Set([...this.tabs].flatMap((tab) => (tab.scope.session ? [tab.scope.session.id] : [])));
 		// A slow session cannot delay another session or the next database tick. Per-session refreshes stay bounded.
 		for (const id of sessions) void this.workspaceChanged(id).catch(() => undefined);
@@ -276,6 +353,9 @@ export class TabHub {
 	closeAll(): void {
 		this.stopTimer?.();
 		this.stopTimer = undefined;
+		for (const off of this.workspaceSubscriptions.values()) off();
+		this.workspaceSubscriptions.clear();
+		this.profilerWatchers.clear();
 		for (const socket of this.sockets.clients) socket.terminate();
 		this.pending.clear();
 		this.boards.clear();
