@@ -1,0 +1,2 @@
+{"type":"host_call","callId":"c-5","runId":"run-7f3a","port":"gate.ask","payload":{"toolCallId":"toolu_03","name":"bash","input":{"command":"git push --force"},"kind":"dialog","reason":"force push needs approval"}}
+{"type":"host_call","callId":"c-6","runId":"run-7f3a","port":"gate.ask","payload":{"toolCallId":"toolu_04","name":"write","input":{"path":"a.txt"},"kind":"hook"}}

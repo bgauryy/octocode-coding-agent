@@ -37,7 +37,7 @@ describe("waiting on you: the ask tool", () => {
 		expect(first(tool.renderCall(args, tagged, open))).toMatch(/^<warning>◐ /);
 	});
 
-	it("shows answered ✓ in success, declined ✗ in error and interrupted ◼ in warning on the result, and the state light on the header", () => {
+	it("shows answered ✓ in success, declined ✗ in error and interrupted ◼ in the stopped tone on the result, and the state light on the header", () => {
 		const cases = [
 			{
 				details: { cancelled: false, answers: [{ question: "Keep it?", answer: "Yes", custom: false }] },
@@ -46,7 +46,8 @@ describe("waiting on you: the ask tool", () => {
 			},
 			{ details: { cancelled: true, answers: [] }, mark: "<error>✗", light: "<error>⊗" },
 			{ details: { cancelled: true, answers: [], reason: "unavailable" }, mark: "<error>✗", light: "<error>⊗" },
-			{ details: { cancelled: true, answers: [], reason: "aborted" }, mark: "<warning>◼", light: "<error>⊘" },
+			// Stopped is red like failed (`STATE_COLOR.stopped`); its own glyph ◼ tells it apart from a decline.
+			{ details: { cancelled: true, answers: [], reason: "aborted" }, mark: "<error>◼", light: "<error>⊘" },
 		];
 		for (const { details, mark, light } of cases) {
 			const context = row();
@@ -149,8 +150,8 @@ describe("agent rows", () => {
 			tagged,
 			working,
 		);
-		// Contract change (user request): a tool row is grey while it runs, green once its result returned.
-		expect(call(working)).toContain("<muted>⏺");
+		// A tool row draws the shared state light: green while it runs and once its result returned.
+		expect(call(working)).toContain("<success>⏺");
 		const asking = row({ isPartial: true, executionStarted: true });
 		renderAgentResult(
 			{ content, details: details({ status: "running", waiting: true }) },

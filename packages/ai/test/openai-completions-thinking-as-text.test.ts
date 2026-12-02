@@ -58,6 +58,7 @@ const compat = {
 	| "toolSchemaFlavor"
 	| "supportsTemperature"
 	| "supportsExplicitPromptCacheMode"
+	| "supportsPromptCacheKey"
 > & {
 	cacheControlFormat?: OpenAICompletionsCompat["cacheControlFormat"];
 	thinkingTokenBudgetField?: OpenAICompletionsCompat["thinkingTokenBudgetField"];

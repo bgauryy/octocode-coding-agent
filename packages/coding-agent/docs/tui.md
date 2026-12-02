@@ -239,4 +239,41 @@ Octocode marks who is working the same way everywhere: 🦑 is the main agent (y
 | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | No response to keys, Ctrl+C does nothing, 0% CPU, after VS Code stopped reading the terminal (window reload, detached terminal). Older Octocode versions wait on such a terminal forever; current ones keep running and repaint when it reads again. | Close the terminal tab or end the process, then run `octocode --continue` in the same folder to resume the conversation ([CLI](cli.md)). |
 
+## Rust terminal UI (opt-in)
+
+Octocode can draw the same session with a terminal UI written in Rust. The Node terminal UI described above stays the default; the Rust one runs only when you ask for it, and Octocode falls back to the Node one whenever the Rust one cannot run.
+
+```sh
+cargo build --release -p octocode-tui   # once, from an Octocode source checkout
+OCTOCODE_TUI=rust octocode
+```
+
+Octocode looks for the binary in the `target/release` and `target/debug` folders of the checkout it runs from. To use one built elsewhere, set `OCTOCODE_RUST_TUI_BIN` to its path; when that path does not exist, Octocode does not look anywhere else.
+
+Octocode starts the Node terminal UI instead, with one startup warning naming the reason (in its startup summary and `/warnings`), when:
+
+| Situation                                                              | What happens                                                                                                                          |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Windows                                                                | The Rust UI needs a Unix terminal                                                                                                     |
+| The binary is not found, or `OCTOCODE_RUST_TUI_BIN` names no file      | Build it, or set `OCTOCODE_RUST_TUI_BIN` to the binary                                                                                |
+| No model is available yet                                              | Sign in with the Node terminal UI first: sign-in screens are drawn there                                                              |
+| The binary does not start, or does not greet Octocode within 5 seconds | The session starts in the Node UI with nothing sent yet                                                                               |
+| The Rust UI crashes                                                    | Open questions close with their safe default, and the session goes on in the Node UI; a startup prompt already sent is not sent again |
+
+The session itself is the same: prompts, tools, permissions, queued messages, `/` commands and `!` commands run in Octocode, and the Rust UI only draws and sends what you type. Questions asked before the session starts (trusting the starting folder, first-time setup) use the Node screen; after that the Rust UI draws everything until it exits. It always uses the full screen: `--tui-mode regular` and `OCTOCODE_TUI_INLINE` do not apply. While it runs, Octocode's own console output goes to `octocode-console.log` in the agent folder instead of over the screen. On exit it prints the transcript or the resume command as `fullscreenExitOutput` says, then `To resume this session: …`.
+
+What the Rust UI does not draw, and what to use instead:
+
+| Not drawn                                                                                                     | Instead                                                                                          |
+| ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Sign-in and provider pages (`/providers`, `/login`, `/logout`), the model on/off page (`/models`)             | The Node terminal UI; `/model` picks a model in the Rust UI. The command says so when you run it |
+| `/share`, `/bug`, `/debug`                                                                                    | The Node terminal UI                                                                             |
+| The agents panel under the editor                                                                             | The footer counts running agents; `/agents` lists them and opens one                             |
+| Screens that are Node components (the `/backlog` board, the `/harness` picker, the `/mcp` manager, `/design`) | Their text and list forms                                                                        |
+| Inline images inside tmux or screen                                                                           | Run outside the multiplexer, or open the image file                                              |
+
+`/import` asks for its confirmation in the Rust UI and switches to the imported session; `/changelog` shows the entries as a report. Pages such as `/permissions`, `/memory`, `/trust` and `/guard` draw as pages. In `/settings`, settings with a structured value show it read-only; change one with `/settings set <key> <json>`.
+
+Rows and links highlight under the pointer and show their tooltips, except inside tmux, screen or zellij (they do not pass bare pointer movement on) and in screen-reader mode. With reduced motion, status lights hold still and the startup banner skips its reveal. The `terminal.rustTuiExtras` setting (off by default) adds what the Node UI does not have: right-click menus, middle click, the horizontal wheel, and sixel images when `OCTOCODE_IMAGE_PROTOCOL=sixel`. Turn it on in `/settings` or with `"terminal": { "rustTuiExtras": true }` ([settings](settings.md)).
+
 Other front ends: [web workspace](web-workspace.md), [remote](remote.md), [RPC](rpc.md), [ACP](acp.md), [local session API](session-api.md).

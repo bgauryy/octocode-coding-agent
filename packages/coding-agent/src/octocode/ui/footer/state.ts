@@ -39,6 +39,8 @@ export interface FooterState {
 	running?: boolean;
 	/** The session's activity light (`followSessionActivity`): working, waiting for the user, failed, or idle. */
 	activity?: Activity | undefined;
+	/** When `activity` last changed (ms since the epoch): the terminal client settles a done light from it. */
+	activitySince?: number | undefined;
 	/** Completed compaction entries across the session, including resumed history. */
 	compactions?: number;
 	cwd: string;

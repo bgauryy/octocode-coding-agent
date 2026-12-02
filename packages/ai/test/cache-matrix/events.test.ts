@@ -100,7 +100,7 @@ const STEPS: Record<string, (model: Model<any>) => Step> = {
 	}),
 	"aborted reply, then the user prompts again": (m) => ({
 		before: [user("one", 1)],
-		after: [user("one", 1), { ...assistant(m, 2, "partial"), stopReason: "aborted" } as Message, user("two", 3)],
+		after: [user("one", 1), { ...assistant(m, 2, "partial"), stopReason: "aborted" }, user("two", 3)],
 	}),
 	"thinking turn replayed with its signature": (m) => ({
 		before: [user("one", 1)],
@@ -125,7 +125,7 @@ const STEPS: Record<string, (model: Model<any>) => Step> = {
 					},
 					{ type: "text", text: "ok" },
 				],
-			} as Message,
+			},
 			user("two", 3),
 		],
 	}),

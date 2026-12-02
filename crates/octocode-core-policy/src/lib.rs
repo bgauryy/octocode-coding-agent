@@ -307,4 +307,232 @@ mod tests {
         assert!(!scrubbed.contains("supersecrettoken1234567890"));
         assert!(scrubbed.contains("[REDACTED]"));
     }
+
+    #[test]
+    fn host_gate_credential_early_start_and_git_state_parity() {
+        let base = tempdir().unwrap();
+        let ws = base.path().join("ws");
+        let outside = base.path().join("outside");
+        fs::create_dir_all(&ws).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+
+        let bypass_lease = RunCapabilityLease {
+            run_id: "r-host".to_owned(),
+            agent_id: "child-1".to_owned(),
+            cwd: ws.to_string_lossy().into_owned(),
+            read_only: false,
+            lean: false,
+            hooks: "off".to_owned(),
+            permission_mode: "full".to_owned(),
+            permission_grants: vec![],
+            local_research_preauthorized: true,
+            allowed_scratch_roots: vec![],
+            allowed_write_roots: vec![ws.to_string_lossy().into_owned()],
+        };
+
+        // 1. With host gate: bash, outside-workspace read/search, and credential paths -> AskHost
+        let mut hosted = GateJudge::new(bypass_lease.clone(), false).with_host_gate(true);
+        assert_eq!(
+            hosted.evaluate("read", &json!({ "path": "src/lib.rs" }), |_| None),
+            GateDecision::Allow
+        );
+        assert!(matches!(
+            hosted.evaluate("bash", &json!({ "command": "git status" }), |_| None),
+            GateDecision::AskHost { .. }
+        ));
+        assert!(matches!(
+            hosted.evaluate(
+                "read",
+                &json!({ "path": outside.join("notes.txt").to_string_lossy() }),
+                |_| None
+            ),
+            GateDecision::AskHost { .. }
+        ));
+        for cred in [
+            "auth.json",
+            "mcp-auth.json",
+            "models.json",
+            ".aws/credentials",
+            "~/.ssh/id_rsa",
+            ".netrc",
+            "~/.claude/.credentials.json",
+            "~/.codex/auth.json",
+        ] {
+            assert!(
+                matches!(
+                    hosted.evaluate("read", &json!({ "path": cred }), |_| None),
+                    GateDecision::AskHost { .. }
+                ),
+                "expected AskHost for {cred}"
+            );
+        }
+
+        // 2. can_early_start: true only for in-workspace non-credential literal paths
+        assert!(hosted.can_early_start("read", &json!({ "path": "src/lib.rs" }), true));
+        assert!(!hosted.can_early_start("read", &json!({ "path": "/etc/passwd" }), true));
+        assert!(!hosted.can_early_start("read", &json!({ "path": "~/.ssh/id_rsa" }), true));
+        assert!(!hosted.can_early_start("read", &json!({ "path": "~" }), true));
+        assert!(!hosted.can_early_start("read", &json!({ "path": "$HOME/file.txt" }), true));
+        assert!(!hosted.can_early_start("read", &json!({ "path": "auth.json" }), true));
+
+        // 3. Without host gate: credential paths NEVER allowed; outside-workspace blocked unless local_research_preauthorized
+        let mut standalone_no_preauth = GateJudge::new(
+            RunCapabilityLease {
+                local_research_preauthorized: false,
+                ..bypass_lease.clone()
+            },
+            false,
+        );
+        assert!(matches!(
+            standalone_no_preauth.evaluate("read", &json!({ "path": "~/.ssh/id_rsa" }), |_| None),
+            GateDecision::Deny { .. }
+        ));
+        assert!(matches!(
+            standalone_no_preauth.evaluate(
+                "read",
+                &json!({ "path": outside.join("notes.txt").to_string_lossy() }),
+                |_| None
+            ),
+            GateDecision::Deny { .. }
+        ));
+
+        // 4. Isolated writer allows local git ops past GitState, whereas shared-tree writer denies git mutations
+        let mut iso_standalone = GateJudge::new(bypass_lease.clone(), false);
+        assert_eq!(
+            iso_standalone.evaluate(
+                "bash",
+                &json!({ "command": "git add . && git commit -m 'wip'" }),
+                |_| None
+            ),
+            GateDecision::Allow
+        );
+        let mut shared_standalone = GateJudge::new(
+            RunCapabilityLease {
+                allowed_write_roots: vec![],
+                ..bypass_lease
+            },
+            false,
+        );
+        assert!(matches!(
+            shared_standalone.evaluate(
+                "bash",
+                &json!({ "command": "git add . && git commit -m 'wip'" }),
+                |_| None
+            ),
+            GateDecision::Deny {
+                step: GateStep::GitState,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn read_only_shell_blocks_wrappers_interpreters_redirects_git_overrides_and_home_writes() {
+        use crate::read_only::check_read_only_call;
+
+        let dir = tempdir().unwrap();
+        let blocked = [
+            "echo ok\nrm -rf src",
+            "/bin/rm foo.txt",
+            "./rm foo.txt",
+            "\\rm foo.txt",
+            "command rm foo.txt",
+            "env FOO=1 python3 -c 'open(\"a\",\"w\")'",
+            "nice -n 5 node -e 'fs.writeFileSync(\"a\",\"b\")'",
+            "nohup bash -c 'touch pwn'",
+            "echo a | xargs rm",
+            "gawk -i inplace '{print}' a.txt",
+            "awk 'BEGIN { system(\"touch x\") }'",
+            "echo hi | tee out.txt",
+            "touch src/new.ts",
+            "mkdir src/sub",
+            "mktemp -p . tmp.XXXX",
+            "ln -s a b",
+            "tar -xf archive.tar",
+            "unzip archive.zip",
+            "zip out.zip a.txt",
+            "curl -o out.bin https://example.com",
+            "curl -O https://example.com/a.tgz",
+            "wget https://example.com/a.tgz",
+            "sqlite3 app.db 'DELETE FROM t'",
+            "ssh user@example.com ls",
+            "scp a user@example.com:/tmp/a",
+            "rsync -a src/ dst/",
+            "gh pr merge 12",
+            "gh api repos/o/r/issues -f title=hi",
+            "echo secret &> leak.log",
+            "echo secret &>> leak.log",
+            "echo secret >| clobber.log",
+            "ls 2> err.log",
+            "git -C . checkout -b feat",
+            "git -c core.hooksPath=/tmp status",
+            "echo bad > ~/.zshrc",
+            "echo bad > $HOME/.bashrc",
+        ];
+        for cmd in blocked {
+            assert!(
+                check_read_only_call("bash", &json!({ "command": cmd }), dir.path(), &[]).is_some(),
+                "expected read-only shell refusal for: {cmd}"
+            );
+        }
+
+        let allowed = [
+            "ls -la 2>/dev/null",
+            "git -C . status 2>&1",
+            "command -v rg",
+            "mkdir -p /tmp/octo-ro-test",
+            "mktemp",
+            "tar -tf archive.tar",
+            "gh pr view 12",
+            "gh api repos/o/r/pulls",
+        ];
+        for cmd in allowed {
+            assert_eq!(
+                check_read_only_call("bash", &json!({ "command": cmd }), dir.path(), &[]),
+                None,
+                "expected read-only shell allow for: {cmd}"
+            );
+        }
+    }
+
+    #[test]
+    fn scrub_json_value_exempts_system_images_untouched_keys_and_signatures() {
+        use crate::scrubber::scrub_json_value;
+
+        let secret = "sk-ant-api03-abcdefghijklmnopqrstuvwx";
+        let record = json!({
+            "type": "message",
+            "systemBase": secret,
+            "systemMessage": { "text": secret },
+            "requestTrace": { "header": secret },
+            "message": {
+                "role": "assistant",
+                "thinkingSignature": secret,
+                "content": [
+                    { "type": "text", "text": format!("Leaked {secret}"), "thoughtSignature": secret },
+                    { "type": "image", "data": secret },
+                    { "$ref": secret }
+                ]
+            },
+            "sysObj": {
+                "role": "system",
+                "content": secret
+            }
+        });
+        let scrubbed = scrub_json_value(&record);
+        assert_eq!(scrubbed["systemBase"], secret);
+        assert_eq!(scrubbed["systemMessage"]["text"], secret);
+        assert_eq!(scrubbed["requestTrace"]["header"], secret);
+        assert_eq!(scrubbed["message"]["thinkingSignature"], secret);
+        assert_eq!(scrubbed["message"]["content"][0]["thoughtSignature"], secret);
+        assert_eq!(scrubbed["message"]["content"][1]["data"], secret);
+        assert_eq!(scrubbed["message"]["content"][2]["$ref"], secret);
+        assert_eq!(scrubbed["sysObj"]["content"], secret);
+        assert!(
+            scrubbed["message"]["content"][0]["text"]
+                .as_str()
+                .unwrap_or("")
+                .contains("[REDACTED]")
+        );
+    }
 }

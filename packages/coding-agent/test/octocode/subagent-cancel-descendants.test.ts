@@ -1,8 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
-import { expect, it, vi } from "vitest";
+import { beforeAll, expect, it, vi } from "vitest";
 import type * as NativeConfig from "../../src/config.ts";
 import type * as ProcessTable from "../../src/octocode/shared/process-table.ts";
+import { registerNativeDescendantsProvider } from "../../src/octocode/shared/process-descendants.ts";
 import { processAlive } from "../../src/octocode/shared/process.ts";
 import { runSubagent } from "../../src/octocode/subagents/process.ts";
 import { tmp } from "./helpers.ts";
@@ -24,6 +25,10 @@ vi.mock("../../src/octocode/shared/process-table.ts", async (original) => {
 		},
 	};
 });
+
+// The ancestry comes from the TypeScript process table this file samples: a built Rust addon would answer the
+// descendant lookup itself and bypass it. The TypeScript path must hold on its own.
+beforeAll(() => registerNativeDescendantsProvider(undefined));
 
 it.skipIf(process.platform === "win32").each(["abort", "natural", "abrupt"] as const)(
 	"%s: retains ownership of detached descendants until cleanup",

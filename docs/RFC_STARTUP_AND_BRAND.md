@@ -10,15 +10,15 @@ Octocode's first screen is about 40 rows of mixed status, repeated warnings and 
 
 ## Summary
 
-| Area | Decision |
-| --- | --- |
-| Brand | Name stays **Octocode**. A new two-row lowercase `octocode` wordmark with an octopus mark replaces `OCTOCODE AGENT`. Brand colours become theme tokens (`brandStart`, `brandMid`, `brandEnd`, `brandGlow`) in every terminal theme and in the web page. |
-| Startup | About 11 rows: wordmark, one identity line, backlog line, one status strip, one warnings summary with at most two critical warnings. Everything else behind `ctrl+o` and `/warnings`. |
-| States | Shapes stay `○ ⏺ ◐ ◉ ⊗ ⊘`. One colour per state on every surface: running green, needs-you yellow, failed and stopped red, idle and queued grey, done a settled green. Colours are short gradients, never a brightness pulse. |
-| Motion | Every interval comes from `MOTION`; the banner gets its own token; reduced motion and unfocused terminals are honoured everywhere. |
-| Notices | One mark per notice; consecutive notices share one gap. |
-| `/warnings` | One per-session warnings registry. `/warnings` opens a web page listing every warning with its fix; it prints the list in the terminal when no page opens. |
-| Opening | One open policy for files and URLs: in an IDE terminal, files open in the IDE at the line; URLs open in the default browser and are also printed as a clickable link, which VS Code opens in its built-in browser. Over remote VS Code, URLs reach the local editor. Elsewhere, the system default app; over SSH or headless, the address is printed. |
+| Area        | Decision                                                                                                                                                                                                                                                                                                                                              |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Brand       | Name stays **Octocode**. A new two-row lowercase `octocode` wordmark with an octopus mark replaces `OCTOCODE AGENT`. Brand colours become theme tokens (`brandStart`, `brandMid`, `brandEnd`, `brandGlow`) in every terminal theme and in the web page.                                                                                               |
+| Startup     | About 11 rows: wordmark, one identity line, backlog line, one status strip, one warnings summary with at most two critical warnings. Everything else behind `ctrl+o` and `/warnings`.                                                                                                                                                                 |
+| States      | Shapes stay `○ ⏺ ◐ ◉ ⊗ ⊘`. One colour per state on every surface: running green, needs-you yellow, failed and stopped red, idle and queued grey, done a settled green. Colours are short gradients, never a brightness pulse.                                                                                                                         |
+| Motion      | Every interval comes from `MOTION`; the banner gets its own token; reduced motion and unfocused terminals are honoured everywhere.                                                                                                                                                                                                                    |
+| Notices     | One mark per notice; consecutive notices share one gap.                                                                                                                                                                                                                                                                                               |
+| `/warnings` | One per-session warnings registry. `/warnings` opens a web page listing every warning with its fix; it prints the list in the terminal when no page opens.                                                                                                                                                                                            |
+| Opening     | One open policy for files and URLs: in an IDE terminal, files open in the IDE at the line; URLs open in the default browser and are also printed as a clickable link, which VS Code opens in its built-in browser. Over remote VS Code, URLs reach the local editor. Elsewhere, the system default app; over SSH or headless, the address is printed. |
 
 ```mermaid
 flowchart LR
@@ -35,25 +35,25 @@ flowchart LR
 
 The screen in the report shows, in order: banner (2 rows), the beta notice, a backlog line, the resource table (6 to 8 rows), a legend, two duplicate-skill lines and five notices, each after a blank line. Producers:
 
-| Block | Owner | Problem |
-| --- | --- | --- |
-| Beta notice | `octocode/ui/banner.ts` (`noticeLine`) | `BETA version ; please assign issues here`: stray `;`, wrong verb |
-| Resource table | `modes/interactive/interactive-mode/loaded-resources.ts`, `loaded-row.ts`, `discovery-rows.ts` | Duplicates mark the Skills row as needing action though nothing needs action |
-| Legend | `theme/page-kit.ts` `legend` | Explains marks on every start |
-| Duplicate skills | `core/discovery/context-view.ts` and `discovery-rows.ts` `startupWarnings` | The same fact three times (row, "58 duplicate", "1 duplicate") |
-| Notices | `modes/interactive/interactive-mode/display.ts` | Label `⚠ ▲` (state glyph plus tone mark); a blank line before every notice |
-| MCP failure | `packages/mcp/src/report.ts` | Repeats the MCP row's failure in 3 to 4 rows, after the first frame |
-| Ignored settings key | `core/settings-manager/ignored-keys.ts` | Flagged `web.workspaces`, a key the web page writes itself (fixed: the schema now lists it) |
-| Security, crash | `octocode/guard/registry.ts`, `interactive-mode/startup.ts` | The only actionable notices sit below routine ones |
+| Block                | Owner                                                                                          | Problem                                                                                     |
+| -------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Beta notice          | `octocode/ui/banner.ts` (`noticeLine`)                                                         | `BETA version ; please assign issues here`: stray `;`, wrong verb                           |
+| Resource table       | `modes/interactive/interactive-mode/loaded-resources.ts`, `loaded-row.ts`, `discovery-rows.ts` | Duplicates mark the Skills row as needing action though nothing needs action                |
+| Legend               | `theme/page-kit.ts` `legend`                                                                   | Explains marks on every start                                                               |
+| Duplicate skills     | `core/discovery/context-view.ts` and `discovery-rows.ts` `startupWarnings`                     | The same fact three times (row, "58 duplicate", "1 duplicate")                              |
+| Notices              | `modes/interactive/interactive-mode/display.ts`                                                | Label `⚠ ▲` (state glyph plus tone mark); a blank line before every notice                  |
+| MCP failure          | `packages/mcp/src/report.ts`                                                                   | Repeats the MCP row's failure in 3 to 4 rows, after the first frame                         |
+| Ignored settings key | `core/settings-manager/ignored-keys.ts`                                                        | Flagged `web.workspaces`, a key the web page writes itself (fixed: the schema now lists it) |
+| Security, crash      | `octocode/guard/registry.ts`, `interactive-mode/startup.ts`                                    | The only actionable notices sit below routine ones                                          |
 
 ### States and motion disagree across surfaces
 
-| State | Footer light | Tool rows | Agent rows | Phase line | Notice marks |
-| --- | --- | --- | --- | --- | --- |
-| running | green | grey | warning↔grey pulse | grey braille | accent |
-| needs you | yellow `◐` | yellow `◐` | yellow `◐` | accent `◇` | yellow `◇`, breathing |
-| done | grey `◉` | green `◉` | green `◉` | | green `✓`, glow |
-| stopped | red | red | red | | yellow |
+| State     | Footer light | Tool rows  | Agent rows         | Phase line   | Notice marks          |
+| --------- | ------------ | ---------- | ------------------ | ------------ | --------------------- |
+| running   | green        | grey       | warning↔grey pulse | grey braille | accent                |
+| needs you | yellow `◐`   | yellow `◐` | yellow `◐`         | accent `◇`   | yellow `◇`, breathing |
+| done      | grey `◉`     | green `◉`  | green `◉`          |              | green `✓`, glow       |
+| stopped   | red          | red        | red                |              | yellow                |
 
 Sources: `theme/status.ts` (`STATE_COLOR`, `LIGHT_COLOR`, `stateMark`), `octocode/render/motion.ts` (`TOOL_LIGHT_COLOR`), `octocode/team/panel/light.ts` (pulse), `octocode/ui/phase-line-view.ts` (own spinner).
 
@@ -77,15 +77,16 @@ Each source prints its warning once. Only warning- and error-level notices reach
 
 - **Tokens.** Add optional `brandStart`, `brandMid`, `brandEnd`, `brandGlow` to the theme schema (`theme/theme-schema.ts`, `theme-tokens.ts`) and to all seven theme files. Absent tokens fall back to `accent`, `borderAccent`, `mdLink`.
 
-  | Theme | start | mid | end | glow |
-  | --- | --- | --- | --- | --- |
-  | octocode-dark, dark | `#8B5CF6` | `#A855F7` | `#D8B4FE` | `#FAF5FF` |
-  | octocode-light, light | `#5B21B6` | `#6D28D9` | `#8B5CF6` | `#A78BFA` |
-  | octocode-colorblind | `#B0568A` | `#CC79A7` | `#E3A9C8` | `#F5DCEA` |
+  | Theme                     | start     | mid       | end       | glow      |
+  | ------------------------- | --------- | --------- | --------- | --------- |
+  | octocode-dark, dark       | `#8B5CF6` | `#A855F7` | `#D8B4FE` | `#FAF5FF` |
+  | octocode-light, light     | `#5B21B6` | `#6D28D9` | `#8B5CF6` | `#A78BFA` |
+  | octocode-colorblind       | `#B0568A` | `#CC79A7` | `#E3A9C8` | `#F5DCEA` |
   | octocode-colorblind-light | `#7A1F58` | `#A02C74` | `#C0548F` | `#D98AB5` |
-  | octocode-ansi | 5 | 13 | 13 | bold |
+  | octocode-ansi             | 5         | 13        | 13        | bold      |
 
   `themeRamp` reads only these tokens; the `PURPLE_*` constants go. Banner, working spinner and wordmark share the ramp.
+
 - **Wordmark.** Two rows of half-block art: an octopus mark and lowercase `octocode`, narrower than today's art. Narrow terminals get the plain name, as now.
 - **Identity line** (replaces the beta notice): `v<version> beta · <model> · <cwd> · report issues: <url>`, shortened by width.
 - **Web page.** The same four tokens become CSS variables in `packages/webview/src/styles`; the page's header uses the wordmark and the ramp.
@@ -114,14 +115,14 @@ Rules:
 
 ### 3. States, colours and motion
 
-| State | Glyph | Colour | Motion |
-| --- | --- | --- | --- |
-| idle, queued | `○` | `dim` | none |
-| running | `⏺` | green ramp (`success` → a brighter green) | the colour steps along the ramp at spinner cadence; reduced motion: solid `success` |
-| needs you | `◐` | `warning` | none |
-| done | `◉` | `success`, settling to a dimmer green over `MOTION.flashMs` | settle once |
-| failed | `⊗` | `error` | none |
-| stopped | `⊘` | `error` | none |
+| State        | Glyph | Colour                                                      | Motion                                                                              |
+| ------------ | ----- | ----------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| idle, queued | `○`   | `dim`                                                       | none                                                                                |
+| running      | `⏺`   | green ramp (`success` → a brighter green)                   | the colour steps along the ramp at spinner cadence; reduced motion: solid `success` |
+| needs you    | `◐`   | `warning`                                                   | none                                                                                |
+| done         | `◉`   | `success`, settling to a dimmer green over `MOTION.flashMs` | settle once                                                                         |
+| failed       | `⊗`   | `error`                                                     | none                                                                                |
+| stopped      | `⊘`   | `error`                                                     | none                                                                                |
 
 - One function owns a light's glyph and colour (`theme/status.ts`); footer, tool rows, agent rows, work rows, phase line and page badges call it. `TOOL_LIGHT_COLOR` and the agent-row pulse go.
 - `STATE_COLOR.stopped` becomes `error`; the phase line uses `LIGHT_GLYPH.waiting` in `warning`.
@@ -135,14 +136,28 @@ Rules:
 
   ```ts
   interface WarningEntry {
-    id: string;            // stable per cause, e.g. "mcp:browser", "settings:ignored:<file>"
-    source: "settings" | "skills" | "prompts" | "features" | "themes" | "mcp" | "security" | "crash" | "context" | "routing" | "terminal" | "notice";
-    severity: "error" | "warning" | "info";
-    title: string;
-    detail: string[];
-    fix?: { command?: string; url?: string };
-    firstSeen: number; lastSeen: number; count: number;
-    resolved?: boolean;
+  	id: string; // stable per cause, e.g. "mcp:browser", "settings:ignored:<file>"
+  	source:
+  		| "settings"
+  		| "skills"
+  		| "prompts"
+  		| "features"
+  		| "themes"
+  		| "mcp"
+  		| "security"
+  		| "crash"
+  		| "context"
+  		| "routing"
+  		| "terminal"
+  		| "notice";
+  	severity: "error" | "warning" | "info";
+  	title: string;
+  	detail: string[];
+  	fix?: { command?: string; url?: string };
+  	firstSeen: number;
+  	lastSeen: number;
+  	count: number;
+  	resolved?: boolean;
   }
   ```
 
@@ -157,20 +172,25 @@ One owner, `coding-agent/src/octocode/open/`, decides; `common/src/open-target.t
 
 ```ts
 type OpenKind = "file" | "url" | "auth";
-interface OpenRequest { target: string; kind: OpenKind; line?: number; column?: number }
+interface OpenRequest {
+	target: string;
+	kind: OpenKind;
+	line?: number;
+	column?: number;
+}
 type OpenOutcome =
-  | { via: "ide"; ide: string }
-  | { via: "system" | "app-window" | "editor" }
-  | { via: "printed"; notice: string };
-function planOpen(request: OpenRequest, host: OpenerHost): OpenPlan;   // pure
+	| { via: "ide"; ide: string }
+	| { via: "system" | "app-window" | "editor" }
+	| { via: "printed"; notice: string };
+function planOpen(request: OpenRequest, host: OpenerHost): OpenPlan; // pure
 function openTarget(request: OpenRequest, host?: OpenerHost): Promise<OpenOutcome>;
 ```
 
-| Target | VS Code, Cursor (local) | VS Code over remote | JetBrains terminal | Plain terminal | SSH or headless |
-| --- | --- | --- | --- | --- | --- |
-| file[:line] | IDE CLI `-r -g file:line` | remote CLI `-g` | `idea --line N path` when a known launcher is on PATH, else system | GUI CLI on PATH, else system app (never runs a script or app) | prompt editor |
-| local or remote URL | default browser, plus a printed clickable link (a click in VS Code opens its built-in browser) | remote CLI `--openExternal url` (opens on the local machine) | default browser | default browser (`/web`: `web.window`) | printed address |
-| sign-in (`auth`) | default browser | `--openExternal` | default browser | default browser | printed address |
+| Target              | VS Code, Cursor (local)                                                                        | VS Code over remote                                          | JetBrains terminal                                                 | Plain terminal                                                | SSH or headless |
+| ------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------ | ------------------------------------------------------------- | --------------- |
+| file[:line]         | IDE CLI `-r -g file:line`                                                                      | remote CLI `-g`                                              | `idea --line N path` when a known launcher is on PATH, else system | GUI CLI on PATH, else system app (never runs a script or app) | prompt editor   |
+| local or remote URL | default browser, plus a printed clickable link (a click in VS Code opens its built-in browser) | remote CLI `--openExternal url` (opens on the local machine) | default browser                                                    | default browser (`/web`: `web.window`)                        | printed address |
+| sign-in (`auth`)    | default browser                                                                                | `--openExternal`                                             | default browser                                                    | default browser                                               | printed address |
 
 - URL schemes: `http`, `https`, `mailto` only. Paths starting with `-` are refused.
 - `/web` and `/warnings` pass only the one-time door URL; a printed code is registered as a secret first, as today.
@@ -179,24 +199,24 @@ function openTarget(request: OpenRequest, host?: OpenerHost): Promise<OpenOutcom
 
 ## Alternatives considered
 
-| Option | Why not |
-| --- | --- |
-| Keep the table, only cut noise (~20 rows) | Still the densest part of the screen; the user asked for about 11 rows |
-| `⏺` for every state, colour only | Unreadable without colour; the user chose shapes with colour |
+| Option                                                         | Why not                                                                         |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Keep the table, only cut noise (~20 rows)                      | Still the densest part of the screen; the user asked for about 11 rows          |
+| `⏺` for every state, colour only                               | Unreadable without colour; the user chose shapes with colour                    |
 | VS Code bridge extension to open pages in the built-in browser | Install step and a second codebase; a printed link does the same with one click |
-| Warnings page from the activity feed | Feed drops repeats, keeps 50 entries and has no fix field |
+| Warnings page from the activity feed                           | Feed drops repeats, keeps 50 entries and has no fix field                       |
 
 ## Rollout
 
 Independent workstreams, each with its own files:
 
-| Workstream | Files | Depends on |
-| --- | --- | --- |
-| Brand tokens, wordmark, identity line, web tokens | `theme/*.json`, `theme/theme-schema.ts`, `theme-tokens.ts`, `octocode/ui/banner.ts`, `octocode/ui/chrome.ts`, `octocode/ui/backlog-status.ts`, `packages/webview/src/styles/` | |
-| States, colours, motion | `packages/tui/src/tokens/`, `theme/status.ts`, `octocode/render/motion.ts`, `octocode/team/panel/`, `octocode/ui/phase-line-view.ts`, `octocode/ui/terminal-title.ts`, ask dialog marks | |
-| Warnings registry and `/warnings` | `packages/contracts/src/warnings.ts`, `daemon-access.ts`, `core/application/`, `packages/webview/src/app/live/`, `octocode/workspace/command.ts`, `octocode/remote/register.ts`, `octocode/web-daemon/open.ts` (view union) | |
-| Compact startup and notices | `interactive-mode/loaded-resources.ts`, `loaded-row.ts`, `discovery-rows.ts`, `startup.ts`, `display.ts`, `session-ui.ts`, `packages/mcp/src/report.ts`, `octocode/guard/` notice | Warnings registry |
-| Open policy | `octocode/open/`, `reference-*.ts`, `tui-renderer.ts`, `editor-diff.ts`, `octocode/browser/`, `web-daemon/open.ts`, `launcher.ts`, login dialogs, MCP `openUrl` | Warnings registry (shares `open.ts`) |
+| Workstream                                        | Files                                                                                                                                                                                                                       | Depends on                           |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| Brand tokens, wordmark, identity line, web tokens | `theme/*.json`, `theme/theme-schema.ts`, `theme-tokens.ts`, `octocode/ui/banner.ts`, `octocode/ui/chrome.ts`, `octocode/ui/backlog-status.ts`, `packages/webview/src/styles/`                                               |                                      |
+| States, colours, motion                           | `packages/tui/src/tokens/`, `theme/status.ts`, `octocode/render/motion.ts`, `octocode/team/panel/`, `octocode/ui/phase-line-view.ts`, `octocode/ui/terminal-title.ts`, ask dialog marks                                     |                                      |
+| Warnings registry and `/warnings`                 | `packages/contracts/src/warnings.ts`, `daemon-access.ts`, `core/application/`, `packages/webview/src/app/live/`, `octocode/workspace/command.ts`, `octocode/remote/register.ts`, `octocode/web-daemon/open.ts` (view union) |                                      |
+| Compact startup and notices                       | `interactive-mode/loaded-resources.ts`, `loaded-row.ts`, `discovery-rows.ts`, `startup.ts`, `display.ts`, `session-ui.ts`, `packages/mcp/src/report.ts`, `octocode/guard/` notice                                           | Warnings registry                    |
+| Open policy                                       | `octocode/open/`, `reference-*.ts`, `tui-renderer.ts`, `editor-diff.ts`, `octocode/browser/`, `web-daemon/open.ts`, `launcher.ts`, login dialogs, MCP `openUrl`                                                             | Warnings registry (shares `open.ts`) |
 
 ## Verification
 

@@ -5,7 +5,7 @@ import type { FeatureSetup, FeatureContext } from "../../core/features/index.ts"
 import type { Permission } from "../permission/ask.ts";
 import { type Subcommand, notify } from "../shared/commands.ts";
 import { timedTool } from "../render/rows.ts";
-import { modelLookup, settleWithin } from "../shared/util.ts";
+import { settleWithin } from "../shared/util.ts";
 import { UserQuestions } from "../team/asks.ts";
 import { runningWorkOf } from "../shared/running-work.ts";
 import { liveAgentsOf } from "../shared/team-spend.ts";
@@ -20,6 +20,7 @@ import { ReportQueue } from "./handoff.ts";
 import { heldReports, ReportGroups } from "./report-groups.ts";
 import { LateReports } from "./late.ts";
 import { Lingering } from "./linger.ts";
+import { createLingeringReviver } from "./linger-revive.ts";
 import { GraphWake } from "./graph-wake.ts";
 import { GraphWatch, linkedWhileWorking } from "./graph-watch.ts";
 import { ChainQueue } from "./chain.ts";
@@ -28,9 +29,8 @@ import { AGENT_CHAIN_CHANNEL, BACKLOG_ENDED_CHANNEL, type BacklogEnded } from ".
 import { GRAPH_NOTICE_TYPE } from "../shared/messages.ts";
 import { boardFollower, gateHost } from "./gate-host.ts";
 import { type Backlog, openBacklog } from "../backlog/context.ts";
-import { runSubagent } from "./process.ts";
 import { SUBAGENT_STOP_GRACE_MS } from "./process/outcome.ts";
-import { buildRouteArgs, type ChildSession, childSession } from "./process/session.ts";
+import type { ChildSession } from "./process/session.ts";
 import type { AgentProfile } from "./profiles.ts";
 import type { RelayHost } from "./relay.ts";
 import { registerAgentMessageRenderer, renderAgentCall, renderAgentResult } from "./render.ts";
@@ -44,17 +44,13 @@ import { discardByAgent, type MergeResult, mergeChild } from "./merge-child.ts";
 import type { Handoff } from "../team/tools/hand.ts";
 import { type ChildContext, contextOf, handItemWhenReady } from "./hand-item.ts";
 import { HandedItems, servedItems } from "./handed-items.ts";
-import { Isolation } from "./isolation.ts";
-import { createChildFinish } from "./run-finish.ts";
 import { CHILD_EXPOSURE_EVENT, type ChildExposure } from "../permission/provenance/exposure.ts";
 import { PERMISSION_STOP } from "./report-text.ts";
-import { startBackground } from "./run-execution.ts";
 import { messageResumer } from "./message-resume.ts";
 import { spawnAgent } from "./spawn.ts";
 import { taskParams } from "./task-fields.ts";
-import { startGate } from "./rate-gate.ts";
 import type { SpawnEnv } from "./spawn-env.ts";
-import { recordRun, runDetails, tracker } from "./tracking.ts";
+import { recordRun } from "./tracking.ts";
 import type { QaReviewer } from "../backlog/qa-gate.ts";
 import { qaReviewer } from "./qa-review.ts";
 
@@ -205,49 +201,23 @@ export function registerAgentTool(api: FeatureSetup, options: AgentToolOptions):
 	/** The caller's signal joined with the one a permission change or shutdown aborts. */
 	const withLaunch = (signal?: AbortSignal) =>
 		signal ? AbortSignal.any([signal, launching.signal]) : launching.signal;
+	const relayHost = (ctx: Pick<FeatureContext, "hasUI" | "ui">): RelayHost => ({
+		permission,
+		exposure: (child, exposed) => api.channels.emit(CHILD_EXPOSURE_EVENT, { child, exposed } satisfies ChildExposure),
+		vouch: (id, secret) => team.vouch(id, secret),
+		awaitingApproval: (id, waiting) => team.awaitingApproval(id, waiting),
+		tell: (notice) => runs.graph?.tell(notice),
+		output: (id, at) => team.approvals.noteOutput(id, at),
+		idleWait: (id, text) => team.approvals.noteIdleWait(id, text),
+		budgets,
+		...(ctx.hasUI ? { ui: ctx.ui } : {}),
+	});
 	// Finished background runs still reachable (OCTOCODE_SUBAGENT_LINGER_SECONDS): a message resumes their saved conversation.
-	const lingering = new Lingering(
+	const lingering: Lingering = new Lingering(
 		runs,
 		permission,
 		withLaunch,
-		(run, ctx, { text, message }) => {
-			const session = childSession(run.identity);
-			const details = runDetails(run, session);
-			const generation = runs.session;
-			runs.live.set(run.identity.id, details);
-			const tracking = tracker(run.identity, details, modelLookup(ctx), ctx);
-			const args = buildRouteArgs(run.profile, run.route, session, run.identity.mcpNamed);
-			const host = relayHost(ctx);
-			const onProgress = tracking(undefined);
-			const child = { task: message, args, cwd: ctx.cwd, profile: run.profile, identity: run.identity, host };
-			const launch = (signal: AbortSignal) =>
-				record(
-					run,
-					details,
-					session,
-					tracking.withScreenshots(
-						startGate.wait(run.route, signal).then(() => runSubagent({ ...child, signal, onProgress })),
-					),
-				);
-			const finish = createChildFinish({
-				ctx,
-				runs,
-				run,
-				isolation: new Isolation(run.identity.id, run.identity.item),
-				current: () => generation === runs.session,
-				isBackground: () => true,
-			});
-			startBackground(
-				runs,
-				run,
-				details,
-				text,
-				launch,
-				finish,
-				ctx.sessionManager.getSessionId(),
-				lingering.window(run, ctx),
-			);
-		},
+		createLingeringReviver({ runs, record, relayHost, getLingering: () => lingering }),
 		getProfiles,
 	);
 	const late = new LateReports(runs);
@@ -264,17 +234,6 @@ export function registerAgentTool(api: FeatureSetup, options: AgentToolOptions):
 		runs.graph?.stopping(background.keys());
 		await stopRuns(reason === "reload" ? "the /reload" : "session shutdown");
 	};
-	const relayHost = (ctx: Pick<FeatureContext, "hasUI" | "ui">): RelayHost => ({
-		permission,
-		exposure: (child, exposed) => api.channels.emit(CHILD_EXPOSURE_EVENT, { child, exposed } satisfies ChildExposure),
-		vouch: (id, secret) => team.vouch(id, secret),
-		awaitingApproval: (id, waiting) => team.awaitingApproval(id, waiting),
-		tell: (notice) => runs.graph?.tell(notice),
-		output: (id, at) => team.approvals.noteOutput(id, at),
-		idleWait: (id, text) => team.approvals.noteIdleWait(id, text),
-		budgets,
-		...(ctx.hasUI ? { ui: ctx.ui } : {}),
-	});
 	permission.onRevoke(() => {
 		cancelLaunches();
 		void stopRuns(PERMISSION_STOP);
@@ -314,7 +273,7 @@ export function registerAgentTool(api: FeatureSetup, options: AgentToolOptions):
 	});
 	// Worktrees left by a dead process save their changes to the agent's ref before removal.
 	api.bus.on("session_start", async (event, ctx) => {
-		defaultSubagentRouter().setConfiguredMode(api.settings.get().subagents?.engine);
+		defaultSubagentRouter().configureSession(api.settings.get().subagents?.engine, () => api.settings.get());
 		const forked = event.reason === "fork" ? forkNote(ctx.sessionManager.getEntries()) : undefined;
 		const tell = (content: string) =>
 			api.session.sendMessage({ customType: FORK_NOTE_TYPE, content, display: false }, NOTE_SEND);

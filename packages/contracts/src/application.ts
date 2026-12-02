@@ -7,10 +7,16 @@ import {
 	type ApplicationAssetInput,
 	type ApplicationAssetPayload,
 } from "./content.ts";
+import { u64 } from "./integer-bounds.ts";
 import { ApplicationActivitySchema, type ApplicationActivity } from "./application-activity.ts";
 export { ApplicationActivitySchema, type ApplicationActivity } from "./application-activity.ts";
 import { AwaitingSchema } from "./application-awaiting.ts";
-import { ApplicationPhaseSchema, SessionStatusEventSchema, SessionStatusSchema } from "./application-phase.ts";
+import {
+	ApplicationPhaseSchema,
+	RunSettledEventSchema,
+	SessionStatusEventSchema,
+	sessionStatusSnapshotFields,
+} from "./application-phase.ts";
 import { ReplySchema } from "./question.ts";
 import type { WarningsSnapshot } from "./warnings.ts";
 import { ApplicationToolProgressSchema } from "./tool-progress.ts";
@@ -112,7 +118,7 @@ export interface ApplicationPort {
 }
 
 /** Where an item first appeared among the session's messages and tools, so a snapshot keeps their interleaving. */
-const OrderSchema = Type.Optional(Type.Integer({ minimum: 0 }));
+const OrderSchema = Type.Optional(u64());
 
 const MessageSchema = Type.Object({
 	id: Type.String(),
@@ -240,11 +246,7 @@ export const ApplicationEventSchema = Type.Union([
 		...toolData,
 	}),
 	Type.Object({ type: Type.Literal("run.started"), runId: Type.String() }),
-	Type.Object({
-		type: Type.Literal("run.settled"),
-		runId: Type.String(),
-		aborted: Type.Boolean(),
-	}),
+	RunSettledEventSchema,
 	Type.Object({
 		type: Type.Literal("queue.changed"),
 		steering: Type.Array(Type.String()),
@@ -274,17 +276,14 @@ export const ApplicationEventSchema = Type.Union([
 export const ApplicationCursorSchema = Type.Object({
 	sessionId: Type.String(),
 	epoch: Type.String(),
-	sequence: Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),
+	sequence: u64(),
 });
 export const ApplicationSnapshotSchema = Type.Object({
 	...activityState,
 	model: Type.Optional(ApplicationModelSchema),
 	errors: Type.Optional(Type.Array(ApplicationErrorSchema)),
 	tools: Type.Optional(Type.Array(ApplicationToolSchema)),
-	status: Type.Optional(SessionStatusSchema),
-	statusDetail: Type.Optional(Type.String()),
-	/** When `status` ends on its own (ms since the epoch): a retry's start. */
-	statusUntil: Type.Optional(Type.Number()),
+	...sessionStatusSnapshotFields,
 	awaiting: Type.Optional(AwaitingSchema),
 	/** Absent until the host publishes one (an older host never does). */
 	phase: Type.Optional(ApplicationPhaseSchema),

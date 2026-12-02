@@ -213,11 +213,8 @@ describe("session attach endpoint", () => {
 		expect(watch.state?.busy).toBe(true);
 		expect(watch.state?.activity.tone).toBe("working");
 		// Zero browser tabs connected -> ApplicationFrameStream stays at 0 sinks and 0 replay frames!
-		const internal = service as unknown as {
-			stream: { open: boolean };
-			replay: { frames: unknown[] };
-		};
+		const internal = service as unknown as { stream: { open: boolean; replay: { frames: unknown[] } } };
 		expect(internal.stream.open).toBe(false);
-		expect(internal.replay.frames).toEqual([]);
+		expect(internal.stream.replay.frames).toEqual([]);
 	});
 });

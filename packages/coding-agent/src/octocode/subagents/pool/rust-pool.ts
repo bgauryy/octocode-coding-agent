@@ -1,130 +1,92 @@
-import type { ChildProcessWithoutNullStreams } from "node:child_process";
-import type { Usage } from "@octocodeai/octocode-ai";
 import { sharedClock } from "@octocodeai/octocode-common/clock";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
-import { registerNativeFileLister } from "@octocodeai/octocode-common/tui-compat";
-import { isRustCoreNapiAvailable, loadRustCoreNapi, type NapiPoolHandle } from "../../../core/rust-core/napi-bridge.ts";
-import { hasRustCoreBinary, resolveRustCoreBinary } from "../../../core/rust-core/binary.ts";
-import { registerNativeDescendantsProvider } from "../../shared/process-descendants.ts";
+import { HostPortRegistry, HostRunScope } from "../../../core/rust-core/host-ports.ts";
+import {
+	isRustCoreNapiAvailable,
+	type NapiPoolHandle,
+	requireRustCoreNapi,
+} from "../../../core/rust-core/napi-bridge.ts";
+import "./native-hooks.ts";
 import { emptyUsage } from "../../shared/util.ts";
+import { DEFAULT_MAX_REQUESTS, RequestBudget } from "../budget.ts";
 import { DEFAULT_MAX_POOL_SUBAGENTS } from "../concurrency.ts";
-import { noAnswerError, type SubagentOutcome, USER_STOP } from "../process/outcome.ts";
+import { type SubagentOutcome, USER_STOP } from "../process/outcome.ts";
 import type { ChildRun } from "../process/run-phase.ts";
 import { childSession } from "../process/session.ts";
-import { ChildGateBridge } from "./gate-bridge.ts";
-import { handlePoolGateAsk } from "./rust-pool-gate.ts";
-import { closePoolSubprocess, spawnPoolSubprocess, tickPoolWatchdog } from "./rust-pool-subprocess.ts";
+import { HostedRuns, type HostedStart, mirrorTranscript } from "./hosted-run.ts";
+import { hostedRunInputs } from "./run-limits.ts";
+import { type ActivePoolRun, applyProgressFrame, settleRunFrame } from "./rust-pool-frames.ts";
+import { routeHostFrame } from "./rust-pool-host.ts";
 import {
-	asReportStatus,
+	type PoolCommandFrame,
 	type PoolEventFrame,
 	type RustPoolExecutorOptions,
 	type SubagentExecutor,
-	toUsage,
 } from "./rust-pool-types.ts";
-
-// Use the Rust process-table lister for descendant lookups when the addon is loaded.
-registerNativeDescendantsProvider(async (pid) => {
-	const rows = await loadRustCoreNapi()?.listProcessDescendants(pid);
-	return rows?.map(({ started, ...rest }) => ({
-		...rest,
-		started: typeof started === "number" ? String(Math.trunc(started)) : undefined,
-	}));
-});
-// Use the Rust parallel walker for TUI @ file-index fallback when the addon is loaded.
-registerNativeFileLister(async (root, maxEntries) => loadRustCoreNapi()?.listWorkspaceFiles(root, maxEntries));
+import { tickPoolWatchdog } from "./rust-pool-watchdog.ts";
 
 /** How often active pooled runs are checked against their idle deadline. */
 const POOL_WATCHDOG_INTERVAL_MS = 5_000;
 
-interface ActivePoolRun {
-	readonly run: ChildRun;
-	readonly bridge: ChildGateBridge;
-	usage: Usage;
-	responded: boolean;
-	working: boolean;
-	lastActivityAt: number;
-	stalling?: boolean;
-	resolve: (outcome: SubagentOutcome) => void;
-	reject: (error: Error) => void;
-	cleanupAbort: () => void;
-}
-
 /**
- * Warm multiplexed Rust subagent pool executor (`octocode-core pool`), running `1..=256`
- * concurrent subagents in a single Rust process (`< 25 MB` baseline RSS + `< 4 KiB` per active run).
+ * The Rust runtime's subagent pool (the in-process addon), running `1..=256` concurrent subagents. Every run is served
+ * by a run host: the child's real session, which runs its tools, hooks, permission pipeline and MCP servers and sends
+ * its model requests. The runtime owns the loop, limits and the child's session file.
  */
 export class RustPoolExecutor implements SubagentExecutor {
 	readonly kind = "rust-pool" as const;
-	readonly #binaryPath: string | undefined;
-	readonly #env: NodeJS.ProcessEnv;
 	readonly #maxConcurrency: number;
 	readonly #shellConcurrency: number | undefined;
-	readonly #resolveRunInputs: RustPoolExecutorOptions["resolveRunInputs"];
-	readonly #executeHostTool: RustPoolExecutorOptions["executeHostTool"];
-	readonly #planModeRefusal: RustPoolExecutorOptions["planModeRefusal"];
-	readonly #hostGate: RustPoolExecutorOptions["hostGate"];
+	readonly #runInputs: NonNullable<RustPoolExecutorOptions["runInputs"]>;
+	readonly #runHostParent: RustPoolExecutorOptions["runHostParent"];
+	readonly #hostPorts: HostPortRegistry;
+	#hostedRuns: HostedRuns | undefined;
+	readonly #hostRuns = new HostRunScope(); // this executor's run contexts only
 	readonly #active = new Map<string, ActivePoolRun>();
-	#proc: ChildProcessWithoutNullStreams | undefined;
-	/** In-process addon pool; used instead of the CLI subprocess unless `binaryPath` is explicit. */
 	#napi: NapiPoolHandle | undefined;
-	#poolPid: number | undefined;
-	#readyPromise: Promise<number> | undefined;
 	#stopWatchdog: (() => void) | undefined;
 	#seq = 0;
 
-	constructor(options: RustPoolExecutorOptions = {}) {
-		this.#env = options.env ?? process.env;
-		this.#binaryPath = options.binaryPath;
+	constructor(options: RustPoolExecutorOptions) {
 		this.#maxConcurrency = options.maxConcurrency ?? DEFAULT_MAX_POOL_SUBAGENTS;
 		this.#shellConcurrency = options.shellConcurrency;
-		this.#resolveRunInputs = options.resolveRunInputs;
-		this.#executeHostTool = options.executeHostTool;
-		this.#planModeRefusal = options.planModeRefusal;
-		this.#hostGate = options.hostGate;
+		this.#runInputs = options.runInputs ?? ((run, model) => hostedRunInputs(run, model, undefined));
+		this.#runHostParent = options.runHostParent;
+		// A pool serves its own ports: another pool of the process must not share them.
+		this.#hostPorts = options.hostPorts ?? new HostPortRegistry();
 	}
 
+	/** Whether the addon is built and loads. Without it no subagent can run in the pool. */
 	available(): boolean {
-		if (!this.#resolveRunInputs) return false;
-		if (this.#binaryPath) return true;
-		if (isRustCoreNapiAvailable()) return true;
-		return hasRustCoreBinary(this.#env);
+		return isRustCoreNapiAvailable();
 	}
 
 	async execute(run: ChildRun): Promise<SubagentOutcome> {
-		if (!this.#resolveRunInputs) {
-			throw new Error("RustPoolExecutor requires `resolveRunInputs` to supply model endpoint credentials.");
-		}
-		const inputs = await this.#resolveRunInputs(run);
-		if (!inputs) {
-			throw new Error(`RustPoolExecutor could not resolve model endpoint inputs for subagent ${run.identity.id}.`);
-		}
-
-		const pid = await this.#ensurePoolReady();
-		run.onSpawn?.(pid);
-		if (run.signal?.aborted) {
-			run.exited?.();
-			throw new Error("Subagent cancelled");
-		}
-		if (run.ready) {
-			await run.ready();
-			if (run.signal?.aborted) {
-				run.exited?.();
-				throw new Error("Subagent cancelled");
-			}
-		}
-
+		this.#ensurePoolReady();
 		this.#seq += 1;
 		const runId = `${run.identity.runId ?? run.identity.id}-${this.#seq}`;
-		const effectiveCwd = run.identity.isolation?.cwd ?? run.cwd;
-		const bridge = new ChildGateBridge({
-			cwd: effectiveCwd,
-			identity: run.identity,
-			profile: run.profile,
-			host: run.host,
-			...(this.#planModeRefusal ? { planModeRefusal: (call) => this.#planModeRefusal?.(run, call) } : {}),
-			...(this.#hostGate ? { hostGate: (call) => this.#hostGate?.(run, call) } : {}),
-		});
 		const sessionTarget = childSession(run.identity);
+		// Host calls for this run execute in the async context the run started in.
+		this.#hostRuns.begin(runId);
+		const release = async (): Promise<void> => {
+			await this.#endRun(runId);
+			run.exited?.();
+		};
+		let hosted: HostedStart;
+		try {
+			hosted = await this.#hostedRunsOf().open(run, runId, sessionTarget, (model) => this.#runInputs(run, model));
+		} catch (error) {
+			await release();
+			throw error;
+		}
+		run.onSpawn?.(process.pid);
+		try {
+			if (!run.signal?.aborted && run.ready) await run.ready();
+			if (run.signal?.aborted) throw new Error("Subagent cancelled");
+		} catch (error) {
+			await release();
+			throw error;
+		}
 
 		return new Promise<SubagentOutcome>((resolve, reject) => {
 			const onAbort = () => {
@@ -141,9 +103,21 @@ export class RustPoolExecutor implements SubagentExecutor {
 			};
 			run.signal?.addEventListener("abort", onAbort, { once: true });
 
+			// A pooled run cannot ask its parent, and the loop stops itself at the hard limit: only the steer is the budget's.
+			const soft = run.identity.maxRequests ?? run.profile?.maxRequests ?? DEFAULT_MAX_REQUESTS;
+			const budget = new RequestBudget(
+				soft,
+				(message) => void this.steer(runId, message),
+				() => {},
+				0,
+				{ canAsk: false },
+			);
 			const activeEntry: ActivePoolRun = {
 				run,
-				bridge,
+				cost: hosted.cost,
+				budget,
+				replies: 0,
+				toolsSinceReply: false,
 				usage: emptyUsage(),
 				responded: false,
 				working: true,
@@ -151,139 +125,98 @@ export class RustPoolExecutor implements SubagentExecutor {
 				resolve,
 				reject,
 				cleanupAbort: () => run.signal?.removeEventListener("abort", onAbort),
+				release: () => void this.#endRun(runId),
 			};
 			this.#active.set(runId, activeEntry);
 			this.#ensureWatchdog();
 			run.working?.(() => this.#active.get(runId)?.working ?? false);
-
-			const started = this.#send({
-				type: "start_run",
-				run: {
-					runId,
-					lease: bridge.lease,
-					systemPrompt: inputs.systemPrompt,
-					initialMessages: [{ role: "user", content: run.task }],
-					tools: inputs.tools ?? [],
-					endpoint: inputs.endpoint,
-					maxRequests: inputs.maxRequests ?? 160,
-					sessionDir: sessionTarget.dir,
-					sessionId: sessionTarget.id,
-					...(run.identity.goal ? { goal: run.identity.goal } : {}),
-				},
-			});
+			const started = this.#send({ type: "start_run", run: hosted.request });
 			if (!started) {
 				this.#active.delete(runId);
+				void this.#endRun(runId);
 				activeEntry.cleanupAbort();
-				bridge.close();
 				this.#stopWatchdogIfIdle();
 				reject(new Error("Rust agent pool is not running."));
 			}
 		});
 	}
 
+	#hostedRunsOf(): HostedRuns {
+		return (this.#hostedRuns ??= new HostedRuns(this.#hostPorts, this.#runHostParent));
+	}
+
+	/** Ends the host call context of a run and releases its run host. */
+	async #endRun(runId: string): Promise<void> {
+		this.#hostRuns.end(runId);
+		await this.#hostedRuns?.close(runId);
+	}
+
+	/**
+	 * Queues `content` for the next request of pooled run `runId`. A run that is unknown or has settled ignores it (the
+	 * pool answers nothing); false when the pool is not running.
+	 */
+	steer(runId: string, content: string): boolean {
+		return this.#send({ type: "steer", runId, content } satisfies PoolCommandFrame);
+	}
+
+	/** Queues `content` as a follow-up: another turn once pooled run `runId` would otherwise settle. */
+	followUp(runId: string, content: string): boolean {
+		return this.#send({ type: "follow_up", runId, content } satisfies PoolCommandFrame);
+	}
+
 	async close(): Promise<void> {
+		const hosted = this.#hostedRuns;
+		this.#hostedRuns = undefined;
+		await hosted?.dispose();
 		const napi = this.#napi;
-		if (napi) {
-			this.#napi = undefined;
-			this.#readyPromise = undefined;
-			this.#poolPid = undefined;
-			// The event loop sees `null` after shutdown and settles any still-active runs.
-			napi.shutdown();
-			return;
-		}
-		const proc = this.#proc;
-		if (!proc) return;
-		this.#proc = undefined;
-		this.#readyPromise = undefined;
-		this.#poolPid = undefined;
-		await closePoolSubprocess(proc);
+		if (!napi) return;
+		this.#napi = undefined;
+		// The event loop sees `null` after shutdown and settles any still-active runs.
+		napi.shutdown();
 	}
 
-	#ensurePoolReady(): Promise<number> {
-		if ((this.#proc || this.#napi) && this.#poolPid !== undefined) {
-			return Promise.resolve(this.#poolPid);
-		}
-		if (this.#readyPromise) return this.#readyPromise;
-
-		const addon = this.#binaryPath ? undefined : loadRustCoreNapi();
-		if (addon) {
-			const handle = new addon.NapiPoolHandle(this.#maxConcurrency, this.#shellConcurrency ?? null);
-			this.#napi = handle;
-			// The addon shares this process: its pid is ours, and there is no startup handshake.
-			this.#poolPid = process.pid;
-			void this.#driveNapiEvents(handle);
-			return Promise.resolve(process.pid);
-		}
-
-		const bin = this.#binaryPath ?? resolveRustCoreBinary(this.#env);
-		if (!bin) {
-			return Promise.reject(new Error("Compiled `octocode-core` binary not found."));
-		}
-
-		const spawned = spawnPoolSubprocess({
-			bin,
-			maxConcurrency: this.#maxConcurrency,
-			shellConcurrency: this.#shellConcurrency,
-			env: this.#env,
-			onFrame: (frame) => this.#handleFrame(frame),
-			onStartupFailed: (proc) => {
-				if (this.#proc === proc) {
-					this.#proc = undefined;
-					this.#poolPid = undefined;
-					this.#readyPromise = undefined;
-				}
-			},
-			onClose: (proc, code) => {
-				if (this.#proc === proc) {
-					this.#proc = undefined;
-					this.#poolPid = undefined;
-					this.#readyPromise = undefined;
-				}
-				this.#rejectActiveRuns(new Error(`octocode-core pool exited unexpectedly (code=${code ?? "null"})`));
-			},
-		});
-		this.#proc = spawned.proc;
-		this.#readyPromise = spawned.ready.then((pid) => {
-			this.#poolPid = pid;
-			return pid;
-		});
-		return this.#readyPromise;
+	/** Starts the addon's pool on first use; throws `RustRuntimeMissingError` when the addon is not built. */
+	#ensurePoolReady(): void {
+		if (this.#napi) return;
+		const addon = requireRustCoreNapi();
+		const handle = new addon.NapiPoolHandle(this.#maxConcurrency, this.#shellConcurrency ?? null);
+		this.#napi = handle;
+		this.#attachNapiEvents(handle);
 	}
 
-	/** Awaits addon events without polling until the pool shuts down, then settles runs still active. */
-	async #driveNapiEvents(handle: NapiPoolHandle): Promise<void> {
-		let failure: Error | undefined;
-		try {
-			for (;;) {
-				const line = await handle.nextEvent();
-				if (line === null) break;
-				let frame: PoolEventFrame;
-				try {
-					frame = JSON.parse(line) as PoolEventFrame;
-				} catch {
-					continue;
-				}
-				this.#handleFrame(frame);
+	/** Receives addon events through its threadsafe callback (no polling); settles runs still active at shutdown. */
+	#attachNapiEvents(handle: NapiPoolHandle): void {
+		const closed = (failure?: Error): void => {
+			if (this.#napi === handle) this.#napi = undefined;
+			this.#rejectActiveRuns(failure ?? new Error("Rust agent pool shut down."));
+		};
+		handle.onEvent((line) => {
+			if (line === null) {
+				closed();
+				return;
 			}
-		} catch (error) {
-			failure = error instanceof Error ? error : new Error(errorMessage(error));
-		}
-		if (this.#napi === handle) {
-			this.#napi = undefined;
-			this.#readyPromise = undefined;
-			this.#poolPid = undefined;
-		}
-		this.#rejectActiveRuns(failure ?? new Error("Rust agent pool shut down."));
+			let frame: PoolEventFrame;
+			try {
+				frame = JSON.parse(line) as PoolEventFrame;
+			} catch {
+				return;
+			}
+			try {
+				this.#handleFrame(frame);
+			} catch (error) {
+				closed(error instanceof Error ? error : new Error(errorMessage(error)));
+			}
+		});
 	}
 
 	#rejectActiveRuns(crashError: Error): void {
 		for (const [runId, entry] of this.#active) {
 			this.#active.delete(runId);
+			void this.#endRun(runId);
 			entry.cleanupAbort();
 			entry.working = false;
 			entry.run.workingChanged?.();
 			entry.run.exited?.();
-			entry.bridge.close();
 			entry.reject(crashError);
 		}
 		this.#stopWatchdogIfIdle();
@@ -291,68 +224,26 @@ export class RustPoolExecutor implements SubagentExecutor {
 
 	#handleFrame(frame: PoolEventFrame): void {
 		switch (frame.type) {
-			case "ready":
 			case "pong":
-			case "transcript_turn":
 				return;
 			case "progress": {
 				const entry = this.#active.get(frame.runId);
-				if (!entry) return;
-				entry.lastActivityAt = Date.now();
-				if (frame.usage) entry.usage = toUsage(frame.usage);
-				const firstResponse = !entry.responded && frame.phase === "responding";
-				if (firstResponse) entry.responded = true;
-				try {
-					entry.run.onProgress({
-						usage: entry.usage,
-						...(frame.phase === "tool_start" && frame.toolName ? { activity: `→ ${frame.toolName}` } : {}),
-						...(frame.phase === "denied" ? { denied: true } : {}),
-						...(firstResponse ? { responding: true } : {}),
-					});
-				} catch {
-					// Display-only callback
-				}
+				if (entry) applyProgressFrame(entry, frame);
 				return;
 			}
-			case "gate_ask": {
-				void handlePoolGateAsk({
-					ask: frame,
-					active: this.#active.get(frame.runId),
-					executeHostTool: this.#executeHostTool,
-					send: (payload) => this.#send(payload),
-				});
+			case "host_call":
+			case "host_cancel":
+				routeHostFrame(this.#hostPorts, frame, (reply) => this.#send(reply), this.#hostRuns);
 				return;
-			}
 			case "run_settled": {
 				const entry = this.#active.get(frame.runId);
 				if (!entry) return;
 				this.#active.delete(frame.runId);
 				this.#stopWatchdogIfIdle();
-				entry.cleanupAbort();
-				entry.working = false;
-				entry.run.workingChanged?.();
-				if (frame.exposed) entry.bridge.markExposed();
-				entry.bridge.close();
-				try {
-					entry.run.settled?.();
-				} catch {
-					// Ignore
-				}
-				entry.run.exited?.();
-
-				if (frame.cancelled && entry.run.signal?.aborted) {
-					entry.reject(new Error("Subagent cancelled"));
-					return;
-				}
-				const usage = toUsage(frame.usage);
-				const outcome = asReportStatus(frame.outcome);
-				const error = frame.error ?? (!frame.text.trim() ? noAnswerError(undefined) : undefined);
-				entry.resolve({
-					text: frame.text,
-					...(outcome ? { outcome, outcomeSource: "first" as const } : {}),
-					usage,
-					...(error ? { error } : {}),
-				});
+				// The host is released, and the transcript the runtime wrote is mirrored, before the run reports.
+				void this.#endRun(frame.runId)
+					.then(() => (frame.sessionFile ? mirrorTranscript(frame.sessionFile) : undefined))
+					.finally(() => settleRunFrame(entry, frame));
 			}
 		}
 	}
@@ -377,17 +268,12 @@ export class RustPoolExecutor implements SubagentExecutor {
 		this.#stopWatchdog = undefined;
 	}
 
-	#send(payload: Record<string, unknown>): boolean {
-		if (this.#napi) {
-			try {
-				return this.#napi.sendCommand(JSON.stringify(payload));
-			} catch {
-				return false;
-			}
+	#send(payload: object): boolean {
+		if (!this.#napi) return false;
+		try {
+			return this.#napi.sendCommand(JSON.stringify(payload));
+		} catch {
+			return false;
 		}
-		const stdin = this.#proc?.stdin;
-		if (!stdin || stdin.destroyed || stdin.writableEnded) return false;
-		stdin.write(`${JSON.stringify(payload)}\n`);
-		return true;
 	}
 }

@@ -74,7 +74,7 @@ export const SETTINGS_DEFAULTS = {
 	backlog: { qa: "important" as "important" | "all" | "off", compactOnDone: 0.5 },
 	team: { autoBindPeerStore: true },
 	subagents: {
-		engine: "auto" as "auto" | "rust-pool" | "node-pool" | "process",
+		engine: "auto" as "auto" | "process",
 		maxPool: 64,
 		peerOverlapWake: true,
 	},
@@ -107,6 +107,7 @@ export const SETTINGS_DEFAULTS = {
 		emojiMarks: false,
 		toolBands: false,
 		surfaceFills: false,
+		rustTuiExtras: false,
 		latencyFence: "auto" as boolean | "auto",
 		completion: { shell: "auto" as "auto" | "zsh" | "bash" | "fish" | "pwsh" | "none", loadRc: true, carapace: true },
 		suggestions: { history: true, model: true },

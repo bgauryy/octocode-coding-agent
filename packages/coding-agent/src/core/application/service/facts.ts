@@ -2,7 +2,7 @@ import type { ApplicationEvent } from "@octocodeai/octocode-contracts";
 import type { AgentSessionEvent } from "../../agent-session/types.ts";
 import type { ApplicationSession } from "../session-port.ts";
 import type { ApplicationStateStore } from "../state.ts";
-import { applicationModels, publishModelChange } from "./model.ts";
+import { applicationModels, publishModelChange, startupModel } from "./model.ts";
 import { type QuotaSource, sessionQuota } from "./quota.ts";
 import { UsageTally } from "./usage.ts";
 
@@ -75,7 +75,10 @@ export class SessionFacts {
 			if (differs(quota, this.state.getState().quota ?? [])) publish({ type: "session.quota", quota });
 		}
 		if (event && event.type !== "agent_settled") return;
-		const models = applicationModels(session);
-		if (models && differs(models, this.state.getState().models)) publish({ type: "session.models", models });
+		const startup = session.settingsManager ? startupModel(session.settingsManager) : undefined;
+		const models = applicationModels(session, startup);
+		const shown = this.state.getState();
+		if (models && (differs(models, shown.models) || differs(startup, shown.startupModel)))
+			publish({ type: "session.models", models, ...(startup ? { startupModel: startup } : {}) });
 	}
 }

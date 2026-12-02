@@ -88,7 +88,7 @@ export function registerPhaseFeed(api: FeatureSetup, openItemsOf: (ctx: FeatureC
 		publishDialog();
 	});
 	api.bus.on("agent_settled", async (event, ctx) => {
-		if (ctx.hasPendingMessages() && !event.aborted) return;
+		if (event.willContinue ?? (ctx.hasPendingMessages() && !event.aborted)) return;
 		// What the session recorded this run may have settled a queue's wake: ask the owners before the phase is derived.
 		phase.refresh();
 		let open: string[] = [];

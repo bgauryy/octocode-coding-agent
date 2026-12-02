@@ -208,4 +208,106 @@ mod tests {
         assert!(aborted.is_error);
         assert_eq!(aborted.details.unwrap()["cancelled"], true);
     }
+
+    #[test]
+    fn codex_patch_move_to_validates_both_paths_and_updates_file_guard() {
+        use octocode_core_policy::file_guard::FileMutationMode;
+
+        let dir = tempdir().unwrap();
+        let mut guard = FileGuard::new(dir.path());
+        let src = dir.path().join("src/old.ts");
+        let existing_unread = dir.path().join("src/conflict.ts");
+        fs::create_dir_all(src.parent().unwrap()).unwrap();
+        fs::write(&src, "export const v = 1;\n").unwrap();
+        fs::write(&existing_unread, "unread existing target\n").unwrap();
+
+        let _ = execute_read(&json!({ "path": "src/old.ts" }), dir.path(), &mut guard);
+
+        // Moving onto an existing unread destination must be refused by FileGuard!
+        let conflict_patch = "\
+*** Begin Patch
+*** Update File: src/old.ts
+*** Move to: src/conflict.ts
+@@
+-export const v = 1;
++export const v = 2;
+*** End Patch";
+        let refused = execute_file(&json!({ "patch": conflict_patch }), &mut guard);
+        assert!(refused.is_error);
+        assert!(src.exists());
+
+        // Moving to a fresh destination atomically writes dest, deletes src, and updates FileGuard!
+        let move_patch = "\
+*** Begin Patch
+*** Update File: src/old.ts
+*** Move to: src/renamed/new.ts
+@@
+-export const v = 1;
++export const v = 2;
+*** End Patch";
+        let moved = execute_file(&json!({ "patch": move_patch }), &mut guard);
+        assert!(!moved.is_error, "{}", moved.content);
+        assert!(!src.exists());
+        let dest = dir.path().join("src/renamed/new.ts");
+        assert_eq!(fs::read_to_string(&dest).unwrap(), "export const v = 2;\n");
+
+        // Destination is now known to FileGuard (subsequent overwrite succeeds without re-read)
+        assert!(
+            guard
+                .inspect_mutation(&dest, FileMutationMode::Write, "src/renamed/new.ts")
+                .is_ok()
+        );
+        // Recreating old.ts behind FileGuard's back must require a fresh read because old.ts was forgotten!
+        fs::write(&src, "recreated externally\n").unwrap();
+        assert!(
+            guard
+                .inspect_mutation(&src, FileMutationMode::Write, "src/old.ts")
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn bash_cat_credits_file_guard_only_when_stdout_not_truncated() {
+        use octocode_core_policy::file_guard::FileMutationMode;
+
+        let dir = tempdir().unwrap();
+        let sem = ShellSemaphore::new(2);
+        let mut guard = FileGuard::new(dir.path());
+
+        let small = dir.path().join("small.txt");
+        fs::write(&small, "small content\n").unwrap();
+        let small_out = execute_bash(
+            &json!({ "command": "cat small.txt" }),
+            dir.path(),
+            &sem,
+            &mut guard,
+            &Cancellation::new(),
+        )
+        .await;
+        assert!(!small_out.is_error);
+        assert!(
+            guard
+                .inspect_mutation(&small, FileMutationMode::Write, "small.txt")
+                .is_ok()
+        );
+
+        let huge = dir.path().join("huge.txt");
+        fs::write(&huge, "0123456789abcdef\n".repeat(12_000)).unwrap(); // > 128 KiB
+        let huge_out = execute_bash(
+            &json!({ "command": "cat huge.txt" }),
+            dir.path(),
+            &sem,
+            &mut guard,
+            &Cancellation::new(),
+        )
+        .await;
+        assert!(!huge_out.is_error);
+        assert_eq!(huge_out.details.unwrap()["truncated"], true);
+        // Truncated `cat` MUST NOT credit whole-file read!
+        assert!(
+            guard
+                .inspect_mutation(&huge, FileMutationMode::Write, "huge.txt")
+                .is_err()
+        );
+    }
 }

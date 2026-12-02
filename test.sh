@@ -51,6 +51,9 @@ test_env=(
 	"TEMP=$test_root/tmp"
 	"XDG_CONFIG_HOME=$test_root/home/.config"
 	"XDG_CACHE_HOME=$test_root/cache"
+	# The Rust suite needs the caller's toolchain: a rustup shim finds nothing under the temporary HOME.
+	"CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}"
+	"RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}"
 	"LANG=C"
 	"LC_ALL=C"
 	"TZ=UTC"

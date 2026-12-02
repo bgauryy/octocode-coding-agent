@@ -20,11 +20,11 @@ export interface McpServerListing {
 	pending?: boolean;
 	/** Tools the block describes that are not declared now (hidden, or no longer offered). */
 	undeclared?: readonly string[];
-	/** Every tool the block describes is deferred: it lists names and triggers, and states the server's purpose. */
+	/** Every tool the block describes is deferred: it lists names, and states the server's purpose. */
 	deferred?: boolean;
-	/** Some tools the block describes are deferred (listed by name and trigger after the direct ones). */
+	/** Some tools the block describes are deferred (listed by name after the direct ones). */
 	defers?: boolean;
-	/** The block lists tools that are registered but not declared yet (`on-demand.ts`), by name and trigger. */
+	/** The block lists tools that are registered but not declared yet (`on-demand.ts`), by name and whole description. */
 	onDemand?: boolean;
 }
 

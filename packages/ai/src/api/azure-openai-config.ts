@@ -1,5 +1,5 @@
 import type { Api, Model, StreamOptions } from "../types.ts";
-import { CACHE_PROFILES } from "../utils/cache-profiles.ts";
+import { CACHE_PROFILES } from "../utils/cache-profile-data.ts";
 import { resolveInstructionCacheRetention } from "../utils/cache-policy.ts";
 import { getProviderEnvValue } from "../utils/provider-env.ts";
 

@@ -12,7 +12,7 @@ export * from "./terminal-types.ts";
 export * from "./terminal-width.ts";
 
 import { stripTerminalSequences } from "./ansi.ts";
-import type { Component, KeyId } from "./terminal-types.ts";
+import type { Component } from "./terminal-types.ts";
 
 export const CURSOR_MARKER = "\x1b_pi:c\x07";
 
@@ -28,7 +28,7 @@ export function getNativeClipboard(): undefined {
 	return undefined;
 }
 
-export function matchesKey(_data: string, _key: KeyId | string): boolean {
+export function matchesKey(_data: string, _key: string): boolean {
 	return false;
 }
 
@@ -197,7 +197,7 @@ export function shallowEqual(a: unknown, b: unknown): boolean {
 export class Connected extends Container {}
 export class MouseRegion extends Container {}
 
-export function registerNativeFileLister(_lister?: unknown): void {}
+export { getNativeFileLister, type NativeFileLister, registerNativeFileLister } from "./native-file-lister.ts";
 
 export function isScreenReaderMode(): boolean {
 	return false;

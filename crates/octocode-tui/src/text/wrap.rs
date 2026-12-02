@@ -1,0 +1,326 @@
+//! Word wrap for styled lines: breaks at whitespace, splits words longer than a row at grapheme boundaries, measures
+//! with East-Asian width, keeps span styles, and prefixes every row with an indent (a hanging indent is
+//! `initial_indent` for the first row and `subsequent_indent` for the rest). Whitespace at a soft break is dropped;
+//! explicit `\n` inside a span forces a break.
+
+use ratatui::style::Style;
+use ratatui::text::{Line, Span};
+use unicode_segmentation::UnicodeSegmentation;
+
+use super::width::{expand_tabs, grapheme_width, line_width};
+
+/// Indents for wrapped rows.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct WrapOptions {
+    /// Spans before the first row.
+    pub initial_indent: Vec<Span<'static>>,
+    /// Spans before every later row (a hanging indent).
+    pub subsequent_indent: Vec<Span<'static>>,
+}
+
+impl WrapOptions {
+    /// The same indent on every row.
+    pub fn indent(indent: Span<'static>) -> Self {
+        Self {
+            initial_indent: vec![indent.clone()],
+            subsequent_indent: vec![indent],
+        }
+    }
+
+    /// A marker on the first row (`• `, `1. `, `⎿  `) and blank cells of the same width on later rows.
+    #[cfg(test)]
+    pub fn hanging(marker: Span<'static>) -> Self {
+        let width = super::width::str_width(&marker.content);
+        Self {
+            initial_indent: vec![marker],
+            subsequent_indent: vec![Span::raw(" ".repeat(width))],
+        }
+    }
+
+    /// Explicit first-row and later-row indents.
+    pub fn with(initial: Vec<Span<'static>>, subsequent: Vec<Span<'static>>) -> Self {
+        Self {
+            initial_indent: initial,
+            subsequent_indent: subsequent,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Item<'a> {
+    text: &'a str,
+    style: Style,
+    width: usize,
+    space: bool,
+    newline: bool,
+}
+
+fn items_of<'a>(spans: &'a [Span<'a>], out: &mut Vec<Item<'a>>) {
+    for span in spans {
+        for grapheme in span.content.graphemes(true) {
+            let newline = grapheme == "\n" || grapheme == "\r\n";
+            let space = !newline && grapheme.chars().all(char::is_whitespace);
+            out.push(Item {
+                text: grapheme,
+                style: span.style,
+                width: if newline || grapheme == "\r" {
+                    0
+                } else {
+                    grapheme_width(grapheme)
+                },
+                space,
+                newline,
+            });
+        }
+    }
+}
+
+/// Splits `items` (no newlines) into rows; each row is a range into `items`.
+fn break_rows(
+    items: &[Item<'_>],
+    first_avail: usize,
+    rest_avail: usize,
+) -> Vec<std::ops::Range<usize>> {
+    let mut rows = Vec::new();
+    let mut start = 0usize;
+    let mut i = 0usize;
+    let mut row_width = 0usize;
+    let mut last_break: Option<usize> = None;
+    let mut avail = first_avail;
+    let trim_end = |from: usize, mut end: usize| {
+        while end > from && items[end - 1].space {
+            end -= 1;
+        }
+        end
+    };
+    let skip_spaces = |mut at: usize| {
+        while at < items.len() && items[at].space {
+            at += 1;
+        }
+        at
+    };
+    while i < items.len() {
+        let item = items[i];
+        if row_width + item.width <= avail || i == start {
+            row_width += item.width;
+            i += 1;
+            if item.space && i < items.len() && !items[i].space {
+                last_break = Some(i);
+            }
+            continue;
+        }
+        if item.space {
+            rows.push(start..trim_end(start, i));
+            i = skip_spaces(i);
+        } else if let Some(at) = last_break.filter(|at| *at > start && *at <= i) {
+            rows.push(start..trim_end(start, at));
+            i = at;
+        } else {
+            rows.push(start..i);
+        }
+        start = i;
+        row_width = 0;
+        last_break = None;
+        avail = rest_avail;
+    }
+    if start < items.len() || rows.is_empty() {
+        rows.push(start..items.len());
+    }
+    rows
+}
+
+fn row_spans(items: &[Item<'_>]) -> Vec<Span<'static>> {
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    let mut current = String::new();
+    let mut style: Option<Style> = None;
+    for item in items {
+        if style != Some(item.style) {
+            if let Some(previous) = style
+                && !current.is_empty()
+            {
+                spans.push(Span::styled(std::mem::take(&mut current), previous));
+            }
+            style = Some(item.style);
+        }
+        current.push_str(item.text);
+    }
+    if let Some(previous) = style
+        && !current.is_empty()
+    {
+        spans.push(Span::styled(current, previous));
+    }
+    spans
+}
+
+/// Wraps one styled line to `width` cells, indent included. Always returns at least one row.
+pub fn wrap_line(line: &Line<'_>, width: u16, options: &WrapOptions) -> Vec<Line<'static>> {
+    let width = usize::from(width);
+    let expanded: Vec<Span<'_>> = line
+        .spans
+        .iter()
+        .map(|span| Span::styled(expand_tabs(&span.content, 4).into_owned(), span.style))
+        .collect();
+    let mut items = Vec::new();
+    items_of(&expanded, &mut items);
+    let first_indent = line_width(&Line::from(options.initial_indent.clone()));
+    let rest_indent = line_width(&Line::from(options.subsequent_indent.clone()));
+    let first_avail = width.saturating_sub(first_indent);
+    let rest_avail = width.saturating_sub(rest_indent);
+
+    let mut out = Vec::new();
+    let mut segment_start = 0usize;
+    let mut segments: Vec<&[Item<'_>]> = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        if item.newline {
+            segments.push(&items[segment_start..index]);
+            segment_start = index + 1;
+        }
+    }
+    segments.push(&items[segment_start..]);
+
+    for segment in segments {
+        let segment: Vec<Item<'_>> = segment
+            .iter()
+            .copied()
+            .filter(|item| item.text != "\r")
+            .collect();
+        let first = out.is_empty();
+        let rows = break_rows(
+            &segment,
+            if first { first_avail } else { rest_avail },
+            rest_avail,
+        );
+        for range in rows {
+            let indent = if out.is_empty() {
+                options.initial_indent.clone()
+            } else {
+                options.subsequent_indent.clone()
+            };
+            let mut spans = indent;
+            spans.extend(row_spans(&segment[range]));
+            let mut row = Line::from(spans).style(line.style);
+            row.alignment = line.alignment;
+            out.push(row);
+        }
+    }
+    out
+}
+
+/// Wraps plain text (which may contain newlines) in one style.
+pub fn wrap_plain(
+    text: &str,
+    style: Style,
+    width: u16,
+    options: &WrapOptions,
+) -> Vec<Line<'static>> {
+    wrap_line(
+        &Line::from(Span::styled(text.to_string(), style)),
+        width,
+        options,
+    )
+}
+
+/// Wraps plain text to rows of at most `width` cells; each `\n` starts a new row.
+pub fn wrap_text(text: &str, width: usize) -> Vec<String> {
+    let width = u16::try_from(width).unwrap_or(u16::MAX);
+    wrap_plain(text, Style::default(), width, &WrapOptions::default())
+        .into_iter()
+        .map(|line| {
+            line.spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect::<String>()
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::text::width::str_width;
+    use ratatui::style::{Color, Modifier};
+
+    fn plain(lines: &[Line<'static>]) -> Vec<String> {
+        lines
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn wraps_at_word_boundaries() {
+        assert_eq!(
+            wrap_text("the quick brown fox", 10),
+            vec!["the quick", "brown fox"]
+        );
+        assert_eq!(wrap_text("a b c", 80), vec!["a b c"]);
+    }
+
+    #[test]
+    fn splits_words_longer_than_a_row() {
+        assert_eq!(wrap_text("abcdefghij", 4), vec!["abcd", "efgh", "ij"]);
+        assert_eq!(wrap_text("ab abcdefgh", 4), vec!["ab", "abcd", "efgh"]);
+    }
+
+    #[test]
+    fn keeps_explicit_newlines_and_empty_lines() {
+        assert_eq!(wrap_text("one\n\ntwo", 10), vec!["one", "", "two"]);
+        assert_eq!(wrap_text("", 10), vec![""]);
+        assert_eq!(wrap_text("a\r\nb", 10), vec!["a", "b"]);
+    }
+
+    #[test]
+    fn never_splits_a_wide_grapheme() {
+        let rows = wrap_text("日本語のテキスト", 5);
+        assert!(rows.iter().all(|row| str_width(row) <= 5), "{rows:?}");
+        assert_eq!(rows.concat(), "日本語のテキスト");
+    }
+
+    #[test]
+    fn keeps_combining_marks_with_their_base() {
+        let rows = wrap_text("e\u{301}e\u{301}e\u{301}", 2);
+        assert_eq!(rows, vec!["e\u{301}e\u{301}", "e\u{301}"]);
+    }
+
+    #[test]
+    fn applies_a_hanging_indent() {
+        let lines = wrap_plain(
+            "one two three four",
+            Style::default(),
+            10,
+            &WrapOptions::hanging(Span::raw("• ")),
+        );
+        assert_eq!(plain(&lines), vec!["• one two", "  three", "  four"]);
+        assert!(lines.iter().all(|line| line_width(line) <= 10));
+    }
+
+    #[test]
+    fn keeps_styles_across_breaks() {
+        let bold = Style::default().add_modifier(Modifier::BOLD);
+        let red = Style::default().fg(Color::Red);
+        let line = Line::from(vec![
+            Span::styled("bold words ", bold),
+            Span::styled("red words", red),
+        ]);
+        let rows = wrap_line(&line, 10, &WrapOptions::default());
+        assert_eq!(plain(&rows), vec!["bold words", "red words"]);
+        assert_eq!(rows[0].spans[0].style, bold);
+        assert_eq!(rows[1].spans[0].style, red);
+    }
+
+    #[test]
+    fn survives_zero_and_tiny_widths() {
+        assert_eq!(wrap_text("abc", 0).concat(), "abc");
+        assert_eq!(wrap_text("日本", 1).concat(), "日本");
+    }
+
+    #[test]
+    fn expands_tabs() {
+        assert_eq!(wrap_text("a\tb", 20), vec!["a   b"]);
+    }
+}

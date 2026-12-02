@@ -127,7 +127,7 @@ export function warningsCommand(
 			}
 			const lines = formatWarnings(list());
 			const printList = () => (lines.length === 0 ? say(ctx, "No warnings.") : say(ctx, lines.join("\n"), "warning"));
-			if (word === "text" || !daemon) {
+			if (word === "text" || !daemon || lines.length === 0) {
 				printList();
 				return;
 			}

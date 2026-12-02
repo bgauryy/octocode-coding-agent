@@ -1,0 +1,753 @@
+//! The model picker (`/model`, Ctrl+L): models of the snapshot (`session.models`, kept current by
+//! `session.models` events), grouped under provider headings (`<provider> · <kind>`, repeated where the window starts
+//! inside a group), the current model marked `✓` and listed first, the startup default next, its provider first;
+//! each row ends with its badges (` · default`, ` · new`, ` · deprecated`, kept while the id is cut), and a deprecated
+//! id is dimmed. Under the title, the startup-default line (`Startup default (<source>): provider/id`). Fuzzy search
+//! over `provider provider/id provider id name` (and `default` for the startup default; a prefix of `default` lists
+//! it first), a query ending in `provider/` keeps that provider, results regrouped by provider; `←`/`→` step the
+//! provider filter (`Provider: all  ←/→ switch`). `open{view: "model", query}` seeds the search
+//! (`overlay.data.model_query`). Enter sends `app setModel` (WIRE.md §5: the only model frame; RPC `set_model` is
+//! refused); Esc cancels.
+//!
+//! Source: `modes/interactive/components/model-selector.ts`, `model-selector/{rows,model-items,
+//! provider-filter,hints,empty-state}.ts`. Not drawn: the scope line (`scoped` shortcuts) and `ctrl+s` save, and the model
+//! details.
+
+use ratatui::crossterm::event::KeyEvent;
+use ratatui::text::{Line, Span};
+
+use crate::keymap::cmd;
+use crate::protocol::{CommandBody, ModelBadge, ModelOption};
+use crate::store::{Action, Outgoing, Store};
+use crate::text::{fuzzy, str_width, truncate};
+use crate::theme::{Token, glyphs};
+use crate::ui::component::{Ctx, Hint};
+
+use super::picker::{
+    Entry, PickSource, Select, hint, inner_width, key_text, move_hint, plain, stamp_of,
+};
+
+#[derive(Default)]
+pub struct ModelSource {
+    /// The provider shown, switched with `←`/`→`; `None` shows every provider.
+    provider: Option<String>,
+    reset: bool,
+}
+
+fn is_current(store: &Store, model: &ModelOption) -> bool {
+    store
+        .session
+        .model
+        .as_ref()
+        .is_some_and(|current| current.id == model.id && current.provider == model.provider)
+}
+
+/// Whether a new chat starts with `model` (`isDefaultModel`).
+fn is_default(model: &ModelOption) -> bool {
+    model.badges.contains(&ModelBadge::StartupDefault)
+}
+
+/// A query that is a prefix of `default` lists the startup default first (`isDefaultSearch`).
+fn is_default_search(query: &str) -> bool {
+    let query = query.trim().to_lowercase();
+    !query.is_empty() && "default".starts_with(&query)
+}
+
+/// Indices into `session.models` in display order (`sortModelItems`): the current model first, the startup default
+/// second, then by provider, provider groups kept together in that order.
+fn ordered(store: &Store) -> Vec<usize> {
+    let models = &store.session.models;
+    let mut order: Vec<usize> = (0..models.len()).collect();
+    order.sort_by(|a, b| {
+        let (a, b) = (&models[*a], &models[*b]);
+        is_current(store, b)
+            .cmp(&is_current(store, a))
+            .then_with(|| is_default(b).cmp(&is_default(a)))
+            .then_with(|| a.provider.to_lowercase().cmp(&b.provider.to_lowercase()))
+    });
+    grouped(models, order)
+}
+
+/// The badges after a model's id (`modelRow`): ` · default` (accent), ` · new` (success), ` · deprecated` (muted).
+fn badge_spans(ctx: &Ctx<'_>, model: &ModelOption) -> Vec<Span<'static>> {
+    let mut spans = Vec::new();
+    for (badge, word, token) in [
+        (ModelBadge::StartupDefault, "default", Token::Accent),
+        (ModelBadge::New, "new", Token::Success),
+        (ModelBadge::Deprecated, "deprecated", Token::Muted),
+    ] {
+        if model.badges.contains(&badge) {
+            spans.push(Span::styled(glyphs::SEPARATOR, ctx.theme.style(Token::Dim)));
+            spans.push(Span::styled(word, ctx.theme.style(token)));
+        }
+    }
+    spans
+}
+
+/// Keeps provider sections together, in order of their first model, with the order inside each kept
+/// (`groupModelItems`).
+fn grouped(models: &[ModelOption], order: Vec<usize>) -> Vec<usize> {
+    let mut groups: Vec<(&str, Vec<usize>)> = Vec::new();
+    for index in order {
+        let provider = models[index].provider.as_str();
+        match groups.iter_mut().find(|(name, _)| *name == provider) {
+            Some((_, group)) => group.push(index),
+            None => groups.push((provider, vec![index])),
+        }
+    }
+    groups.into_iter().flat_map(|(_, group)| group).collect()
+}
+
+/// The providers the filter steps through, in list order (`providersOf`).
+pub fn providers(store: &Store) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for index in ordered(store) {
+        let provider = &store.session.models[index].provider;
+        if !names.contains(provider) {
+            names.push(provider.clone());
+        }
+    }
+    names
+}
+
+/// What a model search matches (`getModelSelectorSearchText`, and `default` for the startup default).
+fn search_text(model: &ModelOption) -> String {
+    let name = if model.name.is_empty() {
+        String::new()
+    } else {
+        format!(" {}", model.name)
+    };
+    let default = if is_default(model) { " default" } else { "" };
+    format!(
+        "{p} {p}/{id} {p} {id}{name}{default}",
+        p = model.provider,
+        id = model.id
+    )
+}
+
+/// The line under the title: which model a new chat starts with and which settings decide it.
+fn startup_text(store: &Store) -> String {
+    let Some(startup) = store.session.startup_model.as_ref() else {
+        return "Startup default: automatic".to_string();
+    };
+    let source = startup.source.as_str();
+    match (startup.provider.as_deref(), startup.id.as_deref()) {
+        (Some(provider), Some(id)) => format!(
+            "Startup default ({source}): {}/{}",
+            plain(provider),
+            plain(id)
+        ),
+        (Some(provider), None) => format!(
+            "Startup provider ({source}): {} · automatic model",
+            plain(provider)
+        ),
+        _ => "Startup default: automatic".to_string(),
+    }
+}
+
+impl ModelSource {
+    /// The provider filter in force: dropped once its provider is gone (`filterByProvider`).
+    fn filter<'a>(&'a self, names: &[String]) -> Option<&'a str> {
+        self.provider
+            .as_deref()
+            .filter(|provider| names.iter().any(|name| name == provider))
+    }
+}
+
+impl PickSource for ModelSource {
+    fn title(&self, _store: &Store) -> String {
+        "Choose a model for this chat".to_string()
+    }
+
+    fn header(&self, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
+        let names = providers(ctx.store);
+        let shown = self.filter(&names).map_or_else(|| "all".to_string(), plain);
+        vec![
+            Line::from(Span::styled(
+                startup_text(ctx.store),
+                ctx.theme.style(Token::Muted),
+            )),
+            Line::from(vec![
+                Span::styled("Provider: ", ctx.theme.style(Token::Muted)),
+                Span::styled(shown, ctx.theme.style(Token::Accent)),
+                Span::styled("  ←/→ switch", ctx.theme.style(Token::Muted)),
+            ]),
+        ]
+    }
+
+    fn entries(&self, ctx: &Ctx<'_>, query: &str) -> Option<Vec<Entry>> {
+        let store = ctx.store;
+        let models = &store.session.models;
+        let names = providers(store);
+        let filter = self.filter(&names);
+        let mut indices: Vec<usize> = ordered(store)
+            .into_iter()
+            .filter(|index| filter.is_none_or(|name| models[*index].provider == name))
+            .collect();
+        if !query.is_empty() {
+            // `provider/` keeps that provider; the fuzzy filter then ranks by every token.
+            let mut candidates = indices.clone();
+            if let Some(provider) = query.strip_suffix('/') {
+                candidates.retain(|index| models[*index].provider == provider);
+            }
+            let texts: Vec<String> = candidates
+                .iter()
+                .map(|index| search_text(&models[*index]))
+                .collect();
+            let ranked: Vec<usize> = fuzzy::rank(&texts, query, usize::MAX, false)
+                .into_iter()
+                .map(|hit| candidates[hit.index])
+                .collect();
+            indices = if is_default_search(query) {
+                // The startup default first, then the matches in their ranked order (`filter`).
+                let mut first: Vec<usize> = indices
+                    .iter()
+                    .copied()
+                    .filter(|index| is_default(&models[*index]))
+                    .collect();
+                let rest: Vec<usize> = ranked
+                    .into_iter()
+                    .filter(|index| !first.contains(index))
+                    .collect();
+                first.extend(rest);
+                first
+            } else {
+                grouped(models, ranked)
+            };
+        }
+        // The badges keep their room; the id is cut first (`modelRow`: the cursor and the mark take four columns).
+        let width = inner_width(store.app.cols);
+        let mut last: Option<&str> = None;
+        let mut entries = Vec::with_capacity(indices.len());
+        for index in indices {
+            let model = &models[index];
+            let heading = (last != Some(model.provider.as_str())).then(|| {
+                let provider = plain(&model.provider);
+                let text = match model.kind.as_ref() {
+                    Some(kind) => format!("{provider} · {}", kind.as_str()),
+                    None => provider,
+                };
+                Line::from(Span::styled(text, ctx.theme.bold(Token::Accent)))
+            });
+            last = Some(model.provider.as_str());
+            let mark = if is_current(store, model) {
+                format!("{} ", glyphs::set().done)
+            } else {
+                "  ".to_string()
+            };
+            let badges = badge_spans(ctx, model);
+            let room = width.saturating_sub(
+                4 + badges
+                    .iter()
+                    .map(|span| str_width(&span.content))
+                    .sum::<usize>(),
+            );
+            // A state never rests on colour alone: a deprecated id is dimmed and its badge says so.
+            let id_token = if model.badges.contains(&ModelBadge::Deprecated) {
+                Token::Dim
+            } else {
+                Token::Text
+            };
+            let mut line = vec![
+                Span::styled(mark, ctx.theme.style(Token::Accent)),
+                Span::styled(
+                    truncate(&plain(&model.id), room).into_owned(),
+                    ctx.theme.style(id_token),
+                ),
+            ];
+            line.extend(badges);
+            entries.push(Entry {
+                heading,
+                id: index,
+                lines: vec![Line::from(line)],
+                accent: vec![(1, true)],
+                anchor: 0,
+            });
+        }
+        Some(entries)
+    }
+
+    fn stamp(&self, store: &Store) -> Option<u64> {
+        let current = store
+            .session
+            .model
+            .as_ref()
+            .map(|model| (model.provider.as_str(), model.id.as_str()));
+        let models = stamp_of(
+            store
+                .session
+                .models
+                .iter()
+                .map(|model| {
+                    (
+                        model.provider.as_str(),
+                        model.id.as_str(),
+                        model.name.as_str(),
+                        model
+                            .kind
+                            .as_ref()
+                            .map(crate::protocol::ProviderKind::as_str),
+                    )
+                })
+                .chain(current.map(|(provider, id)| (provider, id, "", None))),
+        );
+        // The badges, and the width the ids are cut to.
+        let badges = stamp_of(store.session.models.iter().map(|model| {
+            (
+                is_default(model),
+                model.badges.contains(&ModelBadge::New),
+                model.badges.contains(&ModelBadge::Deprecated),
+            )
+        }));
+        Some(stamp_of([models, badges, u64::from(store.app.cols)]))
+    }
+
+    fn empty(&self, store: &Store, query: &str) -> (String, Option<String>) {
+        if !query.trim().is_empty() {
+            return (format!("No models match \"{}\"", query.trim()), None);
+        }
+        if store.session.models.is_empty() {
+            return (
+                "No models: open /providers to connect one (account sign-in, API key or external agent)."
+                    .to_string(),
+                None,
+            );
+        }
+        ("No models".to_string(), None)
+    }
+
+    fn confirm(&mut self, id: usize, store: &Store) -> Vec<Action> {
+        let Some(model) = store.session.models.get(id) else {
+            return Vec::new();
+        };
+        vec![Action::Send(Outgoing::App(CommandBody::SetModel {
+            provider: model.provider.clone(),
+            model_id: model.id.clone(),
+        }))]
+    }
+
+    fn key(
+        &mut self,
+        key: &KeyEvent,
+        store: &Store,
+        _current: Option<usize>,
+        _query: &str,
+    ) -> Option<Vec<Action>> {
+        let forward = if store.keymap.is(cmd::CURSOR_LEFT, key) {
+            false
+        } else if store.keymap.is(cmd::CURSOR_RIGHT, key) {
+            true
+        } else {
+            return None;
+        };
+        // The stops are "all", then each provider (`stepProvider`).
+        let names = providers(store);
+        let mut stops: Vec<Option<&str>> = vec![None];
+        stops.extend(names.iter().map(|name| Some(name.as_str())));
+        let at = stops
+            .iter()
+            .position(|stop| *stop == self.filter(&names))
+            .unwrap_or(0);
+        let next = if forward {
+            (at + 1) % stops.len()
+        } else {
+            (at + stops.len() - 1) % stops.len()
+        };
+        self.provider = stops[next].map(str::to_string);
+        self.reset = true;
+        Some(Vec::new())
+    }
+
+    fn take_select(&mut self) -> Option<Select> {
+        std::mem::take(&mut self.reset).then_some(Select::First)
+    }
+
+    fn initial(&self, store: &Store, entries: &[Entry]) -> usize {
+        entries
+            .iter()
+            .position(|entry| {
+                store
+                    .session
+                    .models
+                    .get(entry.id)
+                    .is_some_and(|model| is_current(store, model))
+            })
+            .unwrap_or(0)
+    }
+
+    fn sticky_headings(&self) -> bool {
+        true
+    }
+
+    fn hints(&self, store: &Store, has_rows: bool, _query: &str) -> Vec<Hint> {
+        let cancel = hint(key_text(store, cmd::SELECT_CANCEL), "cancel", 0);
+        if !has_rows {
+            return vec![cancel];
+        }
+        // `pickerHints` without the save and details keys (not offered here).
+        vec![
+            move_hint(store, 1),
+            hint(key_text(store, cmd::SELECT_CONFIRM), "switch", 1),
+            cancel,
+        ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::crossterm::event::KeyCode;
+
+    use super::super::picker::PickerLayer;
+    use super::super::picker::testing::{draw, key, screen, typed};
+    use super::*;
+    use crate::protocol::{Billing, ProviderKind};
+    use crate::ui::component::{KeyOutcome, Layer};
+
+    fn option(provider: &str, id: &str) -> ModelOption {
+        ModelOption {
+            provider: provider.into(),
+            id: id.into(),
+            name: id.into(),
+            billing: Billing::Plan,
+            cost: None,
+            reasoning: None,
+            context_window: Some(200_000),
+            kind: Some(ProviderKind::Subscription),
+            ..ModelOption::default()
+        }
+    }
+
+    fn store() -> Store {
+        let mut store = Store::new();
+        store.session.models = vec![
+            option("openai", "gpt-5"),
+            option("anthropic", "claude-opus"),
+            option("anthropic", "claude-haiku"),
+        ];
+        store
+    }
+
+    fn layer(store: &Store) -> PickerLayer<ModelSource> {
+        let mut layer = PickerLayer::new(2, ModelSource::default());
+        layer.sync(store);
+        layer
+    }
+
+    #[test]
+    fn groups_models_under_provider_headings() {
+        let store = store();
+        let (rows, _) = draw(&layer(&store), &store, 90, 18);
+        let text = screen(&rows);
+        let anthropic = text.find("anthropic · subscription").expect(&text);
+        let openai = text.find("openai · subscription").expect(&text);
+        assert!(anthropic < openai, "providers sort by name: {text}");
+        assert!(text.contains("Provider: all  ←/→ switch"), "{text}");
+        assert!(
+            text.contains("↑/↓ move · enter switch · esc/ctrl+c cancel"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn enter_sends_app_set_model_for_the_highlighted_model() {
+        let store = store();
+        let mut layer = layer(&store);
+        let KeyOutcome::Consumed(actions) = layer.handle_key(&key(KeyCode::Enter), &store) else {
+            panic!("not consumed");
+        };
+        assert_eq!(
+            actions[0],
+            Action::Send(Outgoing::App(CommandBody::SetModel {
+                provider: "anthropic".into(),
+                model_id: "claude-opus".into()
+            }))
+        );
+    }
+
+    #[test]
+    fn right_steps_the_provider_filter_and_wraps_to_all() {
+        let store = store();
+        let mut layer = layer(&store);
+        layer.handle_key(&key(KeyCode::Right), &store);
+        let (rows, _) = draw(&layer, &store, 90, 18);
+        let text = screen(&rows);
+        assert!(text.contains("Provider: anthropic"), "{text}");
+        assert!(!text.contains("gpt-5"), "{text}");
+        layer.handle_key(&key(KeyCode::Right), &store);
+        layer.handle_key(&key(KeyCode::Right), &store);
+        let (rows, _) = draw(&layer, &store, 90, 18);
+        assert!(screen(&rows).contains("Provider: all"));
+        layer.handle_key(&key(KeyCode::Left), &store);
+        let (rows, _) = draw(&layer, &store, 90, 18);
+        assert!(screen(&rows).contains("Provider: openai"));
+    }
+
+    #[test]
+    fn a_provider_slash_query_keeps_that_provider() {
+        let store = store();
+        let mut layer = layer(&store);
+        typed(&mut layer, &store, "openai/");
+        let (rows, _) = draw(&layer, &store, 90, 18);
+        let text = screen(&rows);
+        assert!(text.contains("gpt-5"), "{text}");
+        assert!(!text.contains("claude"), "{text}");
+    }
+
+    #[test]
+    fn search_results_are_regrouped_by_provider() {
+        let mut store = store();
+        store.session.models = vec![
+            option("anthropic", "x-one"),
+            option("openai", "x-two"),
+            option("anthropic", "x-three"),
+        ];
+        let mut layer = layer(&store);
+        typed(&mut layer, &store, "x");
+        let (rows, _) = draw(&layer, &store, 90, 18);
+        let text = screen(&rows);
+        assert_eq!(
+            text.matches("anthropic · subscription").count(),
+            1,
+            "{text}"
+        );
+        let one = text.find("x-one").expect(&text);
+        let three = text.find("x-three").expect(&text);
+        let two = text.find("x-two").expect(&text);
+        // The anthropic models stay together on one side of the openai one, in their ranked order.
+        assert!(one < three && (one < two) == (three < two), "{text}");
+    }
+
+    #[test]
+    fn the_startup_default_line_names_the_model_and_the_settings_that_decide_it() {
+        use crate::protocol::{StartupModel, StartupModelSource};
+        let mut store = store();
+        let shown = |store: &Store| screen(&draw(&layer(store), store, 90, 18).0);
+        assert!(
+            shown(&store).contains("Startup default: automatic"),
+            "{}",
+            shown(&store)
+        );
+        store.session.startup_model = Some(StartupModel {
+            source: StartupModelSource::Project,
+            provider: Some("openai".into()),
+            id: Some("gpt-5".into()),
+        });
+        let text = shown(&store);
+        assert!(
+            text.contains("Startup default (project): openai/gpt-5"),
+            "{text}"
+        );
+        store.session.startup_model = Some(StartupModel {
+            source: StartupModelSource::Global,
+            provider: Some("anthropic".into()),
+            id: None,
+        });
+        let text = shown(&store);
+        assert!(
+            text.contains("Startup provider (global): anthropic · automatic model"),
+            "{text}"
+        );
+    }
+
+    fn badged(store: &mut Store) {
+        store.session.models = vec![
+            option("openai", "gpt-5"),
+            option("anthropic", "claude-opus"),
+            option("anthropic", "claude-haiku"),
+            option("zeta", "zeta-old"),
+        ];
+        store.session.models[0].badges = vec![ModelBadge::StartupDefault];
+        store.session.models[2].badges = vec![ModelBadge::New];
+        store.session.models[3].badges = vec![ModelBadge::Deprecated];
+        store.session.model = Some(crate::protocol::Model {
+            provider: "anthropic".into(),
+            id: "claude-opus".into(),
+            name: "claude-opus".into(),
+            input: Vec::new(),
+            thinking_level: None,
+            thinking_levels: None,
+            billing: None,
+            kind: None,
+        });
+    }
+
+    #[test]
+    fn rows_carry_their_badges_and_the_startup_default_comes_after_the_current_model() {
+        let mut store = store();
+        badged(&mut store);
+        let (rows, _) = draw(&layer(&store), &store, 90, 20);
+        let text = screen(&rows);
+        assert!(text.contains("gpt-5 · default"), "{text}");
+        assert!(text.contains("claude-haiku · new"), "{text}");
+        assert!(text.contains("zeta-old · deprecated"), "{text}");
+        assert!(!text.contains("claude-opus ·"), "{text}");
+        // Current first (anthropic), the startup default's provider next, then by provider.
+        let at = |word: &str| text.find(word).unwrap_or_else(|| panic!("{word}: {text}"));
+        assert!(at("claude-opus") < at("gpt-5"), "{text}");
+        assert!(at("gpt-5") < at("zeta-old"), "{text}");
+    }
+
+    #[test]
+    fn a_prefix_of_default_lists_the_startup_default_first() {
+        let mut store = store();
+        badged(&mut store);
+        let mut layer = layer(&store);
+        typed(&mut layer, &store, "de");
+        let (rows, _) = draw(&layer, &store, 90, 20);
+        let text = screen(&rows);
+        // Other ids match `de` too (`claude`, `zeta-old`); the startup default leads.
+        assert!(text.contains("claude-haiku"), "{text}");
+        let first = text.find("gpt-5").expect(&text);
+        assert!(first < text.find("claude").expect(&text), "{text}");
+        let KeyOutcome::Consumed(actions) = layer.handle_key(&key(KeyCode::Enter), &store) else {
+            panic!("not consumed");
+        };
+        assert_eq!(
+            actions[0],
+            Action::Send(Outgoing::App(CommandBody::SetModel {
+                provider: "openai".into(),
+                model_id: "gpt-5".into()
+            }))
+        );
+    }
+
+    #[test]
+    fn a_narrow_row_cuts_the_id_and_keeps_its_badge_and_a_deprecated_id_is_dimmed() {
+        use crate::ui::component::Component;
+        let mut store = store();
+        badged(&mut store);
+        store.session.models[3].id = "zeta-a-very-long-model-identifier-that-cannot-fit".into();
+        store.app.cols = 40;
+        let mut layer = layer(&store);
+        layer.handle_key(&key(KeyCode::End), &store);
+        let (rows, _) = draw(&layer, &store, 40, 20);
+        let text = screen(&rows);
+        assert!(text.contains("· deprecated"), "{text}");
+        assert!(rows.iter().all(|row| crate::text::str_width(row) <= 40));
+        // Unselected, the deprecated id is dim.
+        layer.handle_key(&key(KeyCode::Home), &store);
+        let theme = crate::theme::Theme::default();
+        let ctx = Ctx::new(&store, &theme, std::time::Instant::now(), 0.0);
+        let area = ratatui::layout::Rect::new(0, 0, 40, 20);
+        let mut buf = ratatui::buffer::Buffer::empty(area);
+        let mut view = crate::ui::ViewState::new();
+        layer.render(&ctx, area, &mut buf, &mut view);
+        let (rows, _) = draw(&layer, &store, 40, 20);
+        let y = rows
+            .iter()
+            .position(|row| row.contains("zeta-a"))
+            .expect("row");
+        let x = rows[y]
+            .find("zeta-a")
+            .map(|at| crate::text::str_width(&rows[y][..at]))
+            .unwrap_or(0);
+        assert_eq!(
+            buf[(u16::try_from(x).unwrap_or(0), u16::try_from(y).unwrap_or(0))].fg,
+            theme.style(Token::Dim).fg.unwrap_or_default()
+        );
+    }
+
+    #[test]
+    fn the_picker_opens_with_the_search_the_open_request_seeded() {
+        let mut store = store();
+        store.overlay.data.model_query = Some("gpt".into());
+        let layer = crate::ui::modals::build(
+            &crate::store::OverlayEntry {
+                id: 2,
+                kind: crate::store::OverlayKind::ModelPicker,
+            },
+            &store,
+        )
+        .expect("a model picker layer");
+        let (rows, _) = draw(layer.as_ref(), &store, 90, 18);
+        let text = screen(&rows);
+        assert!(text.contains("gpt-5"), "{text}");
+        assert!(!text.contains("claude"), "{text}");
+        // Closing the picker drops the seed, so the next one starts empty.
+        let id = store.overlay.push(crate::store::OverlayKind::ModelPicker);
+        store.overlay.remove(id);
+        assert_eq!(store.overlay.data.model_query, None);
+    }
+
+    #[test]
+    fn the_selected_row_takes_the_selected_row_gradient_and_the_others_stay_flat() {
+        use crate::ui::component::Component;
+        use ratatui::buffer::Buffer;
+        use ratatui::layout::Rect;
+        let store = store();
+        let layer = layer(&store);
+        let theme = crate::theme::Theme::default();
+        let ctx = Ctx::new(&store, &theme, std::time::Instant::now(), 0.0);
+        let area = Rect::new(0, 0, 90, 18);
+        let mut buf = Buffer::empty(area);
+        let mut view = crate::ui::ViewState::new();
+        layer.render(&ctx, area, &mut buf, &mut view);
+        let colours_of = |label: &str| {
+            let mut colours = Vec::new();
+            for y in 0..area.height {
+                let row: String = (0..area.width).map(|x| buf[(x, y)].symbol()).collect();
+                if let Some(at) = row.find(label) {
+                    let start = u16::try_from(row[..at].chars().count()).unwrap_or(0);
+                    for offset in 0..u16::try_from(label.len()).unwrap_or(0) {
+                        colours.push(buf[(start + offset, y)].fg);
+                    }
+                }
+            }
+            colours
+        };
+        let mut selected = colours_of("claude-opus");
+        selected.dedup();
+        assert!(selected.len() > 1, "a gradient has several colours");
+        let mut other = colours_of("gpt-5");
+        other.dedup();
+        assert_eq!(other.len(), 1, "an unselected row is one flat colour");
+    }
+
+    #[test]
+    fn a_missing_match_and_no_models_read_differently() {
+        let store = store();
+        let mut layer = layer(&store);
+        typed(&mut layer, &store, "zzzz");
+        let (rows, _) = draw(&layer, &store, 90, 14);
+        assert!(screen(&rows).contains("No models match \"zzzz\" · esc clears"));
+        let empty = Store::new();
+        let (rows, _) = draw(
+            &super::super::picker::PickerLayer::new(1, ModelSource::default()),
+            &empty,
+            120,
+            14,
+        );
+        assert!(screen(&rows).contains("No models: open /providers"));
+    }
+
+    #[test]
+    fn a_window_inside_a_group_repeats_its_heading() {
+        let mut store = Store::new();
+        store.session.models = (0..12)
+            .map(|index| option("anthropic", &format!("model-{index:02}")))
+            .collect();
+        let mut layer = layer(&store);
+        layer.handle_key(&key(KeyCode::End), &store);
+        let (rows, _) = draw(&layer, &store, 60, 12);
+        let text = screen(&rows);
+        assert!(text.contains("model-11"), "{text}");
+        assert!(!text.contains("model-00"), "{text}");
+        assert!(text.contains("anthropic · subscription"), "{text}");
+    }
+
+    #[test]
+    fn rows_register_clicks_stay_inside_narrow_widths_and_drop_controls() {
+        let mut store = store();
+        store.session.models[0].id = "gpt\u{1b}[31m-5\u{202e}".into();
+        let (rows, view) = draw(&layer(&store), &store, 30, 16);
+        assert!(rows.iter().all(|row| crate::text::str_width(row) <= 30));
+        assert!(screen(&rows).contains("gpt-5"), "{}", screen(&rows));
+        let clickable = view
+            .interact
+            .regions()
+            .iter()
+            .filter(|region| matches!(region.target, crate::ui::interact::Target::ListRow { .. }))
+            .count();
+        assert_eq!(clickable, 3);
+    }
+}

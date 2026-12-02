@@ -60,8 +60,11 @@ export interface Model<TApi extends Api> extends BaseModel<TApi> {
 	thinkingLevelMap?: ThinkingLevelMap;
 	/** The effort the vendor applies when a request names none. Absent when the vendor documents no default. */
 	defaultEffort?: ThinkingLevel;
-	/** Prompt cache lifetimes per retention tier. Unset when the provider's cache behavior is unknown. */
-	promptCache?: ModelPromptCache;
+	/**
+	 * Prompt cache lifetimes per retention tier. Unset when the provider's cache behavior is unknown. `false`: the model
+	 * opts out of prompt caching on every API: requests carry no cache field and nothing plans with a cache lifetime.
+	 */
+	promptCache?: ModelPromptCache | false;
 	contextWindow: number;
 	maxTokens: number;
 	/** Default sampling parameters for this model. See {@link StreamOptions.samplingParams}; per-request keys override these. */

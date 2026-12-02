@@ -1,4 +1,5 @@
 import path from "node:path";
+import { getChangelogPath } from "../config.ts";
 import { existsSync, readFileSync } from "node:fs";
 
 export interface ChangelogEntry {
@@ -185,6 +186,17 @@ export function getNewEntries(entries: ChangelogEntry[], lastVersion: string): C
 	};
 
 	return entries.filter((entry) => compareVersions(entry, last) > 0);
+}
+
+/** Every entry of the changelog, newest first, as one Markdown document with its links made absolute. */
+export function changelogMarkdown(changelogPath: string = getChangelogPath()): string {
+	const entries = parseChangelog(changelogPath);
+	return entries.length > 0
+		? entries
+				.reverse()
+				.map((entry) => normalizeChangelogLinks(entry.content, entry))
+				.join("\n\n")
+		: "No changelog entries found.";
 }
 
 export { getChangelogPath } from "../config.ts";

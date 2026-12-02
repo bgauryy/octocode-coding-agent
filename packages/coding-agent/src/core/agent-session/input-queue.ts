@@ -285,6 +285,11 @@ export class SessionInputQueue {
 		return this._queued.length;
 	}
 
+	/** Whether a queued user message is ready for delivery (entries held for editing are out of the agent's queue). */
+	get hasDeliverableMessages(): boolean {
+		return this._queued.some((entry) => !entry.held && this.host.session.agent.hasQueuedMessage(entry.message));
+	}
+
 	addNextTurnMessage(message: CustomMessage): void {
 		this._pendingNextTurnMessages.push(message);
 	}

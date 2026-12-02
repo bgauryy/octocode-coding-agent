@@ -1,3 +1,4 @@
+import { askTitle } from "@octocodeai/octocode-common/ask-title";
 import type { Question, Reply } from "@octocodeai/octocode-contracts";
 import type { RemoteAnswer } from "../../../core/features/types.ts";
 import type { AskView } from "../../shared/ask-view.ts";
@@ -30,7 +31,7 @@ export function remoteAnswer(
 	if (questions.length !== 1 || (q.type !== "text" && q.type !== "choice"))
 		return {
 			remote: {
-				title: `${questions.length > 1 ? `${questions.length} questions: ` : ""}${q.question}`,
+				title: askTitle(questions),
 				questions,
 				...(hold ? { hold } : {}),
 			},

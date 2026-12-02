@@ -9,7 +9,7 @@ import { ApplicationServiceError } from "./delivery.ts";
 import type { ApplicationReceiptStore } from "./types.ts";
 import { errorMessage, isRecord } from "@octocodeai/octocode-contracts/guards";
 import type { ImageContent } from "@octocodeai/octocode-ai";
-import { withInputOrigin } from "../../input-origin.ts";
+import { type InputOrigin, withInputOrigin } from "../../input-origin.ts";
 import type { ApplicationAssets } from "../assets.ts";
 import type { ApplicationSession } from "../session-port.ts";
 import { assertImageInputSupported, assertImageCounts } from "@octocodeai/octocode-ai/utils/image-input";
@@ -104,6 +104,8 @@ export interface CommandDispatch {
 	publishDomain(event: ApplicationEvent): void;
 	/** Where a failure to record the outcome goes (the subscribers' error handlers, else stderr). */
 	reportFailure(error: ApplicationServiceError): void;
+	/** Who sent the command; default `web`. Only a terminal client of this process sends `terminal`. */
+	origin?: InputOrigin;
 }
 
 /** Run the command after the current call returns, then record and publish its outcome while the session is current. */
@@ -113,8 +115,9 @@ export function dispatchCommand(dispatch: CommandDispatch): void {
 		if (!dispatch.isCurrent()) throw new Error("Session changed before dispatch");
 		if (command.action === "abort" && command.runId !== dispatch.runId())
 			throw new Error("Run changed before dispatch");
-		// The web client is not the terminal: sensitive actions it triggers confirm in its own dialog.
-		return withInputOrigin("web", () => dispatch.invoke());
+		// The web client is not the terminal: sensitive actions it triggers confirm in its own dialog. A terminal client
+		// (the Rust terminal UI, over its own pipe) is the person at the terminal, with the terminal's authority.
+		return withInputOrigin(dispatch.origin ?? "web", () => dispatch.invoke());
 	});
 	// The outcome is saved before it is published; that save waits for another process's write lock without blocking.
 	Promise.resolve(work)

@@ -1,0 +1,569 @@
+//! Code highlighting with syntect (pure-Rust `fancy-regex` backend), mapped to the `syntax*` theme tokens.
+//!
+//! The syntax set loads once (`warm` starts it on a background thread; a first highlight that arrives earlier loads it
+//! itself). Scopes map to the TypeScript hljs theme (`theme-tui-helpers.ts`): comment, keyword, function, variable,
+//! string, number, type, operator, punctuation, diff additions and removals. Text with no mapped scope keeps the
+//! terminal colour. Languages are resolved like `resolveLanguage` (first word of the info string, aliases); unknown
+//! languages, oversized code (over 2000 lines, 256 KiB or a 4 KiB line) and parser failures draw in `mdCodeBlock`.
+//! A block with no language is coloured only when its shape settles it (one JSON document, a unified diff). Results
+//! are cached per (language, code) as theme-independent token runs.
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex, OnceLock};
+
+use ratatui::style::Style;
+use ratatui::text::{Line, Span};
+use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet};
+
+use crate::theme::{Theme, Token};
+use crate::ui::component::Ctx;
+
+const MAX_LINES: usize = 2000;
+const MAX_BYTES: usize = 256 * 1024;
+const MAX_LINE_BYTES: usize = 4096;
+/// `HighlightCache` defaults (`packages/tui/src/components/markdown/highlight-cache.ts`).
+const CACHE_ENTRIES: usize = 2048;
+const CACHE_CHARS: usize = 8 * 1024 * 1024;
+
+fn syntaxes() -> &'static SyntaxSet {
+    static SET: OnceLock<SyntaxSet> = OnceLock::new();
+    SET.get_or_init(SyntaxSet::load_defaults_newlines)
+}
+
+/// Loads the syntax set on a background thread so the first code block does not pay for it.
+pub fn warm() {
+    let _ = std::thread::Builder::new()
+        .name("octocode-syntax-warm".into())
+        .spawn(|| {
+            let _ = syntaxes();
+        });
+}
+
+/// Fence names models write that the grammars do not register, mapped to the language that fits.
+fn alias(name: &str) -> &str {
+    match name {
+        "console" | "shell" | "shellsession" | "zsh" | "sh" => "bash",
+        "yml" => "yaml",
+        "jsonc" | "json5" | "jsonl" | "ndjson" => "json",
+        "vue" | "svelte" | "astro" | "html" | "svg" => "xml",
+        "hcl" | "tf" | "terraform" | "conf" | "env" | "dotenv" => "ini",
+        "mdx" | "md" => "markdown",
+        "patch" => "diff",
+        "jsx" | "js" | "mjs" | "cjs" => "javascript",
+        "tsx" | "ts" | "mts" | "cts" => "typescript",
+        "docker" => "dockerfile",
+        "make" => "makefile",
+        "py" => "python",
+        "rs" => "rust",
+        "rb" => "ruby",
+        "c++" | "cc" => "cpp",
+        "c#" | "cs" => "csharp",
+        "kt" => "kotlin",
+        other => other,
+    }
+}
+
+/// The grammar tokens to try for a canonical language name, in order.
+fn grammar_tokens(language: &str) -> &'static [&'static str] {
+    match language {
+        "bash" => &["sh", "bash"],
+        "yaml" => &["yaml"],
+        "json" => &["json"],
+        "xml" => &["html", "xml"],
+        "markdown" => &["md"],
+        "diff" => &["diff"],
+        "javascript" => &["js"],
+        "typescript" => &["js"],
+        "python" => &["py"],
+        "rust" => &["rs"],
+        "ruby" => &["rb"],
+        "cpp" => &["cpp"],
+        "csharp" => &["cs"],
+        "c" => &["c"],
+        "go" => &["go"],
+        "java" => &["java"],
+        "kotlin" => &["java"],
+        "php" => &["php"],
+        "sql" => &["sql"],
+        "css" => &["css"],
+        "makefile" => &["make"],
+        "perl" => &["pl"],
+        "lua" => &["lua"],
+        "scala" => &["scala"],
+        "groovy" => &["groovy"],
+        "ini" => &["ini"],
+        "dockerfile" => &["Dockerfile"],
+        _ => &[],
+    }
+}
+
+/// The canonical language for a fence info string (`ts title=x` gives `typescript`); `None` when no grammar fits.
+pub fn resolve_language(name: &str) -> Option<String> {
+    let first = name
+        .trim()
+        .split(|ch: char| ch.is_whitespace() || ch == '{' || ch == ',')
+        .next()?
+        .to_ascii_lowercase();
+    if first.is_empty() {
+        return None;
+    }
+    let canonical = alias(&first).to_string();
+    find_syntax(&canonical).map(|_| canonical)
+}
+
+fn find_syntax(language: &str) -> Option<&'static SyntaxReference> {
+    let set = syntaxes();
+    for token in grammar_tokens(language) {
+        if let Some(syntax) = set.find_syntax_by_token(token) {
+            return Some(syntax);
+        }
+    }
+    set.find_syntax_by_token(language)
+        .filter(|syntax| syntax.name != "Plain Text")
+}
+
+/// The language of a block that names none, when its shape settles it: one JSON document, or a unified diff.
+pub fn guess_language(code: &str) -> Option<&'static str> {
+    let trimmed = code.trim();
+    if (trimmed.starts_with('{') || trimmed.starts_with('['))
+        && serde_json::from_str::<serde_json::Value>(trimmed).is_ok()
+    {
+        return Some("json");
+    }
+    is_unified_diff(code).then_some("diff")
+}
+
+fn is_unified_diff(code: &str) -> bool {
+    let lines: Vec<&str> = code.lines().collect();
+    lines.iter().enumerate().any(|(index, line)| {
+        hunk_head(line)
+            || diff_git_head(line)
+            || (line.starts_with("--- ")
+                && line.len() > 4
+                && lines
+                    .get(index + 1)
+                    .is_some_and(|next| next.starts_with("+++ ") && next.len() > 4))
+    })
+}
+
+fn hunk_head(line: &str) -> bool {
+    let Some(rest) = line.strip_prefix("@@ -") else {
+        return false;
+    };
+    let mut parts = rest.splitn(2, " +");
+    let old = parts.next().unwrap_or("");
+    let Some(new) = parts.next() else {
+        return false;
+    };
+    let range = |text: &str| {
+        let mut pieces = text.split(',');
+        pieces
+            .next()
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            && pieces
+                .next()
+                .is_none_or(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    };
+    let (new_range, tail) = new.split_once(' ').unwrap_or((new, ""));
+    range(old) && range(new_range) && tail.starts_with("@@")
+}
+
+fn diff_git_head(line: &str) -> bool {
+    line.strip_prefix("diff --git ")
+        .is_some_and(|rest| rest.split_whitespace().count() >= 2)
+}
+
+/// Whether `code` is small enough to highlight.
+pub fn is_highlightable(code: &str) -> bool {
+    code.len() <= MAX_BYTES
+        && code.split('\n').count() <= MAX_LINES
+        && code.split('\n').all(|line| line.len() <= MAX_LINE_BYTES)
+}
+
+type Run = (Option<Token>, String);
+type Lines = Vec<Vec<Run>>;
+
+struct Rules(Vec<(Scope, Option<Token>)>);
+
+fn rules() -> &'static Rules {
+    static RULES: OnceLock<Rules> = OnceLock::new();
+    RULES.get_or_init(|| {
+        let table: &[(&str, Token)] = &[
+            ("markup.inserted", Token::ToolDiffAdded),
+            ("markup.deleted", Token::ToolDiffRemoved),
+            ("meta.diff", Token::Muted),
+            ("markup.changed", Token::Muted),
+            ("markup.heading", Token::SyntaxFunction),
+            ("markup.raw", Token::SyntaxString),
+            ("constant.numeric", Token::SyntaxNumber),
+            ("constant", Token::SyntaxNumber),
+            ("keyword.operator", Token::SyntaxOperator),
+            ("keyword", Token::SyntaxKeyword),
+            ("storage.type.primitive", Token::SyntaxType),
+            ("storage.modifier", Token::SyntaxKeyword),
+            ("storage.type", Token::SyntaxKeyword),
+            ("storage", Token::SyntaxKeyword),
+            ("entity.name.function", Token::SyntaxFunction),
+            ("entity.name.section", Token::SyntaxFunction),
+            ("entity.name.tag", Token::SyntaxPunctuation),
+            ("entity.name", Token::SyntaxType),
+            ("entity.other.inherited-class", Token::SyntaxType),
+            ("entity.other.attribute-name", Token::SyntaxVariable),
+            ("support.function", Token::SyntaxFunction),
+            ("support.type", Token::SyntaxType),
+            ("support.class", Token::SyntaxType),
+            ("support.constant", Token::SyntaxNumber),
+            ("support", Token::SyntaxType),
+            ("variable.function", Token::SyntaxFunction),
+            ("variable", Token::SyntaxVariable),
+            ("punctuation", Token::SyntaxPunctuation),
+        ];
+        Rules(
+            table
+                .iter()
+                .filter_map(|(name, token)| {
+                    Scope::new(name).ok().map(|scope| (scope, Some(*token)))
+                })
+                .collect(),
+        )
+    })
+}
+
+fn token_for(stack: &[Scope]) -> Option<Token> {
+    static COMMENT: OnceLock<Option<Scope>> = OnceLock::new();
+    static STRING: OnceLock<Option<Scope>> = OnceLock::new();
+    let comment = COMMENT.get_or_init(|| Scope::new("comment").ok());
+    let string = STRING.get_or_init(|| Scope::new("string").ok());
+    if let Some(comment) = comment
+        && stack.iter().any(|scope| comment.is_prefix_of(*scope))
+    {
+        return Some(Token::SyntaxComment);
+    }
+    if let Some(string) = string
+        && stack.iter().any(|scope| string.is_prefix_of(*scope))
+    {
+        return Some(Token::SyntaxString);
+    }
+    for scope in stack.iter().rev() {
+        for (rule, token) in &rules().0 {
+            if rule.is_prefix_of(*scope) {
+                return *token;
+            }
+        }
+    }
+    None
+}
+
+fn tokenize(code: &str, syntax: &SyntaxReference) -> Option<Lines> {
+    let set = syntaxes();
+    let mut state = ParseState::new(syntax);
+    let mut stack = ScopeStack::new();
+    let mut out: Lines = Vec::new();
+    for line in code.split('\n') {
+        let with_newline = format!("{line}\n");
+        let ops = state.parse_line(&with_newline, set).ok()?;
+        let mut runs: Vec<Run> = Vec::new();
+        let mut previous = 0usize;
+        let push = |token: Option<Token>, text: &str, runs: &mut Vec<Run>| {
+            let text = text.trim_end_matches('\n');
+            if text.is_empty() {
+                return;
+            }
+            match runs.last_mut() {
+                Some((last, existing)) if *last == token => existing.push_str(text),
+                _ => runs.push((token, text.to_string())),
+            }
+        };
+        for (position, op) in ops {
+            if position > previous {
+                push(
+                    token_for(stack.as_slice()),
+                    &with_newline[previous..position],
+                    &mut runs,
+                );
+            }
+            stack.apply(&op).ok()?;
+            previous = position;
+        }
+        if previous < with_newline.len() {
+            push(
+                token_for(stack.as_slice()),
+                &with_newline[previous..],
+                &mut runs,
+            );
+        }
+        out.push(runs);
+    }
+    Some(out)
+}
+
+/// Recent token runs, least recently used evicted first, bounded by entry count and by size (key plus runs plus a
+/// per-line allowance, as `HighlightCache` counts it). Each entry keeps the size it was charged, so eviction returns
+/// exactly what insertion took.
+struct Cache {
+    entries: HashMap<String, Entry>,
+    /// Keys by last use, oldest first.
+    order: BTreeMap<u64, String>,
+    clock: u64,
+    chars: usize,
+    max_entries: usize,
+    max_chars: usize,
+}
+
+struct Entry {
+    lines: Arc<Lines>,
+    size: usize,
+    used: u64,
+}
+
+impl Cache {
+    fn new(max_entries: usize, max_chars: usize) -> Self {
+        Self {
+            entries: HashMap::new(),
+            order: BTreeMap::new(),
+            clock: 0,
+            chars: 0,
+            max_entries,
+            max_chars,
+        }
+    }
+
+    fn tick(&mut self) -> u64 {
+        self.clock += 1;
+        self.clock
+    }
+
+    fn get(&mut self, key: &str) -> Option<Arc<Lines>> {
+        let now = self.tick();
+        let entry = self.entries.get_mut(key)?;
+        let previous = std::mem::replace(&mut entry.used, now);
+        let lines = entry.lines.clone();
+        if let Some(moved) = self.order.remove(&previous) {
+            self.order.insert(now, moved);
+        }
+        Some(lines)
+    }
+
+    fn insert(&mut self, key: String, lines: Arc<Lines>) {
+        if let Some(previous) = self.entries.remove(&key) {
+            self.chars = self.chars.saturating_sub(previous.size);
+            self.order.remove(&previous.used);
+        }
+        let size = key.len()
+            + lines
+                .iter()
+                .map(|runs| runs.iter().map(|(_, text)| text.len()).sum::<usize>() + 8)
+                .sum::<usize>();
+        if size > self.max_chars {
+            return;
+        }
+        let used = self.tick();
+        self.chars += size;
+        self.order.insert(used, key.clone());
+        self.entries.insert(key, Entry { lines, size, used });
+        while self.entries.len() > self.max_entries || self.chars > self.max_chars {
+            let Some((_, oldest)) = self.order.pop_first() else {
+                break;
+            };
+            if let Some(removed) = self.entries.remove(&oldest) {
+                self.chars = self.chars.saturating_sub(removed.size);
+            }
+        }
+    }
+}
+
+fn cache() -> &'static Mutex<Cache> {
+    static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(Cache::new(CACHE_ENTRIES, CACHE_CHARS)))
+}
+
+fn cached(language: &str, code: &str) -> Option<Arc<Lines>> {
+    let key = format!("{language}\0{code}");
+    if let Ok(mut guard) = cache().lock()
+        && let Some(hit) = guard.get(&key)
+    {
+        return Some(hit);
+    }
+    let syntax = find_syntax(language)?;
+    let lines = Arc::new(tokenize(code, syntax)?);
+    if let Ok(mut guard) = cache().lock() {
+        guard.insert(key, lines.clone());
+    }
+    Some(lines)
+}
+
+/// `code` as styled lines (one per source line, no wrapping).
+pub fn highlight_lines(code: &str, language: &str, theme: &Theme) -> Vec<Line<'static>> {
+    let plain = theme.style(Token::MdCodeBlock);
+    let resolved = resolve_language(language).or_else(|| {
+        language
+            .trim()
+            .is_empty()
+            .then(|| guess_language(code).map(str::to_string))
+            .flatten()
+    });
+    if let Some(resolved) = resolved
+        && is_highlightable(code)
+        && let Some(lines) = cached(&resolved, code)
+    {
+        return lines
+            .iter()
+            .map(|runs| {
+                Line::from(
+                    runs.iter()
+                        .map(|(token, text)| {
+                            let style =
+                                token.map_or_else(Style::default, |token| theme.style(token));
+                            Span::styled(text.clone(), style)
+                        })
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .collect();
+    }
+    code.split('\n')
+        .map(|line| Line::from(Span::styled(line.to_string(), plain)))
+        .collect()
+}
+
+/// `code` as styled lines in the context's theme.
+pub fn highlight(code: &str, language: &str, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
+    highlight_lines(code, language, ctx.theme)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::ColorMode;
+
+    fn theme() -> Theme {
+        Theme::octocode_dark(ColorMode::TrueColor)
+    }
+
+    fn text(line: &Line<'_>) -> String {
+        line.spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect()
+    }
+
+    #[test]
+    fn resolves_languages_like_the_node_ui() {
+        assert_eq!(resolve_language("rs").as_deref(), Some("rust"));
+        assert_eq!(
+            resolve_language("ts title=x").as_deref(),
+            Some("typescript")
+        );
+        assert_eq!(resolve_language("PY").as_deref(), Some("python"));
+        assert_eq!(resolve_language("{1,3}"), None);
+        assert_eq!(resolve_language("nosuchlang"), None);
+        assert_eq!(resolve_language(""), None);
+    }
+
+    #[test]
+    fn colours_keywords_strings_and_comments_by_token() {
+        let theme = theme();
+        let lines = highlight_lines("fn main() { let s = \"hi\"; } // done", "rust", &theme);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(text(&lines[0]), "fn main() { let s = \"hi\"; } // done");
+        let style_of = |needle: &str| {
+            lines[0]
+                .spans
+                .iter()
+                .find(|span| span.content.contains(needle))
+                .map(|span| span.style)
+        };
+        assert_eq!(style_of("fn"), Some(theme.style(Token::SyntaxKeyword)));
+        assert_eq!(style_of("\"hi\""), Some(theme.style(Token::SyntaxString)));
+        assert_eq!(style_of("// done"), Some(theme.style(Token::SyntaxComment)));
+    }
+
+    #[test]
+    fn unknown_language_uses_the_code_block_colour() {
+        let theme = theme();
+        let lines = highlight_lines("a b\nc", "nosuchlang", &theme);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].spans[0].style, theme.style(Token::MdCodeBlock));
+    }
+
+    #[test]
+    fn untagged_json_and_diffs_are_recognised() {
+        assert_eq!(guess_language("{\"a\": [1, 2]}"), Some("json"));
+        assert_eq!(guess_language("@@ -1,2 +1,3 @@\n a"), Some("diff"));
+        assert_eq!(guess_language("--- a/x\n+++ b/x\n"), Some("diff"));
+        assert_eq!(guess_language("- item\n- other"), None);
+        assert_eq!(guess_language("just words"), None);
+        let theme = theme();
+        let diff = highlight_lines("@@ -1 +1 @@\n-old\n+new", "", &theme);
+        assert_eq!(diff.len(), 3);
+        assert!(
+            diff[2]
+                .spans
+                .iter()
+                .any(|span| span.style == theme.style(Token::ToolDiffAdded))
+        );
+        assert!(
+            diff[1]
+                .spans
+                .iter()
+                .any(|span| span.style == theme.style(Token::ToolDiffRemoved))
+        );
+    }
+
+    #[test]
+    fn oversized_blocks_are_not_highlighted() {
+        let long = "x".repeat(MAX_LINE_BYTES + 1);
+        assert!(!is_highlightable(&long));
+        assert!(!is_highlightable(&"a\n".repeat(MAX_LINES + 1)));
+        assert!(is_highlightable("small\ncode"));
+        let theme = theme();
+        let lines = highlight_lines(&long, "rust", &theme);
+        assert_eq!(lines[0].spans[0].style, theme.style(Token::MdCodeBlock));
+    }
+
+    fn runs(text: &str) -> Arc<Lines> {
+        Arc::new(
+            text.split('\n')
+                .map(|line| vec![(Some(Token::SyntaxKeyword), line.to_string())])
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn the_cache_evicts_the_least_recently_used_and_keeps_an_exact_size() {
+        let mut cache = Cache::new(2, 1_000_000);
+        cache.insert("a".into(), runs("1"));
+        cache.insert("b".into(), runs("2"));
+        assert!(cache.get("a").is_some());
+        cache.insert("c".into(), runs("3"));
+        assert!(cache.get("b").is_none(), "b was the least recently used");
+        assert!(cache.get("a").is_some());
+        assert!(cache.get("c").is_some());
+
+        // Thousands of multi-line blocks through a small cache: the charged size always equals the live entries, so
+        // the cache never drifts into evicting everything.
+        let mut small = Cache::new(8, 400);
+        for index in 0..5000 {
+            small.insert(format!("k{index}"), runs(&"line\n".repeat(index % 9)));
+            let live: usize = small.entries.values().map(|entry| entry.size).sum();
+            assert_eq!(small.chars, live);
+            assert!(small.chars <= 400 && small.entries.len() <= 8);
+            assert_eq!(small.order.len(), small.entries.len());
+        }
+        assert!(
+            small.get("k4999").is_some(),
+            "the newest block is still cached"
+        );
+        // A block larger than the whole budget is not cached.
+        small.insert("huge".into(), runs(&"x".repeat(500)));
+        assert!(small.get("huge").is_none());
+    }
+
+    #[test]
+    fn a_second_call_hits_the_cache_and_matches() {
+        let theme = theme();
+        let first = highlight_lines("let x = 1;", "javascript", &theme);
+        let second = highlight_lines("let x = 1;", "javascript", &theme);
+        assert_eq!(first, second);
+    }
+}

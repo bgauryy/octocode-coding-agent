@@ -18,7 +18,7 @@ import { classify } from "./classify.ts";
 
 /** What validates and re-checks a command a user's answer replaced (`Permission.checkWithReplacement`). */
 export interface ReplacementOwner {
-	definition: (name: string) => Tool | undefined;
+	definition: (name: string) => (Tool & { prepareArguments?: (args: unknown) => unknown }) | undefined;
 	refresh: (ctx: FeatureContext) => Promise<void>;
 	reserved: (event: ToolCallEvent, ctx: FeatureContext) => Promise<GateVerdict | undefined>;
 }
@@ -54,12 +54,16 @@ export function prepareReplacement(deps: ReplacementDeps): PrepareReplacement {
 		const definition = owner.definition(originalEvent.toolName);
 		if (!definition) throw new Error("Cannot validate replacement for unknown tool");
 		const replacement = rewriteClaudeBash(originalEvent.input, updated);
-		const validated = validateToolArguments(definition, {
-			type: "toolCall",
-			id: originalEvent.toolCallId,
-			name: originalEvent.toolName,
-			arguments: replacement as JsonObject,
-		});
+		const validated = validateToolArguments(
+			definition,
+			{
+				type: "toolCall",
+				id: originalEvent.toolCallId,
+				name: originalEvent.toolName,
+				arguments: replacement as JsonObject,
+			},
+			definition.prepareArguments?.bind(definition),
+		);
 		const candidate: ToolCallEvent = {
 			...originalEvent,
 			input: validated,
@@ -79,19 +83,26 @@ export function prepareReplacement(deps: ReplacementDeps): PrepareReplacement {
 		const credential = credentialAsk(credentialHit(candidate.toolName, validated, ctx.cwd), (grant) =>
 			isGranted(permission, grant),
 		);
+		const reservedAsk =
+			reservation?.ask && !(reservation.askGrant && isGranted(permission, reservation.askGrant))
+				? reservation
+				: undefined;
 		const request: PermissionRequest = {
 			...classified,
 			invocation: nextInvocation,
 			signal: ctx.signal,
-			...(candidateHit || prior?.ask || credential
+			...(candidateHit || reservedAsk || prior?.ask || credential
 				? {
 						reasons: [
 							...(candidateHit ? ["provenance" as const] : []),
-							...(prior?.ask ? ["hook.ask" as const] : []),
+							...(reservedAsk ? [reservedAsk.askReason ?? ("hook.ask" as const)] : []),
+							...(prior?.ask ? [prior.askReason ?? ("hook.ask" as const)] : []),
 							...(credential?.reasons ?? []),
 						],
-						reason: [candidateHit?.why, prior?.ask, credential?.reason].filter(Boolean).join("\n"),
-						...(!candidateHit && credential?.grant ? { sourceGrant: credential.grant } : {}),
+						reason: [candidateHit?.why, reservedAsk?.ask, prior?.ask, credential?.reason].filter(Boolean).join("\n"),
+						...(!candidateHit && (reservedAsk?.askGrant ?? credential?.grant)
+							? { sourceGrant: reservedAsk?.askGrant ?? credential?.grant }
+							: {}),
 					}
 				: {}),
 		};

@@ -1,10 +1,7 @@
 import fs from "node:fs";
-import http from "node:http";
-import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { RustPoolExecutor } from "../../src/octocode/subagents/pool/rust-pool.ts";
 import { isRustCoreNapiAvailable, loadRustCoreNapi } from "../../src/core/rust-core/napi-bridge.ts";
 
 const addon = loadRustCoreNapi();
@@ -83,93 +80,41 @@ describe.runIf(Boolean(addon))("rust napi addon in-process", () => {
 		pool.shutdown();
 		expect(pool.sendCommand(JSON.stringify({ type: "shutdown" }))).toBe(false);
 	});
-});
 
-const sse = (events: string[]) => `${events.map((e) => `data: ${e}\n`).join("\n")}\n`;
-
-describe.runIf(Boolean(addon))("RustPoolExecutor in-process transport", () => {
-	let dir: string;
-	let server: http.Server | undefined;
-	beforeEach(() => {
-		dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "napi-pool-")));
-	});
-	afterEach(async () => {
-		if (server) await new Promise<void>((resolve) => server?.close(() => resolve()));
-		server = undefined;
-		fs.rmSync(dir, { recursive: true, force: true });
-	});
-
-	it("runs a multi-turn subagent through NapiPoolHandle", async () => {
-		fs.writeFileSync(path.join(dir, "sample.ts"), "export const inProcess = true;\n");
-		let hits = 0;
-		server = http.createServer((req, res) => {
-			const chunks: Buffer[] = [];
-			req.on("data", (c: Buffer) => chunks.push(c));
-			req.on("end", () => {
-				hits += 1;
-				const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
-					messages?: Array<{ content?: Array<{ type?: string }> }>;
-				};
-				const hasToolResult = body.messages?.some((m) => m.content?.some((b) => b.type === "tool_result"));
-				res.writeHead(200, { "content-type": "text/event-stream" });
-				res.end(
-					hasToolResult
-						? sse([
-								'{"type":"message_start","message":{"usage":{"input_tokens":8,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}',
-								'{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"done\\nin-process ok"}}',
-								'{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":4}}',
-							])
-						: sse([
-								'{"type":"message_start","message":{"usage":{"input_tokens":8,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}',
-								'{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"call_1","name":"read"}}',
-								'{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\\"path\\":\\"sample.ts\\"}"}}',
-								'{"type":"content_block_stop","index":0}',
-								'{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":4}}',
-							]),
-				);
-			});
-		});
-		await new Promise<void>((resolve) => server?.listen(0, "127.0.0.1", () => resolve()));
-		const { port } = server.address() as AddressInfo;
-
-		const pool = new RustPoolExecutor({
-			maxConcurrency: 2,
-			resolveRunInputs: () => ({
-				endpoint: {
-					api: "anthropic-messages",
-					url: `http://127.0.0.1:${port}/v1/messages`,
-					model: "claude-sonnet-4-5",
-					provider: "anthropic",
-				},
-				systemPrompt: "In-process researcher.",
-				maxRequests: 10,
-			}),
-		});
-		expect(pool.available()).toBe(true);
-		const pids: number[] = [];
-		try {
-			const outcome = await pool.execute({
-				task: "Inspect sample.ts",
-				args: [],
-				cwd: dir,
-				profile: { name: "researcher", description: "d", source: "built-in", prompt: "p", readOnly: true, lean: true },
-				identity: {
-					id: "napi-agent",
-					runId: "napi-run",
-					role: "researcher",
-					goal: "g",
-					scratch: path.join(dir, "scratch"),
-				},
-				onSpawn: (pid: number) => pids.push(pid),
-				onProgress: () => undefined,
-			} as never);
-			expect(outcome.error).toBeUndefined();
-			expect(outcome.outcome).toBe("done");
-			expect(outcome.text).toContain("in-process ok");
-			expect(hits).toBe(2);
-			expect(pids).toEqual([process.pid]);
-		} finally {
-			await pool.close();
+	it("NapiPoolHandle refuses a start request that has no tools or no prompt, before any model request", () => {
+		const pool = new (addon?.NapiPoolHandle ?? Object)(2, 1) as NonNullable<
+			typeof addon
+		>["NapiPoolHandle"]["prototype"];
+		const start = (runId: string, tools: unknown[], systemPrompt: string) =>
+			pool.sendCommand(
+				JSON.stringify({
+					type: "start_run",
+					run: {
+						runId,
+						lease: { runId, agentId: "a", cwd: dir, hooks: "off" },
+						systemPrompt,
+						initialMessages: [{ role: "user", content: "go" }],
+						tools,
+						// Nothing listens here: a run that got past the refusal would fail to connect, not settle as refused.
+						endpoint: { api: "anthropic-messages", url: "http://127.0.0.1:9/v1/messages", model: "m", provider: "p" },
+						maxRequests: 3,
+					},
+				}),
+			);
+		const tool = { name: "read", description: "d", parameters: { type: "object" }, runner: "host" };
+		expect(start("no-tools", [], "prompt")).toBe(true);
+		expect(start("no-prompt", [tool], "  ")).toBe(true);
+		const settled = pool
+			.drainEvents()
+			.map((e: string) => JSON.parse(e))
+			.filter((e: { type: string }) => e.type === "run_settled");
+		expect(settled.map((e: { runId: string }) => e.runId)).toEqual(["no-tools", "no-prompt"]);
+		for (const event of settled) {
+			expect(event.error).toMatch(/started without/);
+			expect(event.requests).toBe(0);
+			expect(event.cancelled).toBe(false);
 		}
+		expect(pool.activeRuns).toBe(0);
+		pool.shutdown();
 	});
 });

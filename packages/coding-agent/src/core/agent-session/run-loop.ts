@@ -22,7 +22,7 @@ import type { SessionInputQueue } from "./input-queue.ts";
 import { findLastAssistantMessage } from "./messages.ts";
 import type { SessionModelControl } from "./model-control.ts";
 import { normalizePromptImages } from "./prompt-expansion.ts";
-import { startQueuedInput } from "./queued-start.ts";
+import { incomingMessages, startQueuedInput } from "./queued-start.ts";
 import { assertAttachmentsSupported } from "@octocodeai/octocode-ai/utils/document-input";
 import type { SessionRetry } from "./retry.ts";
 import { SessionFallback } from "./retry-fallback.ts";
@@ -50,12 +50,6 @@ export interface RunLoopHost extends Pick<
 		incoming?: readonly AgentMessage[],
 	): Promise<boolean>;
 	waitForIdle(): Promise<void>;
-}
-
-/** The message a run is about to append, as far as the pre-prompt compaction check can size it before features edit it. */
-function incomingMessages(trigger: BeforeAgentStartTrigger): AgentMessage[] {
-	if (trigger.messageType === "custom") return [trigger.message];
-	return [{ role: "user", content: [{ type: "text", text: trigger.prompt }, ...(trigger.images ?? [])], timestamp: 0 }];
 }
 
 export class SessionRunLoop {
@@ -169,6 +163,7 @@ export class SessionRunLoop {
 			failure = { error };
 			recordRunFailure(run.outcome, errorMessage(error));
 		}
+		if (this._abortReason === "interrupted" && session.agent.hasQueuedMessages()) inputs.clear();
 		if (run.agentRunAbortRequested) this.host.retry.finishCancelled();
 		// A series no reply closed ends with its run: the next run's first failure starts a series of its own.
 		else this.host.retry.finishUnresolved(failure ? errorMessage(failure.error) : undefined);
@@ -321,11 +316,15 @@ export class SessionRunLoop {
 		run.active = false;
 		run.boundaryCompaction = undefined;
 		run.isEmittingAgentSettled = true;
+		const willContinue =
+			drainQueue &&
+			(session.agent.hasQueuedMessages() || this.host.inputs.hasWaitingCustomMessages) &&
+			!session.isCompacting;
 		try {
 			const aborted = run.agentRunAbortRequested;
 			const outcome = settledRunOutcome(run.outcome, aborted);
 			run.outcome = outcome;
-			await session.featureHost.emit({ type: "agent_settled", aborted, outcome });
+			await session.featureHost.emit({ type: "agent_settled", aborted, outcome, willContinue });
 			this.host.emit({ type: "agent_settled", aborted, outcome });
 		} finally {
 			run.isEmittingAgentSettled = false;

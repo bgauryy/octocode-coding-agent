@@ -246,16 +246,19 @@ describe("AssistantMessageComponent", () => {
 			errorMessage,
 		});
 
-		test.each(["This operation was aborted", "Request was aborted", "Request was aborted.", undefined])(
-			"maps the runtime's abort wording %s to Interrupted",
-			(wording) => {
-				initTheme("dark");
-				const component = new AssistantMessageComponent(stopped(wording));
-				const rendered = stripAnsi(component.render(60).join("\n"));
-				expect(rendered).toContain("Interrupted");
-				expect(rendered).not.toMatch(/aborted|Operation/);
-			},
-		);
+		test.each([
+			"This operation was aborted",
+			"Request was aborted",
+			"Request was aborted.",
+			"AbortError: This operation was aborted",
+			undefined,
+		])("maps the runtime's abort wording %s to Interrupted", (wording) => {
+			initTheme("dark");
+			const component = new AssistantMessageComponent(stopped(wording));
+			const rendered = stripAnsi(component.render(60).join("\n"));
+			expect(rendered).toContain("Interrupted");
+			expect(rendered).not.toMatch(/aborted|Operation/);
+		});
 
 		test("an abort reported as an error is still an interrupt, not an Error line", () => {
 			initTheme("dark");

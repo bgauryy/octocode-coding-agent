@@ -362,7 +362,7 @@ function normalizer(fx: Fixture) {
 	};
 }
 
-function describeRequest(
+export function describeRequest(
 	name: string,
 	kind: AgentContext["kind"],
 	role: string | undefined,
@@ -440,7 +440,7 @@ export interface ParentSkillCatalog {
  * through the snapshot file the parent wrote, and the task through `childTaskInput` and `withIdentity`. `isolated`
  * starts it in a worktree folder of the project (its own trusted copy of AGENTS.md), as `isolation.ts` hands one over.
  */
-export async function captureChild(
+export async function prepareChild(
 	name: string,
 	roleName: string | undefined,
 	parent: { task: string; goal: string } = { task: CHILD_TASK, goal: CHILD_GOAL },
@@ -455,7 +455,7 @@ export async function captureChild(
 		parentSkills?: ParentSkillCatalog;
 		served?: boolean;
 	} = {},
-): Promise<AgentContext> {
+): Promise<PreparedChild> {
 	const fx = fixture(served);
 	try {
 		const worktree = isolated ? path.join(fx.root, "worktrees", "child-example") : undefined;
@@ -561,10 +561,61 @@ export async function captureChild(
 			settings,
 		};
 		const runIn = identity.isolation ? { ...fx, cwd: identity.isolation.cwd } : fx;
-		const context = await withEnv(env, () => firstRequest(runIn, shape, task));
-		return describeRequest(name, "child", roleName, context, normalizer(fx));
-	} finally {
+		const cleanup = () => fs.rmSync(fx.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+		return {
+			fx,
+			runIn,
+			profile,
+			profileWithRolePrompt: profile && rolePrompt ? { ...profile, prompt: rolePrompt } : profile,
+			identity,
+			snapshot,
+			servers: planned,
+			env,
+			shape,
+			task,
+			args: buildAgentArgs(profile, "faux/faux-1", { dir: path.join(fx.scratch, "session"), id: identity.id }, []),
+			normalize: normalizer(fx),
+			cleanup,
+		};
+	} catch (error) {
 		fs.rmSync(fx.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+		throw error;
+	}
+}
+
+/**
+ * A child as `captureChild` builds it, before any session exists: the pieces a process child is started from (its
+ * environment, command-line shape and task) and the same pieces a run host is started from (its profile with the role
+ * prompt, its identity with the skill and server handoffs, its arguments). The caller removes the fixture with `cleanup`.
+ */
+export interface PreparedChild {
+	fx: Fixture;
+	runIn: Fixture;
+	profile: AgentProfile | undefined;
+	profileWithRolePrompt: AgentProfile | undefined;
+	identity: Identity;
+	snapshot: SkillResourceSnapshot;
+	servers: ReturnType<typeof resolveTaskServers>;
+	env: NodeJS.ProcessEnv;
+	shape: SessionShape;
+	task: string;
+	args: string[];
+	normalize: (text: string) => string;
+	cleanup: () => void;
+}
+
+export async function captureChild(
+	name: string,
+	roleName: string | undefined,
+	parent: { task: string; goal: string } = { task: CHILD_TASK, goal: CHILD_GOAL },
+	options: Parameters<typeof prepareChild>[3] = {},
+): Promise<AgentContext> {
+	const prepared = await prepareChild(name, roleName, parent, options);
+	try {
+		const context = await withEnv(prepared.env, () => firstRequest(prepared.runIn, prepared.shape, prepared.task));
+		return describeRequest(name, "child", roleName, context, prepared.normalize);
+	} finally {
+		prepared.cleanup();
 	}
 }
 

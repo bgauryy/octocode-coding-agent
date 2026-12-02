@@ -17,6 +17,10 @@ CREATE TABLE IF NOT EXISTS record_anchors (
 CREATE INDEX IF NOT EXISTS record_anchors_lookup ON record_anchors(workspace_id, store, anchor);
 `;
 
+/**
+ * Connections whose table is known to exist. Only a check made outside a transaction counts: a table created inside one
+ * goes away again when it rolls back (a backlog `done` refused after it recorded anchors), so it is checked again.
+ */
 const ensured = new WeakSet<DatabaseSync>();
 
 const exists = (db: DatabaseSync) =>
@@ -25,14 +29,14 @@ const exists = (db: DatabaseSync) =>
 function readable(db: DatabaseSync): boolean {
 	if (ensured.has(db)) return true;
 	if (!exists(db)) return false;
-	ensured.add(db);
+	if (!db.isTransaction) ensured.add(db);
 	return true;
 }
 
 function ensure(db: DatabaseSync): void {
 	if (ensured.has(db)) return;
 	if (!exists(db)) inTransaction(db, () => db.exec(SCHEMA));
-	ensured.add(db);
+	if (!db.isTransaction) ensured.add(db);
 }
 
 /**

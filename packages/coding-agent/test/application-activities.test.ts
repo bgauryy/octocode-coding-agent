@@ -187,6 +187,113 @@ it("stores large activity metadata and cumulative shell text behind full assets 
 	expect(f.service.readAsset(latest[1].full!.id)?.data).toBe("a".repeat(6000) + "b".repeat(6000));
 });
 
+it("names a running user command in its live output and carries the latest lines once the output outgrows the text", async () => {
+	let listener: ((event: AgentSessionEvent) => void) | undefined;
+	let executionId: string | undefined;
+	let finish: () => void = () => {};
+	const session = {
+		sessionId: "shell",
+		messages: [],
+		isStreaming: false,
+		sessionManager: { getBranch: () => [] },
+		subscribe(callback: typeof listener) {
+			listener = callback;
+			return () => {};
+		},
+		runUserBash(_command: string, options: { id?: string }) {
+			executionId = options.id;
+			return new Promise((resolve) => {
+				finish = () => resolve({ output: "", exitCode: 0, cancelled: false, truncated: false });
+			});
+		},
+	} as unknown as AgentSession;
+	const service = getApplicationPort(session);
+	services.push(service);
+	const events: ApplicationEvent[] = [];
+	service.subscribe((event) => events.push(event));
+	const shell = (delta: string) => {
+		listener?.({ type: "bash_execution_update", id: executionId, delta });
+		const last = events.at(-1);
+		if (last?.type !== "session.activity") throw new Error("Expected an activity");
+		return last.activity;
+	};
+	const running = service.invoke("runUserBash", "make test", { excludeFromContext: true });
+	expect(executionId).toEqual(expect.any(String));
+	expect(shell("building\n")).toMatchObject({
+		kind: "bash_execution_update",
+		text: "building\n",
+		data: { command: "make test", excludeFromContext: true },
+	});
+	const long = shell(`${"x".repeat(5000)}\nlast line`);
+	expect(long.text).toHaveLength(4000);
+	expect(long.data).toMatchObject({ command: "make test", tail: expect.stringMatching(/\nlast line$/) });
+	expect(JSON.stringify(long.data).length).toBeLessThan(4000);
+	expect(shell("\nmore").data).toMatchObject({ tail: expect.stringMatching(/last line\nmore$/) });
+	finish();
+	await running;
+	// A shell the port did not start (a feature's `executeBash`) names no command.
+	executionId = "feature-shell";
+	expect(shell("out").data).toBeUndefined();
+});
+
+it("shows a user command from its start and says when it ended, before a streaming run records its result", async () => {
+	let listener: ((event: AgentSessionEvent) => void) | undefined;
+	let executionId: string | undefined;
+	let settle: (result: unknown, failed?: boolean) => void = () => {};
+	const session = {
+		sessionId: "shell-end",
+		messages: [],
+		isStreaming: true,
+		sessionManager: { getBranch: () => [] },
+		subscribe(callback: typeof listener) {
+			listener = callback;
+			return () => {};
+		},
+		runUserBash(_command: string, options: { id?: string; onStart?: () => void }) {
+			executionId = options.id;
+			options.onStart?.();
+			return new Promise((resolve, reject) => {
+				settle = (result, failed) => (failed ? reject(result) : resolve(result));
+			});
+		},
+	} as unknown as AgentSession;
+	const service = getApplicationPort(session);
+	services.push(service);
+	const events: ApplicationEvent[] = [];
+	service.subscribe((event) => events.push(event));
+	const activities = () =>
+		events.flatMap((event) =>
+			event.type === "session.activity" && event.activity.kind === "bash_execution_update" ? [event.activity] : [],
+		);
+
+	const done = service.invoke("runUserBash", "sleep 5");
+	// Before any output the command already has its card.
+	expect(activities()).toEqual([
+		expect.objectContaining({ id: `bash:${executionId}`, text: "", data: { command: "sleep 5" } }),
+	]);
+	listener?.({ type: "bash_execution_update", id: executionId, delta: "zzz\n" });
+	settle({ output: "zzz\n", exitCode: 0, cancelled: false, truncated: false });
+	await done;
+	await new Promise((resolve) => setImmediate(resolve));
+	// The result waits for the streaming run's end; the live output says the command is over.
+	expect(activities().at(-1)).toMatchObject({
+		text: "zzz\n",
+		data: { command: "sleep 5", ended: true, exitCode: 0 },
+	});
+
+	// A cancelled command and one that threw end too; neither counts its time on.
+	const cancelled = service.invoke("runUserBash", "yes");
+	settle({ output: "", exitCode: undefined, cancelled: true, truncated: false });
+	await cancelled;
+	await new Promise((resolve) => setImmediate(resolve));
+	expect(activities().at(-1)?.data).toEqual({ command: "yes", ended: true, cancelled: true });
+	const failed = service.invoke("runUserBash", "missing");
+	settle(new Error("spawn failed"), true);
+	await expect(failed).rejects.toThrow("spawn failed");
+	await new Promise((resolve) => setImmediate(resolve));
+	expect(activities().at(-1)?.data).toEqual({ command: "missing", ended: true });
+});
+
 it("keeps the prior shell value after asset capacity failure instead of retaining rejected chunks", () => {
 	const assets = new ApplicationAssets({ memory: true });
 	const activities = new ApplicationActivities(assets, createApplicationState());
@@ -451,4 +558,39 @@ it("keeps long notices readable and routes recorded wake events into the activit
 	expect(wake?.text).toContain("job build → this session");
 	expect(wake?.data).toEqual({ events: [event] });
 	assets.clear();
+});
+
+it("carries a job's summary totals, and nothing else of the entry, for a client to draw its line", async () => {
+	const turn = {
+		type: "custom",
+		customType: "octocode-turn",
+		data: {
+			ms: 242_000,
+			waitedMs: 649_000,
+			tools: 7,
+			agents: 3,
+			cost: 4.12,
+			cache: 61,
+			open: ["B12"],
+			other: "PRIVATE_",
+		},
+	};
+	const broken = { type: "custom", customType: "octocode-turn", data: { tools: 3 } };
+	const entries = [turn, broken].map((entry, index) => ({ ...base, id: String(index), ...entry }));
+	const state = await snapshot(fixture(entries).service);
+	expect(state.activities?.[0]).toMatchObject({
+		text: "Worked 4m02s",
+		data: {
+			customType: "octocode-turn",
+			ms: 242_000,
+			waitedMs: 649_000,
+			tools: 7,
+			agents: 3,
+			cost: 4.12,
+			open: ["B12"],
+		},
+	});
+	expect(JSON.stringify(state.activities)).not.toContain("PRIVATE_");
+	// Without a duration it is any feature's state: no totals cross.
+	expect(state.activities?.[1].data).toEqual({ customType: "octocode-turn", privateDataStored: true });
 });

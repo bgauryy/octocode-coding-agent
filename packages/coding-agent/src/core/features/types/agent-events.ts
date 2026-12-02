@@ -140,6 +140,8 @@ export interface AgentSettledEvent {
 	aborted: boolean;
 	/** How the run ended, which the context cannot answer: recovery removes failed attempts from it. */
 	outcome?: RunOutcome;
+	/** Whether queued input will immediately start a continuation run as this run finishes settling. */
+	willContinue?: boolean;
 }
 
 /**

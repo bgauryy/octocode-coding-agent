@@ -381,3 +381,59 @@ test("the committed layer baselines list only existing, sorted files inside thei
 		}
 	}
 });
+
+test("catches self-alias layer bypasses, Node built-ins in contracts/telemetry, and private hosted imports", () => {
+	const rules = [
+		{
+			name: "theme-must-not-import-modes",
+			from: "host/src/theme/",
+			to: "host/src/modes/",
+			baseline: [],
+		},
+	];
+	assert.deepEqual(
+		checkPackageBoundaries(
+			{ host: { name: "@app/host" } },
+			[
+				{
+					package: "host",
+					path: "src/theme/colors.ts",
+					imports: ["@app/host/modes/view.js"],
+				},
+			],
+			{ host: [] },
+			rules,
+		),
+		["theme-must-not-import-modes: host/src/theme/colors.ts -> @app/host/modes/view.js (not in its baseline)"],
+	);
+
+	assert.deepEqual(
+		checkPackageBoundaries(
+			{ contracts: { name: "@app/contracts", dependencies: { typebox: "1" } }, telemetry: { name: "@app/telemetry" } },
+			[
+				{ package: "contracts", path: "src/schema.ts", imports: ["typebox", "node:crypto"] },
+				{ package: "telemetry", path: "src/span.ts", imports: ["fs"] },
+			],
+			{ contracts: [], telemetry: [] },
+		),
+		[
+			"Node built-in in host-free package: contracts/src/schema.ts -> node:crypto",
+			"Node built-in in host-free package: telemetry/src/span.ts -> fs",
+		],
+	);
+
+	assert.deepEqual(
+		checkPackageBoundaries(
+			{
+				host: { name: "@app/host", devDependencies: { "@octocodeai/octocode-acp": "workspace:*" } },
+				acp: { name: "@octocodeai/octocode-acp", private: true, octocodeSource: { host: "host", mount: "acp" } },
+			},
+			[
+				{ package: "host", path: "src/ok.ts", imports: ["../../acp/src/host.ts"] },
+				{ package: "host", path: "src/bad.ts", imports: ["../../acp/src/client/client.ts"] },
+			],
+			{ host: [], acp: [] },
+		),
+		["private hosted import: host/src/bad.ts -> acp/src/client/client.ts (use acp/src/host.ts)"],
+	);
+});

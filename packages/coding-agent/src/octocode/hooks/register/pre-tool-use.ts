@@ -134,12 +134,13 @@ export const preToolUseGate =
 			if (!definition) return { block: true, reason: "Cannot validate rewritten input for an unknown tool" };
 			try {
 				let replacement: Record<string, unknown> = rewrite.updatedInput;
+				let codexRewrite: Parameters<typeof rewriteCodexPatch>[1] | undefined;
 				if (event.toolName === "bash" && rewrite.updatedInputProtocol === "codex")
 					replacement = rewriteCodexCommand(event.input, rewrite.updatedInput);
 				if (event.toolName === "bash" && rewrite.updatedInputProtocol === "claude")
 					replacement = rewriteClaudeBash(event.input, rewrite.updatedInput);
 				if (event.toolName === "file") {
-					const codexRewrite = verdicts.find(
+					codexRewrite = verdicts.find(
 						(verdict) => verdict.updatedInputProtocol === "codex" && verdict.updatedInput,
 					)?.updatedInput;
 					if (
@@ -147,19 +148,38 @@ export const preToolUseGate =
 						verdicts.some((verdict) => verdict.updatedInput && verdict.updatedInputProtocol !== "codex")
 					)
 						throw new Error("Conflicting source-profile file rewrites; call not executed");
-					replacement = codexRewrite ? rewriteCodexPatch(event.input, codexRewrite) : structuredClone(event.input);
-					if (!codexRewrite)
+					if (codexRewrite) {
+						replacement = rewriteCodexPatch(event.input, codexRewrite);
+					} else if (verdicts.some((verdict) => verdict.updatedInput && verdict.updatedInputProtocol === "claude")) {
+						replacement = structuredClone(event.input);
 						for (const [index, verdict] of verdicts.entries())
 							if (verdict.updatedInput) {
 								if (verdict.updatedInputProtocol !== "claude") throw new Error("Unsupported file rewrite profile");
 								replacement = rewriteFileQuery(replacement, dispatches[index].index, verdict.updatedInput);
 							}
+					} else if (verdicts.some((verdict) => verdict.updatedInput && verdict.updatedInputProtocol !== "octocode")) {
+						throw new Error("Unsupported file rewrite profile");
+					}
+				}
+				const validated = validateToolArguments(
+					definition,
+					{
+						type: "toolCall",
+						id: event.toolCallId,
+						name: event.toolName,
+						arguments: replacement as Parameters<typeof validateToolArguments>[1]["arguments"],
+					},
+					definition.prepareArguments?.bind(definition),
+				);
+				if (event.toolName === "file") {
+					validateFileInput(validated);
+					if (typeof validated.patch === "string") parsePatch(validated.patch);
 					if (codexGate || codexPost) {
 						try {
 							patches.set(
 								event.toolCallId,
 								// rewriteCodexPatch above refused a rewrite whose command is not a string.
-								codexRewrite ? (codexRewrite.command as string) : projectCodexPatch(replacement, snapshots),
+								codexRewrite ? (codexRewrite.command as string) : projectCodexPatch(validated, snapshots),
 							);
 						} catch (error) {
 							patches.delete(event.toolCallId);
@@ -168,12 +188,6 @@ export const preToolUseGate =
 						}
 					}
 				}
-				const validated = validateToolArguments(definition, {
-					type: "toolCall",
-					id: event.toolCallId,
-					name: event.toolName,
-					arguments: replacement as Parameters<typeof validateToolArguments>[1]["arguments"],
-				});
 				for (const key of Object.keys(event.input)) delete (event.input as Record<string, unknown>)[key];
 				Object.assign(event.input, validated);
 				rewritten = true;

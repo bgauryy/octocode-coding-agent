@@ -29,8 +29,10 @@ import { registerPresentWarming } from "./present-warming.ts";
  *
  * This enables focus reports (CSI ?1004) and reads `ESC [ I` / `ESC [ O` in both TUI modes. A terminal without focus
  * reports leaves focus unknown; then it falls back to idleness: a run that took long while the user typed nothing.
+ * A terminal client in another process owns its terminal: it reports focus and key presses as events
+ * (`onClientEvent`), writes the notification bytes it is sent (`signalTerminal`) and the title.
  *
- * The terminal signals are the TUI's own. The Notification hooks (user scripts) fire in any mode with a UI, RPC
+ * The terminal signals are the terminal's own. The Notification hooks (user scripts) fire in any mode with a UI, RPC
  * included, where a client shows the dialogs.
  */
 
@@ -178,13 +180,16 @@ export function registerNotify(api: FeatureSetup, options: NotifyOptions = {}): 
 	const focusOffAtExit = () => write(FOCUS_OFF);
 	const dropExitHook = () => process.removeListener("exit", focusOffAtExit);
 
-	const tui = (current: FeatureContext | undefined): current is FeatureContext =>
-		current?.mode === "tui" && current.hasUI;
+	/** A person is at a terminal: the TUI, or a terminal client that writes what this sends. */
+	const terminal = (current: FeatureContext | undefined): current is FeatureContext =>
+		(current?.mode === "tui" || current?.mode === "terminal-client") && current.hasUI;
+	/** This process draws in the terminal, so it turns focus reports on and off itself. */
+	const ownsTerminal = (current: FeatureContext | undefined): boolean => current?.mode === "tui" && current.hasUI;
 	const painter = new TitlePainter(
 		{
 			// The session's light (a running child keeps it working, so the tab waits) refined by its own run.
 			state: () => title.state,
-			target: () => (tui(ctx) ? { cwd: ctx.cwd, setTitle: (text) => ctx?.ui.setTitle(text) } : undefined),
+			target: () => (terminal(ctx) ? { cwd: ctx.cwd, setTitle: (text) => ctx?.ui.setTitle(text) } : undefined),
 			description: () => api.session.getName()?.trim() || firstPrompt,
 			agents: () => work.agents() ?? work.background().length,
 		},
@@ -213,11 +218,13 @@ export function registerNotify(api: FeatureSetup, options: NotifyOptions = {}): 
 	const fire = (notice: Notice, hook: boolean, since?: number) => {
 		if (!ctx?.hasUI) return;
 		if (hook) options.onNotice?.(notice, ctx);
-		if (!tui(ctx)) return;
+		if (!terminal(ctx)) return;
 		const now = Date.now();
 		if (condition === "off" || !away(now, since) || now - lastNoticeAt < DEBOUNCE_MS) return;
 		lastNoticeAt = now;
-		write(notificationSequence(notifyMethod(env), notice.title, notice.message, env));
+		const sequence = notificationSequence(notifyMethod(env), notice.title, notice.message, env);
+		if (ctx.mode === "terminal-client") ctx.ui.signalTerminal?.(sequence);
+		else write(sequence);
 	};
 
 	// Background subagents and jobs change the count the title ends with.
@@ -253,7 +260,7 @@ export function registerNotify(api: FeatureSetup, options: NotifyOptions = {}): 
 		stopLight?.();
 		stopLight = undefined;
 		firstPrompt = firstPromptOf(current);
-		if (!tui(current)) return;
+		if (!terminal(current)) return;
 		paintTitle(true);
 		// What the session is doing, as the footer's light shows it: someone watching has seen how a job ended.
 		stopLight = followSessionActivity(current.sessionManager.getSessionId(), (light) => {
@@ -261,15 +268,30 @@ export function registerNotify(api: FeatureSetup, options: NotifyOptions = {}): 
 			if (focus === "focused") title.seen();
 			paintTitle();
 		});
-		unsubscribe = current.ui.onTerminalInput((data) => {
-			if (data === FOCUS_IN || data === FOCUS_OUT) {
-				focus = data === FOCUS_IN ? "focused" : "unfocused";
-				if (focus === "focused") seen();
-				return { consume: true };
-			}
+		const focused = (value: boolean) => {
+			focus = value ? "focused" : "unfocused";
+			if (value) seen();
+		};
+		const typed = () => {
 			lastInputAt = Date.now();
 			clearIdle();
 			seen();
+		};
+		if (!ownsTerminal(current)) {
+			// The client reads the terminal's focus reports and keys itself.
+			unsubscribe = current.ui.onClientEvent?.((event) => {
+				if (event.type === "focus") focused(event.focused);
+				else if (event.type === "keypress") typed();
+				return undefined;
+			});
+			return;
+		}
+		unsubscribe = current.ui.onTerminalInput((data) => {
+			if (data === FOCUS_IN || data === FOCUS_OUT) {
+				focused(data === FOCUS_IN);
+				return { consume: true };
+			}
+			typed();
 			return undefined;
 		});
 		if (condition !== "off") {
@@ -289,7 +311,7 @@ export function registerNotify(api: FeatureSetup, options: NotifyOptions = {}): 
 		unsubscribe?.();
 		unsubscribe = undefined;
 		dropExitHook();
-		if (tui(ctx) && condition !== "off") write(FOCUS_OFF);
+		if (ownsTerminal(ctx) && condition !== "off") write(FOCUS_OFF);
 		stopLight?.();
 		stopLight = undefined;
 		// Work still running after exit is no longer this tab's: leave the plain title, without a state.
@@ -329,7 +351,7 @@ export function registerNotify(api: FeatureSetup, options: NotifyOptions = {}): 
 		// Someone watching the terminal has already seen the outcome.
 		if (focus === "focused") title.seen();
 		paintTitle();
-		settleRun(Date.now(), next.hasPendingMessages() && !event.aborted);
+		settleRun(Date.now(), event.willContinue ?? (next.hasPendingMessages() && !event.aborted));
 	});
 	api.bus.on("ui_prompt_end", async (event) => {
 		title.promptEnd(event.id);

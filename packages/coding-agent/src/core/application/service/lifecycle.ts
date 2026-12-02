@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import type { ApplicationEvent } from "@octocodeai/octocode-contracts";
+import type { ApplicationEvent, ApplicationSnapshot } from "@octocodeai/octocode-contracts";
+import type { RunOutcome } from "../../agent-session/run-outcome.ts";
 import type { AgentSessionEvent } from "../../agent-session/types.ts";
 import { cooldownWaitText, modelWaitText, offlineRetryText, retryText } from "../../agent-session/model-wait.ts";
 import type { ApplicationRuntimeState } from "../state.ts";
@@ -8,7 +9,9 @@ import type { ApplicationActivities } from "./activities.ts";
 import { queuePreview } from "./projection.ts";
 import type { StreamHint } from "./wire.ts";
 
-type ShownStatus = Pick<ApplicationRuntimeState, "status" | "statusDetail" | "statusUntil">;
+type ShownStatus = Pick<ApplicationRuntimeState, "status" | "statusDetail" | "statusUntil" | "statusCompaction">;
+type SessionCompaction = NonNullable<ApplicationSnapshot["statusCompaction"]>;
+type ApplicationRunOutcome = NonNullable<Extract<ApplicationEvent, { type: "run.settled" }>["outcome"]>;
 
 /**
  * The session's `status` from the causes that overlap: a compaction, a retry, a request waiting out its provider's
@@ -17,7 +20,8 @@ type ShownStatus = Pick<ApplicationRuntimeState, "status" | "statusDetail" | "st
  * So a quiet request never hides a compaction or a pending retry, and when it ends the status goes back to what it was.
  */
 export class SessionStatusTracker {
-	private compacting = false;
+	/** The running compaction's reason and progress, until it ends. */
+	private compaction: SessionCompaction | undefined;
 	private retry: { detail: string; until: number } | undefined;
 	private quiet: string | undefined;
 	private cooldown: { detail: string; until: number } | undefined;
@@ -26,10 +30,17 @@ export class SessionStatusTracker {
 	next(event: AgentSessionEvent, shown: ShownStatus): ApplicationEvent | undefined {
 		switch (event.type) {
 			case "compaction_start":
-				this.compacting = true;
+				this.compaction = { reason: event.reason };
+				break;
+			case "compaction_progress":
+				this.compaction = {
+					reason: event.reason,
+					elapsedMs: Math.max(0, event.elapsedMs),
+					receivedChars: Math.max(0, Math.floor(event.receivedChars)),
+				};
 				break;
 			case "compaction_end":
-				this.compacting = false;
+				this.compaction = undefined;
 				break;
 			case "auto_retry_start":
 				this.retry = {
@@ -54,13 +65,23 @@ export class SessionStatusTracker {
 				return undefined;
 		}
 		const next = this.current();
-		if (next.status === shown.status && next.detail === shown.statusDetail && next.until === shown.statusUntil)
+		if (
+			next.status === shown.status &&
+			next.detail === shown.statusDetail &&
+			next.until === shown.statusUntil &&
+			JSON.stringify(next.compaction) === JSON.stringify(shown.statusCompaction)
+		)
 			return undefined;
 		return { type: "session.status", ...next };
 	}
 
-	private current(): { status: ShownStatus["status"]; detail?: string; until?: number } {
-		if (this.compacting) return { status: "compacting" };
+	private current(): {
+		status: ShownStatus["status"];
+		detail?: string;
+		until?: number;
+		compaction?: SessionCompaction;
+	} {
+		if (this.compaction) return { status: "compacting", compaction: { ...this.compaction } };
 		const retry = this.retry && { status: "retrying" as const, detail: this.retry.detail, until: this.retry.until };
 		if (retry && retry.until > Date.now()) return retry;
 		if (this.cooldown) return { status: "retrying", detail: this.cooldown.detail, until: this.cooldown.until };
@@ -129,7 +150,12 @@ function lifecycleEvent(event: AgentSessionEvent, runId?: string): ApplicationEv
 		case "agent_start":
 			return { type: "run.started", runId: randomUUID() };
 		case "agent_settled":
-			return { type: "run.settled", runId: runId ?? "unknown", aborted: event.aborted };
+			return {
+				type: "run.settled",
+				runId: runId ?? "unknown",
+				aborted: event.aborted,
+				...(event.outcome ? { outcome: runOutcome(event.outcome) } : {}),
+			};
 		case "queue_update":
 			return {
 				type: "queue.changed",
@@ -139,4 +165,17 @@ function lifecycleEvent(event: AgentSessionEvent, runId?: string): ApplicationEv
 		default:
 			return undefined;
 	}
+}
+
+/** Longest outcome text a client gets (`ApplicationRunOutcomeSchema`). */
+const OUTCOME_TEXT_MAX = 1000;
+
+/** What a settled run's outcome says beyond its messages: its status, why it failed, and a warning about it. */
+function runOutcome(outcome: RunOutcome): ApplicationRunOutcome {
+	const { status, errorMessage, warning } = outcome;
+	return {
+		status,
+		...(errorMessage ? { errorMessage: errorMessage.slice(0, OUTCOME_TEXT_MAX) } : {}),
+		...(warning ? { warning: warning.slice(0, OUTCOME_TEXT_MAX) } : {}),
+	};
 }

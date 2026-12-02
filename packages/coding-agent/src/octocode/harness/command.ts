@@ -162,7 +162,7 @@ export function registerHarnessCommand(commands: Subcommands, hooks: HooksView, 
 				lines.push(result.message);
 			}
 		};
-		if (settingsChanged && !failed && ctx.mode === "tui" && ctx.hasUI) {
+		if (settingsChanged && !failed && (ctx.mode === "tui" || ctx.mode === "terminal-client") && ctx.hasUI) {
 			const queued = mcpChanges.map(
 				(change) =>
 					`${change.name} switches ${change.enabled ? "on" : "off"} ${where(change.inProject ? "project" : "global")}.`,
@@ -185,14 +185,14 @@ export function registerHarnessCommand(commands: Subcommands, hooks: HooksView, 
 	}
 
 	async function marketplace(words: string[], ctx: CommandContext): Promise<void> {
-		// Approval is asked in the terminal UI; without one (print, RPC) the user passes --yes.
+		// Approval is asked in a terminal UI (either one); without one (print, RPC) the user passes --yes.
 		const lines: string[] = [];
 		const code = await runPluginCommand(words, {
 			cwd: ctx.cwd,
 			out: (text) => void lines.push(text),
 			err: (text) => void lines.push(text),
 			confirm:
-				ctx.mode === "tui" && ctx.hasUI
+				(ctx.mode === "tui" || ctx.mode === "terminal-client") && ctx.hasUI
 					? async (question) =>
 							!!(await confirmAction((title, options) => ctx.ui.select(title, options), question, ["Continue"]))
 					: undefined,

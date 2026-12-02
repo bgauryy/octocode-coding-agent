@@ -1,14 +1,34 @@
-import type { Model, OpenAIResponsesCompat } from "../types.ts";
+import type { Api, Model, OpenAIResponsesCompat } from "../types.ts";
 import { getCompat as getCompletionsCompat } from "../api/openai-completions/compat.ts";
-import { profileCacheFacts } from "./provider-profile.ts";
-import { CACHE_PROFILES, type CacheProfile } from "./cache-profiles.ts";
+import type { ResolvedOpenAICompletionsCompat } from "../api/openai-completions/types.ts";
+import { getProviderCapabilities } from "./provider-capabilities.ts";
+import { profileCacheFacts, type ProfiledModel } from "./provider-profile.ts";
+import { CACHE_PROFILES, type CacheProfile, type PromptCacheKeyRule } from "./cache-profile-data.ts";
 
 /**
- * The cache profile of an OpenAI Chat Completions model. Anthropic-format hosts take markers; others cache by prefix and
- * key. The key rule: `api.openai.com` takes the key whenever caching is on, a host or model whose compat allows long
- * retention takes it with long retention, any other host none (and then caches only what the host does by itself).
+ * Whether a model caches nothing a request can ask for: it opts out with `promptCache: false`, or its provider is a
+ * local runner (the `local` profile), which bills no cache and has no lifetime to plan with.
+ */
+export function cachesNothing(model: ProfiledModel & Pick<Model<Api>, "promptCache">): boolean {
+	return model.promptCache === false || profileCacheFacts(model, "any").noPromptCache === true;
+}
+
+/** Whether a Chat Completions request names the session in a header the host routes its cache by. */
+function routesBySessionHeader(model: Model<"openai-completions">, compat: ResolvedOpenAICompletionsCompat): boolean {
+	const capabilities = getProviderCapabilities(model.provider);
+	return compat.sendSessionAffinityHeaders || capabilities.grokConversationHeader || capabilities.opencodeSessionHeader;
+}
+
+/**
+ * The cache profile of an OpenAI Chat Completions model. Anthropic-format hosts take markers; others cache by prefix.
+ * The key rule: a host or model whose compat takes `prompt_cache_key` (`api.openai.com`, `supportsPromptCacheKey`) gets
+ * it whenever caching is on, one whose compat allows long retention gets it with long retention, any other none. The
+ * mechanism is `key` only where the host is known to route by the session: it takes the key whenever caching is on,
+ * declares the long tier, is Bedrock's OpenAI-model endpoint, or reads a session routing header (OpenRouter, xAI,
+ * OpenCode). Every other host caches only what it does by itself (`implicit`).
  */
 export function completionsCacheProfile(model: Model<"openai-completions">): CacheProfile {
+	if (cachesNothing(model)) return CACHE_PROFILES.none;
 	// Bedrock's OpenAI-compatible endpoints (runtime `/openai/v1`, mantle): AWS documents `prompt_cache_key` and explicit
 	// caching for OpenAI models only; every other model (Qwen, Kimi, GLM, ...) is cached, if at all, by the host with no
 	// request field, so none is sent.
@@ -16,9 +36,23 @@ export function completionsCacheProfile(model: Model<"openai-completions">): Cac
 	if (facts.explicitCacheModelPrefix !== undefined && !model.id.startsWith(facts.explicitCacheModelPrefix))
 		return CACHE_PROFILES.implicit;
 	const compat = getCompletionsCompat(model);
-	const key = facts.keyWhenCached ? "cached" : compat.supportsLongCacheRetention ? "long" : "never";
-	const base = compat.cacheControlFormat === "anthropic" ? CACHE_PROFILES.completionsMarkers : CACHE_PROFILES.openaiKey;
-	return { ...base, key };
+	const key: PromptCacheKeyRule =
+		compat.supportsPromptCacheKey !== undefined
+			? compat.supportsPromptCacheKey
+				? "cached"
+				: "never"
+			: compat.supportsLongCacheRetention
+				? "long"
+				: "never";
+	if (compat.cacheControlFormat === "anthropic") return { ...CACHE_PROFILES.completionsMarkers, key };
+	const keyed =
+		key === "cached" ||
+		(key === "long" &&
+			(model.compat?.supportsLongCacheRetention === true || facts.explicitCacheModelPrefix !== undefined));
+	return {
+		...(keyed || routesBySessionHeader(model, compat) ? CACHE_PROFILES.openaiKey : CACHE_PROFILES.implicit),
+		key,
+	};
 }
 
 /**

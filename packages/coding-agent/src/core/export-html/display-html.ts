@@ -85,6 +85,13 @@ export function displayCallHtml(display: ToolDisplay): string {
 	return `<div class="td-head"><strong class="td-title">${escape(display.title)}</strong>${summary}${meta}</div>${subjects}${reason}`;
 }
 
+/**
+ * The per-query reasons a client draws as the call's reason row (`reasonListBlock`: a `list` whose every line starts
+ * with `↳ `). The export's call header draws those reasons itself (`reasonRow`), so the result leaves this block out.
+ */
+const isReasonList = (block: ToolDisplayBlock): boolean =>
+	block.type === "list" && block.text.split("\n").every((line) => line.startsWith("\u21B3 "));
+
 /** The result: the `⎿` outcome and the blocks, collapsed (previews) and expanded (everything, the prompt first). */
 export function displayResultHtml(display: ToolDisplay): { collapsed: string; expanded: string } {
 	const outcome = display.outcome
@@ -92,8 +99,9 @@ export function displayResultHtml(display: ToolDisplay): { collapsed: string; ex
 		: "";
 	const body = (blocks: readonly ToolDisplayBlock[], collapsed: boolean) =>
 		blocks.map((block) => blockHtml(block, collapsed)).join("");
+	const preface = (display.preface ?? []).filter((block) => !isReasonList(block));
 	return {
 		collapsed: `${outcome}${body(display.blocks, true)}`,
-		expanded: `${outcome}${body([...(display.preface ?? []), ...display.blocks], false)}`,
+		expanded: `${outcome}${body([...preface, ...display.blocks], false)}`,
 	};
 }

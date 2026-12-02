@@ -1,39 +1,72 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ToolContext } from "../../coding-agent/src/core/features/types.ts";
+import { tmp } from "../../coding-agent/test/octocode/helpers.ts";
 import { createMcpManageTool, type McpManageOperations } from "../src/manage-tool.ts";
-import { residentBlock } from "../src/presentation/deferred.ts";
-import { builtinPresets } from "../src/presets/index.ts";
+import { McpPresentation, type McpPresentationMode } from "../src/presentation/index.ts";
 
 /**
- * A preset with `instructionsOnDemand` (FreeLlama) keeps its server's instructions out of a block that declares none of
- * its tools; the `mcp` tool's first read of one of its tools carries them instead.
+ * Only a tool's schema is ever deferred: whatever its exposure, the prompt shows the server's instructions and every
+ * tool's whole description, and the `mcp` tool loads the schema.
  */
-describe("instructions on demand", () => {
-	const block = (instructionsOnDemand: boolean, offered: string[] = []) =>
-		residentBlock({
-			offered,
-			deferral: { deferred: new Set(offered), onDemand: new Set(["run_task"]), instructionsOnDemand },
-			spent: 0,
-			contractOf: () => ({ file: undefined, text: "" }),
-			indexLine: (tool) => `- ${tool}`,
-			onDemandLine: (tool) => `- ${tool}: Run a task on a local model.`,
-			instructionsOf: () => "Pick a model that fits this machine before running a task.",
-		}).text;
+describe("deferral defers only the schema", () => {
+	const instructions = "Pick a model that fits this machine before running a task.";
+	const runTask = {
+		name: "run_task",
+		description: [
+			"Run a task on a local model.",
+			"<when>Offload ten or more similar items, or an input over 2,000 tokens.</when>",
+			"",
+			"Check 3 to 5 answers before relying on the rest.",
+		].join("\n"),
+		inputSchema: {
+			type: "object" as const,
+			properties: { task: { type: "string", description: "What to run." } },
+			required: ["task"],
+		},
+	};
+	const models = { name: "models", description: "List installed models.", inputSchema: { type: "object" as const } };
+	const wholeEntry = [
+		"- run_task: Run a task on a local model.",
+		"  <when>Offload ten or more similar items, or an input over 2,000 tokens.</when>",
+		"",
+		"  Check 3 to 5 answers before relying on the rest.",
+	].join("\n");
 
-	it("lists only the triggers while no tool is declared, and keeps the instructions once one is", () => {
-		expect(block(true)).toBe("- run_task: Run a task on a local model.");
-		expect(block(false)).toContain("Pick a model");
-		expect(block(true, ["models"])).toContain("Pick a model");
+	const block = (
+		mode: McpPresentationMode,
+		declared: string[],
+		deferral: { deferred: string[]; onDemand?: string[] },
+	) => {
+		const presentation = new McpPresentation({ agentDir: tmp, mode: () => mode });
+		presentation.sync("freellama", "freellama", instructions, [runTask, models]);
+		return (
+			presentation.describe("freellama", declared, instructions, true, {
+				deferred: new Set(deferral.deferred),
+				...(deferral.onDemand ? { onDemand: new Set(deferral.onDemand) } : {}),
+			}).contract ?? ""
+		);
+	};
+
+	it("lists every on-demand tool with its whole description under the server's instructions", () => {
+		for (const mode of ["declared", "compact", "json"] as const) {
+			const text = block(mode, [], { deferred: [], onDemand: ["run_task", "models"] });
+			expect(text, mode).toContain(instructions);
+			expect(text, mode).toContain(wholeEntry);
+			expect(text, mode).toContain("- models: List installed models.");
+			// The schema waits for the load.
+			expect(text, mode).not.toContain("What to run.");
+		}
 	});
 
-	it("is set for FreeLlama, the browser and the desktop, and not for the research server", () => {
-		const presets = builtinPresets({ OCTOCODE_MCP_FREELLAMA: "1" });
-		expect(presets.filter((preset) => preset.instructionsOnDemand).map(({ name }) => name)).toEqual([
-			"freellama",
-			"browser",
-			"desktop",
-		]);
-		expect(presets.find(({ name }) => name === "freellama")?.config?.exposure).toBe("onDemand");
+	it("gives a deferred tool its whole description where its declaration does not carry it", () => {
+		for (const mode of ["compact", "json"] as const) {
+			const text = block(mode, ["run_task", "models"], { deferred: ["run_task"] });
+			expect(text, mode).toContain(wholeEntry);
+		}
+		// `declared`: the thin declaration carries the description, so the block names the tool only.
+		const declared = block("declared", ["run_task", "models"], { deferred: ["run_task"] });
+		expect(declared).toContain(instructions);
+		expect(declared.split("\n")).toContain("- run_task");
 	});
 
 	it("sends the instructions with the first one-tool read of a server whose prompt block lacks them", async () => {
@@ -47,7 +80,8 @@ describe("instructions on demand", () => {
 					exposure: "onDemand" as const,
 				},
 			],
-			instructions: () => "Pick a model that fits this machine before running a task.",
+			instructions: () => instructions,
+			// The server connected after the block was described, so the block does not hold them.
 			instructionsInPrompt: () => false,
 			restart: vi.fn(async () => undefined),
 			stop: vi.fn(async () => undefined),

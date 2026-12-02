@@ -68,6 +68,9 @@ const plain = (lines: string[]) => lines.map((line) => line.replace(/\u001b\[[0-
 /** The startup warning lines of `view`, one per problem (no skill or keybinding problems in these fixtures). */
 const warningTexts = (projectTrusted: boolean) =>
 	startupWarnings(view(projectTrusted), [], []).warnings.map((warning) => warning.text);
+/** Skipped duplicates: information, not warnings (they show expanded and in /warnings as info). */
+const duplicateTexts = (projectTrusted: boolean) =>
+	startupWarnings(view(projectTrusted), [], []).duplicates.map((duplicate) => duplicate.text);
 
 describe("startup context rows", () => {
 	it("fits every line at 100 and 60 columns, collapsed and expanded", () => {
@@ -88,12 +91,13 @@ describe("startup context rows", () => {
 		expect(lines.some((line) => line.startsWith("Warnings"))).toBe(false);
 	});
 
-	it("wraps the summary at 60 columns and keeps the separate duplicate warning", () => {
+	it("wraps the summary at 60 columns and keeps the duplicate as information, not a warning", () => {
 		const lines = plain(render(false, 60, false));
 		const skills = lines.find((line) => line.includes("Skills")) ?? "";
 		expect(skills).toMatch(/Skills\s+⚠ 3\s+octocode global 2/);
 		expect(skills).not.toContain("shadowed");
-		expect(warningTexts(false).join("\n")).toMatch(/duplicate skill skipped/);
+		expect(duplicateTexts(false).join("\n")).toMatch(/duplicate skill skipped/);
+		expect(warningTexts(false).join("\n")).not.toMatch(/duplicate/);
 	});
 
 	it("expanded, names every item with its source and why a copy does not apply", () => {
@@ -215,12 +219,13 @@ describe("one message per problem", () => {
 describe("startup warning lines", () => {
 	it("are one line per problem, saying what to do, and the rows hold no Warnings row", () => {
 		const texts = warningTexts(false);
-		expect(texts).toEqual([
+		expect(texts).toEqual(["1 project item not loaded: folder not trusted; run /trust"]);
+		// Skipped duplicates are information: one line each too, kept apart from the warnings.
+		expect(duplicateTexts(false)).toEqual([
 			expect.stringMatching(/^1 duplicate context file skipped \(ctrl\+o lists\)$/),
 			expect.stringMatching(/^1 duplicate skill skipped, kept .+ \(ctrl\+o lists\)$/),
-			"1 project item not loaded: folder not trusted; run /trust",
 		]);
-		for (const text of texts) expect(text).not.toContain("\n");
+		for (const text of [...texts, ...duplicateTexts(false)]) expect(text).not.toContain("\n");
 		for (const width of [60, 100])
 			expect(plain(render(false, width, false)).some((line) => line.startsWith("Warnings"))).toBe(false);
 	});

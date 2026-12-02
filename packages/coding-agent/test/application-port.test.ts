@@ -82,7 +82,8 @@ describe("application port", () => {
 				message: { role: "assistant", timestamp: 101 },
 				assistantMessageEvent: { type: "text_delta", delta: `${i}`.padEnd(5000, "x"), contentIndex: 0 },
 			});
-		const replay = (service as unknown as { replay: { frames: { cursor: { sequence: number } }[] } }).replay.frames;
+		const replay = (service as unknown as { stream: { replay: { frames: { cursor: { sequence: number } }[] } } }).stream
+			.replay.frames;
 		expect(JSON.stringify(replay).length).toBeLessThanOrEqual(262144);
 		expect(replay.length).toBeGreaterThan(1);
 		expect(replay.at(-1)).toMatchObject({ type: "event", event: { type: "message.delta" } });

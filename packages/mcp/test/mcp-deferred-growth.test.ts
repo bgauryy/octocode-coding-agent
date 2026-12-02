@@ -9,7 +9,7 @@ import { assignMcpToolNames } from "../src/tool-names.ts";
 /**
  * Prompt bytes per server: server 1
  * is the raw Octocode catalog, servers 2..N typical 8-tool servers with 350-character descriptions. Direct exposure
- * grows by the whole contract per server; deferred by a purpose line, the instructions and one trigger line per tool; `auto:<bytes>`
+ * grows by the whole contract per server; deferred by a purpose line, the instructions and each tool's whole description; `auto:<bytes>`
  * keeps servers direct, in name order, while their text fits the budget.
  */
 interface Server {
@@ -72,19 +72,23 @@ function section(servers: readonly Server[], exposure: Exposure) {
 }
 
 describe("MCP prompt growth per server (T4)", () => {
-	it("grows by the whole contract per direct server and by an index per deferred one", () => {
+	it("grows by the whole contract per direct server and by instructions and descriptions per deferred one", () => {
 		const direct = [1, 3, 10].map((n) => section(fleet(n), "direct").bytes);
 		const deferred = [1, 3, 10].map((n) => section(fleet(n), "deferred").bytes);
 		const slope = (bytes: number[]) => (bytes[2] - bytes[0]) / 9;
 		// Linear: each typical server adds the same bytes, whichever count.
 		expect(Math.abs((direct[1] - direct[0]) / 2 - slope(direct))).toBeLessThan(50);
 		expect(slope(direct)).toBeGreaterThan(4_000);
-		// A deferred server keeps its instructions (600 characters here) beside the index of its tools.
-		expect(slope(deferred)).toBeLessThan(1_800);
-		expect(slope(deferred) * 3).toBeLessThan(slope(direct));
-		// The Octocode catalog alone: its whole contract against an index of its tools.
+		// A deferred server keeps its instructions (600 characters here) and every tool's whole description (8 × 350);
+		// only the schemas are left for the `mcp` tool.
+		expect(slope(deferred)).toBeGreaterThan(600 + 8 * 350);
+		expect(slope(deferred)).toBeLessThan(slope(direct));
+		const { text } = section(fleet(3), "deferred");
+		expect(text).toContain(lorem(350, "Use tool 7 of server 2"));
+		expect(text).not.toContain("Opaque cursor from a previous page.");
+		// The Octocode catalog alone: its whole contract against its instructions and descriptions.
 		expect(direct[0]).toBeGreaterThan(40_000);
-		expect(deferred[0]).toBeLessThan(direct[0] / 8);
+		expect(deferred[0]).toBeLessThan(direct[0] / 3);
 	});
 
 	it("switches servers to deferred, in name order, once the direct text passes the auto budget", () => {

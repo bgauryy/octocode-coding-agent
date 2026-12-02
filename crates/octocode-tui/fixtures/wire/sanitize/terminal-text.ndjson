@@ -1,0 +1,19 @@
+{"input":"plain text stays","sanitizeTerminalText":"plain text stays","visibleControls":"plain text stays"}
+{"input":"tab\tand\nnewline","sanitizeTerminalText":"tab\tand\nnewline","visibleControls":"tab\tand\nnewline"}
+{"input":"crlf\r\nand lone\rreturn","sanitizeTerminalText":"crlf\nand lone\nreturn","visibleControls":"crlf\r\nand lone\\rreturn"}
+{"input":"\u001b[31mred\u001b[0m","sanitizeTerminalText":"red","visibleControls":"\\u{1b}[31mred\\u{1b}[0m"}
+{"input":"title \u001b]0;pwned\u0007 after","sanitizeTerminalText":"title  after","visibleControls":"title \\u{1b}]0;pwned\\u{7} after"}
+{"input":"link \u001b]8;;https://evil.example\u001b\\click\u001b]8;;\u001b\\","sanitizeTerminalText":"link click","visibleControls":"link \\u{1b}]8;;https://evil.example\\u{1b}\\click\\u{1b}]8;;\\u{1b}\\"}
+{"input":"unterminated \u001b]0;title\nnext line","sanitizeTerminalText":"unterminated \nnext line","visibleControls":"unterminated \\u{1b}]0;title\nnext line"}
+{"input":"dcs \u001bPq#0;2;0;0;0\u001b\\ done","sanitizeTerminalText":"dcs  done","visibleControls":"dcs \\u{1b}Pq#0;2;0;0;0\\u{1b}\\ done"}
+{"input":"c1 31m csi and  osc","sanitizeTerminalText":"c1  csi and ","visibleControls":"c1 \\u{9b}31m csi and \\u{9d} osc"}
+{"input":"bidi ‮evil‬ and ⁦isolate⁩","sanitizeTerminalText":"bidi evil and isolate","visibleControls":"bidi \\u{202e}evil\\u{202c} and \\u{2066}isolate\\u{2069}"}
+{"input":"zero​width‌ joiner⁠ word","sanitizeTerminalText":"zerowidth joiner word","visibleControls":"zero\\u{200b}width\\u{200c} joiner\\u{2060} word"}
+{"input":"soft­hyphen and bom﻿","sanitizeTerminalText":"softhyphen and bom","visibleControls":"soft\\u{ad}hyphen and bom\\u{feff}"}
+{"input":"emoji 👩‍💻 keeps its joiner, lone ‍ joiner goes","sanitizeTerminalText":"emoji 👩‍💻 keeps its joiner, lone  joiner goes","visibleControls":"emoji 👩‍💻 keeps its joiner, lone \\u{200d} joiner goes"}
+{"input":"variation ❤️ ok, stray ️ selector","sanitizeTerminalText":"variation ❤️ ok, stray  selector","visibleControls":"variation ❤️ ok, stray \\u{fe0f} selector"}
+{"input":"tags 󠁁󠁂 hidden","sanitizeTerminalText":"tags  hidden","visibleControls":"tags \\u{e0041}\\u{e0042} hidden"}
+{"input":"line separator and paragraph","sanitizeTerminalText":"line\nseparator and\nparagraph","visibleControls":"line\\u{2028}separator and\\u{2029}paragraph"}
+{"input":"bell \u0007 and backspace \b and delete ","sanitizeTerminalText":"bell  and backspace  and delete ","visibleControls":"bell \\u{7} and backspace \\u{8} and delete \\u{7f}"}
+{"input":"kitty 􎻮 placeholder","sanitizeTerminalText":"kitty  placeholder","visibleControls":"kitty \\u{10eeee} placeholder"}
+{"input":"中文 and ＡＢＣ wide","sanitizeTerminalText":"中文 and ＡＢＣ wide","visibleControls":"中文 and ＡＢＣ wide"}

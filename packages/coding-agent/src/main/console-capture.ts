@@ -8,12 +8,12 @@ import { captureConsole } from "../core/output-guard.ts";
 
 const MAX_LOG_BYTES = 1024 * 1024;
 
-function getConsoleLogPath(): string {
+export function getConsoleLogPath(): string {
 	return path.join(getAgentDir(), `${APP_NAME}-console.log`);
 }
 
 /** Appends one line to the console log; a log past 1 MiB starts over, so it never grows without bound. */
-function appendConsoleLine(file: string, level: string, text: string): void {
+export function appendConsoleLine(file: string, level: string, text: string): void {
 	mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
 	let size = 0;
 	try {

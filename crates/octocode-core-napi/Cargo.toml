@@ -17,6 +17,7 @@ doctest = false
 [dependencies]
 napi = { version = "3", features = ["async", "tokio_rt", "serde-json"] }
 napi-derive = "3"
+octocode-core-ai = { path = "../octocode-core-ai" }
 octocode-core-contracts = { path = "../octocode-core-contracts" }
 octocode-core-policy = { path = "../octocode-core-policy" }
 octocode-core-session = { path = "../octocode-core-session" }

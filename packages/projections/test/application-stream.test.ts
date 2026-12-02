@@ -93,6 +93,20 @@ it("stops at a sequence gap and requires a snapshot before applying more deltas"
 	).toBe("applied");
 	expect(stream.snapshot?.streaming).toBe(true);
 });
+it("ignores a late resync from another session without clearing the active session cursor", () => {
+	const stream = new ApplicationStream();
+	stream.accept(frame(2, { type: "snapshot", snapshot }));
+	expect(
+		stream.accept({
+			protocolVersion: 1,
+			cursor: { sessionId: "session-old", epoch: "epoch-old", sequence: 99 },
+			at: 3,
+			type: "resync",
+			reason: "overflow",
+		}),
+	).toBe("ignored");
+	expect(stream.cursor).toEqual({ sessionId: "session-a", epoch: "epoch-a", sequence: 2 });
+});
 it("accepts an explicit coalesced range only for an authoritative full-text delta", () => {
 	const stream = new ApplicationStream();
 	stream.accept(

@@ -21,6 +21,10 @@ export class PeerHolder {
 		return this.peers;
 	}
 
+	unbind(): void {
+		this.peers?.unbindSession();
+	}
+
 	close(): void {
 		this.peers?.close();
 		this.peers = undefined;

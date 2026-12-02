@@ -157,6 +157,10 @@ export const OpenAICompletionsCompatSchema = Type.Object(
 			description:
 				'Whether the provider supports long prompt cache retention (prompt_cache_retention: "24h" or Anthropic-style cache_control.ttl: "1h", depending on format). Default: auto-detected from provider and URL.',
 		}),
+		supportsPromptCacheKey: optionalCompatBoolean({
+			description:
+				"Whether the endpoint routes its prompt cache by prompt_cache_key. true sends the key whenever caching is on; false never sends it. Default: true on api.openai.com; elsewhere the key goes only with long retention where supportsLongCacheRetention holds.",
+		}),
 		supportsExplicitPromptCacheMode: Type.Optional(
 			Type.Boolean({
 				description:

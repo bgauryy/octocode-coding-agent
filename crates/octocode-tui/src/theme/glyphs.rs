@@ -1,0 +1,526 @@
+//! Glyphs and motion timings shared by every component, mirroring `packages/tui/src/tokens/design.ts` (`GLYPH`,
+//! `LIGHT_GLYPH`, `SPINNER`, `TONE`, `MOTION`, `SEPARATOR`) and `charset.ts`. These follow the TypeScript UI.
+//!
+//! The `const` marks below are the Unicode set. A locale without UTF-8 gets one ASCII
+//! stand-in per mark (`GlyphSet::ascii`); components that must honour it read `set()`, and the functions `light`,
+//! `state_glyph`, `spinner_frame`, `loader_indicator`, `tone_mark` and `title_mark` already do. Settings reach these
+//! functions as arguments (`emoji` from `host.meta.settings.emojiMarks`, `still` from `!motion_allowed(ctx)`), never as
+//! globals.
+
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::time::Duration;
+
+use crate::protocol::UiState;
+
+/// Joins parts within a zone or a row: ` · `.
+pub const SEPARATOR: &str = " · ";
+/// `GLYPH.gutter`: result block gutter.
+pub const GUTTER: &str = "⎿";
+/// `GLYPH.reason`.
+pub const REASON: &str = "↳";
+/// `GLYPH.collapsed`.
+pub const COLLAPSED: &str = "▸";
+/// `GLYPH.expanded`.
+pub const EXPANDED: &str = "▾";
+/// `GLYPH.cursor`: list cursor.
+pub const CURSOR: &str = "›";
+/// `GLYPH.userBar`: user message bar.
+pub const USER_BAR: &str = "▎";
+/// `GLYPH.warning`.
+pub const WARNING: &str = "⚠";
+/// `GLYPH.turn`.
+pub const TURN: &str = "✻";
+/// `GLYPH.message`.
+pub const MESSAGE: &str = "✉";
+/// `GLYPH.live`.
+pub const LIVE: &str = "●";
+/// `GLYPH.arrow`.
+pub const ARROW: &str = "→";
+/// `GLYPH.note`: leads a line of notes under a card.
+pub const NOTE: &str = "▸";
+/// Outcome marks (`GLYPH.done`, `GLYPH.failed`, `GLYPH.stopped`).
+pub const DONE: &str = "✓";
+pub const FAILED: &str = "✗";
+pub const STOPPED: &str = "◼";
+/// The ellipsis.
+pub const ELLIPSIS: &str = "…";
+
+/// `SPINNER.braille`: 10 frames.
+pub const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+/// `SPINNER.braille` in an ASCII locale.
+pub const SPINNER_ASCII: [&str; 4] = ["|", "/", "-", "\\"];
+
+/// `MOTION.spinnerMs`.
+pub const SPINNER_INTERVAL: Duration = Duration::from_millis(200);
+/// `MOTION.spinnerDelayMs`: the spinner stays hidden this long after work starts.
+pub const SPINNER_DELAY: Duration = Duration::from_millis(200);
+/// `MOTION.flashMs`: how long a just-finished mark glows before it settles.
+pub const FLASH: Duration = Duration::from_millis(450);
+/// `MOTION.glowFrameMs`: frame interval of the done flash.
+pub const GLOW_FRAME: Duration = Duration::from_millis(200);
+/// `MOTION.unfocusedDecorMs`: step of decoration while the terminal is unfocused.
+pub const UNFOCUSED_DECOR: Duration = Duration::from_millis(500);
+
+/// 1 at `since`, easing to 0 after `duration` (ease-out quadratic): how much a just-finished mark still glows.
+/// Times are milliseconds on one clock.
+pub fn settle(now_ms: f64, since_ms: f64, duration: Duration) -> f32 {
+    let t = ((now_ms - since_ms) / duration.as_secs_f64() / 1000.0).clamp(0.0, 1.0);
+    ((1.0 - t) * (1.0 - t)) as f32
+}
+
+/// Whether the terminal's locale cannot show the design marks. The locale is the first non-empty of `LC_ALL`,
+/// `LC_CTYPE` and `LANG`; it is ASCII-only when it names no UTF-8 charset. With no locale set the glyphs stay: containers
+/// and SSH sessions often set none while their terminal draws UTF-8.
+pub fn is_ascii_locale(env: impl Fn(&str) -> Option<String>) -> bool {
+    let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
+        .iter()
+        .find_map(|name| env(name).filter(|value| !value.is_empty()));
+    match locale {
+        None => false,
+        Some(locale) => {
+            let lower = locale.to_lowercase();
+            !(lower.contains("utf8") || lower.contains("utf-8"))
+        }
+    }
+}
+
+/// Every mark of `GLYPH` and `LIGHT_GLYPH`, `SPINNER`, `TONE` and the title glyph, as one set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GlyphSet {
+    pub pending: &'static str,
+    pub running: &'static str,
+    pub waiting: &'static str,
+    pub done: &'static str,
+    pub failed: &'static str,
+    pub stopped: &'static str,
+    pub live: &'static str,
+    pub message: &'static str,
+    pub warning: &'static str,
+    pub turn: &'static str,
+    pub collapsed: &'static str,
+    pub expanded: &'static str,
+    pub cursor: &'static str,
+    pub gutter: &'static str,
+    pub reason: &'static str,
+    pub note: &'static str,
+    pub arrow: &'static str,
+    pub user_bar: &'static str,
+    /// `GLYPH.none`: the mark of a feature that is off.
+    pub none: &'static str,
+    /// The state lights, in the order pending, running, waiting, done, failed, stopped.
+    pub lights: [&'static str; 6],
+    pub spinner: &'static [&'static str],
+    pub tone_problem: &'static str,
+    pub title: &'static str,
+}
+
+impl GlyphSet {
+    /// The Unicode set.
+    pub const fn unicode() -> Self {
+        Self {
+            pending: "○",
+            running: "⏺",
+            waiting: "◇",
+            done: DONE,
+            failed: FAILED,
+            stopped: STOPPED,
+            live: LIVE,
+            message: MESSAGE,
+            warning: WARNING,
+            turn: TURN,
+            collapsed: COLLAPSED,
+            expanded: EXPANDED,
+            cursor: CURSOR,
+            gutter: GUTTER,
+            reason: REASON,
+            note: NOTE,
+            arrow: ARROW,
+            user_bar: USER_BAR,
+            none: "∅",
+            lights: ["○", "⏺", "◐", "◉", "⊗", "⊘"],
+            spinner: &SPINNER,
+            tone_problem: "◆",
+            title: "◈",
+        }
+    }
+
+    /// One ASCII stand-in per mark, so every state keeps its own.
+    pub const fn ascii() -> Self {
+        Self {
+            pending: "o",
+            running: "*",
+            waiting: "?",
+            done: "+",
+            failed: "x",
+            stopped: "#",
+            live: "@",
+            message: "=",
+            warning: "!",
+            turn: "~",
+            collapsed: ">",
+            expanded: "v",
+            cursor: ">",
+            gutter: "|",
+            reason: "L",
+            note: ">",
+            arrow: "->",
+            user_bar: "|",
+            none: "-",
+            lights: ["o", "*", "?", "+", "x", "#"],
+            spinner: &SPINNER_ASCII,
+            tone_problem: "!",
+            title: "*",
+        }
+    }
+
+    /// The set for a locale.
+    #[cfg(test)]
+    pub fn for_locale(env: impl Fn(&str) -> Option<String>) -> Self {
+        if is_ascii_locale(env) {
+            Self::ascii()
+        } else {
+            Self::unicode()
+        }
+    }
+
+    /// The outcome glyph of a state (`GLYPH[state]`).
+    pub fn state(&self, state: &UiState) -> &'static str {
+        match state {
+            UiState::Pending | UiState::Other(_) => self.pending,
+            UiState::Running => self.running,
+            UiState::Waiting => self.waiting,
+            UiState::Done => self.done,
+            UiState::Failed => self.failed,
+            UiState::Stopped => self.stopped,
+        }
+    }
+
+    /// The state light of a state (`LIGHT_GLYPH[state]`).
+    pub fn light(&self, state: &UiState) -> &'static str {
+        match state {
+            UiState::Pending | UiState::Other(_) => self.lights[0],
+            UiState::Running => self.lights[1],
+            UiState::Waiting => self.lights[2],
+            UiState::Done => self.lights[3],
+            UiState::Failed => self.lights[4],
+            UiState::Stopped => self.lights[5],
+        }
+    }
+}
+
+const UNSET: u8 = 0;
+const UNICODE: u8 = 1;
+const ASCII: u8 = 2;
+static CHARSET: AtomicU8 = AtomicU8::new(UNSET);
+
+/// The active mark set. Like `design.ts`, it is decided once per process from the terminal's locale
+/// (`LC_ALL`, `LC_CTYPE`, `LANG`), which the client inherits from the host; `set_ascii` overrides it.
+pub fn set() -> &'static GlyphSet {
+    static UNICODE_SET: GlyphSet = GlyphSet::unicode();
+    static ASCII_SET: GlyphSet = GlyphSet::ascii();
+    let mut charset = CHARSET.load(Ordering::Relaxed);
+    if charset == UNSET {
+        charset = if !cfg!(test) && is_ascii_locale(|name| std::env::var(name).ok()) {
+            ASCII
+        } else {
+            UNICODE
+        };
+        CHARSET.store(charset, Ordering::Relaxed);
+    }
+    if charset == ASCII {
+        &ASCII_SET
+    } else {
+        &UNICODE_SET
+    }
+}
+
+/// The mark beside a failed state: `◆` (ASCII `!`), or `🦈` with `emoji` (`host.meta.settings.emojiMarks`, off by
+/// default; emoji width varies by terminal).
+pub fn problem_mark(emoji: bool) -> &'static str {
+    if emoji { "🦈" } else { set().tone_problem }
+}
+
+/// The cadence of a decoration that steps every `every`: no faster than `UNFOCUSED_DECOR` without terminal focus.
+/// Motion slows when the terminal is unfocused and only reduced motion (or a screen reader) stops it.
+pub fn decor_every(focused: bool, every: Duration) -> Duration {
+    if focused {
+        every
+    } else {
+        every.max(UNFOCUSED_DECOR)
+    }
+}
+
+/// Milliseconds as an exact `Duration`.
+pub fn millis(ms: f64) -> Duration {
+    Duration::from_nanos((ms * 1_000_000.0).round() as u64)
+}
+
+/// Time from `wall_ms` to the next step of an `every` cadence on the wall clock.
+pub fn next_step(wall_ms: f64, every: Duration) -> Duration {
+    let every = (every.as_secs_f64() * 1000.0).max(1.0);
+    millis((every - wall_ms.rem_euclid(every)).max(1.0))
+}
+
+/// The frame of a looping animation at `now_ms` on the shared clock (`spinnerFrame`): it steps once per `every`, so
+/// every spinner on screen shows the same frame and none keeps a counter. `None` for no frames.
+pub fn frame_at<T>(frames: &[T], now_ms: f64, every: Duration) -> Option<&T> {
+    if frames.is_empty() {
+        return None;
+    }
+    let every = (every.as_millis() as f64).max(1.0);
+    let step = (now_ms / every).floor();
+    let index = if step.is_finite() {
+        step.rem_euclid(frames.len() as f64) as usize
+    } else {
+        0
+    };
+    frames.get(index.min(frames.len() - 1))
+}
+
+/// The braille (ASCII `|/-\`) spinner frame at `now_ms` on the shared clock, one step per 200 ms.
+#[cfg(test)]
+pub fn spinner_frame(now_ms: f64) -> &'static str {
+    frame_at(set().spinner, now_ms, SPINNER_INTERVAL)
+        .copied()
+        .unwrap_or("")
+}
+
+/// What a loader draws in its indicator cell (`Loader.getRenderedIndicator`).
+///
+/// - `custom`: frames a feature set (`setWorkingIndicator`), `None` for the default spinner; an empty list hides it.
+/// - `interval`: the frame interval (`intervalMs`, the default 200 ms when the feature gives none or 0).
+/// - `age`: time since the loader started; a moving indicator stays hidden for `delay` (`MOTION.spinnerDelayMs`
+///   for the working row, zero for a plain loader).
+/// - `still`: reduced motion (`!motion_allowed(ctx)` in Rust; an unfocused terminal only slows, see `decor_every`): the default spinner
+///   shows the running mark `⏺` (ASCII `*`), custom frames their first.
+/// - `screen_reader`: a screen reader hears the message, not a glyph.
+pub fn loader_indicator(
+    custom: Option<&[String]>,
+    now_ms: f64,
+    interval: Duration,
+    age: Duration,
+    delay: Duration,
+    still: bool,
+    screen_reader: bool,
+) -> &str {
+    let glyphs = set();
+    let count = custom.map_or(glyphs.spinner.len(), <[String]>::len);
+    let animated = count > 1 && !still && !screen_reader;
+    if (animated && age < delay) || screen_reader {
+        return "";
+    }
+    let interval = if interval.is_zero() {
+        SPINNER_INTERVAL
+    } else {
+        interval
+    };
+    match custom {
+        None if still => glyphs.running,
+        None => frame_at(glyphs.spinner, now_ms, interval)
+            .copied()
+            .unwrap_or(""),
+        Some(frames) => {
+            let frame = if still {
+                frames.first()
+            } else {
+                frame_at(frames, now_ms, interval)
+            };
+            frame.map_or("", String::as_str)
+        }
+    }
+}
+
+/// `LIGHT_GLYPH`: the state light of a row.
+pub fn light(state: &UiState) -> &'static str {
+    set().light(state)
+}
+
+/// `GLYPH[state]`: the outcome mark of a state (`✓ ✗ ◼`; waiting is `◇`).
+pub fn state_glyph(state: &UiState) -> &'static str {
+    set().state(state)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+        move |name| {
+            pairs
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| (*value).to_string())
+        }
+    }
+
+    #[test]
+    fn cycles_spinner_frames_every_200ms() {
+        assert_eq!(spinner_frame(0.0), "⠋");
+        assert_eq!(spinner_frame(199.0), "⠋");
+        assert_eq!(spinner_frame(200.0), "⠙");
+        assert_eq!(spinner_frame(2_000.0), "⠋");
+        // The shared wall clock: two spinners at one instant show one frame, whenever they started.
+        let now = 1_733_000_000_123.0;
+        assert_eq!(spinner_frame(now), spinner_frame(now));
+        assert_eq!(
+            spinner_frame(now),
+            SPINNER[((now / 200.0).floor() as u64 % 10) as usize]
+        );
+        // A clock before the epoch, NaN and infinity never panic.
+        assert_eq!(spinner_frame(-200.0), "⠏");
+        assert_eq!(spinner_frame(f64::NAN), "⠋");
+        assert_eq!(spinner_frame(f64::INFINITY), "⠋");
+        let none: [&str; 0] = [];
+        assert_eq!(frame_at(&none, 0.0, SPINNER_INTERVAL), None);
+        // A zero interval counts as 1 ms.
+        assert_eq!(frame_at(&["a", "b"], 3.0, Duration::ZERO), Some(&"b"));
+    }
+
+    #[test]
+    fn the_loader_follows_the_typescript_indicator_rules() {
+        let custom: Vec<String> = ["◐", "◓", "◑", "◒"]
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect();
+        let empty: Vec<String> = Vec::new();
+        let single = vec!["•".to_string()];
+        let ms = Duration::from_millis;
+        let show = |frames: Option<&[String]>, now: f64, age: u64, still: bool, reader: bool| {
+            loader_indicator(frames, now, ms(0), ms(age), SPINNER_DELAY, still, reader).to_string()
+        };
+        // The default spinner on the shared clock, hidden for the first 200 ms.
+        assert_eq!(show(None, 400.0, 50, false, false), "");
+        assert_eq!(show(None, 400.0, 200, false, false), "⠹");
+        // Reduced motion: the running mark, never hidden.
+        assert_eq!(show(None, 400.0, 50, true, false), "⏺");
+        // Custom frames: their own cycle on the same clock, their first frame when still.
+        assert_eq!(show(Some(&custom), 600.0, 500, false, false), "◒");
+        assert_eq!(show(Some(&custom), 600.0, 500, true, false), "◐");
+        assert_eq!(show(Some(&custom), 600.0, 10, false, false), "");
+        assert_eq!(
+            loader_indicator(
+                Some(&custom),
+                600.0,
+                ms(100),
+                ms(500),
+                SPINNER_DELAY,
+                false,
+                false
+            ),
+            "◑"
+        );
+        // An empty list hides the indicator; a single frame never moves and is never delayed.
+        assert_eq!(show(Some(&empty), 600.0, 500, false, false), "");
+        assert_eq!(show(Some(&single), 600.0, 0, false, false), "•");
+        // A screen reader hears the message, not a glyph.
+        assert_eq!(show(None, 600.0, 500, false, true), "");
+        assert_eq!(show(Some(&single), 600.0, 500, true, true), "");
+    }
+
+    #[test]
+    fn the_tones_follow_the_emoji_setting() {
+        assert_eq!(problem_mark(false), "◆");
+        assert_eq!(problem_mark(true), "🦈");
+        // Every glyph mark is one cell; the emoji take two.
+        for mark in ["◆", "◈"] {
+            assert_eq!(crate::text::str_width(mark), 1, "{mark}");
+        }
+        for mark in ["🐚", "🦀", "🦈", "🦑"] {
+            assert_eq!(crate::text::str_width(mark), 2, "{mark}");
+        }
+    }
+
+    #[test]
+    fn the_unicode_set_matches_the_design_tokens() {
+        let glyphs = GlyphSet::unicode();
+        let states = [
+            UiState::Pending,
+            UiState::Running,
+            UiState::Waiting,
+            UiState::Done,
+            UiState::Failed,
+            UiState::Stopped,
+        ];
+        let lights: Vec<&str> = states.iter().map(|state| glyphs.light(state)).collect();
+        assert_eq!(lights, ["○", "⏺", "◐", "◉", "⊗", "⊘"]);
+        let outcomes: Vec<&str> = states.iter().map(|state| glyphs.state(state)).collect();
+        assert_eq!(outcomes, ["○", "⏺", "◇", "✓", "✗", "◼"]);
+        assert_eq!(light(&UiState::Done), "◉");
+        assert_eq!(state_glyph(&UiState::Waiting), "◇");
+    }
+
+    #[test]
+    fn the_ascii_set_gives_every_state_its_own_mark() {
+        let glyphs = GlyphSet::ascii();
+        let lights: Vec<&str> = glyphs.lights.to_vec();
+        assert_eq!(lights, ["o", "*", "?", "+", "x", "#"]);
+        let mut unique = lights.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), 6);
+        assert_eq!(glyphs.spinner, ["|", "/", "-", "\\"]);
+        assert_eq!(glyphs.arrow, "->");
+        assert_eq!(glyphs.tone_problem, "!");
+        // Every ASCII mark is plain ASCII and one cell wide, except the arrow.
+        for mark in [
+            glyphs.gutter,
+            glyphs.reason,
+            glyphs.user_bar,
+            glyphs.cursor,
+            glyphs.collapsed,
+            glyphs.expanded,
+            glyphs.live,
+            glyphs.message,
+            glyphs.warning,
+            glyphs.turn,
+            glyphs.title,
+        ] {
+            assert!(mark.is_ascii() && mark.len() == 1, "{mark}");
+        }
+    }
+
+    #[test]
+    fn the_locale_picks_the_set() {
+        assert!(is_ascii_locale(env(&[("LANG", "C")])));
+        assert!(is_ascii_locale(env(&[
+            ("LC_ALL", "en_US.ISO-8859-1"),
+            ("LANG", "en_US.UTF-8")
+        ])));
+        assert!(!is_ascii_locale(env(&[("LANG", "en_US.UTF-8")])));
+        assert!(!is_ascii_locale(env(&[("LC_ALL", "C.utf8")])));
+        assert!(!is_ascii_locale(env(&[])));
+        // An empty variable is skipped, as in the TypeScript lookup.
+        assert!(!is_ascii_locale(env(&[
+            ("LC_ALL", ""),
+            ("LANG", "de_DE.UTF-8")
+        ])));
+        assert_eq!(
+            GlyphSet::for_locale(env(&[("LANG", "POSIX")])),
+            GlyphSet::ascii()
+        );
+        assert_eq!(GlyphSet::for_locale(env(&[])), GlyphSet::unicode());
+    }
+
+    #[test]
+    fn settle_eases_out_over_the_flash() {
+        assert_eq!(settle(1000.0, 1000.0, FLASH), 1.0);
+        assert!((settle(1225.0, 1000.0, FLASH) - 0.25).abs() < 1e-6);
+        assert_eq!(settle(1450.0, 1000.0, FLASH), 0.0);
+        assert_eq!(settle(9000.0, 1000.0, FLASH), 0.0);
+        assert_eq!(settle(900.0, 1000.0, FLASH), 1.0);
+    }
+
+    #[test]
+    fn motion_timings_follow_the_design_tokens() {
+        assert_eq!(
+            (
+                SPINNER_INTERVAL.as_millis(),
+                SPINNER_DELAY.as_millis(),
+                GLOW_FRAME.as_millis()
+            ),
+            (200, 200, 200)
+        );
+        assert_eq!(FLASH.as_millis(), 450);
+        assert_eq!(UNFOCUSED_DECOR.as_millis(), 500);
+    }
+}

@@ -26,7 +26,7 @@ export function serverListings(state: McpFeatureState): McpServerListing[] {
 		const declared = [...(state.serverTools.get(server.entry.name) ?? [])]
 			.filter((name) => active.has(name) && state.definitions.get(name)?.exposure === "direct")
 			.map((name) => state.toolOwners.get(name)?.split("\0")[1] ?? name);
-		// Registered tools left undeclared until the session needs them: the block lists them by name and trigger.
+		// Registered tools left undeclared until the session needs them: the block lists them by name and whole description.
 		const onDemand = new Set(
 			[...(state.serverTools.get(server.entry.name) ?? [])]
 				.filter((name) => !active.has(name) && state.definitions.get(name)?.onDemand === true)
@@ -53,13 +53,12 @@ export function serverListings(state: McpFeatureState): McpServerListing[] {
 			state.fullTools(),
 		);
 		const connectionState = server.connection?.isStopped ? "stopped" : (server.connection?.state ?? "connecting");
-		const withheld = server.entry.scope === "default" && state.preset(server.entry)?.instructionsOnDemand === true;
 		const described = state.presentation.describe(
 			server.entry.name,
 			declared,
 			server.connection?.instructions,
 			connectionState === "connected",
-			{ ...deferral, ...(onDemand.size > 0 ? { onDemand } : {}), ...(withheld ? { instructionsOnDemand: true } : {}) },
+			{ ...deferral, ...(onDemand.size > 0 ? { onDemand } : {}) },
 		);
 		const undeclared = [...described.tools].filter((tool) => !declared.includes(tool));
 		const deferred = described.deferred.size;

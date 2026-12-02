@@ -56,6 +56,10 @@
 			"types": "./dist/api/constrained-sampling.d.ts",
 			"import": "./dist/api/constrained-sampling.js"
 		},
+		"./api/openai-completions/compat": {
+			"types": "./dist/api/openai-completions/compat.d.ts",
+			"import": "./dist/api/openai-completions/compat.js"
+		},
 		"./api/openai-completions/tool-schema-flavor": {
 			"types": "./dist/api/openai-completions/tool-schema-flavor.d.ts",
 			"import": "./dist/api/openai-completions/tool-schema-flavor.js"

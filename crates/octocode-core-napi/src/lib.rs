@@ -1,18 +1,21 @@
-//! In-process `napi-rs` addon exposing the Rust core layers (policy, session, pool, fs/archive, process/codec, team, event/tui) to Node.
+//! In-process `napi-rs` addon exposing the Rust core layers (policy, session, pool, fs/archive, process/codec) to Node.
 
-pub mod event_tui;
 pub mod fs_index;
 pub mod proc_codec;
-pub mod team_coord;
 
-use napi::bindgen_prelude::within_runtime_if_available;
+use napi::bindgen_prelude::{Function, Unknown, spawn, within_runtime_if_available};
+use napi::threadsafe_function::ThreadsafeFunctionCallMode;
 use napi_derive::napi;
+use octocode_core_ai::cancellation::Cancellation;
+use octocode_core_contracts::host::HostPort;
 use octocode_core_contracts::rpc::{PoolCommand, PoolEvent};
 use octocode_core_loop::pool::AgentPool;
 use octocode_core_policy::file_guard::{FileGuard, FileMutationMode, KnownContent, LineRange};
 use octocode_core_session::sqlite_mux::{AgentEventRow, AgentPresenceRow, SqlitePoolStore};
+use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use tokio::sync::{mpsc, watch};
 
 fn err(message: impl Into<String>) -> napi::Error {
@@ -284,12 +287,36 @@ impl SqliteMuxHandle {
 }
 
 /// Parallel subagent pool running on the addon's Tokio runtime.
-/// Commands and events use the same JSON shapes as the `octocode-core pool` NDJSON protocol.
+/// Commands and events are the JSON shapes of `PoolCommand` and `PoolEvent` in the contracts crate.
 #[napi]
 pub struct NapiPoolHandle {
     pool: AgentPool,
-    events: tokio::sync::Mutex<mpsc::UnboundedReceiver<PoolEvent>>,
+    events: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<PoolEvent>>>,
     closed: watch::Sender<bool>,
+    /// Stop handles of `probeHostCall` calls in flight, by run id.
+    probes: Mutex<BTreeMap<String, Cancellation>>,
+    /// Set once `onEvent` registered its callback; a second registration is refused.
+    event_callback: AtomicBool,
+}
+
+/// The next event, or `None` once the pool is shut down (after queued events) or its channel closes.
+async fn recv_event(
+    events: &tokio::sync::Mutex<mpsc::UnboundedReceiver<PoolEvent>>,
+    mut closed: watch::Receiver<bool>,
+) -> Option<PoolEvent> {
+    let mut rx = events.lock().await;
+    loop {
+        if let Ok(event) = rx.try_recv() {
+            return Some(event);
+        }
+        if *closed.borrow_and_update() {
+            return None;
+        }
+        tokio::select! {
+            event = rx.recv() => return event,
+            _ = closed.changed() => {}
+        }
+    }
 }
 
 #[napi]
@@ -302,8 +329,10 @@ impl NapiPoolHandle {
         let pool = AgentPool::new(max, shell, None, tx).map_err(err)?;
         Ok(Self {
             pool,
-            events: tokio::sync::Mutex::new(rx),
+            events: Arc::new(tokio::sync::Mutex::new(rx)),
             closed: watch::channel(false).0,
+            probes: Mutex::new(BTreeMap::new()),
+            event_callback: AtomicBool::new(false),
         })
     }
 
@@ -334,7 +363,7 @@ impl NapiPoolHandle {
         });
     }
 
-    /// Answer a `gate_ask` event with a `PoolCommand::GateReply` JSON string.
+    /// Send any `PoolCommand` JSON string (steer, follow-up, host reply or chunk, ping); `false` after shutdown.
     #[napi]
     pub fn send_command(&self, command_json: String) -> napi::Result<bool> {
         let cmd: PoolCommand = serde_json::from_str(&command_json)
@@ -365,25 +394,112 @@ impl NapiPoolHandle {
 
     /// Await the next event as a JSON string; resolves `null` once the pool is shut down
     /// (after already-queued events are delivered) or its event channel closes.
+    /// Not for use together with `onEvent`, which owns the event stream once registered.
     #[napi]
     pub async fn next_event(&self) -> napi::Result<Option<String>> {
-        let mut closed = self.closed.subscribe();
-        let mut rx = self.events.lock().await;
-        let event = loop {
-            if let Ok(event) = rx.try_recv() {
-                break Some(event);
-            }
-            if *closed.borrow_and_update() {
-                break None;
-            }
-            tokio::select! {
-                event = rx.recv() => break event,
-                _ = closed.changed() => {}
-            }
-        };
-        event
+        recv_event(&self.events, self.closed.subscribe())
+            .await
             .map(|event| serde_json::to_string(&event).map_err(|e| err(e.to_string())))
             .transpose()
+    }
+
+    /// Deliver every event to `callback` as a JSON string, in order, without polling; the callback gets `null` once
+    /// when the pool is shut down or its event channel closes, after the queued events. The callback does not keep
+    /// the process alive. Once registered the callback owns the event stream: `nextEvent` waits behind it and
+    /// `drainEvents` throws. One callback per handle: a second registration throws.
+    #[napi(ts_args_type = "callback: (line: string | null) => void")]
+    pub fn on_event(
+        &self,
+        callback: Function<Option<String>, Unknown<'static>>,
+    ) -> napi::Result<()> {
+        if self.event_callback.swap(true, Ordering::AcqRel) {
+            return Err(err("onEvent callback is already registered"));
+        }
+        let tsfn = callback
+            .build_threadsafe_function::<Option<String>>()
+            .callee_handled::<false>()
+            .weak::<true>()
+            .build()?;
+        let events = Arc::clone(&self.events);
+        let closed = self.closed.subscribe();
+        spawn(async move {
+            while let Some(event) = recv_event(&events, closed.clone()).await {
+                let Ok(line) = serde_json::to_string(&event) else {
+                    continue;
+                };
+                tsfn.call(Some(line), ThreadsafeFunctionCallMode::NonBlocking);
+            }
+            tsfn.call(None, ThreadsafeFunctionCallMode::NonBlocking);
+        });
+        Ok(())
+    }
+
+    /// Diagnostic: call the host `echo` port for `runId` from Rust and resolve with
+    /// `{"chunkCount":n,"chunks":[...],"result":{"ok":true,"payload":...}|{"ok":false,"error":{...}}}`. `chunks`
+    /// lists the chunk payloads in arrival order only when `collectChunks` is true. Used by tests and measurements;
+    /// `cancelProbe` stops it.
+    #[napi]
+    pub async fn probe_host_call(
+        &self,
+        run_id: String,
+        payload_json: String,
+        collect_chunks: Option<bool>,
+    ) -> napi::Result<String> {
+        let payload = serde_json::from_str(&payload_json)
+            .map_err(|e| err(format!("invalid payload: {e}")))?;
+        let cancel = Cancellation::new();
+        self.probes
+            .lock()
+            .map_err(|_| err("probes poisoned"))?
+            .insert(run_id.clone(), cancel.clone());
+        let collect = collect_chunks.unwrap_or(false);
+        let mut chunk_count = 0_u64;
+        let mut chunks = Vec::new();
+        let result = self
+            .pool
+            .host_ports()
+            .call(
+                &run_id,
+                HostPort::Echo,
+                payload,
+                |chunk| {
+                    chunk_count += 1;
+                    if collect {
+                        chunks.push(chunk);
+                    }
+                },
+                &cancel,
+            )
+            .await;
+        if let Ok(mut probes) = self.probes.lock() {
+            probes.remove(&run_id);
+        }
+        let result = match result {
+            Ok(payload) => serde_json::json!({ "ok": true, "payload": payload }),
+            Err(error) => serde_json::json!({ "ok": false, "error": error }),
+        };
+        serde_json::to_string(&serde_json::json!({
+            "chunkCount": chunk_count,
+            "chunks": chunks,
+            "result": result,
+        }))
+        .map_err(|e| err(e.to_string()))
+    }
+
+    /// Diagnostic: stop the `probeHostCall` of `runId` as a cancelled run would; a no-op when none is in flight.
+    #[napi]
+    pub fn cancel_probe(&self, run_id: String) {
+        if let Ok(probes) = self.probes.lock()
+            && let Some(cancel) = probes.get(&run_id)
+        {
+            cancel.cancel();
+        }
+    }
+
+    /// How many host calls wait for a reply.
+    #[napi(getter)]
+    pub fn pending_host_calls(&self) -> u32 {
+        u32::try_from(self.pool.host_ports().pending_calls()).unwrap_or(u32::MAX)
     }
 
     fn dispatch(&self, cmd: PoolCommand) -> bool {

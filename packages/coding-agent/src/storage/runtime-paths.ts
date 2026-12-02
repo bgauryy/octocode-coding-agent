@@ -23,12 +23,22 @@ interface SessionLocation {
 }
 const locations = new WeakMap<object, SessionLocation>();
 const active = new AsyncLocalStorage<SessionLocation>();
+const background = new AsyncLocalStorage<true>();
 let foreground: SessionLocation = {};
+
+/**
+ * Runs `run` as the start of a session this process does not show in the foreground (a subagent's run host): inside it,
+ * `setCurrentSession` binds the manager's location and leaves the foreground session alone.
+ */
+export function withBackgroundSession<T>(run: () => T): T {
+	return background.run(true, run);
+}
 
 /** Bind a native session. A later switch replaces its location while in-flight callbacks retain their original scope. */
 export function setCurrentSession(id: string | undefined, cwd?: string, manager?: object): void {
-	foreground = id?.trim() ? { id, cwd } : {};
-	if (manager) locations.set(manager, foreground);
+	const location = id?.trim() ? { id, cwd } : {};
+	if (!background.getStore()) foreground = location;
+	if (manager) locations.set(manager, location);
 }
 
 /** Keep one tool, hook or command and all of its async continuations in their initiating workspace. */

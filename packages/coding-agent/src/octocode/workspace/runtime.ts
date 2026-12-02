@@ -198,6 +198,7 @@ export class WorkspaceRuntime {
 				return self ? { ...agentBase(self), role: "main" } : undefined;
 			},
 			coordinatorFile: () => ctx.sessionManager.getSessionFile(),
+			models: { getModel: (provider, id) => ctx.modelRegistry.find(provider, id) },
 			members: () => {
 				const live = this.operations.members();
 				const skip = new Set(live.map((member) => member.id));

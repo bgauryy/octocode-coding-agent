@@ -100,7 +100,7 @@ function describeMarkers({ cacheRetention: history, instructionCacheRetention: i
 	return text;
 }
 
-/** OpenAI Responses, and Azure OpenAI Responses on a model that accepts the 24h tier (the key path only). */
+/** OpenAI Responses and OpenResponses, and Azure OpenAI Responses on a model that accepts the 24h tier (the key path only). */
 function describeOpenAIResponses(model: Model<Api>, policy: Policy, subscription: boolean): string {
 	const { cacheRetention: history, instructionCacheRetention: instructions } = policy;
 	if (subscription) return "Subscription credentials: API-only retention controls omitted.";
@@ -134,7 +134,7 @@ function describeOpenAIResponses(model: Model<Api>, policy: Policy, subscription
 		(history === "long" || instructions === "long") && long
 			? "24h extended retention requested (typically about 30 minutes, planned as such)"
 			: `provider-managed retention (${NO_CONFIGURABLE_RETENTION})`;
-	return `Implicit caching with a session cache key; ${retention}; separate instruction lifetime is unsupported.`;
+	return `Implicit caching; a session routing key is sent; ${retention}; separate instruction lifetime is unsupported.`;
 }
 
 export function describeCachePolicy(
@@ -145,10 +145,14 @@ export function describeCachePolicy(
 	const { cacheRetention: history, instructionCacheRetention: instructions } = policy.options;
 	let effective: string;
 	const cache = resolveModelCapabilities(model).cache;
-	if (cache.mechanism === "markers") {
+	if (cache.mechanism === "none") {
+		// A local runner, or a model with `promptCache: false`: the adapter sends no cache field whatever is requested.
+		effective = "This model does not use prompt caching; requests carry no cache fields and nothing is warmed.";
+	} else if (cache.mechanism === "markers") {
 		effective = describeMarkers(policy.options, cache.lifetimes.long !== undefined);
 	} else if (
 		model.api === "openai-responses" ||
+		model.api === "openresponses" ||
 		(model.api === "azure-openai-responses" &&
 			(azureSupportsExplicitPromptCacheMode(model) || azureAcceptsExtendedRetention(model)))
 	) {

@@ -5,6 +5,8 @@
 			// `scripts/build/build-workspace-state.mjs` reads Mermaid from the webview workspace's dependency (listed there).
 			// `scripts/build/stage-binary.mjs` resolves `octocode-mcp/package.json` from the coding-agent package, which lists it.
 			"ignoreDependencies": ["mermaid"],
+			// macOS `sample`: `scripts/test/rust-tui-smoke.mjs` records the host's stack beside a failed scenario's screens.
+			"ignoreBinaries": ["sample"],
 			// Build inputs and developer commands invoked by path rather than static imports.
 			"entry": [
 				"scripts/agent-eval/{run,compare,r13-measure}.mjs",
@@ -82,7 +84,7 @@
 		"packages/coding-agent/src/octocode/native/skills/octocode-custom-harness/assets/mcp-stdio-v2": {},
 		".octocode/mcp/harness-audit": {
 			// A local MCP server: the server and its tests are plain .mjs files started by path.
-			"entry": ["src/server.mjs", "test/*.test.mjs"]
+			"entry": ["src/server.mjs", "test/*.test.mjs"],
 		},
 		"packages/db": {
 			// The database writer's worker file is started by URL from source (`src/writer/client.ts`).

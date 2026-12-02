@@ -256,7 +256,8 @@ describe("the live line", () => {
 				external: 0,
 				timers: [{ id: "#4", dueAt: 165_000 + 5 * 60_000 }],
 			});
-			expect(rendered(line)).toBe("\n ◇ Waiting for timer #4 · in 5m (1m05s)");
+			// A phase that holds still (a timer) shows the still needs-you light, the half circle ◐.
+			expect(rendered(line)).toBe("\n ◐ Waiting for timer #4 · in 5m (1m05s)");
 			store.setWork({ agents: 0, queued: 0, bash: 0, external: 0, timers: [] });
 			expect(line.render(80)).toEqual([]);
 		} finally {

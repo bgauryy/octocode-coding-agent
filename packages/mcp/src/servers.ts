@@ -18,8 +18,8 @@ import { isStringRecord, LOOPBACK_HOSTS, validateInstall, validateOAuth, validat
 
 /**
  * - `direct`: tools are declared to the model, and the server's block describes them in full.
- * - `deferred`: tools are declared the same way, but the block lists only each tool's name and trigger; the agent
- *   loads the full description and schema with the `mcp` tool (`deferral.ts`).
+ * - `deferred`: tools are declared with their whole description and thin parameters, and the block lists each tool's
+ *   name; the agent loads the full schema with the `mcp` tool (`deferral.ts`).
  * - `hidden`: tools are registered but unreachable.
  */
 export const DEFAULT_MCP_EXPOSURE = "direct";

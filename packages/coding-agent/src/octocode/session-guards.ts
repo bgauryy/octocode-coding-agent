@@ -38,7 +38,7 @@ export function registerLeaveConfirmation(
 		const agents = work.agents();
 		const external = work.external();
 		const running = [
-			ctx.mode === "tui" && !ctx.isIdle() && "the running reply",
+			(ctx.mode === "tui" || ctx.mode === "terminal-client") && !ctx.isIdle() && "the running reply",
 			work.jobs.jobs.size && plural(work.jobs.jobs.size, "bash job"),
 			agents?.background() && plural(agents.background(), "background subagent"),
 			external?.running && plural(external.running, "external prompt"),

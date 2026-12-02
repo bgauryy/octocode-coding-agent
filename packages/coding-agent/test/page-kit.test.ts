@@ -1,5 +1,5 @@
 import { setKeybindings } from "@octocodeai/octocode-tui";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { KeybindingsManager } from "../src/core/keybindings.ts";
 import { badge, choice, legend, pageHints, positionLabel, windowList } from "../src/theme/page-kit.ts";
 
@@ -71,5 +71,36 @@ describe("page-kit", () => {
 				{ label: "A", value: 2 },
 			]),
 		).toThrow(/repeats/);
+	});
+});
+
+describe("page-kit badges and the glyph set", () => {
+	const states = ["ready", "attention", "broken", "off"] as const;
+	const load = async (lang: string) => {
+		const saved = { LC_ALL: process.env.LC_ALL, LC_CTYPE: process.env.LC_CTYPE, LANG: process.env.LANG };
+		delete process.env.LC_ALL;
+		delete process.env.LC_CTYPE;
+		process.env.LANG = lang;
+		vi.resetModules();
+		try {
+			return await import("../src/theme/page-kit.ts");
+		} finally {
+			for (const [k, v] of Object.entries(saved)) {
+				if (v === undefined) delete process.env[k];
+				else process.env[k] = v;
+			}
+		}
+	};
+
+	it("uses only ASCII in an ASCII locale, each state with its own glyph", async () => {
+		const kit = await load("C");
+		const glyphs = states.map((s) => kit.badge(s).glyph);
+		for (const s of states) expect(kit.badge(s).text).toMatch(/^[\x20-\x7e]+$/);
+		expect(new Set(glyphs).size).toBe(states.length);
+	});
+
+	it("keeps the Unicode marks in a UTF-8 locale", async () => {
+		const kit = await load("en_US.UTF-8");
+		expect(states.map((s) => kit.badge(s).glyph)).toEqual(["✓", "⚠", "✗", "∅"]);
 	});
 });

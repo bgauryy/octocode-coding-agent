@@ -14,6 +14,7 @@ import { itemTitle, withItemTitles } from "../render/item-titles.ts";
 import { expandHint, plural } from "../shared/text.ts";
 import { returnedPurposeBlock } from "./purpose-block.ts";
 import { isRecord } from "@octocodeai/octocode-contracts/guards";
+import type { ToolDisplayBlock } from "@octocodeai/octocode-contracts";
 import {
 	cleanPurposeText,
 	purposeArguments,
@@ -39,6 +40,12 @@ interface ReasonEntry {
 	ours: boolean;
 }
 
+/** One statement as a line of text: sanitized, whitespace folded, a native call's backlog IDs drawn with their titles. */
+function flatText(text: string, ours: boolean): string {
+	const clean = sanitizeTerminalText(text).replace(/\s+/g, " ").trim();
+	return ours ? withItemTitles(clean, itemTitle) : clean;
+}
+
 /** The call's purpose: one `↳` line per call, or per query when a call has several; a compact preview, or every line wrapped when expanded. */
 class ReasonLine implements Component {
 	private readonly lines: string[];
@@ -47,13 +54,9 @@ class ReasonLine implements Component {
 	constructor(entries: ReasonEntry[], hidden: number, expanded: boolean) {
 		this.expanded = expanded;
 		this.hidden = hidden;
-		const flat = (text: string, ours: boolean) => {
-			const clean = sanitizeTerminalText(text).replace(/\s+/g, " ").trim();
-			return ours ? withItemTitles(clean, itemTitle) : clean;
-		};
 		this.lines = entries.map((entry) => {
-			const lead = theme.italic(theme.fg("toolReason", `↳ ${entry.prefix}${flat(entry.goal, entry.ours)}`));
-			return entry.rest ? lead + theme.italic(theme.fg("dim", ` · ${flat(entry.rest, entry.ours)}`)) : lead;
+			const lead = theme.italic(theme.fg("toolReason", `↳ ${entry.prefix}${flatText(entry.goal, entry.ours)}`));
+			return entry.rest ? lead + theme.italic(theme.fg("dim", ` · ${flatText(entry.rest, entry.ours)}`)) : lead;
 		});
 	}
 	/** The row at the last width, returned as the same array while nothing changed: a transcript draws every row on every frame. */
@@ -111,14 +114,13 @@ function entryOf(purpose: StatedPurpose, prefix: string, ours: boolean, shown?: 
 	return goal === undefined ? undefined : { prefix, goal, ...(rest.length ? { rest: rest.join(" · ") } : {}), ours };
 }
 
-/** The reason row of a tool call, shared by the terminal tool view and the HTML export (which receives it from the session, since `core/` cannot import the tool views). */
-export function reasonRow(
+/** The lines of a call's reason row and how many numbered query lines the collapsed view folds into `+K more queries`. */
+function reasonEntries(
 	toolName: string,
 	args: unknown,
-	_structuredContent?: unknown,
-	expanded = false,
+	expanded: boolean,
 	shownReason?: string,
-): Component | undefined {
+): { entries: ReasonEntry[]; hidden: number; fullGoal?: string } {
 	const supplied = callPurposes(toolName, args);
 	const ours = takesCallReason(toolName);
 	const queries = supplied.filter((entry) => entry.row !== undefined);
@@ -139,8 +141,47 @@ export function reasonRow(
 			return entry ? [entry] : [];
 		}),
 	];
-	if (entries.length === 0) return undefined;
-	return new ReasonLine(entries, expanded ? 0 : Math.max(0, queries.length - MAX_QUERY_LINES), expanded);
+	return {
+		entries,
+		hidden: expanded ? 0 : Math.max(0, queries.length - MAX_QUERY_LINES),
+		...(fullGoal ? { fullGoal } : {}),
+	};
+}
+
+/** The reason row of a tool call, shared by the terminal tool view and the HTML export (which receives it from the session, since `core/` cannot import the tool views). */
+export function reasonRow(
+	toolName: string,
+	args: unknown,
+	_structuredContent?: unknown,
+	expanded = false,
+	shownReason?: string,
+): Component | undefined {
+	const { entries, hidden } = reasonEntries(toolName, args, expanded, shownReason);
+	return entries.length === 0 ? undefined : new ReasonLine(entries, hidden, expanded);
+}
+
+/**
+ * The per-query reasons of a call as data for a client that draws the row itself: a `list` block led by `↳ `, one item
+ * per line of the expanded row (`1 · goal`, its reasoning in `detail`), numbered queries in order. The full goal of an
+ * agent whose title cut it comes first with `tone: "muted"`, marking a line only the expanded row shows. Absent when
+ * the display's one-line `reason` already says all of it; a call whose only statement is not that reason (an MCP or
+ * feature call's `mainGoal`) still gets its line, as the terminal's reason row draws it.
+ */
+export function reasonListBlock(toolName: string, args: unknown, reason?: string): ToolDisplayBlock | undefined {
+	const { entries, fullGoal } = reasonEntries(toolName, args, true);
+	const only = entries.length === 1 ? entries[0] : undefined;
+	if (entries.length === 0 || (only && !only.rest && !fullGoal && only.goal === cleanPurposeText(reason)))
+		return undefined;
+	const items = entries.map((entry, index) => ({
+		text: `${entry.prefix}${flatText(entry.goal, entry.ours)}`,
+		...(entry.rest ? { detail: flatText(entry.rest, entry.ours) } : {}),
+		...(fullGoal && index === 0 ? { tone: "muted" as const } : {}),
+	}));
+	return {
+		type: "list",
+		text: items.map((item) => `\u21B3 ${item.text}${item.detail ? ` \u00B7 ${item.detail}` : ""}`).join("\n"),
+		items,
+	};
 }
 
 /** An agent's goal when its title cut it. */

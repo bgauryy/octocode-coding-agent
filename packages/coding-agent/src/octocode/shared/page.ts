@@ -4,7 +4,7 @@
  * `modes/interactive/interactive-mode/provider-ui.ts`.
  */
 
-import type { SessionUI } from "../../core/features/index.ts";
+import type { SessionUI, UiMode } from "../../core/features/index.ts";
 import type { ManagePageOptions } from "../../theme/manage-page.ts";
 
 export type { PageRow, PageSection } from "../../theme/manage-page.ts";
@@ -16,13 +16,26 @@ export interface PageChoice {
 }
 
 /**
- * Show a page through `ui.custom` and resolve with the user's choice, or undefined when they pressed Escape. The page
- * component loads on first use: it paints with the terminal UI package, which a headless session never loads.
+ * Whether this session draws command pages: the terminal draws them as components, a terminal client in another
+ * process (`terminal-client`) through `ui.page`. Elsewhere a command shows its text or `ui.select` form.
+ */
+export function drawsPages(ctx: { mode: UiMode; ui: Pick<SessionUI, "page"> }): boolean {
+	return ctx.mode === "tui" || (ctx.mode === "terminal-client" && ctx.ui.page !== undefined);
+}
+
+/**
+ * Show a page and resolve with the user's choice, or undefined when they pressed Escape: through `ui.page` when the
+ * UI draws pages itself (a terminal client), else through `ui.custom`. The page component loads on first use: it
+ * paints with the terminal UI package, which a headless session never loads.
  */
 export async function showCommandPage(
-	ui: Pick<SessionUI, "custom">,
+	ui: Pick<SessionUI, "custom" | "page">,
 	options: Omit<ManagePageOptions, "onSelect" | "onKey" | "onCancel">,
 ): Promise<PageChoice | undefined> {
+	if (ui.page) {
+		const { onHighlight: _onHighlight, onInput: _onInput, viewportRows: _viewportRows, ...view } = options;
+		return ui.page(view);
+	}
 	const { ManagePageComponent } = await import("../../theme/manage-page.ts");
 	return ui.custom<PageChoice | undefined>((tui, _theme, _keybindings, done) => {
 		const page = new ManagePageComponent({

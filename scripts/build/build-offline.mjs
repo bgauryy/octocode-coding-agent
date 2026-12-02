@@ -1,11 +1,13 @@
 #!/usr/bin/env node
-// `build:offline`: the workspace builds and the agent-prompt generation run side by side. The prompt generator reads
+// `build:offline`: the Rust build, the workspace builds and the agent-prompt generation run side by side. The prompt generator reads
 // source through the source resolver (`packages/coding-agent/scripts/source-resolver.ts`), never dist, and no build reads
 // what it writes (`copy-native.mjs` skips `prompts/final/`), so it needs no finished build. Each step's output is buffered
-// and printed whole when it ends, so the two do not interleave. Exits non-zero when either step fails.
+// and printed whole when it ends, so the two do not interleave. Exits non-zero when any step fails.
 import { spawn } from "node:child_process";
 
 const steps = [
+	// Rust is required: the addon, `octocode-core` and `octocode-tui` in release. No other step reads these.
+	{ name: "rust", args: ["run", "build:rust"] },
 	{
 		name: "workspaces",
 		args: [

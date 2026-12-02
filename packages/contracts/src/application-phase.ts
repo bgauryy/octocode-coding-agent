@@ -53,13 +53,40 @@ export function isPendingApplicationPhase(phase: ApplicationPhase): boolean {
 	return phase.state === "waiting" || phase.state === "resuming" || phase.state === "scheduled";
 }
 
+/**
+ * How a settled run ended (`RunOutcome`): `completed`, `failed`, `aborted` (the user stopped it), or `truncated` (cut
+ * off at the output limit). `errorMessage` says why a run failed or was cut off for good; `warning` is about a run that
+ * still produced its result (a retry fallback, a held message not yet saved).
+ */
+const ApplicationRunOutcomeSchema = Type.Object({
+	status: Type.Union([
+		Type.Literal("completed"),
+		Type.Literal("failed"),
+		Type.Literal("aborted"),
+		Type.Literal("truncated"),
+	]),
+	errorMessage: Type.Optional(Type.String({ maxLength: 1000 })),
+	warning: Type.Optional(Type.String({ maxLength: 1000 })),
+});
+
 /** What the session is doing besides running: compacting, waiting for a retry, or a model request that sends nothing. */
-export const SessionStatusSchema = Type.Union([
+const SessionStatusSchema = Type.Union([
 	Type.Literal("idle"),
 	Type.Literal("compacting"),
 	Type.Literal("retrying"),
 	Type.Literal("stalled"),
 ]);
+
+/**
+ * A running compaction: why it runs (asked for, the context reached its threshold, or a reply overflowed it) and, once
+ * its summary streams, how long it has run and how many characters arrived (`compaction_progress`, at most once a
+ * second).
+ */
+const SessionCompactionSchema = Type.Object({
+	reason: Type.Union([Type.Literal("manual"), Type.Literal("threshold"), Type.Literal("overflow")]),
+	elapsedMs: Type.Optional(Type.Number({ minimum: 0 })),
+	receivedChars: Type.Optional(Type.Integer({ minimum: 0 })),
+});
 
 export const SessionStatusEventSchema = Type.Object({
 	type: Type.Literal("session.status"),
@@ -68,4 +95,24 @@ export const SessionStatusEventSchema = Type.Object({
 	detail: Type.Optional(Type.String()),
 	/** When the status ends on its own (ms since the epoch): the start of a retry's attempt, for a countdown. */
 	until: Type.Optional(Type.Number()),
+	/** With `compacting`: the compaction's reason and progress. */
+	compaction: Type.Optional(SessionCompactionSchema),
 });
+
+export const RunSettledEventSchema = Type.Object({
+	type: Type.Literal("run.settled"),
+	runId: Type.String(),
+	aborted: Type.Boolean(),
+	/** How the run ended beyond its messages; absent from an older host. */
+	outcome: Type.Optional(ApplicationRunOutcomeSchema),
+});
+
+/** The snapshot's copy of the last `session.status`. */
+export const sessionStatusSnapshotFields = {
+	status: Type.Optional(SessionStatusSchema),
+	statusDetail: Type.Optional(Type.String()),
+	/** When `status` ends on its own (ms since the epoch): a retry's start. */
+	statusUntil: Type.Optional(Type.Number()),
+	/** With `status: "compacting"`: the compaction's reason and progress. */
+	statusCompaction: Type.Optional(SessionCompactionSchema),
+};

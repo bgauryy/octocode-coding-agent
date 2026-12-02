@@ -24,11 +24,14 @@ export type ResolvedOpenAICompletionsCompat = Omit<
 	| "toolSchemaFlavor"
 	| "supportsTemperature"
 	| "supportsExplicitPromptCacheMode"
+	| "supportsPromptCacheKey"
 > & {
 	supportsTemperature?: OpenAICompletionsCompat["supportsTemperature"];
 	openRouterAutoRouter?: OpenAICompletionsCompat["openRouterAutoRouter"];
 	cacheControlFormat?: OpenAICompletionsCompat["cacheControlFormat"];
 	supportsExplicitPromptCacheMode?: OpenAICompletionsCompat["supportsExplicitPromptCacheMode"];
+	/** Unset: the key follows the long-retention rule (`completionsCacheProfile`). */
+	supportsPromptCacheKey?: OpenAICompletionsCompat["supportsPromptCacheKey"];
 	thinkingTokenBudgetField?: OpenAICompletionsCompat["thinkingTokenBudgetField"];
 	supportsMidConvoSystemMessages?: OpenAICompletionsCompat["supportsMidConvoSystemMessages"];
 	supportsMidConvoToolAdditions?: OpenAICompletionsCompat["supportsMidConvoToolAdditions"];

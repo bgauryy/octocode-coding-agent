@@ -137,3 +137,29 @@ describe("notices", () => {
 		expect(rendered.replace(/\u001b\[[0-9;]*m/g, "")).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
 	});
 });
+
+describe("notify with a registry entry", () => {
+	test("a warning filed in the registry is not printed into the chat", () => {
+		const chatContainer = new Container();
+		const showWarning = vi.fn();
+		const host = createFakeHost({
+			chatContainer,
+			uiStore: createUiStore(),
+			ui: { requestRender: vi.fn() },
+			showWarning,
+		} as any);
+		const entry = { id: "mcp:x", source: "mcp", severity: "error", title: "x: failed", detail: [] } as never;
+
+		createSessionUI(host).notify("MCP: x failed.", "warning", entry);
+
+		expect(chatContainer.children).toHaveLength(0);
+		expect(showWarning).not.toHaveBeenCalled();
+	});
+
+	test("without a registry entry a warning is still printed", () => {
+		const showWarning = vi.fn();
+		const host = createFakeHost({ chatContainer: new Container(), showWarning } as any);
+		createSessionUI(host).notify("careful", "warning");
+		expect(showWarning).toHaveBeenCalledWith("careful");
+	});
+});

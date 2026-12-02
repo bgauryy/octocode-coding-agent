@@ -3,7 +3,7 @@
  * hide the name in their ARN). Free of the AWS SDK so model capabilities can be resolved without loading it.
  */
 import type { Model, ProviderEnv } from "../../types.ts";
-import { CACHE_PROFILES, type CacheProfile } from "../../utils/cache-profiles.ts";
+import { CACHE_PROFILES, type CacheProfile } from "../../utils/cache-profile-data.ts";
 import { getProviderEnvValue } from "../../utils/provider-env.ts";
 
 /** Separators in free-text profile names and vendor ids ("Claude Sonnet 4.5", "anthropic/claude-sonnet-4@20250514"). */

@@ -93,7 +93,11 @@ function checkedFiles() {
 	const readmes = readdirSync(packages)
 		.map((name) => resolve(packages, name, "README.md"))
 		.filter((path) => existsSync(path));
+	const rootDocs = ["README.md", "DEVELOPMENT.md", "AGENTS.md"]
+		.map((name) => resolve(root, name))
+		.filter((path) => existsSync(path));
 	return [
+		...rootDocs,
 		...markdownFiles(resolve(root, "docs")),
 		...markdownFiles(resolve(root, "packages/coding-agent/docs")),
 		...readmes,

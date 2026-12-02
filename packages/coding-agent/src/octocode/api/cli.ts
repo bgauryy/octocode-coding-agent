@@ -147,7 +147,7 @@ async function main(argv: string[]): Promise<void> {
 			{ timeoutMs: (timeout ?? WAIT_MS.default) + CLIENT_MARGIN_MS.default },
 		);
 		if (!flags.get("wait")) console.log(JSON.stringify(result));
-		else if (runSucceeded(result)) console.log(result.text ?? "");
+		else if (typeof result.text === "string" && runSucceeded(result)) console.log(result.text);
 		else {
 			console.error(JSON.stringify(redactData(result)));
 			process.exitCode = 1;

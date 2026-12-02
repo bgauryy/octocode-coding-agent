@@ -1,6 +1,7 @@
 import type { SessionTreeNode } from "../../../../core/session-manager.ts";
 import { theme } from "../../../../theme/theme.ts";
 import { ELLIPSIS } from "@octocodeai/octocode-tui";
+import { withoutSourceHeader } from "@octocodeai/octocode-common/text";
 import { styledLine } from "@octocodeai/octocode-common/sanitize";
 import { plainText } from "../styled-line.ts";
 import type { ToolCallInfo } from "./types.ts";
@@ -20,7 +21,7 @@ export function getSearchableText(node: SessionTreeNode): string {
 			const msg = entry.message;
 			parts.push(msg.role);
 			if ("content" in msg && msg.content) {
-				parts.push(extractContent(msg.content));
+				parts.push(extractContent(msg.content, msg.role));
 			}
 			if (msg.role === "bashExecution") {
 				const bashMsg = msg as { command?: string };
@@ -86,7 +87,7 @@ export function getEntryDisplayText(
 			const role = msg.role;
 			if (role === "user") {
 				const msgWithContent = msg as { content?: unknown };
-				const content = normalize(extractContent(msgWithContent.content));
+				const content = normalize(extractContent(msgWithContent.content, "user"));
 				result = theme.fg("accent", "user: ") + content;
 			} else if (role === "assistant") {
 				const msgWithContent = msg as { content?: unknown; stopReason?: string; errorMessage?: string };
@@ -190,8 +191,10 @@ export function formatLabelTimestamp(timestamp: string): string {
 	return `${year}/${month}/${day} ${time}`;
 }
 
-function extractContent(content: unknown): string {
-	return extractFullContent(content).slice(0, 200);
+/** The row text: a typed line loses its provenance prefix first, so the 200-character cut keeps the words. */
+function extractContent(content: unknown, role?: string): string {
+	const text = extractFullContent(content);
+	return (role === "user" ? withoutSourceHeader(text) : text).slice(0, 200);
 }
 
 function extractFullContent(content: unknown): string {
@@ -217,6 +220,7 @@ export function getEntryCopyText(node: SessionTreeNode): string | undefined {
 				text = entry.message.command;
 			} else if ("content" in entry.message) {
 				text = extractFullContent(entry.message.content);
+				if (entry.message.role === "user") text = withoutSourceHeader(text);
 				if (!text && entry.message.role === "assistant") {
 					text = entry.message.errorMessage;
 				}

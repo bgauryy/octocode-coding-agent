@@ -282,7 +282,7 @@ export function buildAltScreenForcedExit(mouseEnabled: boolean): string {
 	return `${FORCED_EXIT_SEQUENCE_RESET}${mouseEnabled ? DISABLE_MOUSE : ""}${ENABLE_AUTOWRAP}${EXIT_ALT_SCREEN}\x1b[?25h`;
 }
 
-export const ALT_SCREEN_EXIT_MAX_LINES = 4_000;
+const ALT_SCREEN_EXIT_MAX_LINES = 4_000;
 
 /** Cap the exit scrollback dump so leaving a long session never blocks writing tens of thousands of lines. */
 export function capAltScreenExitLines(lines: readonly string[], maxLines = ALT_SCREEN_EXIT_MAX_LINES): string[] {

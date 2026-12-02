@@ -215,7 +215,7 @@ flowchart TD
   SES --> VIEWS["Application service:<br/>terminal, /web (webview)"]
 ```
 
-Each step in depth: [request flows](packages/coding-agent/docs/harness-flows.md), [every tool call](docs/EXECUTION_AND_PERMISSIONS.md), [terminal, web and the host](docs/INTERFACE_ARCHITECTURE.md), [subagents and team mail](docs/AGENT_COMMUNICATION.md), [stored entities](docs/ENTITIES.md).
+Each step in depth: [request flows](packages/coding-agent/docs/how-it-works.md), [every tool call](docs/EXECUTION_AND_PERMISSIONS.md), [terminal, web and the host](docs/INTERFACE_ARCHITECTURE.md), [subagents and team mail](docs/AGENT_COMMUNICATION.md), [stored entities](docs/ENTITIES.md).
 
 ### Where docs live
 
@@ -239,7 +239,7 @@ Each step in depth: [request flows](packages/coding-agent/docs/harness-flows.md)
 
 ## Plugin and hook compatibility checks
 
-Normal tests read saved fixtures and need neither Rust nor a vendor binary. Each fixture proves its own narrow contract against source revisions and executables pinned in its manifest, not host equivalence.
+Normal tests read saved fixtures and need no vendor binary. Each fixture proves its own narrow contract against source revisions and executables pinned in its manifest, not host equivalence.
 
 | Contract                                                          | Evidence (under `packages/coding-agent/test/`)                                                                                                                                                                                                                                                                                                                                             | Reproduce                                                                                                                                                  |
 | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |

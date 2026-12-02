@@ -70,10 +70,13 @@ impl PrefixStagger {
 
     /// Acquire permission to send the first request for `cache_key`.
     /// When `cache_key` is `None`, returns immediately without holding siblings.
+    /// A follower waits at most `max_wait` for the leader (`None`: until it warms or drops); when
+    /// the wait ends it goes ahead without holding the key, so a stalled leader never holds it.
     pub async fn acquire(
         &self,
         cache_key: Option<&str>,
         ttl: Duration,
+        max_wait: Option<Duration>,
         cancel: &Cancellation,
     ) -> Result<StaggerPermit, &'static str> {
         let Some(key_str) = cache_key.filter(|k| !k.is_empty()) else {
@@ -85,6 +88,7 @@ impl PrefixStagger {
             });
         };
 
+        let deadline = max_wait.map(|wait| Instant::now() + wait);
         loop {
             if cancel.is_cancelled() {
                 return Err("Cancelled while waiting on prefix stagger");
@@ -131,10 +135,21 @@ impl PrefixStagger {
                 });
             };
 
+            let remaining = deadline.map_or(Duration::MAX, |at| {
+                at.saturating_duration_since(Instant::now())
+            });
             tokio::select! {
                 biased;
                 () = cancel.cancelled() => return Err("Cancelled while waiting on prefix stagger"),
                 () = notify.notified() => {}
+                () = tokio::time::sleep(remaining), if deadline.is_some() => {
+                    return Ok(StaggerPermit {
+                        key: None,
+                        ttl,
+                        stagger: self.clone(),
+                        released: true,
+                    });
+                }
             }
         }
     }

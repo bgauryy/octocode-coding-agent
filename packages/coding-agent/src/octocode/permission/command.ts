@@ -2,6 +2,7 @@ import { builtinDescription } from "../../core/slash-commands.ts";
 import type { registerPlanning } from "../plan/register.ts";
 import type { CommandContext, FeatureContext } from "../../core/features/index.ts";
 import { type Subcommands, say, wordCompletions } from "../shared/commands.ts";
+import { drawsPages } from "../shared/page.ts";
 import { PERMISSION_ENV } from "@octocodeai/octocode-common/env";
 import { shortcutText } from "../shared/keys.ts";
 import { redactSecrets, sanitizeTerminalText } from "@octocodeai/octocode-common/sanitize";
@@ -93,8 +94,8 @@ export function registerPermissionCommand(
 	const handle = async (args: string, ctx: CommandContext): Promise<void> => {
 		const words = args.trim().toLowerCase().split(/\s+/).filter(Boolean);
 		const [word = "", rest] = words;
-		// The page is a terminal component; RPC hosts and print mode get the status text.
-		if (words.length === 0 && ctx.hasUI && ctx.mode === "tui") {
+		// The page is drawn by the terminal or a terminal client; RPC hosts and print mode get the status text.
+		if (words.length === 0 && ctx.hasUI && drawsPages(ctx)) {
 			const picked = await pickPermissionsAction(
 				{
 					mode: permission.mode,

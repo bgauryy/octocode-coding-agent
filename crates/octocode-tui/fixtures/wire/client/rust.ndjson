@@ -1,0 +1,57 @@
+{"type":"hello","protocol":2,"client":"octocode-tui"}
+{"type":"hello","protocol":2,"client":"octocode-tui","terminal":{"appearance":"unknown"}}
+{"type":"hello","protocol":2,"client":"octocode-tui","terminal":{"appearance":"dark","colors":{"foreground":"#d0d0d0","background":"#1c1c1c","palette":["#000000","#010101","#020202","#030303","#040404","#050505","#060606","#070707","#080808","#090909","#0a0a0a","#0b0b0b","#0c0c0c","#0d0d0d","#0e0e0e","#0f0f0f"]}}}
+{"type":"submit","id":"tui-1","text":"fix the login page","intent":"send"}
+{"type":"submit","id":"tui-2","text":"","intent":"followUp"}
+{"type":"app","id":"tui-3","command":{"id":"tui-3","sessionId":"session-1","action":"abort","runId":"run-1"}}
+{"type":"app","id":"tui-4","command":{"id":"tui-4","sessionId":"session-1","action":"setModel","provider":"openai","modelId":"gpt-x"}}
+{"type":"app","id":"tui-5","command":{"id":"tui-5","sessionId":"session-1","action":"setThinking","level":"high"}}
+{"type":"rpc","id":"tui-rpc-0","command":{"type":"remove_queued","queueId":"q1"}}
+{"type":"rpc","id":"tui-rpc-1","command":{"type":"move_queued","queueId":"q1","direction":"up"}}
+{"type":"rpc","id":"tui-rpc-2","command":{"type":"clear_queue"}}
+{"type":"rpc","id":"tui-rpc-3","command":{"type":"get_tree"}}
+{"type":"rpc","id":"tui-rpc-4","command":{"type":"get_fork_messages"}}
+{"type":"rpc","id":"tui-rpc-5","command":{"type":"fork","entryId":"e12"}}
+{"type":"rpc","id":"tui-rpc-6","command":{"type":"set_thinking_level","level":"low"}}
+{"type":"rpc","id":"tui-rpc-7","command":{"type":"cycle_thinking_level"}}
+{"type":"rpc","id":"tui-rpc-8","command":{"type":"get_available_thinking_levels"}}
+{"type":"rpc","id":"tui-rpc-9","command":{"type":"abort_retry"}}
+{"type":"rpc","id":"tui-rpc-10","command":{"type":"abort_bash"}}
+{"type":"invoke","id":"tui-invoke-0","op":"navigateTree","args":["e12",{"summarize":false}]}
+{"type":"invoke","id":"tui-invoke-1","op":"abortCompaction","args":[]}
+{"type":"invoke","id":"tui-invoke-2","op":"stopActiveWork","args":[]}
+{"type":"invoke","id":"tui-invoke-3","op":"holdQueuedInput","args":["q1"]}
+{"type":"invoke","id":"tui-invoke-4","op":"releaseQueuedInput","args":["q1"]}
+{"type":"invoke","id":"tui-invoke-5","op":"setQueuedInputMode","args":["q1","steer"]}
+{"type":"invoke","id":"tui-invoke-6","op":"cycleModel","args":["backward"]}
+{"type":"invoke","id":"tui-invoke-7","op":"setEntryLabel","args":["e12","before refactor"]}
+{"type":"invoke","id":"tui-invoke-8","op":"setEntryLabel","args":["e12",null]}
+{"type":"ui.response","response":{"type":"extension_ui_response","id":"u1","value":"gpt-x"}}
+{"type":"ui.response","response":{"type":"extension_ui_response","id":"u2","confirmed":true}}
+{"type":"ui.response","response":{"type":"extension_ui_response","id":"u3","replies":[{"id":"q1","picks":["allow"]},{"id":"q2","cancelled":"declined"}]}}
+{"type":"ui.response","response":{"type":"extension_ui_response","id":"u4","cancelled":true}}
+{"type":"ui.response","response":{"type":"extension_ui_response","id":"g1","value":"r1","key":"d"}}
+{"type":"ui.response","response":{"type":"extension_ui_response","id":"p1","value":"/s/session-0.jsonl","action":"Open in a new window"}}
+{"type":"ui.hold","id":"u3"}
+{"type":"history","id":"tui-6","before":"m12","activityBefore":"act-3","limit":50}
+{"type":"history","id":"tui-7"}
+{"type":"asset.read","id":"tui-9","assetId":"asset-1"}
+{"type":"sessions.list","id":"tui-10","all":true}
+{"type":"sessions.list","id":"tui-11","picker":"p1","scope":"current"}
+{"type":"sessions.list","id":"tui-23","all":true,"picker":"p1","scope":"all","query":"login loop"}
+{"type":"sessions.remove","id":"tui-12","picker":"p1","paths":["/s/session-2.jsonl"]}
+{"type":"settings.list","id":"tui-13"}
+{"type":"settings.list","id":"tui-21","scope":"project"}
+{"type":"sessions.rename","id":"tui-22","picker":"p1","path":"/s/session-2.jsonl","name":"release notes"}
+{"type":"settings.set","id":"tui-14","key":"autoCompact","value":false}
+{"type":"settings.set","id":"tui-20","key":"outputPad","value":0,"scope":"project"}
+{"type":"themes.list","id":"tui-15"}
+{"type":"theme.set","id":"tui-16","name":"light","preview":true}
+{"type":"theme.set","id":"tui-17","name":"dark","auto":{"lightTheme":"light","darkTheme":"dark"}}
+{"type":"open","id":"tui-18","target":"file:///work/src/main.rs#L12"}
+{"type":"permission.cycle","id":"tui-19"}
+{"type":"focus","focused":true}
+{"type":"keypress-activity"}
+{"type":"terminal.appearance","appearance":"dark"}
+{"type":"terminal.appearance","appearance":"light","colors":{"background":"#fafafa"}}
+{"type":"resync","reason":"delta length mismatch"}

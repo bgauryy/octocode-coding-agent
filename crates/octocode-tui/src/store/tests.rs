@@ -1,0 +1,2427 @@
+//! Reducer tests fed by wire frames written from the TypeScript contracts (`application.ts`, `stream.ts`,
+//! `application-stream.ts` rules) and WIRE.md.
+
+use serde_json::{Value, json};
+
+use super::*;
+use crate::protocol::{
+    ClientFrame, CommandBody, Phase, SubmitIntent, ToolStatus, UiAnswer, decode_host_line,
+};
+use crate::store::transcript::CellBody;
+
+fn host(value: Value) -> Action {
+    match decode_host_line(&value.to_string()) {
+        Ok(frame) => Action::Host(frame),
+        Err(error) => panic!("fixture did not decode: {error}"),
+    }
+}
+
+fn cursor(sequence: u64) -> Value {
+    json!({ "sessionId": "s1", "epoch": "e1", "sequence": sequence })
+}
+
+fn snapshot(messages: Value, tools: Value) -> Action {
+    host(json!({
+        "type": "snapshot", "protocolVersion": 1, "cursor": cursor(0), "at": 0,
+        "snapshot": { "sessionId": "s1", "streaming": false, "steering": [], "followUp": [], "receipts": [],
+            "capabilities": ["prompt", "setModel"], "messages": messages, "tools": tools }
+    }))
+}
+
+fn event(sequence: u64, event: Value) -> Action {
+    host(
+        json!({ "type": "event", "protocolVersion": 1, "cursor": cursor(sequence), "at": 0, "event": event }),
+    )
+}
+
+fn message(id: &str, role: &str, order: u64, text: &str) -> Value {
+    json!({ "id": id, "role": role, "text": text, "complete": true, "order": order,
+        "content": [{ "id": "b", "type": "text", "text": text }] })
+}
+
+fn store_with(actions: Vec<Action>) -> (Store, Vec<Effect>) {
+    let mut store = Store::new();
+    let mut effects = Vec::new();
+    for action in actions {
+        effects.extend(reduce(&mut store, action));
+    }
+    (store, effects)
+}
+
+fn ids(store: &Store) -> Vec<CellId> {
+    store
+        .transcript
+        .cells()
+        .iter()
+        .map(|cell| cell.id.clone())
+        .collect()
+}
+
+fn sent(effects: &[Effect]) -> Vec<&ClientFrame> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Send(frame) => Some(frame),
+            _ => None,
+        })
+        .collect()
+}
+
+fn resyncs(effects: &[Effect]) -> usize {
+    sent(effects)
+        .iter()
+        .filter(|frame| matches!(frame, ClientFrame::Resync { .. }))
+        .count()
+}
+
+fn message_text(store: &Store, id: &str) -> String {
+    let cell = store
+        .transcript
+        .get(&CellId::Message(id.to_string()))
+        .unwrap();
+    match &cell.body {
+        CellBody::Message(message) => {
+            match message.content.as_ref().and_then(|content| content.first()) {
+                Some(crate::protocol::ContentBlock::Text(block)) => block.text.clone(),
+                _ => message.text.clone(),
+            }
+        }
+        _ => String::new(),
+    }
+}
+
+#[test]
+fn interleaves_messages_and_tools_by_wire_order() {
+    let tool = json!({ "toolCallId": "t1", "order": 1, "toolName": "read", "text": "", "status": "completed" });
+    let (store, effects) = store_with(vec![
+        snapshot(
+            json!([
+                message("m0", "user", 0, "hi"),
+                message("m2", "assistant", 2, "done")
+            ]),
+            json!([tool]),
+        ),
+        event(
+            1,
+            json!({ "type": "tool.started", "toolCallId": "t3", "toolName": "bash", "order": 3, "hint": "ls" }),
+        ),
+        event(
+            2,
+            json!({ "type": "message.started", "message": message("m4", "assistant", 4, "") }),
+        ),
+    ]);
+    assert!(effects.is_empty(), "{effects:?}");
+    assert_eq!(
+        ids(&store),
+        vec![
+            CellId::Message("m0".to_string()),
+            CellId::Tool("t1".to_string()),
+            CellId::Message("m2".to_string()),
+            CellId::Tool("t3".to_string()),
+            CellId::Message("m4".to_string()),
+        ]
+    );
+    assert_eq!(
+        store.session.cursor.as_ref().map(|cursor| cursor.sequence),
+        Some(2)
+    );
+}
+
+#[test]
+fn appends_deltas_checked_by_block_length() {
+    let (mut store, _) = store_with(vec![
+        snapshot(json!([]), json!([])),
+        event(
+            1,
+            json!({ "type": "message.started", "message": { "id": "m", "role": "assistant", "text": "", "complete": false, "order": 0,
+            "content": [{ "id": "b", "type": "text", "text": "" }] } }),
+        ),
+        event(
+            2,
+            json!({ "type": "message.delta", "messageId": "m", "delta": "Hé🦀", "block": { "index": 0, "length": 0 } }),
+        ),
+        // "Hé🦀" is 4 UTF-16 code units long (the crab is a surrogate pair).
+        event(
+            3,
+            json!({ "type": "message.delta", "messageId": "m", "delta": " ok", "block": { "index": 0, "length": 4 } }),
+        ),
+    ]);
+    assert_eq!(message_text(&store, "m"), "Hé🦀 ok");
+    let rev = store
+        .transcript
+        .get(&CellId::Message("m".to_string()))
+        .map(|cell| cell.rev);
+
+    // A delta that assumes another length forces a resync, once, and later events wait for the snapshot.
+    let effects = reduce(
+        &mut store,
+        event(
+            4,
+            json!({ "type": "message.delta", "messageId": "m", "delta": "!", "block": { "index": 0, "length": 99 } }),
+        ),
+    );
+    assert_eq!(resyncs(&effects), 1);
+    assert_eq!(store.session.cursor, None);
+    let effects = reduce(
+        &mut store,
+        event(
+            5,
+            json!({ "type": "message.delta", "messageId": "m", "delta": "?", "block": { "index": 0, "length": 7 } }),
+        ),
+    );
+    assert_eq!(
+        resyncs(&effects),
+        0,
+        "no second resync while one is pending"
+    );
+    assert_eq!(message_text(&store, "m"), "Hé🦀 ok");
+    assert_eq!(
+        store
+            .transcript
+            .get(&CellId::Message("m".to_string()))
+            .map(|cell| cell.rev),
+        rev
+    );
+
+    reduce(
+        &mut store,
+        snapshot(json!([message("m", "assistant", 0, "fresh")]), json!([])),
+    );
+    assert!(!store.session.resyncing);
+    assert_eq!(message_text(&store, "m"), "fresh");
+}
+
+#[test]
+fn replacement_deltas_and_unknown_messages() {
+    let (mut store, _) = store_with(vec![
+        snapshot(json!([message("m", "assistant", 0, "old")]), json!([])),
+        event(
+            1,
+            json!({ "type": "message.delta", "messageId": "m", "delta": "", "text": "new",
+            "content": [{ "id": "b", "type": "text", "text": "new" }] }),
+        ),
+    ]);
+    assert_eq!(message_text(&store, "m"), "new");
+    let effects = reduce(
+        &mut store,
+        event(
+            2,
+            json!({ "type": "message.delta", "messageId": "ghost", "delta": "x" }),
+        ),
+    );
+    assert_eq!(resyncs(&effects), 1);
+}
+
+#[test]
+fn sequence_gaps_resync_but_coalesced_deltas_apply() {
+    let started = json!({ "type": "message.started", "message": { "id": "m", "role": "assistant", "text": "", "complete": false, "order": 0,
+        "content": [{ "id": "b", "type": "text", "text": "" }] } });
+    let (mut store, _) = store_with(vec![snapshot(json!([]), json!([])), event(1, started)]);
+    let coalesced = host(
+        json!({ "type": "event", "protocolVersion": 1, "cursor": cursor(4), "fromSequence": 2, "at": 0,
+        "event": { "type": "message.delta", "messageId": "m", "delta": "abc", "block": { "index": 0, "length": 0 } } }),
+    );
+    assert_eq!(resyncs(&reduce(&mut store, coalesced)), 0);
+    assert_eq!(message_text(&store, "m"), "abc");
+    let gap = event(
+        9,
+        json!({ "type": "queue.changed", "steering": [], "followUp": [] }),
+    );
+    assert_eq!(resyncs(&reduce(&mut store, gap)), 1);
+    // Old and duplicate frames are ignored.
+    let (mut fresh, _) = store_with(vec![
+        snapshot(json!([]), json!([])),
+        event(1, json!({ "type": "run.started", "runId": "r" })),
+    ]);
+    assert_eq!(
+        resyncs(&reduce(
+            &mut fresh,
+            event(
+                1,
+                json!({ "type": "run.settled", "runId": "r", "aborted": false })
+            )
+        )),
+        0
+    );
+    assert!(fresh.session.streaming, "a duplicate sequence is ignored");
+}
+
+#[test]
+fn an_undecodable_frame_becomes_a_notice_and_a_resync() {
+    let (mut store, _) = store_with(vec![snapshot(json!([]), json!([]))]);
+    let error = decode_host_line(r#"{"type":"event","protocolVersion":1,"cursor":{"sessionId":"s1","epoch":"e1","sequence":1},"at":0,"event":{"type":"session.phase","phase":"working"}}"#)
+        .unwrap_err();
+    let effects = reduce(&mut store, Action::DecodeFailed(error));
+    assert_eq!(resyncs(&effects), 1);
+    let notice = store.transcript.cells().last().unwrap();
+    assert!(
+        matches!(&notice.body, CellBody::Notice(notice) if notice.level == NoticeLevel::Error && notice.text.contains("event:session.phase"))
+    );
+}
+
+#[test]
+fn a_frame_kind_that_fails_again_after_a_resync_does_not_resync_again() {
+    let (mut store, _) = store_with(vec![snapshot(json!([]), json!([]))]);
+    let bad = r#"{"type":"host.footer","protocolVersion":1,"state":"not a footer"}"#;
+    let error = decode_host_line(bad).unwrap_err();
+    assert_eq!(error.frame_type.as_deref(), Some("host.footer"));
+
+    let first = reduce(&mut store, Action::DecodeFailed(error.clone()));
+    assert_eq!(resyncs(&first), 1);
+    // The host answers the resync with a snapshot and then sends the same bad frame again.
+    reduce(&mut store, snapshot(json!([]), json!([])));
+    assert!(!store.session.resyncing);
+    let second = reduce(&mut store, Action::DecodeFailed(error.clone()));
+    assert_eq!(
+        resyncs(&second),
+        0,
+        "the same kind failing again does not resync"
+    );
+    let third = reduce(&mut store, Action::DecodeFailed(error));
+    assert_eq!(resyncs(&third), 0);
+
+    let faults = store
+        .transcript
+        .cells()
+        .iter()
+        .filter(|cell| matches!(&cell.body, CellBody::Notice(notice) if notice.text.contains("keeps sending")))
+        .count();
+    assert_eq!(faults, 1, "one fault notice");
+
+    // Another kind still resyncs, and a good frame of the failed kind ends the fault.
+    let other = decode_host_line(r#"{"type":"host.commands","commands":"x"}"#).unwrap_err();
+    assert_eq!(resyncs(&reduce(&mut store, Action::DecodeFailed(other))), 1);
+}
+
+#[test]
+fn two_undecodable_kinds_alternating_with_snapshots_resync_twice() {
+    let (mut store, _) = store_with(vec![snapshot(json!([]), json!([]))]);
+    let bad_meta =
+        decode_host_line(r#"{"type":"host.meta","protocolVersion":1,"cwd":5}"#).unwrap_err();
+    let bad_footer =
+        decode_host_line(r#"{"type":"host.footer","protocolVersion":1,"state":"nope"}"#)
+            .unwrap_err();
+    assert_eq!(bad_meta.frame_type.as_deref(), Some("host.meta"));
+    assert_eq!(bad_footer.frame_type.as_deref(), Some("host.footer"));
+
+    let mut requested = 0;
+    for _ in 0..4 {
+        requested += resyncs(&reduce(&mut store, Action::DecodeFailed(bad_meta.clone())));
+        reduce(&mut store, snapshot(json!([]), json!([])));
+        requested += resyncs(&reduce(
+            &mut store,
+            Action::DecodeFailed(bad_footer.clone()),
+        ));
+        reduce(&mut store, snapshot(json!([]), json!([])));
+    }
+    assert_eq!(
+        requested, 2,
+        "one resync per faulted kind, not one per failure"
+    );
+
+    let faults = store
+        .transcript
+        .cells()
+        .iter()
+        .filter(|cell| matches!(&cell.body, CellBody::Notice(notice) if notice.text.contains("keeps sending")))
+        .count();
+    assert_eq!(faults, 2, "one fault notice per kind");
+
+    // A good frame of one kind clears that kind only: its next failure resyncs again, the other stays quiet.
+    reduce(
+        &mut store,
+        host(json!({ "type": "host.footer", "protocolVersion": 1, "state": {} })),
+    );
+    assert_eq!(
+        resyncs(&reduce(&mut store, Action::DecodeFailed(bad_footer))),
+        1
+    );
+    assert_eq!(
+        resyncs(&reduce(&mut store, Action::DecodeFailed(bad_meta))),
+        0
+    );
+}
+
+#[test]
+fn an_unparsable_line_asks_again_after_a_snapshot() {
+    let (mut store, _) = store_with(vec![snapshot(json!([]), json!([]))]);
+    let bad = decode_host_line("not json at all").unwrap_err();
+    assert_eq!(bad.frame_type, None);
+    assert_eq!(
+        resyncs(&reduce(&mut store, Action::DecodeFailed(bad.clone()))),
+        1
+    );
+    assert_eq!(
+        resyncs(&reduce(&mut store, Action::DecodeFailed(bad.clone()))),
+        0
+    );
+    reduce(&mut store, snapshot(json!([]), json!([])));
+    assert_eq!(resyncs(&reduce(&mut store, Action::DecodeFailed(bad))), 1);
+}
+
+#[test]
+fn phase_awaiting_usage_and_status_arrive() {
+    let (mut store, _) = store_with(vec![
+        snapshot(json!([]), json!([])),
+        event(
+            1,
+            json!({ "type": "session.phase", "phase": { "state": "waiting", "agents": 2, "queued": 0, "bash": 0, "external": 0 }, "jobStartedAt": 5 }),
+        ),
+        event(
+            2,
+            json!({ "type": "session.usage", "usage": { "metered": 1.25, "planEstimate": 0, "unpriced": 0, "contextPercent": 34 } }),
+        ),
+        event(
+            3,
+            json!({ "type": "session.status", "status": "retrying", "detail": "attempt 2", "until": 9 }),
+        ),
+        event(
+            4,
+            json!({ "type": "session.awaiting", "awaiting": { "kind": "approval", "id": "d1", "options": ["Allow", "Deny"] } }),
+        ),
+    ]);
+    assert!(matches!(&store.session.phase, Some(Phase::Waiting(waiting)) if waiting.agents == 2));
+    assert_eq!(store.session.job_started_at, Some(5.0));
+    assert_eq!(
+        store.session.usage.as_ref().map(|usage| usage.metered),
+        Some(1.25)
+    );
+    assert_eq!(store.session.status_detail.as_deref(), Some("attempt 2"));
+    // `session.awaiting` feeds the phase and the footer; it never opens a layer.
+    assert!(store.session.awaiting.is_some());
+    assert!(store.overlay.stack().is_empty());
+
+    // A status without detail clears the earlier detail and deadline.
+    reduce(
+        &mut store,
+        event(5, json!({ "type": "session.status", "status": "idle" })),
+    );
+    assert_eq!(
+        (
+            store.session.status_detail.clone(),
+            store.session.status_until
+        ),
+        (None, None)
+    );
+
+    // The prompt is answered through its `ui.request` (WIRE.md 5.4); clearing it opens and sends nothing either.
+    let effects = reduce(&mut store, event(6, json!({ "type": "session.awaiting" })));
+    assert!(sent(&effects).is_empty());
+    assert!(store.session.awaiting.is_none());
+    assert!(store.overlay.stack().is_empty());
+}
+
+#[test]
+fn the_startup_default_follows_the_snapshot_and_the_model_list() {
+    let model = json!({ "provider": "openai", "id": "gpt-x", "name": "GPT X", "billing": "plan" });
+    let (mut store, _) = store_with(vec![host(json!({
+        "type": "snapshot", "protocolVersion": 1, "cursor": cursor(0), "at": 0,
+        "snapshot": { "sessionId": "s1", "streaming": false, "steering": [], "followUp": [], "receipts": [],
+            "capabilities": [], "messages": [], "models": [model],
+            "startupModel": { "source": "project", "provider": "openai", "id": "gpt-x" } }
+    }))]);
+    let startup = |store: &Store| {
+        store
+            .session
+            .startup_model
+            .as_ref()
+            .map(|startup| (startup.source.as_str().to_string(), startup.id.clone()))
+    };
+    assert_eq!(
+        startup(&store),
+        Some(("project".to_string(), Some("gpt-x".to_string())))
+    );
+    // A new list replaces the default with it; one from a session without settings has none.
+    reduce(
+        &mut store,
+        event(
+            1,
+            json!({ "type": "session.models", "models": [model], "startupModel": { "source": "global" } }),
+        ),
+    );
+    assert_eq!(startup(&store), Some(("global".to_string(), None)));
+    reduce(
+        &mut store,
+        event(2, json!({ "type": "session.models", "models": [model] })),
+    );
+    assert_eq!(startup(&store), None);
+}
+
+#[test]
+fn tool_events_merge_like_the_projection() {
+    let (store, _) = store_with(vec![
+        snapshot(json!([]), json!([])),
+        event(
+            1,
+            json!({ "type": "tool.started", "toolCallId": "t", "toolName": "bash", "order": 0, "hint": "ls", "startedAt": 10 }),
+        ),
+        event(
+            2,
+            json!({ "type": "tool.progress", "toolCallId": "t", "toolName": "bash", "progress": { "progress": 1, "total": 2 } }),
+        ),
+        event(
+            3,
+            json!({ "type": "tool.completed", "toolCallId": "t", "toolName": "bash", "failed": true, "text": "boom",
+            "content": [{ "id": "c", "type": "text", "text": "boom" }], "durationMs": 1500 }),
+        ),
+    ]);
+    let tool = store
+        .transcript
+        .get(&CellId::Tool("t".to_string()))
+        .and_then(Cell::tool)
+        .unwrap();
+    assert_eq!(tool.status, ToolStatus::Failed);
+    assert_eq!(
+        tool.hint.as_deref(),
+        Some("ls"),
+        "the hint of tool.started survives"
+    );
+    assert_eq!(tool.data.started_at, Some(10.0));
+    assert_eq!(tool.data.progress, None, "a result replaces the progress");
+    assert_eq!(tool.text, "boom");
+}
+
+#[test]
+fn hidden_messages_are_kept_but_not_visible() {
+    let (store, _) = store_with(vec![snapshot(
+        json!([message("m", "user", 0, "hi"), { "id": "c", "role": "custom", "text": "ctx", "complete": true, "order": 1, "display": false }]),
+        json!([]),
+    )]);
+    assert_eq!(store.transcript.len(), 2);
+    assert_eq!(store.transcript.visible().count(), 1);
+}
+
+#[test]
+fn ui_requests_open_dialogs_and_answer_in_rpc_shapes() {
+    let (mut store, _) = store_with(vec![
+        snapshot(json!([]), json!([])),
+        host(
+            json!({ "type": "ui.request", "request": { "type": "extension_ui_request", "id": "u1", "method": "select", "title": "Pick", "options": ["A", "B"] } }),
+        ),
+        host(
+            json!({ "type": "ui.request", "request": { "type": "extension_ui_request", "id": "n", "method": "notify", "message": "Heads up", "notifyType": "warning" } }),
+        ),
+    ]);
+    assert!(store.overlay.is_open(&OverlayKind::UiDialog {
+        request_id: "u1".to_string()
+    }));
+    assert!(
+        store.transcript.cells().iter().any(
+            |cell| matches!(&cell.body, CellBody::Notice(notice) if notice.text == "Heads up")
+        )
+    );
+
+    let effects = reduce(
+        &mut store,
+        Action::Overlay(OverlayAction::AnswerUi {
+            request_id: "u1".to_string(),
+            answer: UiAnswer::Value("B".to_string()),
+        }),
+    );
+    assert!(
+        matches!(sent(&effects).as_slice(), [ClientFrame::UiResponse { response }] if response.id == "u1" && response.answer == UiAnswer::Value("B".to_string()))
+    );
+    assert!(store.overlay.stack().is_empty());
+
+    // Closing a dialog without an answer cancels it; a host dismiss closes it silently.
+    reduce(
+        &mut store,
+        host(
+            json!({ "type": "ui.request", "request": { "type": "extension_ui_request", "id": "u2", "method": "confirm", "title": "Sure?", "message": "m" } }),
+        ),
+    );
+    let top = store.overlay.top().map(|entry| entry.id).unwrap();
+    let effects = reduce(&mut store, Action::Overlay(OverlayAction::Close(top)));
+    assert!(
+        matches!(sent(&effects).as_slice(), [ClientFrame::UiResponse { response }] if response.answer == UiAnswer::Cancelled(true))
+    );
+    reduce(
+        &mut store,
+        host(
+            json!({ "type": "ui.request", "request": { "type": "extension_ui_request", "id": "u3", "method": "input", "title": "Name" } }),
+        ),
+    );
+    reduce(
+        &mut store,
+        host(json!({ "type": "ui.dismiss", "id": "u3" })),
+    );
+    assert!(store.overlay.stack().is_empty());
+
+    // A dialog method this client does not know is cancelled so the host never waits.
+    let effects = reduce(
+        &mut store,
+        host(
+            json!({ "type": "ui.request", "request": { "type": "extension_ui_request", "id": "u4", "method": "hologram" } }),
+        ),
+    );
+    assert!(
+        matches!(sent(&effects).as_slice(), [ClientFrame::UiResponse { response }] if response.id == "u4")
+    );
+}
+
+fn typed(store: &mut Store, text: &str) {
+    reduce(
+        store,
+        Action::Editor(EditorAction::SetText(text.to_string())),
+    );
+}
+
+fn submitted(effects: &[Effect]) -> Option<(String, String, SubmitIntent)> {
+    sent(effects).into_iter().find_map(|frame| match frame {
+        ClientFrame::Submit {
+            id, text, intent, ..
+        } => Some((id.clone(), text.clone(), *intent)),
+        _ => None,
+    })
+}
+
+fn respond(store: &mut Store, id: &str, data: Value) -> Vec<Effect> {
+    reduce(
+        store,
+        host(json!({ "type": "response", "id": id, "ok": true, "data": data })),
+    )
+}
+
+#[test]
+fn every_typed_line_goes_out_as_submit_and_the_host_decides_its_route() {
+    let (mut store, _) = store_with(vec![snapshot(json!([]), json!([]))]);
+    typed(&mut store, "hello");
+    let effects = reduce(&mut store, Action::Submit(SubmitKind::Default));
+    assert_eq!(
+        submitted(&effects).map(|(_, text, intent)| (text, intent)),
+        Some(("hello".to_string(), SubmitIntent::Send))
+    );
+    assert!(store.editor.is_empty(), "the editor clears at once");
+
+    // While a run streams the host steers or queues (WIRE.md 5.1); the client only names the intent.
+    reduce(
+        &mut store,
+        event(1, json!({ "type": "run.started", "runId": "r1" })),
+    );
+    typed(&mut store, "after");
+    let effects = reduce(&mut store, Action::Submit(SubmitKind::FollowUp));
+    assert_eq!(
+        submitted(&effects).map(|(_, _, intent)| intent),
+        Some(SubmitIntent::FollowUp)
+    );
+
+    // Slash and shell lines go to the host's submit order, never as `app` prompts or RPC `bash`.
+    for line in ["/compact keep the API notes", "!!git status", "!ls"] {
+        typed(&mut store, line);
+        let effects = reduce(&mut store, Action::Submit(SubmitKind::Default));
+        assert_eq!(
+            submitted(&effects).map(|(_, text, _)| text).as_deref(),
+            Some(line)
+        );
+        assert!(
+            !sent(&effects)
+                .iter()
+                .any(|frame| matches!(frame, ClientFrame::App { .. } | ClientFrame::Rpc { .. }))
+        );
+    }
+
+    // Interrupt aborts the run by its id: one of the three application commands the bridge takes.
+    let effects = reduce(&mut store, Action::Interrupt);
+    assert!(
+        matches!(sent(&effects).as_slice(), [ClientFrame::App { command, .. }] if matches!(&command.body, CommandBody::Abort { run_id } if run_id == "r1"))
+    );
+}
+
+#[test]
+fn submit_outcomes_open_views_report_copy_and_refuse() {
+    let (mut store, _) = store_with(vec![snapshot(
+        json!([message("m1", "assistant", 0, "the answer")]),
+        json!([]),
+    )]);
+
+    typed(&mut store, "/model");
+    let (id, _, _) = submitted(&reduce(&mut store, Action::Submit(SubmitKind::Default))).unwrap();
+    respond(&mut store, &id, json!({ "kind": "open", "view": "model" }));
+    assert!(store.overlay.is_open(&OverlayKind::ModelPicker));
+
+    // A refusal puts the line back and warns.
+    typed(&mut store, "/providers");
+    let (id, _, _) = submitted(&reduce(&mut store, Action::Submit(SubmitKind::Default))).unwrap();
+    assert!(store.editor.is_empty());
+    respond(
+        &mut store,
+        &id,
+        json!({ "kind": "refused", "message": "not here" }),
+    );
+    assert_eq!(store.editor.text(), "/providers");
+    assert!(store.transcript.cells().iter().any(
+        |cell| matches!(&cell.body, CellBody::Notice(notice) if notice.level == NoticeLevel::Warning)
+    ));
+
+    // A failed request puts it back too.
+    store.editor.set_text("");
+    typed(&mut store, "keep me");
+    let (id, _, _) = submitted(&reduce(&mut store, Action::Submit(SubmitKind::Default))).unwrap();
+    reduce(
+        &mut store,
+        host(json!({ "type": "response", "id": id, "ok": false, "error": "busy" })),
+    );
+    assert_eq!(store.editor.text(), "keep me");
+
+    // A report is a local cell; `copy` copies the last reply; `editor{text: ""}` changes nothing.
+    store.editor.set_text("");
+    typed(&mut store, "/context");
+    let (id, _, _) = submitted(&reduce(&mut store, Action::Submit(SubmitKind::Default))).unwrap();
+    respond(
+        &mut store,
+        &id,
+        json!({ "kind": "report", "title": "Context", "markdown": "**12%** used" }),
+    );
+    assert!(store.transcript.cells().iter().any(|cell| matches!(
+        &cell.body,
+        CellBody::Report(report) if report.title == "Context"
+    )));
+    let id = store.requests.issue(Purpose::Submit {
+        label: "/copy".to_string(),
+        draft: None,
+    });
+    let effects = respond(&mut store, &id, json!({ "kind": "copy" }));
+    assert_eq!(
+        effects,
+        vec![Effect::CopyToClipboard("the answer".to_string())]
+    );
+    typed(&mut store, "draft");
+    let id = store.requests.issue(Purpose::Submit {
+        label: "message".to_string(),
+        draft: None,
+    });
+    respond(&mut store, &id, json!({ "kind": "editor", "text": "" }));
+    assert_eq!(store.editor.text(), "draft");
+
+    // `mouse` toggles capture; `exit` quits.
+    let id = store.requests.issue(Purpose::Submit {
+        label: "/mouse".to_string(),
+        draft: None,
+    });
+    let effects = respond(&mut store, &id, json!({ "kind": "mouse" }));
+    assert_eq!(effects, vec![Effect::SetMouseCapture(false)]);
+    let id = store.requests.issue(Purpose::Submit {
+        label: "/quit".to_string(),
+        draft: None,
+    });
+    let effects = respond(&mut store, &id, json!({ "kind": "exit" }));
+    assert!(effects.is_empty());
+    assert!(store.app.quit);
+
+    // A failed application command (`abort`) shows its message.
+    reduce(
+        &mut store,
+        event(1, json!({ "type": "run.started", "runId": "r" })),
+    );
+    let effects = reduce(&mut store, Action::Interrupt);
+    let Some(ClientFrame::App { id, .. }) = sent(&effects).first().copied() else {
+        panic!("{effects:?}")
+    };
+    let id = id.clone();
+    respond(
+        &mut store,
+        &id,
+        json!({ "id": id, "status": "failed", "message": "Nothing to stop" }),
+    );
+    assert!(store.transcript.cells().iter().any(
+        |cell| matches!(&cell.body, CellBody::Notice(notice) if notice.text == "Nothing to stop")
+    ));
+
+    // A response nobody waits for is ignored.
+    reduce(
+        &mut store,
+        host(json!({ "type": "response", "id": "nobody", "ok": false, "error": "x" })),
+    );
+    assert_eq!(store.requests.pending(), 0);
+}
+
+#[test]
+fn an_empty_enter_sends_carried_messages_only_when_there_are_some() {
+    let (mut store, _) = store_with(vec![snapshot(json!([]), json!([]))]);
+    assert!(reduce(&mut store, Action::Submit(SubmitKind::Default)).is_empty());
+    reduce(
+        &mut store,
+        host(json!({ "type": "host.queue", "compacting": false,
+            "items": [{ "id": "held-1", "mode": "steer", "text": "carried over", "imageCount": 0, "source": "interactive", "carried": true }] })),
+    );
+    let effects = reduce(&mut store, Action::Submit(SubmitKind::Default));
+    assert_eq!(
+        submitted(&effects).map(|(_, text, _)| text).as_deref(),
+        Some("")
+    );
+}
+
+#[test]
+fn the_session_picker_comes_from_the_hosts_pick_session_request() {
+    let (mut store, _) = store_with(vec![snapshot(json!([]), json!([]))]);
+    // Ctrl+R and `/resume` go to the host, whose native `/resume` asks the client to pick.
+    let effects = reduce(&mut store, Action::Send(Outgoing::command("/resume")));
+    assert_eq!(
+        submitted(&effects).map(|(_, text, _)| text).as_deref(),
+        Some("/resume")
+    );
+    let effects = reduce(
+        &mut store,
+        host(
+            json!({ "type": "ui.request", "request": { "type": "extension_ui_request", "id": "p1",
+            "method": "pickSession", "initialScope": "all", "actions": [] } }),
+        ),
+    );
+    let Some(ClientFrame::SessionsList {
+        id, picker, scope, ..
+    }) = sent(&effects).first().copied()
+    else {
+        panic!("{effects:?}")
+    };
+    assert_eq!(
+        (picker.as_deref(), scope.as_deref()),
+        (Some("p1"), Some("all"))
+    );
+    let id = id.clone();
+    respond(
+        &mut store,
+        &id,
+        json!({ "sessions": [{ "path": "/p", "id": "s", "cwd": "/w", "created": "x", "modified": "y",
+            "messageCount": 3, "firstMessage": "hi" }] }),
+    );
+    assert_eq!(store.overlay.data.sessions.as_ref().map(Vec::len), Some(1));
+    // A picker opened with a search asks for its rows with that search, so the host marks transcript matches.
+    let effects = reduce(
+        &mut store,
+        host(
+            json!({ "type": "ui.request", "request": { "type": "extension_ui_request", "id": "p2",
+            "method": "pickSession", "initialScope": "current", "initialQuery": "login", "actions": [] } }),
+        ),
+    );
+    assert!(
+        matches!(sent(&effects).as_slice(), [ClientFrame::SessionsList { picker, query, .. }]
+            if picker.as_deref() == Some("p2") && query.as_deref() == Some("login")),
+        "{effects:?}"
+    );
+}
+
+#[test]
+fn focus_permission_cycle_and_links_use_the_new_frames() {
+    let (mut store, _) = store_with(vec![snapshot(json!([]), json!([]))]);
+    assert_eq!(
+        sent(&reduce(&mut store, Action::Focus(false))),
+        vec![&ClientFrame::FocusChanged { focused: false }]
+    );
+    assert!(matches!(
+        sent(&reduce(&mut store, Action::Send(Outgoing::PermissionCycle))).as_slice(),
+        [ClientFrame::PermissionCycle { .. }]
+    ));
+    let effects = reduce(
+        &mut store,
+        Action::Send(Outgoing::Open(crate::protocol::OpenTarget::Url {
+            url: "https://example.com".to_string(),
+        })),
+    );
+    assert!(
+        matches!(sent(&effects).as_slice(), [ClientFrame::Open { target, .. }] if target == "https://example.com")
+    );
+}
+
+#[test]
+fn working_message_indicator_title_and_notify_reach_their_slices() {
+    let (mut store, _) = store_with(vec![snapshot(json!([]), json!([]))]);
+    let request = |store: &mut Store, body: Value| {
+        let mut body = body;
+        body["type"] = json!("extension_ui_request");
+        reduce(
+            store,
+            host(json!({ "type": "ui.request", "request": body })),
+        )
+    };
+    request(
+        &mut store,
+        json!({ "id": "w", "method": "setWorkingMessage", "message": "Reading files" }),
+    );
+    assert_eq!(
+        store.status.working_message.as_deref(),
+        Some("Reading files")
+    );
+    request(
+        &mut store,
+        json!({ "id": "w2", "method": "setWorkingMessage" }),
+    );
+    assert_eq!(
+        store.status.working_message, None,
+        "absent restores the default"
+    );
+    request(
+        &mut store,
+        json!({ "id": "i", "method": "setWorkingIndicator", "frames": ["a", "b"], "intervalMs": 120 }),
+    );
+    assert_eq!(
+        store.status.working_frames.as_deref().map(<[String]>::len),
+        Some(2)
+    );
+    assert_eq!(
+        store.status.working_interval,
+        Some(std::time::Duration::from_millis(120))
+    );
+    let effects = request(
+        &mut store,
+        json!({ "id": "t", "method": "setTitle", "title": "◈ Idle - repo" }),
+    );
+    assert_eq!(effects, vec![Effect::SetTitle("◈ Idle - repo".to_string())]);
+
+    let notify = reduce(
+        &mut store,
+        host(json!({ "type": "notify", "sequence": "\u{1b}]9;Octocode: done\u{7}" })),
+    );
+    assert_eq!(
+        notify,
+        vec![Effect::Notify("\u{1b}]9;Octocode: done\u{7}".to_string())]
+    );
+    let refused = reduce(
+        &mut store,
+        host(json!({ "type": "notify", "sequence": "\u{1b}[2J" })),
+    );
+    assert!(
+        refused.is_empty(),
+        "anything but a notification is not written"
+    );
+}
+
+#[test]
+fn host_meta_rebuilds_the_keymap_and_bumps_the_theme() {
+    let (store, _) = store_with(vec![host(
+        json!({ "type": "host.meta", "version": "9.9.9", "cwd": "/w",
+        "theme": { "name": "custom", "json": { "colors": {} } }, "keybindings": { "app.tools.expand": ["ctrl+e"] } }),
+    )]);
+    assert_eq!(store.app.theme_rev, 1);
+    assert_eq!(
+        store.keymap.keys(crate::keymap::cmd::TOOLS_EXPAND),
+        vec!["ctrl+e".to_string()]
+    );
+    assert_eq!(store.session.meta.version, "9.9.9");
+}
+
+#[test]
+fn a_file_index_of_a_folder_the_session_left_is_dropped() {
+    let meta = |cwd: &str| host(json!({ "type": "host.meta", "version": "1", "cwd": cwd }));
+    let walked = |effects: &[Effect]| -> Vec<std::path::PathBuf> {
+        effects
+            .iter()
+            .filter_map(|effect| match effect {
+                Effect::IndexFiles { root } => Some(root.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let mut store = Store::new();
+    let old = walked(&reduce(&mut store, meta("/old")));
+    let new = walked(&reduce(&mut store, meta("/new")));
+    assert_eq!((old.len(), new.len()), (1, 1));
+    // The new folder's walk ends first; the slow walk of the old one must not replace it.
+    let indexed = |root: &std::path::Path, file: &str| Action::FilesIndexed {
+        root: root.to_path_buf(),
+        files: vec![file.to_string()],
+    };
+    reduce(&mut store, indexed(&new[0], "new.rs"));
+    reduce(&mut store, indexed(&old[0], "old.rs"));
+    assert_eq!(*store.session.files, ["new.rs"]);
+}
+
+#[test]
+fn the_client_leaves_when_the_host_closes_the_channel() {
+    let (mut store, _) = store_with(vec![snapshot(json!([]), json!([]))]);
+    let effects = reduce(
+        &mut store,
+        Action::Disconnected {
+            reason: "the host closed the connection".to_string(),
+        },
+    );
+    assert!(effects.is_empty());
+    assert!(store.app.quit);
+    // The scripted demo host never closes for real; a demo keeps running.
+    let mut demo = Store::new();
+    demo.app.demo = true;
+    let effects = reduce(
+        &mut demo,
+        Action::Disconnected {
+            reason: "x".to_string(),
+        },
+    );
+    assert!(effects.is_empty() && !demo.app.quit);
+}
+
+fn activity(id: &str, kind: &str, at: f64, text: &str, data: Value) -> Value {
+    json!({ "id": id, "kind": kind, "at": at, "text": text, "source": "live", "data": data })
+}
+
+fn visible_texts(store: &Store) -> Vec<String> {
+    store
+        .transcript
+        .visible()
+        .map(|cell| match &cell.body {
+            CellBody::Message(message) => message.text.clone(),
+            CellBody::Activity(activity) => activity.text.clone(),
+            CellBody::Notice(notice) => notice.text.clone(),
+            _ => String::new(),
+        })
+        .collect()
+}
+
+/// The e2e run drew `System · Model: …`, `Turn started`, `Feature state: …` and `Warnings changed` rows that the Node
+/// UI never shows; only the activities `isTerminalActivityRow` keeps draw.
+#[test]
+fn only_terminal_row_activities_draw() {
+    let (mut store, _) = store_with(vec![host(json!({
+        "type": "snapshot", "protocolVersion": 1, "cursor": cursor(0), "at": 0,
+        "snapshot": { "sessionId": "s1", "streaming": false, "steering": [], "followUp": [], "receipts": [],
+            "capabilities": [], "messages": [], "tools": [], "activities": [
+                activity("a1", "model_change", 1.0, "Model: faux/faux-1", json!({ "provider": "faux" })),
+                activity("a2", "custom", 2.0, "Feature state: octocode-team", json!({ "customType": "octocode-team" })),
+                activity("a3", "custom", 3.0, "B-1 done", json!({ "customType": "octocode-backlog-line" })),
+            ] }
+    }))]);
+    for (sequence, item) in [
+        activity("a4", "turn_start", 4.0, "Turn started", json!(null)),
+        activity(
+            "a5",
+            "warnings",
+            5.0,
+            "Warnings changed",
+            json!({ "revision": 1 }),
+        ),
+        activity(
+            "a6",
+            "notice",
+            6.0,
+            "Disk low",
+            json!({ "level": "warning" }),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        reduce(
+            &mut store,
+            event(
+                sequence as u64 + 1,
+                json!({ "type": "session.activity", "activity": item }),
+            ),
+        );
+    }
+    assert_eq!(visible_texts(&store), vec!["B-1 done", "Disk low"]);
+    // The hidden ones stay for placement and paging.
+    assert_eq!(store.transcript.len(), 6);
+}
+
+/// The first `!` command's card drew above the startup notices: the first wire item sorted before cells placed by
+/// arrival at order 0.
+#[test]
+fn the_first_message_goes_after_the_startup_notices() {
+    let (mut store, _) = store_with(vec![snapshot(json!([]), json!([]))]);
+    store.notice(NoticeLevel::Warning, "MCP failed");
+    reduce(
+        &mut store,
+        event(
+            1,
+            json!({ "type": "session.activity",
+            "activity": activity("n1", "notice", 1.0, "GitHub is not connected", json!({ "level": "warning" })) }),
+        ),
+    );
+    let mut bash = message("b1", "bashExecution", 0, "out");
+    bash["timestamp"] = json!(2.0);
+    reduce(
+        &mut store,
+        event(2, json!({ "type": "message.completed", "message": bash })),
+    );
+    reduce(
+        &mut store,
+        event(
+            3,
+            json!({ "type": "message.completed", "message": message("u1", "user", 1, "next") }),
+        ),
+    );
+    assert_eq!(
+        visible_texts(&store),
+        vec!["MCP failed", "GitHub is not connected", "out", "next"]
+    );
+    // An update of the first message keeps its place.
+    reduce(
+        &mut store,
+        event(4, json!({ "type": "message.completed", "message": bash })),
+    );
+    assert_eq!(
+        visible_texts(&store),
+        vec!["MCP failed", "GitHub is not connected", "out", "next"]
+    );
+}
+
+/// A `!` command's live output (`bash_execution_update`) gives way to its card; a later command's live output stays.
+#[test]
+fn a_shell_card_replaces_its_live_output() {
+    let (mut store, _) = store_with(vec![snapshot(json!([]), json!([]))]);
+    reduce(
+        &mut store,
+        event(
+            1,
+            json!({ "type": "session.activity",
+            "activity": activity("bash:1", "bash_execution_update", 1.0, "shell-ok\n", json!(null)) }),
+        ),
+    );
+    assert_eq!(
+        visible_texts(&store),
+        vec!["shell-ok\n"],
+        "live output shows while the command runs"
+    );
+    let mut bash = message("b1", "bashExecution", 0, "shell-ok");
+    bash["timestamp"] = json!(2.0);
+    reduce(
+        &mut store,
+        event(2, json!({ "type": "message.completed", "message": bash })),
+    );
+    assert_eq!(visible_texts(&store), vec!["shell-ok"]);
+    reduce(
+        &mut store,
+        event(
+            3,
+            json!({ "type": "session.activity",
+            "activity": activity("bash:2", "bash_execution_update", 3.0, "still running\n", json!(null)) }),
+        ),
+    );
+    assert_eq!(visible_texts(&store), vec!["shell-ok", "still running\n"]);
+}
+
+/// `/new` kept the old session's notices on screen; the Node UI clears its chat when the session is replaced.
+#[test]
+fn a_new_session_drops_the_old_sessions_notices() {
+    let meta = |session: &str| {
+        host(
+            json!({ "type": "host.meta", "version": "1", "cwd": "/w", "sessionId": session,
+            "theme": { "name": "dark" } }),
+        )
+    };
+    let (mut store, _) = store_with(vec![meta("s1"), snapshot(json!([]), json!([]))]);
+    store.notice(NoticeLevel::Warning, "Nothing to compact");
+    reduce(&mut store, meta("s1"));
+    assert_eq!(
+        visible_texts(&store),
+        vec!["Nothing to compact"],
+        "the same session keeps them"
+    );
+    reduce(&mut store, meta("s2"));
+    assert!(
+        visible_texts(&store).is_empty(),
+        "{:?}",
+        visible_texts(&store)
+    );
+    store.notice(NoticeLevel::Success, "New session started");
+    assert_eq!(visible_texts(&store), vec!["New session started"]);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Host events drawn on screen
+// ---------------------------------------------------------------------------------------------------------------
+
+/// The wall clock the screen tests draw at (ms since the epoch).
+const WALL_MS: f64 = 1_700_000_000_000.0;
+
+/// The whole screen as the app draws it, one string per row without trailing blanks.
+fn screen(store: &Store, width: u16, height: u16) -> Vec<String> {
+    let mut store = store.clone();
+    store.app.cols = width;
+    store.app.rows = height;
+    let theme = crate::theme::Theme::default();
+    let mut view = crate::ui::ViewState::new();
+    view.layers.sync(&store);
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height))
+        .expect("test terminal");
+    terminal
+        .draw(|frame| {
+            crate::ui::draw(frame, &store, &theme, &mut view, store.now, WALL_MS);
+        })
+        .expect("draw");
+    let buffer = terminal.backend().buffer();
+    (0..height)
+        .map(|y| {
+            (0..width)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect::<String>()
+                .trim_end()
+                .to_string()
+        })
+        .collect()
+}
+
+fn shows(rows: &[String], text: &str) -> bool {
+    rows.iter().any(|row| row.contains(text))
+}
+
+fn notices(store: &Store) -> Vec<(NoticeLevel, String)> {
+    store
+        .transcript
+        .cells()
+        .iter()
+        .filter_map(|cell| match &cell.body {
+            CellBody::Notice(notice) => Some((notice.level, notice.text.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+fn ui_request(body: Value) -> Action {
+    let mut body = body;
+    body["type"] = json!("extension_ui_request");
+    host(json!({ "type": "ui.request", "request": body }))
+}
+
+/// the compaction's reason and progress travel with `session.status`, and the working row says them; a cancel
+/// is a transcript row.
+#[test]
+fn the_compaction_reason_and_progress_reach_the_working_row() {
+    let (mut store, _) = store_with(vec![snapshot(json!([]), json!([]))]);
+    reduce(
+        &mut store,
+        event(
+            1,
+            json!({ "type": "session.status", "status": "compacting", "compaction": { "reason": "threshold" } }),
+        ),
+    );
+    assert!(shows(&screen(&store, 120, 20), "Auto-compacting…"));
+    reduce(
+        &mut store,
+        event(
+            2,
+            json!({ "type": "session.status", "status": "compacting",
+            "compaction": { "reason": "overflow", "elapsedMs": 65000, "receivedChars": 8000 } }),
+        ),
+    );
+    let rows = screen(&store, 120, 20);
+    assert!(
+        shows(
+            &rows,
+            "Context overflow detected, Auto-compacting… 1m05s · ~3.2k tokens received"
+        ),
+        "{rows:#?}"
+    );
+    reduce(
+        &mut store,
+        event(
+            3,
+            json!({ "type": "session.activity", "activity": activity("c1", "compaction_end", 3.0,
+            "Auto-compaction cancelled", json!({ "reason": "overflow", "aborted": true, "willRetry": false })) }),
+        ),
+    );
+    reduce(
+        &mut store,
+        event(4, json!({ "type": "session.status", "status": "idle" })),
+    );
+    assert_eq!(store.status.compaction, None);
+    let rows = screen(&store, 120, 20);
+    assert!(!shows(&rows, "Auto-compacting"), "{rows:#?}");
+    assert!(shows(&rows, "Auto-compaction cancelled"), "{rows:#?}");
+
+    // A view that connects during a compaction gets it in the snapshot.
+    let (store, _) = store_with(vec![host(json!({
+        "type": "snapshot", "protocolVersion": 1, "cursor": cursor(0), "at": 0,
+        "snapshot": { "sessionId": "s1", "streaming": false, "steering": [], "followUp": [], "receipts": [],
+            "capabilities": [], "messages": [], "tools": [], "status": "compacting",
+            "statusCompaction": { "reason": "manual", "elapsedMs": 5000 } }
+    }))]);
+    assert!(shows(&screen(&store, 120, 20), "Compacting context… 5s"));
+}
+
+/// a retry series that was cancelled or gave up says so in the transcript; one that succeeded does not.
+#[test]
+fn retry_outcomes_are_transcript_rows() {
+    let (mut store, _) = store_with(vec![snapshot(json!([]), json!([]))]);
+    for (sequence, item) in [
+        activity(
+            "r1",
+            "auto_retry_end",
+            1.0,
+            "Retry succeeded",
+            json!({ "success": true, "attempt": 2 }),
+        ),
+        activity(
+            "r2",
+            "auto_retry_end",
+            2.0,
+            "Retry cancelled",
+            json!({ "success": false, "attempt": 1, "cancelledBeforeRetry": true }),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        reduce(
+            &mut store,
+            event(
+                sequence as u64 + 1,
+                json!({ "type": "session.activity", "activity": item }),
+            ),
+        );
+    }
+    let mut failed = activity(
+        "r3",
+        "auto_retry_end",
+        3.0,
+        "Retry failed after 3 attempts: overloaded",
+        json!({ "success": false, "attempt": 3, "finalError": "overloaded" }),
+    );
+    failed["outcome"] = json!("failed");
+    reduce(
+        &mut store,
+        event(3, json!({ "type": "session.activity", "activity": failed })),
+    );
+    let rows = screen(&store, 100, 20);
+    assert!(!shows(&rows, "Retry succeeded"), "{rows:#?}");
+    assert!(shows(&rows, "Retry cancelled"), "{rows:#?}");
+    assert!(
+        shows(&rows, "Retry failed after 3 attempts: overloaded"),
+        "{rows:#?}"
+    );
+}
+
+/// a run the session ended for repeated cut-off replies says why, and a warning about a finished run shows.
+#[test]
+fn a_settled_runs_outcome_adds_its_error_and_warning() {
+    let (mut store, _) = store_with(vec![
+        snapshot(json!([]), json!([])),
+        event(1, json!({ "type": "run.started", "runId": "r1" })),
+        event(
+            2,
+            json!({ "type": "run.settled", "runId": "r1", "aborted": false, "outcome": { "status": "truncated",
+            "errorMessage": "The reply was cut off twice", "warning": "Held message not saved" } }),
+        ),
+    ]);
+    assert_eq!(
+        notices(&store),
+        vec![
+            (
+                NoticeLevel::Error,
+                "The reply was cut off twice".to_string()
+            ),
+            (NoticeLevel::Warning, "Held message not saved".to_string()),
+        ]
+    );
+    let rows = screen(&store, 100, 20);
+    assert!(shows(&rows, "The reply was cut off twice"), "{rows:#?}");
+    assert!(shows(&rows, "Held message not saved"), "{rows:#?}");
+
+    // A failed run's error is its message's; a warning that repeats the error is not shown twice.
+    reduce(
+        &mut store,
+        event(3, json!({ "type": "run.started", "runId": "r2" })),
+    );
+    reduce(
+        &mut store,
+        event(
+            4,
+            json!({ "type": "run.settled", "runId": "r2", "aborted": false, "outcome": { "status": "failed",
+            "errorMessage": "boom", "warning": "boom" } }),
+        ),
+    );
+    reduce(
+        &mut store,
+        event(5, json!({ "type": "run.started", "runId": "r3" })),
+    );
+    reduce(
+        &mut store,
+        event(
+            6,
+            json!({ "type": "run.settled", "runId": "r3", "aborted": false, "outcome": { "status": "completed" } }),
+        ),
+    );
+    assert_eq!(notices(&store).len(), 2, "{:?}", notices(&store));
+}
+
+/// the attempt a retry sends again reads `Retried after error:`; a retry cancelled before it ran takes it back.
+#[test]
+fn a_retried_attempt_reads_as_retried_until_the_retry_is_cancelled() {
+    let mut failed = message("a1", "assistant", 0, "partial");
+    failed["stopReason"] = json!("error");
+    failed["errorMessage"] = json!("502 bad gateway");
+    let (mut store, _) = store_with(vec![snapshot(
+        json!([message("u1", "user", 0, "hi"), failed]),
+        json!([]),
+    )]);
+    assert!(shows(&screen(&store, 80, 20), "Error: 502 bad gateway"));
+    reduce(
+        &mut store,
+        event(
+            1,
+            json!({ "type": "session.activity", "activity": activity("s1", "auto_retry_start", 1.0,
+            "Retry 1/3 scheduled", json!({ "attempt": 1, "maxAttempts": 3, "delayMs": 2000 })) }),
+        ),
+    );
+    let rows = screen(&store, 80, 20);
+    assert!(
+        shows(&rows, "Retried after error: 502 bad gateway"),
+        "{rows:#?}"
+    );
+    reduce(
+        &mut store,
+        event(
+            2,
+            json!({ "type": "session.activity", "activity": activity("e1", "auto_retry_end", 2.0,
+            "Retry cancelled", json!({ "success": false, "attempt": 1, "cancelledBeforeRetry": true })) }),
+        ),
+    );
+    let rows = screen(&store, 80, 20);
+    assert!(shows(&rows, "Error: 502 bad gateway"), "{rows:#?}");
+    assert!(!shows(&rows, "Retried after error"), "{rows:#?}");
+}
+
+/// a status answer replaces the row its owner wrote last, so repeating `/model` does not pile up rows; a link
+/// is drawn after the text.
+#[test]
+fn a_notice_replaces_its_owners_last_row_and_carries_its_link() {
+    let (mut store, _) = store_with(vec![snapshot(json!([]), json!([]))]);
+    let notify = |store: &mut Store, id: &str, text: &str, owner: Value| {
+        reduce(
+            store,
+            ui_request(
+                json!({ "id": id, "method": "notify", "message": text, "notifyType": "info", "owner": owner }),
+            ),
+        );
+    };
+    notify(&mut store, "n1", "Model: a", json!("model"));
+    notify(&mut store, "n2", "Model: b", json!("model"));
+    assert_eq!(visible_texts(&store), vec!["Model: b"]);
+    let rows = screen(&store, 80, 20);
+    assert!(
+        shows(&rows, "Model: b") && !shows(&rows, "Model: a"),
+        "{rows:#?}"
+    );
+
+    // Another row in between, or another owner, starts a new row.
+    notify(&mut store, "n3", "Thinking: high", json!("thinking"));
+    notify(&mut store, "n4", "Model: c", json!("model"));
+    assert_eq!(
+        visible_texts(&store),
+        vec!["Model: b", "Thinking: high", "Model: c"]
+    );
+    // Notices without an owner never coalesce.
+    let id = store.requests.issue(Purpose::Submit {
+        label: "/share".to_string(),
+        draft: None,
+    });
+    respond(
+        &mut store,
+        &id,
+        json!({ "kind": "ran", "command": "share", "message": "Shared: ",
+        "link": { "url": "https://gist.github.com/x", "label": "gist" } }),
+    );
+    let id = store.requests.issue(Purpose::Submit {
+        label: "/share".to_string(),
+        draft: None,
+    });
+    respond(
+        &mut store,
+        &id,
+        json!({ "kind": "ran", "command": "share", "message": "Shared again: ",
+        "link": { "url": "https://gist.github.com/y" } }),
+    );
+    assert_eq!(
+        visible_texts(&store)[3..],
+        [
+            "Shared: gist".to_string(),
+            "Shared again: https://gist.github.com/y".to_string()
+        ]
+    );
+    let links: Vec<_> = store
+        .transcript
+        .cells()
+        .iter()
+        .filter_map(|cell| store.transcript.notice_links.get(&cell.id))
+        .cloned()
+        .collect();
+    assert_eq!(
+        links,
+        vec![
+            (
+                "gist".to_string(),
+                Some("https://gist.github.com/x".to_string())
+            ),
+            (
+                "https://gist.github.com/y".to_string(),
+                Some("https://gist.github.com/y".to_string())
+            ),
+        ]
+    );
+    assert!(shows(&screen(&store, 80, 20), "Shared: gist"));
+
+    // The notice activity that repeats a linked notice is still recognised as its repeat.
+    reduce(
+        &mut store,
+        event(
+            1,
+            json!({ "type": "session.activity", "activity": activity("x", "notice", 9.0, "Shared: ",
+            json!({ "level": "info" })) }),
+        ),
+    );
+    assert_eq!(visible_texts(&store).len(), 5);
+}
+
+/// a report the host keeps writing (`/btw`, `/context`) stays one block that its later frames replace.
+#[test]
+fn a_report_with_a_known_id_is_replaced_in_place() {
+    let (mut store, _) = store_with(vec![snapshot(json!([]), json!([]))]);
+    let id = store.requests.issue(Purpose::Submit {
+        label: "/btw".to_string(),
+        draft: None,
+    });
+    respond(
+        &mut store,
+        &id,
+        json!({ "kind": "report", "title": "Side question", "markdown": "**Question:** why", "id": "btw-1" }),
+    );
+    store.notice(NoticeLevel::Info, "later row");
+    reduce(
+        &mut store,
+        host(
+            json!({ "type": "report", "id": "btw-1", "title": "Side question",
+            "markdown": "**Question:** why\n\nBecause it grew", "done": true }),
+        ),
+    );
+    reduce(
+        &mut store,
+        host(
+            json!({ "type": "report", "id": "ctx-1", "title": "Context", "markdown": "12% used", "done": true }),
+        ),
+    );
+    let reports: Vec<String> = store
+        .transcript
+        .cells()
+        .iter()
+        .filter_map(|cell| match &cell.body {
+            CellBody::Report(report) => Some(report.markdown.clone()),
+            CellBody::Notice(notice) => Some(notice.text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        reports,
+        vec![
+            "**Question:** why\n\nBecause it grew",
+            "later row",
+            "12% used"
+        ]
+    );
+    let rows = screen(&store, 80, 30);
+    assert!(shows(&rows, "Because it grew"), "{rows:#?}");
+}
+
+/// a feature's row that arrives while a reply streams goes above the reply, which stays whole; a notice
+/// still goes after it.
+#[test]
+fn feature_rows_go_above_the_streaming_reply() {
+    let (mut store, _) = store_with(vec![
+        snapshot(json!([message("u1", "user", 0, "hi")]), json!([])),
+        event(1, json!({ "type": "run.started", "runId": "r1" })),
+        event(
+            2,
+            json!({ "type": "message.started", "message": { "id": "a1", "role": "assistant", "text": "",
+            "complete": false, "order": 1, "content": [{ "id": "b", "type": "text", "text": "streaming" }] } }),
+        ),
+    ]);
+    for (sequence, item) in [
+        activity(
+            "f1",
+            "custom",
+            3.0,
+            "B-1 done",
+            json!({ "customType": "octocode-backlog-line" }),
+        ),
+        activity(
+            "f2",
+            "custom",
+            4.0,
+            "B-2 done",
+            json!({ "customType": "octocode-backlog-line" }),
+        ),
+        activity(
+            "n1",
+            "notice",
+            5.0,
+            "Disk low",
+            json!({ "level": "warning" }),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        reduce(
+            &mut store,
+            event(
+                sequence as u64 + 3,
+                json!({ "type": "session.activity", "activity": item }),
+            ),
+        );
+    }
+    assert_eq!(
+        visible_texts(&store),
+        vec!["hi", "B-1 done", "B-2 done", "", "Disk low"]
+    );
+    // Once nothing streams, a feature row goes after the last row.
+    reduce(
+        &mut store,
+        event(
+            6,
+            json!({ "type": "run.settled", "runId": "r1", "aborted": false }),
+        ),
+    );
+    reduce(
+        &mut store,
+        event(
+            7,
+            json!({ "type": "session.activity", "activity": activity("f3", "custom", 7.0, "B-3 done",
+            json!({ "customType": "octocode-backlog-line" })) }),
+        ),
+    );
+    assert_eq!(
+        visible_texts(&store).last().map(String::as_str),
+        Some("B-3 done")
+    );
+}
+
+/// a resumed session's prompts come back with Up, newest first; a large one behind a paste marker.
+#[test]
+fn a_snapshot_fills_the_prompt_history_with_its_sessions_prompts() {
+    let large = "x".repeat(1200);
+    let (mut store, _) = store_with(vec![snapshot(
+        json!([
+            message("u1", "user", 0, "first prompt"),
+            message("a1", "assistant", 1, "answer"),
+            message("u2", "user", 2, &large),
+            message("u3", "user", 3, "  last prompt  "),
+        ]),
+        json!([]),
+    )]);
+    let entries: Vec<String> = store
+        .editor
+        .history
+        .entries()
+        .iter()
+        .map(|entry| entry.text.clone())
+        .collect();
+    assert_eq!(
+        entries,
+        vec!["last prompt", "[paste #1 1200 chars]", "first prompt"]
+    );
+    assert_eq!(store.editor.history.entries()[1].expanded(), large);
+    reduce(&mut store, Action::Editor(EditorAction::HistoryPrevious));
+    assert_eq!(store.editor.text(), "last prompt");
+
+    // A resync of the same session keeps what was typed since; another session's snapshot replaces it all.
+    store.editor.set_text("");
+    store
+        .editor
+        .history
+        .add(crate::store::editor::history::HistoryEntry::plain("/model"));
+    reduce(&mut store, snapshot(json!([]), json!([])));
+    assert_eq!(store.editor.history.entries().len(), 4);
+    reduce(
+        &mut store,
+        host(json!({
+            "type": "snapshot", "protocolVersion": 1,
+            "cursor": { "sessionId": "s2", "epoch": "e1", "sequence": 0 }, "at": 0,
+            "snapshot": { "sessionId": "s2", "streaming": false, "steering": [], "followUp": [], "receipts": [],
+                "capabilities": [], "messages": [message("v1", "user", 0, "other session")], "tools": [] }
+        })),
+    );
+    assert_eq!(
+        store
+            .editor
+            .history
+            .entries()
+            .iter()
+            .map(|entry| entry.text.as_str())
+            .collect::<Vec<_>>(),
+        vec!["other session"]
+    );
+}
+
+/// the mouse notices are the host's (`mouseCaptureMessage` knows the terminal program); the client does not word
+/// them again.
+#[test]
+fn mouse_notices_are_the_hosts() {
+    let (mut store, _) = store_with(vec![
+        snapshot(json!([]), json!([])),
+        host(
+            json!({ "type": "host.meta", "settings": { "interaction": { "mouseNotices": {
+            "on": "Mouse on: option+drag selects with your terminal",
+            "off": "Mouse off: alt+m turns it back on",
+            "selectionHint": "option+drag selects with your terminal" } } } }),
+        ),
+    ]);
+    reduce(&mut store, Action::SetMouseCapture(false));
+    reduce(&mut store, Action::SetMouseCapture(true));
+    let flashes: Vec<&str> = store
+        .transcript
+        .live_flashes(store.now)
+        .map(|flash| flash.text.as_str())
+        .collect();
+    assert_eq!(
+        flashes,
+        vec![
+            "Mouse off: alt+m turns it back on",
+            "Mouse on: option+drag selects with your terminal"
+        ]
+    );
+    // The selection hint after a first selection copy is the host's too.
+    reduce(
+        &mut store,
+        Action::Transcript(TranscriptAction::CopySelection("ab".to_string())),
+    );
+    reduce(&mut store, Action::Copied(Ok(())));
+    assert!(
+        store
+            .transcript
+            .live_flashes(store.now)
+            .any(|flash| flash.text == "option+drag selects with your terminal")
+    );
+}
+
+/// a typed `/copy` confirms with how much it copied; ctrl+x (which sends `/copy` itself) with a flash.
+#[test]
+fn copying_the_last_reply_says_how_much_was_copied() {
+    let (mut store, _) = store_with(vec![snapshot(
+        json!([message("a1", "assistant", 0, "line one\nline two")]),
+        json!([]),
+    )]);
+    typed(&mut store, "/copy");
+    let (id, _, _) = submitted(&reduce(&mut store, Action::Submit(SubmitKind::Default))).unwrap();
+    let effects = respond(&mut store, &id, json!({ "kind": "copy" }));
+    assert_eq!(
+        effects,
+        vec![Effect::CopyToClipboard("line one\nline two".to_string())]
+    );
+    reduce(&mut store, Action::Copied(Ok(())));
+    assert_eq!(
+        notices(&store).last(),
+        Some(&(
+            NoticeLevel::Info,
+            "Copied last agent message to clipboard · 2 lines · 17 chars".to_string()
+        ))
+    );
+
+    let effects = reduce(&mut store, Action::Send(Outgoing::command("/copy")));
+    let (id, _, _) = submitted(&effects).unwrap();
+    respond(&mut store, &id, json!({ "kind": "copy" }));
+    let before = notices(&store).len();
+    reduce(&mut store, Action::Copied(Ok(())));
+    assert_eq!(notices(&store).len(), before, "a flash, not a notice");
+    assert!(
+        store
+            .transcript
+            .live_flashes(store.now)
+            .any(|flash| flash.text == "Copied 2 lines · 17 chars")
+    );
+
+    // Nothing to copy warns as the Node terminal does.
+    let (mut empty, _) = store_with(vec![snapshot(json!([]), json!([]))]);
+    let id = empty.requests.issue(Purpose::Submit {
+        label: "/copy".to_string(),
+        draft: None,
+    });
+    assert!(respond(&mut empty, &id, json!({ "kind": "copy" })).is_empty());
+    assert_eq!(
+        notices(&empty),
+        vec![(
+            NoticeLevel::Warning,
+            "No agent messages to copy yet.".to_string()
+        )]
+    );
+}
+
+/// a `!` command's live output is its running card (`! cmd · you`, the latest lines, `Running… · esc
+/// cancel`), which the finished card replaces.
+#[test]
+fn a_running_shell_command_draws_its_card_until_the_result_replaces_it() {
+    let (mut store, _) = store_with(vec![snapshot(json!([]), json!([]))]);
+    reduce(
+        &mut store,
+        event(
+            1,
+            json!({ "type": "session.activity", "activity": activity("bash:x", "bash_execution_update",
+            WALL_MS - 12_400.0, "building\nlinking\n", json!({ "command": "cargo test" })) }),
+        ),
+    );
+    let rows = screen(&store, 80, 24);
+    assert!(shows(&rows, "! cargo test · you"), "{rows:#?}");
+    assert!(shows(&rows, "linking"), "{rows:#?}");
+    assert!(shows(&rows, "Running… 12s · esc cancel"), "{rows:#?}");
+
+    // Past the inline text the activity carries the latest lines.
+    reduce(
+        &mut store,
+        event(
+            2,
+            json!({ "type": "session.activity", "activity": activity("bash:x", "bash_execution_update",
+            WALL_MS - 12_400.0, "building\n", json!({ "command": "cargo test", "tail": "…\ntest result: ok" })) }),
+        ),
+    );
+    assert!(shows(&screen(&store, 80, 24), "test result: ok"));
+
+    let mut done = message("b1", "bashExecution", 0, "test result: ok");
+    done["timestamp"] = json!(WALL_MS);
+    done["content"] = json!([
+        { "id": "c0", "type": "text", "text": "$ cargo test" },
+        { "id": "c1", "type": "text", "text": "test result: ok" },
+    ]);
+    done["details"] = json!({ "exitCode": 0, "header": "[exit 0 · 12.4s]" });
+    reduce(
+        &mut store,
+        event(3, json!({ "type": "message.completed", "message": done })),
+    );
+    let rows = screen(&store, 80, 24);
+    assert!(!shows(&rows, "Running…"), "{rows:#?}");
+    assert!(shows(&rows, "! cargo test · you"), "{rows:#?}");
+    assert_eq!(store.transcript.visible().count(), 1);
+}
+
+/// a command's card shows from its start, and one that ended while a run streams (its result is recorded at
+/// the run's end) stops running at once with its exit code; the recorded result still replaces it.
+#[test]
+fn a_shell_command_that_ended_stops_running_before_its_result_arrives() {
+    let (mut store, _) = store_with(vec![snapshot(json!([]), json!([]))]);
+    let live = |sequence: u64, text: &str, data: Value| {
+        event(
+            sequence,
+            json!({ "type": "session.activity", "activity": activity("bash:x", "bash_execution_update",
+            WALL_MS - 3_000.0, text, data) }),
+        )
+    };
+    reduce(&mut store, live(1, "", json!({ "command": "sleep 5" })));
+    let rows = screen(&store, 80, 24);
+    assert!(shows(&rows, "! sleep 5 · you"), "{rows:#?}");
+    assert!(shows(&rows, "Running… 3s · esc cancel"), "{rows:#?}");
+
+    reduce(
+        &mut store,
+        live(
+            2,
+            "zzz\n",
+            json!({ "command": "sleep 5", "ended": true, "exitCode": 2 }),
+        ),
+    );
+    let rows = screen(&store, 80, 24);
+    assert!(!shows(&rows, "Running…"), "{rows:#?}");
+    assert!(shows(&rows, "exit 2"), "{rows:#?}");
+    assert!(shows(&rows, "zzz"), "{rows:#?}");
+
+    let mut done = message("b1", "bashExecution", 0, "zzz");
+    done["timestamp"] = json!(WALL_MS);
+    done["content"] = json!([
+        { "id": "c0", "type": "text", "text": "$ sleep 5" },
+        { "id": "c1", "type": "text", "text": "zzz" },
+    ]);
+    done["details"] = json!({ "exitCode": 2 });
+    reduce(
+        &mut store,
+        event(3, json!({ "type": "message.completed", "message": done })),
+    );
+    assert_eq!(store.transcript.visible().count(), 1);
+    assert!(
+        store
+            .transcript
+            .visible()
+            .all(|cell| matches!(cell.id, CellId::Message(_)))
+    );
+    // Without a streaming run the result is recorded first: the word that the command ended brings nothing back.
+    reduce(
+        &mut store,
+        live(
+            4,
+            "zzz\n",
+            json!({ "command": "sleep 5", "ended": true, "exitCode": 2 }),
+        ),
+    );
+    assert_eq!(store.transcript.visible().count(), 1);
+
+    // A command that ended without a result (it could not start) reads as failed, not as running.
+    reduce(
+        &mut store,
+        event(
+            5,
+            json!({ "type": "session.activity", "activity": activity("bash:y", "bash_execution_update",
+            WALL_MS + 1.0, "", json!({ "command": "missing", "ended": true })) }),
+        ),
+    );
+    let rows = screen(&store, 80, 24);
+    assert!(shows(&rows, "! missing · you"), "{rows:#?}");
+    assert!(!shows(&rows, "Running…"), "{rows:#?}");
+}
+
+/// Esc while a prompt still prepares (the compaction check, `before_agent_start`; the run has no id yet) stops
+/// the session's work; once the run has its id, Esc aborts that run.
+#[test]
+fn esc_stops_a_run_that_has_no_id_yet() {
+    let (mut store, _) = store_with(vec![
+        snapshot(json!([]), json!([])),
+        event(
+            1,
+            json!({ "type": "session.phase", "phase": { "state": "working" } }),
+        ),
+    ]);
+    assert!(store.session.is_busy());
+    let effects = reduce(&mut store, Action::Interrupt);
+    assert!(
+        matches!(sent(&effects).as_slice(), [ClientFrame::Invoke { op: InvokeOp::StopActiveWork, args, .. }]
+            if args.is_empty()),
+        "{effects:?}"
+    );
+    reduce(
+        &mut store,
+        event(2, json!({ "type": "run.started", "runId": "r1" })),
+    );
+    let effects = reduce(&mut store, Action::Interrupt);
+    assert!(
+        matches!(sent(&effects).as_slice(), [ClientFrame::App { command, .. }]
+            if matches!(&command.body, CommandBody::Abort { run_id } if run_id == "r1")),
+        "{effects:?}"
+    );
+    // Idle, Esc sends nothing.
+    reduce(
+        &mut store,
+        event(
+            3,
+            json!({ "type": "run.settled", "runId": "r1", "aborted": true }),
+        ),
+    );
+    reduce(
+        &mut store,
+        event(
+            4,
+            json!({ "type": "session.phase", "phase": { "state": "idle" } }),
+        ),
+    );
+    assert!(reduce(&mut store, Action::Interrupt).is_empty());
+}
+
+/// widgets keep the order they were first set in (Node's `Map`): setting one again replaces it in place, and
+/// one cleared and set again goes last.
+#[test]
+fn widgets_keep_the_order_they_were_first_set_in() {
+    let (mut store, _) = store_with(vec![snapshot(json!([]), json!([]))]);
+    let set = |store: &mut Store, key: &str, lines: Value| {
+        reduce(
+            store,
+            ui_request(
+                json!({ "id": key, "method": "setWidget", "widgetKey": key, "widgetLines": lines }),
+            ),
+        );
+    };
+    let order = |store: &Store| -> Vec<String> {
+        store
+            .status
+            .widgets
+            .values()
+            .map(|widget| widget.lines.join("|"))
+            .collect()
+    };
+    set(&mut store, "zeta", json!(["z1"]));
+    set(&mut store, "alpha", json!(["a1"]));
+    assert_eq!(order(&store), vec!["z1", "a1"]);
+    set(&mut store, "zeta", json!(["z2"]));
+    assert_eq!(order(&store), vec!["z2", "a1"]);
+    set(&mut store, "zeta", Value::Null);
+    set(&mut store, "zeta", json!(["z3"]));
+    assert_eq!(order(&store), vec!["a1", "z3"]);
+}
+
+/// a prompt Esc stopped before it reached the model comes back ahead of what was typed since
+/// (`set_editor_text` with `prepend`); without `prepend` the text replaces the draft.
+#[test]
+fn a_returned_prompt_goes_ahead_of_the_draft() {
+    let (mut store, _) = store_with(vec![snapshot(json!([]), json!([]))]);
+    typed(&mut store, "and the tests");
+    reduce(
+        &mut store,
+        ui_request(
+            json!({ "id": "e1", "method": "set_editor_text", "text": "fix the login page", "prepend": true }),
+        ),
+    );
+    assert_eq!(store.editor.text(), "fix the login page\n\nand the tests");
+    reduce(
+        &mut store,
+        ui_request(json!({ "id": "e2", "method": "set_editor_text", "text": "/compact" })),
+    );
+    assert_eq!(store.editor.text(), "/compact");
+}
+
+/// The colours the terminal's probes read go to the host in `hello` and again with each `terminal.appearance`, so the
+/// host's system theme is built from them.
+#[test]
+fn the_terminal_colours_go_to_the_host() {
+    use crate::protocol::{Appearance, ProbedAppearance, TerminalColorsWire};
+    use crate::theme::{Rgb, TerminalColors};
+    let background = |hex: &str| {
+        Some(TerminalColorsWire {
+            background: Some(hex.to_string()),
+            ..TerminalColorsWire::default()
+        })
+    };
+    let colors = |rgb: Rgb| TerminalColors {
+        background: Some(rgb),
+        ..TerminalColors::default()
+    };
+    let mut store = Store::new();
+    store.app.appearance = Some(ProbedAppearance::Dark);
+    store.app.terminal_colors = colors(Rgb(0x1c, 0x1c, 0x1c));
+    let effects = reduce(&mut store, Action::Connected);
+    assert!(
+        matches!(sent(&effects).as_slice(), [ClientFrame::Hello { terminal: Some(terminal), .. }]
+            if terminal.colors == background("#1c1c1c")),
+        "{effects:?}"
+    );
+    let effects = reduce(
+        &mut store,
+        Action::TerminalColors(colors(Rgb(0xfa, 0xfa, 0xfa))),
+    );
+    assert!(
+        matches!(sent(&effects).as_slice(), [ClientFrame::TerminalAppearance { appearance: Appearance::Light, colors }]
+            if *colors == background("#fafafa")),
+        "{effects:?}"
+    );
+    assert_eq!(store.app.appearance, Some(ProbedAppearance::Light));
+}
+
+/// The startup answer sets the appearance `hello` reports (`unknown` when the terminal did not answer); a later
+/// probe reports only a change, or changed colours under the same appearance, and an unanswered probe nothing.
+#[test]
+fn terminal_colours_report_a_changed_appearance_or_changed_colours_only() {
+    use crate::protocol::{Appearance, ProbedAppearance};
+    use crate::theme::{Rgb, TerminalColors};
+    let colors = |fg: Option<Rgb>, bg: Option<Rgb>| TerminalColors {
+        foreground: fg,
+        background: bg,
+        ..TerminalColors::default()
+    };
+    let dark = colors(Some(Rgb(255, 255, 255)), Some(Rgb(0x1e, 0x1e, 0x2e)));
+    let darker = colors(Some(Rgb(255, 255, 255)), Some(Rgb(0, 0, 0)));
+    let light = colors(None, Some(Rgb(0xfa, 0xfa, 0xf0)));
+
+    // Before the host connects: the startup answer sets the appearance, no frame, and the theme is told to follow.
+    let mut store = Store::new();
+    assert!(reduce(&mut store, Action::TerminalColors(dark)).is_empty());
+    assert_eq!(store.app.appearance, Some(ProbedAppearance::Dark));
+    assert_eq!(store.app.terminal_colors, dark);
+    assert_eq!(store.app.colors_rev, 1);
+    let mut silent = Store::new();
+    reduce(
+        &mut silent,
+        Action::TerminalColors(TerminalColors::default()),
+    );
+    assert_eq!(silent.app.appearance, Some(ProbedAppearance::Unknown));
+    assert_eq!(silent.app.colors_rev, 0, "nothing moved");
+
+    reduce(&mut store, Action::Connected);
+    let frames = |effects: &[Effect]| {
+        sent(effects)
+            .into_iter()
+            .filter_map(|frame| match frame {
+                ClientFrame::TerminalAppearance { appearance, .. } => Some(*appearance),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    // The same answer again: nothing moved, nothing sent.
+    assert!(reduce(&mut store, Action::TerminalColors(dark)).is_empty());
+    // The same appearance with other colours: reported once.
+    let effects = reduce(&mut store, Action::TerminalColors(darker));
+    assert_eq!(frames(&effects), [Appearance::Dark]);
+    assert!(reduce(&mut store, Action::TerminalColors(darker)).is_empty());
+    // Another appearance.
+    let effects = reduce(&mut store, Action::TerminalColors(light));
+    assert_eq!(frames(&effects), [Appearance::Light]);
+    assert_eq!(store.app.appearance, Some(ProbedAppearance::Light));
+    // A re-probe that answered no background keeps the appearance and sends nothing for it.
+    let effects = reduce(
+        &mut store,
+        Action::TerminalColors(TerminalColors::default()),
+    );
+    assert!(frames(&effects).is_empty(), "{effects:?}");
+    assert_eq!(store.app.appearance, Some(ProbedAppearance::Light));
+
+    // A terminal that never answered has no appearance to resend with new colours (`unknown` is no frame value).
+    let mut unknown = Store::new();
+    reduce(
+        &mut unknown,
+        Action::TerminalColors(TerminalColors::default()),
+    );
+    reduce(&mut unknown, Action::Connected);
+    let foreground_only = colors(Some(Rgb(0xdd, 0xdd, 0xdd)), None);
+    assert!(
+        frames(&reduce(
+            &mut unknown,
+            Action::TerminalColors(foreground_only)
+        ))
+        .is_empty()
+    );
+    assert_eq!(unknown.app.appearance, Some(ProbedAppearance::Unknown));
+    // The light/dark report decides while no background is known.
+    let scheme = TerminalColors {
+        scheme: Some(Appearance::Light),
+        ..TerminalColors::default()
+    };
+    let effects = reduce(&mut unknown, Action::TerminalColors(scheme));
+    assert_eq!(frames(&effects), [Appearance::Light]);
+}
+
+/// The classifier: the background decides (with its contrast against the foreground), then the terminal's report;
+/// without either it is unknown, and a theme falls back to dark.
+#[test]
+fn the_terminal_classifier_prefers_the_background_then_the_report() {
+    use crate::protocol::Appearance;
+    use crate::theme::{Rgb, TerminalColors};
+    let colors = |fg: Option<Rgb>, bg: Option<Rgb>, scheme: Option<Appearance>| TerminalColors {
+        foreground: fg,
+        background: bg,
+        palette: None,
+        scheme,
+    };
+    assert_eq!(
+        colors(Some(Rgb(255, 255, 255)), Some(Rgb(0x1e, 0x1e, 0x2e)), None).detected(),
+        Some(Appearance::Dark)
+    );
+    assert_eq!(
+        colors(None, Some(Rgb(0xfa, 0xfa, 0xf0)), None).detected(),
+        Some(Appearance::Light)
+    );
+    assert_eq!(colors(Some(Rgb(0, 0, 0)), None, None).detected(), None);
+    assert_eq!(
+        colors(Some(Rgb(0, 0, 0)), None, None).appearance(),
+        Appearance::Dark
+    );
+    assert_eq!(
+        colors(None, None, Some(Appearance::Light)).detected(),
+        Some(Appearance::Light)
+    );
+    // A reported background beats the report.
+    assert_eq!(
+        colors(None, Some(Rgb(0, 0, 0)), Some(Appearance::Light)).detected(),
+        Some(Appearance::Dark)
+    );
+}
+
+#[test]
+fn a_lost_terminal_or_a_signal_quits_with_its_exit_code() {
+    let mut store = Store::new();
+    assert!(!store.app.quit);
+    assert_eq!(store.app.exit_code, 0);
+    assert!(reduce(&mut store, Action::Signal(143)).is_empty());
+    assert!(store.app.quit);
+    assert_eq!(store.app.exit_code, 143);
+    // The terminal going away after a signal is the code the loop reports (the later event wins).
+    assert!(reduce(&mut store, Action::TerminalGone).is_empty());
+    assert_eq!(store.app.exit_code, 1);
+
+    let mut lost = Store::new();
+    reduce(&mut lost, Action::TerminalGone);
+    assert!(lost.app.quit);
+    assert_eq!(lost.app.exit_code, 1);
+
+    let mut asked = Store::new();
+    reduce(&mut asked, Action::Quit);
+    assert!(asked.app.quit);
+    assert_eq!(asked.app.exit_code, 0, "a plain quit exits 0");
+}
+
+fn indexing_effects(effects: &[Effect]) -> Vec<std::path::PathBuf> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::IndexFiles { root } => Some(root.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The index refreshes when it is stale: no build runs, and it is at least 10 s old.
+#[test]
+fn a_stale_file_index_is_refreshed_once() {
+    use std::time::Duration;
+    let meta = host(json!({ "type": "host.meta", "version": "1", "cwd": "/w" }));
+    let mut store = Store::new();
+    let started = indexing_effects(&reduce(&mut store, meta));
+    assert_eq!(started, [std::path::PathBuf::from("/w")]);
+    assert!(store.session.files_status.building, "the first build runs");
+    // While a build runs, a refresh asks for nothing.
+    assert!(reduce(&mut store, Action::RefreshFiles).is_empty());
+    reduce(
+        &mut store,
+        Action::FilesProgress {
+            root: "/w".into(),
+            count: 1_500,
+        },
+    );
+    assert_eq!(store.session.files_status.count, 1_500);
+    reduce(
+        &mut store,
+        Action::FilesIndexed {
+            root: "/w".into(),
+            files: vec!["a.rs".to_string()],
+        },
+    );
+    assert!(!store.session.files_status.building);
+    assert_eq!(store.session.files_status.built_at, Some(store.now));
+    // A fresh index is left alone.
+    store.now += Duration::from_secs(5);
+    assert!(reduce(&mut store, Action::RefreshFiles).is_empty());
+    assert!(reduce(&mut store, Action::RefreshFiles).is_empty());
+    // A stale one is rebuilt, once: the build in flight refuses the next request.
+    store.now += Duration::from_secs(6);
+    let effects = reduce(&mut store, Action::RefreshFiles);
+    assert_eq!(indexing_effects(&effects), [std::path::PathBuf::from("/w")]);
+    assert!(store.session.files_status.building);
+    assert_eq!(store.session.files_status.count, 0);
+    assert!(reduce(&mut store, Action::RefreshFiles).is_empty());
+    // The refreshed list replaces the old one and the age starts again.
+    reduce(
+        &mut store,
+        Action::FilesIndexed {
+            root: "/w".into(),
+            files: vec!["b.rs".to_string()],
+        },
+    );
+    assert_eq!(*store.session.files, ["b.rs"]);
+    assert!(reduce(&mut store, Action::RefreshFiles).is_empty());
+}
+
+/// A miss refreshes on the stale cadence, no earlier: the index a query missed in is rebuilt once it is 10 s old.
+#[test]
+fn a_file_index_miss_refreshes_on_the_stale_cadence() {
+    use std::time::Duration;
+    let meta = host(json!({ "type": "host.meta", "version": "1", "cwd": "/w" }));
+    let mut store = Store::new();
+    reduce(&mut store, meta);
+    reduce(
+        &mut store,
+        Action::FilesIndexed {
+            root: "/w".into(),
+            files: Vec::new(),
+        },
+    );
+    store.now += Duration::from_secs(9);
+    assert!(reduce(&mut store, Action::RefreshFiles).is_empty());
+    store.now += Duration::from_secs(1);
+    let effects = reduce(&mut store, Action::RefreshFiles);
+    assert_eq!(indexing_effects(&effects).len(), 1, "{effects:?}");
+}
+
+/// The index covers the folder the popup resolves paths against (the footer's, when set), and a walk of that folder
+/// or of the host's session-start folder lands; a walk of any other folder does not.
+#[test]
+fn the_file_index_follows_the_footer_folder() {
+    use std::time::Duration;
+    let meta = host(json!({ "type": "host.meta", "version": "1", "cwd": "/w" }));
+    let mut store = Store::new();
+    reduce(&mut store, meta);
+    store.session.footer.state.cwd = "/w/sub".to_string();
+    // The session-start walk of the host folder still ends the first build.
+    reduce(
+        &mut store,
+        Action::FilesIndexed {
+            root: "/w".into(),
+            files: vec!["a.rs".to_string()],
+        },
+    );
+    assert!(!store.session.files_status.building);
+    store.now += Duration::from_secs(11);
+    let effects = reduce(&mut store, Action::RefreshFiles);
+    assert_eq!(
+        indexing_effects(&effects),
+        [std::path::PathBuf::from("/w/sub")]
+    );
+    // A walk of a folder the session has left is dropped.
+    reduce(
+        &mut store,
+        Action::FilesIndexed {
+            root: "/other".into(),
+            files: vec!["x.rs".to_string()],
+        },
+    );
+    assert!(store.session.files_status.building);
+    reduce(
+        &mut store,
+        Action::FilesIndexed {
+            root: "/w/sub".into(),
+            files: vec!["b.rs".to_string()],
+        },
+    );
+    assert_eq!(*store.session.files, ["b.rs"]);
+    assert!(!store.session.files_status.building);
+}
+
+/// Nothing is walked before the host named the folder, nor for a first index that was never asked for.
+#[test]
+fn a_refresh_needs_a_folder_and_a_first_index() {
+    use std::time::Duration;
+    let mut store = Store::new();
+    store.now += Duration::from_secs(60);
+    assert!(reduce(&mut store, Action::RefreshFiles).is_empty());
+    store.session.meta.cwd = "/w".to_string();
+    // No index yet: the session start asked for the first build; a refresh does not race it.
+    assert!(reduce(&mut store, Action::RefreshFiles).is_empty());
+}
+
+/// Ctrl+T saves `hideThinkingBlock`, which the host then sends back as the default; a click shows or hides one
+/// thinking run of a message, and Ctrl+T clears those choices.
+#[test]
+fn thinking_visibility_is_saved_and_chosen_per_run() {
+    let (mut store, _) = store_with(vec![snapshot(json!([]), json!([]))]);
+    let effects = reduce(
+        &mut store,
+        Action::Transcript(TranscriptAction::ToggleThinking),
+    );
+    assert!(
+        matches!(sent(&effects).as_slice(), [ClientFrame::SettingsSet { key, value, .. }]
+            if key == "hideThinkingBlock" && *value == json!(true)),
+        "{effects:?}"
+    );
+    let id = CellId::Message("a1".to_string());
+    assert!(store.transcript.thinking_run_hidden(&id, 0, false));
+    // The saved setting comes back; it is the default now, and the screen stays as the user chose.
+    reduce(
+        &mut store,
+        host(json!({ "type": "host.meta", "settings": { "hideThinkingBlock": true } })),
+    );
+    assert!(store.transcript.thinking_run_hidden(&id, 0, true));
+    let effects = reduce(
+        &mut store,
+        Action::Transcript(TranscriptAction::ToggleThinking),
+    );
+    assert!(
+        matches!(sent(&effects).as_slice(), [ClientFrame::SettingsSet { value, .. }] if *value == json!(false))
+    );
+
+    // One run of a message flips; its other run and other messages keep the default.
+    reduce(
+        &mut store,
+        host(json!({ "type": "host.meta", "settings": { "hideThinkingBlock": false } })),
+    );
+    reduce(
+        &mut store,
+        Action::Transcript(TranscriptAction::ToggleThinkingRun {
+            id: id.clone(),
+            run: 1,
+        }),
+    );
+    let other = CellId::Message("a2".to_string());
+    assert_eq!(
+        (
+            store.transcript.thinking_run_hidden(&id, 0, false),
+            store.transcript.thinking_run_hidden(&id, 1, false),
+            store.transcript.thinking_run_hidden(&other, 1, false),
+        ),
+        (false, true, false)
+    );
+    reduce(
+        &mut store,
+        Action::Transcript(TranscriptAction::ToggleThinkingRun {
+            id: id.clone(),
+            run: 1,
+        }),
+    );
+    assert!(!store.transcript.thinking_run_hidden(&id, 1, false));
+    reduce(
+        &mut store,
+        Action::Transcript(TranscriptAction::ToggleThinkingRun {
+            id: id.clone(),
+            run: 0,
+        }),
+    );
+    reduce(
+        &mut store,
+        Action::Transcript(TranscriptAction::ToggleThinking),
+    );
+    // Ctrl+T hides every run, the clicked one too.
+    assert!(store.transcript.thinking_run_hidden(&id, 0, false));
+}
+
+/// `/model <term>` that matched nothing opens the model picker searching for the term.
+#[test]
+fn the_model_view_opens_with_the_commands_search() {
+    let (mut store, _) = store_with(vec![snapshot(json!([]), json!([]))]);
+    let id = store.requests.issue(Purpose::Submit {
+        label: "/model".to_string(),
+        draft: None,
+    });
+    respond(
+        &mut store,
+        &id,
+        json!({ "kind": "open", "view": "model", "query": "sonnet" }),
+    );
+    assert!(store.overlay.is_open(&OverlayKind::ModelPicker));
+    assert_eq!(store.overlay.data.model_query.as_deref(), Some("sonnet"));
+}
+
+/// a search asks the open picker for rows whose messages match too; a rename goes out as
+/// `sessions.rename`, and the renamed row replaces the listed one.
+#[test]
+fn a_renamed_session_replaces_its_listed_row() {
+    let (mut store, _) = store_with(vec![snapshot(json!([]), json!([]))]);
+    let effects = reduce(
+        &mut store,
+        Action::Send(Outgoing::SessionsSearch {
+            picker: "p1".to_string(),
+            scope: "all".to_string(),
+            query: "login loop".to_string(),
+        }),
+    );
+    assert!(
+        matches!(sent(&effects).as_slice(), [ClientFrame::SessionsList { picker, query, all: true, .. }]
+            if picker.as_deref() == Some("p1") && query.as_deref() == Some("login loop")),
+        "{effects:?}"
+    );
+    let row = |name: &str| {
+        json!({ "path": "/s/a.jsonl", "id": "a", "cwd": "/w", "name": name, "created": "x", "modified": "y",
+            "messageCount": 2, "firstMessage": "hi" })
+    };
+    let effects = reduce(
+        &mut store,
+        Action::Send(Outgoing::SessionsListPicker {
+            picker: "p1".to_string(),
+            scope: "current".to_string(),
+        }),
+    );
+    let Some(ClientFrame::SessionsList { id, .. }) = sent(&effects).first().copied() else {
+        panic!("{effects:?}")
+    };
+    let id = id.clone();
+    respond(&mut store, &id, json!({ "sessions": [row("old")] }));
+    let rev = store.overlay.data.sessions_rev;
+    let effects = reduce(
+        &mut store,
+        Action::Send(Outgoing::SessionsRename {
+            picker: "p1".to_string(),
+            path: "/s/a.jsonl".to_string(),
+            name: "release notes".to_string(),
+        }),
+    );
+    let Some(ClientFrame::SessionsRename {
+        id,
+        picker,
+        path,
+        name,
+    }) = sent(&effects).first().copied()
+    else {
+        panic!("{effects:?}")
+    };
+    assert_eq!(
+        (picker.as_str(), path.as_str(), name.as_str()),
+        ("p1", "/s/a.jsonl", "release notes")
+    );
+    let id = id.clone();
+    respond(&mut store, &id, row("release notes"));
+    assert_eq!(store.overlay.data.sessions_rev, rev + 1);
+    assert_eq!(
+        store
+            .overlay
+            .data
+            .sessions
+            .as_ref()
+            .and_then(|rows| rows.first())
+            .and_then(|row| row.name.as_deref()),
+        Some("release notes")
+    );
+}

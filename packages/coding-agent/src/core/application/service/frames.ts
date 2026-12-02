@@ -148,15 +148,23 @@ export function createFrameQueue(
 	onClose: () => void,
 ): {
 	push: (frame: ApplicationFrame) => void;
+	/** Ends upstream production while allowing already-queued frames (such as `resync`) to drain first. */
+	end: () => void;
 	close: () => void;
 	isClosed: () => boolean;
 	iterator: AsyncIterator<ApplicationFrame>;
 } {
 	let closed = false;
+	let closedNotified = false;
 	let overflowed = false;
 	let queue: { frame: ApplicationFrame; size: number }[] = [];
 	let bytes = 0;
 	let waiting: ((result: IteratorResult<ApplicationFrame>) => void) | undefined;
+	const notifyClose = () => {
+		if (closedNotified) return;
+		closedNotified = true;
+		onClose();
+	};
 	const push = (frame: ApplicationFrame) => {
 		if (closed) return;
 		if (frame.type === "resync") {
@@ -188,10 +196,20 @@ export function createFrameQueue(
 		queue.push({ frame, size });
 		bytes += size;
 	};
-	const close = () => {
-		onClose();
+	const end = () => {
+		if (closed) return;
 		closed = true;
+		notifyClose();
+		if (queue.length === 0) {
+			waiting?.({ value: undefined, done: true });
+			waiting = undefined;
+		}
+	};
+	const close = () => {
+		closed = true;
+		notifyClose();
 		queue = [];
+		bytes = 0;
 		waiting?.({ value: undefined, done: true });
 		waiting = undefined;
 	};
@@ -213,5 +231,5 @@ export function createFrameQueue(
 			return { value: undefined, done: true };
 		},
 	};
-	return { push, close, isClosed: () => closed, iterator };
+	return { push, end, close, isClosed: () => closed, iterator };
 }

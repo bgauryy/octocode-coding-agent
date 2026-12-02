@@ -39,33 +39,31 @@ mod tests {
 
         writer
             .append_message(
-                &AgentMessage::User {
-                    content: "Use token sk-ant-api03-abcdefghijklmnopqrstuvwx".to_owned(),
-                    timestamp: Some(1_700_000_000_001),
-                },
+                &AgentMessage::user("Use token sk-ant-api03-abcdefghijklmnopqrstuvwx")
+                    .with_timestamp(1_700_000_000_001),
                 Some("typed"),
             )
             .unwrap();
         let kept_id = writer
             .append_message(
-                &AgentMessage::Assistant {
-                    text: "Inspecting files.".to_owned(),
-                    thinking: Some("Plan read".to_owned()),
-                    tool_calls: vec![ToolCall {
+                &AgentMessage::assistant(
+                    "Inspecting files.",
+                    Some("Plan read"),
+                    &[ToolCall {
                         id: "call_1".to_owned(),
                         name: "read".to_owned(),
                         arguments: json!({ "path": "Cargo.toml" }),
                     }],
-                    usage: TokenUsage {
+                    TokenUsage {
                         input: 40,
                         output: 12,
                         cache_read: 100,
                         cache_write: 0,
                         total_tokens: 152,
                     },
-                    stop_reason: "toolUse".to_owned(),
-                    timestamp: Some(1_700_000_000_002),
-                },
+                    "toolUse",
+                )
+                .with_timestamp(1_700_000_000_002),
                 None,
             )
             .unwrap();
@@ -142,5 +140,90 @@ mod tests {
         assert_eq!(rows.len(), 100);
         assert_eq!(rows[0].agent_id, "agent-000");
         assert_eq!(rows[99].agent_id, "agent-099");
+    }
+
+    #[test]
+    fn transcript_enforces_unix_modes_depth_safety_and_loads_all_ts_entry_types() {
+        let base = tempdir().unwrap();
+        let sess_dir = base.path().join("private-sessions");
+        let writer = SessionWriter::open_or_create(
+            &sess_dir,
+            "perm-test-01",
+            "/Users/dev/repo",
+            None,
+            Some("Verify modes"),
+        )
+        .unwrap();
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let dir_mode = fs::metadata(&sess_dir).unwrap().permissions().mode() & 0o777;
+            let file_mode = fs::metadata(writer.file_path())
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(dir_mode, 0o700);
+            assert_eq!(file_mode, 0o600);
+        }
+
+        // Deeply nested JSON (>300 levels) must not stack-overflow SessionCodec
+        let mut deep = json!("leaf");
+        for _ in 0..320 {
+            deep = json!({ "nested": deep });
+        }
+        let mut codec = SessionCodec::new();
+        let (_, encoded_line) = codec
+            .encode_record_line(&json!({
+                "type": "custom",
+                "id": "d1",
+                "parentId": null,
+                "timestamp": "2026-12-01T00:00:00.000Z",
+                "customType": "deep",
+                "data": deep
+            }))
+            .unwrap();
+        assert!(!crate::codec::json_exceeds_depth(
+            &encoded_line,
+            crate::codec::MAX_JSON_DEPTH
+        ));
+        // Safely drop `deep` without overflowing test thread stack
+        let mut cursor = deep;
+        while let Some(inner) = cursor.as_object_mut().and_then(|m| m.remove("nested")) {
+            cursor = inner;
+        }
+
+        // Append TS-only entry variants directly and verify `load_session_file` succeeds
+        let leaf = writer.leaf_id().unwrap().to_owned();
+        let extra_lines = [
+            json!({"type":"thinking_level_change","id":"tl1","parentId":leaf,"timestamp":"2026-12-01T00:00:02.000Z","thinkingLevel":"high"}),
+            json!({"type":"model_change","id":"mc1","parentId":"tl1","timestamp":"2026-12-01T00:00:03.000Z","provider":"anthropic","modelId":"claude-sonnet-4-5"}),
+            json!({"type":"usage","id":"us1","parentId":"mc1","timestamp":"2026-12-01T00:00:04.000Z","source":"classifier","usage":{"totalTokens":10}}),
+            json!({"type":"label","id":"lb1","parentId":"us1","timestamp":"2026-12-01T00:00:05.000Z","targetId":"mc1","label":"good"}),
+            json!({"type":"branch_summary","id":"bs1","parentId":"lb1","timestamp":"2026-12-01T00:00:06.000Z","fromId":"tl1","summary":"Earlier branch notes"}),
+            json!({"type":"unknown_future_entry","id":"uf1","parentId":"bs1","timestamp":"2026-12-01T00:00:07.000Z","payload":123}),
+        ];
+        let mut raw_append = String::new();
+        for item in &extra_lines {
+            raw_append.push_str(&serde_json::to_string(item).unwrap());
+            raw_append.push('\n');
+        }
+        fs::write(
+            writer.file_path(),
+            format!(
+                "{}{raw_append}",
+                fs::read_to_string(writer.file_path()).unwrap()
+            ),
+        )
+        .unwrap();
+
+        let loaded = load_session_file(writer.file_path()).unwrap();
+        assert_eq!(loaded.leaf_id.as_deref(), Some("uf1"));
+        let msgs = loaded.build_branch_messages();
+        assert!(
+            msgs.iter()
+                .any(|m| m.text().contains("Earlier branch notes"))
+        );
     }
 }

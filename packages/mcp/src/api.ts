@@ -60,6 +60,7 @@ export { mcpLaunchIdentity } from "./launch-identity.ts";
 export { getMcpSessionStatus, MCP_STATUS_EVENT, mcpServerMayRun, type McpServerStatus } from "./status.ts";
 export { getMcpSwitch, requestMcpReload, type McpReloadResult, type McpSwitch } from "./switch.ts";
 export { currentToolRoles, type ResolvedRoles } from "./roles.ts";
+export { createMcpSessionScope } from "./session-scope.ts";
 export {
 	currentMcpToolStates,
 	currentMcpServerNames,

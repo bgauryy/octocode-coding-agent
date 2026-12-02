@@ -1,0 +1,2 @@
+{"type":"host_call","callId":"c-1","runId":"run-7f3a","port":"echo","payload":{"ping":[1,2,3]}}
+{"type":"host_call","callId":"c-2","runId":"run-7f3a","port":"echo","payload":null}

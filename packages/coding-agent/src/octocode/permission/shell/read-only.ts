@@ -279,7 +279,7 @@ function maskedReadOnly(command: string): boolean {
 		// `words` drops the wrappers in front: an input runner among them (`xargs sudo`) may run what its input names.
 		const all = segment.trim().split(/\s+/).filter(Boolean).map(unhide);
 		// A variable set in front or alone (`GIT_PAGER=x git log`, `GIT_PAGER=x; git log`) through which git runs a program.
-		// Other variables are judged by the parse (`parsedReadOnly`), which sees their values.
+		// Other variables, in front or given to `env` (`env PATH=/tmp/x rg`), are judged by the parse (`parsedReadOnly`), which sees their values.
 		if (all.slice(0, all.length - tokens.length).some((word) => programSetting(word) !== undefined)) return false;
 		const input = runInput(all, 0, all.length - tokens.length);
 		if (tokens.length === 0) {

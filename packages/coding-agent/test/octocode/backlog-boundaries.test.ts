@@ -1,5 +1,6 @@
 import { backlogToolName, fixtureBacklog } from "./backlog-fixture.ts";
 import path from "node:path";
+import { StatementSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Value } from "typebox/value";
 import { closeSharedAgentDb } from "../../../db/src/api.ts";
@@ -101,10 +102,22 @@ describe("backlog input and retrieval boundaries", () => {
 				},
 			});
 			for (let i = 0; i < 50; i++) store.add({ title: `item ${i}`, createdBy: "user", dependsOn: [child.ref] });
-			const prepare = vi.spyOn(db.db, "prepare");
+			// Statements run, not compiled: a statement the connection keeps runs without a fresh prepare.
+			const statements: string[] = [];
+			for (const method of ["all", "get", "run", "iterate"] as const) {
+				const original = StatementSync.prototype[method] as (...args: unknown[]) => unknown;
+				vi.spyOn(StatementSync.prototype, method).mockImplementation(function (
+					this: StatementSync,
+					...args: unknown[]
+				) {
+					statements.push(this.sourceSQL);
+					return original.apply(this, args);
+				} as never);
+			}
 			const { items, total } = store.list();
+			vi.restoreAllMocks();
 			expect(total).toBe(52);
-			expect(prepare).toHaveBeenCalledTimes(3); // Count, page, then all entity data.
+			expect(statements).toHaveLength(3); // Count, page, then all entity data.
 			expect(items.find((item) => item.ref === child.ref)).toEqual(child);
 			expect(items.find((item) => item.ref === "B3")?.dependsOn).toEqual([
 				{ resource: "backlogs", repositoryKey: "repo", id: child.ref },

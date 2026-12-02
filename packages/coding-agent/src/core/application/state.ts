@@ -20,6 +20,8 @@ export interface ApplicationRuntimeState {
 	usage?: ApplicationSnapshot["usage"];
 	quota?: ApplicationSnapshot["quota"];
 	models?: ApplicationSnapshot["models"];
+	/** The model a new chat starts with, published with the model list. */
+	startupModel?: ApplicationSnapshot["startupModel"];
 	messages: ReadonlyMap<string, ApplicationMessage>;
 	tools: ReadonlyMap<string, ApplicationTool>;
 	activities: ReadonlyMap<string, ApplicationActivity>;
@@ -30,6 +32,8 @@ export interface ApplicationRuntimeState {
 	statusDetail?: string;
 	/** When `status` ends on its own (ms since the epoch): the start of a retry's attempt. */
 	statusUntil?: number;
+	/** While compacting: why, and how far the summary has come. */
+	statusCompaction?: ApplicationSnapshot["statusCompaction"];
 	/** The blocking dialog the run waits on, until it closes. */
 	awaiting?: ApplicationAwaiting;
 	/** What the session is doing, as the host last published it; undefined before the first publication. */
@@ -85,7 +89,10 @@ export function acceptApplicationEvent(store: ApplicationStateStore, event: Appl
 			store.setState({ quota: structuredClone(event.quota) });
 			break;
 		case "session.models":
-			store.setState({ models: structuredClone(event.models) });
+			store.setState({
+				models: structuredClone(event.models),
+				startupModel: event.startupModel ? { ...event.startupModel } : undefined,
+			});
 			break;
 		case "run.started":
 			store.setState({ runId: event.runId, streaming: true });
@@ -94,7 +101,12 @@ export function acceptApplicationEvent(store: ApplicationStateStore, event: Appl
 			store.setState({ runId: undefined, streaming: false });
 			break;
 		case "session.status":
-			store.setState({ status: event.status, statusDetail: event.detail, statusUntil: event.until });
+			store.setState({
+				status: event.status,
+				statusDetail: event.detail,
+				statusUntil: event.until,
+				statusCompaction: event.compaction ? { ...event.compaction } : undefined,
+			});
 			break;
 		case "session.awaiting":
 			store.setState({ awaiting: event.awaiting ? { ...event.awaiting } : undefined });

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs"
 import os from "node:os";
 import path from "node:path";
 import { errorMessage, isRecord } from "@octocodeai/octocode-contracts/guards";
-import { probeAcpSignIn } from "../../../../acp/src/client/probe.ts";
+import { probeAcpSignIn } from "../../../../acp/src/host.ts";
 import { atomicWriteFileSync, sha256 } from "@octocodeai/octocode-common/atomic-file";
 import { spawnProcess, waitForChildProcess } from "@octocodeai/octocode-common/child-process";
 import { withFileWriteLock } from "@octocodeai/octocode-common/file-write-lock";

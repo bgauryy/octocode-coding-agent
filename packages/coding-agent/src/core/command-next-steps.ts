@@ -90,6 +90,7 @@ export const NO_NEXT_STEP: Readonly<Record<string, string>> = {
 	purge: "asks you to type the scope word, then reports what it deleted",
 	security: "opens a review page with its own key bar",
 	trust: "opens a page with its own key bar",
+	warnings: "each warning names its own fix, on the page and in the printed list",
 };
 
 /**

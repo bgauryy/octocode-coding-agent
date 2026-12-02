@@ -67,7 +67,10 @@ test("only eager value imports count: type imports and dynamic imports do not", 
 
 test("the committed SDK baseline is sorted and names existing importers", () => {
 	const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
-	assert.deepEqual([...SDK_REACH_BASELINE].sort(), SDK_REACH_BASELINE);
+	assert.deepEqual(
+		[...SDK_REACH_BASELINE].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+		SDK_REACH_BASELINE,
+	);
 	for (const edge of SDK_REACH_BASELINE) {
 		const [importer, target] = edge.split(" -> ");
 		assert.ok(existsSync(join(root, "packages", importer)), `${importer} no longer exists`);

@@ -61,6 +61,7 @@ export function applyMessageFields(source: Record<string, unknown>, message: App
 					"excludeFromContext",
 					"fullOutputPath",
 					"fullOutputUnavailable",
+					"header",
 				]
 			: source.role === "branchSummary"
 				? ["fromId"]

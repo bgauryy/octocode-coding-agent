@@ -16,7 +16,7 @@ describe.skipIf(!process.env.OPENROUTER_API_KEY)("OpenRouter cache_write repro E
 		"regression: preserves cache_write_tokens on openai-completions stream path",
 		{ retry: 2, timeout: 90000 },
 		async () => {
-			const model = getBuiltinModel("openrouter", "google/gemini-2.5-flash");
+			const model = getBuiltinModel("openrouter", "google/gemini-3.5-flash");
 			const context = {
 				systemPrompt: createLongSystemPrompt(),
 				messages: [

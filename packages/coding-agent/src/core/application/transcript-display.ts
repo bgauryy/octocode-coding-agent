@@ -1,3 +1,4 @@
+import { sanitizeTerminalText } from "@octocodeai/octocode-common/sanitize";
 import type { AgentToolResult } from "@octocodeai/octocode-agent-core";
 import {
 	applicationContentText,
@@ -48,6 +49,17 @@ export function genericToolDisplay(
 	};
 }
 
+/** One line naming a display failure. A display is feature code: its error is sanitized, cut to its first line and 200 characters. */
+function displayError(error: unknown): string {
+	let text: string;
+	try {
+		text = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+	} catch {
+		text = "unknown error";
+	}
+	return (sanitizeTerminalText(text).split("\n")[0] ?? "").trim().slice(0, 200) || "unknown error";
+}
+
 function boundBlock(block: ToolDisplayBlock): ToolDisplayBlock {
 	return block.text.length > BLOCK_CHARS ? { ...block, text: keepEnds(block.text, BLOCK_CHARS) } : block;
 }
@@ -77,9 +89,18 @@ export function buildToolDisplay(
 				result: input.result as AgentToolResult<unknown> | undefined,
 				status: input.status,
 			});
-		} catch {
-			// A display that cannot read this result (an older shape) falls back; the call itself is unaffected.
-			built = undefined;
+		} catch (error) {
+			// A display that cannot read this result (an older shape) degrades visibly, as a renderer failure does in the
+			// Node view: the generic display under an error outcome naming the error. The call itself is unaffected, so
+			// its light keeps the call's own state.
+			const generic = genericToolDisplay(input.toolName, input.hint, input.text, input.status);
+			built = {
+				...generic,
+				outcome: {
+					text: `${input.toolName} display failed: ${displayError(error)}${input.text ? " · showing plain output" : ""}`,
+					tone: "error",
+				},
+			};
 		}
 	built ??= genericToolDisplay(input.toolName, input.hint, input.text, input.status);
 	return {
@@ -115,7 +136,9 @@ export function toolDisplay(
 		const { blocks, outcome } = genericToolDisplay(tool.toolName, tool.hint, tool.text, tool.status);
 		display = { title, summary, meta, subjects, reason, kind, preface, blocks, outcome };
 	}
-	if (display.outcome || tool.status === "running" || !tool.text) return display;
+	// Only a failed call borrows its result text as an error outcome: a success without one (a single file edit, whose
+	// diff stats are its summary) keeps none.
+	if (display.outcome || tool.status !== "failed" || !tool.text) return display;
 	return {
 		...display,
 		outcome: { text: tool.text, tone: "error", ...(tool.notRun ? { stopped: true as const } : {}) },

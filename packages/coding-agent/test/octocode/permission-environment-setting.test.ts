@@ -30,6 +30,26 @@ describe("a line that sets a program-facing variable is not read-only", () => {
 		"echo $(PATH=/tmp/x; cat a.ts)",
 		"NODE_OPTIONS=--require=/tmp/x.js; cat a.ts",
 		"RIPGREP_CONFIG_PATH=/tmp/x rg a src",
+		"env PATH=/tmp/x rg a src",
+		"env P\\ATH=/tmp/x rg a src",
+		"env $'PATH'=/tmp/x rg a src",
+		"env -i PATH=/tmp/x rg a src",
+		'env "PATH=/tmp/x" rg a src',
+		"env FOO=1 PATH=/tmp/x rg a src",
+		"sudo env PATH=/tmp/x rg a src",
+		"env LD_PRELOAD=/tmp/x.so rg a src",
+		// BSD and macOS `env -P altpath` replaces the PATH used to find the program; so does unsetting PATH.
+		"env -P /tmp/x rg a src",
+		"env -P/tmp/x rg a src",
+		"env -iP /tmp/x rg a src",
+		"env -iP/tmp/x rg a src",
+		"sudo env -P /tmp/x rg a src",
+		"env -u PATH rg a src",
+		"env -u $X rg a src",
+		"env -uPATH rg a src",
+		"env --unset=PATH rg a src",
+		"env --unset PATH rg a src",
+		"env HOME=/tmp/x git log",
 		"[[ -v 'a[$(touch /tmp/p)]' ]] && cat a.ts",
 	])("%s", (command) => {
 		expect(readOnlyCommand(command)).toBe(false);
@@ -53,6 +73,16 @@ describe("a line that sets a program-facing variable is not read-only", () => {
 		"LC_ALL=C sort a.ts",
 		"GIT_PAGER=cat git log",
 		"GIT_PAGER=cat; git log",
+		"env TMPDIR=/tmp/x rg foo .",
+		"env HOME=/tmp/x rg foo .",
+		"env LC_ALL=C sort a.ts",
+		"env FOO=1 cat a.ts",
+		"env -i rg a src",
+		"env FOO=1 rg a src",
+		"rg -P pattern src",
+		"env rg -P pattern src",
+		"env -u FOO rg a src",
+		"env -C /tmp rg a src",
 	])("%s stays read-only", (command) => {
 		expect(readOnlyCommand(command)).toBe(true);
 	});

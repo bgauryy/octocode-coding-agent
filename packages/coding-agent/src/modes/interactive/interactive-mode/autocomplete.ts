@@ -45,7 +45,7 @@ type AutocompleteHost = Pick<
 	| "uiStore"
 >;
 
-function getAutocompleteSourceTag(sourceInfo?: SourceInfo): string | undefined {
+export function getAutocompleteSourceTag(sourceInfo?: SourceInfo): string | undefined {
 	// What the host supplies (built-in and Octocode's own commands, and skills from its inline feature) is untagged,
 	// like built-in commands: a tag only tells a user where their own or a project's addition came from.
 	if (

@@ -1,6 +1,6 @@
 import type { CommandContext } from "../../core/features/index.ts";
 import { type Subcommands, say, wordCompletions } from "../shared/commands.ts";
-import { confirmAction, type PageRow, type PageSection, showCommandPage } from "../shared/page.ts";
+import { confirmAction, drawsPages, type PageRow, type PageSection, showCommandPage } from "../shared/page.ts";
 import {
 	approveAll,
 	checkTable,
@@ -240,7 +240,7 @@ export function registerSecurityCommand(commands: Subcommands): void {
 			const [sub = "", ...words] = args.split(/\s+/).filter(Boolean);
 			let changed: boolean;
 			try {
-				if (sub === "" && ctx.hasUI && ctx.mode === "tui") changed = await page(ctx);
+				if (sub === "" && ctx.hasUI && drawsPages(ctx)) changed = await page(ctx);
 				else changed = runVerb(ctx, sub || "list", words);
 			} catch (error) {
 				if (!(error instanceof SecurityCommandError)) throw error;

@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { AgentSession } from "../src/core/agent-session.ts";
-import { computeCacheMetrics } from "../src/core/cache-stats.ts";
+import { computeCacheMetrics } from "../src/core/cache-metrics.ts";
 import { SessionManager } from "../src/core/session-manager.ts";
 
 const usage = {

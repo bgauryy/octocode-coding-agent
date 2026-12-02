@@ -55,7 +55,10 @@ export function createSessionUI(host: SessionUIHost): SessionUI {
 		select: (title, options, opts) => host.showSelectorDialog(title, options, opts),
 		confirm: (title, message, opts) => host.showConfirmDialog(title, message, opts),
 		input: (title, placeholder, opts) => host.showInputDialog(title, placeholder, opts),
-		notify: (message, type) => showNotify(host, message, type),
+		notify: (message, type, warning) => {
+			// A filed warning is listed by the startup summary / /warnings instead of being printed.
+			if (!warning) showNotify(host, message, type);
+		},
 		onTerminalInput: (handler) => host.addFeatureTerminalInputListener(handler),
 		setStatus: (key, text, tone) => host.setFeatureStatus(key, text, tone),
 		setWorkingMessage: (message) => host.uiStore.getState().setWorkingMessage(message),

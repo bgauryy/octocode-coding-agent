@@ -152,9 +152,25 @@ export function moduleSpecifiers(source, filename) {
 				add(node.expression);
 				break;
 			case "CallExpression":
-				if (node.callee.type === "Identifier" && node.callee.name === "require") {
-					const binding = lookup(scopes.get(node), "require");
-					if (!binding || isFactoryCall(binding.initializer, binding.scope)) add(node.arguments[0]);
+				if (isFactoryCall(node.callee, scopes.get(node))) {
+					add(node.arguments[0]);
+				} else if (
+					node.callee.type === "MemberExpression" &&
+					!node.callee.computed &&
+					node.callee.property.name === "resolve" &&
+					node.callee.object.type === "MetaProperty" &&
+					node.callee.object.meta.name === "import" &&
+					node.callee.object.property.name === "meta"
+				) {
+					add(node.arguments[0]);
+				} else if (node.callee.type === "Identifier") {
+					const binding = lookup(scopes.get(node), node.callee.name);
+					if (
+						(node.callee.name === "require" && !binding) ||
+						(binding && isFactoryCall(binding.initializer, binding.scope))
+					) {
+						add(node.arguments[0]);
+					}
 				}
 		}
 		children(node, visit);

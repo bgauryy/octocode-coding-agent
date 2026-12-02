@@ -4,6 +4,7 @@ import { compactionSummaryDisplay } from "../../messages.ts";
 import { readWakeLines, WAKE_TYPE } from "../../wake-entry.ts";
 import type { SessionEntry } from "../../session-manager.ts";
 import { asRecord } from "@octocodeai/octocode-contracts/guards";
+import { formatDuration } from "../../../utils/duration.ts";
 
 /** Every native event has an explicit portable owner; new event kinds require a routing decision. */
 export const APPLICATION_EVENT_ROUTES = {
@@ -166,6 +167,16 @@ export function entryActivity(entry: SessionEntry): ActivityData | undefined {
 					text: note.text,
 					data: { customType: entry.customType, ...pick(note, ["kind", "model"]) },
 				};
+			// One job's summary (`octocode/ui/turn-line.ts`): its totals cross, for a client to draw the `Worked …` line.
+			if (entry.customType === "octocode-turn" && typeof note.ms === "number" && Number.isFinite(note.ms))
+				return {
+					kind: entry.type,
+					text: `Worked ${formatDuration(note.ms)}`,
+					data: {
+						customType: entry.customType,
+						...pick(note, ["ms", "waitedMs", "tools", "agents", "cost", "unpriced", "cache", "dropped", "open"]),
+					},
+				};
 			// A memory pass (`octocode/memory/file/passes.ts`): the line the user was told; a failed pass is a failure.
 			if (entry.customType === "octocode-memory-pass" && typeof note.text === "string" && note.text.trim())
 				return {
@@ -221,7 +232,14 @@ export function nativeActivity(event: AgentSessionEvent): ActivityData | undefin
 		case "compaction_end":
 			return {
 				kind: event.type,
-				text: event.aborted ? "Compaction aborted" : event.errorMessage ? event.errorMessage : "Compaction finished",
+				// The user's own cancel reads as a status, as the terminal says it (`run-state-events.ts`).
+				text: event.aborted
+					? event.reason === "manual"
+						? "Compaction cancelled"
+						: "Auto-compaction cancelled"
+					: event.errorMessage
+						? event.errorMessage
+						: "Compaction finished",
 				...(!event.aborted && event.errorMessage ? { failed: true } : {}),
 				data: {
 					...pick(event, ["reason", "aborted", "willRetry", "errorMessage"]),
@@ -238,12 +256,20 @@ export function nativeActivity(event: AgentSessionEvent): ActivityData | undefin
 						: `Offline: retry ${event.attempt} scheduled`,
 				data: pick(event, ["attempt", "maxAttempts", "delayMs", "errorMessage", "offlineSince"]),
 			};
-		case "auto_retry_end":
+		case "auto_retry_end": {
+			// A series that gave up is a failure, worded as the terminal reports it (`run-state-events.ts`).
+			const failed = !event.cancelledBeforeRetry && !event.success;
 			return {
 				kind: event.type,
-				text: event.cancelledBeforeRetry ? "Retry cancelled" : event.success ? "Retry succeeded" : "Retry failed",
+				text: event.cancelledBeforeRetry
+					? "Retry cancelled"
+					: event.success
+						? "Retry succeeded"
+						: `Retry failed after ${event.attempt} attempts: ${event.finalError || "Unknown error"}`,
+				...(failed ? { failed: true } : {}),
 				data: pick(event, ["success", "attempt", "finalError", "offlineMs", "cancelledBeforeRetry"]),
 			};
+		}
 		case "summarization_retry_attempt_start":
 			return { kind: event.type, text: "Summary retry started", data: pick(event, ["source", "reason"]) };
 		case "summarization_retry_finished":

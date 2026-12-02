@@ -73,7 +73,12 @@ function nodeOffsets(command: string): number[] {
 }
 
 /** What the gate does with a line's inline code: run it rewritten, refuse it, or (undefined) nothing to do. */
-export type NodeConfinement = { command: string } | { refusal: InterpreterRefusal };
+export type NodeConfinement =
+	| { command: string }
+	| {
+			refusal: InterpreterRefusal;
+			/** A refusal that is no interpreter run, when the line has one besides `refusal`. */ unchecked?: InterpreterRefusal;
+	  };
 
 /**
  * The gate's verdict on a bash line's inline code while a reservation is held. `parse` is the shell parse port (`null`: it failed;
@@ -87,8 +92,13 @@ export async function confineNode(
 ): Promise<NodeConfinement | undefined> {
 	const refusals = interpreterRefusals(command, env, await parse(command));
 	if (refusals.length === 0) return undefined;
-	// The refusal to report names what adding the flags would not fix, when there is such a fault.
-	const refused = { refusal: refusals.find((refusal) => refusal.cause !== NODE_FLAGS_FAULT) ?? refusals[0] };
+	// The refusal to report names what adding the flags would not fix, when there is such a fault. `unchecked`: some refusal is
+	// no interpreter run (`env PATH=/tmp/x node -e …`: the swapped program), which the flags never fix, so the gate holds
+	// the line back whatever the inline code names, even when the first refusal is the inline run.
+	const refused = {
+		refusal: refusals.find((refusal) => refusal.cause !== NODE_FLAGS_FAULT) ?? refusals[0],
+		...(refusals.some((refusal) => !refusal.interpreter) ? { unchecked: refusals.find((r) => !r.interpreter) } : {}),
+	};
 	if (!refusals.every((refusal) => NODE.test(refusal.name) && refusal.cause === NODE_FLAGS_FAULT)) return refused;
 	const offsets = nodeOffsets(command);
 	if (offsets.length !== refusals.length) return refused;

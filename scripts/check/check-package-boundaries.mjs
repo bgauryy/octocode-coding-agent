@@ -28,6 +28,21 @@ export const PACKAGE_POLICY = {
 // built-ins or another npm package, so no DOM, React, terminal library or host code can reach them.
 export const PORTABLE_PACKAGES = new Set(["projections"]);
 
+// Host-free contract/schema workspaces: may declare pure npm schema packages (e.g. TypeBox), never Node built-ins.
+export const NO_NODE_PACKAGES = new Set(["contracts", "projections", "telemetry"]);
+
+// Public entry files for private hosted workspaces (`octocodeSource`), keyed by workspace package name.
+export const HOSTED_ENTRIES = {
+	"@octocodeai/octocode-acp": new Set(["acp/src/host.ts"]),
+	"@octocodeai/octocode-db": new Set(["db/src/api.ts"]),
+	"@octocodeai/octocode-mcp": new Set(["mcp/src/api.ts"]),
+	"@octocodeai/octocode-terminal": new Set(["terminal/src/index.ts"]),
+};
+
+const HOSTED_ENTRY_EXCEPTIONS = {
+	"coding-agent/src/bundle.ts": new Set(["mcp/src/client/index.ts", "mcp/src/client/oauth/index.ts"]),
+};
+
 // Hosted workspaces that still reach a sibling workspace compiled into the same host by relative path. The list only shrinks: every
 // other package imports its siblings through their declared package names.
 const RELATIVE_SIBLING_BASELINE = new Set(["db", "mcp"]);
@@ -36,12 +51,23 @@ const RELATIVE_SIBLING_BASELINE = new Set(["db", "mcp"]);
 // worker runs db source on plain Node, where a package specifier would load a possibly stale `dist/` of common.
 const RELATIVE_PACKAGE_IMPORT_EXCEPTIONS = { db: new Set(["common"]) };
 
+function normalizeLayerTarget(reached, sourcePackage, manifestName) {
+	let normalized = reached;
+	if (manifestName && normalized.startsWith(`${manifestName}/`)) {
+		const sub = normalized.slice(manifestName.length + 1).replace(/^\.\//, "");
+		normalized = `${sourcePackage}/${sub.startsWith("src/") ? sub : `src/${sub}`}`;
+	}
+	return normalized.replace(/\.([cm])?js$/, ".$1ts");
+}
+
 export function checkPackageBoundaries(
 	packages,
 	sources,
 	policy = PACKAGE_POLICY,
 	layerRules = LAYER_RULES,
 	portable = PORTABLE_PACKAGES,
+	noNode = NO_NODE_PACKAGES,
+	hostedEntries = HOSTED_ENTRIES,
 ) {
 	const { hosts, issues } = sourceWorkspaceGroups(packages);
 	const unit = (name) => hosts.get(name) ?? name;
@@ -72,12 +98,24 @@ export function checkPackageBoundaries(
 				issues.push(
 					`${isBuiltin(specifier) ? "Node built-in" : "external package"} in portable package: ${source.package}/${source.path} -> ${specifier}`,
 				);
+			else if (noNode.has(source.package) && !target && !specifier.startsWith(".") && isBuiltin(specifier))
+				issues.push(`Node built-in in host-free package: ${source.package}/${source.path} -> ${specifier}`);
 			let reached = specifier;
 			if (specifier.startsWith(".")) {
 				reached = path.posix.normalize(path.posix.join(source.package, path.posix.dirname(source.path), specifier));
 				const resolved = reached.split("/")[0];
 				if (packages[resolved] && resolved !== source.package) {
 					target = resolved;
+					const allowedEntries = hostedEntries[packages[target].name];
+					const fromFile = `${source.package}/${source.path}`;
+					const normalizedEntry = reached.replace(/\.([cm])?js$/, ".$1ts");
+					if (
+						allowedEntries &&
+						!allowedEntries.has(normalizedEntry) &&
+						!HOSTED_ENTRY_EXCEPTIONS[fromFile]?.has(normalizedEntry)
+					) {
+						issues.push(`private hosted import: ${fromFile} -> ${reached} (use ${[...allowedEntries].join(" or ")})`);
+					}
 					if (unit(source.package) !== unit(target)) {
 						if (!RELATIVE_PACKAGE_IMPORT_EXCEPTIONS[source.package]?.has(target))
 							issues.push(`relative package import: ${source.package}/${source.path} -> ${specifier}`);
@@ -87,12 +125,13 @@ export function checkPackageBoundaries(
 						);
 				}
 			}
+			const layerTarget = normalizeLayerTarget(reached, source.package, manifest.name);
 			// A layer may not reach the layer above it, except through files its baseline already lists.
 			for (const rule of layerRules) {
 				if (
 					`${source.package}/${source.path}`.startsWith(rule.from) &&
 					!(rule.except ?? []).some((prefix) => `${source.package}/${source.path}`.startsWith(prefix)) &&
-					[rule.to].flat().some((to) => reached.startsWith(to))
+					[rule.to].flat().some((to) => reached.startsWith(to) || layerTarget.startsWith(to))
 				) {
 					layerEdges.add(`${rule.name}: ${source.package}/${source.path}`);
 					if (!rule.baseline.includes(`${source.package}/${source.path}`))

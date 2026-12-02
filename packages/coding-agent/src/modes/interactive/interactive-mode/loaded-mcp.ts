@@ -16,6 +16,8 @@ export function mcpRow(events: EventBus): LoadedRowSpec {
 		label: "MCP",
 		count: () => mcp.getState().length,
 		source: mcp,
+		stripCount: () =>
+			`${mcp.getState().filter((server) => server.enabled && server.state === "connected").length}/${mcp.getState().length}`,
 		state: () => (mcp.getState().some(mcpFailed) ? "broken" : mcp.getState().some(mcpCanStart) ? "ready" : "off"),
 		summary: () => {
 			const on = mcp.getState().filter(mcpCanStart);

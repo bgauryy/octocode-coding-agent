@@ -24,6 +24,11 @@ pub enum AssistantDelta {
         index: usize,
         delta: String,
     },
+    /// A stream event of a host-transport model that no variant above names (block starts and ends, partial
+    /// messages), passed through as the host sent it.
+    HostEvent {
+        event: Value,
+    },
 }
 
 /// Live lifecycle events emitted in strict causal order by `AgentSessionLoop`.

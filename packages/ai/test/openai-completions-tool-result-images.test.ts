@@ -20,6 +20,7 @@ const compat: Omit<
 	| "toolSchemaFlavor"
 	| "supportsTemperature"
 	| "supportsExplicitPromptCacheMode"
+	| "supportsPromptCacheKey"
 > & {
 	thinkingTokenBudgetField?: OpenAICompletionsCompat["thinkingTokenBudgetField"];
 	toolSchemaFlavor?: OpenAICompletionsCompat["toolSchemaFlavor"];

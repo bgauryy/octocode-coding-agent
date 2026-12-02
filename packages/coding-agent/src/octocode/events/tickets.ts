@@ -237,9 +237,14 @@ export class Tickets {
 		return { ok: false, reason, line };
 	}
 
-	/** The result lands under the requester's session, so that session's loop finds it whichever process settled the ticket. */
-	private append(event: NewAgentEvent, ticket: number | undefined, session = this.options.sessionId): number {
-		const row = toNewEvent(this.options.workspaceId, session, {
+	/** The result lands under the requester's workspace and session, so that session's loop finds it whichever process settled the ticket. */
+	private append(
+		event: NewAgentEvent,
+		ticket: number | undefined,
+		session = this.options.sessionId,
+		workspaceId = this.options.workspaceId,
+	): number {
+		const row = toNewEvent(workspaceId, session, {
 			...event,
 			...(ticket === undefined ? {} : { dedupeKey: `${event.topic}:${ticket}` }),
 		});
@@ -296,6 +301,7 @@ export class Tickets {
 			},
 			row.id,
 			row.session_id ?? undefined,
+			row.workspace_id,
 		);
 		tickets.recordResult(db, row.id, seq);
 		return true;
@@ -323,6 +329,7 @@ export class Tickets {
 			},
 			row.id,
 			row.session_id ?? undefined,
+			row.workspace_id,
 		);
 		tickets.recordResult(db, row.id, seq);
 		return true;

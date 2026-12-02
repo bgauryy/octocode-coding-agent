@@ -10,6 +10,7 @@ import type {
 	TUI,
 } from "@octocodeai/octocode-tui";
 import type { Question, Reply, WarningInput } from "@octocodeai/octocode-contracts";
+import type { ManagePageOptions } from "../../../theme/manage-page.ts";
 import type { Theme } from "../../../theme/theme.ts";
 import type { ReadonlyFooterDataProvider, StatusTone } from "../../footer-data-provider.ts";
 import type { KeybindingsManager } from "../../keybindings.ts";
@@ -128,6 +129,18 @@ export interface WorkingIndicatorOptions {
 	intervalMs?: number;
 }
 
+/**
+ * What a terminal client in another process (`terminal-client` mode) reports about the person at it: the terminal's
+ * focus, that a key was pressed (no key data), and the permission-cycle key (Shift+Tab by default).
+ */
+export type ClientUiEvent = { type: "focus"; focused: boolean } | { type: "keypress" } | { type: "permission.cycle" };
+
+/** A command page's content (`showCommandPage`), for a client that draws pages itself: the page without its callbacks. */
+export type PageView = Omit<
+	ManagePageOptions,
+	"onSelect" | "onHighlight" | "onKey" | "onInput" | "onCancel" | "viewportRows"
+>;
+
 /** Wrap the current autocomplete provider with additional behavior. */
 export type AutocompleteProviderFactory = (current: AutocompleteProvider) => AutocompleteProvider;
 export type EditorFactory = (tui: TUI, theme: EditorTheme, keybindings: KeybindingsManager) => EditorComponent;
@@ -163,6 +176,9 @@ export interface SessionUI {
 	 * runner reports it), and the terminal lists it there instead of printing the message into the transcript.
 	 */
 	notify(message: string, type?: "info" | "warning" | "error", warning?: WarningInput): void;
+
+	/** Mark the warnings-registry entry `id` (filed by a `notify` with `warning`) as resolved: its problem is gone. */
+	resolveWarning?(id: string): void;
 
 	/**
 	 * Listen to raw terminal input (interactive mode only), before the focused component. Characters typed in one
@@ -313,4 +329,25 @@ export interface SessionUI {
 
 	/** Set the current theme by name or Theme object. */
 	setTheme(theme: string | Theme): { success: boolean; error?: string };
+
+	// A terminal client in another process (`terminal-client` mode) draws what these send; other hosts leave them out.
+
+	/**
+	 * The footer's state on every change (`octocode/ui/footer.ts`: its store with the permission chip and the live
+	 * agents), JSON-ready: the client draws the footer from it, the git branch and the statuses `setStatus` sets.
+	 */
+	setFooterState?(state: object): void;
+
+	/** Bytes a feature would write to the terminal itself (a desktop notification or a bell), for the client to write. */
+	signalTerminal?(sequence: string): void;
+
+	/**
+	 * Listen to what the client reports (`ClientUiEvent`); returns a function that stops listening. A listener's
+	 * result is the outcome the client is answered with once it settles: `permission.cycle` answers whether the mode
+	 * changed (`true`).
+	 */
+	onClientEvent?(listener: (event: ClientUiEvent) => unknown): () => void;
+
+	/** Show a command page and resolve with the row the user opened (and the key pressed on it), or undefined on Escape. */
+	page?(view: PageView, opts?: DialogOptions): Promise<{ id: string; key?: string } | undefined>;
 }

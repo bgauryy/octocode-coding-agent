@@ -14,6 +14,7 @@
 pub mod cancellation;
 pub mod stagger;
 pub mod stream;
+pub mod transport;
 
 #[cfg(test)]
 mod tests {
@@ -73,10 +74,7 @@ mod tests {
             &http,
             &endpoint,
             "System.",
-            &[AgentMessage::User {
-                content: "Inspect".to_owned(),
-                timestamp: None,
-            }],
+            &[AgentMessage::user("Inspect")],
             &[ToolDeclaration {
                 name: "read".to_owned(),
                 description: "Read".to_owned(),
@@ -149,10 +147,7 @@ mod tests {
                 cache_retention: None,
             },
             "Sys",
-            &[AgentMessage::User {
-                content: "go".to_owned(),
-                timestamp: None,
-            }],
+            &[AgentMessage::user("go")],
             &[],
             &cancel,
             |_| {},
@@ -181,10 +176,7 @@ mod tests {
                 cache_retention: None,
             },
             "Sys",
-            &[AgentMessage::User {
-                content: "go".to_owned(),
-                timestamp: None,
-            }],
+            &[AgentMessage::user("go")],
             &[],
             &cancel,
             |_| {},
@@ -202,7 +194,7 @@ mod tests {
         let stagger = PrefixStagger::new();
         let cancel = Cancellation::new();
         let mut leader = stagger
-            .acquire(Some("prefix-A"), Duration::from_secs(60), &cancel)
+            .acquire(Some("prefix-A"), Duration::from_secs(60), None, &cancel)
             .await
             .unwrap_or_else(|e| panic!("{e}"));
 
@@ -214,7 +206,7 @@ mod tests {
             let count = Arc::clone(&released);
             handles.push(tokio::spawn(async move {
                 let _p = st
-                    .acquire(Some("prefix-A"), Duration::from_secs(60), &c)
+                    .acquire(Some("prefix-A"), Duration::from_secs(60), None, &c)
                     .await
                     .unwrap_or_else(|e| panic!("{e}"));
                 count.fetch_add(1, Ordering::SeqCst);
@@ -236,5 +228,68 @@ mod tests {
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(gate.remaining("anthropic"), Duration::ZERO);
+    }
+
+    #[tokio::test]
+    async fn prefix_stagger_follower_gives_up_after_max_wait_on_a_stalled_leader() {
+        let stagger = PrefixStagger::new();
+        let cancel = Cancellation::new();
+        let ttl = Duration::from_secs(60);
+        // The leader holds the key and never warms it.
+        let _leader = stagger
+            .acquire(Some("prefix-B"), ttl, None, &cancel)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+
+        let started = std::time::Instant::now();
+        let follower = stagger
+            .acquire(
+                Some("prefix-B"),
+                ttl,
+                Some(Duration::from_millis(60)),
+                &cancel,
+            )
+            .await;
+        assert!(
+            follower.is_ok(),
+            "a follower past its wait limit goes ahead"
+        );
+        let waited = started.elapsed();
+        assert!(waited >= Duration::from_millis(60), "waited {waited:?}");
+        assert!(waited < Duration::from_secs(5), "waited {waited:?}");
+
+        // Going ahead does not take the key: the leader still holds it for the next follower.
+        let second = tokio::time::timeout(
+            Duration::from_millis(30),
+            stagger.acquire(Some("prefix-B"), ttl, None, &cancel),
+        )
+        .await;
+        assert!(
+            second.is_err(),
+            "an unlimited follower still waits for the leader"
+        );
+    }
+
+    #[tokio::test]
+    async fn prefix_stagger_follower_with_a_wait_limit_still_waits_for_a_warming_leader() {
+        let stagger = PrefixStagger::new();
+        let cancel = Cancellation::new();
+        let ttl = Duration::from_secs(60);
+        let mut leader = stagger
+            .acquire(Some("prefix-C"), ttl, None, &cancel)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let st = stagger.clone();
+        let c = cancel.clone();
+        let follower = tokio::spawn(async move {
+            st.acquire(Some("prefix-C"), ttl, Some(Duration::from_secs(30)), &c)
+                .await
+                .map(|_| ())
+        });
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        assert!(!follower.is_finished());
+        leader.mark_warm();
+        let done = tokio::time::timeout(Duration::from_secs(5), follower).await;
+        assert!(matches!(done, Ok(Ok(Ok(())))));
     }
 }

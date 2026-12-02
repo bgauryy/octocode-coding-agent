@@ -41,6 +41,18 @@ export const LAYER_RULES = [
 		baseline: [],
 	},
 	{
+		name: "theme-must-not-import-modes",
+		from: "coding-agent/src/theme/",
+		to: "coding-agent/src/modes/",
+		baseline: [],
+	},
+	{
+		name: "theme-must-not-import-octocode",
+		from: "coding-agent/src/theme/",
+		to: "coding-agent/src/octocode/",
+		baseline: [],
+	},
+	{
 		// The base layer of the feature folders: shared helpers that reach no app code (package-layering RFC, phase 0).
 		name: "shared-must-not-import-host",
 		from: "coding-agent/src/octocode/shared/",

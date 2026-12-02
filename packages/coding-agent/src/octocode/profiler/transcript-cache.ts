@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import type { ModelPriceSource } from "../../core/cache-stats.ts";
 import { SessionCodec } from "../../core/session-manager/codec.ts";
 import { appendPrepared, parseTranscript, prepare, type Prepared } from "./entries.ts";
 
@@ -35,9 +36,12 @@ export class TranscriptCache {
 	private readonly files = new Map<string, Parsed>();
 	private held = 0;
 	private readonly maxBytes: number;
+	/** Prices a full cache miss as the session scan does; absent: the miss is priced against a zero read rate. */
+	private readonly models: ModelPriceSource | undefined;
 
-	constructor(maxBytes = CACHE_BYTES) {
+	constructor(maxBytes = CACHE_BYTES, models?: ModelPriceSource) {
 		this.maxBytes = maxBytes;
+		this.models = models;
 	}
 
 	/** Bytes of transcript text held parsed now. */
@@ -87,7 +91,7 @@ export class TranscriptCache {
 		const complete = text.lastIndexOf("\n") + 1;
 		const codec = grown ? known.codec : new SessionCodec();
 		const added = parseTranscript(text.slice(0, complete), codec);
-		const prepared = grown ? appendPrepared(known.prepared, added) : prepare(added);
+		const prepared = grown ? appendPrepared(known.prepared, added) : prepare(added, this.models);
 		this.forget(file);
 		const parsed: Parsed = {
 			size: stat.size,

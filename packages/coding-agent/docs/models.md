@@ -114,6 +114,8 @@ For a llama.cpp server, Ollama, LM Studio or vLLM server, open `/providers` → 
 
 Local templates also ask for each model's loaded context window and maximum output. Enter positive token counts (`k` and `m` suffixes work); maximum output cannot exceed the context window. These values describe your running server and do not reconfigure it. Local definitions start with text input, no declared thinking and zero configured token rates; add verified vision, reasoning or pricing metadata explicitly. Templates do not start servers, pull models or infer their capabilities.
 
+Local servers bill no prompt cache, so models of the `ollama`, `ollama-responses`, `lmstudio`, `llama-cpp`, `freellama`, `jan` and `localai` providers send no cache field, plan no cache lifetime and are never warmed; `/status` says the model does not use prompt caching. Give another local provider (a vLLM template, a server on your network) the same treatment with `"profile": "local"` in `models.json`.
+
 ## Provider templates
 
 `/providers` → **Add from a template** sets up a provider Octocode does not build in: you choose a template, give the host when the template has none, choose model ids and say where the key comes from. Octocode adds the provider to your global `models.json` with the right API type and request settings; the rest of the file stays as it was.

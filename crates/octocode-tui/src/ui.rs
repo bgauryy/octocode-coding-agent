@@ -1,629 +1,305 @@
-use crate::picker::PickerKind;
-use crate::protocol::ContentBlock;
-use crate::state::{AppState, ModalState};
-use ratatui::{
-    Frame,
-    layout::{Constraint, Direction, Layout, Position, Rect},
-    style::{Color, Modifier, Style},
-    text::{Line, Span},
-    widgets::{
-        Block, Borders, Clear, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap,
-    },
-};
-use unicode_width::UnicodeWidthStr;
+//! The UI: `ViewState` (view-only state of every component), the root layout and the draw.
+//!
+//! Root layout, top to bottom, as Node mounts its chrome: the transcript (the banner is its first rows); the queue
+//! list; the working row; widgets above the editor; the editor; the autocomplete list (its rows are reserved, so the
+//! footer moves down as in Node); widgets below the editor; the footer. Dialogs and pickers (the layer stack) draw over
+//! everything. After the components, two post-draw passes run: the hovered region's hover style, then a tooltip after
+//! `TOOLTIP_DWELL`. The host's settings pick the pointer options for the hover pass on every draw, so a
+//! `host.settings` frame (a screen reader turned on) takes effect without waiting for input.
+//!
+//! The UI reads the store and returns actions; it imports `text`, `protocol`, `theme`, `keymap` and `store`, never
+//! `app` (outside tests). Data the reducer also needs is not here: the editor's buffer, history, kill ring, undo and
+//! pastes are in `store/editor/`, the keymap in `keymap.rs`, text sanitizing in `text/sanitize.rs`. Input timing
+//! (resize debounce, wheel-as-arrows) and the hover-tracking decision are in `app/`.
 
-pub fn render(frame: &mut Frame, state: &AppState) {
-    let area = frame.area();
-    let input_lines = state.input.lines().count().clamp(1, 6) as u16;
-    let input_height = input_lines + 2;
-    let search_height = if state.search_active { 1 } else { 0 };
+pub mod accessibility;
+pub mod banner;
+pub mod cells;
+pub mod component;
+pub mod editor;
+pub mod footer;
+pub mod interact;
+pub mod layers;
+pub mod markdown;
+pub mod modals;
+pub mod pointer;
+pub mod popup;
+pub mod queue;
+pub mod rich;
+pub mod transcript;
+pub mod working;
 
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(1),             // Header
-            Constraint::Min(3),                // Plain-text streaming transcript
-            Constraint::Length(search_height), // Optional search bar
-            Constraint::Length(input_height),  // Input box
-            Constraint::Length(1),             // Footer
-        ])
-        .split(area);
+use std::time::{Duration, Instant};
 
-    render_header(frame, chunks[0], state);
-    render_transcript(frame, chunks[1], state);
-    if state.search_active {
-        render_search_bar(frame, chunks[2], state);
+use ratatui::Frame;
+use ratatui::buffer::Buffer;
+use ratatui::layout::{Position, Rect};
+use ratatui::style::Style;
+use ratatui::text::{Line, Span};
+
+use crate::store::{Store, status::WidgetPlacement};
+use crate::text::{WrapOptions, wrap_line};
+use crate::theme::{Theme, Token};
+
+pub use component::{Component, Ctx, Layer};
+pub use interact::InteractionRegistry;
+pub use pointer::{PointerEvent, PointerState};
+
+/// The cursor a component asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CursorRequest {
+    pub position: Position,
+}
+
+/// View-only state, owned by the event loop, passed mutably to every draw.
+#[derive(Default)]
+pub struct ViewState {
+    /// Clickable, hoverable, scrollable regions of the current frame.
+    pub interact: InteractionRegistry,
+    pub pointer: PointerState,
+    /// Dialogs and pickers.
+    pub layers: layers::LayerStack,
+    pub transcript: transcript::TranscriptState,
+    pub editor: editor::EditorState,
+    pub popup: popup::PopupState,
+    pub banner: banner::BannerState,
+    pub footer: footer::FooterView,
+    /// Image protocol and decoded-image cache.
+    pub images: rich::image::ImageState,
+    /// The hardware cursor the focused input asked for this frame.
+    pub cursor: Option<CursorRequest>,
+    /// When the last Ctrl+C on an empty editor happened (a second one within a second exits).
+    pub last_ctrl_c: Option<Instant>,
+    next_frame: Option<Duration>,
+}
+
+impl ViewState {
+    pub fn new() -> Self {
+        Self::default()
     }
-    render_input(frame, chunks[3], state);
-    render_footer(frame, chunks[4], state);
 
-    if state.picker.is_some() {
-        render_picker_popup(frame, chunks[3], state);
-    }
-    if state.modal.is_some() {
-        render_modal(frame, area, state);
+    /// Asks for a frame `delay` from now (the smallest request of a draw wins).
+    pub fn request_frame_in(&mut self, delay: Duration) {
+        self.next_frame = Some(self.next_frame.map_or(delay, |current| current.min(delay)));
     }
 }
 
-fn render_header(frame: &mut Frame, area: Rect, state: &AppState) {
-    let t = &state.theme;
-    let model_label = state
-        .model
-        .as_ref()
-        .map(|m| m.name.as_deref().unwrap_or(&m.id))
-        .unwrap_or("no model");
-
-    let phase_color = if state.is_busy() || matches!(state.modal, Some(ModalState::Awaiting { .. }))
-    {
-        t.warning
-    } else if state.phase == "disconnected" || state.phase == "error" {
-        t.error
-    } else if state.connected {
-        t.success
-    } else {
-        t.dim
-    };
-
-    let line = Line::from(vec![
-        Span::styled(
-            " octocode ",
-            Style::default().fg(t.accent).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("│ ", Style::default().fg(t.border_muted)),
-        Span::styled(model_label, Style::default().fg(t.text)),
-        Span::styled(" │ ", Style::default().fg(t.border_muted)),
-        Span::styled(
-            format!("{} {}", state.state_light(), state.phase),
-            Style::default().fg(phase_color),
-        ),
-    ]);
-    frame.render_widget(Paragraph::new(line), area);
+/// What a draw reports to the loop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct DrawReport {
+    /// When the next frame is due (animation, timers, tooltip dwell); `None` when the screen is static.
+    pub next_frame_in: Option<Duration>,
+    /// Hover changed under a resting pointer because regions moved: draw again now.
+    pub rehovered: bool,
 }
 
-fn highlight_plain_line(text: String, query: &str, base: Style) -> Line<'static> {
-    if query.is_empty() {
-        return Line::from(Span::styled(text, base));
+/// Lines a lines widget shows (`MAX_WIDGET_LINES`); a longer one ends in `... (widget truncated)`.
+const MAX_WIDGET_LINES: usize = 10;
+
+/// One widget line as Node's `Text(line, 1, 0)` draws it: its SGR colours kept and every other control sequence
+/// removed, tabs as three spaces, wrapped with one column of padding on each side (`fitHorizontalPadding`). A blank
+/// line takes no row.
+fn widget_text_rows(text: &str, base: Style, width: u16) -> Vec<Line<'static>> {
+    let text = text.replace('\t', "   ");
+    if text.trim().is_empty() {
+        return Vec::new();
     }
-    let lower = text.to_lowercase();
-    let q = query.to_lowercase();
-    if lower.len() != text.len() || !lower.contains(&q) {
-        return Line::from(Span::styled(text, base));
-    }
-    let mut spans = Vec::new();
-    let mut start = 0;
-    while let Some(pos) = lower[start..].find(&q) {
-        let abs = start + pos;
-        let end = (abs + q.len()).min(text.len());
-        if !text.is_char_boundary(abs) || !text.is_char_boundary(end) {
-            return Line::from(Span::styled(text, base));
-        }
-        if abs > start {
-            spans.push(Span::styled(text[start..abs].to_string(), base));
-        }
-        spans.push(Span::styled(
-            text[abs..end].to_string(),
-            Style::default()
-                .fg(Color::Black)
-                .bg(Color::Yellow)
-                .add_modifier(Modifier::BOLD),
-        ));
-        start = end;
-    }
-    if start < text.len() {
-        spans.push(Span::styled(text[start..].to_string(), base));
-    }
-    Line::from(spans)
-}
-
-fn render_transcript(frame: &mut Frame, area: Rect, state: &AppState) {
-    let t = &state.theme;
-    let query = if state.search_active {
-        state.search_query.as_str()
-    } else {
-        ""
-    };
-    let mut lines: Vec<Line> = Vec::new();
-
-    if state.messages.is_empty() && state.tools.is_empty() {
-        let model_label = state
-            .model
-            .as_ref()
-            .and_then(|m| m.name.as_deref().or(Some(m.id.as_str())))
-            .unwrap_or("connecting...");
-        let branch = state.git_branch.as_deref().unwrap_or("—");
-
-        lines.push(Line::from(""));
-        lines.push(Line::from(Span::styled(
-            "   ██████╗  ██████╗████████╗ ██████╗  ██████╗ ██████╗ ██████╗ ███████╗",
-            Style::default().fg(t.accent).add_modifier(Modifier::BOLD),
-        )));
-        lines.push(Line::from(Span::styled(
-            "  ██╔═══██╗██╔════╝╚══██╔══╝██╔═══██╗██╔════╝██╔═══██╗██╔══██╗██╔════╝",
-            Style::default().fg(t.accent),
-        )));
-        lines.push(Line::from(Span::styled(
-            "  ╚██████╔╝╚██████╗   ██║   ╚██████╔╝╚██████╗╚██████╔╝██████╔╝███████╗",
-            Style::default().fg(t.border_accent),
-        )));
-        lines.push(Line::from(""));
-        lines.push(Line::from(vec![
-            Span::styled(
-                "  Octocode ",
-                Style::default().fg(t.text).add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(
-                format!("v{} ", state.host_version),
-                Style::default().fg(t.accent),
-            ),
-            Span::styled("· Rust Ratatui TUI", Style::default().fg(t.dim)),
-        ]));
-        lines.push(Line::from(vec![
-            Span::styled("  workspace: ", Style::default().fg(t.dim)),
-            Span::styled(state.host_cwd.clone(), Style::default().fg(t.text)),
-            Span::styled(format!("  (git: {branch})"), Style::default().fg(t.muted)),
-        ]));
-        lines.push(Line::from(vec![
-            Span::styled("  model:     ", Style::default().fg(t.dim)),
-            Span::styled(model_label.to_string(), Style::default().fg(t.success)),
-        ]));
-        lines.push(Line::from(""));
-        lines.push(Line::from(Span::styled(
-            "  Tips: @ files · / commands · Ctrl+F search · Ctrl+O toggle tools · Ctrl+M mouse",
-            Style::default().fg(t.dim),
-        )));
-        lines.push(Line::from(""));
-    }
-
-    let base_text = Style::default().fg(t.text);
-
-    for msg in &state.messages {
-        let (badge, badge_color) = match msg.role.as_str() {
-            "user" => ("You", t.accent),
-            "assistant" => ("Assistant", t.tool_reason),
-            other => (other, t.muted),
-        };
-
-        lines.push(Line::from(Span::styled(
-            format!("▎ {badge}"),
-            Style::default()
-                .fg(badge_color)
-                .add_modifier(Modifier::BOLD),
-        )));
-
-        if let Some(plain) = &msg.text {
-            for l in plain.lines() {
-                lines.push(highlight_plain_line(format!("  {l}"), query, base_text));
+    let lines = cells::bash::sgr_lines(&text, base)
+        .map(|lines| {
+            if lines.is_empty() {
+                vec![Line::default()]
+            } else {
+                lines
             }
-        }
-
-        for block in &msg.content {
-            match block {
-                ContentBlock::Text { text } => {
-                    for l in text.lines() {
-                        lines.push(highlight_plain_line(format!("  {l}"), query, base_text));
-                    }
-                }
-                ContentBlock::Thinking { thinking, text } => {
-                    let body = text.as_deref().unwrap_or(thinking.as_str());
-                    let preview = body.lines().next().unwrap_or("").to_string();
-                    lines.push(Line::from(Span::styled(
-                        format!("  💭 {preview}"),
-                        Style::default()
-                            .fg(t.thinking_text)
-                            .add_modifier(Modifier::ITALIC),
-                    )));
-                }
-                ContentBlock::ToolCall { name, .. } => {
-                    let chevron = if state.tools_expanded { "▾" } else { "▸" };
-                    lines.push(Line::from(Span::styled(
-                        format!("  {chevron} ⚙ {name}"),
-                        Style::default().fg(t.tool_title),
-                    )));
-                }
-                ContentBlock::Other => {}
-            }
-        }
-        if let Some(err) = &msg.error_message {
-            lines.push(Line::from(Span::styled(
-                format!("  ✖ {err}"),
-                Style::default().fg(t.error),
-            )));
-        }
-        lines.push(Line::from(""));
-    }
-
-    for tool in &state.tools {
-        let (glyph, color) = match tool.status.as_str() {
-            "running" => (state.state_light(), t.warning),
-            "failed" => ("⏺", t.error),
-            _ => ("⏺", t.success),
-        };
-        let expand = if state.tools_expanded { "▾" } else { "▸" };
-        let hint = tool
-            .hint
-            .as_deref()
-            .map(|h| format!(" {h}"))
-            .unwrap_or_default();
-        let dur = tool
-            .duration_ms
-            .map(|ms| format!(" ({ms}ms)"))
-            .unwrap_or_default();
-        lines.push(Line::from(vec![
-            Span::styled(format!("  {glyph} "), Style::default().fg(color)),
-            Span::styled(
-                format!("{expand} ⚙ {}", tool.tool_name),
-                Style::default()
-                    .fg(t.tool_title)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(hint, Style::default().fg(t.muted)),
-            Span::styled(dur, Style::default().fg(t.dim)),
-        ]));
-        if state.tools_expanded && !tool.text.is_empty() {
-            for l in tool.text.lines().take(20) {
-                lines.push(Line::from(Span::styled(
-                    format!("      {l}"),
-                    Style::default().fg(t.dim),
-                )));
-            }
-        }
-    }
-
-    for (level, notice) in state.notices.iter().rev().take(3).rev() {
-        let color = match level.as_str() {
-            "error" => t.error,
-            "warning" => t.warning,
-            _ => t.muted,
-        };
-        lines.push(Line::from(Span::styled(
-            format!("! [{level}] {notice}"),
-            Style::default().fg(color),
-        )));
-    }
-
-    let total_lines = lines.len() as u16;
-    let visible = area.height.saturating_sub(2);
-    let max_scroll = total_lines.saturating_sub(visible);
-    let scroll_top = max_scroll.saturating_sub(state.scroll_from_bottom);
-
-    let block = Block::default()
-        .borders(Borders::TOP | Borders::BOTTOM)
-        .border_style(Style::default().fg(t.border_muted));
-
-    let paragraph = Paragraph::new(lines)
-        .block(block)
-        .wrap(Wrap { trim: false })
-        .scroll((scroll_top, 0));
-
-    frame.render_widget(paragraph, area);
-
-    if max_scroll > 0 {
-        let mut sb_state = ScrollbarState::new(max_scroll as usize).position(scroll_top as usize);
-        let scrollbar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
-            .thumb_style(Style::default().fg(t.border_accent))
-            .track_style(Style::default().fg(t.border_muted));
-        frame.render_stateful_widget(scrollbar, area, &mut sb_state);
-    }
-
-    if state.scroll_from_bottom > 0 && area.width > 26 && area.height > 2 {
-        let label = " ↓ Jump to bottom (End) ";
-        let pill = Rect {
-            x: area.x + area.width.saturating_sub(label.len() as u16 + 2),
-            y: area.y + area.height.saturating_sub(2),
-            width: label.len() as u16,
-            height: 1,
-        };
-        frame.render_widget(Clear, pill);
-        frame.render_widget(
-            Paragraph::new(Span::styled(
-                label,
-                Style::default()
-                    .fg(Color::Black)
-                    .bg(t.warning)
-                    .add_modifier(Modifier::BOLD),
-            )),
-            pill,
-        );
-    }
-}
-
-fn render_search_bar(frame: &mut Frame, area: Rect, state: &AppState) {
-    let t = &state.theme;
-    let line = Line::from(vec![
-        Span::styled(
-            " Search: ",
-            Style::default().fg(t.warning).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(&state.search_query, Style::default().fg(t.text)),
-        Span::styled("  (Esc to close)", Style::default().fg(t.dim)),
-    ]);
-    frame.render_widget(Paragraph::new(line), area);
-}
-
-fn render_input(frame: &mut Frame, area: Rect, state: &AppState) {
-    let t = &state.theme;
-    let title = if state.is_busy() {
-        " Steer (Enter send · Esc abort) "
-    } else {
-        " Prompt (Enter send · @ files · / cmds · Ctrl+F search · Ctrl+O tools · Ctrl+Y copy) "
-    };
-
-    let border_color = if state.is_busy() {
-        t.warning
-    } else {
-        t.border_accent
-    };
-
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .title(title)
-        .border_style(Style::default().fg(border_color));
-
-    let paragraph = Paragraph::new(state.input.as_str())
-        .block(block)
-        .style(Style::default().fg(t.text));
-
-    frame.render_widget(paragraph, area);
-
-    if !state.search_active {
-        let prefix = &state.input[..state.cursor_byte];
-        let row = prefix.matches('\n').count() as u16;
-        let last_line = prefix.rsplit('\n').next().unwrap_or("");
-        let col = UnicodeWidthStr::width(last_line) as u16;
-
-        let cx = (area.x + 1 + col).min(area.x + area.width.saturating_sub(2));
-        let cy = (area.y + 1 + row).min(area.y + area.height.saturating_sub(2));
-        frame.set_cursor_position(Position::new(cx, cy));
-    }
-}
-
-fn render_picker_popup(frame: &mut Frame, input_area: Rect, state: &AppState) {
-    let Some(picker) = &state.picker else {
-        return;
-    };
-    let t = &state.theme;
-    let count = picker.items.len().min(8) as u16;
-    if count == 0 || input_area.y < count + 2 {
-        return;
-    }
-
-    let popup = Rect {
-        x: input_area.x + 1,
-        y: input_area.y - (count + 2),
-        width: input_area.width.saturating_sub(2).min(76),
-        height: count + 2,
-    };
-
-    let title = match picker.kind {
-        PickerKind::File => format!(" Files (@{}) ", picker.query),
-        PickerKind::Command => format!(" Commands (/{}) ", picker.query),
-    };
-
-    let lines: Vec<Line> = picker
-        .items
+        })
+        .unwrap_or_else(|| {
+            vec![Line::from(Span::styled(
+                crate::protocol::display::sanitize_terminal_text(&text),
+                base,
+            ))]
+        });
+    let padding = (width.saturating_sub(1) / 2).min(1);
+    let content = width.saturating_sub(padding * 2).max(1);
+    let options = WrapOptions::indent(Span::raw(" ".repeat(usize::from(padding))));
+    lines
         .iter()
-        .take(8)
-        .enumerate()
-        .map(|(idx, item)| {
-            let selected = idx == picker.selected;
-            let style = if selected {
-                Style::default()
-                    .fg(t.accent)
-                    .bg(t.user_message_bg)
-                    .add_modifier(Modifier::BOLD)
-            } else {
-                Style::default().fg(t.text)
-            };
-            if item.detail.is_empty() {
-                Line::from(Span::styled(format!(" {} ", item.label), style))
-            } else {
-                Line::from(vec![
-                    Span::styled(format!(" {:<12}", item.label), style),
-                    Span::styled(format!(" {}", item.detail), Style::default().fg(t.dim)),
-                ])
-            }
-        })
-        .collect();
-
-    frame.render_widget(Clear, popup);
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .title(title)
-        .border_style(Style::default().fg(t.border_accent));
-    frame.render_widget(Paragraph::new(lines).block(block), popup);
+        .flat_map(|line| wrap_line(line, content + padding, &options))
+        .collect()
 }
 
-fn render_footer(frame: &mut Frame, area: Rect, state: &AppState) {
-    let t = &state.theme;
-    let usage_str = state
-        .usage
-        .as_ref()
-        .map(|u| {
-            format!(
-                "in:{} out:{} ${:.4}",
-                u.input_tokens.unwrap_or(0),
-                u.output_tokens.unwrap_or(0),
-                u.cost_usd.unwrap_or(0.0)
-            )
-        })
-        .unwrap_or_else(|| "ratatui 0.30 · plain-text".to_string());
-
-    let scroll_hint = if state.scroll_from_bottom > 0 {
-        format!(" ↑{} ", state.scroll_from_bottom)
-    } else {
-        String::new()
-    };
-
-    let line = Line::from(vec![
-        Span::styled(
-            format!(" theme:{} ", state.theme.name),
-            Style::default().fg(t.dim),
-        ),
-        Span::styled("│ ", Style::default().fg(t.border_muted)),
-        Span::styled(usage_str, Style::default().fg(t.muted)),
-        Span::styled(scroll_hint, Style::default().fg(t.warning)),
-    ]);
-    frame.render_widget(Paragraph::new(line), area);
+/// The rows of the lines widgets at `placement` (`setFeatureWidget`): each widget's first `MAX_WIDGET_LINES` lines in
+/// the terminal's own colours, then a muted `... (widget truncated)` when it has more. The rows above the editor lead
+/// with one blank row, with or without widgets (`renderWidgetContainer`'s spacer).
+fn widget_rows(
+    store: &Store,
+    theme: &Theme,
+    placement: WidgetPlacement,
+    width: u16,
+) -> Vec<Line<'static>> {
+    let mut rows = Vec::new();
+    if placement == WidgetPlacement::AboveEditor {
+        rows.push(Line::default());
+    }
+    for widget in store
+        .status
+        .widgets
+        .values()
+        .filter(|widget| widget.placement == placement)
+    {
+        for line in widget.lines.iter().take(MAX_WIDGET_LINES) {
+            rows.extend(widget_text_rows(line, Style::default(), width));
+        }
+        if widget.lines.len() > MAX_WIDGET_LINES {
+            rows.extend(widget_text_rows(
+                "... (widget truncated)",
+                theme.style(Token::Muted),
+                width,
+            ));
+        }
+    }
+    rows
 }
 
-fn render_modal(frame: &mut Frame, area: Rect, state: &AppState) {
-    let Some(modal) = &state.modal else {
-        return;
-    };
-    let t = &state.theme;
-    let width = area.width.saturating_sub(8).clamp(32, 76);
-    let height = area.height.saturating_sub(6).clamp(8, 18);
-    let popup = Rect {
-        x: area.x + (area.width.saturating_sub(width)) / 2,
-        y: area.y + (area.height.saturating_sub(height)) / 2,
-        width,
+fn rows_height(rows: &[Line<'static>]) -> u16 {
+    u16::try_from(rows.len()).unwrap_or(u16::MAX)
+}
+
+fn render_rows(rows: &[Line<'static>], area: Rect, buf: &mut Buffer) {
+    for (y, line) in (area.top()..area.bottom()).zip(rows) {
+        buf.set_line(area.x, y, line, area.width);
+    }
+}
+
+/// Splits `area` into `(transcript, rest)` stacks, bottom-up.
+fn take_bottom(area: &mut Rect, height: u16) -> Rect {
+    let height = height.min(area.height.saturating_sub(1));
+    let rect = Rect {
+        x: area.x,
+        y: area.y + area.height - height,
+        width: area.width,
         height,
     };
+    area.height -= height;
+    rect
+}
 
-    let (title, lines) = match modal {
-        ModalState::Awaiting {
-            dialog,
-            selected,
-            free_text,
-        } => {
-            let title = format!(
-                " {} (Up/Down · Enter submit · Esc close) ",
-                if dialog.title.is_empty() {
-                    "Input Required"
-                } else {
-                    dialog.title.as_str()
-                }
-            );
-            let mut out = Vec::new();
-            if let Some(msg) = &dialog.message {
-                out.push(Line::from(Span::styled(
-                    msg.clone(),
-                    Style::default().fg(t.text),
-                )));
-                out.push(Line::from(""));
-            }
-            if dialog.options.is_empty() {
-                out.push(Line::from(Span::styled(
-                    format!("> {free_text}_"),
-                    Style::default().fg(t.accent),
-                )));
-            } else {
-                for (i, opt) in dialog.options.iter().enumerate() {
-                    let is_sel = i == *selected;
-                    let style = if is_sel {
-                        Style::default()
-                            .fg(t.accent)
-                            .bg(t.user_message_bg)
-                            .add_modifier(Modifier::BOLD)
-                    } else {
-                        Style::default().fg(t.text)
-                    };
-                    let marker = if is_sel { "▸" } else { " " };
-                    let desc = opt
-                        .description
-                        .as_deref()
-                        .map(|d| format!(" — {d}"))
-                        .unwrap_or_default();
-                    out.push(Line::from(vec![
-                        Span::styled(format!(" {marker} {}", opt.label), style),
-                        Span::styled(desc, Style::default().fg(t.dim)),
-                    ]));
-                }
-            }
-            (title, out)
-        }
-        ModalState::ModelSelector { selected } => {
-            let title = " Select Model (Up/Down · Enter choose · Esc close) ".to_string();
-            let mut out = Vec::new();
-            if state.models.is_empty() {
-                out.push(Line::from(Span::styled(
-                    "No models advertised by session.",
-                    Style::default().fg(t.muted),
-                )));
-            } else {
-                for (i, m) in state.models.iter().enumerate() {
-                    let is_sel = i == *selected;
-                    let style = if is_sel {
-                        Style::default()
-                            .fg(t.accent)
-                            .bg(t.user_message_bg)
-                            .add_modifier(Modifier::BOLD)
-                    } else {
-                        Style::default().fg(t.text)
-                    };
-                    let marker = if is_sel { "▸" } else { " " };
-                    let label = m.name.as_deref().unwrap_or(&m.id);
-                    out.push(Line::from(Span::styled(
-                        format!(" {marker} {label}"),
-                        style,
-                    )));
-                }
-            }
-            (title, out)
-        }
-    };
+/// Draws the whole UI into `buf` (the testable core of `draw`).
+pub fn render_root(
+    store: &Store,
+    theme: &Theme,
+    view: &mut ViewState,
+    area: Rect,
+    buf: &mut Buffer,
+    now: Instant,
+    wall_ms: f64,
+) -> DrawReport {
+    let ctx = Ctx::new(store, theme, now, wall_ms);
+    view.interact.clear();
+    view.cursor = None;
+    view.next_frame = None;
+    view.pointer.options = pointer::PointerOptions::for_store(store);
+    view.popup.sync(store);
 
-    frame.render_widget(Clear, popup);
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .title(title)
-        .border_style(Style::default().fg(t.border_accent));
-    frame.render_widget(
-        Paragraph::new(lines)
-            .block(block)
-            .wrap(Wrap { trim: false }),
-        popup,
-    );
+    let width = area.width;
+    let footer = footer::Footer;
+    let editor = editor::Editor;
+    let working = working::WorkingRow;
+    let queue = queue::QueueArea;
+
+    let above_rows = widget_rows(store, theme, WidgetPlacement::AboveEditor, width);
+    let below_rows = widget_rows(store, theme, WidgetPlacement::BelowEditor, width);
+
+    let mut rest = area;
+    let footer_area = take_bottom(&mut rest, footer.desired_height(&ctx, width));
+    let below_area = take_bottom(&mut rest, rows_height(&below_rows));
+    // The completion list draws itself under the editor box; its rows are kept free here.
+    take_bottom(&mut rest, view.popup.height(store));
+    let editor_area = take_bottom(&mut rest, editor.desired_height(&ctx, width));
+    // Node's chrome: the queued messages, the status, then the widgets right above the editor.
+    let above_area = take_bottom(&mut rest, rows_height(&above_rows));
+    let working_area = take_bottom(&mut rest, working.desired_height(&ctx, width));
+    let queue_area = take_bottom(&mut rest, queue.desired_height(&ctx, width));
+    let main_area = rest;
+
+    transcript::Transcript.render(&ctx, main_area, buf, view);
+    render_rows(&above_rows, above_area, buf);
+    queue.render(&ctx, queue_area, buf, view);
+    working.render(&ctx, working_area, buf, view);
+    editor.render(&ctx, editor_area, buf, view);
+    render_rows(&below_rows, below_area, buf);
+    footer.render(&ctx, footer_area, buf, view);
+
+    view.interact.set_z(10);
+    popup::Popup.render(&ctx, main_area, buf, view);
+
+    let layers = std::mem::take(&mut view.layers);
+    for (index, (id, layer)) in layers.iter().enumerate() {
+        let z = u16::try_from(index + 1)
+            .unwrap_or(u16::MAX / 100)
+            .saturating_mul(100);
+        view.interact.set_z(z);
+        if layer.modal() {
+            view.interact.blocker(area, id);
+            // A modal owns the cursor; the editor's is dropped unless the layer sets its own.
+            view.cursor = None;
+        }
+        layer.render(&ctx, area, buf, view);
+        if let Some(delay) = layer.next_frame_in(&ctx, view) {
+            view.request_frame_in(delay);
+        }
+    }
+    view.layers = layers;
+
+    for delay in [
+        editor.next_frame_in(&ctx, view),
+        banner::Banner.next_frame_in(&ctx, view),
+        transcript::Transcript.next_frame_in(&ctx, view),
+        working.next_frame_in(&ctx, view),
+        footer.next_frame_in(&ctx, view),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        view.request_frame_in(delay);
+    }
+
+    pointer::paint_menu(&ctx, view, buf);
+    let rehovered = view.pointer.rehover(&view.interact, now);
+    apply_hover_pass(view, buf, theme);
+    tooltip_pass(&ctx, view, buf, now);
+
+    DrawReport {
+        next_frame_in: view.next_frame.take(),
+        rehovered,
+    }
+}
+
+fn apply_hover_pass(view: &ViewState, buf: &mut Buffer, theme: &Theme) {
+    pointer::paint_hover(view, buf, theme);
+}
+
+fn tooltip_pass(ctx: &Ctx<'_>, view: &mut ViewState, buf: &mut Buffer, now: Instant) {
+    pointer::paint_tooltip(ctx, view, buf, now);
+}
+
+/// Draws a frame: the root, then the cursor the focused input asked for.
+pub fn draw(
+    frame: &mut Frame<'_>,
+    store: &Store,
+    theme: &Theme,
+    view: &mut ViewState,
+    now: Instant,
+    wall_ms: f64,
+) -> DrawReport {
+    let area = frame.area();
+    let report = render_root(store, theme, view, area, frame.buffer_mut(), now, wall_ms);
+    if let Some(cursor) = view.cursor
+        && store.app.focused
+    {
+        frame.set_cursor_position(cursor.position);
+    }
+    report
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn highlight_plain_line_is_utf8_safe() {
-        // Turkish capital I with dot expands in UTF-8 when lowercased ('İ' -> "i\u{307}")
-        let line = highlight_plain_line("İstanbul test".to_string(), "test", Style::default());
-        assert!(!line.spans.is_empty());
-
-        let ascii = highlight_plain_line("hello world".to_string(), "world", Style::default());
-        assert_eq!(ascii.spans.len(), 2);
-    }
-
-    #[test]
-    fn renders_full_frame_with_test_backend() {
-        use crate::protocol::ApplicationEvent;
-        use crate::theme::Theme;
-        use ratatui::{Terminal, backend::TestBackend};
-
-        let backend = TestBackend::new(80, 20);
-        let mut terminal = Terminal::new(backend).ok();
-        let Some(ref mut term) = terminal else {
-            return;
-        };
-
-        let mut state = AppState::new(Theme::default(), vec![]);
-        state.connected = true;
-        state.phase = "streaming".to_string();
-        state.apply_event(ApplicationEvent::MessageDelta {
-            message_id: "m1".to_string(),
-            delta: "Hello from TestBackend".to_string(),
-            block: Some(crate::protocol::DeltaBlock { index: 0 }),
-            text: None,
-            content: None,
-        });
-
-        let drawn = term.draw(|f| render(f, &state));
-        assert!(drawn.is_ok());
-
-        let buf = term.backend().buffer();
-        let content: String = buf
-            .content()
-            .iter()
-            .map(ratatui::buffer::Cell::symbol)
-            .collect();
-        assert!(content.contains("octocode"));
-        assert!(content.contains("Hello from TestBackend"));
-        assert!(content.contains("◒ streaming"));
-    }
-}
+mod tests;

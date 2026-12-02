@@ -8,29 +8,23 @@ import {
 	bedrockSupportsLongCacheRetention,
 	isAnthropicClaudeModel,
 	supportsAdaptiveThinking,
-	supportsPromptCaching,
 } from "../api/bedrock-converse-stream/model-match.ts";
-import {
-	azureSupportsExplicitPromptCacheMode,
-	azureSupportsInstructionBreakpoints,
-	azureSupportsLongCacheRetention,
-} from "../api/azure-openai-config.ts";
-import { completionsCacheProfile } from "../utils/cache-profile-resolve.ts";
-import type { PromptCacheKeyRule } from "../utils/cache-profiles.ts";
+import { azureSupportsExplicitPromptCacheMode, azureSupportsLongCacheRetention } from "../api/azure-openai-config.ts";
+import { type PromptCacheKeyRule, resolveCacheProfile } from "../utils/cache-profiles.ts";
 import { getCompat as getCompletionsCompat } from "../api/openai-completions/compat.ts";
 import { getCompat as getResponsesCompat } from "../api/openai-responses/compat.ts";
 import type { Api, Model, ModelThinkingLevel, ProviderEnv } from "../types.ts";
-import { servesNonAnthropicUpstream } from "../utils/provider-profile.ts";
 import { resolveModelThinking, thinkingControl, type ThinkingControl } from "./thinking.ts";
 
 export type { ThinkingControl } from "./thinking.ts";
 
 /**
  * How a prompt prefix is cached: `markers` are Anthropic-style breakpoints with 5-minute and 1-hour tiers, `key` is a
- * routing key with provider-managed retention, `explicit-breakpoint` is OpenAI's explicit cache mode (on Azure, a
- * deployment that opted in with `compat.supportsExplicitPromptCacheMode`, or GPT-6 Astra's 30m instruction breakpoints
- * beside a routing key), `implicit` is provider-managed caching with nothing
- * to send, `none` caches nothing.
+ * routing key (`prompt_cache_key` or a session routing header) with provider-managed retention, `explicit-breakpoint`
+ * is OpenAI's explicit cache mode (on Azure, a deployment that opted in with `compat.supportsExplicitPromptCacheMode`,
+ * or GPT-6 Astra's 30m instruction breakpoints beside a routing key), `implicit` is provider-managed caching with
+ * nothing to send, `none` caches nothing (a local runner, a model with `promptCache: false`, an API without a profile).
+ * The mechanism is the model's cache profile's (`resolveCacheProfile`).
  */
 export type CacheMechanism = "markers" | "key" | "explicit-breakpoint" | "implicit" | "none";
 
@@ -55,7 +49,10 @@ export interface ModelCapabilities {
 		 * at the short lifetime: OpenAI explicit mode keeps the request TTL, which covers the history, at 30 minutes.
 		 */
 		longInstructionsOnly?: true;
-		/** Chat Completions only: when the request carries `prompt_cache_key`. Absent where the adapter decides otherwise. */
+		/**
+		 * Chat Completions only: when the request carries `prompt_cache_key`, also on an `implicit` host, where only long
+		 * retention adds it. Absent where the adapter decides otherwise.
+		 */
 		key?: PromptCacheKeyRule;
 	};
 }
@@ -86,9 +83,12 @@ export function resolveModelCapabilities(model: Model<Api>, env?: ProviderEnv): 
 }
 
 function cacheCapability(model: Model<Api>, env?: ProviderEnv): ModelCapabilities["cache"] {
-	const mechanism = cacheMechanism(model, env);
+	const profile = resolveCacheProfile(model, env);
+	const mechanism = profile.mechanism;
+	// Nothing is cached, so there is no lifetime to plan with, whatever the model declares.
+	if (mechanism === "none") return { mechanism, lifetimes: {} };
 	// The long tier exists only where the adapter sends it (resolved compat); a declared lifetime sets its length.
-	const declared = model.promptCache ?? {};
+	const declared = model.promptCache || {};
 	const long = supportsLongRetention(model);
 	const tiers = (short: number | undefined, longDefault: number | undefined) => ({
 		...(short !== undefined ? { short } : {}),
@@ -117,12 +117,13 @@ function cacheCapability(model: Model<Api>, env?: ProviderEnv): ModelCapabilitie
 			// Azure breakpoints take no `ttl`, so its request TTL (the history's) carries the long tier there.
 			...(model.api === "azure-openai-responses" || !long ? {} : { longInstructionsOnly: true as const }),
 		};
-	if (mechanism === "key" && model.api === "openai-responses") return { mechanism, ...extended(declared.short) };
-	if (model.api === "openai-completions" && mechanism === "key")
+	if (mechanism === "key" && (model.api === "openai-responses" || model.api === "openresponses"))
+		return { mechanism, ...extended(declared.short) };
+	if (model.api === "openai-completions" && (mechanism === "key" || mechanism === "implicit"))
 		return {
 			mechanism,
 			lifetimes: tiers(declared.short, declared.long),
-			key: completionsCacheProfile(model as Model<"openai-completions">).key,
+			key: profile.key,
 		};
 	return { mechanism, lifetimes: tiers(declared.short, declared.long) };
 }
@@ -133,6 +134,7 @@ function cacheCapability(model: Model<Api>, env?: ProviderEnv): ModelCapabilitie
  */
 const REPLAY_STABLE_APIS: ReadonlySet<Api> = new Set<Api>([
 	"openai-responses",
+	"openresponses",
 	"azure-openai-responses",
 	"openai-completions",
 	"mistral-conversations",
@@ -157,42 +159,13 @@ export function replaysWithReasoningUnchanged(model: Model<Api>): boolean {
 	return REPLAY_STABLE_APIS.has(model.api);
 }
 
-function cacheMechanism(model: Model<Api>, env?: ProviderEnv): CacheMechanism {
-	switch (model.api) {
-		case "anthropic-messages":
-			return servesNonAnthropicUpstream(model) ? "implicit" : "markers";
-		case "bedrock-converse-stream": {
-			const bedrock = model as Model<"bedrock-converse-stream">;
-			return supportsPromptCaching(bedrock, env) ? "markers" : "implicit";
-		}
-		case "openai-completions":
-			return getCompletionsCompat(model as Model<"openai-completions">).cacheControlFormat === "anthropic"
-				? "markers"
-				: "key";
-		case "openai-responses":
-			return getResponsesCompat(model as Model<"openai-responses">).supportsExplicitPromptCacheMode
-				? "explicit-breakpoint"
-				: "key";
-		case "azure-openai-responses":
-			return azureSupportsExplicitPromptCacheMode(model) || azureSupportsInstructionBreakpoints(model)
-				? "explicit-breakpoint"
-				: "key";
-		case "mistral-conversations":
-			return "key";
-		case "google-generative-ai":
-		case "google-vertex":
-			return "implicit";
-		default:
-			return "none";
-	}
-}
-
 /** Whether the endpoint accepts the long tier; `compat.supportsLongCacheRetention: false` always rules it out. */
 function supportsLongRetention(model: Model<Api>): boolean {
 	switch (model.api) {
 		case "anthropic-messages":
 			return getAnthropicCompat(model as Model<"anthropic-messages">).supportsLongCacheRetention;
 		case "openai-responses":
+		case "openresponses":
 			return getResponsesCompat(model as Model<"openai-responses">).supportsLongCacheRetention;
 		case "openai-completions":
 			return getCompletionsCompat(model as Model<"openai-completions">).supportsLongCacheRetention;

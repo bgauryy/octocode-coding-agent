@@ -5,8 +5,8 @@
  *
  * `servers` maps a name to an `mcp.json` entry plus the fields only a default has: `enabledEnv`, the environment flag
  * that turns it off or on; `enabledByDefault`, false for a server the user turns on with that flag or a configuration
- * entry; `envDefaults`, launch env values added only when the user's own environment leaves that variable unset; and
- * `instructionsOnDemand` (`McpServerPreset.instructionsOnDemand`). Servers register in the file's order as
+ * entry; and `envDefaults`, launch env values added only when the user's own environment leaves that variable unset.
+ * Servers register in the file's order as
  * `scope: "default"` entries, which a user or project entry of the same name replaces; a saved switch (`/harness`,
  * `/settings`) is a control-only override and wins over both.
  *
@@ -92,14 +92,12 @@ export function serverPreset(
 	defaultActive = true,
 ): McpServerPreset {
 	if (!isRecord(entry)) throw new Error(`default MCP server "${name}" must be an object`);
-	const { enabledEnv, enabledByDefault, envDefaults, instructionsOnDemand, ...rest } = entry;
+	const { enabledEnv, enabledByDefault, envDefaults, ...rest } = entry;
 	const fail = (problem: string) => new Error(`default MCP server "${name}": ${problem}`);
 	if (enabledEnv !== undefined && typeof enabledEnv !== "string") throw fail("enabledEnv must be a string");
 	if (enabledByDefault !== undefined && typeof enabledByDefault !== "boolean")
 		throw fail("enabledByDefault must be true or false");
 	if (envDefaults !== undefined && !isStringRecord(envDefaults)) throw fail("envDefaults must map names to strings");
-	if (instructionsOnDemand !== undefined && typeof instructionsOnDemand !== "boolean")
-		throw fail("instructionsOnDemand must be a boolean");
 	const launchEnv = { ...unsetIn(env, envDefaults), ...(isRecord(rest.env) ? rest.env : {}) };
 	const byDefault = enabledByDefault !== false;
 	const gated = enabledEnv !== undefined || enabledByDefault !== undefined;
@@ -110,7 +108,7 @@ export function serverPreset(
 		...(defaultActive ? {} : { defaultActive: false }),
 	});
 	if (typeof config === "string") throw fail(config);
-	return { name, config, ...(instructionsOnDemand ? { instructionsOnDemand } : {}) };
+	return { name, config };
 }
 
 /** The defaults whose variable `env` leaves unset: a value the user set reaches the server unchanged. */

@@ -5,7 +5,8 @@ use crate::cancellation::Cancellation;
 use futures_util::StreamExt;
 use octocode_core_contracts::events::AssistantDelta;
 use octocode_core_contracts::messages::{
-    AgentMessage, ModelEndpointConfig, ProviderWireApi, TokenUsage, ToolCall, ToolDeclaration,
+    AgentMessage, ContentBlock, ModelEndpointConfig, ProviderWireApi, Role, TokenUsage, ToolCall,
+    ToolDeclaration,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -46,6 +47,55 @@ fn parse_retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
     Some(Duration::from_secs(secs.min(300)))
 }
 
+/// One message as the text-only provider bodies send it. Blocks Rust does not read (images, documents, unknown
+/// types) are skipped as text-only content always was; roles with no wire turn (system, summaries) are skipped.
+enum WireTurn {
+    User {
+        content: String,
+    },
+    Assistant {
+        text: String,
+        tool_calls: Vec<ToolCall>,
+    },
+    ToolResult {
+        tool_call_id: String,
+        tool_name: String,
+        content: String,
+        is_error: bool,
+    },
+}
+
+fn wire_turns(messages: &[AgentMessage]) -> Vec<WireTurn> {
+    messages
+        .iter()
+        .filter_map(|msg| match msg.role {
+            Role::User | Role::Custom => {
+                let content = msg.text();
+                let only_unread_blocks = content.is_empty()
+                    && msg
+                        .blocks()
+                        .iter()
+                        .any(|block| !matches!(block, ContentBlock::Text(_)));
+                (!only_unread_blocks).then_some(WireTurn::User { content })
+            }
+            Role::Assistant => Some(WireTurn::Assistant {
+                text: msg.text(),
+                tool_calls: msg.tool_calls(),
+            }),
+            Role::ToolResult => Some(WireTurn::ToolResult {
+                tool_call_id: msg.tool_call_id.clone().unwrap_or_default(),
+                tool_name: msg
+                    .tool_name
+                    .clone()
+                    .unwrap_or_else(|| "unknown".to_owned()),
+                content: msg.text(),
+                is_error: msg.is_error == Some(true),
+            }),
+            Role::System | Role::Other(_) => None,
+        })
+        .collect()
+}
+
 fn build_openai_completions_body(
     endpoint: &ModelEndpointConfig,
     system_prompt: &str,
@@ -56,14 +106,12 @@ fn build_openai_completions_body(
     if !system_prompt.is_empty() {
         wire.push(json!({ "role": "system", "content": system_prompt }));
     }
-    for msg in messages {
+    for msg in &wire_turns(messages) {
         match msg {
-            AgentMessage::User { content, .. } => {
+            WireTurn::User { content } => {
                 wire.push(json!({ "role": "user", "content": content }));
             }
-            AgentMessage::Assistant {
-                text, tool_calls, ..
-            } => {
+            WireTurn::Assistant { text, tool_calls } => {
                 if tool_calls.is_empty() {
                     wire.push(json!({ "role": "assistant", "content": text }));
                 } else {
@@ -84,7 +132,7 @@ fn build_openai_completions_body(
                     }));
                 }
             }
-            AgentMessage::ToolResult {
+            WireTurn::ToolResult {
                 tool_call_id,
                 content,
                 ..
@@ -139,18 +187,16 @@ fn build_openai_responses_body(
     tools: &[ToolDeclaration],
 ) -> Value {
     let mut input = Vec::with_capacity(messages.len());
-    for msg in messages {
+    for msg in &wire_turns(messages) {
         match msg {
-            AgentMessage::User { content, .. } => {
+            WireTurn::User { content } => {
                 input.push(json!({
                     "type": "message",
                     "role": "user",
                     "content": [{ "type": "input_text", "text": content }],
                 }));
             }
-            AgentMessage::Assistant {
-                text, tool_calls, ..
-            } => {
+            WireTurn::Assistant { text, tool_calls } => {
                 if !text.is_empty() {
                     input.push(json!({
                         "type": "message",
@@ -167,7 +213,7 @@ fn build_openai_responses_body(
                     }));
                 }
             }
-            AgentMessage::ToolResult {
+            WireTurn::ToolResult {
                 tool_call_id,
                 content,
                 ..
@@ -219,17 +265,15 @@ fn build_anthropic_body(
     tools: &[ToolDeclaration],
 ) -> Value {
     let mut wire: Vec<Value> = Vec::new();
-    for msg in messages {
+    for msg in &wire_turns(messages) {
         match msg {
-            AgentMessage::User { content, .. } => {
+            WireTurn::User { content } => {
                 wire.push(json!({
                     "role": "user",
                     "content": [{ "type": "text", "text": content }],
                 }));
             }
-            AgentMessage::Assistant {
-                text, tool_calls, ..
-            } => {
+            WireTurn::Assistant { text, tool_calls } => {
                 let mut blocks = Vec::new();
                 if !text.is_empty() {
                     blocks.push(json!({ "type": "text", "text": text }));
@@ -244,7 +288,7 @@ fn build_anthropic_body(
                 }
                 wire.push(json!({ "role": "assistant", "content": blocks }));
             }
-            AgentMessage::ToolResult {
+            WireTurn::ToolResult {
                 tool_call_id,
                 content,
                 is_error,
@@ -309,17 +353,15 @@ fn build_gemini_body(
     tools: &[ToolDeclaration],
 ) -> Value {
     let mut contents: Vec<Value> = Vec::new();
-    for msg in messages {
+    for msg in &wire_turns(messages) {
         match msg {
-            AgentMessage::User { content, .. } => {
+            WireTurn::User { content } => {
                 contents.push(json!({
                     "role": "user",
                     "parts": [{ "text": content }],
                 }));
             }
-            AgentMessage::Assistant {
-                text, tool_calls, ..
-            } => {
+            WireTurn::Assistant { text, tool_calls } => {
                 let mut parts = Vec::new();
                 if !text.is_empty() {
                     parts.push(json!({ "text": text }));
@@ -331,7 +373,7 @@ fn build_gemini_body(
                 }
                 contents.push(json!({ "role": "model", "parts": parts }));
             }
-            AgentMessage::ToolResult {
+            WireTurn::ToolResult {
                 tool_name, content, ..
             } => {
                 contents.push(json!({
@@ -960,5 +1002,80 @@ fn apply_sse_event(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture(name: &str) -> AgentMessage {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../octocode-core-contracts/fixtures/messages")
+            .join(format!("{name}.ndjson"));
+        let raw = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{name}: {e}"));
+        serde_json::from_str(raw.lines().next().unwrap_or("{}"))
+            .unwrap_or_else(|e| panic!("{name}: {e}"))
+    }
+
+    fn endpoint() -> ModelEndpointConfig {
+        ModelEndpointConfig {
+            api: ProviderWireApi::AnthropicMessages,
+            url: "http://x".to_owned(),
+            model: "m".to_owned(),
+            provider: "p".to_owned(),
+            headers: BTreeMap::new(),
+            max_tokens: None,
+            temperature: None,
+            prompt_cache_key: None,
+            cache_retention: None,
+        }
+    }
+
+    #[test]
+    fn typescript_history_reaches_the_bodies_as_text_and_tool_calls_only() {
+        let history = vec![
+            fixture("system"),
+            fixture("user"),
+            fixture("assistant"),
+            fixture("tool-result"),
+            fixture("custom"),
+        ];
+        let body = build_anthropic_body(&endpoint(), "sys", &history, &[]);
+        let wire = body["messages"].as_array().cloned().unwrap_or_default();
+        // user text (image skipped), assistant text + two calls (thinking skipped), tool result, custom as user text.
+        assert_eq!(wire.len(), 4);
+        assert_eq!(
+            wire[0]["content"],
+            json!([{ "type": "text", "text": "What does this screenshot show?" }])
+        );
+        let assistant = wire[1]["content"].as_array().cloned().unwrap_or_default();
+        assert_eq!(
+            assistant
+                .iter()
+                .map(|b| b["type"].clone())
+                .collect::<Vec<_>>(),
+            [json!("text"), json!("tool_use"), json!("tool_use")]
+        );
+        assert_eq!(wire[2]["content"][0]["tool_use_id"], "toolu_01");
+        assert_eq!(wire[2]["content"][0]["content"], "fn main() {}");
+
+        let completions = build_openai_completions_body(&endpoint(), "sys", &history, &[]);
+        let roles: Vec<String> = completions["messages"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .iter()
+            .map(|m| m["role"].as_str().unwrap_or_default().to_owned())
+            .collect();
+        assert_eq!(roles, ["system", "user", "assistant", "tool", "user"]);
+
+        let image_only: AgentMessage = serde_json::from_value(json!({
+            "role": "user",
+            "content": [{ "type": "image", "data": "AA", "mimeType": "image/png" }],
+        }))
+        .unwrap_or_else(|e| panic!("{e}"));
+        let body = build_gemini_body(&endpoint(), "", &[image_only], &[]);
+        assert_eq!(body["contents"], json!([]));
     }
 }

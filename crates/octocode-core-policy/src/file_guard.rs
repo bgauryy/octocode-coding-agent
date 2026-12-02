@@ -386,6 +386,37 @@ impl FileGuard {
         let real = canonicalize_tool_path(&self.cwd, path);
         self.seen.remove(&real);
         self.changed.remove(&real);
+        self.reread.remove(&real);
+    }
+
+    /// Record an atomic move/rename (`*** Move to:`) from `source` to `dest`, updating `FileGuard` state for both paths.
+    pub fn record_move(
+        &mut self,
+        source: &Path,
+        dest: &Path,
+        known: Option<KnownContent>,
+        line_delta: Option<isize>,
+    ) {
+        let real_src = canonicalize_tool_path(&self.cwd, source);
+        let real_dest = canonicalize_tool_path(&self.cwd, dest);
+        if real_src == real_dest {
+            self.record_edit(&real_dest, known, line_delta);
+            return;
+        }
+        let prev = self.seen.get(&real_src).cloned();
+        self.forget(&real_src);
+        self.record_read(&real_dest, known, false, None);
+        if let Some(before) = prev
+            && before.partial
+            && let Some(now) = self.seen.get_mut(&real_dest)
+        {
+            now.partial = true;
+            now.lines = if line_delta == Some(0) {
+                before.lines
+            } else {
+                Vec::new()
+            };
+        }
     }
 
     /// Require a fresh read after context compaction dropped the prior read.

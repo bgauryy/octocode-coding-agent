@@ -1,0 +1,2 @@
+{"type":"host_reply","callId":"c-3","ok":false,"error":{"message":"tool not registered: read","kind":"unknown_tool"}}
+{"type":"host_reply","callId":"c-7","ok":false,"error":{"message":"aborted"}}

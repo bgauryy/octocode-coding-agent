@@ -119,6 +119,7 @@ async function executeToolCallsSequential(
 				signal,
 				emitToolExecutionUpdate(toolCall, emit),
 				config.onListenerError,
+				config.onAbandonedTools,
 			);
 			finalized = await finalizeExecutedToolCall(
 				currentContext,
@@ -183,8 +184,7 @@ async function executeToolCallsParallel(
 			});
 
 			if (signal?.aborted) {
-				const abandoned = abandonUnconsumedEarly(signal.reason ?? new Error("Operation aborted"));
-				if (abandoned.length > 0) config.onAbandonedTools?.(allEnded(abandoned));
+				reportAbandoned(config, abandonUnconsumedEarly(signal.reason ?? new Error("Operation aborted")));
 				const finalized: AgentToolCallOutcome = {
 					toolCall,
 					result: createErrorToolResult("Operation aborted"),
@@ -210,10 +210,12 @@ async function executeToolCallsParallel(
 				await emitToolExecutionEnd(finalized, emit);
 				finalizedCalls.push(finalized);
 				if (signal?.aborted || halted) {
-					const abandoned = abandonUnconsumedEarly(
-						halted ? new Error("Tool batch halted") : (signal?.reason ?? new Error("Operation aborted")),
+					reportAbandoned(
+						config,
+						abandonUnconsumedEarly(
+							halted ? new Error("Tool batch halted") : (signal?.reason ?? new Error("Operation aborted")),
+						),
 					);
-					if (abandoned.length > 0) config.onAbandonedTools?.(allEnded(abandoned));
 					finalizedCalls.push(...(await skipRemainingToolCalls(toolCalls.slice(index + 1), emit)));
 					break;
 				}
@@ -243,8 +245,7 @@ async function executeToolCallsParallel(
 					}),
 				);
 				if (signal?.aborted) {
-					const abandoned = abandonUnconsumedEarly(signal.reason ?? new Error("Operation aborted"));
-					if (abandoned.length > 0) config.onAbandonedTools?.(allEnded(abandoned));
+					reportAbandoned(config, abandonUnconsumedEarly(signal.reason ?? new Error("Operation aborted")));
 					finalizedCalls.push(...(await skipRemainingToolCalls(toolCalls.slice(index + 1), emit)));
 					break;
 				}
@@ -258,8 +259,7 @@ async function executeToolCallsParallel(
 				),
 			);
 			if (signal?.aborted) {
-				const abandoned = abandonUnconsumedEarly(signal.reason ?? new Error("Operation aborted"));
-				if (abandoned.length > 0) config.onAbandonedTools?.(allEnded(abandoned));
+				reportAbandoned(config, abandonUnconsumedEarly(signal.reason ?? new Error("Operation aborted")));
 				finalizedCalls.push(...(await skipRemainingToolCalls(toolCalls.slice(index + 1), emit)));
 				break;
 			}
@@ -270,7 +270,10 @@ async function executeToolCallsParallel(
 	} catch (error) {
 		const abandoned = abandonUnconsumedEarly(error);
 		const pending = [...finalizedCalls.map(async (entry) => entry), ...abandoned];
-		if (pending.length > 0) config.onAbandonedTools?.(allEnded(pending));
+		if (pending.length > 0) {
+			const settled = allEnded(pending);
+			config.onAbandonedTools?.(settled);
+		}
 		throw error;
 	}
 	const messages: ToolResultMessage[] = [];
@@ -287,9 +290,22 @@ async function executeToolCallsParallel(
 	};
 }
 
+function reportAbandoned(config: AgentLoopConfig, calls: readonly Promise<unknown>[]): void {
+	if (calls.length === 0) return;
+	const settled = allEnded(calls);
+	config.onAbandonedTools?.(settled);
+}
+
 /** Resolves once every call has ended, however it ended. */
-async function allEnded(calls: readonly Promise<unknown>[]): Promise<void> {
-	await Promise.allSettled(calls);
+function allEnded(calls: readonly Promise<unknown>[]): Promise<void> {
+	return Promise.all(
+		calls.map((call) =>
+			call.then(
+				() => undefined,
+				() => undefined,
+			),
+		),
+	).then(() => undefined);
 }
 
 /** Execute and finalize one prepared call, emitting its end; a call reached after an abort reports "Operation aborted". */
@@ -317,6 +333,7 @@ async function runPreparedToolCall(
 		signal,
 		emitToolExecutionUpdate(toolCall, emit),
 		config.onListenerError,
+		config.onAbandonedTools,
 	);
 	const finalized = await finalizeExecutedToolCall(
 		currentContext,

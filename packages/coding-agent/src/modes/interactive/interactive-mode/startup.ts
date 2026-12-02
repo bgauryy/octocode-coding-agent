@@ -30,6 +30,7 @@ import { cancelStartupSubmit, dispatchStartupSubmit } from "./command-dispatch.t
 import { submitPrompt } from "./refused-input.ts";
 import { announceReloadErrors } from "./reload-notice.ts";
 import { checkTmuxKeyboardSetup } from "./startup-checks.ts";
+import { reportStartupDiagnostics, reportStartupWarning } from "./warning-summary.ts";
 import { withStartupCleanup } from "./startup-cleanup.ts";
 
 /** Interactive-mode members used by startup and the main loop. */
@@ -318,22 +319,14 @@ export async function run(host: StartupHost): Promise<void> {
 		});
 
 	void checkTmuxKeyboardSetup().then((warning) => {
-		if (warning) {
-			host.showWarning(warning);
-		}
+		if (warning) reportStartupWarning("terminal:tmux", "terminal", warning);
 	});
 
 	const { startupDiagnostics, modelFallbackMessage, initialMessage, initialImages, initialMessages } = host.options;
 
-	for (const diagnostic of startupDiagnostics ?? []) {
-		if (diagnostic.type === "error") {
-			host.showError(diagnostic.message);
-		} else if (diagnostic.type === "warning") {
-			host.showWarning(diagnostic.message);
-		} else {
-			host.showStatus(diagnostic.message);
-		}
-	}
+	// A startup problem is a registry entry: the startup summary names it in place (it is drawn on a quiet start too)
+	// and /warnings lists it.
+	reportStartupDiagnostics(startupDiagnostics ?? [], (message) => host.showStatus(message));
 
 	const modelsJsonError = host.session.modelRuntime.getError();
 	if (modelsJsonError) {
@@ -343,15 +336,17 @@ export async function run(host: StartupHost): Promise<void> {
 
 	// With no usable model, /providers opens on + Provider in place of the warning (below).
 	const hasModel = Boolean(host.session.model);
-	if (modelFallbackMessage && hasModel) {
-		host.showWarning(modelFallbackMessage);
-	}
+	if (modelFallbackMessage && hasModel)
+		reportStartupWarning("routing:saved-default", "routing", modelFallbackMessage, "/providers");
 
 	const crash = takeUnnotifiedCrash();
 	if (crash) {
 		const when = new Date(crash.timestamp).toLocaleString();
-		host.showWarning(
+		reportStartupWarning(
+			"crash:last",
+			"crash",
 			`${APP_NAME} crashed on ${when} (${crash.message}). Run /bug to report it; the crash details are attached automatically.`,
+			"/bug",
 		);
 	}
 

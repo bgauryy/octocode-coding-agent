@@ -1,0 +1,2 @@
+{"type":"host_chunk","callId":"c-4","payload":{"partial":{"content":[{"type":"text","text":"file1\n"}],"isError":false}}}
+{"type":"host_chunk","callId":"c-4","payload":{"partial":{"content":[{"type":"text","text":"scanning","providerMeta":{"cached":true}}],"isError":false,"progress":{"progress":3,"total":10,"message":"scanning"}}}}

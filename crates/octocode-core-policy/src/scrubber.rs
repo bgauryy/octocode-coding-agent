@@ -4,6 +4,14 @@ use regex::Regex;
 use serde_json::Value;
 use std::sync::LazyLock;
 
+const MAX_SCRUB_DEPTH: usize = 256;
+
+const UNTOUCHED_KEYS: &[&str] = &["requestTrace", "systemMessage", "systemBase", "$ref"];
+
+fn is_signature_key(key: &str) -> bool {
+    key.len() >= 9 && key.to_ascii_lowercase().ends_with("signature")
+}
+
 static SECRET_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     let raw = [
         r"sk-ant-[A-Za-z0-9_-]{16,}",
@@ -37,19 +45,51 @@ pub fn scrub_secrets(input: &str) -> String {
     current
 }
 
-/// Recursively scrub string fields inside a JSON value without mutating non-secret structure.
-#[must_use]
-pub fn scrub_json_value(value: &Value) -> Value {
+fn scrub_json_value_at(value: &Value, depth: usize) -> Value {
+    if depth > MAX_SCRUB_DEPTH {
+        return Value::String("[MAX_JSON_DEPTH_EXCEEDED]".to_owned());
+    }
     match value {
         Value::String(s) => Value::String(scrub_secrets(s)),
-        Value::Array(items) => Value::Array(items.iter().map(scrub_json_value).collect()),
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|item| scrub_json_value_at(item, depth.saturating_add(1)))
+                .collect(),
+        ),
         Value::Object(map) => {
+            if map.get("role").and_then(Value::as_str) == Some("system")
+                || map.get("type").and_then(Value::as_str) == Some("image")
+            {
+                return value.clone();
+            }
+            if map.get("type").and_then(Value::as_str) == Some("message")
+                && map
+                    .get("message")
+                    .and_then(|m| m.get("role"))
+                    .and_then(Value::as_str)
+                    == Some("system")
+            {
+                return value.clone();
+            }
             let mut out = serde_json::Map::with_capacity(map.len());
             for (k, v) in map {
-                out.insert(k.clone(), scrub_json_value(v));
+                if UNTOUCHED_KEYS.contains(&k.as_str()) || is_signature_key(k) {
+                    out.insert(k.clone(), v.clone());
+                } else {
+                    out.insert(k.clone(), scrub_json_value_at(v, depth.saturating_add(1)));
+                }
             }
             Value::Object(out)
         }
         other => other.clone(),
     }
+}
+
+/// Recursively scrub string fields inside a JSON value without mutating non-secret structure,
+/// honoring `codec-redact.ts` exemptions (`role == "system"`, `type == "image"`, `UNTOUCHED_KEYS`,
+/// and `*Signature` keys).
+#[must_use]
+pub fn scrub_json_value(value: &Value) -> Value {
+    scrub_json_value_at(value, 1)
 }

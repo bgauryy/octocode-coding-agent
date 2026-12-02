@@ -54,7 +54,7 @@ A still screen writes nothing: marks that no longer move stop requesting repaint
 
 ### One running idiom
 
-Running work looks one way: the braille spinner (one cell, `accent`) on the main working line, and a shimmer on its label. Nothing else on screen spins: tool rows, agent rows and thinking blocks are still, and the waiting line draws the spinner only while it stands in for the working line. Every spinner reads its frame from the one animation clock, a new frame every 100 ms, so the terminal tab's and the working line's never drift apart.
+Running work looks one way: the braille spinner (one cell, walking the brand ramp from `brandStart` through `brandMid` to `brandEnd`, or `accent` when the theme has no concrete colours) on the main working line, and a shimmer on its label when the working line has its own row (not when it sits in the editor border). Nothing else on screen spins: tool rows, agent rows and thinking blocks are still, and the waiting line draws the spinner only while it stands in for the working line. Every spinner reads its frame from the one animation clock, a new frame every 200 ms, so the terminal tab's and the working line's never drift apart.
 
 - The working spinner stays hidden for its first 200 ms, so a short run never flashes one; its cell stays blank so the label does not shift when it appears.
 - Every shimmer shares one epoch (the animation clock's time), so labels sweep in step. A band runs from the terminal's default foreground dimmed toward its background at rest up to the full foreground at its center; with 16 colors, where there is nothing to mix, the band is bold on dim text. With no color, a shimmer is plain text.
@@ -84,14 +84,14 @@ Every theme meets WCAG contrast against the backgrounds its text can land on (bl
 
 Every transcript tool row (bash, file, MCP, Agent cards and background reports), the agents panel and `/agents`, the footer's agent and work rows, and the `+N more` counts draw one light in place of the outcome marks above. A light is one still cell, a circle whose shape is the state, so it reads without color; it never moves.
 
-| State                    | Light | Light color | Reads as                |
-| ------------------------ | ----- | ----------- | ----------------------- |
+| State                    | Light | Light color | Reads as                                 |
+| ------------------------ | ----- | ----------- | ---------------------------------------- |
 | `running`                | `⏺`   | `success`   | Full: working; its green steps up a ramp |
-| `waiting`                | `◐`   | `warning`   | Half: needs you         |
-| `done`                   | `◉`   | `success`   | Ringed dot: finished    |
-| `failed`                 | `⊗`   | `error`     | Crossed: ended in error |
-| `stopped`                | `⊘`   | `error`     | Barred: interrupted     |
-| `pending` (idle, queued) | `○`   | `dim`       | Empty: nothing runs     |
+| `waiting`                | `◐`   | `warning`   | Half: needs you                          |
+| `done`                   | `◉`   | `success`   | Ringed dot: finished                     |
+| `failed`                 | `⊗`   | `error`     | Crossed: ended in error                  |
+| `stopped`                | `⊘`   | `error`     | Barred: interrupted                      |
+| `pending` (idle, queued) | `○`   | `dim`       | Empty: nothing runs                      |
 
 Each state has this one glyph, with and without color (`NO_COLOR` drops only the color); no two states share one. Green means alive or done: a running light steps along a brighter-green ramp, a finished one rests in settled green. An idle agent or session is the `pending` state: nothing runs until it gets work. The `+N more` row counts hidden agents with the same lights. In `/web` a running mark is an arc turning on a faint ring, and a full dot under reduced motion.
 
@@ -147,7 +147,7 @@ Two text separators are fixed:
 - Items on one line are separated by `·` (`key verb · key verb`), drawn in `dim`.
 - A cut line ends in `…`, never `...`.
 
-Spinners use braille frames by default; terminals that draw braille too narrow use quarter-circle frames.
+Spinners use braille frames by default; a locale that is not UTF-8 gets the ASCII frames `|`, `/`, `-` and `\`.
 
 ## Spacing
 

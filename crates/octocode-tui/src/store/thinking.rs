@@ -1,0 +1,187 @@
+//! How long each thinking block took: the reducer times a block while its message streams, and the thinking cell
+//! reads the total for its header (`Thought for 4s`). After `observeThinking` / `thinkingMs` in
+//! `assistant-message.ts`.
+//!
+//! A block is timed only when it is first seen streaming: one first seen complete (a snapshot after a resume) has no
+//! time. The table keeps the newest `MAX_SPANS` blocks.
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::OnceLock;
+use std::time::Instant;
+
+use crate::protocol::{Asset, ContentBlock, Message, MessageStatus};
+
+/// `MIN_SHOWN_MS`: reasoning shorter than this leaves its time out.
+pub const MIN_SHOWN_MS: f64 = 1_000.0;
+/// `MAX_SPANS`.
+pub const MAX_SPANS: usize = 500;
+
+/// One timed thinking block: when it began, when its text last grew, and when the next block appeared.
+#[derive(Debug, Clone, Copy, Default)]
+struct Timing {
+    chars: usize,
+    first: Option<f64>,
+    last: Option<f64>,
+    end: Option<f64>,
+}
+
+/// The timings of the thinking blocks seen so far, by block id, oldest first in `order`.
+#[derive(Debug, Clone, Default)]
+pub struct ThinkingSpans {
+    by_id: HashMap<String, Timing>,
+    order: VecDeque<String>,
+}
+
+impl ThinkingSpans {
+    /// Notes that block `id` has `chars` of text at `now_ms`. Only a block first seen while `streaming` is timed;
+    /// `followed` is true once another block follows it (`observeThinking`).
+    pub fn observe(
+        &mut self,
+        id: &str,
+        chars: usize,
+        followed: bool,
+        now_ms: f64,
+        streaming: bool,
+    ) {
+        if !self.by_id.contains_key(id) {
+            let span = Timing {
+                chars: 0,
+                first: streaming.then_some(now_ms),
+                last: streaming.then_some(now_ms),
+                end: None,
+            };
+            self.by_id.insert(id.to_string(), span);
+            self.order.push_back(id.to_string());
+            if self.order.len() > MAX_SPANS
+                && let Some(oldest) = self.order.pop_front()
+            {
+                self.by_id.remove(&oldest);
+            }
+        }
+        if let Some(span) = self.by_id.get_mut(id) {
+            if chars > span.chars && span.first.is_some() {
+                span.last = Some(now_ms);
+            }
+            span.chars = chars;
+            if followed && span.end.is_none() && span.last.is_some() {
+                span.end = Some(now_ms);
+            }
+        }
+    }
+
+    /// Observes every thinking block of `message` at `now` (`updateMessage` calls `observeThinking` on each
+    /// update). The reducer calls it for every message it receives, so a reply that streams off screen is still
+    /// timed.
+    pub fn observe_message(&mut self, message: &Message, now: Instant) {
+        let Some(content) = &message.content else {
+            return;
+        };
+        let streaming = message.status == Some(MessageStatus::Streaming) || !message.complete;
+        let now_ms = clock_ms(now);
+        for (index, block) in content.iter().enumerate() {
+            if let ContentBlock::Thinking(thought) = block {
+                let chars = block_chars(&thought.text, thought.full.as_ref());
+                self.observe(
+                    &thought.id,
+                    chars,
+                    index + 1 < content.len(),
+                    now_ms,
+                    streaming,
+                );
+            }
+        }
+    }
+
+    /// How long a run of blocks took, or `None` when unknown (resumed) or under a second (`thinkingMs`).
+    pub fn total_ms(&self, ids: &[&str]) -> Option<f64> {
+        let total = ids
+            .iter()
+            .filter_map(|id| self.by_id.get(*id))
+            .filter_map(|span| {
+                let first = span.first?;
+                Some(span.end.or(span.last).unwrap_or(first) - first)
+            })
+            .sum::<f64>();
+        (total >= MIN_SHOWN_MS).then_some(total)
+    }
+
+    /// Forgets every block (the session was replaced).
+    pub fn clear(&mut self) {
+        self.by_id.clear();
+        self.order.clear();
+    }
+}
+
+/// The span clock: monotonic milliseconds since the first reading.
+fn clock_ms(now: Instant) -> f64 {
+    static EPOCH: OnceLock<Instant> = OnceLock::new();
+    let epoch = *EPOCH.get_or_init(Instant::now);
+    now.saturating_duration_since(epoch).as_secs_f64() * 1_000.0
+}
+
+/// The growth measure of a block: its asset size when the preview is shortened, else its trimmed text length.
+fn block_chars(text: &str, full: Option<&Asset>) -> usize {
+    full.map_or_else(
+        || text.trim().len(),
+        |asset| usize::try_from(asset.size).unwrap_or(usize::MAX),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    #[test]
+    fn times_a_block_first_seen_streaming_and_omits_short_ones() {
+        let mut spans = ThinkingSpans::default();
+        spans.observe("t-time-a", 0, false, 1_000.0, true);
+        spans.observe("t-time-a", 40, false, 2_000.0, true);
+        spans.observe("t-time-a", 40, true, 5_500.0, false);
+        assert_eq!(spans.total_ms(&["t-time-a"]), Some(4_500.0));
+        spans.observe("t-time-b", 10, false, 1_000.0, true);
+        spans.observe("t-time-b", 20, true, 1_400.0, true);
+        assert_eq!(spans.total_ms(&["t-time-b"]), None);
+        // Seen complete (resume): no time.
+        spans.observe("t-time-c", 99, false, 10.0, false);
+        spans.observe("t-time-c", 99, true, 90_000.0, false);
+        assert_eq!(spans.total_ms(&["t-time-c"]), None);
+    }
+
+    #[test]
+    fn the_store_observation_times_a_run_that_is_never_laid_out() {
+        let mut spans = ThinkingSpans::default();
+        let start = Instant::now();
+        let streaming: Message = serde_json::from_value(serde_json::json!({
+            "id": "m-off", "role": "assistant", "text": "", "complete": false, "status": "streaming",
+            "content": [{"type": "thinking", "id": "t-off", "text": "a"}]
+        }))
+        .expect("message json");
+        spans.observe_message(&streaming, start);
+        let grown: Message = serde_json::from_value(serde_json::json!({
+            "id": "m-off", "role": "assistant", "text": "", "complete": false, "status": "streaming",
+            "content": [
+                {"type": "thinking", "id": "t-off", "text": "a longer thought"},
+                {"type": "text", "id": "x-off", "text": "answer"}
+            ]
+        }))
+        .expect("message json");
+        spans.observe_message(&grown, start + Duration::from_secs(3));
+        // Seen much later, the run keeps the time it ended at.
+        spans.observe_message(&grown, start + Duration::from_secs(60));
+        let ms = spans.total_ms(&["t-off"]).unwrap_or(0.0);
+        assert!((ms - 3_000.0).abs() < 50.0, "{ms}");
+    }
+
+    #[test]
+    fn span_table_is_bounded() {
+        let mut spans = ThinkingSpans::default();
+        for index in 0..(MAX_SPANS + 20) {
+            spans.observe(&format!("t-cap-{index}"), 1, false, 0.0, true);
+        }
+        assert!(spans.by_id.len() <= MAX_SPANS);
+        spans.clear();
+        assert!(spans.by_id.is_empty() && spans.order.is_empty());
+    }
+}

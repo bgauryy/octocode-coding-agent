@@ -1,0 +1,2 @@
+{"type":"host_reply","callId":"c-1","ok":true,"payload":{"ping":[1,2,3]}}
+{"type":"host_reply","callId":"c-2","ok":true,"payload":null}

@@ -209,7 +209,7 @@ describe("Anthropic models audit fixes", () => {
 		});
 
 		it("applies Fable/Mythos off:null and Opus/Haiku 5.5 defaultEffort in withClaudeThinkingCapabilities", () => {
-			const copilotFable = withClaudeThinkingCapabilities({
+			const copilotFable = withClaudeThinkingCapabilities<Model<"anthropic-messages">>({
 				id: "claude-fable-5.2",
 				name: "Claude Fable 5.2",
 				api: "anthropic-messages" as const,
@@ -224,7 +224,7 @@ describe("Anthropic models audit fixes", () => {
 			expect(copilotFable.thinkingLevelMap?.off).toBeNull();
 			expect(copilotFable.thinkingLevelMap?.max).toBe("max");
 
-			const opencodeOpus = withClaudeThinkingCapabilities({
+			const opencodeOpus = withClaudeThinkingCapabilities<Model<"anthropic-messages">>({
 				id: "claude-opus-5-5",
 				name: "Claude Opus 5.5",
 				api: "anthropic-messages" as const,

@@ -1,178 +1,356 @@
-import { execFileSync, spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { existsSync, unlinkSync } from "node:fs";
-import { createServer, type Socket } from "node:net";
-import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import type { ApplicationCommand } from "@octocodeai/octocode-contracts";
-import { getApplicationPort } from "../../core/application/index.ts";
-import type { AgentSessionRuntime } from "../../core/agent-session-runtime.ts";
+/**
+ * The Rust terminal client's host (`crates/octocode-tui/WIRE.md` §3): spawns the client on the inherited fd 3, and
+ * after its `hello` sends `host.meta` and `host.commands`, binds the features in `terminal-client`
+ * mode, opens the application connection with the terminal's origin and sends the startup inputs. It answers the
+ * client's frames until the client exits, then disposes the runtime, or, when the client or the host's own startup
+ * fails, hands the same runtime back for the Node UI with the features torn down as a reload does. On every path the
+ * child is gone, its pipe closed, the open dialogs closed and the runtime's hooks put back before this returns.
+ */
 
-export interface RustTuiOptions {
-	inline?: boolean;
-	themePath?: string;
+import { spawnSync } from "node:child_process";
+import type { TerminalHello } from "@octocodeai/octocode-contracts";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
+import type { AgentSession } from "../../core/agent-session.ts";
+import type { AgentSessionRuntime } from "../../core/agent-session-runtime.ts";
+import { drainDbWriters } from "../../storage/database.ts";
+import type { InteractiveModeOptions } from "../interactive/interactive-mode/types.ts";
+import { formatResumeCommand } from "../interactive/interactive-mode/helpers.ts";
+import { armShutdownDeadline } from "../rpc/shutdown-deadline.ts";
+import { handleTerminationSignals } from "../termination-signals.ts";
+import { Bridge } from "./bridge.ts";
+import { captureClientOutput } from "./console.ts";
+import { wantsImages } from "./meta.ts";
+import { answerFrame } from "./requests.ts";
+import { sendStartupInputs, type StartupInputs, type StartupProgress, unsentInputs } from "./startup-inputs.ts";
+import { startupEnded, submitState } from "./submit.ts";
+import { spawnClient, type SpawnClientOptions, type TerminalClient } from "./transport.ts";
+import { askFolderTrust } from "./trust.ts";
+
+export type { StartupInputs } from "./startup-inputs.ts";
+
+/**
+ * The startup inputs (sent once after the snapshot, as the Node UI sends them) and the folder-trust asker with a way
+ * to ask (`folderTrustAsker(() => appMode, prompt)`), as the Node UI takes them.
+ */
+export interface RustTuiOptions
+	extends StartupInputs, Pick<InteractiveModeOptions, "createFolderTrustAsker" | "verbose"> {
+	/** The client binary, resolved before the UI was chosen (`resolveRustTuiBinary`). */
+	binary: string;
+	/** Where console output goes while the client runs; the agent folder's console log by default. */
+	consoleLogFile?: string;
+	/** A file the client records what it drops to (`--debug-log`); off when unset. */
+	debugLog?: string;
+	/** The client's spawn options (its hello deadline, its environment). */
+	spawn?: SpawnClientOptions;
+	/**
+	 * How long a client may outlive its channel, and then a SIGTERM, before it is stopped harder; by default 5 s after
+	 * the channel closed (it drains input and prints its transcript) and 2 s after a SIGTERM.
+	 */
+	exitGraceMs?: number;
+	/** Ends the process after a termination signal; `process.exit` by default. */
+	exit?: (code: number) => void;
 }
 
-export function resolveRustTuiBinary(): string | undefined {
-	if (process.env.OCTOCODE_RUST_TUI_BIN && existsSync(process.env.OCTOCODE_RUST_TUI_BIN)) {
-		return process.env.OCTOCODE_RUST_TUI_BIN;
+export type RustTuiOutcome =
+	/** The client exited on its own; the runtime is disposed and the resume hint printed. */
+	| { kind: "exited"; code: number }
+	/**
+	 * Start the Node UI on the same runtime with `inputs`. `started` says whether the client got as far as the
+	 * handshake: then the features were torn down, and `inputs` holds only what the client never got to (a startup
+	 * prompt is never sent twice).
+	 */
+	| { kind: "fallback"; reason: string; started: boolean; inputs: StartupInputs };
+
+/** How long a client may keep running after it closed its channel. */
+const CLOSED_GRACE_MS = 5000;
+/** How long a client may take to exit after a SIGTERM before it is killed. */
+const TERM_GRACE_MS = 2000;
+
+/**
+ * What a client that died by a signal leaves on: its modes (keyboard flags, mouse and focus reports, bracketed paste,
+ * alternate scroll), a hidden cursor and the alternate screen. Its own exit path writes these; after a signal death
+ * nothing did, so the next UI or the shell would start on them.
+ */
+const CLIENT_MODES_OFF =
+	"\x1b[<u\x1b[?1007l\x1b[?1006l\x1b[?1004l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?2004l\x1b[0m\x1b[?7h\x1b[?25h\x1b[?1049l";
+
+/** Thrown from the reload's last step: the fresh runner stays unstarted, so the Node UI starts it once. */
+class UnstartedRunner extends Error {}
+
+/**
+ * Tears the features down as a reload does (`session_shutdown`, a fresh runner) but stops before the reloaded features
+ * start, so the Node UI's `bindFeatures` emits the one `session_start` the fresh runner gets.
+ */
+async function releaseFeatures(session: AgentSession): Promise<void> {
+	// Replacing the tools under a running reply is unsafe, and nobody can see it now.
+	if (session.isStreaming) await session.abort();
+	try {
+		await session.reload({
+			beforeSessionStart: () => {
+				throw new UnstartedRunner("The Node terminal UI starts the reloaded features");
+			},
+		});
+	} catch (error) {
+		if (!(error instanceof UnstartedRunner)) throw error;
 	}
-	let dir = dirname(fileURLToPath(import.meta.url));
-	for (let i = 0; i < 7; i++) {
-		for (const rel of ["target/release/octocode-tui", "target/debug/octocode-tui"]) {
-			const candidate = join(dir, rel);
-			if (existsSync(candidate)) return candidate;
+}
+
+/** `exited`, or `"running"` when the client is still running after `ms`. */
+async function exitWithin(exited: Promise<number | null>, ms: number): Promise<number | null | "running"> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		return await Promise.race([
+			exited,
+			new Promise<"running">((resolve) => {
+				timer = setTimeout(() => resolve("running"), ms);
+			}),
+		]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+/** Waits for a client that was told to stop; one still running after `ms` is killed. */
+async function stopClient(client: TerminalClient, exited: Promise<number | null>, ms: number) {
+	const code = await exitWithin(exited, ms);
+	if (code !== "running") return code;
+	client.kill("SIGKILL");
+	return exited;
+}
+
+/** A client that died by a signal restored nothing: leave its modes so the next UI or the shell starts clean. */
+function restoreTerminalAfter(code: number | null): void {
+	if (code !== null) return;
+	if (process.stdout.isTTY) process.stdout.write(CLIENT_MODES_OFF);
+	// The line discipline too: it was left raw, and a later raw-mode switch would take raw as the mode to restore.
+	if (process.stdin.isTTY) spawnSync("stty", ["sane"], { stdio: ["inherit", "ignore", "ignore"] });
+}
+
+/** What went wrong in the bridge while the client held the screen, said once the screen is free again. */
+function reportFaults(bridge: Bridge): void {
+	for (const fault of bridge.faults) process.stderr.write(`octocode: terminal bridge: ${fault.message}\n`);
+}
+
+/** A spawn that never ran (no such binary, no permission): no terminal was touched. */
+const isSpawnFailure = (error: unknown): boolean =>
+	typeof (error as NodeJS.ErrnoException | undefined)?.syscall === "string" &&
+	(error as NodeJS.ErrnoException).syscall?.startsWith("spawn") === true;
+
+export async function runRustTuiMode(runtime: AgentSessionRuntime, options: RustTuiOptions): Promise<RustTuiOutcome> {
+	const exit = options.exit ?? ((code: number) => process.exit(code));
+	const closedGraceMs = options.exitGraceMs ?? CLOSED_GRACE_MS;
+	const termGraceMs = options.exitGraceMs ?? TERM_GRACE_MS;
+	const settings = runtime.session.settingsManager;
+	let client: TerminalClient;
+	try {
+		const args = [
+			...(wantsImages(settings) ? ["--images"] : []),
+			...(options.debugLog ? ["--debug-log", options.debugLog] : []),
+		];
+		client = spawnClient(options.binary, args, options.spawn);
+	} catch (error) {
+		// A spawn refused at once (bad arguments, a platform without fd passing): nothing ran.
+		return {
+			kind: "fallback",
+			reason: `The Rust terminal UI did not start: ${errorMessage(error)}`,
+			started: false,
+			inputs: unsentInputs(options, { notices: false, prompts: 0 }),
+		};
+	}
+	let running = true;
+	const exited = client.exited.then((code) => {
+		running = false;
+		return code;
+	});
+	// From the spawn on, until the process is gone, the screen is the client's: it takes the alternate screen before
+	// its hello and keeps it while it restores the terminal after closing its channel.
+	const restoreOutput = captureClientOutput(() => running, options.consoleLogFile);
+
+	let bridge: Bridge | undefined;
+	let release = () => {};
+	let signalled: Promise<void> | undefined;
+	const removeSignals = handleTerminationSignals((signal, code) => {
+		// A second signal while the first shutdown waits ends the process at once, as in RPC mode.
+		if (signalled) return exit(code);
+		signalled = shutdownOnSignal({ runtime, client, exited, bridge, signal, code, graceMs: termGraceMs, exit });
+	});
+	try {
+		let hello: TerminalHello;
+		try {
+			hello = await client.hello;
+		} catch (error) {
+			// The transport has already sent SIGTERM; a client that ignores it is killed.
+			const code = await stopClient(client, exited, termGraceMs);
+			if (signalled) {
+				await signalled;
+				return { kind: "exited", code: 1 };
+			}
+			if (!isSpawnFailure(error)) restoreTerminalAfter(code);
+			return {
+				kind: "fallback",
+				reason: `The Rust terminal UI did not start: ${errorMessage(error)}`,
+				started: false,
+				inputs: unsentInputs(options, { notices: false, prompts: 0 }),
+			};
 		}
-		const parent = resolve(dir, "..");
-		if (parent === dir) break;
-		dir = parent;
+
+		const live = new Bridge(runtime, client, hello, options.verbose === true);
+		bridge = live;
+		const input = live.queue;
+		const state = submitState(input);
+		const progress: StartupProgress = { notices: false, prompts: 0 };
+		const previousAsk = runtime.folderAdmission.ask;
+		let hooked = false;
+		/** The session is bound and its stream open: a frame other than a dialog's answer waits for this. */
+		const ready = Promise.withResolvers<void>();
+		release = () => {
+			release = () => {};
+			if (hooked) {
+				runtime.setBeforeSessionInvalidate(undefined);
+				runtime.setRebindSession(undefined);
+				runtime.folderAdmission.ask = previousAsk;
+			}
+			state.unwatchPrompt?.();
+			live.close();
+			ready.resolve();
+		};
+
+		// The client's frames are read from the handshake on, so a dialog a feature asks as it starts (`session_start`)
+		// is answered while the features bind.
+		const served = Promise.withResolvers<void>();
+		live.run(async () => {
+			try {
+				for await (const frame of client.frames)
+					live.run(async () => {
+						if (frame.type !== "ui.response" && frame.type !== "ui.hold") {
+							await ready.promise;
+							if (live.closed) return;
+						}
+						await answerFrame(live, frame, state);
+					});
+			} finally {
+				// Nothing answers a dialog from here on: one a starting feature waits for closes with its default.
+				live.pendingDialogs.cancelAll();
+				served.resolve();
+			}
+		});
+		// The host's own startup failing after the handshake leaves a client holding the screen: it is stopped, and the
+		// Node UI starts on the same runtime with the failure as its reason.
+		let startFailure: string | undefined;
+		try {
+			live.greet();
+			await live.bind();
+			// A theme the features brought may be the one the setting names.
+			live.refreshTheme();
+			input.follow(runtime.session);
+			hooked = true;
+			// The outgoing session's queue would be discarded with it: it is carried, as the Node UI carries it.
+			runtime.setBeforeSessionInvalidate(() => input.carry(live.port.invoke("clearQueue")));
+			runtime.setRebindSession(() => live.rebind());
+			if (options.createFolderTrustAsker)
+				runtime.folderAdmission.ask = options.createFolderTrustAsker((ask) => askFolderTrust(live.dialogs, ask));
+			const snapshotSent = live.connect();
+			ready.resolve();
+			live.send(live.footer.frame());
+			// After the snapshot: the client takes the whole queue from here on.
+			live.run(async () => {
+				await snapshotSent;
+				input.publish();
+			});
+			// After the snapshot, so the client draws the startup notices and prompts in the session it shows. A line typed
+			// meanwhile waits for them (`submit.ts`).
+			live.run(async () => {
+				await snapshotSent;
+				try {
+					await sendStartupInputs(live, options, progress);
+				} finally {
+					startupEnded(live, state);
+				}
+			});
+		} catch (error) {
+			startFailure = `The Rust terminal UI did not start: ${errorMessage(error)}`;
+			client.kill("SIGTERM");
+		}
+		const code = await (startFailure !== undefined
+			? stopClient(client, exited, termGraceMs)
+			: Promise.race([
+					exited,
+					// The channel closed: the client is leaving. One that stays is told to stop, then killed.
+					served.promise.then(async () => {
+						if ((await exitWithin(exited, closedGraceMs)) !== "running") return exited;
+						client.kill("SIGTERM");
+						return stopClient(client, exited, termGraceMs);
+					}),
+				]));
+		const requested = live.shutdownRequested;
+		// Open dialogs close with their defaults; nothing reaches the client from here on.
+		release();
+		// The signal's shutdown disposes the runtime and exits the process with the signal's code.
+		if (signalled) {
+			await signalled;
+			return { kind: "exited", code: 1 };
+		}
+		restoreTerminalAfter(code);
+		if (startFailure !== undefined || (code !== 0 && !requested)) {
+			// A failed start or a crash: open dialogs closed above; the startup inputs already sent are not sent again.
+			await releaseFeatures(runtime.session);
+			await live.settle(2000);
+			reportFaults(live);
+			return {
+				kind: "fallback",
+				reason: startFailure ?? `The Rust terminal UI exited with ${code === null ? "a signal" : `code ${code}`}.`,
+				started: true,
+				inputs: unsentInputs(options, progress),
+			};
+		}
+		await runtime.dispose();
+		await live.settle(2000);
+		const resume = formatResumeCommand(runtime.session.sessionManager);
+		if (resume) process.stdout.write(`To resume this session: ${resume}\n`);
+		await drainDbWriters();
+		reportFaults(live);
+		return { kind: "exited", code: 0 };
+	} finally {
+		removeSignals();
+		release();
+		restoreOutput();
+		client.kill();
 	}
-	return undefined;
+}
+
+interface SignalShutdown {
+	runtime: AgentSessionRuntime;
+	client: TerminalClient;
+	exited: Promise<number | null>;
+	/** Absent when the signal came before the handshake: nothing was bound. */
+	bridge: Bridge | undefined;
+	signal: NodeJS.Signals;
+	code: number;
+	graceMs: number;
+	exit: (code: number) => void;
 }
 
 /**
- * Runs the out-of-process Rust Ratatui TUI connected to the live `ApplicationService`
- * over a local Unix domain socket using NDJSON frames.
+ * A termination signal (`rpc-mode.ts`): stop the client and wait for it to restore the terminal, cancel the dialogs,
+ * dispose, drain, exit with the signal's code. A hung dispose cannot outlive the deadline.
  */
-export async function runRustTuiMode(runtime: AgentSessionRuntime, options: RustTuiOptions = {}): Promise<void> {
-	const binary = resolveRustTuiBinary();
-	if (!binary) {
-		throw new Error("Rust TUI binary not found. Build it first with: cargo build -p octocode-tui");
-	}
-	const socketPath = join(tmpdir(), `octocode-tui-${process.pid}-${randomUUID().slice(0, 8)}.sock`);
-	const port = getApplicationPort(runtime.session);
-
-	const server = createServer((socket: Socket) => {
-		const connection = port.connect({ sessionId: runtime.session.sessionId });
-		let closed = false;
-
-		const sendLine = (payload: unknown) => {
-			if (!closed && !socket.destroyed) {
-				socket.write(`${JSON.stringify(payload)}\n`);
-			}
-		};
-
-		// Send host metadata for the Rust TUI welcome banner & footer
-		let gitBranch: string | undefined;
-		try {
-			gitBranch = execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
-				cwd: runtime.cwd,
-				encoding: "utf8",
-				timeout: 1000,
-			}).trim();
-		} catch {
-			// Not a git repo or git unavailable
-		}
-		sendLine({
-			type: "host.meta",
-			version: process.env.npm_package_version ?? "1.3.0",
-			cwd: runtime.cwd,
-			gitBranch,
-		});
-
-		// Stream ApplicationFrames from Node core -> Rust TUI
-		void (async () => {
-			try {
-				for await (const frame of connection) {
-					if (closed) break;
-					sendLine(frame);
-				}
-			} catch {
-				// Socket or connection closed during shutdown
-			}
-		})();
-
-		// Receive ApplicationCommands from Rust TUI -> Node core
-		let buffer = "";
-		socket.setEncoding("utf8");
-		socket.on("data", (chunk: string) => {
-			buffer += chunk;
-			let newline = buffer.indexOf("\n");
-			while (newline !== -1) {
-				const line = buffer.slice(0, newline).trim();
-				buffer = buffer.slice(newline + 1);
-				newline = buffer.indexOf("\n");
-				if (!line) continue;
-
-				void handleCommand(line, sendLine);
-			}
-		});
-
-		const handleCommand = async (line: string, reply: (payload: unknown) => void) => {
-			try {
-				const parsed = JSON.parse(line) as Record<string, unknown>;
-				const action = parsed.action;
-				const commandId = typeof parsed.commandId === "string" ? parsed.commandId : randomUUID();
-				if (action === "prompt" || action === "steer" || action === "followUp") {
-					const cmd: ApplicationCommand = {
-						id: commandId,
-						sessionId: runtime.session.sessionId,
-						action,
-						text: String(parsed.text ?? ""),
-					};
-					await connection.execute(cmd);
-					reply({ type: "receipt", ok: true });
-				} else if (action === "abort") {
-					await runtime.session.abort();
-					reply({ type: "receipt", ok: true });
-				} else if (action === "answer") {
-					const dialogId = String(parsed.dialogId ?? "");
-					const choice = typeof parsed.choice === "string" ? parsed.choice : undefined;
-					const text = typeof parsed.text === "string" ? parsed.text : undefined;
-					const cmd: ApplicationCommand = choice
-						? { id: commandId, sessionId: runtime.session.sessionId, action: "answer", dialogId, choice }
-						: { id: commandId, sessionId: runtime.session.sessionId, action: "answer", dialogId, text: text ?? "" };
-					await connection.execute(cmd);
-					reply({ type: "receipt", ok: true });
-				} else if (action === "setModel" && typeof parsed.modelId === "string") {
-					const provider = typeof parsed.provider === "string" ? parsed.provider : "";
-					const cmd: ApplicationCommand = {
-						id: commandId,
-						sessionId: runtime.session.sessionId,
-						action: "setModel",
-						provider,
-						modelId: parsed.modelId,
-					};
-					await connection.execute(cmd);
-					reply({ type: "receipt", ok: true });
-				}
-			} catch (error) {
-				const message = error instanceof Error ? error.message : String(error);
-				reply({ type: "receipt", ok: false, error: message });
-			}
-		};
-
-		socket.on("close", () => {
-			closed = true;
-			connection.close();
-		});
-	});
-
-	await new Promise<void>((resolveListen, rejectListen) => {
-		server.once("error", rejectListen);
-		server.listen(socketPath, () => {
-			server.off("error", rejectListen);
-			resolveListen();
-		});
-	});
-
-	const args = ["--socket", socketPath];
-	if (options.inline) args.push("--inline");
-	if (options.themePath) args.push("--theme", options.themePath);
-
+async function shutdownOnSignal({ runtime, client, exited, bridge, signal, code, graceMs, exit }: SignalShutdown) {
+	armShutdownDeadline(code, undefined, exit as (code?: number) => never);
+	client.kill("SIGTERM");
+	bridge?.close();
+	let status = code;
 	try {
-		await new Promise<void>((resolveExit, rejectExit) => {
-			const child = spawn(binary, args, { stdio: "inherit" });
-			child.once("error", rejectExit);
-			child.once("exit", () => resolveExit());
-		});
+		const stopped = await stopClient(client, exited, graceMs);
+		// After SIGHUP the terminal is gone; there is nothing to restore.
+		if (signal !== "SIGHUP") restoreTerminalAfter(stopped);
+		await runtime.dispose();
+	} catch (error) {
+		process.stderr.write(`octocode: session cleanup failed: ${errorMessage(error)}\n`);
+		status ||= 1;
+	}
+	try {
+		await drainDbWriters();
 	} finally {
-		server.close();
-		try {
-			if (existsSync(socketPath)) unlinkSync(socketPath);
-		} catch {
-			// Best-effort socket cleanup
-		}
+		exit(status);
 	}
 }

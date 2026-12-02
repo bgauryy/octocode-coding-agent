@@ -15,16 +15,9 @@ import { runTerminalAction } from "../terminal-actions.ts";
 import { handleInputDuringCompaction } from "./message-queue.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { handleForkLaunchCommand } from "./fork-launch.ts";
-import { unknownCommandWarning } from "./command-suggestion.ts";
+import { slashRefusal } from "./slash-refusal.ts";
 import { mouseCommand } from "./mouse-command.ts";
-import {
-	argumentWordRefusal,
-	clearRefused,
-	handleRefused,
-	refusedInput,
-	refuseWith,
-	restoreRefused,
-} from "./refused-input.ts";
+import { clearRefused, handleRefused, refusedInput, refuseWith, restoreRefused } from "./refused-input.ts";
 import { interruptKey } from "../../../theme/theme-tui-helpers.ts";
 import { isViewportTUI } from "@octocodeai/octocode-tui";
 import { hintAfterRun } from "./next-step-hint.ts";
@@ -305,17 +298,7 @@ export async function runBuiltinCommand(host: CommandDispatchHost, name: string,
 	}
 }
 
-/**
- * Why slash input `/name args` is not run as a command: an unknown name, arguments to a built-in that takes none, or a
- * first word a command does not declare (`argumentWords`). Undefined when the input runs.
- */
-export function slashRefusal(host: CommandDispatchHost, text: string, name: string, args: string): string | undefined {
-	const builtin = getBuiltinCommand(name);
-	if (builtin) return args && !builtin.argumentHint ? `/${name} does not take arguments.` : undefined;
-	const unknown = unknownCommandWarning(text, name, host.getSlashCommands(true));
-	if (unknown) return unknown;
-	return argumentWordRefusal(name, args, host.session.featureHost.getCommand(name)?.argumentWords);
-}
+export { slashRefusal };
 
 export function setupEditorSubmitHandler(host: CommandDispatchHost): void {
 	// oxlint-disable-next-line typescript/no-misused-promises -- the editor ignores the callback's result

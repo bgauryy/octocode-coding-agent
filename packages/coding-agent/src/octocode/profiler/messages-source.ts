@@ -1,3 +1,4 @@
+import type { ModelPriceSource } from "../../core/cache-stats.ts";
 import type { Member } from "@octocodeai/octocode-contracts/team";
 import type { Db } from "../../../../db/src/api.ts";
 import type { CommandContext } from "../../core/features/index.ts";
@@ -27,6 +28,8 @@ export interface MessagesSources {
 	/** The viewer's own session file, for notices its transcript holds. */
 	ownFile?: () => string | undefined;
 	ownId?: string;
+	/** Prices a full cache miss as the session scan does. */
+	models?: ModelPriceSource;
 }
 
 /**
@@ -34,14 +37,14 @@ export interface MessagesSources {
  * growing session costs a stat and its new lines instead of a full synchronous re-read on the main thread. A session's
  * file is written with its first message: before that (or past the size cap) its transcript is empty, not an error.
  */
-function transcripts(): { read(file: string): ReturnType<typeof prepare> } {
-	const cache = new TranscriptCache();
-	return { read: (file) => cache.load(file) ?? prepare([]) };
+function transcripts(models?: ModelPriceSource): { read(file: string): ReturnType<typeof prepare> } {
+	const cache = new TranscriptCache(undefined, models);
+	return { read: (file) => cache.load(file) ?? prepare([], models) };
 }
 
 /** The page's ports: the feed (notices read only when asked) and the transcript reader. */
 export function messagesPorts(sources: MessagesSources): MessagesData {
-	const cache = transcripts();
+	const cache = transcripts(sources.models);
 	const fileOf = (id: string, sessionId?: string): string | undefined =>
 		(id === sources.ownId ? sources.ownFile?.() : undefined) ??
 		memberTranscript(sources.db, { id, ...(sessionId ? { sessionId } : {}) }, sources.machine);
@@ -77,7 +80,7 @@ export function messagesPorts(sources: MessagesSources): MessagesData {
 
 /** The ports of `/messages` for this session: its workspace's file, the team its folder belongs to, the live members and its own session file. */
 export function liveMessagesData(
-	ctx: Pick<CommandContext, "cwd" | "sessionManager">,
+	ctx: Pick<CommandContext, "cwd" | "sessionManager" | "modelRegistry">,
 	team: Pick<Team, "id" | "members">,
 	env: NodeJS.ProcessEnv = process.env,
 ): MessagesData {
@@ -91,5 +94,6 @@ export function liveMessagesData(
 		...(root ? { root } : {}),
 		...(team.id ? { ownId: team.id } : {}),
 		ownFile: () => ctx.sessionManager.getSessionFile(),
+		models: { getModel: (provider, id) => ctx.modelRegistry.find(provider, id) },
 	});
 }

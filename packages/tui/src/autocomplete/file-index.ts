@@ -1,5 +1,6 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { getNativeFileLister } from "@octocodeai/octocode-common/native-file-lister";
 import { hasControlCharacter } from "../utils/chars.ts";
 import { type FdListEntry, isExcludedPath, normalizeExcludedDirs, streamFdEntries } from "./fd.ts";
 import { buildGitIndex } from "./git-index.ts";
@@ -150,6 +151,30 @@ async function buildWithWalk(
 	return { entries, truncated, source: "walk" };
 }
 
+async function buildWithNative(
+	lister: NonNullable<ReturnType<typeof getNativeFileLister>>,
+	cwd: string,
+	slot: CacheSlot,
+	excludeDirs?: readonly string[],
+): Promise<Omit<BuiltIndex, "excludeKey"> | null> {
+	try {
+		const listed = await lister(cwd, FILE_INDEX_CAP);
+		if (!listed) return null;
+		const excludedDirs = normalizeExcludedDirs(excludeDirs);
+		const entries: IndexedPath[] = [];
+		for (const raw of listed) {
+			const isDirectory = raw.endsWith("/");
+			const path = isDirectory ? raw.slice(0, -1) : raw;
+			if (!keepPath(path) || isExcludedPath(path, excludedDirs)) continue;
+			entries.push({ path, isDirectory });
+		}
+		slot.progress = entries.length;
+		return { entries, truncated: listed.length >= FILE_INDEX_CAP, source: "fd" };
+	} catch {
+		return null;
+	}
+}
+
 async function build(
 	cwd: string,
 	fdPath: string | null,
@@ -158,8 +183,11 @@ async function build(
 ): Promise<BuiltIndex> {
 	slot.progress = 0;
 	const fromFd = fdPath ? await buildWithFd(cwd, fdPath, slot, excludeDirs) : null;
+	const lister = !fromFd ? getNativeFileLister() : undefined;
+	const fromNative = lister ? await buildWithNative(lister, cwd, slot, excludeDirs) : null;
 	const built =
 		fromFd ??
+		fromNative ??
 		(await buildGitIndex(
 			cwd,
 			FILE_INDEX_CAP,

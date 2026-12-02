@@ -1,0 +1,25 @@
+{
+  "title": "Agent",
+  "summary": "Audit the retry loop · claude-sonnet",
+  "kind": "agent",
+  "preface": [
+    {
+      "type": "markdown",
+      "text": "Read the loop and list its retry rules."
+    }
+  ],
+  "blocks": [
+    {
+      "type": "markdown",
+      "text": "done\nThe loop retries 3 times."
+    },
+    {
+      "type": "text",
+      "text": "1 compaction · ↑3k +9k cached ↓2k · ≈$0.12 · claude-sonnet",
+      "tone": "muted"
+    }
+  ],
+  "outcome": {
+    "text": "Done · jolly-reef · 4 tool calls · 2 denied"
+  }
+}

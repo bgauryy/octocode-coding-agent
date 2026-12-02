@@ -29,14 +29,44 @@ function markTail(message: ModelMessage | undefined, control: Control): boolean 
 	mark(part, control);
 	return true;
 }
-export function anthropicSdkCache(
+/** Where a cache marker goes, in the request as the SDK receives it: system blocks and messages by index, a tool by name. */
+export type AnthropicCacheTarget =
+	| { kind: "system"; index: number }
+	| { kind: "tool"; name: string }
+	| { kind: "message"; index: number };
+
+/**
+ * Every cache decision of one Anthropic request as plain data. `system` is the leading prompt cut into blocks (absent
+ * when it stays one message); message indices count the messages after that cut. `downgraded` says a 1-hour request
+ * is sent at the 5-minute tier; `longOnly` says every marker is a 1-hour marker (the write is billed at that rate).
+ */
+export interface AnthropicCachePlan {
+	system?: { cached: string[]; volatile?: string };
+	marks: { at: AnthropicCacheTarget; control: Control }[];
+	downgraded: boolean;
+	longOnly: boolean;
+}
+
+/** Whether `message` can carry a marker on its last part (`markTail` would place one). */
+function canMarkTail(message: ModelMessage | undefined): boolean {
+	if (!message || message.role === "assistant") return false;
+	if (typeof message.content === "string") return message.content.trim() !== "";
+	const part = message.content.at(-1);
+	return !!part && part.type !== "tool-approval-response" && !(part.type === "text" && !part.text.trim());
+}
+
+/**
+ * Decides where the cache markers of one request go and with which lifetime, without touching the messages or tools.
+ * `messages` and `tools` are what the SDK would receive before any marker; the plan applies to them with
+ * `applyAnthropicCachePlan`.
+ */
+export function planAnthropicCache(
 	model: Model<"anthropic-messages">,
 	context: TranscriptContext,
 	options: AnthropicOptions,
-	messages: ModelMessage[],
+	messages: readonly ModelMessage[],
 	tools: ToolSet,
-	diagnostics?: RequestDiagnostics,
-): boolean {
+): AnthropicCachePlan {
 	const compat = getAnthropicCompat(model);
 	const requested = resolveLayeredCacheRetention(options);
 	const { instructions, history } = getLayeredCacheControl(model, requested, options.env);
@@ -69,7 +99,85 @@ export function anthropicSdkCache(
 		!compat.supportsLongCacheRetention &&
 		((requested.instructions === "long" && instructions !== undefined && (plan.tool || plan.blocks.some(Boolean))) ||
 			(requested.history === "long" && history !== undefined && plan.history > 0));
-	if (downgraded)
+	const marks: AnthropicCachePlan["marks"] = [];
+	const splitSystem =
+		instructions && messages[0]?.role === "system" && initial && split
+			? {
+					cached: split.cached.map((text) => sanitizeSurrogates(text)),
+					...(split.volatile === undefined ? {} : { volatile: sanitizeSurrogates(split.volatile) }),
+				}
+			: undefined;
+	if (instructions && messages[0]?.role === "system" && initial) {
+		if (splitSystem) {
+			for (const index of splitSystem.cached.keys())
+				if (plan.blocks[index]) marks.push({ at: { kind: "system", index }, control: instructions });
+		} else if (plan.blocks[0]) marks.push({ at: { kind: "system", index: 0 }, control: instructions });
+	}
+	if (instructions && plan.tool) {
+		const name = names[sharedEnd > 0 ? sharedEnd - 1 : names.length - 1];
+		if (tools[name]) marks.push({ at: { kind: "tool", name }, control: instructions });
+	}
+	// Message indices as the SDK sees them once the leading prompt is cut into blocks.
+	const shift = splitSystem ? splitSystem.cached.length + (splitSystem.volatile === undefined ? 0 : 1) - 1 : 0;
+	const at = (index: number) => (index > 0 ? index + shift : index);
+	const firstNonSystem = messages.findIndex((message) => message.role !== "system");
+	let tailIndex = messages.length - 1;
+	while (tailIndex >= 0 && messages[tailIndex].role === "system" && messages[tailIndex].content === "") tailIndex--;
+	const tail = firstNonSystem >= 0 && tailIndex >= firstNonSystem ? messages[tailIndex] : undefined;
+	if (history && plan.history > 0 && tail && canMarkTail(tail)) {
+		marks.push({ at: { kind: "message", index: at(tailIndex) }, control: history });
+		if (plan.history > 1) {
+			let assistant = tailIndex - 1;
+			while (assistant >= firstNonSystem && messages[assistant].role !== "assistant") assistant--;
+			let previous = assistant - 1;
+			while (previous >= firstNonSystem && messages[previous].role === "system" && messages[previous].content === "")
+				previous--;
+			if (previous >= firstNonSystem && canMarkTail(messages[previous]))
+				marks.push({ at: { kind: "message", index: at(previous) }, control: history });
+		}
+	}
+	const ttls = new Set(marks.map((mark) => mark.control.ttl ?? "5m"));
+	return { system: splitSystem, marks, downgraded, longOnly: ttls.size === 1 && ttls.has("1h") };
+}
+
+/** Puts the markers of `plan` on `messages` (cutting the leading prompt as the plan says) and `tools`, in place. */
+export function applyAnthropicCachePlan(plan: AnthropicCachePlan, messages: ModelMessage[], tools: ToolSet): void {
+	const control = (target: AnthropicCacheTarget) => plan.marks.find((mark) => sameTarget(mark.at, target))?.control;
+	if (plan.system) {
+		const { cached, volatile } = plan.system;
+		messages.splice(
+			0,
+			1,
+			...cached.map((text, index): ModelMessage => {
+				const message: ModelMessage = { role: "system", content: text };
+				const marker = control({ kind: "system", index });
+				if (marker) mark(message, marker);
+				return message;
+			}),
+			...(volatile === undefined ? [] : [{ role: "system" as const, content: volatile }]),
+		);
+	}
+	for (const { at, control: marker } of plan.marks) {
+		if (at.kind === "system" && !plan.system) mark(messages[0], marker);
+		else if (at.kind === "tool") mark(tools[at.name], marker);
+		else if (at.kind === "message") markTail(messages[at.index], marker);
+	}
+}
+
+function sameTarget(a: AnthropicCacheTarget, b: AnthropicCacheTarget): boolean {
+	return a.kind === b.kind && JSON.stringify(a) === JSON.stringify(b);
+}
+
+export function anthropicSdkCache(
+	model: Model<"anthropic-messages">,
+	context: TranscriptContext,
+	options: AnthropicOptions,
+	messages: ModelMessage[],
+	tools: ToolSet,
+	diagnostics?: RequestDiagnostics,
+): boolean {
+	const plan = planAnthropicCache(model, context, options, messages, tools);
+	if (plan.downgraded)
 		// The marker still goes out, at the 5-minute tier: only the lifetime is lost.
 		diagnostics?.report(
 			"cache_retention_downgraded",
@@ -81,45 +189,6 @@ export function anthropicSdkCache(
 			},
 			modelKey(model),
 		);
-	const ttls = new Set<string>();
-	const markWith = (target: { providerOptions?: ProviderOptions }, control: Control) => {
-		mark(target, control);
-		ttls.add(control.ttl ?? "5m");
-	};
-	if (instructions && messages[0]?.role === "system" && initial) {
-		if (split) {
-			messages.splice(
-				0,
-				1,
-				...split.cached.map((text, index): ModelMessage => {
-					const message: ModelMessage = { role: "system", content: sanitizeSurrogates(text) };
-					if (plan.blocks[index]) markWith(message, instructions);
-					return message;
-				}),
-				...(split.volatile === undefined
-					? []
-					: [{ role: "system" as const, content: sanitizeSurrogates(split.volatile) }]),
-			);
-		} else if (plan.blocks[0]) markWith(messages[0], instructions);
-	}
-	if (instructions && plan.tool) {
-		const tool = tools[names[sharedEnd > 0 ? sharedEnd - 1 : names.length - 1]];
-		if (tool) markWith(tool, instructions);
-	}
-	const firstNonSystem = messages.findIndex((message) => message.role !== "system");
-	let tailIndex = messages.length - 1;
-	while (tailIndex >= 0 && messages[tailIndex].role === "system" && messages[tailIndex].content === "") tailIndex--;
-	const tail = firstNonSystem >= 0 && tailIndex >= firstNonSystem ? messages[tailIndex] : undefined;
-	if (history && plan.history > 0 && tail && markTail(tail, history)) {
-		ttls.add(history.ttl ?? "5m");
-		if (plan.history > 1) {
-			let assistant = tailIndex - 1;
-			while (assistant >= firstNonSystem && messages[assistant].role !== "assistant") assistant--;
-			let previous = assistant - 1;
-			while (previous >= firstNonSystem && messages[previous].role === "system" && messages[previous].content === "")
-				previous--;
-			if (previous >= firstNonSystem && markTail(messages[previous], history)) ttls.add(history.ttl ?? "5m");
-		}
-	}
-	return ttls.size === 1 && ttls.has("1h");
+	applyAnthropicCachePlan(plan, messages, tools);
+	return plan.longOnly;
 }

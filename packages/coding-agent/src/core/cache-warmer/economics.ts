@@ -25,8 +25,8 @@ import { instructionCacheBoundaryOption } from "../model-runtime/instruction-bou
 import type { RuntimeSimpleStreamOptions } from "../model-runtime/requests.ts";
 import type { SessionEntry } from "../session-manager.ts";
 
-/** Streaming warming never continues past this long after the real request that started it. */
-export const MAX_WARMING_AGE_MS = 60 * 60_000;
+/** The shortest streaming horizon after the real request that started a run (`streamingWarmingLimitMs`). */
+const MAX_WARMING_AGE_MS = 60 * 60_000;
 /** Idle warming uses a shorter horizon because continuation estimates become less reliable with age. */
 const MAX_IDLE_WARMING_AGE_MS = 30 * 60_000;
 /**
@@ -35,6 +35,13 @@ const MAX_IDLE_WARMING_AGE_MS = 30 * 60_000;
  */
 export function idleWarmingLimitMs(ttlMs: number): number {
 	return Math.max(MAX_IDLE_WARMING_AGE_MS, ttlMs);
+}
+/**
+ * How long after its start a streaming run may still refresh: one hour, or two lifetimes when the entry lives longer, so
+ * a long tool run can bridge a one-hour entry more than once instead of losing it at the first hour.
+ */
+export function streamingWarmingLimitMs(ttlMs: number): number {
+	return Math.max(MAX_WARMING_AGE_MS, 2 * ttlMs);
 }
 /**
  * A refresh is sent only when it is expected to save at least this many dollars. The chance that an idle refresh is
@@ -104,6 +111,16 @@ export function getPromptCacheLifetime(
 	const writeTier =
 		history === "long" ? (azureExplicit ? "12h" : mechanism === "markers" ? "1h" : undefined) : undefined;
 	return { ttlMs: seconds * 1000, layered, history, ...(writeTier ? { writeTier } : {}) };
+}
+
+/**
+ * Whether a one-token read keeps the history entry alive, so a refresh is worth sending. Not for OpenAI's 12h tier
+ * (explicit mode): a read keeps the later of the entry's expiry and 30 minutes after the read
+ * (https://developers.openai.com/api/docs/guides/prompt-caching), so it never restarts the 12h clock and a refresh near
+ * its end extends nothing. False without a lifetime.
+ */
+export function isCacheWarmingRefreshable(lifetime: PromptCacheLifetime | undefined): boolean {
+	return lifetime !== undefined && lifetime.writeTier !== "12h";
 }
 
 /** Lifetime of the history entry, the first one a request's cache loses. See {@link getPromptCacheLifetime}. */

@@ -1,4 +1,4 @@
-import type { AcpPermission } from "../../../../acp/src/client/client.ts";
+import type { AcpPermission } from "../../../../acp/src/host.ts";
 import { TOOL_SERVER } from "./route.ts";
 
 type PermissionRequest = Parameters<AcpPermission>[0];

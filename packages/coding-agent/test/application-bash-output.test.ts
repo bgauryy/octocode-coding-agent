@@ -48,6 +48,15 @@ it("retains complete trusted shell output through completion and a JSON session 
 	}
 });
 
+it("carries the result header of a user command for its card", () => {
+	const message = normalizeApplicationMessage(
+		{ role: "bashExecution", command: "c", output: "o", exitCode: 0, header: "[exit 0 · 4.2s · 30 lines]" },
+		"m",
+		new ApplicationAssets({ memory: true }),
+	);
+	expect(message.details).toMatchObject({ exitCode: 0, header: "[exit 0 · 4.2s · 30 lines]" });
+});
+
 it("still shows the full output an older session recorded, and names the file when this process cannot read it", () => {
 	const assets = new ApplicationAssets({ memory: true });
 	const shown = (source: object) =>

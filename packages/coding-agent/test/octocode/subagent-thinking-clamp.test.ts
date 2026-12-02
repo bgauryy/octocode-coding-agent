@@ -102,10 +102,8 @@ describe("the models tool", () => {
 
 	it("offers the suffixes the agent tool accepts", async () => {
 		const description = JSON.stringify(agentToolSpec().parameters);
-		const accepted = /optional ((?::?\w+\|?)+)\./
-			.exec(description)?.[1]
-			?.split("|")
-			.map((level) => level.replace(":", ""));
+		// The `model` field names the suffixes after a size class: `small|medium|large[:off|…|max]`.
+		const accepted = /\[:((?:\w+\|?)+)\]/.exec(description)?.[1]?.split("|");
 		const footer = /append (.*) to set its thinking/.exec(await run({ provider: "p" }))?.[1];
 		expect(accepted).toEqual(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 		expect(footer?.replaceAll(":", "").replace(" or ", ", ").split(", ")).toEqual(accepted);

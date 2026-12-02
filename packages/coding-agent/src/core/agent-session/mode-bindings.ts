@@ -37,7 +37,7 @@ export interface ModeBindingsHost extends Pick<SessionInternals, "session" | "ru
 	readonly models: SessionModelControl;
 	readonly inputs: Pick<
 		SessionInputQueue,
-		"hasWaitingCustomMessages" | "isCustomMessageQueued" | "replaceQueuedCustomMessage"
+		"hasDeliverableMessages" | "hasWaitingCustomMessages" | "isCustomMessageQueued" | "replaceQueuedCustomMessage"
 	>;
 	readonly defaultToolModifiers: readonly string[];
 	recordAbortReason(reason: AbortReason): void;
@@ -247,7 +247,18 @@ export class ModeBindings {
 				},
 				getActiveTools: () => session.getActiveToolNames(),
 				getHiddenDeclarations: () => [...tools.hiddenDeclarations()],
-				getAllTools: () => session.getAllTools(),
+				getAllTools: () =>
+					session.getAllTools().map((info) => {
+						const def = tools.getToolDefinition(info.name);
+						if (!def) return info;
+						return {
+							...info,
+							...(def.prepareArguments ? { prepareArguments: def.prepareArguments } : {}),
+							...(def.validationParameters ? { validationParameters: def.validationParameters } : {}),
+							...(def.validationHint ? { validationHint: def.validationHint } : {}),
+							...(def.coerceArguments === false ? { coerceArguments: false as const } : {}),
+						};
+					}),
 				getSettings: () => session.settingsManager.getSettings(),
 				// A feature's own loadout is a span boundary: held tools do not defer it, so it reaches the next request whole.
 				setActiveTools: (toolNames, options) => {
@@ -293,7 +304,7 @@ export class ModeBindings {
 				failRun: (reason) => {
 					if (run.active) recordRunFailure(run.outcome, reason);
 				},
-				hasPendingMessages: () => session.pendingMessageCount > 0 || this.host.inputs.hasWaitingCustomMessages,
+				hasPendingMessages: () => this.host.inputs.hasDeliverableMessages || this.host.inputs.hasWaitingCustomMessages,
 				isMessageQueued: (details) => this.host.inputs.isCustomMessageQueued(details),
 				replaceQueuedMessage: (details, content) => this.host.inputs.replaceQueuedCustomMessage(details, content),
 				shutdown: () => {

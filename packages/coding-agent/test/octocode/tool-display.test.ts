@@ -2,11 +2,12 @@ import type { JsonValue } from "@octocodeai/octocode-ai";
 import { setCapabilityOverrides } from "@octocodeai/octocode-tui";
 import { afterEach, describe, expect, it } from "vitest";
 import { toolDisplayText, type ToolDisplay } from "@octocodeai/octocode-contracts";
-import { buildToolDisplay } from "../../src/core/application/transcript-display.ts";
+import { buildToolDisplay, toolDisplay } from "../../src/core/application/transcript-display.ts";
 import { displayCallHtml, displayResultHtml } from "../../src/core/export-html/display-html.ts";
 import { displayRenderers } from "../../src/modes/interactive/components/tool-execution/display.ts";
 import { createToolDisplayAttacher } from "../../src/modes/rpc/tool-display.ts";
 import { bashDisplay, fileDisplay } from "../../src/octocode/files/display.ts";
+import { reasonRow } from "../../src/octocode/ui/reason-row.ts";
 import { octocodeToolDisplay } from "../../src/octocode/ui/tool-display.ts";
 import { initTheme, theme } from "../../src/theme/theme.ts";
 import { stripAnsi } from "../../src/utils/ansi.ts";
@@ -87,6 +88,34 @@ describe("tool displays", () => {
 		});
 	});
 
+	it("leaves a successful single-file edit without an error outcome, and names a failed call's error", () => {
+		const diff = "--- a.ts\n+++ a.ts\n@@ -1 +1 @@\n-old\n+new";
+		const lookup = (name: string) => (name === "file" ? fileDisplay : undefined);
+		const result = (ok: boolean) => ({
+			...text(ok ? "1. OK edit a.ts: replaced 1 block(s)" : "1. FAILED edit a.ts: no match"),
+			details: { outcomes: ok ? [{ type: "edit", path: "a.ts", reason: "r", ok: true, message: "", diff }] : [] },
+		});
+		const tool = (status: "completed" | "failed") => ({
+			toolCallId: "file-1",
+			toolName: "file",
+			arguments: { queries: [{ type: "edit", path: "a.ts", edits: [{}] }] },
+			text: status === "completed" ? "1. OK edit a.ts: replaced 1 block(s)" : "1. FAILED edit a.ts: no match",
+			status,
+		});
+
+		const done = toolDisplay(tool("completed"), result(true), true, lookup);
+		expect(done).toMatchObject({ title: "File", summary: "edit a.ts", meta: ["1 edit"] });
+		expect(done.outcome).toBeUndefined();
+		expect(done.blocks).toMatchObject([{ type: "diff", files: [{ path: "a.ts", additions: 1, removals: 1 }] }]);
+
+		// A failed call whose display names no outcome still shows its error text as one.
+		const custom = (name: string) => (name === "file" ? () => ({ title: "File", blocks: [] }) : undefined);
+		expect(toolDisplay(tool("failed"), result(false), true, custom).outcome).toEqual({
+			text: "1. FAILED edit a.ts: no match",
+			tone: "error",
+		});
+	});
+
 	it("shows file changes as per-file diffs and failed changes as a list", () => {
 		const diff = "--- a.ts\n+++ a.ts\n@@ -1 +1 @@\n-old\n+new\n+more";
 		const display = fileDisplay({
@@ -137,6 +166,23 @@ describe("tool displays", () => {
 		expect(collapsed).toContain("line 11");
 		expect(collapsed).not.toContain("line 0\n");
 		expect(expanded).toContain("line 0");
+	});
+
+	it("lists a multi-query call's reasons once in the export: in the call header, not again in the result", () => {
+		const args = { queries: [{ mainGoal: "Where is the loop" }, { mainGoal: "Who calls it" }] };
+		const display = octocodeToolDisplay("localSearch")({
+			toolName: "localSearch",
+			args,
+			result: text("x") as never,
+			status: "completed",
+		});
+		initTheme("dark");
+		const header = stripAnsi((reasonRow("localSearch", args, undefined, true)?.render(100) ?? []).join("\n"));
+		const { expanded } = displayResultHtml(display);
+		for (const goal of ["Where is the loop", "Who calls it"]) {
+			expect(header).toContain(goal);
+			expect(expanded).not.toContain(goal);
+		}
 	});
 
 	it("adds each tool event's display to the RPC stream, keeping the start's arguments for the end", () => {

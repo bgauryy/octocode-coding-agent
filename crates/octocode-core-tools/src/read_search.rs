@@ -75,7 +75,7 @@ pub fn execute_read(input: &Value, cwd: &Path, guard: &mut FileGuard) -> ToolExe
         guard.record_read(
             &resolved,
             Some(KnownContent {
-                sha256: digest,
+                sha256: digest.clone(),
                 size: 0,
             }),
             false,
@@ -84,7 +84,13 @@ pub fn execute_read(input: &Value, cwd: &Path, guard: &mut FileGuard) -> ToolExe
         return ToolExecutionOutput {
             content: "(empty file)".to_owned(),
             is_error: false,
-            details: Some(json!({ "path": raw_path, "totalLines": 0, "whole": true })),
+            details: Some(json!({
+                "path": raw_path,
+                "totalLines": 0,
+                "whole": true,
+                "sha256": digest,
+                "size": 0_u64,
+            })),
         };
     }
 
@@ -118,7 +124,7 @@ pub fn execute_read(input: &Value, cwd: &Path, guard: &mut FileGuard) -> ToolExe
     guard.record_read(
         &resolved,
         Some(KnownContent {
-            sha256: digest,
+            sha256: digest.clone(),
             size,
         }),
         !whole,
@@ -145,6 +151,8 @@ pub fn execute_read(input: &Value, cwd: &Path, guard: &mut FileGuard) -> ToolExe
             "to": last_shown,
             "totalLines": lines.len(),
             "whole": whole,
+            "sha256": digest,
+            "size": size,
         })),
     }
 }

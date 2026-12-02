@@ -32,9 +32,9 @@ export interface DescribedServer {
 	tools: ReadonlySet<string>;
 	/** Described before the server's catalog was known, so the block holds no contract yet. */
 	pending: boolean;
-	/** The described tools the block lists by name and trigger only (`deferral.ts`). */
+	/** The described tools declared thin, which the block lists by name (`deferral.ts`). */
 	deferred: ReadonlySet<string>;
-	/** The tools the block lists by name and trigger that are not declared at all (`on-demand.ts`). */
+	/** The tools the block lists by name and whole description that are not declared at all (`on-demand.ts`). */
 	onDemand: ReadonlySet<string>;
 }
 

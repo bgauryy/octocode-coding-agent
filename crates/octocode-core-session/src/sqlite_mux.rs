@@ -1,6 +1,6 @@
 //! Single-writer SQLite WAL batch store (`PoolTeamMux` in Rust) coalescing
 //! 100+ concurrent agent presence, telemetry, and event updates into a single
-//! `BEGIN IMMEDIATE ... COMMIT` transaction (`busy_timeout = 5000ms`, zero `SQLITE_BUSY`).
+//! `BEGIN IMMEDIATE ... COMMIT` transaction (`busy_timeout = 250ms`, zero `SQLITE_BUSY`).
 
 use rusqlite::{Connection, TransactionBehavior, params};
 use std::path::Path;
@@ -57,7 +57,7 @@ impl SqlitePoolStore {
     }
 
     fn configure(conn: Connection) -> Result<Self, String> {
-        conn.busy_timeout(Duration::from_millis(5_000))
+        conn.busy_timeout(Duration::from_millis(250))
             .map_err(|err| format!("Failed setting SQLite busy_timeout: {err}"))?;
         conn.execute_batch(
             "PRAGMA journal_mode = WAL;

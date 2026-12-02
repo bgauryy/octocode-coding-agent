@@ -16,6 +16,8 @@ export interface LoadedRowSpec {
 	state?: () => BadgeState;
 	/** Item count; a row whose count is 0 draws nothing unless `showZero` is set. */
 	count: () => number;
+	/** The count the collapsed status strip shows (`2/4` connected of configured); defaults to the count above 1. */
+	stripCount?: () => string;
 	/** Draw the row at count 0 too, for a kind whose absence is worth seeing (`Hooks  0`). */
 	showZero?: boolean;
 	/** Draw the row only when the listing is expanded (ctrl+o). */

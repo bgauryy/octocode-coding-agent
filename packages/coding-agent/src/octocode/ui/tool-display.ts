@@ -3,6 +3,7 @@ import { asRecord } from "@octocodeai/octocode-contracts/guards";
 import { genericToolDisplay } from "../../core/application/transcript-display.ts";
 import type { FeatureSetup, ToolDisplayFunction, ToolDisplayInput } from "../../core/features/types.ts";
 import { callReasonText } from "./call-reason.ts";
+import { reasonListBlock } from "./reason-row.ts";
 import { displayText } from "../render/display.ts";
 import { toolHint } from "../../utils/tool-hint.ts";
 
@@ -15,7 +16,13 @@ export function octocodeToolDisplay(toolName: string, own?: ToolDisplayFunction)
 		const display =
 			own?.(input) ?? genericToolDisplay(toolName, toolHint(input.args), displayText(input.result), input.status);
 		const reason = display.reason ?? callReasonText(toolName, input.args, resultPurposeData(asRecord(input.result)));
-		return reason ? { ...display, reason } : display;
+		// Each query's own reason leads the preface as a `↳` list the client draws in the reason row's style.
+		const queries = reasonListBlock(toolName, input.args, reason);
+		return {
+			...display,
+			...(reason ? { reason } : {}),
+			...(queries ? { preface: [queries, ...(display.preface ?? [])] } : {}),
+		};
 	};
 }
 

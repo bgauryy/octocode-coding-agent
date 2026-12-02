@@ -301,7 +301,7 @@ describe("subagent renderers", () => {
 		expect(failed).not.toContain("Error: Failed");
 	});
 
-	it("draws any stop as a red light with the warning-toned summary", () => {
+	it("draws any stop as a red light with the stopped-toned summary", () => {
 		const colored = { ...(theme as object), fg: (color: string, text: string) => `<${color}>${text}` };
 		const stopped = (requested: boolean) =>
 			rendered(
@@ -319,9 +319,11 @@ describe("subagent renderers", () => {
 				) as never,
 			);
 		for (const requested of [true, false]) {
-			// A stopped agent's light is red like a failed one; its words stay in the warning tone.
+			// A stopped agent's light is red like a failed one, with its own glyph ⊘; its words take the stopped tone
+			// (`STATE_COLOR.stopped`) without an Error prefix.
 			expect(stopped(requested)).toContain("<error>⊘");
-			expect(stopped(requested)).toContain("<warning>Stopped");
+			expect(stopped(requested)).toContain("<error>Stopped");
+			expect(stopped(requested)).not.toContain("Error:");
 		}
 	});
 });

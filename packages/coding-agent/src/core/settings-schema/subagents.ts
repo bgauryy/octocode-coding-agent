@@ -2,7 +2,7 @@ import { StringEnum } from "@octocodeai/octocode-ai";
 import { Type } from "typebox";
 import { SETTINGS_DEFAULTS } from "../settings-defaults.ts";
 
-const SUBAGENT_ENGINES = ["auto", "rust-pool", "node-pool", "process"] as const;
+const SUBAGENT_ENGINES = ["auto", "process"] as const;
 
 /**
  * The `subagents` settings: execution engine, pooled slot limit, the opt-in `maxChildren` limit (off when absent, whose
@@ -13,7 +13,7 @@ export const SubagentSettingsSchema = Type.Object(
 		engine: Type.Optional(
 			StringEnum(SUBAGENT_ENGINES, {
 				description:
-					"Execution engine for eligible `lean` and `readOnly` subagents: `auto` prefers the Rust pool (`rust-pool`), falls back to the Node worker pool (`node-pool`), and runs isolated, write-capable, browser, desktop or hooked children in their own RPC processes (`process`). Overridden by `OCTOCODE_SUBAGENT_ENGINE`.",
+					"Where subagents run: `auto` runs each child's real session (any profile, hooks, permission mode, MCP servers and model) in the Rust runtime, and runs browser, desktop and scripted-CLI children, and team children that can receive messages, in their own RPC processes; a missing Rust build (`yarn build:rust`) is an error for the children the runtime would run. `process` runs every child in its own RPC process. Overridden by `OCTOCODE_SUBAGENT_ENGINE`.",
 				default: SETTINGS_DEFAULTS.subagents.engine,
 			}),
 		),
@@ -22,7 +22,7 @@ export const SubagentSettingsSchema = Type.Object(
 				minimum: 1,
 				maximum: 256,
 				description:
-					"Maximum pooled subagents (`rust-pool` or `node-pool`) that may run concurrently in one session; calls past it wait for a pool slot. Overridden by `OCTOCODE_MAX_POOL_SUBAGENTS`.",
+					"Maximum subagents run by the Rust runtime that may run concurrently in one session; calls past it wait for a pool slot. Overridden by `OCTOCODE_MAX_POOL_SUBAGENTS`.",
 				default: SETTINGS_DEFAULTS.subagents.maxPool,
 			}),
 		),

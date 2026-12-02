@@ -234,7 +234,7 @@ export function createMcpManageTool(operations: McpManageOperations): McpToolDef
 							);
 						if (!tool) throw new Error(`No available tool named "${params.tool}" on MCP server "${server.name}".`);
 						operations.loaded?.(server.name, tool.name);
-						// A server that keeps its instructions out of the prompt (`instructionsOnDemand`) sends them with its first read.
+						// A server whose block lacks its current instructions (it connected late, or they changed) sends them with its first read.
 						const instructions = operations.instructionsInPrompt?.(server.name)
 							? undefined
 							: operations.instructions?.(server.name);

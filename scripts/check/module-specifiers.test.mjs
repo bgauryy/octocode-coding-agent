@@ -235,3 +235,17 @@ function load() {
 		["node:module", "types", "global-module", "created-module"],
 	);
 });
+
+test("detects chained createRequire, non-require loader bindings, and import.meta.resolve", () => {
+	const source = `
+import { createRequire } from "node:module";
+const direct = createRequire(import.meta.url)("chained-module");
+const loadCjs = createRequire(import.meta.url);
+const viaAlias = loadCjs("aliased-loader-module");
+const resolved = import.meta.resolve("resolved-module");
+`;
+	assert.deepEqual(
+		moduleSpecifiers(source, "fixture.ts").map((specifier) => specifier.value),
+		["node:module", "chained-module", "aliased-loader-module", "resolved-module"],
+	);
+});

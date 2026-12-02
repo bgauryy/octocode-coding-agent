@@ -1,3 +1,4 @@
+import { askTitle } from "@octocodeai/octocode-common/ask-title";
 import { Editor } from "@octocodeai/octocode-tui";
 import type { Question, Reply } from "@octocodeai/octocode-contracts";
 import type { SessionUI } from "../../core/features/index.ts";
@@ -26,7 +27,7 @@ export function showAskDialog(
 		questions.map((q) => ({ id: q.id, cancelled: reason }));
 	if (signal?.aborted) return Promise.resolve(cancelled("aborted"));
 	// The working line and the dialog notification name the question (the count first, so clipping keeps it).
-	const title = `${questions.length > 1 ? `${questions.length} questions: ` : ""}${questions[0]?.question ?? ""}`;
+	const title = askTitle(questions);
 	// The remote answer's `hold` reaches the dialog the factory builds.
 	let shown: AskDialog | undefined;
 	return titledDialog(title, () =>

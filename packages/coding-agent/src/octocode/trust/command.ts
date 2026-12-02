@@ -1,7 +1,14 @@
 import path from "node:path";
 import type { CommandContext } from "../../core/features/index.ts";
 import { type Subcommands, say, wordCompletions } from "../shared/commands.ts";
-import { confirmAction, type PageRow, type PageSection, showCommandPage, successNotice } from "../shared/page.ts";
+import {
+	confirmAction,
+	drawsPages,
+	type PageRow,
+	type PageSection,
+	showCommandPage,
+	successNotice,
+} from "../shared/page.ts";
 import type { FolderGrantView, GrantTarget } from "./grants.ts";
 import {
 	addTrust,
@@ -256,7 +263,7 @@ async function menu(ctx: CommandContext, options: TrustOptions): Promise<void> {
 			// Not offered: the home folder or a filesystem root.
 		}
 	}
-	if (ctx.mode === "tui") return page(ctx, widen, options);
+	if (drawsPages(ctx)) return page(ctx, widen, options);
 	const entries = new Map(rows.map((row) => [describeGrant(row), row]));
 	const close = "Close";
 	const choice = await ctx.ui.select(

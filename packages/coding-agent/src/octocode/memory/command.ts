@@ -1,7 +1,7 @@
 import type { CommandContext } from "../../core/features/index.ts";
 import { USER_AUTHOR } from "../../../../db/src/api.ts";
 import { type Subcommands, say, wordCompletions } from "../shared/commands.ts";
-import { confirmAction, successNotice } from "../shared/page.ts";
+import { confirmAction, drawsPages, successNotice } from "../shared/page.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { dismissReviews, pendingReviews } from "./db-pass/review-queue.ts";
 import type { DbPassOutcome } from "./db-pass/pass.ts";
@@ -305,7 +305,7 @@ async function browse(
 	let selected: string | undefined;
 	for (;;) {
 		let picked: Memory | undefined;
-		if (ctx.mode === "tui") {
+		if (drawsPages(ctx)) {
 			const id = await memoryListPage(ctx, list, title, selected, empty);
 			if (id === undefined) return;
 			if (id === ADD_ROW) return add(ctx, store, "", deps);
@@ -341,10 +341,9 @@ async function act(
 		"Delete",
 		"Show",
 	];
-	const action =
-		ctx.mode === "tui"
-			? await memoryDetailPage(ctx, memory, actions)
-			: await ctx.ui.select(`${label} ${memory.title}`, actions);
+	const action = drawsPages(ctx)
+		? await memoryDetailPage(ctx, memory, actions)
+		: await ctx.ui.select(`${label} ${memory.title}`, actions);
 	if (action === undefined) return memory;
 	if (action === "Show") {
 		say(ctx, describeMemory(memory, Date.now(), store.sourcesOf(memory)), "info");

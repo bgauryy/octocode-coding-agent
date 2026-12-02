@@ -1,0 +1,63 @@
+{"type":"hello","protocol":2,"client":"octocode-tui"}
+{"type":"hello","protocol":2,"client":"octocode-tui","terminal":{"appearance":"unknown"}}
+{"type":"hello","protocol":2,"client":"octocode-tui","terminal":{"appearance":"dark","colors":{"foreground":"#d0d0d0","background":"#1c1c1c","palette":["#000000","#111111","#222222","#333333","#444444","#555555","#666666","#777777","#888888","#999999","#aaaaaa","#bbbbbb","#cccccc","#dddddd","#eeeeee","#ffffff"]}}}
+{"type":"submit","id":"tui-1","text":"fix the login page","intent":"send"}
+{"type":"submit","id":"tui-2","text":"then run lint","intent":"followUp"}
+{"type":"submit","id":"tui-3","text":"","intent":"send"}
+{"type":"app","id":"tui-4","command":{"id":"tui-4","sessionId":"session-1","action":"abort","runId":"run-1"}}
+{"type":"app","id":"tui-5","command":{"id":"tui-5","sessionId":"session-1","action":"setModel","provider":"openai","modelId":"gpt-x"}}
+{"type":"app","id":"tui-6","command":{"id":"tui-6","sessionId":"session-1","action":"setThinking","level":"xhigh"}}
+{"type":"rpc","id":"tui-10","command":{"type":"remove_queued","queueId":"q1"}}
+{"type":"rpc","id":"tui-11","command":{"type":"move_queued","queueId":"q1","direction":"down"}}
+{"type":"rpc","id":"tui-12","command":{"type":"clear_queue"}}
+{"type":"rpc","id":"tui-13","command":{"type":"get_tree"}}
+{"type":"rpc","id":"tui-14","command":{"type":"get_fork_messages"}}
+{"type":"rpc","id":"tui-15","command":{"type":"fork","entryId":"e12"}}
+{"type":"rpc","id":"tui-16","command":{"type":"set_thinking_level","level":"low"}}
+{"type":"rpc","id":"tui-17","command":{"type":"cycle_thinking_level"}}
+{"type":"rpc","id":"tui-18","command":{"type":"get_available_thinking_levels"}}
+{"type":"rpc","id":"tui-19","command":{"type":"abort_retry"}}
+{"type":"rpc","id":"tui-20","command":{"type":"abort_bash"}}
+{"type":"invoke","id":"tui-30","op":"navigateTree","args":["e12",{"summarize":true,"label":"before refactor"}]}
+{"type":"invoke","id":"tui-31","op":"abortCompaction","args":[]}
+{"type":"invoke","id":"tui-33","op":"stopActiveWork","args":[]}
+{"type":"invoke","id":"tui-34","op":"holdQueuedInput","args":["q1"]}
+{"type":"invoke","id":"tui-35","op":"releaseQueuedInput","args":["q1"]}
+{"type":"invoke","id":"tui-36","op":"setQueuedInputMode","args":["q1","followUp"]}
+{"type":"invoke","id":"tui-37","op":"cycleModel","args":[]}
+{"type":"invoke","id":"tui-38","op":"cycleModel","args":["backward"]}
+{"type":"invoke","id":"tui-39","op":"setEntryLabel","args":["e12","before refactor"]}
+{"type":"invoke","id":"tui-59","op":"setEntryLabel","args":["e12",null]}
+{"type":"ui.response","response":{"type":"extension_ui_response","id":"u1","value":"gpt-x"}}
+{"type":"ui.response","response":{"type":"extension_ui_response","id":"u2","confirmed":false}}
+{"type":"ui.response","response":{"type":"extension_ui_response","id":"u5","replies":[{"id":"q1","picks":["allow"]},{"id":"q2","picks":[],"text":"use the staging key","auto":true},{"id":"q3","cancelled":"declined"}]}}
+{"type":"ui.response","response":{"type":"extension_ui_response","id":"u3","cancelled":true}}
+{"type":"ui.response","response":{"type":"extension_ui_response","id":"g1","value":"r1","key":"d"}}
+{"type":"ui.response","response":{"type":"extension_ui_response","id":"p1","value":"/s/session-0.jsonl","action":"Open in a new window"}}
+{"type":"ui.response","response":{"type":"extension_ui_response","id":"t1","value":"not-now"}}
+{"type":"ui.hold","id":"u5"}
+{"type":"history","id":"tui-40"}
+{"type":"history","id":"tui-41","before":"m12","activityBefore":"act-3","limit":50}
+{"type":"asset.read","id":"tui-44","assetId":"asset-1"}
+{"type":"sessions.list","id":"tui-45"}
+{"type":"sessions.list","id":"tui-46","all":true}
+{"type":"sessions.list","id":"tui-47","picker":"p1","scope":"all"}
+{"type":"sessions.list","id":"tui-65","picker":"p1","scope":"all","query":"login loop"}
+{"type":"sessions.remove","id":"tui-48","picker":"p1","paths":["/s/session-2.jsonl","/s/session-3.jsonl"]}
+{"type":"sessions.rename","id":"tui-64","picker":"p1","path":"/s/session-2.jsonl","name":"release notes"}
+{"type":"settings.list","id":"tui-49"}
+{"type":"settings.set","id":"tui-50","key":"autoCompact","value":false}
+{"type":"settings.set","id":"tui-51","key":"doubleEscapeAction","value":"fork"}
+{"type":"settings.set","id":"tui-62","key":"outputPad","value":0,"scope":"project"}
+{"type":"themes.list","id":"tui-52"}
+{"type":"theme.set","id":"tui-53","name":"light","preview":true}
+{"type":"theme.set","id":"tui-54","name":"light"}
+{"type":"theme.set","id":"tui-63","name":"dark","auto":{"lightTheme":"light","darkTheme":"dark"}}
+{"type":"open","id":"tui-55","target":"https://example.com/docs"}
+{"type":"open","id":"tui-56","target":"file:///Users/me/work/app/src/a.ts#L12:3"}
+{"type":"permission.cycle","id":"tui-57"}
+{"type":"focus","focused":false}
+{"type":"keypress-activity"}
+{"type":"terminal.appearance","appearance":"light"}
+{"type":"terminal.appearance","appearance":"light","colors":{"background":"#fafafa"}}
+{"type":"resync","reason":"delta length mismatch for m4"}

@@ -7,7 +7,7 @@ import {
 	executeCommand,
 	executeCommandAsync,
 	executeCommandUncached,
-	runCommandCachedAsync,
+	runCommandUncachedAsync,
 	runCommandUncached,
 } from "./resolve-config-command.ts";
 
@@ -195,7 +195,7 @@ export function resolveConfigValueOrThrow(config: string, description: string, e
 	return throwUnresolvedTemplate(config, description, env);
 }
 
-/** Async non-blocking variant of `resolveConfigValueOrThrow` with TTL caching on successful `!command` outputs. */
+/** `resolveConfigValueOrThrow` without blocking the thread: a `!command` runs on every call, like the sync variant. */
 export async function resolveConfigValueOrThrowAsync(
 	config: string,
 	description: string,
@@ -203,7 +203,7 @@ export async function resolveConfigValueOrThrowAsync(
 ): Promise<string> {
 	const reference = parseConfigValueReference(config);
 	if (reference.type === "command") {
-		const run = await runCommandCachedAsync(reference.config);
+		const run = await runCommandUncachedAsync(reference.config);
 		if (run.value !== undefined) return run.value;
 		throw new Error(
 			`Failed to resolve ${description}: its secret command ${run.failure ?? "printed nothing or failed"}`,
@@ -227,7 +227,7 @@ export function resolveHeadersOrThrow(
 	return Object.keys(resolved).length > 0 ? resolved : undefined;
 }
 
-/** Async non-blocking variant of `resolveHeadersOrThrow` with TTL caching on successful `!command` header values. */
+/** `resolveHeadersOrThrow` without blocking the thread: each `!command` header value runs on every call. */
 export async function resolveHeadersOrThrowAsync(
 	headers: Record<string, string> | undefined,
 	description: string,

@@ -1,314 +1,152 @@
-use serde::{Deserialize, Serialize};
+//! Typed NDJSON frames between the TypeScript host (bridge) and this client.
+//!
+//! - `application.rs`: the application contract (`packages/contracts/src/application*.ts`, `content.ts`,
+//!   `question.ts`, `tool-progress.ts`), mirrored field for field.
+//! - `display.rs`: `ToolDisplay` (`packages/contracts/src/tool-display.ts`).
+//! - `host.rs`: every host -> client frame (`HostFrame`), including the bridge frames of `crates/octocode-tui/WIRE.md`.
+//! - `client.rs`: every client -> host frame (`ClientFrame`).
+//! - `codec.rs`: line decode and encode; a line that fails to decode becomes a `DecodeError`, never a silent drop.
+//!
+//! Every tagged union decodes an unknown tag to an explicit `Unknown { type_name, raw }` variant, so a newer host
+//! never fails a frame by adding a variant; a known tag with a malformed body is a decode error (fail loudly).
 
-/// Frames arriving from the Node `ApplicationService` over NDJSON.
-/// Matches `ApplicationFrameSchema` in `packages/contracts/src/application.ts`
-/// plus the initial `host.meta` frame from `modes/rust-tui/index.ts`.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(tag = "type")]
-pub enum WireMessage {
-    #[serde(rename = "host.meta")]
-    HostMeta {
-        #[serde(default)]
-        version: String,
-        #[serde(default)]
-        cwd: String,
-        #[serde(rename = "gitBranch")]
-        git_branch: Option<String>,
-    },
-    #[serde(rename = "snapshot")]
-    Snapshot { snapshot: Box<ApplicationSnapshot> },
-    #[serde(rename = "event")]
-    Event { event: ApplicationEvent },
-    #[serde(rename = "receipt")]
-    Receipt {
-        ok: bool,
-        #[serde(default)]
-        error: Option<String>,
-    },
-    #[serde(rename = "resumed")]
-    Resumed {},
-    #[serde(rename = "heartbeat")]
-    Heartbeat {},
-    #[serde(other)]
-    Unknown,
+/// A tagged union whose unknown tags decode to `Unknown { type_name, raw }`.
+///
+/// Every known variant is a newtype over a struct, so the generated private `raw` enum can share the variant list.
+/// `lenient` additionally turns a malformed known variant into `Unknown` (used where the contract says a client
+/// that cannot read a block shows its text instead).
+macro_rules! tagged_union {
+    (
+        $(#[$meta:meta])*
+        $vis:vis enum $name:ident, raw $raw:ident, tag $tag:literal $(, $lenient:ident)? {
+            $( $(#[$vmeta:meta])* $wire:literal => $variant:ident($inner:ty) ),* $(,)?
+        }
+    ) => {
+        $(#[$meta])*
+        $vis enum $name {
+            $( $(#[$vmeta])* $variant($inner), )*
+            /// A variant this client does not know: `type_name` is the wire tag, `raw` the whole object.
+            Unknown {
+                type_name: String,
+                raw: serde_json::Value,
+            },
+        }
+
+        #[derive(serde::Deserialize)]
+        #[serde(tag = $tag)]
+        enum $raw {
+            $( #[serde(rename = $wire)] $variant($inner), )*
+            #[serde(other)]
+            Unknown,
+        }
+
+        impl $name {
+            /// The wire tag of this value.
+            #[cfg(test)]
+            #[allow(dead_code, reason = "a test helper: the fixture tests call it for the unions they cover")]
+            pub fn tag(&self) -> &str {
+                match self {
+                    $( Self::$variant(_) => $wire, )*
+                    Self::Unknown { type_name, .. } => type_name,
+                }
+            }
+        }
+
+        impl<'de> serde::Deserialize<'de> for $name {
+            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                use serde::de::Error as _;
+                let value = serde_json::Value::deserialize(deserializer)?;
+                let type_name = match value.get($tag) {
+                    Some(serde_json::Value::String(name)) => name.clone(),
+                    Some(_) => return Err(D::Error::custom(concat!("field `", $tag, "` is not a string"))),
+                    None => return Err(D::Error::missing_field($tag)),
+                };
+                let decoded = <$raw as serde::Deserialize>::deserialize(&value);
+                let decoded = tagged_union!(@decoded decoded, $raw, $($lenient)?);
+                match decoded {
+                    $( Ok($raw::$variant(inner)) => Ok(Self::$variant(inner)), )*
+                    Ok($raw::Unknown) => Ok(Self::Unknown { type_name, raw: value }),
+                    Err(error) => Err(D::Error::custom(format_args!(
+                        concat!("invalid `{}` ", $tag, ": {}"),
+                        type_name, error
+                    ))),
+                }
+            }
+        }
+    };
+    (@decoded $decoded:ident, $raw:ident, lenient) => {
+        $decoded.or(Ok::<$raw, serde_json::Error>($raw::Unknown))
+    };
+    (@decoded $decoded:ident, $raw:ident, ) => {
+        $decoded
+    };
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ApplicationSnapshot {
-    #[serde(default)]
-    pub session_id: String,
-    #[serde(default)]
-    pub phase: Option<String>,
-    #[serde(default)]
-    pub status: Option<String>,
-    #[serde(default)]
-    pub status_detail: Option<String>,
-    #[serde(default)]
-    pub streaming: bool,
-    #[serde(default)]
-    pub model: Option<ModelInfo>,
-    #[serde(default)]
-    pub models: Vec<ModelInfo>,
-    #[serde(default)]
-    pub messages: Vec<ApplicationMessage>,
-    #[serde(default)]
-    pub tools: Vec<ApplicationTool>,
-    #[serde(default)]
-    pub steering: Vec<String>,
-    #[serde(default)]
-    pub follow_up: Vec<String>,
-    #[serde(default)]
-    pub usage: Option<UsageInfo>,
-    #[serde(default)]
-    pub awaiting: Option<AwaitingDialog>,
+/// A string enum whose unknown values decode to `Other(String)` (and encode back unchanged).
+macro_rules! string_enum {
+    (
+        $(#[$meta:meta])*
+        $vis:vis enum $name:ident {
+            $( $(#[$vmeta:meta])* $wire:literal => $variant:ident ),* $(,)?
+        }
+    ) => {
+        $(#[$meta])*
+        $vis enum $name {
+            $( $(#[$vmeta])* $variant, )*
+            /// A value this client does not know.
+            Other(String),
+        }
+
+        impl $name {
+            /// The wire spelling.
+            pub fn as_str(&self) -> &str {
+                match self {
+                    $( Self::$variant => $wire, )*
+                    Self::Other(value) => value,
+                }
+            }
+
+            /// Parses a wire spelling; unknown values become `Other`.
+            pub fn parse(value: &str) -> Self {
+                match value {
+                    $( $wire => Self::$variant, )*
+                    other => Self::Other(other.to_string()),
+                }
+            }
+        }
+
+        impl<'de> serde::Deserialize<'de> for $name {
+            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                let value = <String as serde::Deserialize>::deserialize(deserializer)?;
+                Ok(Self::parse(&value))
+            }
+        }
+
+        impl serde::Serialize for $name {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.serialize_str(self.as_str())
+            }
+        }
+    };
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ModelInfo {
-    #[serde(default)]
-    pub id: String,
-    #[serde(default)]
-    pub provider: Option<String>,
-    #[serde(default)]
-    pub name: Option<String>,
-}
+// The contract mirrors are kept field for field with `packages/contracts` and edited with the host halves of each
+// frame (AGENTS.md: TypeScript owns the contract, Rust mirrors it).
+pub mod application;
+pub mod client;
+pub mod codec;
+pub mod display;
+pub mod host;
+pub mod tree;
 
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UsageInfo {
-    #[serde(default)]
-    pub input_tokens: Option<u64>,
-    #[serde(default)]
-    pub output_tokens: Option<u64>,
-    #[serde(default)]
-    pub cost_usd: Option<f64>,
-}
+pub use application::*;
+pub use client::*;
+pub use codec::{DecodeError, decode_host_line, encode_client_frame};
+pub use display::*;
+pub use host::*;
+pub use tree::*;
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AwaitingOption {
-    #[serde(default)]
-    pub id: String,
-    #[serde(default)]
-    pub label: String,
-    #[serde(default)]
-    pub description: Option<String>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AwaitingDialog {
-    #[serde(default)]
-    pub id: String,
-    #[serde(default)]
-    pub title: String,
-    #[serde(default)]
-    pub message: Option<String>,
-    #[serde(default)]
-    pub options: Vec<AwaitingOption>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ApplicationMessage {
-    pub id: String,
-    pub role: String,
-    #[serde(default)]
-    pub text: Option<String>,
-    #[serde(default)]
-    pub content: Vec<ContentBlock>,
-    #[serde(default)]
-    pub error_message: Option<String>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ApplicationTool {
-    pub tool_call_id: String,
-    pub tool_name: String,
-    #[serde(default)]
-    pub hint: Option<String>,
-    #[serde(default)]
-    pub text: String,
-    #[serde(default)]
-    pub status: String,
-    #[serde(default)]
-    pub duration_ms: Option<u64>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(tag = "type")]
-pub enum ContentBlock {
-    #[serde(rename = "text")]
-    Text {
-        #[serde(default)]
-        text: String,
-    },
-    #[serde(rename = "thinking")]
-    Thinking {
-        #[serde(default)]
-        thinking: String,
-        #[serde(default)]
-        text: Option<String>,
-    },
-    #[serde(rename = "toolCall")]
-    ToolCall {
-        #[serde(default)]
-        name: String,
-    },
-    #[serde(other)]
-    Other,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct DeltaBlock {
-    pub index: usize,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(tag = "type")]
-pub enum ApplicationEvent {
-    #[serde(rename = "message.started")]
-    MessageStarted { message: ApplicationMessage },
-    #[serde(rename = "message.completed")]
-    MessageCompleted { message: ApplicationMessage },
-    #[serde(rename = "message.delta")]
-    MessageDelta {
-        #[serde(rename = "messageId")]
-        message_id: String,
-        #[serde(default)]
-        delta: String,
-        #[serde(default)]
-        block: Option<DeltaBlock>,
-        #[serde(default)]
-        text: Option<String>,
-        #[serde(default)]
-        content: Option<Vec<ContentBlock>>,
-    },
-    #[serde(rename = "tool.started")]
-    ToolStarted {
-        #[serde(rename = "toolCallId")]
-        tool_call_id: String,
-        #[serde(rename = "toolName")]
-        tool_name: String,
-        #[serde(default)]
-        hint: Option<String>,
-        #[serde(default)]
-        text: Option<String>,
-    },
-    #[serde(rename = "tool.progress")]
-    ToolProgress {
-        #[serde(rename = "toolCallId")]
-        tool_call_id: String,
-        #[serde(rename = "toolName")]
-        tool_name: String,
-        #[serde(default)]
-        hint: Option<String>,
-        #[serde(default)]
-        text: Option<String>,
-    },
-    #[serde(rename = "tool.completed")]
-    ToolCompleted {
-        #[serde(rename = "toolCallId")]
-        tool_call_id: String,
-        #[serde(rename = "toolName")]
-        tool_name: String,
-        #[serde(default)]
-        hint: Option<String>,
-        #[serde(default)]
-        text: Option<String>,
-        #[serde(default)]
-        failed: Option<bool>,
-        #[serde(rename = "durationMs", default)]
-        duration_ms: Option<u64>,
-    },
-    #[serde(rename = "session.phase")]
-    SessionPhase { phase: String },
-    #[serde(rename = "session.status")]
-    SessionStatus {
-        status: String,
-        #[serde(default)]
-        detail: Option<String>,
-    },
-    #[serde(rename = "session.model")]
-    SessionModel { model: Option<ModelInfo> },
-    #[serde(rename = "session.models")]
-    SessionModels {
-        #[serde(default)]
-        models: Vec<ModelInfo>,
-    },
-    #[serde(rename = "session.usage")]
-    SessionUsage { usage: UsageInfo },
-    #[serde(rename = "session.awaiting")]
-    SessionAwaiting { awaiting: Option<AwaitingDialog> },
-    #[serde(rename = "session.reset")]
-    SessionReset {
-        #[serde(default)]
-        messages: Vec<ApplicationMessage>,
-        #[serde(default)]
-        tools: Vec<ApplicationTool>,
-    },
-    #[serde(rename = "run.started")]
-    RunStarted {},
-    #[serde(rename = "run.settled")]
-    RunSettled {
-        #[serde(default)]
-        aborted: bool,
-    },
-    #[serde(rename = "queue.changed")]
-    QueueChanged {
-        #[serde(default)]
-        steering: Vec<String>,
-        #[serde(rename = "followUp", default)]
-        follow_up: Vec<String>,
-    },
-    #[serde(rename = "application.error")]
-    ApplicationError { message: String },
-    #[serde(other)]
-    Other,
-}
-
-/// Commands sent from the Rust TUI to the Node `ApplicationService`.
-#[derive(Debug, Clone, Serialize)]
-#[serde(tag = "action")]
-pub enum OutgoingCommand {
-    #[serde(rename = "prompt")]
-    Prompt {
-        #[serde(rename = "commandId")]
-        command_id: String,
-        text: String,
-    },
-    #[serde(rename = "steer")]
-    Steer {
-        #[serde(rename = "commandId")]
-        command_id: String,
-        text: String,
-    },
-    #[serde(rename = "abort")]
-    Abort {
-        #[serde(rename = "commandId")]
-        command_id: String,
-    },
-    #[serde(rename = "answer")]
-    Answer {
-        #[serde(rename = "commandId")]
-        command_id: String,
-        #[serde(rename = "dialogId")]
-        dialog_id: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        choice: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        text: Option<String>,
-    },
-    #[serde(rename = "setModel")]
-    SetModel {
-        #[serde(rename = "commandId")]
-        command_id: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        provider: Option<String>,
-        #[serde(rename = "modelId")]
-        model_id: String,
-    },
-}
+#[cfg(test)]
+mod fixtures;
+#[cfg(test)]
+mod tests;

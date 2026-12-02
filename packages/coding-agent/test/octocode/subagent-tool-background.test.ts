@@ -298,7 +298,7 @@ describe("agent tool with a scripted child", () => {
 		expect(message.details.asks[0].answer.at).toBeGreaterThanOrEqual(message.details.asks[0].askedAt);
 	});
 
-	it("returns a foreground run's asks in its details and marks an answer that followed an askUser call", async () => {
+	it("hands a foreground run that asks over to the background, and marks an answer that followed an askUser call", async () => {
 		const gate = path.join(tmp(), "gate");
 		process.env.OCTOCODE_FAKE_GATE = gate;
 		let id: string | undefined;
@@ -310,6 +310,14 @@ describe("agent tool with a scripted child", () => {
 			await vi.waitFor(() => expect(id).toBeTruthy());
 			const { store, parentId, first } = await askAsChild(id!);
 			try {
+				// The parent could not answer while the call waited: the call returns and the child keeps running.
+				const handed = await running;
+				expect(handed.content[0].text).toMatch(
+					new RegExp(
+						`^${id} \\(general\\) asked a question, so it continues in the background; its report arrives as a message\\.`,
+					),
+				);
+				expect(handed.details.status).toBe("background");
 				// The parent asks the user, then answers: the answer is marked.
 				await s.emit("tool_execution_start", { toolCallId: "ask-1", toolName: "askUser" }, s.ctx);
 				await s.emit("tool_execution_end", { toolCallId: "ask-1", toolName: "askUser" }, s.ctx);
@@ -318,9 +326,10 @@ describe("agent tool with a scripted child", () => {
 				store.close();
 			}
 			fs.writeFileSync(gate, "");
-			const result = await running;
+			await vi.waitFor(() => expect(reports()).toHaveLength(1));
+			const { message } = reports()[0];
 			expect(
-				result.details.asks.map((ask: { id: number; answer?: { afterAskUser?: boolean } }) => [
+				message.details.asks.map((ask: { id: number; answer?: { afterAskUser?: boolean } }) => [
 					ask.id,
 					ask.answer?.afterAskUser,
 				]),
@@ -328,7 +337,7 @@ describe("agent tool with a scripted child", () => {
 				[first, true],
 				[first + 2, undefined],
 			]);
-			expect(result.content[0].text).toMatch(
+			expect(String(message.content)).toMatch(
 				/\nAsks to its coordinator: 2 asks \(1 answered in \d+s \(1 after askUser\), 1 unanswered\)\./,
 			);
 		} finally {

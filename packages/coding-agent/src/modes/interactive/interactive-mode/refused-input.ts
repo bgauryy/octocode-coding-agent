@@ -10,6 +10,7 @@ import { selectEscapeAbortedRun } from "../state/input-slice.ts";
 import { prependToEditorDraft } from "./helpers.ts";
 import type { InteractiveModeHost } from "./host.ts";
 import { featureCommandHint } from "./next-step-hint.ts";
+import { REFUSAL_SEND_HINT } from "./slash-refusal.ts";
 
 /** What refused input needs from the interactive mode; `refusedInput` builds it from the host. */
 export interface RefusedInput {
@@ -36,8 +37,6 @@ export function refusedInput(
 	};
 }
 
-const SEND_HINT = "Enter again sends it as a message.";
-
 /** The refused text per interactive mode (keyed by its editor), armed until the next submit. */
 const refused = new WeakMap<object, string>();
 
@@ -51,20 +50,6 @@ export function restoreRefused(editor: InteractiveModeHost["editor"], text: stri
 export function refuseWith(input: RefusedInput, text: string, reason: string): void {
 	restoreRefused(input.editor, text);
 	input.warn(reason);
-}
-
-/**
- * The reason a command that declares its first words (`argumentWords`) refuses `args`: undefined when it declares none,
- * when `args` is empty or when the first word is one of them.
- */
-export function argumentWordRefusal(
-	name: string,
-	args: string,
-	words: readonly string[] | undefined,
-): string | undefined {
-	const first = args.trim().split(/\s+/, 1)[0];
-	if (!words || !first || words.includes(first.toLowerCase())) return undefined;
-	return `/${name} has no "${first}" option; /help ${name} shows its usage.`;
 }
 
 /**
@@ -85,7 +70,7 @@ export async function handleRefused(input: RefusedInput, text: string, reason: s
 		return;
 	}
 	refused.set(input.editor, text);
-	refuseWith(input, text, `${reason} ${SEND_HINT}`);
+	refuseWith(input, text, `${reason} ${REFUSAL_SEND_HINT}`);
 }
 
 export function clearRefused(input: RefusedInput): void {

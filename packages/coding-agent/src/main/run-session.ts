@@ -34,6 +34,8 @@ import { readSkillResourceSnapshot, withoutCoordinatorSkills } from "../core/ski
 import { printTimings, time } from "../core/timings.ts";
 import { runPrintMode } from "../modes/print-mode.ts";
 import { runRpcMode } from "../modes/rpc/rpc-mode.ts";
+import { resolveRustTuiBinary } from "../modes/rust-tui/binary.ts";
+import { runChosenRustTui, type StartupInputs } from "../modes/rust-tui/start.ts";
 import { folderTrustResolver } from "../octocode/trust/port.ts";
 import { initTheme, stopThemeWatcher } from "../theme/theme.ts";
 import { isTruthyEnvFlag } from "../utils/env-flag.ts";
@@ -332,27 +334,32 @@ async function runSessionUnguarded(
 			leanEvents: parsed.rpcLeanEvents,
 		});
 	} else if (appMode === "interactive") {
+		const askTrust = (prompt: Parameters<typeof folderTrustAsker>[1]) => folderTrustAsker(() => appMode, prompt);
+		const initialMessages = parsed.messages;
+		let startup: StartupInputs = {
+			startupDiagnostics,
+			modelFallbackMessage,
+			initialMessage,
+			initialImages,
+			initialMessages,
+		};
+		// The binary is resolved before a UI is chosen; the Node UI starts when the Rust client cannot (or fails).
 		if (process.env.OCTOCODE_TUI === "rust") {
 			printTimings();
-			const { runRustTuiMode } = await import("../modes/rust-tui/index.ts");
-			await runRustTuiMode(runtime, {
-				inline: process.env.OCTOCODE_TUI_INLINE === "1",
+			startup = await runChosenRustTui(runtime, resolveRustTuiBinary(), startup, {
+				createFolderTrustAsker: askTrust,
+				verbose: parsed.verbose,
 			});
-			return;
 		}
 		// Loaded only here: print, RPC and subagent processes never evaluate the terminal UI's modules (the Mermaid
 		// renderer alone builds an ICU segmenter as it loads, about 11 ms).
 		const { InteractiveMode } = await import("../modes/interactive/interactive-mode.ts");
 		const interactiveMode = new InteractiveMode(runtime, {
-			startupDiagnostics,
-			modelFallbackMessage,
-			initialMessage,
-			initialImages,
-			initialMessages: parsed.messages,
+			...startup,
 			verbose: parsed.verbose,
 			tuiMode: parsed.tuiMode,
 			initialThemeSetting: parsed.useTheme,
-			createFolderTrustAsker: (prompt) => folderTrustAsker(() => appMode, prompt),
+			createFolderTrustAsker: askTrust,
 		});
 		if (startupBenchmark) {
 			await interactiveMode.init();

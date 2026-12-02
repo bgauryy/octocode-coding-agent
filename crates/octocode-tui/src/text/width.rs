@@ -1,0 +1,129 @@
+//! Display width in terminal cells, measured per grapheme cluster exactly as ratatui's `Buffer::set_stringn` does,
+//! so a width computed here matches what the buffer draws (East Asian wide = 2, combining marks = 0).
+
+use ratatui::text::{Line, Span};
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+
+/// Width of one grapheme cluster. Tabs count as one cell (callers expand tabs first, see `expand_tabs`).
+pub fn grapheme_width(grapheme: &str) -> usize {
+    if grapheme == "\t" {
+        return 1;
+    }
+    grapheme.width()
+}
+
+/// Width of a string in cells.
+pub fn str_width(text: &str) -> usize {
+    if text.is_ascii() {
+        // Fast path: every ASCII grapheme is one char (except `\r\n`, which has no width either way).
+        return text
+            .chars()
+            .map(|ch| {
+                if ch == '\t' {
+                    1
+                } else {
+                    UnicodeWidthChar::width(ch).unwrap_or(0)
+                }
+            })
+            .sum();
+    }
+    text.graphemes(true).map(grapheme_width).sum()
+}
+
+/// Width of spans in cells.
+pub fn spans_width(spans: &[Span<'_>]) -> usize {
+    spans.iter().map(|span| str_width(&span.content)).sum()
+}
+
+/// Width of a styled line in cells.
+pub fn line_width(line: &Line<'_>) -> usize {
+    spans_width(&line.spans)
+}
+
+/// The part of `text` in columns `[start, end)`, whole graphemes only. With `start` 0 it clips to `end` columns with
+/// no ellipsis.
+pub fn slice_columns(text: &str, start: usize, end: usize) -> String {
+    let mut column = 0;
+    let mut out = String::new();
+    for grapheme in text.graphemes(true) {
+        let cell = grapheme_width(grapheme);
+        if column >= start && column + cell <= end {
+            out.push_str(grapheme);
+        }
+        column += cell;
+    }
+    out
+}
+
+/// `text` followed by spaces up to `width` cells.
+pub fn pad_end(text: &str, width: usize) -> String {
+    format!(
+        "{text}{}",
+        " ".repeat(width.saturating_sub(str_width(text)))
+    )
+}
+
+/// `text` preceded by spaces up to `width` cells.
+pub fn pad_start(text: &str, width: usize) -> String {
+    format!(
+        "{}{text}",
+        " ".repeat(width.saturating_sub(str_width(text)))
+    )
+}
+
+/// Replaces each tab with spaces up to the next multiple of `tab_width` columns.
+pub fn expand_tabs(text: &str, tab_width: usize) -> std::borrow::Cow<'_, str> {
+    if !text.contains('\t') {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let tab_width = tab_width.max(1);
+    let mut out = String::with_capacity(text.len() + 8);
+    let mut column = 0usize;
+    for grapheme in text.graphemes(true) {
+        match grapheme {
+            "\t" => {
+                let spaces = tab_width - column % tab_width;
+                out.extend(std::iter::repeat_n(' ', spaces));
+                column += spaces;
+            }
+            "\n" | "\r\n" => {
+                out.push_str(grapheme);
+                column = 0;
+            }
+            other => {
+                out.push_str(other);
+                column += grapheme_width(other);
+            }
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::text::Span;
+
+    #[test]
+    fn measures_ascii_wide_and_combining() {
+        assert_eq!(str_width("hello"), 5);
+        assert_eq!(str_width("日本語"), 6);
+        assert_eq!(str_width("e\u{301}"), 1);
+        assert_eq!(str_width("🦀"), 2);
+        assert_eq!(str_width(""), 0);
+    }
+
+    #[test]
+    fn measures_lines_across_spans() {
+        let line = Line::from(vec![Span::raw("ab"), Span::raw("日")]);
+        assert_eq!(line_width(&line), 4);
+    }
+
+    #[test]
+    fn expands_tabs_to_stops() {
+        assert_eq!(expand_tabs("a\tb", 4), "a   b");
+        assert_eq!(expand_tabs("\tx\n\ty", 2), "  x\n  y");
+        assert_eq!(expand_tabs("none", 4), "none");
+    }
+}

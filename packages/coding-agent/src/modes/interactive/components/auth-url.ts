@@ -27,10 +27,10 @@ class HintText implements Component {
  */
 export class AuthUrlComponent extends Container {
 	readonly url: string;
-	private readonly tui: TUI;
+	private readonly tui: Pick<TUI, "requestRender">;
 	private readonly hint = new HintText();
 
-	constructor(tui: TUI, url: string) {
+	constructor(tui: Pick<TUI, "requestRender">, url: string) {
 		super();
 		this.tui = tui;
 		this.url = url;

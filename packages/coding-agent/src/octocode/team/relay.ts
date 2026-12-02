@@ -37,7 +37,10 @@ export class Relays {
 	/** When each target was resumed by relay, within the budget window. */
 	private readonly resumed = new Map<string, number[]>();
 	/** Failures whose dead-letter write did not land (a busy database): written again on the next ticks. */
-	private unsettled: Array<{ message: Message; me: string; target: string; reason: string }> = [];
+	private unsettled: Array<
+		| { kind: "fail"; message: Message; me: string; target: string; reason: string }
+		| { kind: "deliver"; id: number; me: string; target: string }
+	> = [];
 	constructor(host: RelaySource) {
 		this.host = host;
 	}
@@ -91,12 +94,16 @@ export class Relays {
 								? `${target} was already resumed ${RESUMES_PER_WINDOW} times by relay in the last ${RESUME_WINDOW_MS / 60_000} minutes. ${cited(me, target)}`
 								: undefined;
 			const resuming = refusal === undefined && !reachable(target);
-			// The take and its settlement are one write: a failed write leaves the request for the next tick. A resumed target's
-			// delivery is recorded as handed over first, so the resumed run's inbox never hands it over a second time.
-			const taken = db.refs.takeRelay(message.id, me, () =>
-				refusal === undefined
-					? db.refs.deliverRelay(message.id, me, target, resuming)
-					: db.refs.failRelay(message.id, me, target, refusal),
+			// The take and its immediate settlement are one write; a background resume claims the relay lease first and
+			// calls `deliverRelay` only once `resumer` succeeds, so a parent crash during approval leaves the relay unsettled.
+			const taken = db.refs.takeRelay(
+				message.id,
+				me,
+				() => {
+					if (refusal !== undefined) db.refs.failRelay(message.id, me, target, refusal, now);
+					else if (!resuming) db.refs.deliverRelay(message.id, me, target, false, now);
+				},
+				now,
 			);
 			if (taken && resuming) {
 				this.resumed.set(target, [...this.recent(target, now), now]);
@@ -135,14 +142,25 @@ export class Relays {
 			db.quick(() => db.refs.failRelay(message.id, me, target, reason));
 		} catch {
 			// A busy database: the failure is written again on a later tick, so the child is still told.
-			this.unsettled.push({ message, me, target, reason });
+			this.unsettled.push({ kind: "fail", message, me, target, reason });
+		}
+	}
+
+	private deliver(db: TeamStore, id: number, me: string, target: string): void {
+		try {
+			db.quick(() => db.refs.deliverRelay(id, me, target, true));
+		} catch {
+			this.unsettled.push({ kind: "deliver", id, me, target });
 		}
 	}
 
 	private settleFailures(db: TeamStore): void {
 		const waiting = this.unsettled;
 		this.unsettled = [];
-		for (const failure of waiting) this.fail(db, failure.me, failure.message, failure.target, failure.reason);
+		for (const item of waiting) {
+			if (item.kind === "fail") this.fail(db, item.me, item.message, item.target, item.reason);
+			else this.deliver(db, item.id, item.me, item.target);
+		}
 	}
 
 	/** Resumes `target` with the relayed message; whether its run started (else the request is a dead letter). */
@@ -150,7 +168,10 @@ export class Relays {
 		const resumer = this.host.resumer();
 		try {
 			const receipt = await resumer?.(target, message.text, me, undefined, { message });
-			if (receipt) return true;
+			if (receipt) {
+				this.deliver(db, message.id, me, target);
+				return true;
+			}
 			this.fail(
 				db,
 				me,

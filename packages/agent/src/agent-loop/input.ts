@@ -5,23 +5,75 @@ import {
 	type ToolStateChanges,
 	toToolDeclaration,
 } from "@octocodeai/octocode-ai";
-import type { AgentContext, AgentMessage } from "../types.ts";
+import type { AgentContext, AgentLoopConfig, AgentMessage, AgentTool, InputBatch } from "../types.ts";
 import type { AgentEventSink } from "./events.ts";
 
-export function inputCommitter(context: AgentContext, recorded: AgentMessage[], emit: AgentEventSink) {
+export interface InputCommitter {
+	(messages: AgentMessage[], signal?: AbortSignal): Promise<void>;
+	uncommitted(messages: readonly AgentMessage[]): AgentMessage[];
+}
+
+const replacedSystem = new WeakMap<AgentMessage, AgentMessage>();
+
+export function inputCommitter(
+	context: AgentContext,
+	recorded: AgentMessage[],
+	emit: AgentEventSink,
+	syncTools?: () => AgentTool<any>[] | undefined,
+): InputCommitter {
 	const committed = new Set<AgentMessage>();
-	return async (messages: AgentMessage[], signal?: AbortSignal): Promise<void> => {
+	const commit = async (messages: AgentMessage[], signal?: AbortSignal): Promise<void> => {
 		const pending = messages.filter((message) => !committed.has(message));
 		if (signal?.aborted) return;
+		const refreshedTools = syncTools?.();
+		if (refreshedTools) context.tools = refreshedTools;
 		for (const message of declareToolChanges(context, pending)) {
 			if (signal?.aborted) break;
 			committed.add(message);
+			const source = replacedSystem.get(message);
+			if (source) committed.add(source);
 			await emit({ type: "message_start", message });
 			await emit({ type: "message_end", message });
 			context.messages.push(message);
 			recorded.push(message);
 		}
 	};
+	commit.uncommitted = (messages: readonly AgentMessage[]) => messages.filter((message) => !committed.has(message));
+	return commit;
+}
+
+export async function commitInputBatch(
+	batch: InputBatch,
+	preparedMessages: AgentMessage[],
+	config: Pick<AgentLoopConfig, "prepareInput" | "restoreQueuedMessages">,
+	signal: AbortSignal | undefined,
+	commit: InputCommitter,
+): Promise<boolean> {
+	const restoreUncommitted = () => {
+		if (batch.kind === "initial" || batch.messages.length === 0) return;
+		const uncommitted = commit.uncommitted(batch.messages);
+		if (uncommitted.length > 0) config.restoreQueuedMessages?.(batch.kind, uncommitted);
+	};
+	try {
+		let prefix = preparedMessages;
+		if (config.prepareInput && batch.messages.length > 0 && prefix.length > 0) {
+			await commit(prefix);
+			prefix = [];
+		}
+		const input =
+			batch.kind === "initial" || batch.messages.length > 0
+				? await config.prepareInput?.(batch, signal, commit)
+				: undefined;
+		await commit([...prefix, ...(input?.messages ?? batch.messages)], input?.stop ? signal : undefined);
+		if (input?.stop) {
+			if (signal?.aborted) restoreUncommitted();
+			return true;
+		}
+		return false;
+	} catch (error) {
+		restoreUncommitted();
+		throw error;
+	}
 }
 
 /**
@@ -61,7 +113,9 @@ function declareToolChanges(context: AgentContext, pendingMessages: AgentMessage
 	if (pending) {
 		// Keep the caller's message object when it already declares no tool changes.
 		if (unchanged && !pending.toolsAdded?.length && !pending.toolsRemoved?.length) return pendingMessages;
-		return baseline.map((message, index) => (index === systemIndex ? withToolChanges(pending, changes) : message));
+		const rewritten = withToolChanges(pending, changes);
+		replacedSystem.set(rewritten, pending);
+		return baseline.map((message, index) => (index === systemIndex ? rewritten : message));
 	}
 	if (unchanged) return pendingMessages;
 	const update = withToolChanges({ role: "system", content: "", timestamp: Date.now() }, changes);

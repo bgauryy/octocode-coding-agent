@@ -6,7 +6,7 @@ import type {
 	ProfileUsage,
 } from "@octocodeai/octocode-contracts/profiler";
 import { asRecord } from "@octocodeai/octocode-contracts/guards";
-import { cacheMissLabel } from "../../core/cache-stats.ts";
+import { cacheMissLabel, type ModelPriceSource } from "../../core/cache-stats.ts";
 import { cacheGroupAt, hasCacheGroup, providerMissReason } from "./cache-group.ts";
 import { cacheLifetimeMs } from "./cache-lifetime.ts";
 import { num, str, prepare, promptTokens, type Entry, type Prepared } from "./entries.ts";
@@ -53,6 +53,8 @@ export interface DeriveOptions {
 	detail?: boolean;
 	/** The parse of `entries`, when the caller keeps one between calls. */
 	prepared?: Prepared;
+	/** Prices full cache misses when `prepared` is absent and the entries are parsed here. */
+	models?: ModelPriceSource;
 }
 
 function usageOf(message: Record<string, unknown>): ProfileUsage {
@@ -167,7 +169,7 @@ function assign(drafts: Draft[], usage: ProfileUsage, tooShort: boolean): { laye
  * otherwise. Context edits are not modelled: an edited entry shows up only through an exact trace.
  */
 export function deriveRequests(entries: Entry[], opts: DeriveOptions): ProfileRequest[] {
-	const prepared = opts.prepared ?? prepare(entries);
+	const prepared = opts.prepared ?? prepare(entries, opts.models);
 	const cap = opts.detail ? MAX_DETAIL_PAGE : MAX_PAGE;
 	const first = (opts.after ?? -1) + 1;
 	const last = Math.min(prepared.requests.length, first + Math.min(opts.limit ?? cap, cap));

@@ -116,11 +116,15 @@ export class MessageRefs {
 		body: string,
 		options: SendOptions & { replyRequired: boolean },
 		now = Date.now(),
-	): { id: number; at: number } {
+	): { id: number; at: number; completedQuestion?: number } {
 		return this.transaction(() => {
+			const completedQuestion =
+				options.replyTo !== undefined && deliveries.holdsOpen(this.db, options.replyTo, from)
+					? options.replyTo
+					: undefined;
 			const { id } = insertMessage(this.db, this.team, this.workspaceId, new Set([to]), from, [to], body, options, now);
 			deliveries.markDelivered(this.db, to, [id!], now);
-			return { id: id!, at: now };
+			return { id: id!, at: now, ...(completedQuestion !== undefined ? { completedQuestion } : {}) };
 		});
 	}
 
@@ -140,9 +144,17 @@ export class MessageRefs {
 		this.transaction(() => deliveries.deleteDelivery(this.db, id, recipient));
 	}
 
-	/** Removes a message stored for a resume or relay that did not happen (with its deliveries). */
-	retract(id: number): void {
-		this.transaction(() => deliveries.deleteMessage(this.db, this.team, id));
+	/** Removes a message stored for a resume or relay that did not happen (with its deliveries), reopening any answered question. */
+	retract(id: number, reopenQuestion?: { message: number; recipient: string }): void {
+		this.transaction(() => {
+			deliveries.deleteMessage(this.db, this.team, id);
+			if (reopenQuestion) deliveries.reopen(this.db, reopenQuestion.message, reopenQuestion.recipient);
+		});
+	}
+
+	/** Whether `replyId` is `from`'s first answer to `questionId`, a `replyRequired` question `asker` sent to `from`. */
+	answersQuestion(replyId: number, questionId: number, from: string, asker: string): boolean {
+		return deliveries.answersQuestion(this.db, this.team, replyId, questionId, from, asker);
 	}
 
 	/**

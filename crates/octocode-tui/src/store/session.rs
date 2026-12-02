@@ -1,0 +1,154 @@
+//! `SessionSlice`: the session as the host publishes it — ids, cursor, run, phase, status, model, usage,
+//! dialogs, host meta, footer data and the command catalog.
+//!
+//! Written only by `store/wire.rs`.
+
+use std::sync::Arc;
+
+use crate::protocol::{
+    ActivityLight, Awaiting, Capability, CommandEntry, Cursor, HostFooter, HostMeta, Model,
+    ModelOption, Phase, SessionStatus, StartupModel, Usage,
+};
+
+/// Transport state.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Link {
+    #[default]
+    Connecting,
+    Connected,
+    Disconnected(String),
+    /// `--demo`: no host; a scripted sample answers.
+    Demo,
+}
+
+/// The session slice.
+#[derive(Debug, Clone, Default)]
+pub struct SessionSlice {
+    pub link: Link,
+    pub session_id: String,
+    /// The cursor of the last applied frame; `None` until a snapshot, and after a resync request.
+    pub cursor: Option<Cursor>,
+    /// A resync was requested and no snapshot has arrived since.
+    pub resyncing: bool,
+    /// Frame kinds that failed to decode since a frame of that kind last applied, each with whether its fault
+    /// notice was shown. A kind in the set asks for no resync again: the one it asked for is spent.
+    pub decode_faults: std::collections::BTreeMap<String, bool>,
+    pub streaming: bool,
+    /// The active run; `abort` needs it.
+    pub run_id: Option<String>,
+    pub phase: Option<Phase>,
+    /// While the phase is not terminal: when its job started (ms since the epoch).
+    pub job_started_at: Option<f64>,
+    pub status: SessionStatus,
+    pub status_detail: Option<String>,
+    pub status_until: Option<f64>,
+    /// The blocking dialog the run waits on.
+    pub awaiting: Option<Awaiting>,
+    pub model: Option<Model>,
+    pub models: Vec<ModelOption>,
+    /// The model a new chat starts with (snapshot and `session.models`), for the model picker's startup line.
+    pub startup_model: Option<StartupModel>,
+    pub usage: Option<Usage>,
+    pub capabilities: Vec<Capability>,
+    pub meta: HostMeta,
+    pub footer: HostFooter,
+    pub commands: Vec<CommandEntry>,
+    /// Workspace files for the `@` popup (relative paths, sorted).
+    pub files: Arc<Vec<String>>,
+    /// Whether the index builds and how old it is (`Action::RefreshFiles`, `FilesIndexed`).
+    pub files_status: crate::files::FilesStatus,
+    /// The session whose prompts the editor history holds: a snapshot of another one replaces them.
+    pub history_session: Option<String>,
+}
+
+impl SessionSlice {
+    /// The session's activity light: the host's (`host.footer`), else the same projection from the snapshot's facts
+    /// (`activity` of `packages/projections`).
+    pub fn light(&self) -> ActivityLight {
+        if let Some(light) = &self.footer.state.activity {
+            return light.clone();
+        }
+        let light = |tone: &str, state: &str, label: &str| ActivityLight {
+            tone: tone.to_string(),
+            state: state.to_string(),
+            label: label.to_string(),
+        };
+        if self.awaiting.is_some() || matches!(self.phase, Some(Phase::Blocked(_))) {
+            return light("waiting", "waiting", "needs you");
+        }
+        match self.status {
+            SessionStatus::Compacting => return light("working", "running", "compacting"),
+            SessionStatus::Retrying => return light("working", "running", "retrying"),
+            SessionStatus::Stalled => return light("working", "running", "not answering"),
+            SessionStatus::Idle | SessionStatus::Other(_) => {}
+        }
+        if self.streaming || matches!(self.phase, Some(Phase::Working(_))) {
+            return light("working", "running", "working");
+        }
+        match &self.phase {
+            Some(Phase::Waiting(_)) => light("working", "running", "background"),
+            Some(Phase::Resuming(_)) => light("working", "running", "resuming"),
+            Some(Phase::Scheduled(_)) => light("idle", "pending", "scheduled"),
+            Some(Phase::Failed(_)) => light("error", "failed", "failed"),
+            Some(Phase::Stopped(_)) => light("error", "failed", "stopped"),
+            Some(Phase::Done(_)) => light("idle", "pending", "done"),
+            _ => light("idle", "pending", "idle"),
+        }
+    }
+
+    /// Whether the terminal's tab progress should show: `showTerminalProgress` is on and the light is `working`.
+    pub fn terminal_progress(&self) -> bool {
+        self.meta.settings.show_terminal_progress && self.light().tone == "working"
+    }
+
+    /// Whether the host advertises `capability`.
+    pub fn can(&self, capability: &Capability) -> bool {
+        self.capabilities.contains(capability)
+    }
+
+    /// Whether the session is doing work the user may interrupt or wait on: a run, compaction, a retry, or a
+    /// pending phase (agents, timers).
+    pub fn is_busy(&self) -> bool {
+        self.streaming
+            || !matches!(self.status, SessionStatus::Idle)
+            || self
+                .phase
+                .as_ref()
+                .is_some_and(|phase| matches!(phase, Phase::Working(_) | Phase::Blocked(_)))
+    }
+
+    /// The working directory to show: the session's, else the host's.
+    pub fn cwd(&self) -> &str {
+        if self.footer.state.cwd.is_empty() {
+            &self.meta.cwd
+        } else {
+            &self.footer.state.cwd
+        }
+    }
+
+    /// The git branch (`host.footer`).
+    pub fn branch(&self) -> Option<&str> {
+        self.footer.branch.as_deref()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn without_a_host_light_the_phase_decides() {
+        let mut session = SessionSlice::default();
+        assert_eq!(session.light().tone, "idle");
+        session.streaming = true;
+        assert_eq!(session.light().tone, "working");
+        session.streaming = false;
+        session.phase = Some(Phase::Failed(crate::protocol::PhaseFailed {
+            error: "boom".to_string(),
+            open: None,
+        }));
+        assert_eq!(session.light().tone, "error");
+        session.status = SessionStatus::Compacting;
+        assert_eq!(session.light().label, "compacting");
+    }
+}

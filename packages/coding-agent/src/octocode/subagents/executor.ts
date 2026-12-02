@@ -1,22 +1,22 @@
-import path from "node:path";
 import { envInt } from "@octocodeai/octocode-common/env";
-import { getCliInvocation, getPackageDir, isBunBinary } from "../../config.ts";
-import { childHookMode } from "../shared/hook-mode.ts";
-import { ChildGateBridge, type ChildGateBridgeOptions } from "./pool/gate-bridge.ts";
+import { getCliInvocation } from "../../config.ts";
+import { RustRuntimeMissingError } from "../../core/rust-core/napi-bridge.ts";
+import { isPoolEligibleRun } from "./pool/eligibility.ts";
+import { compactionLimitsOf, hostedRunInputs, type PoolSessionContext } from "./pool/run-limits.ts";
 import { RustPoolExecutor } from "./pool/rust-pool.ts";
-import type { StartupPause, SubagentExecutor } from "./pool/rust-pool-types.ts";
-import { PooledSessionSink, type PooledSessionSinkOptions } from "./pool/session-sink.ts";
-import { ShellSemaphore } from "./pool/shell-semaphore.ts";
+import type { RustPoolExecutorOptions, StartupPause, SubagentExecutor } from "./pool/rust-pool-types.ts";
+import { PoolUnsupportedRunError } from "./pool/unsupported-run.ts";
+import { defaultRunHostParent } from "./run-host/parent.ts";
 import { STARTUP_RETRY_DELAY_MS, StartupError, type SubagentOutcome } from "./process/outcome.ts";
 import { runChild } from "./process/run-child.ts";
 import type { ChildRun } from "./process/run-phase.ts";
-import { type AgentProfile, profileSelectsBrowser } from "./profiles.ts";
+import type { AgentProfile } from "./profiles.ts";
 import type { TaskServers } from "./task-servers.ts";
 
-/** Environment override selecting the subagent execution engine (`auto`, `rust-pool`, `node-pool`, `process`). */
+/** Environment override selecting the subagent execution engine (`auto` or `process`). */
 export const SUBAGENT_ENGINE_ENV = "OCTOCODE_SUBAGENT_ENGINE";
 
-const SUBAGENT_ENGINE_MODES = ["auto", "rust-pool", "node-pool", "process"] as const;
+const SUBAGENT_ENGINE_MODES = ["auto", "process"] as const;
 export type SubagentEngineMode = (typeof SUBAGENT_ENGINE_MODES)[number];
 
 /** Seconds (0-600) a child that keeps crashing while loading its code is started again for. */
@@ -29,9 +29,7 @@ export const STARTUP_RETRY_ENV = "OCTOCODE_SUBAGENT_STARTUP_RETRY_SECONDS";
  */
 const SOURCE_STARTUP_RETRY_MS = 30_000;
 
-/** Built-in research MCP server that Stage 1 pooled workers execute natively without external MCP child processes. */
-const BUILTIN_RESEARCH_MCP_SERVER = "octocode";
-
+export { isPoolEligibleRun };
 export type { StartupPause, SubagentExecutor };
 
 /** Resolves after `ms`, or early when `signal` aborts (a user stop must not wait out the delay). */
@@ -80,50 +78,6 @@ export function resolveSubagentEngineMode(
 	return configured ?? "auto";
 }
 
-/**
- * Whether `cli` invokes Octocode's own standard CLI entry (`src/cli.ts`, `dist/bundle/cli.js` or compiled Bun binary)
- * rather than a scripted stand-in binary installed by a test harness.
- */
-function usesStandardCliEntry(
-	cli: { readonly command: string; readonly prefix: readonly string[] } = getCliInvocation(),
-): boolean {
-	if (isBunBinary && cli.prefix.length === 0) return true;
-	const entry = cli.prefix[cli.prefix.length - 1];
-	if (!entry) return false;
-	const packageDir = getPackageDir();
-	const resolved = path.resolve(entry);
-	return (
-		resolved === path.resolve(packageDir, "src", "cli.ts") ||
-		resolved === path.resolve(packageDir, "dist", "bundle", "cli.js")
-	);
-}
-
-/**
- * Whether `run` qualifies for pooled execution (`rust-pool` / `node-pool`) in `"auto"` mode:
- * - Standard CLI entry (scripted test stand-ins stay on `process`).
- * - Either `lean: true`, `readOnly: true`, or isolated (`identity.isolation` worktree/copy, including `implementer`).
- * - Shared-checkout non-lean write-capable profiles stay on `process` in `"auto"`.
- * - No browser or desktop control capabilities.
- * - Hooks disabled (`hooks === "off"`).
- * - No custom MCP servers beyond the built-in `octocode` research server.
- */
-export function isPoolEligibleRun(
-	run: ChildRun,
-	cli: { readonly command: string; readonly prefix: readonly string[] } = getCliInvocation(),
-): boolean {
-	if (!usesStandardCliEntry(cli)) return false;
-	const { profile, identity } = run;
-	if (!profile?.lean && !profile?.readOnly && !identity.isolation) return false;
-	if (profile && (profile.headless === false || profileSelectsBrowser(profile))) return false;
-	if (profile?.permissions?.includes("desktop.control") || (identity.desktopApps?.length ?? 0) > 0) return false;
-	const hooks = identity.hooks ?? childHookMode(profile?.hooks);
-	if (hooks !== "off") return false;
-	if (identity.mcpServers && Object.keys(identity.mcpServers).length > 0) return false;
-	if (identity.mcpNamed?.some((server) => server !== BUILTIN_RESEARCH_MCP_SERVER)) return false;
-	if (identity.mcpOnly?.some((server) => server !== BUILTIN_RESEARCH_MCP_SERVER)) return false;
-	return true;
-}
-
 /** Existing cold-process RPC child executor (`runChild` + source-load `StartupError` backoff). */
 class RpcProcessExecutor implements SubagentExecutor {
 	readonly kind = "process" as const;
@@ -154,34 +108,62 @@ class RpcProcessExecutor implements SubagentExecutor {
 	}
 }
 
+/** Stands for the parent's relay host in a probe: routing only asks whether a run has one. */
+const PROBE_HOST = {} as NonNullable<ChildRun["host"]>;
+
 export interface SubagentRouterOptions {
 	readonly mode?: SubagentEngineMode;
 	readonly env?: NodeJS.ProcessEnv;
+	/** The Rust pool; absent with `processExecutor` set (a test seam with no pool), else the product's own. */
 	readonly rustPool?: SubagentExecutor;
-	readonly nodePool?: SubagentExecutor;
 	readonly processExecutor?: SubagentExecutor;
+	readonly sessionContext?: PoolSessionContext;
+	/** The parent session the product's pool boots each run host from; absent: the process's own. */
+	readonly runHostParent?: RustPoolExecutorOptions["runHostParent"];
 }
 
 /**
  * Selects the execution engine per `ChildRun`:
  * - `"process"` always dispatches to `RpcProcessExecutor`.
- * - `"rust-pool"` / `"node-pool"` require that pool to be registered and `available()`, failing loudly when explicitly
- *   requested and unavailable, while still routing isolated / custom-hook / custom-MCP runs safely when needed.
- * - `"auto"` routes `isPoolEligibleRun(run)` runs to `rust-pool` -> `node-pool` -> `process`, and everything else to `process`.
+ * - `"auto"` runs a `isPoolEligibleRun(run)` run in the Rust pool (the child's real session, served by a run host) and
+ *   every other run (browser, desktop, messageable team child, scripted CLI) in its own process. An eligible run with
+ *   the Rust addon missing is a start-up error naming `yarn build:rust`, not a silent process run.
  */
 export class SubagentRouter {
 	#configuredMode: SubagentEngineMode | undefined;
 	#rustPool: SubagentExecutor | undefined;
-	#nodePool: SubagentExecutor | undefined;
+	#sessionContext: PoolSessionContext | undefined;
 	readonly #processExecutor: SubagentExecutor;
 	readonly #env: NodeJS.ProcessEnv | undefined;
 
 	constructor(options: SubagentRouterOptions = {}) {
 		this.#configuredMode = options.mode;
-		this.#rustPool = options.rustPool ?? new RustPoolExecutor({ env: options.env });
-		this.#nodePool = options.nodePool;
+		this.#sessionContext = options.sessionContext;
+		this.#rustPool =
+			options.rustPool ??
+			(options.processExecutor === undefined
+				? new RustPoolExecutor({
+						runHostParent: options.runHostParent ?? defaultRunHostParent,
+						runInputs: (run, model) => hostedRunInputs(run, model, this.#sessionContext),
+					})
+				: undefined);
 		this.#processExecutor = options.processExecutor ?? new RpcProcessExecutor();
 		this.#env = options.env;
+	}
+
+	bindSessionContext(ctx: PoolSessionContext | undefined): void {
+		this.#sessionContext = ctx;
+	}
+
+	configureSession(
+		mode: SubagentEngineMode | undefined,
+		getSettings?: () => { readonly limits?: unknown } | undefined,
+	): void {
+		this.#configuredMode = mode;
+		this.#sessionContext = {
+			...this.#sessionContext,
+			getCompactionLimits: (model) => compactionLimitsOf(getSettings?.(), model),
+		};
 	}
 
 	setConfiguredMode(mode: SubagentEngineMode | undefined): void {
@@ -190,35 +172,24 @@ export class SubagentRouter {
 
 	registerPool(executor: SubagentExecutor): void {
 		if (executor.kind === "rust-pool") this.#rustPool = executor;
-		else if (executor.kind === "node-pool") this.#nodePool = executor;
 	}
 
-	/** Decide which concrete executor handles `run`. */
+	/**
+	 * Decide which concrete executor handles `run`. Throws `RustRuntimeMissingError` for a run the pool would take when
+	 * the Rust addon is not built.
+	 */
 	select(
 		run: ChildRun,
 		cli: { readonly command: string; readonly prefix: readonly string[] } = getCliInvocation(),
 	): SubagentExecutor {
 		const mode = resolveSubagentEngineMode(this.#configuredMode, this.#env ?? process.env);
-		if (mode === "process") return this.#processExecutor;
-		if (mode === "rust-pool") {
-			if (!this.#rustPool || this.#rustPool.available?.() === false) {
-				throw new Error("Subagent engine `rust-pool` was requested, but the Rust agent pool is not available.");
-			}
-			return isPoolEligibleRun(run, cli) ? this.#rustPool : this.#processExecutor;
-		}
-		if (mode === "node-pool") {
-			if (!this.#nodePool || this.#nodePool.available?.() === false) {
-				throw new Error("Subagent engine `node-pool` was requested, but the Node worker pool is not available.");
-			}
-			return isPoolEligibleRun(run, cli) ? this.#nodePool : this.#processExecutor;
-		}
-		if (!isPoolEligibleRun(run, cli)) return this.#processExecutor;
-		if (this.#rustPool && this.#rustPool.available?.() !== false) return this.#rustPool;
-		if (this.#nodePool && this.#nodePool.available?.() !== false) return this.#nodePool;
-		return this.#processExecutor;
+		const pool = this.#rustPool;
+		if (mode === "process" || !pool || !isPoolEligibleRun(run, cli)) return this.#processExecutor;
+		if (pool.available?.() === false) throw new RustRuntimeMissingError();
+		return pool;
 	}
 
-	/** Whether a planned run will dispatch to a live pool (`rust-pool` or `node-pool`) and therefore use `poolSlots`. */
+	/** Whether a planned run will dispatch to the live Rust pool and therefore use `poolSlots`. */
 	willDispatchToPool(
 		profile: AgentProfile | undefined,
 		options: {
@@ -226,6 +197,11 @@ export class SubagentRouter {
 			readonly hooks?: ChildRun["identity"]["hooks"];
 			readonly apps?: readonly string[];
 			readonly taskServers?: Pick<TaskServers, "servers" | "only" | "named">;
+			/** The team facts the real run's identity gets (`claimRun`, `run-identity.ts`): a messageable team child is a process child's. */
+			readonly parentId?: string | undefined;
+			readonly parentWaits?: boolean;
+			/** The child relays its dialogs to the parent's UI; a real run always has the parent's relay host. */
+			readonly relay?: boolean;
 		} = {},
 		cli: { readonly command: string; readonly prefix: readonly string[] } = getCliInvocation(),
 	): boolean {
@@ -234,8 +210,12 @@ export class SubagentRouter {
 			args: [],
 			cwd: "",
 			profile,
+			host: PROBE_HOST,
 			identity: {
 				id: "probe",
+				...(options.parentId ? { parentId: options.parentId } : {}),
+				...(options.parentWaits ? { parentWaits: true } : {}),
+				...(options.relay ? { relay: true } : {}),
 				...(options.isolate ? { isolation: { path: "wt", repo: "repo", cwd: "wt" } } : {}),
 				...(options.hooks ? { hooks: options.hooks } : {}),
 				...(options.apps ? { desktopApps: options.apps } : {}),
@@ -252,12 +232,19 @@ export class SubagentRouter {
 		}
 	}
 
-	execute(run: ChildRun, wait: StartupPause = pause): Promise<SubagentOutcome> {
-		return this.select(run).execute(run, wait);
+	async execute(run: ChildRun, wait: StartupPause = pause): Promise<SubagentOutcome> {
+		const chosen = this.select(run);
+		try {
+			return await chosen.execute(run, wait);
+		} catch (error) {
+			// A run its run host cannot serve (for example, a command sandbox that is on) runs as a process.
+			if (!(error instanceof PoolUnsupportedRunError)) throw error;
+			return this.#processExecutor.execute(run, wait);
+		}
 	}
 
 	async close(): Promise<void> {
-		await Promise.all([this.#rustPool?.close?.(), this.#nodePool?.close?.(), this.#processExecutor.close?.()]);
+		await Promise.all([this.#rustPool?.close?.(), this.#processExecutor.close?.()]);
 	}
 }
 
@@ -271,52 +258,4 @@ export function defaultSubagentRouter(): SubagentRouter {
 export function setSubagentRouter(router: SubagentRouter | undefined): SubagentRouter {
 	sharedRouter = router ?? new SubagentRouter();
 	return sharedRouter;
-}
-
-let sharedShellSemaphore = new ShellSemaphore();
-
-/** Process-wide shell concurrency semaphore shared across pooled subagent tool executions. */
-export function pooledShellSemaphore(): ShellSemaphore {
-	return sharedShellSemaphore;
-}
-
-export function setPooledShellSemaphore(semaphore: ShellSemaphore | undefined): ShellSemaphore {
-	sharedShellSemaphore = semaphore ?? new ShellSemaphore();
-	return sharedShellSemaphore;
-}
-
-export interface PooledRunHarness {
-	readonly bridge: ChildGateBridge;
-	readonly sink: PooledSessionSink;
-	close(): Promise<void>;
-}
-
-/** Compose an isolated `ChildGateBridge` + `PooledSessionSink` pair for one pooled `ChildRun`. */
-export function openPooledRunHarness(
-	run: Pick<ChildRun, "cwd" | "identity" | "profile" | "host">,
-	options?: {
-		readonly bridge?: Omit<ChildGateBridgeOptions, "cwd" | "identity" | "profile" | "host">;
-		readonly sink?: Omit<PooledSessionSinkOptions, "cwd" | "identity">;
-	},
-): PooledRunHarness {
-	const bridge = new ChildGateBridge({
-		cwd: run.cwd,
-		identity: run.identity,
-		profile: run.profile,
-		host: run.host,
-		...options?.bridge,
-	});
-	const sink = new PooledSessionSink({
-		cwd: run.cwd,
-		identity: run.identity,
-		...options?.sink,
-	});
-	return {
-		bridge,
-		sink,
-		async close(): Promise<void> {
-			bridge.close();
-			await sink.close();
-		},
-	};
 }

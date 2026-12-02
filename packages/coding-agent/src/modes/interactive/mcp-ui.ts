@@ -1,8 +1,10 @@
 /**
- * The MCP workspace's terminal view port: the `/mcp` manager's frame, key hints, sign-in line and view runner. The
- * interactive mode installs it (`mcp-ui-install.ts`); other modes never draw these views.
+ * The MCP workspace's terminal view port: the components MCP tool rows and the `/mcp` manager draw with, the manager's
+ * frame, key hints, sign-in line and view runner. The interactive mode installs it (`mcp-ui-install.ts`); other modes
+ * never draw these views.
  */
 
+import { Container, Input, Spacer, Text, VisualLinePreview } from "@octocodeai/octocode-tui";
 import { installMcpHost, type McpHostPorts } from "../../../../mcp/src/api.ts";
 import type { CommandContext } from "../../core/features/types.ts";
 import { type Theme } from "../../theme/theme.ts";
@@ -42,6 +44,11 @@ const rowKeys = (keys: ReadonlyArray<{ key: string; label: string }>): Record<st
 
 const ui: McpHostPorts["ui"] = {
 	keyHint: (keybinding, description) => keyHint(keybinding as Keybinding, description),
+	text: (text, paddingX, paddingY) => new Text(text, paddingX, paddingY),
+	spacer: (rows) => new Spacer(rows),
+	container: () => new Container(),
+	input: () => new Input(),
+	linePreview: (options) => new VisualLinePreview({ ...options, keep: "start" }),
 	frame: (theme, title, body, footer) => frame(theme as Theme, title, body, footer),
 	renderClipped,
 	page: (options) =>

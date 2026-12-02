@@ -1,6 +1,5 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { Member } from "@octocodeai/octocode-contracts/team";
 import { afterEach, describe, expect, it } from "vitest";
 import { sessionChildren } from "../../src/octocode/child-sessions/session-children.ts";
 import { noticedLines } from "../../src/octocode/memory/file/candidates.ts";
@@ -14,19 +13,9 @@ import {
 	MAX_POOL_SUBAGENTS_ENV,
 	maxPoolSubagents,
 } from "../../src/octocode/subagents/concurrency.ts";
-import {
-	pooledShellSemaphore,
-	setPooledShellSemaphore,
-	type SubagentExecutor,
-	SubagentRouter,
-} from "../../src/octocode/subagents/executor.ts";
+import { type SubagentExecutor, SubagentRouter } from "../../src/octocode/subagents/executor.ts";
 import { ReportQueue } from "../../src/octocode/subagents/handoff.ts";
 import { ReportReceipts } from "../../src/octocode/subagents/handoff/receipts.ts";
-import {
-	defaultShellConcurrency,
-	POOL_SHELL_CONCURRENCY_ENV,
-	ShellSemaphore,
-} from "../../src/octocode/subagents/pool/shell-semaphore.ts";
 import { defaultRateGateJitter, RATE_GATE_MAX_JITTER_MS, StartGate } from "../../src/octocode/subagents/rate-gate.ts";
 import { Slots } from "../../src/octocode/subagents/slots.ts";
 import {
@@ -34,13 +23,10 @@ import {
 	MAX_WAVE_DIGEST_BYTES,
 	WAVE_DIGEST_THRESHOLD,
 } from "../../src/octocode/subagents/wave-digest.ts";
-import { PoolTeamMux } from "../../src/octocode/team/pool-mux.ts";
-import { TeamStore } from "../../src/octocode/team/store.ts";
 import { fakeCtx, fakeHost } from "./fake-host.ts";
 import { resetOctocodeEnv, tmp } from "./helpers.ts";
 
 afterEach(() => {
-	setPooledShellSemaphore(undefined);
 	resetOctocodeEnv();
 });
 
@@ -94,7 +80,8 @@ describe("DualSlots and pool concurrency configuration", () => {
 		};
 		const router = new SubagentRouter({ mode: "auto", env: {}, rustPool: poolStub });
 		expect(router.willDispatchToPool({ name: "lean", description: "", prompt: "", lean: true })).toBe(true);
-		expect(router.willDispatchToPool({ name: "implementer", description: "", prompt: "" })).toBe(false);
+		// Every profile runs in the pool: its run host serves the child's real session.
+		expect(router.willDispatchToPool({ name: "implementer", description: "", prompt: "" })).toBe(true);
 		expect(
 			router.willDispatchToPool({ name: "lean", description: "", prompt: "", lean: true }, { isolate: true }),
 		).toBe(true);
@@ -105,7 +92,7 @@ describe("DualSlots and pool concurrency configuration", () => {
 	});
 });
 
-describe("StartGate wakeup jitter and ShellSemaphore", () => {
+describe("StartGate wakeup jitter", () => {
 	it("adds 0 ms when idle and spreads 64 rate-limited waiters across 0..1500 ms after cooldown", () => {
 		let remaining = 0;
 		const gate = new StartGate({ remainingMs: () => remaining }, defaultRateGateJitter);
@@ -118,111 +105,6 @@ describe("StartGate wakeup jitter and ShellSemaphore", () => {
 		});
 		expect(spreads.every((ms) => ms >= 0 && ms <= RATE_GATE_MAX_JITTER_MS)).toBe(true);
 		expect(new Set(spreads).size).toBeGreaterThan(8);
-	});
-
-	it("bounds simultaneous pooled shell executions and cancels queued waiters cleanly", async () => {
-		expect(defaultShellConcurrency({}, 16)).toBe(8);
-		expect(defaultShellConcurrency({ [POOL_SHELL_CONCURRENCY_ENV]: "12" }, 16)).toBe(12);
-
-		const semaphore = new ShellSemaphore(4);
-		setPooledShellSemaphore(semaphore);
-		expect(pooledShellSemaphore()).toBe(semaphore);
-
-		let running = 0;
-		let peak = 0;
-		const releases: Array<() => void> = [];
-		for (let i = 0; i < 4; i++) {
-			releases.push(await semaphore.acquire());
-		}
-		expect(semaphore.active).toBe(4);
-
-		const controller = new AbortController();
-		const cancelled = semaphore.acquire(controller.signal);
-		controller.abort();
-		await expect(cancelled).rejects.toThrow(/Cancelled while waiting for a pooled shell execution slot/);
-		expect(semaphore.queued).toBe(0);
-
-		for (const release of releases) release();
-		expect(semaphore.active).toBe(0);
-
-		await Promise.all(
-			Array.from({ length: 40 }, async () => {
-				const release = await semaphore.acquire();
-				running += 1;
-				if (running > peak) peak = running;
-				await Promise.resolve();
-				running -= 1;
-				release();
-			}),
-		);
-		expect(peak).toBeLessThanOrEqual(4);
-		expect(semaphore.active).toBe(0);
-	});
-});
-
-describe("PoolTeamMux batched presence over workspaces.db", () => {
-	it("coalesces 100 joins, 300 heartbeats and 100 retirements into single-transaction batches without SQLITE_BUSY", async () => {
-		const root = fs.realpathSync(tmp("octocode-pool-mux-"));
-		process.env.OCTOCODE_HOME = path.join(root, "home");
-		const dbFile = path.join(root, "agent.db");
-		const cwd = path.join(root, "repo");
-		fs.mkdirSync(cwd, { recursive: true });
-
-		const store = TeamStore.open(cwd, dbFile);
-		store.lifecycle = { activationId: "act-1", sessionId: "sess-parent", cwd };
-		const mux = new PoolTeamMux(store);
-		const now = Date.now();
-
-		for (let i = 0; i < 100; i++) {
-			const id = `pool-agent-${String(i + 1).padStart(3, "0")}`;
-			const base: Member = {
-				id,
-				role: "researcher",
-				parentId: "main-01",
-				pid: process.pid,
-				status: "working",
-				goal: `inspect slice ${i + 1}`,
-				joinedAt: now,
-				updatedAt: now,
-				toolCalls: 0,
-				input: 0,
-				cacheRead: 0,
-				cacheWrite: 0,
-				output: 0,
-				cost: 0,
-				unpriced: false,
-			};
-			mux.upsert(base);
-			for (let tick = 1; tick <= 3; tick++) {
-				mux.upsert({
-					...base,
-					updatedAt: now + tick * 10,
-					toolCalls: tick,
-					input: tick * 100,
-					output: tick * 25,
-				});
-			}
-		}
-
-		// 400 logical updates coalesced to 100 member rows in 1 transaction!
-		await mux.flush();
-		expect(mux.committedBatches).toBe(1);
-		const listed = store.list(now + 50);
-		expect(listed).toHaveLength(100);
-		expect(listed[0]?.toolCalls).toBe(3);
-
-		const cursorBeforeRetire = store.presence.head();
-		for (let i = 0; i < 100; i++) {
-			const id = `pool-agent-${String(i + 1).padStart(3, "0")}`;
-			mux.retire(id, { now: now + 100, owner: { pid: process.pid }, reason: "completed" });
-		}
-		await mux.close();
-		expect(mux.committedBatches).toBe(2);
-		expect(store.list(now + 150)).toHaveLength(0);
-
-		const deleteEvents = store.presence.since(cursorBeforeRetire).filter((event) => event.type === "delete");
-		expect(deleteEvents).toHaveLength(100);
-		store.close();
 	});
 });
 

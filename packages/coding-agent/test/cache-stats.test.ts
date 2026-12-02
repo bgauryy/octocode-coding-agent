@@ -1,10 +1,10 @@
 import type { AssistantMessage } from "@octocodeai/octocode-ai";
+import { computeCacheMetrics } from "../src/core/cache-metrics.ts";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
 	cacheMissLabel,
 	collectCacheMisses,
 	computeCacheWaste,
-	computeCacheMetrics,
 	detectCacheMiss,
 	type ModelPriceSource,
 } from "../src/core/cache-stats.ts";

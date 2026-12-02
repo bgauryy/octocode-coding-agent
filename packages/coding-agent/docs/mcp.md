@@ -145,7 +145,7 @@ The `octocode` server offers local, GitHub and package research tools to every a
 - Set `OCTOCODE_ENABLE_SECURITY=true` to make `securityCheck` available for advisory lookups. Package name and version resolution through `artifactSearch` works independently.
 - `clasify` appears when `OCTOCODE_TYPESAFE_KEY` is set.
 
-`freellama` runs [FreeLlama](https://github.com/bgauryy/FreeLlama) (`@octocodeai/freellama-mcp-server`), which picks, runs and manages local Ollama models. It is off until you turn it on, even where Ollama is installed; Octocode then installs the pinned package from npm on its first launch. A switch you save in `/harness` or `/settings` wins over `OCTOCODE_MCP_FREELLAMA`. Ollama must be running for its tools to work. It serves the main session only: a subagent never starts it (no tools, no instructions in its prompt), unless its profile's `tools` names `mcp__freellama__*` or its task's `mcp` list names `freellama`. Its tools are `onDemand`: the prompt lists each by name and trigger, and keeps its instructions out until the agent reads the server or one of its tools with the `mcp` tool.
+`freellama` runs [FreeLlama](https://github.com/bgauryy/FreeLlama) (`@octocodeai/freellama-mcp-server`), which picks, runs and manages local Ollama models. It is off until you turn it on, even where Ollama is installed; Octocode then installs the pinned package from npm on its first launch. A switch you save in `/harness` or `/settings` wins over `OCTOCODE_MCP_FREELLAMA`. Ollama must be running for its tools to work. It serves the main session only: a subagent never starts it (no tools, no instructions in its prompt), unless its profile's `tools` names `mcp__freellama__*` or its task's `mcp` list names `freellama`. Its tools are `onDemand`: the prompt shows its instructions and lists each tool with its whole description, and the agent loads a tool's schema with the `mcp` tool or by calling it.
 
 Octocode assigns each default server to agents in one place, shipped with it:
 
@@ -175,12 +175,12 @@ Every tool of a selected server is declared to the model up front, and the serve
 
 Set `exposure` on a server, or `toolExposure` for individual tools (exact names or `*` patterns; exact wins):
 
-| Value              | The agent sees                                                                                                                                                                                                                                              |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `direct` (default) | The tool, declared up front                                                                                                                                                                                                                                 |
-| `deferred`         | The tool declared up front with its whole description, its field names and types, the few values a field allows, list bounds and required fields; its server's block lists only name and trigger, and the agent loads the schema detail with its `mcp` tool |
-| `onDemand`         | Not declared at first: the block lists name and trigger, and the tool's first call or a load with the `mcp` tool (intent `tools`) declares it after the cached prompt; `deferred` where the model cannot add tools that way                                 |
-| `hidden`           | No callable tool; the server may stay connected                                                                                                                                                                                                             |
+| Value              | The agent sees                                                                                                                                                                                                                                 |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `direct` (default) | The tool, declared up front                                                                                                                                                                                                                    |
+| `deferred`         | The tool declared up front with its whole description, its field names and types, the few values a field allows, list bounds and required fields; its server's block lists its name, and the agent loads the schema detail with its `mcp` tool |
+| `onDemand`         | Not declared at first: the block lists its name and whole description, and the tool's first call or a load with the `mcp` tool (intent `tools`) declares it after the cached prompt; `deferred` where the model cannot add tools that way      |
+| `hidden`           | No callable tool; the server may stay connected                                                                                                                                                                                                |
 
 ```json
 {

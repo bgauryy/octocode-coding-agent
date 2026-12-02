@@ -18,3 +18,5 @@ export * from "./question-replies.ts";
 export * from "./activity-light.ts";
 export * from "./state-notices.ts";
 export * from "./warnings.ts";
+export * from "./terminal-client.ts";
+export * from "./host-ports.ts";

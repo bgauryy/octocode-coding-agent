@@ -192,7 +192,7 @@ export class Delivery {
 				db,
 				id,
 				(batch, onRejected) => {
-					const handed = this.handOver(db, id, batch, onRejected, true);
+					const handed = this.handOver(db, id, batch, onRejected);
 					if (handed && batch.some((message) => message.wake)) woke = true;
 					return handed;
 				},
@@ -286,8 +286,7 @@ export class Delivery {
 			return false;
 		}
 		if (message.replyTo === undefined) return true;
-		const asked = db.replyTarget(message.replyTo);
-		return !(asked?.from === me && asked.replyRequired);
+		return !db.refs.answersQuestion(message.id, message.replyTo, message.from, me);
 	}
 
 	/**

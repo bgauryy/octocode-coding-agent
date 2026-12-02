@@ -33,6 +33,9 @@ export interface DisplaySettingsApi {
 	setLatencyFence(value: boolean | "auto"): void;
 	getEmojiMarks(): boolean;
 	setEmojiMarks(enabled: boolean): void;
+	/** `terminal.rustTuiExtras`: the Rust terminal UI's behaviour the Node one does not have. */
+	getRustTuiExtras(): boolean;
+	setRustTuiExtras(enabled: boolean): void;
 	getTuiMode(): TuiMode;
 	setTuiMode(mode: TuiMode): void;
 	getFullscreenExitOutput(): FullscreenExitOutput;

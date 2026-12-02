@@ -1,0 +1,2 @@
+{"type":"host_chunk","callId":"c-7","payload":{"event":{"type":"text_delta","contentIndex":0,"delta":"The loop"}}}
+{"type":"host_chunk","callId":"c-7","payload":{"event":{"type":"toolcall_end","contentIndex":1,"toolCall":{"type":"toolCall","id":"t1"}}}}

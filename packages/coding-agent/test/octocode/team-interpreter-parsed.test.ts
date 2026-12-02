@@ -426,9 +426,8 @@ describe("the reservation gate with the shell parse", () => {
 			reason: expect.stringContaining(`reserved by ${owner.team.id}`),
 		});
 		expect(refused?.reason).toContain(`runs ${name} on inline code`);
-		expect(refused?.reason).toContain(
-			"write the code to a script file under .octocode/agent/temp/ and run that file, or use the file tool for edits",
-		);
+		// No refusal points at a script file to run: running one is itself refused while a peer holds a reservation.
+		expect(refused?.reason).not.toContain("agent/temp");
 		// The holder's own commands run.
 		expect(await owner.gate(command)).toBeUndefined();
 	});

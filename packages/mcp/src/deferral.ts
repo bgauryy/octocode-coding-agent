@@ -2,7 +2,8 @@
  * Deferred exposure. A deferred tool is declared like a direct one, validated against the server's full schema, and
  * the `declared` presentation gives it the server's whole description with thin parameters (`thinParameters`: field
  * names and types, the few values a field allows, item bounds, required fields); its server's block keeps the
- * server's instructions and lists the tool's name and trigger. The agent loads the full schema with the `mcp` tool
+ * server's instructions and lists the tool's name. Every tier shows the tool's whole description and the server's
+ * instructions; only the schema is deferred. The agent loads the full schema with the `mcp` tool
  * (intent `tools`) or from the refusal of a call its fields do not satisfy. The text arrives as a tool result, so
  * loading never changes the cached prefix.
  *
@@ -29,10 +30,8 @@ import type { UsageSnapshotOptions } from "@octocodeai/octocode-common/usage-cou
 export interface McpDeferral {
 	deferred: ReadonlySet<string>;
 	auto?: { tools: ReadonlySet<string>; budget: number };
-	/** Tools registered but not declared (`on-demand.ts`): the block lists each by name and trigger. */
+	/** Tools registered but not declared (`on-demand.ts`): the block lists each by name and whole description. */
 	onDemand?: ReadonlySet<string>;
-	/** A block that declares none of the server's tools leaves its instructions out (`McpServerPreset.instructionsOnDemand`). */
-	instructionsOnDemand?: boolean;
 }
 
 /** Roles a child may defer (`mcpDefer` in a profile); the value of `OCTOCODE_MCP_DEFER_ROLES` lists them. */
@@ -162,6 +161,13 @@ export function deferralOf(
 		: { deferred };
 }
 
-/** A tool's index line in its server's block: the name the model calls after the block's prefix, and its trigger. */
-export const deferredLine = (call: string, trigger: string | undefined): string =>
-	trigger ? `- ${call}: ${trigger}` : `- ${call}`;
+/**
+ * A tool's entry in its server's block: the name the model calls after the block's prefix, then the tool's whole
+ * description with its later lines indented under the name. Only the schema is left for the `mcp` tool to load.
+ */
+export function deferredLine(call: string, description: string | undefined): string {
+	const text = description?.trim();
+	if (!text) return `- ${call}`;
+	const [first = "", ...rest] = text.split("\n").map((line) => line.trimEnd());
+	return [`- ${call}: ${first}`, ...rest.map((line) => (line ? `  ${line}` : ""))].join("\n");
+}

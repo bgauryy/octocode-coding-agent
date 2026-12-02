@@ -18,6 +18,7 @@ import type {
 	McpCommandContext,
 	McpInput,
 	McpKeybindings,
+	McpPageOptions,
 	McpRenderContext,
 	McpTheme,
 	McpToolDefinition,
@@ -177,36 +178,6 @@ export interface McpRenderPort {
 		text: string,
 		options: { path?: string; expanded: boolean; previewLines: number },
 	): string | undefined;
-}
-
-/** One page of the shared list → detail → action pattern: facts, one section of rows, notes and the key hints. */
-interface McpPageOptions {
-	title: string;
-	facts?: Array<{ label: string; value: string }>;
-	/** Problems, drawn in the error colour. */
-	alerts?: string[];
-	notes?: string[];
-	heading: string;
-	rows: Array<{
-		id: string;
-		name: string;
-		detail?: string;
-		badge?: string;
-		tone?: "success" | "muted" | "warning" | "error";
-	}>;
-	/** Shown when there are no rows. */
-	empty?: string;
-	initialId?: string;
-	/** What Enter does, for the key hint. */
-	confirmLabel: string;
-	/** What Escape does, for the key hint. */
-	cancelLabel: string;
-	/** Single keys reported with the highlighted row, each with the label its key hint shows. */
-	keys?: ReadonlyArray<{ key: string; label: string }>;
-	onKey?(key: string, id: string): void;
-	onSelect(id: string): void;
-	onHighlight(id: string): void;
-	onCancel(): void;
 }
 
 /** The terminal view pieces of the `/mcp` manager. */

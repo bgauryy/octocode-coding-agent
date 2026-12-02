@@ -106,6 +106,15 @@ Tokens are defined in `src/theme/theme-tokens.ts`. Each has a foreground or back
 | ---------- | -------------------------------- |
 | `bashMode` | Editor border color in bash mode |
 
+### Brand foreground roles
+
+| Token        | Use for                                                                     |
+| ------------ | --------------------------------------------------------------------------- |
+| `brandStart` | Brand ramp start: wordmark, banner and working spinner (fallback: `accent`) |
+| `brandMid`   | Brand ramp middle (fallback: `borderAccent`)                                |
+| `brandEnd`   | Brand ramp end (fallback: `mdLink`)                                         |
+| `brandGlow`  | Brand highlight: typing cursor and shimmer crest (fallback: `accent`)       |
+
 ### Background roles
 
 | Token             | Use for                                        | Fallback     |

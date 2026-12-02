@@ -28,6 +28,16 @@ function found(files: string[]): string {
 	return `Found here: ${listed}${files.length > MAX_LISTED ? `, and ${files.length - MAX_LISTED} more` : ""}`;
 }
 
+/** What the folder trust question says and offers, without the component: a terminal client draws it itself. */
+export interface FolderTrustView {
+	title: string;
+	subject: string;
+	body: string[];
+	detail: string;
+	footnote?: string;
+	rows: Array<TrustPromptRow<TrustChoice> & { note: string }>;
+}
+
 /**
  * The trust question for a folder nobody has decided on, shown before any session, model call or project file read.
  * One screen: the folder, what trust allows, the project file names found, and the answers. `Not now` comes first and
@@ -40,7 +50,17 @@ export function folderTrustPrompt(
 	home?: string,
 	armDelayMs?: number,
 ): TrustPromptComponent<TrustChoice> {
-	const rows: TrustPromptRow<TrustChoice>[] = [
+	return new TrustPromptComponent<TrustChoice>({
+		...folderTrustView(input, home),
+		onChoose: done,
+		onCancel: () => done("not-now"),
+		...(armDelayMs === undefined ? {} : { armDelayMs }),
+	});
+}
+
+/** The question `folderTrustPrompt` draws, as data. */
+export function folderTrustView(input: TrustPromptInput, home?: string): FolderTrustView {
+	const rows: FolderTrustView["rows"] = [
 		{ label: "Not now", note: "exit; ask again next time", value: "not-now" },
 		{ label: "Trust this folder", note: "(recommended)", value: "folder" },
 	];
@@ -58,7 +78,7 @@ export function folderTrustPrompt(
 			});
 	}
 	rows.push({ label: "Do not trust", note: "exit; remember this choice", value: "refuse" });
-	return new TrustPromptComponent<TrustChoice>({
+	return {
 		title: "Do you trust this folder?",
 		subject: input.path,
 		body: [
@@ -70,10 +90,7 @@ export function folderTrustPrompt(
 			? { footnote: "Folders above this one (your home folder or the filesystem root) cannot be trusted." }
 			: {}),
 		rows,
-		onChoose: done,
-		onCancel: () => done("not-now"),
-		...(armDelayMs === undefined ? {} : { armDelayMs }),
-	});
+	};
 }
 
 /**

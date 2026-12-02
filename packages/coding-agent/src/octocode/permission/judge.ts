@@ -84,7 +84,22 @@ export async function judge(
 		if (verdict?.block || verdict?.defer) return verdict;
 		if (verdict?.rewritten) {
 			const reserved = await options.audited(options.invariants)(event, ctx);
-			if (reserved?.block) return reserved;
+			if (reserved?.block || reserved?.defer) return reserved;
+			if (entry === "tool") {
+				const repeated = await options.audited(bodies.loop)(event, ctx);
+				if (repeated?.block || repeated?.defer) return repeated;
+			}
+			const reservedAsk =
+				typeof reserved?.ask === "string" ? reserved.ask : reserved?.ask ? "Confirm git state change" : undefined;
+			const ask = [reservedAsk, verdict.ask].filter(Boolean).join("\n");
+			prior = ask
+				? {
+						ask,
+						askReason: verdict.askReason ?? reserved?.askReason,
+						askGrant: verdict.ask ? verdict.askGrant : reserved?.askGrant,
+					}
+				: undefined;
+			continue;
 		}
 		if (verdict?.ask) prior = { ask: verdict.ask, askReason: verdict.askReason, askGrant: verdict.askGrant };
 	}

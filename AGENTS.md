@@ -4,25 +4,26 @@ Octocode is a coding agent forked from [Pi](https://github.com/earendil-works/pi
 
 ## TypeScript or Rust
 
-TypeScript is the product and the source of truth. Rust (`crates/`) is an optional accelerator: everything must work with no Rust binary built.
+Rust (`crates/`) is the core and is required: `yarn build` builds it and `yarn test` runs its tests. TypeScript (`packages/`) owns definitions, and services that need npm packages or user code, reached through host ports.
 
-| TypeScript (`packages/`) | Rust (`crates/`) |
-| --- | --- |
-| Behavior and policy: prompts, tool contracts, permissions, hooks, providers, model data, compaction, caching, settings, memory, backlog, DB schema | Hot, pure CPU/IO work behind an existing TS contract: file walks and search, JSONL parsing, process trees, pooled lean/read-only subagents, the opt-in Ratatui TUI |
-| Anything a user configures or a test pins as a contract | Never reads settings; takes its inputs from TS |
+| Kind of thing | Owner | Examples |
+| --- | --- | --- |
+| Definition (data) | TypeScript | Markdown prompts and their assembly, tool names, schemas and descriptions, the provider and model catalog with compat flags and prices, settings, permission rules as data |
+| Decision (logic) | Rust | The runtime that runs every agent: the loop, scheduling, steering, cancel, budgets, stagger, cooldown, retry, cache marker plan, thinking mapping, cost, the permission pipeline, native tools, compaction trigger and cut point, session writing, the terminal UI |
+| Service (needs npm, the user's machine, or user code) | TypeScript, behind a host port | Provider SDK sends, sign-in and credential renewal, MCP calls, user hooks, feature handlers and TS-implemented tools, dialogs |
 
-- **TS owns the contract.** Types live in TS (`packages/contracts`, `coding-agent/src/core/rust-core/napi-bridge.ts`); `octocode-core-contracts` mirrors them. Change TS first, then the mirror.
-- **Always a TS fallback.** Load the addon through `loadRustCoreNapi()` (`undefined` when absent) or an opt-in switch (`OCTOCODE_TUI=rust`, `subagents.engine`). Never make Rust required.
-- **No second policy.** Rust guards (`octocode-core-policy`) and loops (`octocode-core-loop`) follow TS behavior; a behavior change lands in TS first, is mirrored, and gets a parity test.
-- **Move code to Rust only for a measured gain** on a real path, and keep the TS path tested.
+- **A host port carries a service, never a decision.** A request states what to do; its reply reports what happened.
+- **One owner and one implementation per concern.** A concern that moves to its owner deletes its old copy in the same change.
+- **TS defines contracts, Rust mirrors them.** Types live in TS (`packages/contracts`, `coding-agent/src/core/rust-core/napi-bridge.ts`); `octocode-core-contracts` mirrors them with fixtures TypeScript writes and Rust reads. Change TS first, then the mirror.
+- **Requests stay identical when a concern moves.** Request bodies and prompt-cache prefixes do not change; prove it in the cache matrix.
+- **Fallbacks that still exist** and are being replaced: process children for the subagents the runtime does not serve (browser, desktop, team children that take messages), the TypeScript agent loop for the main session, and the Node terminal UI. A missing addon is an error for subagents (`yarn build:rust`), not a fallback. Do not add new fallbacks.
 
 | Crate | Role |
 | --- | --- |
 | `octocode-core-contracts` | Mirror of TS wire, session and RPC types |
 | `octocode-core-napi` | In-process addon, `target/release/octocode-core.node` |
-| `octocode-core-cli` | `octocode-core` binary: `pool` and `rpc` |
-| `octocode-core-loop`, `-ai`, `-tools`, `-policy`, `-session` | Pooled subagent loop, streaming, tools, guards, JSONL and SQLite |
-| `octocode-tui` | Opt-in terminal UI; the TS interactive mode is the default |
+| `octocode-core-loop`, `-ai`, `-tools`, `-policy`, `-session` | Agent loop and pooled subagents, streaming, tools, permission guards, JSONL and SQLite |
+| `octocode-tui` | Ratatui terminal UI (`OCTOCODE_TUI=rust` until it replaces the Node UI) |
 
 ## Owners
 

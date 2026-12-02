@@ -5,11 +5,12 @@ import { initializeBashSyntax, parseBash, staticWord, translatedString } from ".
 import { literalVariables, resolvedWord } from "../bash-variables.ts";
 import { hiddenArithmetic } from "./arithmetic.ts";
 import { unrollLoops } from "./loops.ts";
-import { programSwap, settingRisk } from "./environment.ts";
+import { envLookupSwap, programSwap, settingRisk } from "./environment.ts";
 import { gitProgram } from "./git-programs.ts";
 import { runInput } from "./input-runners.ts";
 import { readingStage } from "./stage-reads.ts";
 import { computedOption, inputMayWrite } from "./read-only.ts";
+import { WRAPPERS } from "./wrapper-options.ts";
 import { SHELLS, base, splitString, wrappedCommand } from "./words.ts";
 
 /**
@@ -204,8 +205,14 @@ function add(
 	// A variable set in front (`PATH=/tmp/x cat`, `GIT_SSH_COMMAND=… git fetch`, `env GIT_PAGER=… make`) that swaps the program run.
 	const runs = real === undefined ? undefined : literals[real];
 	const runsName = runs === undefined ? undefined : base(runs);
-	for (let at = 0; at < (real ?? literals.length); at++)
-		runsProgram(settingRisk(literals[at] ?? words[at] ?? "", undefined, undefined, runsName));
+	// An `env` option that changes where the program is looked up (`env -P /tmp/x rg`, `env -u PATH rg`) swaps it as well.
+	let inEnv = false;
+	for (let at = 0; at < (real ?? literals.length); at++) {
+		const word = literals[at] ?? words[at] ?? "";
+		runsProgram(settingRisk(word, undefined, undefined, runsName));
+		if (WRAPPERS.has(base(word))) inEnv = base(word) === "env";
+		else if (inEnv && word.startsWith("-")) runsProgram(envLookupSwap(word, literals[at + 1] ?? words[at + 1]));
+	}
 	const nest = (script: string | undefined): void => {
 		if (script === undefined || depth >= MAX_NESTING) {
 			entry.opaque = true;

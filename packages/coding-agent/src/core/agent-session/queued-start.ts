@@ -1,11 +1,18 @@
 /** Starting a run with input that waits in the agent's queues while no run is there to deliver it. */
 
+import type { AgentMessage } from "@octocodeai/octocode-agent-core";
 import type { DocumentContent, ImageContent, TextContent, PromptAttachment } from "@octocodeai/octocode-ai/compat";
 import type { BeforeAgentStartTrigger } from "../features/runner.ts";
 import { withInputOrigin } from "../input-origin.ts";
 import type { SessionInternals } from "./host.ts";
 import type { SessionInputQueue } from "./input-queue.ts";
 import type { PendingUserInput } from "./types.ts";
+
+/** The message a run is about to append, as far as the pre-prompt compaction check can size it before features edit it. */
+export function incomingMessages(trigger: BeforeAgentStartTrigger): AgentMessage[] {
+	if (trigger.messageType === "custom") return [trigger.message];
+	return [{ role: "user", content: [{ type: "text", text: trigger.prompt }, ...(trigger.images ?? [])], timestamp: 0 }];
+}
 
 export interface QueuedStartHost extends Pick<SessionInternals, "session"> {
 	readonly inputs: SessionInputQueue;

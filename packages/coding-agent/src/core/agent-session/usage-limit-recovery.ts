@@ -77,7 +77,9 @@ export class UsageLimitRecovery {
 		if (run.agentRunAbortRequested) return false;
 		const resetsAt = usageLimitResetsAt(message, this.quotas.current(message.provider));
 		const context = session.featureHost.createContext();
-		return context.mode === "tui" && context.hasUI ? this.ask(message, resetsAt) : this.unattended(message, resetsAt);
+		// A person at a terminal is asked: the TUI, or a terminal client in another process.
+		const attended = (context.mode === "tui" || context.mode === "terminal-client") && context.hasUI;
+		return attended ? this.ask(message, resetsAt) : this.unattended(message, resetsAt);
 	}
 
 	private async ask(message: AssistantMessage, resetsAt: number | undefined): Promise<boolean> {

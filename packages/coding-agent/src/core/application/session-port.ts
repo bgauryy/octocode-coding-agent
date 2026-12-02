@@ -55,33 +55,59 @@ const APPLICATION_OPERATIONS = [
 
 const OPERATIONS: ReadonlySet<string> = new Set(APPLICATION_OPERATIONS);
 
-/** The session operations `invoke` runs. */
-export type ApplicationOperations = Pick<AgentSessionApi, (typeof APPLICATION_OPERATIONS)[number]>;
+/** The session methods `invoke` runs. */
+type SessionOperations = Pick<AgentSessionApi, (typeof APPLICATION_OPERATIONS)[number]>;
+
+/** Operations the port runs over the session's parts, for which the session has no method of its own. */
+interface PortOperations {
+	/**
+	 * Labels a session tree entry, or clears its label (`null`), as the Node tree selector does: a label entry appended
+	 * to the session (`appendLabelChange`). Returns that entry's id; an unknown entry id throws.
+	 */
+	setEntryLabel(entryId: string, label: string | null): string;
+}
+
+/** The operations `invoke` runs. */
+export type ApplicationOperations = SessionOperations & PortOperations;
 
 /** What the application service reads from its session, besides the operations. */
-export type ApplicationSession = ApplicationOperations &
+export type ApplicationSession = SessionOperations &
 	Pick<
 		AgentSessionApi,
 		"sessionId" | "messages" | "isStreaming" | "model" | "sessionManager" | "subscribe" | "answerDialog" | "holdDialog"
 	> &
 	// Optional so a session without tools (a fixture) still projects; its calls then use the generic display. A session
-	// without a model runtime publishes no thinking levels, billing, spend split or model list, and refuses `setModel`.
+	// without a model runtime publishes no thinking levels, billing, spend split or model list, and refuses `setModel`;
+	// one without settings publishes no startup default.
 	Partial<
 		Pick<
 			AgentSessionApi,
-			"getToolRenderers" | "modelRuntime" | "thinkingLevel" | "getAvailableThinkingLevels" | "getContextUsage"
+			| "getToolRenderers"
+			| "modelRuntime"
+			| "thinkingLevel"
+			| "getAvailableThinkingLevels"
+			| "getContextUsage"
+			| "settingsManager"
 		>
 	>;
 
+function portOperations(session: Pick<ApplicationSession, "sessionManager">): PortOperations {
+	return {
+		setEntryLabel: (entryId, label) => session.sessionManager.appendLabelChange(entryId, label ?? undefined),
+	};
+}
+
 /** Run a listed operation on the session; any other name, even of a session method, is refused. */
 export function invokeOperation<K extends ApplicationOperation<ApplicationOperations>>(
-	session: ApplicationOperations,
+	session: SessionOperations & Pick<ApplicationSession, "sessionManager">,
 	operation: K,
 	args: ApplicationOperationArgs<ApplicationOperations, K>,
 ): ApplicationOperationResult<ApplicationOperations, K> {
-	if (!OPERATIONS.has(operation)) throw new Error(`${operation} is not an application operation`);
-	const method = session[operation] as (
-		...parameters: typeof args
-	) => ApplicationOperationResult<ApplicationOperations, K>;
-	return method.apply(session, args);
+	if (operation !== "setEntryLabel" && !OPERATIONS.has(operation))
+		throw new Error(`${operation} is not an application operation`);
+	const target = operation === "setEntryLabel" ? portOperations(session) : session;
+	const method = (
+		target as unknown as Record<K, (...parameters: typeof args) => ApplicationOperationResult<ApplicationOperations, K>>
+	)[operation];
+	return method.apply(target, args);
 }

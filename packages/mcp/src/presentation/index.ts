@@ -36,8 +36,7 @@ import {
 	toolBlock,
 } from "../compact/index.ts";
 import { deferredLine, type McpDeferral } from "../deferral.ts";
-import { firstSentence } from "./declaration.ts";
-import { instructionsHead, onDemandTrigger, residentBlock } from "./deferred.ts";
+import { instructionsHead, residentBlock } from "./deferred.ts";
 import { changedContract, sameCatalog, sameContract, shownDescription } from "./contract.ts";
 import { contractText, declaredContract } from "./contract-text.ts";
 import type { Described, DescribedServer, GeneratedServer } from "./types.ts";
@@ -263,15 +262,11 @@ export class McpPresentation {
 			contractOf: (tools) =>
 				declared ? declaredContract(generated, tools, instructions) : contractText(generated, tools, instructions),
 			instructionsOf: () => (declared ? (instructions?.trim() ?? "") : instructionsHead(generated, instructions)),
-			onDemandLine: (tool) =>
-				deferredLine(callOf(tool), onDemandTrigger(shownDescription(generated.tools.get(tool) as McpTool))),
-			indexLine: (tool) => {
-				const call = callOf(tool);
-				// `declared`: the tool's declaration already carries its whole description.
-				if (declared) return deferredLine(call, undefined);
-				const shown = shownDescription(generated.tools.get(tool) as McpTool);
-				return deferredLine(call, shown ? firstSentence(shown) : undefined);
-			},
+			// An undeclared tool has no declaration to carry its description, so its entry carries all of it.
+			onDemandLine: (tool) => deferredLine(callOf(tool), shownDescription(generated.tools.get(tool) as McpTool)),
+			indexLine: (tool) =>
+				// `declared`: the tool's declaration already carries its whole description; elsewhere the entry does.
+				deferredLine(callOf(tool), declared ? undefined : shownDescription(generated.tools.get(tool) as McpTool)),
 		});
 	}
 
@@ -286,12 +281,12 @@ export class McpPresentation {
 		return before !== undefined && sameContract(before, tool);
 	}
 
-	/** Whether the prompt's block lists the tool by name and trigger without declaring it (`on-demand.ts`). */
+	/** Whether the prompt's block lists the tool by name and description without declaring it (`on-demand.ts`). */
 	isListedOnDemand(name: string, tool: string): boolean {
 		return this.#frozen.get(name)?.onDemand.has(tool) === true;
 	}
 
-	/** Whether the prompt's block lists the tool by name and trigger only. */
+	/** Whether the tool is deferred: declared thin, its schema loaded on demand. */
 	isDeferred(name: string, tool: string): boolean {
 		return this.#frozen.get(name)?.deferred.has(tool) === true;
 	}

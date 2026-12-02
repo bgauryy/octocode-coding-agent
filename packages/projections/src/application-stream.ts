@@ -35,7 +35,11 @@ export class ApplicationStream {
 			this.at = frame.at;
 			return "applied";
 		}
-		if (frame.type === "resync") return this.resync();
+		if (frame.type === "resync") {
+			if (frame.reason !== "session-changed" && this.snapshot && this.snapshot.sessionId !== frame.cursor.sessionId)
+				return "ignored";
+			return this.resync();
+		}
 		if (this.snapshot && this.snapshot.sessionId !== frame.cursor.sessionId) return "ignored";
 		if (!this.cursor || !this.snapshot || frame.cursor.epoch !== this.cursor.epoch) return this.resync();
 		if (frame.type === "resumed") return frame.cursor.sequence === this.cursor.sequence ? "ignored" : this.resync();

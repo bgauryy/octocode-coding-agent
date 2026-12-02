@@ -126,6 +126,10 @@ export class PendingMessageQueue {
 		return drained;
 	}
 
+	prepend(messages: readonly AgentMessage[]): void {
+		if (messages.length > 0) this.messages.unshift(...messages);
+	}
+
 	clear(): void {
 		this.messages = [];
 	}

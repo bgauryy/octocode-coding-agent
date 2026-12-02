@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { GLYPH, setKeybindings, type TUI } from "@octocodeai/octocode-tui";
+import { GLYPH, setKeybindings } from "@octocodeai/octocode-tui";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { closeSharedAgentDb } from "../../../db/src/api.ts";
 import { McpManagerView } from "../../../mcp/src/ui.ts";
@@ -154,7 +154,7 @@ describe("/mcp manager page", () => {
 	it("draws servers with state badges, the shared hints, and opens the highlighted one", async () => {
 		installMcpUiPort();
 		const view = new McpManagerView(
-			{ requestRender: () => undefined, terminal: { rows: 40 } } as unknown as TUI,
+			{ requestRender: () => undefined, terminal: { rows: 40 } },
 			theme,
 			new KeybindingsManager(),
 		);

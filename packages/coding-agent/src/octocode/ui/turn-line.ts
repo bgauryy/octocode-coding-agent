@@ -117,7 +117,8 @@ export function registerTurnLine(api: FeatureSetup): void {
 	});
 	api.bus.on("agent_settled", async (event, ctx) => {
 		// A queued steer or follow-up starts the next segment of this run; an abort drops the queue's turn to the user.
-		if (counting && settleRun(Date.now(), ctx.hasPendingMessages() && !event.aborted) !== undefined) counting = false;
+		const continuing = event.willContinue ?? (ctx.hasPendingMessages() && !event.aborted);
+		if (counting && settleRun(Date.now(), continuing) !== undefined) counting = false;
 	});
 	// The line is appended when the job ends, not when a run does: agents the session waits for, a report about to wake it
 	// and timers keep the job open, and a job whose work drains with no run left ends with no run to hang the line on.

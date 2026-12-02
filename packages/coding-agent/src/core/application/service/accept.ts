@@ -6,6 +6,7 @@ import {
 	type ApplicationEvent,
 	type ApplicationReceipt,
 } from "@octocodeai/octocode-contracts";
+import type { InputOrigin } from "../../input-origin.ts";
 import type { ApplicationAssets } from "../assets.ts";
 import type { ApplicationSession } from "../session-port.ts";
 import { reserveReceipt, type ApplicationStateStore } from "../state.ts";
@@ -19,8 +20,16 @@ export interface RecordingCommand {
 	accepted: Promise<ApplicationReceipt>;
 }
 
+/**
+ * Who sent a command, which decides its authority (`core/input-origin.ts`): `web` when unnamed, as for the web
+ * workspace; `terminal` only for a terminal client this process started, the person at the terminal.
+ */
+export interface CommandOrigin {
+	origin?: InputOrigin;
+}
+
 /** What accepting a command reads and calls on its service. */
-export interface AcceptCommandHost {
+export interface AcceptCommandHost extends CommandOrigin {
 	state: ApplicationStateStore;
 	assets: ApplicationAssets;
 	session: ApplicationSession;
@@ -106,6 +115,7 @@ function admit(
 		},
 		publishDomain: host.publishDomain,
 		reportFailure: host.reportFailure,
+		origin: host.origin,
 	});
 	return { ...receipt };
 }

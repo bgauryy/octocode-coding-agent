@@ -1,0 +1,25 @@
+{"activity":{"kind":"model_change","data":{"provider":"faux","modelId":"faux-1"}},"row":false}
+{"activity":{"kind":"thinking_level_change","data":{"level":"off"}},"row":false}
+{"activity":{"kind":"session_info","data":{"name":"named"}},"row":false}
+{"activity":{"kind":"label","data":{"targetId":"m1","label":"kept"}},"row":false}
+{"activity":{"kind":"custom","data":{"customType":"octocode-team","privateDataStored":true}},"row":false}
+{"activity":{"kind":"custom","data":{"customType":"octocode-turn","ms":4031,"tools":1}},"row":true}
+{"activity":{"kind":"custom","data":{"customType":"octocode-backlog-line","ref":"B-12","change":"done"}},"row":true}
+{"activity":{"kind":"custom","data":{"customType":"octocode-notice-line","kind":"lean"}},"row":true}
+{"activity":{"kind":"custom","data":{"customType":"octocode-memory-pass","pass":"save","trigger":"turn"}},"row":true}
+{"activity":{"kind":"custom","data":{"customType":"octocode-compaction-note","kind":"thrash-stop"},"outcome":"failed"},"row":true}
+{"activity":{"kind":"octocode-wake","data":{"events":[{"kind":"timer","label":"Timer fired"}]}},"row":true}
+{"activity":{"kind":"turn_start"},"row":false}
+{"activity":{"kind":"agent_end","data":{"messageCount":0,"willRetry":false}},"row":false}
+{"activity":{"kind":"thinking_level_changed","data":{"level":"high"}},"row":false}
+{"activity":{"kind":"compaction_start","data":{"reason":"manual"}},"row":false}
+{"activity":{"kind":"compaction_end","data":{"reason":"manual","aborted":false,"willRetry":false,"errorMessage":"x"},"outcome":"failed"},"row":true}
+{"activity":{"kind":"compaction_end","data":{"reason":"manual","aborted":false,"willRetry":false}},"row":false}
+{"activity":{"kind":"auto_retry_start","data":{"attempt":1,"maxAttempts":3,"delayMs":1000,"errorMessage":"busy"}},"row":false}
+{"activity":{"kind":"auto_retry_end","data":{"success":true,"attempt":2}},"row":false}
+{"activity":{"kind":"auto_retry_end","data":{"success":false,"attempt":1,"cancelledBeforeRetry":true}},"row":true}
+{"activity":{"kind":"auto_retry_end","data":{"success":false,"attempt":3,"finalError":"overloaded"},"outcome":"failed"},"row":true}
+{"activity":{"kind":"compaction_end","data":{"reason":"threshold","aborted":true,"willRetry":false}},"row":true}
+{"activity":{"kind":"bash_execution_update"},"row":true}
+{"activity":{"kind":"notice","data":{"level":"warning"}},"row":true}
+{"activity":{"kind":"warnings","data":{"revision":2}},"row":false}

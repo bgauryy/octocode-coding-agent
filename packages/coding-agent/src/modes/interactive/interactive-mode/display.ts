@@ -3,7 +3,7 @@
  * renderer lookup, the fullscreen scrollbar and PNG transcoder, and the startup display flags.
  */
 
-import { GLYPH, type MarkdownTheme, Spacer, ThemedText, TONE } from "@octocodeai/octocode-tui";
+import { GLYPH, type MarkdownTheme, Spacer, ThemedText } from "@octocodeai/octocode-tui";
 import { sanitizeTerminalText } from "@octocodeai/octocode-common/sanitize";
 import type { MarkdownTransformer, ToolRenderers } from "../../../core/features/index.ts";
 import { withBuiltInRenderers } from "../../../octocode/files/built-in-renderers.ts";
@@ -135,16 +135,16 @@ export function clearEditor(host: DisplayHost): void {
 }
 
 /**
- * Transcript notices: one `<glyph> <tone> <sentence>` line. The glyph says the state in its colour (`STATE_COLOR`;
- * `warning` is the risk colour); the sea mark beside it says the tone (`TONE`).
+ * Transcript notices: one `<glyph> <sentence>` line. The one mark says the state in its colour (`STATE_COLOR`;
+ * `warning` is the risk colour): `✓` success, `⚠` warning, `✗` error.
  */
 type NoticeKind = "info" | "success" | "warning" | "error";
 
 const NOTICE_MARK: Record<NoticeKind, { label: string; color: ThemeColor }> = {
 	info: { label: "System ·", color: "accent" },
-	success: { label: `${GLYPH.done} ${TONE.calm}`, color: STATE_COLOR.done },
-	warning: { label: `${GLYPH.warning} ${TONE.caution}`, color: "warning" },
-	error: { label: `${GLYPH.failed} ${TONE.problem}`, color: STATE_COLOR.failed },
+	success: { label: GLYPH.done, color: STATE_COLOR.done },
+	warning: { label: GLYPH.warning, color: "warning" },
+	error: { label: GLYPH.failed, color: STATE_COLOR.failed },
 };
 
 /** Notices (like `/status` or `/usage`) stay readable up to 60 lines before folding. */

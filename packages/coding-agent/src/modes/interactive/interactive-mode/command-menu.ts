@@ -8,7 +8,7 @@ import { DynamicBorder } from "../../../theme/dynamic-border.ts";
 import type { InteractiveModeHost } from "./host.ts";
 
 /** Every name the menu lists only on another command's row, with that command: Claude Code aliases and hidden builtins. */
-const MENU_ALIASES: ReadonlyMap<string, string> = new Map([
+export const MENU_ALIASES: ReadonlyMap<string, string> = new Map([
 	...COMMAND_ALIASES,
 	...BUILTIN_SLASH_COMMANDS.flatMap((command) =>
 		command.menuAliasOf ? [[command.name, command.menuAliasOf] as const] : [],
@@ -17,9 +17,20 @@ const MENU_ALIASES: ReadonlyMap<string, string> = new Map([
 /** Argument values /help lists for one command; more are reachable through completion. */
 const USAGE_VALUES = 20;
 
+/** The other names that run command `name`. */
+export const menuAliasesOf = (name: string): string[] =>
+	[...MENU_ALIASES].filter(([, target]) => target === name).map(([alias]) => alias);
+
+/** Where command `name` sorts in the menu: `SLASH_MENU_ORDER` first, others after them, skills last. */
+export function menuRank(name: string, skill: boolean): number {
+	if (skill) return SLASH_MENU_ORDER.length + 1;
+	const at = SLASH_MENU_ORDER.indexOf(name);
+	return at >= 0 ? at : SLASH_MENU_ORDER.length;
+}
+
 /** `command` carrying the other names that run it: they match in the menu and its row says "also /name". */
 function withAliases(command: SlashCommand): SlashCommand {
-	const aliases = [...MENU_ALIASES].filter(([, target]) => target === command.name).map(([alias]) => alias);
+	const aliases = menuAliasesOf(command.name);
 	if (aliases.length === 0) return command;
 	const also = `also ${aliases.map((alias) => `/${alias}`).join(" ")}`;
 	return { ...command, aliases, description: command.description ? `${command.description} · ${also}` : also };
@@ -27,11 +38,7 @@ function withAliases(command: SlashCommand): SlashCommand {
 
 /** `commands` as the menu lists them: aliases are no rows but match their target, in `SLASH_MENU_ORDER`, others after them, skills last. */
 export function menuCommands(commands: readonly SlashCommand[]): SlashCommand[] {
-	const rank = (command: SlashCommand): number => {
-		if (command.skill) return SLASH_MENU_ORDER.length + 1;
-		const at = SLASH_MENU_ORDER.indexOf(command.name);
-		return at >= 0 ? at : SLASH_MENU_ORDER.length;
-	};
+	const rank = (command: SlashCommand): number => menuRank(command.name, Boolean(command.skill));
 	// Array.prototype.sort is stable, so equal ranks keep registration order.
 	return commands
 		.filter((command) => command.skill || !MENU_ALIASES.has(command.name))

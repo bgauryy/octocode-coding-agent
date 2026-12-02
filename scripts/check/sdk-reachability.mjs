@@ -10,15 +10,7 @@ import { parseAst } from "rolldown/parseAst";
  * terminal layers; the HTML exporter (`core/export-html`) loads lazily and `@octocodeai/octocode-tui/multiplexer` is
  * headless, so neither is an edge. Never add to it.
  */
-export const SDK_REACH_BASELINE = [
-	"coding-agent/src/core/resource-loader/collections.ts -> tui",
-	"coding-agent/src/theme/system-theme.ts -> tui",
-	"coding-agent/src/theme/theme-class.ts -> tui",
-	"coding-agent/src/theme/theme-loader.ts -> tui",
-	"coding-agent/src/utils/image-convert.ts -> tui",
-	"mcp/src/presentation/result-row.ts -> tui",
-	"mcp/src/ui.ts -> tui",
-];
+export const SDK_REACH_BASELINE = [];
 
 /**
  * The headless session factory and its services, relative to `packages/`. The package index (`src/index.ts`) is not ratcheted:

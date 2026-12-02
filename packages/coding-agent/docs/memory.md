@@ -137,13 +137,13 @@ If the download fails, the whole install fails; set the variable and install aga
 
 The previous model's vectors stay in the database, so switching back needs no new embedding. To free a model's download, delete its folder under `models/`.
 
-| `memory.embeddingModel`                             | Download | Languages               | Pick it for                                                            |
-| --------------------------------------------------- | -------- | ----------------------- | ---------------------------------------------------------------------- |
-| `Snowflake/snowflake-arctic-embed-s` (default)      | 34 MB    | English                 | The best English retrieval for its size                                |
-| `Snowflake/snowflake-arctic-embed-xs`               | 23 MB    | English                 | Low-end machines: the smallest and fastest, a little weaker            |
-| `Xenova/bge-small-en-v1.5`                          | 34 MB    | English                 | An alternative about as good as the default                            |
-| `Xenova/multilingual-e5-small`                      | 118 MB   | 94 languages            | Notes and sessions in other languages, at a moderate size              |
-| `Snowflake/snowflake-arctic-embed-m-v2.0`           | 311 MB   | English and many others | The best quality in English and other languages; slower to embed       |
+| `memory.embeddingModel`                        | Download | Languages               | Pick it for                                                      |
+| ---------------------------------------------- | -------- | ----------------------- | ---------------------------------------------------------------- |
+| `Snowflake/snowflake-arctic-embed-s` (default) | 34 MB    | English                 | The best English retrieval for its size                          |
+| `Snowflake/snowflake-arctic-embed-xs`          | 23 MB    | English                 | Low-end machines: the smallest and fastest, a little weaker      |
+| `Xenova/bge-small-en-v1.5`                     | 34 MB    | English                 | An alternative about as good as the default                      |
+| `Xenova/multilingual-e5-small`                 | 118 MB   | 94 languages            | Notes and sessions in other languages, at a moderate size        |
+| `Snowflake/snowflake-arctic-embed-m-v2.0`      | 311 MB   | English and many others | The best quality in English and other languages; slower to embed |
 
 Another model works when its Hugging Face repository is a feature-extraction (sentence embedding) model with an int8 ONNX file at `onnx/model_quantized.onnx`, the file Octocode loads. These do not load or are not supported:
 
@@ -169,15 +169,15 @@ Another model works when its Hugging Face repository is a feature-extraction (se
 
 A retrieval model expects its own input format, set by its model card: an instruction before a query, sometimes a label before each stored passage, and one way of turning token outputs into a vector (pooling). Octocode applies the format of the model you set and normalizes every vector:
 
-| Model family                                                                     | Before a query                                               | Before a passage    | Pooling |
-| -------------------------------------------------------------------------------- | ------------------------------------------------------------ | ------------------- | ------- |
+| Model family                                                                    | Before a query                                              | Before a passage    | Pooling |
+| ------------------------------------------------------------------------------- | ----------------------------------------------------------- | ------------------- | ------- |
 | `snowflake-arctic-embed` v1 and v1.5 (`-xs`, `-s`, the default, `-m-v1.5`, ...) | `Represent this sentence for searching relevant passages: ` | nothing             | CLS     |
-| `snowflake-arctic-embed` v2.0 (`-m-v2.0`, `-l-v2.0`)                             | `query: `                                                    | nothing             | CLS     |
-| English `bge` v1.5 (`bge-small-en-v1.5`, ...)                                    | `Represent this sentence for searching relevant passages: ` | nothing             | CLS     |
-| `bge-m3`                                                                         | nothing                                                      | nothing             | CLS     |
-| `e5` and `multilingual-e5` (`e5-small-v2`, `multilingual-e5-small`, ...)        | `query: `                                                    | `passage: `         | mean    |
-| `nomic-embed-text`                                                               | `search_query: `                                             | `search_document: ` | mean    |
-| Any other model                                                                  | nothing                                                      | nothing             | mean    |
+| `snowflake-arctic-embed` v2.0 (`-m-v2.0`, `-l-v2.0`)                            | `query: `                                                   | nothing             | CLS     |
+| English `bge` v1.5 (`bge-small-en-v1.5`, ...)                                   | `Represent this sentence for searching relevant passages: ` | nothing             | CLS     |
+| `bge-m3`                                                                        | nothing                                                     | nothing             | CLS     |
+| `e5` and `multilingual-e5` (`e5-small-v2`, `multilingual-e5-small`, ...)        | `query: `                                                   | `passage: `         | mean    |
+| `nomic-embed-text`                                                              | `search_query: `                                            | `search_document: ` | mean    |
+| Any other model                                                                 | nothing                                                     | nothing             | mean    |
 
 Each passage is cut to its first 1,200 characters (about 256 tokens) before it is embedded. A model not in the table gets no prefixes and mean pooling: check its model card before you pick it. When Octocode corrects the input format of a model you already use, that model's records are re-embedded the same way.
 

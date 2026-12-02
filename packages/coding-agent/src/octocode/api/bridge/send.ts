@@ -129,7 +129,20 @@ export async function sendMessage(host: SendHost, params: Record<string, unknown
 				id: earlier.messageId,
 				queued: earlier.queued,
 			});
-		if (earlier.phase === "accepted") return { id: earlier.messageId, queued: earlier.queued, key };
+		if (earlier.phase === "accepted") {
+			const accepted = { id: earlier.messageId, queued: earlier.queued, ...(key ? { key } : {}) };
+			if (!wait) return accepted;
+			if (!ctx.isIdle() || ctx.hasPendingMessages())
+				return {
+					...accepted,
+					...(await host.receipts.waitActiveRun({ id: earlier.messageId, queued: earlier.queued }, timeout)),
+				};
+			throw new RpcError(
+				ERR.unavailable,
+				"The message was accepted before the API restarted; its run result is no longer held",
+				{ execution: "accepted", id: earlier.messageId, queued: earlier.queued },
+			);
+		}
 	}
 	const busy = !ctx.isIdle() || ctx.hasPendingMessages() || host.receipts.busy;
 	if (requireIdle && busy)

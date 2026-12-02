@@ -1,4 +1,5 @@
 import { bedrockReplyBudget } from "../utils/bedrock-models.ts";
+import { cachesNothing } from "../utils/cache-profile-resolve.ts";
 import { clampThinkingLevel } from "../models/model-helpers.ts";
 import type {
 	Api,
@@ -56,6 +57,8 @@ export function buildBaseOptions(
 	apiKey?: string,
 ): StreamOptions {
 	const samplingParams = resolveSamplingParams(model, options?.reasoning ?? "off", options?.samplingParams);
+	// A model that caches nothing (a local runner, `promptCache: false`) gets no cache field on any API.
+	const uncached = cachesNothing(model);
 	return {
 		temperature: options?.temperature,
 		samplingParams,
@@ -69,9 +72,9 @@ export function buildBaseOptions(
 		apiKey: apiKey || options?.apiKey,
 		fetch: options?.fetch,
 		transport: options?.transport,
-		cacheRetention: options?.cacheRetention,
-		instructionCacheRetention: options?.instructionCacheRetention,
-		keepInstructionCache: options?.keepInstructionCache,
+		cacheRetention: uncached ? "none" : options?.cacheRetention,
+		instructionCacheRetention: uncached ? "none" : options?.instructionCacheRetention,
+		keepInstructionCache: uncached ? undefined : options?.keepInstructionCache,
 		instructionCacheBoundary: options?.instructionCacheBoundary,
 		instructionVolatileBoundary: options?.instructionVolatileBoundary,
 		instructionWorkspaceBoundary: options?.instructionWorkspaceBoundary,

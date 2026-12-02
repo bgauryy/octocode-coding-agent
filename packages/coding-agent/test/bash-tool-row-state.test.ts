@@ -3,7 +3,7 @@
  * loses the band tint), the `⎿` line says it in words (`exit 0 · 1 line`), and the duration shows once, in the header.
  */
 import { GLYPH } from "@octocodeai/octocode-tui";
-import { beforeAll, describe, expect, test } from "vitest";
+import { beforeAll, describe, expect, test, vi } from "vitest";
 import type { ToolRenderContext } from "../src/core/features/types.ts";
 import { withBuiltInRenderers } from "../src/octocode/files/built-in-renderers.ts";
 import { initTheme, theme } from "../src/theme/theme.ts";
@@ -83,9 +83,16 @@ describe("core bash tool row outcome", () => {
 	});
 
 	test("shows no outcome mark while the command still runs", () => {
-		const { result, rawHeader } = row("partial", { isPartial: true });
-		expect(rawHeader).toContain(theme.fg("muted", "⏺"));
-		for (const glyph of [GLYPH.done, GLYPH.failed, GLYPH.stopped]) expect(result).not.toContain(glyph);
-		expect(result).toContain("running · 1 line");
+		// The running light steps up a green ramp with the clock's frame time; at the start of a step cycle it is the
+		// theme's own `success` green.
+		vi.useFakeTimers({ toFake: ["Date"], now: 0 });
+		try {
+			const { result, rawHeader } = row("partial", { isPartial: true });
+			expect(rawHeader).toContain(theme.fg("success", "⏺"));
+			for (const glyph of [GLYPH.done, GLYPH.failed, GLYPH.stopped]) expect(result).not.toContain(glyph);
+			expect(result).toContain("running · 1 line");
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });

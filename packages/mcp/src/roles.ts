@@ -8,6 +8,7 @@ import type { McpServerConfig } from "@octocodeai/octocode-contracts/mcp-server"
 import { configuredMcpToolExposure } from "./servers.ts";
 import { createMcpToolName } from "./tool-names.ts";
 import { mcpNamespace } from "@octocodeai/octocode-common/mcp-names";
+import { currentSessionSlots } from "./session-scope.ts";
 
 export interface ResolvedRoles {
 	/** Full names, `mcp__<ns>__<tool>`. */
@@ -86,17 +87,21 @@ let current: ResolvedRoles = EMPTY;
 
 /** The registry's snapshot of the session's roles, updated whenever its servers load, reload or change. */
 export function currentToolRoles(): ResolvedRoles {
-	return current;
+	const slots = currentSessionSlots();
+	return slots ? ((slots.roles as ResolvedRoles | undefined) ?? EMPTY) : current;
 }
 
 /** Replaces the snapshot; the MCP registry calls it (`McpFeatureState.emitChange`). */
 export function publishToolRoles(roles: ResolvedRoles): void {
-	current = roles;
+	const slots = currentSessionSlots();
+	if (slots) slots.roles = roles;
+	else current = roles;
 }
 
 /** The role of a full tool name in the current snapshot. */
 export const roleOf = (tool: string): "reader" | "search" | "readOnly" | undefined => {
-	if (current.readers.has(tool)) return "reader";
-	if (current.searches.has(tool)) return "search";
-	return current.readOnly.has(tool) ? "readOnly" : undefined;
+	const roles = currentToolRoles();
+	if (roles.readers.has(tool)) return "reader";
+	if (roles.searches.has(tool)) return "search";
+	return roles.readOnly.has(tool) ? "readOnly" : undefined;
 };

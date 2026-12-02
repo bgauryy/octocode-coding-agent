@@ -255,7 +255,7 @@ function displayCwd(cwd: string): string {
 }
 
 function paintIndicators(ctx: FeatureContext): void {
-	// Octocode's loader steps every 80 ms when no interval is given; tool rows draw a still-shaped light mark, so the
+	// Octocode's loader steps every 200 ms (`MOTION.spinnerMs`) when no interval is given; tool rows draw a still-shaped light mark, so the
 	// working line always keeps its spinner.
 	ctx.ui.setWorkingIndicator({ frames: spinnerFrames(ctx.ui.theme) });
 }

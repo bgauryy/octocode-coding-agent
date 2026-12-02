@@ -41,7 +41,7 @@ export function fuzzyFilter<T>(items: readonly T[], query: string, getText: (ite
 	const scored: Array<{ item: T; score: number; index: number }> = [];
 
 	for (let index = 0; index < items.length; index++) {
-		const item = items[index]!;
+		const item = items[index];
 		const text = getText(item);
 		let total = 0;
 		let matched = true;

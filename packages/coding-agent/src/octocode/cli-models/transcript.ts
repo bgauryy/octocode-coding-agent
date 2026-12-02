@@ -5,7 +5,7 @@ import {
 	type Message,
 	type ToolResultMessage,
 } from "@octocodeai/octocode-ai";
-import type { AcpImage } from "../../../../acp/src/client/session-config.ts";
+import type { AcpImage } from "../../../../acp/src/host.ts";
 import type { CallToolResult, ServedTool } from "../../../../mcp/src/api.ts";
 import { renderPrompt } from "../../core/prompt-template.ts";
 import { sectionFamilyText } from "../../core/system-prompt-spec.ts";

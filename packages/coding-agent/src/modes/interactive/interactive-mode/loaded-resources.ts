@@ -21,8 +21,6 @@ import {
 	skillListingBudgetChars,
 } from "../../../core/skills/listing-budget.ts";
 import type { SourceInfo } from "../../../core/source-info.ts";
-import { expandHint } from "../../../octocode/shared/text.ts";
-import { legend } from "../../../theme/page-kit.ts";
 import { theme } from "../../../theme/theme.ts";
 import { getBuiltInCommandConflictDiagnostics } from "./autocomplete.ts";
 import { ExpandableText } from "./helpers.ts";
@@ -31,6 +29,8 @@ import { harnessRow, startupWarnings, viewRows } from "./discovery-rows.ts";
 import { sessionHarnesses } from "../../../core/discovery/vendors/prompt.ts";
 import { mcpRow } from "./loaded-mcp.ts";
 import { LoadedRow, type LoadedRowSpec, loadedColumns } from "./loaded-row.ts";
+import { ExpandedOnly, StatusStrip } from "./startup-strip.ts";
+import { reportFeatureProblems, reportStartupWarnings, WarningSummary } from "./warning-summary.ts";
 import { formatScopeGroups } from "./resource-groups.ts";
 import { formatDisplayPath } from "./resource-paths.ts";
 import type { SourcedPath } from "./types.ts";
@@ -180,37 +180,13 @@ export function showLoadedResources(
 		if (rows.length > 0) {
 			const columns = () => loadedColumns(rows);
 			const requestRender = () => host.ui.requestRender();
-			for (const row of rows) {
+			const expanded = host.getStartupExpansionState();
+			// Collapsed, one strip line stands for the rows; expanded (ctrl+o), each row shows with its list.
+			host.loadedResourcesContainer.addChild(new StatusStrip(rows, expanded));
+			for (const row of rows)
 				host.loadedResourcesContainer.addChild(
-					new LoadedRow(row, columns, host.getStartupExpansionState(), requestRender),
+					new ExpandedOnly(new LoadedRow(row, columns, expanded, requestRender), expanded),
 				);
-			}
-			// Rows with a list behind them are collapsed: say how to open them, and drop the hint once they are open.
-			if (rows.some((row) => row.details && row.count() > 0))
-				host.loadedResourcesContainer.addChild({
-					invalidate() {},
-					render: (width) =>
-						new ThemedText(
-							() =>
-								theme.fg(
-									"dim",
-									[
-										legend(
-											rows
-												.filter(
-													(r) => (r.count() > 0 || r.showZero) && (!r.expandedOnly || host.getStartupExpansionState()),
-												)
-												.map((r) => r.state?.() ?? "ready"),
-										),
-										expandHint("toggle details", undefined, false),
-									]
-										.filter(Boolean)
-										.join(" · "),
-								),
-							0,
-							0,
-						).render(width),
-				});
 		}
 	}
 
@@ -244,25 +220,23 @@ export function showLoadedResources(
 			section.setHangingIndent(true);
 			addBlock(section);
 		};
-		// One line per warning (what is wrong, what to do); expanded, each lists its items and the notes follow.
-		const addWarningLines = ({ warnings, notes }: ReturnType<typeof startupWarnings>) => {
-			if (warnings.length === 0 && notes.length === 0) return;
+		// Information (skipped duplicates, Codex metadata notes): listed only expanded, under the summary.
+		const addNotes = (notes: readonly { text: string; details: readonly string[] }[]) => {
+			if (notes.length === 0) return;
 			const text = (line: string) => sanitizeTerminalText(line);
-			const compact = () => warnings.map((w) => theme.fg("warning", warningTitle(text(w.text)))).join("\n");
-			const full = () =>
-				[
-					...warnings.flatMap((w) => [
-						theme.fg("warning", warningTitle(text(w.text))),
-						...w.details.map((d) => theme.fg("dim", `    ${text(d)}`)),
-					]),
-					...notes.flatMap((n) => [
-						theme.fg("muted", text(n.text)),
-						...n.details.map((d) => theme.fg("dim", `    ${text(d)}`)),
-					]),
-				].join("\n");
-			const section = new ExpandableText(compact, full, host.getStartupExpansionState(), 0, 0);
-			section.setHangingIndent(true);
-			addBlock(section);
+			const block = new ThemedText(
+				() =>
+					notes
+						.flatMap((n) => [
+							theme.fg("muted", text(n.text)),
+							...n.details.map((d) => theme.fg("dim", `    ${text(d)}`)),
+						])
+						.join("\n"),
+				0,
+				0,
+			);
+			const gapped = { invalidate: () => block.invalidate(), render: (width: number) => ["", ...block.render(width)] };
+			host.loadedResourcesContainer.addChild(new ExpandedOnly(gapped, host.getStartupExpansionState()));
 		};
 		const startup = startupWarnings(
 			view ?? loadedContextView(host, skillsResult.skills),
@@ -279,14 +253,20 @@ export function showLoadedResources(
 			contextWindow,
 			model,
 		});
-		addWarningLines({
-			...startup,
-			warnings: [
+		// Every warning is a registry entry, so the summary, /warnings and the web page list the same ones, and a late
+		// report (an MCP server failing after startup) updates the summary in place.
+		reportStartupWarnings(
+			[
 				...startup.warnings,
 				...(!showListing && overBudget ? [{ text: overBudget.message, details: [] }] : []),
-				...(!showListing && contextOver ? [contextOver] : []),
+				...(!showListing && contextOver ? [{ ...contextOver, source: "context" as const }] : []),
 			],
-		});
+			startup.duplicates,
+		);
+		host.loadedResourcesContainer.addChild(
+			new WarningSummary(host.getStartupExpansionState(), () => host.ui.requestRender(), undefined, true),
+		);
+		addNotes([...startup.duplicates, ...startup.notes]);
 		addDiagnostics(warningTitle("Prompt conflicts"), "prompt", promptsResult.diagnostics);
 
 		const featureDiagnostics: ResourceDiagnostic[] = [];
@@ -305,6 +285,8 @@ export function showLoadedResources(
 		featureDiagnostics.push(...commandDiagnostics);
 		featureDiagnostics.push(...getBuiltInCommandConflictDiagnostics(host.session.featureHost));
 
+		// One registry entry stands for the loader's problems (the summary names it); expanded, they are listed here.
+		reportFeatureProblems(featureDiagnostics);
 		if (featureDiagnostics.length > 0) {
 			const warningLines = () => host.formatDiagnostics(featureDiagnostics, sourceInfos);
 			const issues = new ThemedText(
@@ -313,7 +295,11 @@ export function showLoadedResources(
 				0,
 			);
 			issues.setHangingIndent(true);
-			addBlock(issues);
+			const gapped = {
+				invalidate: () => issues.invalidate(),
+				render: (width: number) => ["", ...issues.render(width)],
+			};
+			host.loadedResourcesContainer.addChild(new ExpandedOnly(gapped, host.getStartupExpansionState()));
 		}
 
 		const themeDiagnostics = themesResult.diagnostics;

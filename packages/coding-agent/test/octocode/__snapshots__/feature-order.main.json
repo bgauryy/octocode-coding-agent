@@ -425,7 +425,8 @@
 			"registerHooks@octocode/hooks/register.ts",
 			"registerPostToolBatchHook@octocode/hooks/register/events.ts",
 			"registerCompaction@octocode/compaction/register.ts",
-			"registerArchiveTool@octocode/native/tools/archive/tool.ts"
+			"registerArchiveTool@octocode/native/tools/archive/tool.ts",
+			"registerRepeatedWork@octocode/monitor/attention/repeated-work.ts"
 		],
 		"turn_start": [
 			"registerTeamEvents@octocode/team/tools/events.ts",

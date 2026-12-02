@@ -209,9 +209,9 @@ describe("startup banner from the context view", () => {
 		]);
 	});
 
-	it("keeps Codex metadata notes out of the warnings and reports keybinding and invalid skill problems in one line each", () => {
+	it("keeps Codex metadata notes and skipped duplicates out of the warnings and reports keybinding and invalid skill problems in one line each", () => {
 		const view = buildContextView({ discovery: new Map() });
-		const { warnings, notes } = startupWarnings(
+		const { warnings, duplicates, notes } = startupWarnings(
 			view,
 			[
 				{ type: "warning", message: "metadata validated but not activated", path: "/s/x/agents/openai.yaml" },
@@ -230,8 +230,10 @@ describe("startup banner from the context view", () => {
 			[{ path: "/k/keybindings.json", problem: "1 entry ignored (unknown action foo): fix or delete them" }],
 		);
 
-		expect(warnings.map((warning) => warning.text)).toEqual([
+		expect(duplicates.map((duplicate) => duplicate.text)).toEqual([
 			"1 duplicate skill skipped, kept /w/skills (ctrl+o lists)",
+		]);
+		expect(warnings.map((warning) => warning.text)).toEqual([
 			"1 skill file with problems: invalid SKILL.md or folder (ctrl+o lists)",
 			"/k/keybindings.json: 1 entry ignored (unknown action foo): fix or delete them",
 		]);

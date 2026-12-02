@@ -666,57 +666,67 @@ describe("with another MCP server and Octocode disabled", () => {
 	});
 
 	it("clears old results at request time once the cache is cold inside a run, to saved files and without any context edit", async () => {
-		// The working set is the calls of the last `KEEP_RECENT_TURNS` assistant turns, so the reads are spread over more turns
-		// than that, two per turn: the oldest turns fall out of the window and clear, the recent ones stay whole.
-		const turnCount = KEEP_RECENT_TURNS + 4;
-		const perTurn = 2;
-		const total = turnCount * perTurn;
-		const read = (index: number) => {
-			const file = `big-${index}.txt`;
-			fs.writeFileSync(path.join(s.cwd, file), "line of text\n".repeat(540));
-			return fauxToolCall("read", { path: file });
-		};
-		const realNow = Date.now.bind(Date);
-		// The tools ran longer than the prompt-cache lifetime: the next request would rewrite the cache anyway.
-		const later = vi.spyOn(Date, "now").mockImplementation(() => realNow() + 60 * 60_000 + 1);
-		const cold = (turn: number) => () =>
-			fauxAssistantMessage(
-				Array.from({ length: perTurn }, (_, offset) => read(turn * perTurn + offset)),
-				{
-					stopReason: "toolUse",
-					timestamp: realNow(),
-				},
-			);
-		const results = await s
-			.run("read a lot", [...Array.from({ length: turnCount }, (_, turn) => cold(turn)), say("done")])
-			.finally(() => later.mockRestore())
-			// The session keeps earlier tests' results: this run's are the newest `total`.
-			.then((turns) => turns.at(-1)!.allResults.slice(-total));
-		expect(results).toHaveLength(total);
-		const cleared = results.filter((result) => result.text.startsWith("[Old tool result cleared"));
-		// Every result called in the last `KEEP_RECENT_TURNS` assistant turns stays whole, whatever its size. No later text names
-		// the older files, so their results are placeholders that name the file holding their whole text.
-		const wholeChars = results.at(-1)!.text.length;
-		expect(wholeChars).toBeGreaterThan(7_000);
-		const windowSize = KEEP_RECENT_TURNS * perTurn;
-		expect(cleared).toHaveLength(total - windowSize);
-		expect(results.slice(0, total - windowSize)).toEqual(cleared);
-		const whole = results.slice(-windowSize);
-		expect(whole.every((result) => result.text.length === wholeChars)).toBe(true);
-		expect(whole.some((result) => result.text.startsWith("[Omitted"))).toBe(false);
-		for (const result of cleared) expect(result.text).toMatch(/Full output: \S+ \(sha256/);
-		const entries = s.session.sessionManager.getEntries();
-		expect(entries.filter((entry) => entry.type === "context_edit")).toHaveLength(0);
-		// Every request after the reads finds the cache expired, a point where clearing is free: each clears what has left the
-		// window by then. Until more than `KEEP_RECENT_TURNS` turns exist the window holds every read, so those requests
-		// clear nothing of this run; each later one clears the turn that just left it.
-		const clearings = entries.filter(
-			(entry) => entry.type === "custom" && entry.customType === "octocode-cleared-results",
-		) as Array<{ data: { trigger: string } }>;
-		expect(clearings.map((entry) => entry.data.trigger)).toEqual(
-			Array.from({ length: turnCount - KEEP_RECENT_TURNS }, () => "idle"),
+		// A model whose API keeps a prompt cache, so its declared 5-minute lifetime is the one a cold cache is judged by: an
+		// API without a cache profile caches nothing, whatever it declares (`compaction-cache.test.ts`).
+		const c = await startSession(
+			{ ...OCTOCODE_OFF, echo: { command: process.execPath, args: [FIXTURE], exposure: "direct" } },
+			{ legacyTools: true, capable: true },
 		);
-	});
+		try {
+			// The working set is the calls of the last `KEEP_RECENT_TURNS` assistant turns, so the reads are spread over more turns
+			// than that, two per turn: the oldest turns fall out of the window and clear, the recent ones stay whole.
+			const turnCount = KEEP_RECENT_TURNS + 4;
+			const perTurn = 2;
+			const total = turnCount * perTurn;
+			const read = (index: number) => {
+				const file = `big-${index}.txt`;
+				fs.writeFileSync(path.join(c.cwd, file), "line of text\n".repeat(540));
+				return fauxToolCall("read", { path: file });
+			};
+			const realNow = Date.now.bind(Date);
+			// The tools ran longer than the prompt-cache lifetime: the next request would rewrite the cache anyway.
+			const later = vi.spyOn(Date, "now").mockImplementation(() => realNow() + 60 * 60_000 + 1);
+			const cold = (turn: number) => () =>
+				fauxAssistantMessage(
+					Array.from({ length: perTurn }, (_, offset) => read(turn * perTurn + offset)),
+					{
+						stopReason: "toolUse",
+						timestamp: realNow(),
+					},
+				);
+			const results = await c
+				.run("read a lot", [...Array.from({ length: turnCount }, (_, turn) => cold(turn)), say("done")])
+				.finally(() => later.mockRestore())
+				// The session keeps earlier tests' results: this run's are the newest `total`.
+				.then((turns) => turns.at(-1)!.allResults.slice(-total));
+			expect(results).toHaveLength(total);
+			const cleared = results.filter((result) => result.text.startsWith("[Old tool result cleared"));
+			// Every result called in the last `KEEP_RECENT_TURNS` assistant turns stays whole, whatever its size. No later text names
+			// the older files, so their results are placeholders that name the file holding their whole text.
+			const wholeChars = results.at(-1)!.text.length;
+			expect(wholeChars).toBeGreaterThan(7_000);
+			const windowSize = KEEP_RECENT_TURNS * perTurn;
+			expect(cleared).toHaveLength(total - windowSize);
+			expect(results.slice(0, total - windowSize)).toEqual(cleared);
+			const whole = results.slice(-windowSize);
+			expect(whole.every((result) => result.text.length === wholeChars)).toBe(true);
+			expect(whole.some((result) => result.text.startsWith("[Omitted"))).toBe(false);
+			for (const result of cleared) expect(result.text).toMatch(/Full output: \S+ \(sha256/);
+			const entries = c.session.sessionManager.getEntries();
+			expect(entries.filter((entry) => entry.type === "context_edit")).toHaveLength(0);
+			// Every request after the reads finds the cache expired, a point where clearing is free: each clears what has left the
+			// window by then. Until more than `KEEP_RECENT_TURNS` turns exist the window holds every read, so those requests
+			// clear nothing of this run; each later one clears the turn that just left it.
+			const clearings = entries.filter(
+				(entry) => entry.type === "custom" && entry.customType === "octocode-cleared-results",
+			) as Array<{ data: { trigger: string } }>;
+			expect(clearings.map((entry) => entry.data.trigger)).toEqual(
+				Array.from({ length: turnCount - KEEP_RECENT_TURNS }, () => "idle"),
+			);
+		} finally {
+			c.dispose();
+		}
+	}, 120_000);
 
 	it("reports unavailable askUser without inventing an answer or approval", async () => {
 		const question = {

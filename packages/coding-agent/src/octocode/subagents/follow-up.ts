@@ -1,6 +1,7 @@
 import { USER_SENDER } from "../shared/messages.ts";
 import { messageText } from "../team/routing.ts";
 import type { ResumeRequest } from "../team/session/send.ts";
+import { spillIntact } from "../team/spill.ts";
 
 /**
  * The follow-up a message resumes a finished child with: the stored message framed as delivered mail (`messageText`:
@@ -16,7 +17,11 @@ export function followUpText(
 	if (!request) return `Follow-up from ${from === USER_SENDER ? "the user" : "your coordinator"}:\n${text}`;
 	return messageText(request.message, {
 		parentId,
-		// The user's own message, created in this process for this resume; a relayed or forwarded one never is.
-		fromUser: from === USER_SENDER && request.message.from === USER_SENDER && !request.message.forwardedBy,
+		// The user's own message, created in this process for this resume with an intact spill file; a relayed, forwarded, or tampered one never is.
+		fromUser:
+			from === USER_SENDER &&
+			request.message.from === USER_SENDER &&
+			!request.message.forwardedBy &&
+			spillIntact(request.message.text),
 	});
 }

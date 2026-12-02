@@ -1,8 +1,13 @@
 import type { FeatureContext } from "../../core/features/index.ts";
 import { findOnPath } from "@octocodeai/octocode-common/find-on-path";
 import { redactSecrets } from "@octocodeai/octocode-common/sanitize";
-import type { AcpBackend, AcpConnectInput, AcpPermission, AcpTurnUpdate } from "../../../../acp/src/client/client.ts";
-import { authRequiredIn } from "../../../../acp/src/client/auth.ts";
+import {
+	type AcpBackend,
+	type AcpConnectInput,
+	type AcpPermission,
+	type AcpTurnUpdate,
+	authRequiredIn,
+} from "../../../../acp/src/host.ts";
 import { clip } from "../shared/text.ts";
 import { connectAcp } from "./acp-host.ts";
 import { headlessReady, HeadlessSignedOut, headlessTurn } from "./runner-headless.ts";

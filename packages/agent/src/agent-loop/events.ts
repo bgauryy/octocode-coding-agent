@@ -8,19 +8,25 @@ export type ToolUpdateSink = (partialResult: AgentToolResult<any>) => Promise<vo
 
 export function emitToolExecutionUpdate(toolCall: AgentToolCall, emit: AgentEventSink): ToolUpdateSink {
 	return (partialResult) =>
-		emit({
-			type: "tool_execution_update",
-			toolCallId: toolCall.id,
-			toolName: toolCall.name,
-			args: toolCall.arguments,
-			partialResult,
-		});
+		endedCalls.has(toolCall)
+			? undefined
+			: emit({
+					type: "tool_execution_update",
+					toolCallId: toolCall.id,
+					toolName: toolCall.name,
+					args: toolCall.arguments,
+					partialResult,
+				});
 }
+
+/** Calls whose `tool_execution_end` has begun: no late update may fire after it. */
+const endedCalls = new WeakSet<AgentToolCall>();
 
 /** When each call ended (`performance.now()`), so its result message can say how long the result was held. */
 const endedAt = new WeakMap<AgentToolCallOutcome, number>();
 
 export async function emitToolExecutionEnd(finalized: AgentToolCallOutcome, emit: AgentEventSink): Promise<void> {
+	endedCalls.add(finalized.toolCall);
 	endedAt.set(finalized, performance.now());
 	await emit({
 		type: "tool_execution_end",

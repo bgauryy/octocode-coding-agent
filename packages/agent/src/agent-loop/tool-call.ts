@@ -21,6 +21,7 @@ export type PreparedToolCall = {
 	revalidate?: BeforeToolCallResult["revalidate"];
 	/** Milliseconds the preparation took (validation and `beforeToolCall`, including a permission wait). */
 	prepareMs?: number;
+	sawBeforeToolCall?: true;
 };
 
 export type ImmediateToolCallOutcome = {
@@ -29,6 +30,7 @@ export type ImmediateToolCallOutcome = {
 	isError: boolean;
 	prepareMs?: number;
 	halt?: boolean;
+	sawBeforeToolCall?: true;
 };
 
 /** An early attempt whose `beforeToolCall` answered `defer`: nothing ran and nothing is reported. */
@@ -43,7 +45,12 @@ export type ExecutedToolCallOutcome = {
 /** The `beforeToolCall`, `afterToolCall`, `unknownToolMessage` and `resolveUndeclaredTool` hooks of {@link AgentLoopConfig}. */
 export type ToolCallHooks = Pick<
 	AgentLoopConfig,
-	"beforeToolCall" | "afterToolCall" | "unknownToolMessage" | "resolveUndeclaredTool" | "onListenerError"
+	| "beforeToolCall"
+	| "afterToolCall"
+	| "unknownToolMessage"
+	| "resolveUndeclaredTool"
+	| "onListenerError"
+	| "onAbandonedTools"
 >;
 
 export async function prepareToolCall(
@@ -78,6 +85,14 @@ async function prepareCall(
 	return prepared.kind === "deferred" ? prepared : { ...prepared, prepareMs: sinceMs(started) };
 }
 
+const immediateError = (message: string, sawBeforeToolCall?: boolean, halt?: boolean): ImmediateToolCallOutcome => ({
+	kind: "immediate",
+	result: createErrorToolResult(message),
+	isError: true,
+	...(sawBeforeToolCall ? { sawBeforeToolCall: true } : {}),
+	...(halt ? { halt: true } : {}),
+});
+
 async function prepareCallUntimed(
 	currentContext: AgentContext,
 	assistantMessage: AssistantMessage,
@@ -87,22 +102,16 @@ async function prepareCallUntimed(
 	tools: readonly AgentTool<any>[],
 	early: boolean,
 ): Promise<PreparedToolCall | ImmediateToolCallOutcome | DeferredToolCall> {
-	if (signal?.aborted) {
-		return { kind: "immediate", result: createErrorToolResult("Operation aborted"), isError: true };
-	}
+	if (signal?.aborted) return immediateError("Operation aborted");
 	const tool = tools.find((t) => t.name === toolCall.name) ?? config.resolveUndeclaredTool?.(toolCall.name);
-	if (!tool) {
-		return {
-			kind: "immediate",
-			result: createErrorToolResult(config.unknownToolMessage?.(toolCall.name) ?? `Tool ${toolCall.name} not found`),
-			isError: true,
-		};
-	}
+	if (!tool) return immediateError(config.unknownToolMessage?.(toolCall.name) ?? `Tool ${toolCall.name} not found`);
 
+	let sawBeforeToolCall = false;
 	try {
 		let validatedArgs = validateToolArguments(tool, toolCall, tool.prepareArguments?.bind(tool));
 		let revalidate: PreparedToolCall["revalidate"];
 		if (config.beforeToolCall) {
+			sawBeforeToolCall = true;
 			const beforeResult = await config.beforeToolCall(
 				{
 					assistantMessage,
@@ -114,48 +123,30 @@ async function prepareCallUntimed(
 				signal,
 			);
 			if (early && beforeResult?.defer) return { kind: "deferred" };
-			if (signal?.aborted) {
-				return {
-					kind: "immediate",
-					result: createErrorToolResult("Operation aborted"),
-					isError: true,
-				};
-			}
+			if (signal?.aborted) return immediateError("Operation aborted", true);
 			if (beforeResult?.block || beforeResult?.halt) {
-				const result = createErrorToolResult(beforeResult.reason || "Tool execution was blocked");
-				if (beforeResult.terminate === true || beforeResult.halt === true) {
-					result.terminate = true;
-				}
-				return {
-					kind: "immediate",
-					result,
-					isError: true,
-					...(beforeResult.halt ? { halt: true } : {}),
-				};
+				const outcome = immediateError(
+					beforeResult.reason || "Tool execution was blocked",
+					true,
+					Boolean(beforeResult.halt),
+				);
+				if (beforeResult.terminate === true || beforeResult.halt === true) outcome.result.terminate = true;
+				return outcome;
 			}
 			validatedArgs = validateToolArguments(tool, { ...toolCall, arguments: validatedArgs });
 			revalidate = beforeResult?.revalidate;
 		}
-		if (signal?.aborted) {
-			return {
-				kind: "immediate",
-				result: createErrorToolResult("Operation aborted"),
-				isError: true,
-			};
-		}
+		if (signal?.aborted) return immediateError("Operation aborted", sawBeforeToolCall);
 		return {
 			kind: "prepared",
 			toolCall,
 			tool,
 			args: validatedArgs,
 			...(revalidate ? { revalidate } : {}),
+			...(sawBeforeToolCall ? { sawBeforeToolCall: true } : {}),
 		};
 	} catch (error) {
-		return {
-			kind: "immediate",
-			result: createErrorToolResult(error instanceof Error ? error.message : String(error)),
-			isError: true,
-		};
+		return immediateError(error instanceof Error ? error.message : String(error), sawBeforeToolCall);
 	}
 }
 
@@ -190,6 +181,7 @@ export async function runToolCall(toolCall: AgentToolCall, options: RunToolCallO
 		signal,
 		options.onUpdate ?? (() => {}),
 		options.onListenerError,
+		options.onAbandonedTools,
 	);
 	return finalizeExecutedToolCall(context, assistantMessage, preparation, executed, options, signal);
 }
@@ -252,22 +244,26 @@ export async function executePreparedToolCall(
 	signal: AbortSignal | undefined,
 	onUpdate: ToolUpdateSink,
 	report: ListenerErrorReporter = reportListenerErrorToStderr,
+	onAbandonedTools?: AgentLoopConfig["onAbandonedTools"],
 ): Promise<ExecutedToolCallOutcome> {
 	const updateEvents = new Set<Promise<void>>();
 	let acceptingUpdates = true;
 	const startedAt = performance.now();
 	const elapsed = () => Math.round(performance.now() - startedAt);
-	// A listener that fails must cost neither the tool's result nor the process: the promise is held unobserved until
-	// the tool ends, so an unhandled rejection would fire while it runs, and a live view is not worth a tool's work.
 	const reportUpdateFailure = (error: unknown) => {
 		report(`Tool update listener error (${prepared.toolCall.name}): ${String(error)}`, error);
 	};
+	const settleSilently = (pending: Promise<unknown>) =>
+		pending.then(
+			() => undefined,
+			() => undefined,
+		);
 
 	try {
 		// Not awaited without a check: a tool that starts at once must still run before the next call's thunk begins.
-		const stale = prepared.revalidate
-			? await raceAbort(Promise.resolve(prepared.revalidate(signal)), signal, ABORT_GRACE_MS)
-			: undefined;
+		const revalidation = prepared.revalidate ? Promise.resolve(prepared.revalidate(signal)) : undefined;
+		const stale = revalidation ? await raceAbort(revalidation, signal, ABORT_GRACE_MS) : undefined;
+		if (stale === ABANDONED && revalidation) onAbandonedTools?.(settleSilently(revalidation));
 		if (stale === ABANDONED || stale?.block || signal?.aborted) {
 			return {
 				result: createErrorToolResult(
@@ -294,15 +290,16 @@ export async function executePreparedToolCall(
 		const result = await raceAbort(execution, signal, prepared.tool.abortGraceMs ?? ABORT_GRACE_MS);
 		const durationMs = elapsed();
 		acceptingUpdates = false;
+		if (updateEvents.size > 0) await raceAbort(Promise.all(updateEvents), signal, ABORT_GRACE_MS);
 		if (result === ABANDONED) {
+			onAbandonedTools?.(settleSilently(execution));
 			return { result: createErrorToolResult(ABANDONED_MESSAGE), isError: true, durationMs };
 		}
-		await raceAbort(Promise.all(updateEvents), signal, ABORT_GRACE_MS);
 		return { result, isError: result.isError === true, durationMs };
 	} catch (error) {
 		const durationMs = elapsed();
 		acceptingUpdates = false;
-		await raceAbort(Promise.allSettled(updateEvents), signal, ABORT_GRACE_MS);
+		if (updateEvents.size > 0) await raceAbort(Promise.allSettled(updateEvents), signal, ABORT_GRACE_MS);
 		return {
 			result:
 				error instanceof AgentToolExecutionError

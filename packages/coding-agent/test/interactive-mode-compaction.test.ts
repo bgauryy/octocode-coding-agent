@@ -143,7 +143,7 @@ describe("InteractiveMode compaction events", () => {
 			autoCompactionLoader: undefined,
 			defaultEditor: {},
 			statusContainer: { clear: vi.fn() },
-			chatContainer: { clear: vi.fn(), children: [] },
+			chatContainer: { clear: vi.fn(), children: [], peekChildren: () => [] },
 			entriesRenderedByRebuild: new Set<string>(),
 			sessionManager: {
 				buildContextEntries: vi.fn().mockReturnValue([latestCompaction, previousCompaction]),

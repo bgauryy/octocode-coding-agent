@@ -1,0 +1,1 @@
+Tool call `{{name}}` was not executed: the response reached the model's output limit (`stop_reason={{stopReason}}`) before it ended, so this call cannot be confirmed complete. Send it again in smaller pieces: split long content across several calls, each well under the limit, or shorten it.

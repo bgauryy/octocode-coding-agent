@@ -112,7 +112,7 @@ describe("resolveConfigValueAsync", () => {
 		expect(output).toBe("fake-awaited");
 	});
 
-	test("resolveConfigValueOrThrowAsync and resolveHeadersOrThrowAsync cache !command successes and throw on failures", async () => {
+	test("resolveConfigValueOrThrowAsync and resolveHeadersOrThrowAsync run a !command at every call (request time, not cached) and throw on failures", async () => {
 		const { command, runs } = counted("or-throw-ok", "echo cached-token");
 		expect(await resolveConfigValueOrThrowAsync(command, "API key")).toBe("cached-token");
 		expect(
@@ -120,7 +120,8 @@ describe("resolveConfigValueAsync", () => {
 				SCOPED_HEADER: "ok",
 			}),
 		).toEqual({ Authorization: "cached-token", "X-Env": "ok" });
-		expect(runs()).toBe(1);
+		// A key resolved for a request is fresh: a rotated token is picked up by the next request.
+		expect(runs()).toBe(2);
 
 		const failing = counted("or-throw-fail", "exit 7");
 		await expect(resolveConfigValueOrThrowAsync(failing.command, "API key")).rejects.toThrow(

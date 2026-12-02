@@ -75,10 +75,25 @@ export class EarlyToolCalls {
 		const tool =
 			this.context.tools?.find((candidate) => candidate.name === toolCall.name) ??
 			this.config.resolveUndeclaredTool?.(toolCall.name);
+		if (!tool || toolCall.argumentsError !== undefined) {
+			this.closed = true;
+			return;
+		}
+		let preparedArgs: unknown = toolCall.arguments;
+		if (tool.prepareArguments) {
+			try {
+				preparedArgs = tool.prepareArguments.call(tool, structuredClone(toolCall.arguments));
+			} catch {
+				this.closed = true;
+				return;
+			}
+		}
 		if (
-			!tool ||
-			resolveToolConcurrency(tool, toolCall.arguments) !== "shared" ||
-			!this.policy.mayStart(toolCall, tool)
+			typeof preparedArgs !== "object" ||
+			preparedArgs === null ||
+			Array.isArray(preparedArgs) ||
+			resolveToolConcurrency(tool, preparedArgs) !== "shared" ||
+			!this.policy.mayStart({ ...toolCall, arguments: preparedArgs as AgentToolCall["arguments"] }, tool)
 		) {
 			this.closed = true;
 			return;
@@ -90,6 +105,7 @@ export class EarlyToolCalls {
 		const signal = runController.signal;
 		const message = { ...partial, content: [...partial.content] };
 		let settledKind: EarlyRun["settledKind"];
+		let settledWithoutHook = false;
 		let consumed = false;
 		let discarded = false;
 		const preparation = this.preparing.then(async (previous) => {
@@ -101,6 +117,7 @@ export class EarlyToolCalls {
 			const prepared = await prepareEarlyToolCall(this.context, message, toolCall, this.config, signal);
 			settledKind = prepared.kind;
 			if (prepared.kind === "deferred") this.closed = true;
+			else if (!prepared.sawBeforeToolCall) settledWithoutHook = true;
 			return prepared;
 		});
 		this.preparing = preparation;
@@ -114,6 +131,7 @@ export class EarlyToolCalls {
 							signal,
 							(update) => (forward ? forward(update) : void buffered.push(update)),
 							this.config.onListenerError,
+							this.config.onAbandonedTools,
 						)
 					: undefined,
 			)
@@ -136,7 +154,9 @@ export class EarlyToolCalls {
 				discarded = true;
 				this.controller.signal.removeEventListener("abort", abortRun);
 				runController.abort(reason ?? new Error("Early tool call abandoned"));
-				if (settledKind !== "deferred") this.policy.onDiscarded?.(toolCall.id);
+				if (this.config.beforeToolCall && settledKind !== "deferred" && !settledWithoutHook) {
+					this.policy.onDiscarded?.(toolCall.id);
+				}
 				return executed.then(
 					() => undefined,
 					() => undefined,
@@ -185,7 +205,8 @@ export class EarlyToolCalls {
 			if (settled) abandoned.push(settled);
 		}
 		if (abandoned.length > 0) {
-			this.config.onAbandonedTools?.(Promise.allSettled(abandoned).then(() => undefined));
+			const settled = Promise.allSettled(abandoned).then(() => undefined);
+			this.config.onAbandonedTools?.(settled);
 		}
 	}
 

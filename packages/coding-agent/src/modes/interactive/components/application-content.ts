@@ -22,10 +22,17 @@ export interface ContentOptions {
 	keepScrollbackOnCollapse?: () => void;
 }
 
+/** An asset's cache key: its id and revision, both content hashes. */
+const assetKey = (asset: ApplicationAsset): string => `${asset.id}:${asset.revision ?? ""}`;
+
+/** Resolved messages kept for repeated renders; a finished row takes its own and calls `forget`. */
+const MESSAGE_CACHE_LIMIT = 64;
+
 /** Full JSON is loaded only when a preview carries a reference; repeated deltas reuse the same decoded asset. */
 export class FullContentReader {
 	private readonly values = new Map<string, Record<string, unknown>>();
-	private readonly messages = new WeakMap<ApplicationMessage, ApplicationMessage>();
+	/** Resolved messages by their full asset, newest last: the preview it was resolved for, and the result. */
+	private readonly messages = new Map<string, { preview: ApplicationMessage; resolved: ApplicationMessage }>();
 	read(asset: ApplicationAsset | undefined, reader?: AssetReader): Record<string, unknown> | undefined {
 		if (!asset || !reader) return undefined;
 		const key = `${asset.id}:${asset.revision ?? ""}`;
@@ -46,6 +53,7 @@ export class FullContentReader {
 
 	/** Drop what `read` keeps of `first` and the assets it chains to: their holder keeps what it took from them. */
 	forget(first: ApplicationAsset | undefined): void {
+		if (first) this.messages.delete(assetKey(first));
 		let asset = first;
 		for (let depth = 0; asset && depth < 8; depth++) {
 			const key = `${asset.id}:${asset.revision ?? ""}`;
@@ -77,8 +85,9 @@ export class FullContentReader {
 
 	message(message: ApplicationMessage, reader?: AssetReader): ApplicationMessage {
 		if (!message.full) return message;
-		const cached = this.messages.get(message);
-		if (cached) return cached;
+		const key = assetKey(message.full);
+		const cached = this.messages.get(key);
+		if (cached && (cached.preview === message || cached.resolved === message)) return cached.resolved;
 		const value = this.data(message.full, reader);
 		const complete = parseApplicationMessage(value);
 		const resolved: ApplicationMessage =
@@ -101,8 +110,9 @@ export class FullContentReader {
 							},
 						],
 					};
-		this.messages.set(message, resolved);
-		this.messages.set(resolved, resolved);
+		this.messages.delete(key);
+		this.messages.set(key, { preview: message, resolved });
+		if (this.messages.size > MESSAGE_CACHE_LIMIT) this.messages.delete(this.messages.keys().next().value!);
 		return resolved;
 	}
 }

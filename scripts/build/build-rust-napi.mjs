@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Builds the in-process napi addon and stages it as target/release/octocode-core.node.
+// `buildRustNapi()` is shared with `build-rust.mjs`; run directly it is `yarn build:rust-napi`.
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
@@ -13,38 +14,43 @@ const libraryByPlatform = {
 	win32: "octocode_core_napi.dll",
 };
 
-const library = libraryByPlatform[process.platform];
-if (!library) {
-	console.error(`build-rust-napi: unsupported platform ${process.platform}`);
-	process.exit(1);
+/** Build the addon and stage it; returns the staged path. Throws with a clear message on failure. */
+export function buildRustNapi({ cargoBuild = true } = {}) {
+	const library = libraryByPlatform[process.platform];
+	if (!library) throw new Error(`build-rust-napi: unsupported platform ${process.platform}`);
+	if (cargoBuild) {
+		const build = spawnSync("cargo", ["build", "--release", "-p", "octocode-core-napi"], {
+			cwd: repoRoot,
+			stdio: "inherit",
+		});
+		if (build.error?.code === "ENOENT") {
+			throw new Error("build-rust-napi: cargo not found on PATH; install Rust (https://rustup.rs)");
+		}
+		if (build.status !== 0) throw new Error("build-rust-napi: cargo build failed");
+	}
+	const releaseDir = path.join(repoRoot, "target", "release");
+	const source = path.join(releaseDir, library);
+	if (!existsSync(source)) throw new Error(`build-rust-napi: missing build output ${source}`);
+	const destination = path.join(releaseDir, "octocode-core.node");
+	const staged = `${destination}.tmp-${process.pid}`;
+	rmSync(staged, { force: true });
+	copyFileSync(source, staged);
+	if (process.platform === "darwin") {
+		const signed = spawnSync("codesign", ["--force", "-s", "-", staged], { stdio: "inherit" });
+		if (signed.status !== 0) {
+			rmSync(staged, { force: true });
+			throw new Error("build-rust-napi: codesign failed");
+		}
+	}
+	renameSync(staged, destination);
+	return destination;
 }
 
-const build = spawnSync("cargo", ["build", "--release", "-p", "octocode-core-napi"], {
-	cwd: repoRoot,
-	stdio: "inherit",
-});
-if (build.status !== 0) {
-	console.error("build-rust-napi: cargo build failed");
-	process.exit(build.status ?? 1);
-}
-
-const releaseDir = path.join(repoRoot, "target", "release");
-const source = path.join(releaseDir, library);
-if (!existsSync(source)) {
-	console.error(`build-rust-napi: missing build output ${source}`);
-	process.exit(1);
-}
-const destination = path.join(releaseDir, "octocode-core.node");
-const staged = `${destination}.tmp-${process.pid}`;
-rmSync(staged, { force: true });
-copyFileSync(source, staged);
-if (process.platform === "darwin") {
-	const signed = spawnSync("codesign", ["--force", "-s", "-", staged], { stdio: "inherit" });
-	if (signed.status !== 0) {
-		rmSync(staged, { force: true });
-		console.error("build-rust-napi: codesign failed");
-		process.exit(signed.status ?? 1);
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+	try {
+		console.log(`build-rust-napi: ${buildRustNapi()}`);
+	} catch (error) {
+		console.error(error instanceof Error ? error.message : error);
+		process.exit(1);
 	}
 }
-renameSync(staged, destination);
-console.log(`build-rust-napi: ${destination}`);

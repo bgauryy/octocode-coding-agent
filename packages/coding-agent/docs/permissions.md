@@ -271,14 +271,14 @@ The role alone decides a read: a call's arguments belong to the server and are n
 
 A tripwire for prompt injection: text from an untrusted source that reappears in a consequential call asks (in `manual` and `workspace`; `full` records it, and asks only when the call is destructive, writes outside the workspace, uploads or messages outside).
 
-| Source                                                                                      | Treated as                                                                                                                                                                           |
-| ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Every MCP result, network program output (`curl`, `wget`, `ssh`…), `gh` and `glab` output, a subagent's report | Untrusted                                                                                                                                                                 |
-| Tools a trusted entry declares `reader` or `search`: text from workspace paths              | Trusted; a path outside the workspace makes it private (a later web request or network command repeating it is a hit); a cursor page takes its origin from the page that returned it |
-| A shell read of a file outside the workspace (`cat ~/.ssh/config`)                          | Private                                                                                                                                                                              |
-| Team mail from another agent, and the text of each attachment it references                 | Untrusted; a `fromAttachment` write of that attachment into a consequential path is a hit even unread; a message you typed is trusted                                                |
-| A subagent whose harness reports it read nothing untrusted (signed with the child's secret) | Clean; its report is trusted                                                                                                                                                         |
-| `git clone`/`fetch`, package managers, `docker pull`, `python -c`, `node -e` output         | Not untrusted (a known limit of a text tripwire, not a safety claim)                                                                                                                 |
+| Source                                                                                                         | Treated as                                                                                                                                                                           |
+| -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Every MCP result, network program output (`curl`, `wget`, `ssh`…), `gh` and `glab` output, a subagent's report | Untrusted                                                                                                                                                                            |
+| Tools a trusted entry declares `reader` or `search`: text from workspace paths                                 | Trusted; a path outside the workspace makes it private (a later web request or network command repeating it is a hit); a cursor page takes its origin from the page that returned it |
+| A shell read of a file outside the workspace (`cat ~/.ssh/config`)                                             | Private                                                                                                                                                                              |
+| Team mail from another agent, and the text of each attachment it references                                    | Untrusted; a `fromAttachment` write of that attachment into a consequential path is a hit even unread; a message you typed is trusted                                                |
+| A subagent whose harness reports it read nothing untrusted (signed with the child's secret)                    | Clean; its report is trusted                                                                                                                                                         |
+| `git clone`/`fetch`, package managers, `docker pull`, `python -c`, `node -e` output                            | Not untrusted (a known limit of a text tripwire, not a safety claim)                                                                                                                 |
 
 Consequential: every MCP call's arguments, an `agent` call (a `message` as a `task`), a subagent's task, and text written into an instruction file a later session loads (`AGENTS.override.md`, `AGENTS.md`, `AGENTS.MD`, `CLAUDE.md`). Echoes of supplied arguments, an existing workspace path, the working folder, a model id, or what the task itself said are no hit. Output a background `bash` job delivers is indexed like a foreground result (only the tail the report carries). A provenance ask from one subagent offers **Allow text from `<agent>` for this session**, revoked with other grants.
 
@@ -298,7 +298,7 @@ A subagent whose profile sets `readOnly: true` (bundled `reviewer`, `researcher`
 | `octocode`              | Nothing: any run is refused (plan mode too)                                                                                                                                                                                                                                                                                                                     |
 | MCP tools               | Only tools their server declares read-only, plus the browser's                                                                                                                                                                                                                                                                                                  |
 
-It is a policy, not a sandbox: a program that writes by itself (`node script.js`) is not seen. Roles themselves: [native features](tools.md#configuration).
+It is a policy, not a sandbox: a program that writes by itself (`node script.js`) is not seen here (it is refused only while another agent holds a reservation, see below). Roles themselves: [native features](tools.md#configuration).
 
 ## Reservations and the shell
 
@@ -308,9 +308,11 @@ Team reservations ([native features](tools.md#file-mutation-guarantees)) bind `f
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
 | Redirects, `tee`, `rm`, `mv`, `cp`, `sed -i`, a sed `w` file, `git format-patch -o`, `git archive -o`, a path spelled through a variable the line sets to a literal | `> $FILE` with `FILE` unset in the line, a script, `sed -f`, `git checkout .` |
 
+The unchecked column holds only while nobody else holds a reservation; for the read-only role it always holds. Once a peer holds one, script file runs are refused (below).
+
 While another agent holds any reservation, `bash` also refuses commands whose writes cannot be named. The refusal names the reservation and the fix.
 
-A script or program run (`yarn test`, `npx vitest`, `make`, `bash build.sh`) asks instead, because it may write a reserved file. Reservations held by this session's own subagents never ask, since you delegated those paths. Answer **for this session** to stop asking about that holder; `full` mode runs it without asking.
+A package script or build run (`yarn test`, `npx vitest`, `make`) asks instead, because it may write a reserved file. Reservations held by this session's own subagents never ask, since you delegated those paths. Answer **for this session** to stop asking about that holder; `full` mode runs it without asking.
 
 ```mermaid
 flowchart LR
@@ -322,23 +324,24 @@ flowchart LR
     Q -->|yes| X["Refused: reservation named"]
 ```
 
-| Refused while a reservation is held                                          | Examples                                                           | Fix                                                |
-| ---------------------------------------------------------------------------- | ------------------------------------------------------------------ | -------------------------------------------------- |
-| Inline interpreter code                                                      | `python -c`, `node -e`, `perl -e`, `ruby -e`                       | Confined Node (below), or wait                     |
-| Code the parse cannot read                                                   | `bash -c "$X"`, `eval $X`, `source <(…)`                           | Spell the command out                              |
-| Computed program name, unreadable wrapper                                    | `$PY -c …`, `timeout $T make`                                      | Spell the program                                  |
-| `xargs`/`parallel` whose input could pick the written file                   | `ls \| xargs tee a.ts`                                             | Name program and files                             |
-| A variable the shell or programs read, or one already exported, set anywhere | `PATH=/tmp/x; cat f`, `export X=1`, `unset PATH`, `NODE_OPTIONS=…` | Use a name of your own (`D=/tmp/out`), or a number |
-| A `-v` test of a subscript the line does not spell out                       | `[[ -v 'a[$(cmd)]' ]]`, `[ -v a[$i] ]`                             | Test a plain name (`-v a[0]`)                      |
-| Reader with a writing option and a computed word                             | `sort $X in`, `rg "$PAT" src`                                      | Start with a literal, or `--` first                |
-| Git line that names a program                                                | `--upload-pack`, `rebase -x`, `GIT_SSH_COMMAND`                    | Harmless values (`color.*`) run                    |
-| PowerShell                                                                   | Unless read-only                                                   | —                                                  |
+| Refused while a reservation is held                                          | Examples                                                                                   | Fix                                                |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------- |
+| Script file run                                                              | `node x.js`, `python3 x.py`, `bash build.sh`, `./x`                                        | Confined Node (`node <flags> x.js`), or wait       |
+| Inline interpreter code                                                      | `python -c`, `node -e`, `perl -e`, `ruby -e`                                               | Confined Node (below), or wait                     |
+| Code the parse cannot read                                                   | `bash -c "$X"`, `eval $X`, `source <(…)`                                                   | Spell the command out                              |
+| Computed program name, unreadable wrapper                                    | `$PY -c …`, `timeout $T make`                                                              | Spell the program                                  |
+| `xargs`/`parallel` whose input could pick the written file                   | `ls \| xargs tee a.ts`                                                                     | Name program and files                             |
+| A variable the shell or programs read, or one already exported, set anywhere | `PATH=/tmp/x; cat f`, `env PATH=/tmp/x rg f`, `export X=1`, `unset PATH`, `NODE_OPTIONS=…` | Use a name of your own (`D=/tmp/out`), or a number |
+| A `-v` test of a subscript the line does not spell out                       | `[[ -v 'a[$(cmd)]' ]]`, `[ -v a[$i] ]`                                                     | Test a plain name (`-v a[0]`)                      |
+| Reader with a writing option and a computed word                             | `sort $X in`, `rg "$PAT" src`                                                              | Start with a literal, or `--` first                |
+| Git line that names a program                                                | `--upload-pack`, `rebase -x`, `GIT_SSH_COMMAND`                                            | Harmless values (`color.*`) run                    |
+| PowerShell                                                                   | Unless read-only                                                                           | —                                                  |
 
 The line is read as the shell reads it: groups, functions, `if`/`while`/`for`/`case` bodies, subshells, substitutions, `bash -c`/`sh -c`/`eval`/`trap` (four levels), `find -exec`, code piped or redirected into an interpreter, through wrappers (`sudo`, `ionice`, `flock`, `uv run`, `npx`…). Not detected: `su -c`, other runtimes (`bun -e`, `php -r`, `lua -e`), an interpreter started by another program (`ssh`, `make`, a saved script). Outside reservations, `workspace` mode asks for none of these.
 
 ### Confined Node
 
-Node runs under a reservation in one exact form: `node --permission --no-experimental-sqlite [--allow-fs-read=<literal>]… -e '…'` (or `-p`, `--eval`, `--print`, or `-` with a quoted heredoc), with nothing expanded outside single quotes and no `PATH`, `NODE_OPTIONS`, `export` or other `--allow-*` set. Node's permission model then refuses writes and child processes: a seat belt against accidents, not a boundary against malicious code. A `node` missing only the flags is rewritten with them (`--allow-fs-read=*`), rechecked, and run if it passes; the result says so and a write fails with `ERR_ACCESS_DENIED`. Any other fault is refused with the fault named.
+Node runs under a reservation in one exact form: `node --permission --no-experimental-sqlite [--allow-fs-read=<literal>]… -e '…'` (or `-p`, `--eval`, `--print`, or `-` with a quoted heredoc), with nothing expanded outside single quotes and no `PATH`, `NODE_OPTIONS`, `export` or other `--allow-*` set. Node's permission model then refuses writes and child processes: a seat belt against accidents, not a boundary against malicious code. The same flags before a script (`node --permission --no-experimental-sqlite --allow-fs-read=* x.js`) run it confined, with no `--allow-*` that lifts the limits. A `node` missing only the flags before inline code is rewritten with them (`--allow-fs-read=*`), rechecked, and run if it passes; the result says so and a write fails with `ERR_ACCESS_DENIED`. Any other fault is refused with the fault named.
 
 ## Claude permission rules
 

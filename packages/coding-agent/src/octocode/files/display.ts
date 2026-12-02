@@ -81,17 +81,20 @@ type FileQuery = {
 	content?: string;
 };
 
-const describe = (query: FileQuery | undefined) =>
-	`${query?.type ?? "…"} ${query?.path ?? ""}${query?.movePath ? ` → ${query.movePath}` : ""}${querySize(query)}`;
+const target = (query: FileQuery | undefined) =>
+	`${query?.type ?? "…"} ${query?.path ?? ""}${query?.movePath ? ` → ${query.movePath}` : ""}`;
+const describe = (query: FileQuery | undefined) => `${target(query)}${querySize(query)}`;
 
-/** `File(edit a.ts · 2 edits)` / per-file `+a -r` and the unified diff; failed changes listed with their message. */
+/** `File(edit a.ts) · 2 edits` / per-file `+a -r` and the unified diff; failed changes listed with their message. */
 export function fileDisplay({ args, result, status }: ToolDisplayInput<Record<string, unknown>, unknown>): ToolDisplay {
 	const queries = fileChanges(args ?? {}) as FileQuery[];
 	const locations = queries.flatMap((query) => (query.path ? [{ path: query.movePath ?? query.path }] : []));
+	// As `renderFileCall` draws one change, its size is meta, not summary.
+	const size = querySize(queries[0]).replace(/^ · /, "");
 	const head: ToolDisplay = {
 		title: "File",
 		...(queries.length === 1
-			? { summary: describe(queries[0]) }
+			? { summary: target(queries[0]), ...(size ? { meta: [size] } : {}) }
 			: queries.length > 1
 				? { summary: `${queries.length} changes` }
 				: {}),

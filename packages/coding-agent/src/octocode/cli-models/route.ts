@@ -1,5 +1,5 @@
 import type { Model, ProviderPlan } from "@octocodeai/octocode-ai";
-import type { AcpPermission } from "../../../../acp/src/client/client.ts";
+import type { AcpPermission } from "../../../../acp/src/host.ts";
 
 /** Where a route was declared: shipped with Octocode, or an `externalModels` entry of a settings file. */
 export type RouteSource = "built-in" | "global" | "project";

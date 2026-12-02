@@ -55,3 +55,31 @@ export function failDelivery(db: DatabaseSync, message: number, recipient: strin
 		"UPDATE deliveries SET dead_at = ?, completed_at = COALESCE(completed_at, ?), note = ? WHERE message = ? AND recipient = ?",
 	).run(now, now, reason, message, recipient);
 }
+
+/** Reopens `recipient`'s delivery of `message` when a resumed reply that completed it is retracted. */
+export function reopen(db: DatabaseSync, message: number, recipient: string): void {
+	db.prepare("UPDATE deliveries SET completed_at = NULL WHERE message = ? AND recipient = ? AND dead_at IS NULL").run(
+		message,
+		recipient,
+	);
+}
+
+/** Whether `replyId` is `from`'s first answer to `questionId`, a `replyRequired` question `asker` sent to `from`. */
+export function answersQuestion(
+	db: DatabaseSync,
+	team: string,
+	replyId: number,
+	questionId: number,
+	from: string,
+	asker: string,
+): boolean {
+	return (
+		keptStatement(
+			db,
+			`SELECT 1 FROM messages q
+       JOIN deliveries d ON d.message = q.id AND d.recipient = ?4
+       WHERE q.id = ?2 AND q.team = ?1 AND q.sender = ?5 AND q.reply_required = 1
+         AND (SELECT MIN(r.id) FROM messages r WHERE r.team = ?1 AND r.reply_to = ?2 AND r.sender = ?4) = ?3`,
+		).get(team, questionId, replyId, from, asker) !== undefined
+	);
+}

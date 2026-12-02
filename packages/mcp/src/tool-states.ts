@@ -3,6 +3,7 @@
  * (`registerMcpHost`); a process without a session (the web daemon) has none. Reading never connects a server.
  */
 
+import { currentSessionSlots } from "./session-scope.ts";
 import type { McpExposure, McpServerEntry } from "./config.ts";
 import type { ToolAudit } from "@octocodeai/octocode-contracts/config";
 import type { UsageAuditSource } from "@octocodeai/octocode-common/tool-audit";
@@ -96,16 +97,23 @@ export function publishMcpToolStates(
 	read: () => McpServerToolStates[],
 	readServerNames?: () => string[] | undefined,
 ): void {
+	const slots = currentSessionSlots();
+	if (slots) {
+		slots.toolStates = { read, readServerNames };
+		return;
+	}
 	reader = read;
 	serverNamesReader = readServerNames;
 }
 
 /** All registered names, including disabled, withheld and pending entries; undefined means unavailable. */
 export function currentMcpServerNames(): string[] | undefined {
-	return serverNamesReader?.();
+	const slots = currentSessionSlots();
+	return slots ? slots.toolStates?.readServerNames?.() : serverNamesReader?.();
 }
 
 /** The session's tool states, or undefined in a process that runs no session. */
 export function currentMcpToolStates(): McpServerToolStates[] | undefined {
-	return reader?.();
+	const slots = currentSessionSlots();
+	return (slots ? (slots.toolStates?.read as (() => McpServerToolStates[]) | undefined) : reader)?.();
 }

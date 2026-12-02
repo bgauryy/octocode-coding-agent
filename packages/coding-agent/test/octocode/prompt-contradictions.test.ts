@@ -31,7 +31,10 @@ describe("read-only write table agrees with the permission guard", () => {
 
 	it("lists the rows the guard accepts and rejects", () => {
 		expect(table).toContain(".octocode/agent/<topic>/tmp/");
-		expect(table).toMatch(/`\/tmp`, `\/var\/tmp`/);
+		// The system temp row: `file` no, bash yes. It names `/tmp` alone; a rendered prompt names no `/var/` path
+		// (`e2e-agent-context.test.ts`), so `/var/tmp` and `$TMPDIR` are its "other system temp folders".
+		expect(table).toMatch(/^\| `\/tmp`[^|]* \| no \| yes \|$/m);
+		expect(file("/tmp/a.txt")).toMatch(/read-only/);
 		expect(bash("echo x > /tmp/a.txt")).toBeUndefined();
 		expect(bash("echo x > /var/tmp/a.txt")).toBeUndefined();
 		expect(bash(`echo x > ${path.join(os.tmpdir(), "a.txt")}`)).toBeUndefined();

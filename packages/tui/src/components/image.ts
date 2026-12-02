@@ -1,3 +1,9 @@
+import {
+	getImageTranscoder,
+	type ImageTranscoder,
+	onImageTranscoderChange,
+	setImageTranscoder,
+} from "@octocodeai/octocode-common/terminal-capabilities";
 import type { ImageDimensions } from "../terminal-image/types.ts";
 import { getImageDimensions, getPngDimensions } from "../terminal-image/dimensions.ts";
 import { getCapabilities, getCellDimensions } from "../terminal-image/capabilities.ts";
@@ -5,29 +11,21 @@ import { allocateImageId, imageFallback, renderImage } from "../terminal-image.t
 import type { Component } from "../tui.ts";
 import { truncateToWidth } from "../utils/truncate.ts";
 
-/**
- * Converts base64 image data to base64 PNG data, or returns null if it cannot.
- * Called synchronously during rendering.
- */
-export type ImageTranscoder = (base64Data: string, mimeType: string) => string | null;
-
-let imageTranscoder: ImageTranscoder | undefined;
+// The converter for non-PNG images on Kitty-protocol terminals has one owner (`setImageTranscoder` in
+// `@octocodeai/octocode-common/terminal-capabilities`); a replacement drops what the old one converted.
+export type { ImageTranscoder };
+export { setImageTranscoder };
 // Backstop for callers that recreate Image instances. Keyed by source data, least recently used first.
 const MAX_PNG_CACHE_BYTES = 32 * 1024 * 1024;
 const pngCache = new Map<string, { mimeType: string; png: string | null; bytes: number }>();
 let pngCacheBytes = 0;
-
-/**
- * Register the converter used for non-PNG images on Kitty-protocol terminals, which only accept PNG.
- * Without one, such images render as text fallbacks.
- */
-export function setImageTranscoder(transcoder: ImageTranscoder | undefined): void {
-	imageTranscoder = transcoder;
+onImageTranscoderChange(() => {
 	pngCache.clear();
 	pngCacheBytes = 0;
-}
+});
 
 function toPng(base64Data: string, mimeType: string): string | null {
+	const imageTranscoder = getImageTranscoder();
 	if (!imageTranscoder) return null;
 	const cached = pngCache.get(base64Data);
 	const png = cached?.mimeType === mimeType ? cached.png : imageTranscoder(base64Data, mimeType);

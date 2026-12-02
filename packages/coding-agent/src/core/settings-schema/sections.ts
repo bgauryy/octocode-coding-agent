@@ -201,6 +201,13 @@ export const TerminalSettingsSchema = Type.Object({
 			default: SETTINGS_DEFAULTS.terminal.emojiMarks,
 		}),
 	),
+	rustTuiExtras: Type.Optional(
+		Type.Boolean({
+			description:
+				"Rust terminal UI (OCTOCODE_TUI=rust): right-click menus, middle click, the horizontal wheel and sixel images (with OCTOCODE_IMAGE_PROTOCOL=sixel). The Node terminal UI has none of them.",
+			default: SETTINGS_DEFAULTS.terminal.rustTuiExtras,
+		}),
+	),
 	hyperlinks: Type.Optional(Type.Union([Type.Boolean(), Type.Literal("auto")])),
 	images: Type.Optional(
 		Type.Union([Type.Literal("kitty"), Type.Literal("iterm2"), Type.Literal("auto"), Type.Literal(false)]),

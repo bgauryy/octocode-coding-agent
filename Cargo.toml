@@ -1,14 +1,13 @@
 [workspace]
 members = [
-    "crates/octocode-core-contracts",
-    "crates/octocode-core-ai",
-    "crates/octocode-core-policy",
-    "crates/octocode-core-tools",
-    "crates/octocode-core-session",
-    "crates/octocode-core-loop",
-    "crates/octocode-core-cli",
-    "crates/octocode-core-napi",
-    "crates/octocode-tui",
+	"crates/octocode-core-contracts",
+	"crates/octocode-core-ai",
+	"crates/octocode-core-policy",
+	"crates/octocode-core-tools",
+	"crates/octocode-core-session",
+	"crates/octocode-core-loop",
+	"crates/octocode-core-napi",
+	"crates/octocode-tui",
 ]
 resolver = "3"
 
@@ -22,13 +21,18 @@ repository = "https://github.com/bgauryy/octocodecode.git"
 
 [workspace.dependencies]
 bytes = "1"
-clap = { version = "4", features = ["derive"] }
 futures-util = "0.3"
 hex = "0.4"
 ignore = "0.4"
 libc = "0.2"
 regex = "1"
-reqwest = { version = "0.13", default-features = false, features = ["rustls", "gzip", "json", "stream", "system-proxy"] }
+reqwest = { version = "0.13", default-features = false, features = [
+	"rustls",
+	"gzip",
+	"json",
+	"stream",
+	"system-proxy",
+] }
 rusqlite = { version = "0.41", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }

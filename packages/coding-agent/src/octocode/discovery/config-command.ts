@@ -40,7 +40,9 @@ export function showLoadedConfig(api: FeatureSetup, ctx: CommandContext): void {
 			prompt: refs("prompt"),
 		},
 	});
-	// A terminal wraps at its width, so a long path is cut from the left to fit; other modes get the whole path.
-	const width = ctx.mode === "tui" && process.stdout.columns ? process.stdout.columns - 2 : undefined;
+	// A terminal wraps at its width, so a long path is cut from the left to fit (a terminal client shares this
+	// process's terminal); other modes get the whole path.
+	const terminal = ctx.mode === "tui" || ctx.mode === "terminal-client";
+	const width = terminal && process.stdout.columns ? process.stdout.columns - 2 : undefined;
 	say(ctx, formatContextText(view, homedir(), width));
 }

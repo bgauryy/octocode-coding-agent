@@ -1,0 +1,411 @@
+//! Markdown to cell layout: headings, emphasis, lists, quotes and alerts, code fences (highlighted), tables (line-based
+//! water-fill, not the `Table` widget), rules and links, ported from `packages/tui/src/components/markdown/*.ts`.
+//!
+//! The source is sanitized (`text/sanitize.rs`), tabs become three spaces, `pulldown-cmark`
+//! parses it (`ast.rs`), and each block renders to rows of styled spans that know their link columns (`inline.rs`).
+//! Links become `Target::Link` regions in cell coordinates; the transcript writes OSC 8 for them when the host says the
+//! terminal supports it, and without OSC 8 a link whose text differs from its target reads `text (href)`.
+//! Mermaid and LaTeX fences draw as code: neither is laid out. `stream.rs` is the streaming split and cache;
+//! `highlight.rs` is syntect.
+
+mod ast;
+pub mod highlight;
+mod inline;
+pub mod linkify;
+pub mod stream;
+mod table;
+
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+
+use self::ast::{AlertKind, Block, BlockNode, Item, List};
+use self::inline::{Row, flatten, wrap};
+use crate::text::{WrapOptions, line_width, str_width, wrap_line, wrap_plain};
+use crate::theme::{Theme, Token};
+use crate::ui::cells::{CellLayout, CellRegion};
+use crate::ui::component::Ctx;
+use crate::ui::interact::{HoverStyle, Target};
+
+use crate::text::sanitize_terminal_text;
+
+/// How a Markdown source is rendered beyond width and base style.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Options {
+    /// Keep the source list markers (`1.`, `2)`, `*`) and task boxes (`[x]`): user messages.
+    pub preserve_markers: bool,
+    /// Keep backslash escapes as written: user messages.
+    pub preserve_escapes: bool,
+    /// Resolve relative references against this directory instead of the session's.
+    pub cwd: Option<String>,
+    /// Code-block indent instead of the host setting `markdown.codeBlockIndent`.
+    pub code_indent: Option<String>,
+}
+
+/// What the block renderers read.
+pub(crate) struct Cx<'a> {
+    pub theme: &'a Theme,
+    pub cwd: &'a str,
+    pub home: Option<&'a str>,
+    pub hyperlinks: bool,
+    pub code_indent: &'a str,
+    pub preserve_markers: bool,
+}
+
+/// Renders `source` at `width` with `base` as the paragraph style and `indent` cells on the left.
+pub fn render(source: &str, ctx: &Ctx<'_>, width: u16, base: Style, indent: u16) -> CellLayout {
+    render_with(source, ctx, width, base, indent, &Options::default())
+}
+
+/// `render` with explicit options.
+pub fn render_with(
+    source: &str,
+    ctx: &Ctx<'_>,
+    width: u16,
+    base: Style,
+    indent: u16,
+    options: &Options,
+) -> CellLayout {
+    let cx = context(ctx, options);
+    let content = width.saturating_sub(indent).max(1);
+    let rows = render_rows(&cx, source, content, base, options);
+    to_layout(rows, indent)
+}
+
+/// The renderer context for one `render` call.
+pub(crate) fn context<'a>(ctx: &'a Ctx<'_>, options: &'a Options) -> Cx<'a> {
+    let session = &ctx.store.session;
+    Cx {
+        theme: ctx.theme,
+        cwd: options.cwd.as_deref().unwrap_or_else(|| session.cwd()),
+        home: session.meta.home.as_deref(),
+        hyperlinks: session.meta.terminal.hyperlinks,
+        code_indent: options
+            .code_indent
+            .as_deref()
+            .unwrap_or(&session.meta.settings.code_block_indent),
+        preserve_markers: options.preserve_markers,
+    }
+}
+
+/// Sanitizes, expands tabs, parses and renders `source` to rows at `width`.
+pub(crate) fn render_rows(
+    cx: &Cx<'_>,
+    source: &str,
+    width: u16,
+    base: Style,
+    options: &Options,
+) -> Vec<Row> {
+    let clean = sanitize_terminal_text(source);
+    if clean.trim().is_empty() {
+        return Vec::new();
+    }
+    let text = clean.replace('\t', "   ");
+    let nodes = ast::parse(&text, options.preserve_escapes);
+    blocks(cx, &nodes, width, base, true, true)
+}
+
+pub(crate) fn to_layout(rows: Vec<Row>, indent: u16) -> CellLayout {
+    let mut layout = CellLayout::default();
+    let pad = (indent > 0).then(|| Span::raw(" ".repeat(usize::from(indent))));
+    for (index, row) in rows.into_iter().enumerate() {
+        for link in &row.links {
+            layout.push_region(CellRegion {
+                row: index,
+                col: link.col.saturating_add(indent),
+                width: link.width,
+                target: Target::Link {
+                    url: link.url.to_string(),
+                },
+                hover: HoverStyle::Underline,
+                tooltip: None,
+            });
+        }
+        let mut spans = Vec::with_capacity(row.spans.len() + 1);
+        spans.extend(pad.clone());
+        spans.extend(row.spans);
+        layout.lines.push(Line::from(spans));
+    }
+    layout
+}
+
+fn emits_blank(block: &Block) -> bool {
+    !matches!(block, Block::List(_) | Block::Html(_))
+}
+
+/// Renders sibling blocks with the Node spacing: one blank row where a blank source line follows a block, and after
+/// every block that adds its own spacing (not before a list that follows a paragraph) when `auto_blank`.
+fn blocks(
+    cx: &Cx<'_>,
+    nodes: &[BlockNode],
+    width: u16,
+    base: Style,
+    auto_blank: bool,
+    trailing: bool,
+) -> Vec<Row> {
+    let mut rows = Vec::new();
+    for (index, node) in nodes.iter().enumerate() {
+        rows.extend(block(cx, &node.block, width, base));
+        let blank = match nodes.get(index + 1) {
+            Some(next) => {
+                node.blank_after
+                    || (auto_blank
+                        && emits_blank(&node.block)
+                        && !(matches!(node.block, Block::Paragraph(_))
+                            && matches!(next.block, Block::List(_))))
+            }
+            None => trailing && node.blank_after,
+        };
+        if blank {
+            rows.push(Row::default());
+        }
+    }
+    rows
+}
+
+fn block(cx: &Cx<'_>, block: &Block, width: u16, base: Style) -> Vec<Row> {
+    let theme = cx.theme;
+    match block {
+        Block::Heading { level, inline } => {
+            let style = match level {
+                1 => theme
+                    .bold(Token::MdHeading)
+                    .add_modifier(Modifier::UNDERLINED),
+                2 => theme.bold(Token::MdHeading),
+                _ => base.add_modifier(Modifier::BOLD),
+            };
+            wrap(&flatten(cx, inline, style), width)
+        }
+        Block::Paragraph(inline) => wrap(&flatten(cx, inline, base), width),
+        Block::Code { lang, text } => code(cx, lang.as_deref(), text, width),
+        Block::List(list) => list_rows(cx, list, 0, width, base),
+        Block::Table(table) => table::render(cx, table, width, base),
+        Block::Quote { alert, children } => quote(cx, *alert, children, width),
+        Block::Rule => vec![Row::plain(
+            "─".repeat(usize::from(width).min(80)),
+            theme.style(Token::MdHr),
+        )],
+        Block::Html(raw) | Block::Latex(raw) => {
+            wrap_plain(raw, base, width, &WrapOptions::default())
+                .into_iter()
+                .map(|line| Row {
+                    spans: line.spans,
+                    links: Vec::new(),
+                })
+                .collect()
+        }
+    }
+}
+
+/// The first word of the info string (`ts title=x` gives `ts`).
+fn language_label(info: &str) -> &str {
+    info.trim()
+        .split(|ch: char| ch.is_whitespace() || ch == '{' || ch == ',')
+        .next()
+        .unwrap_or("")
+}
+
+fn code(cx: &Cx<'_>, info: Option<&str>, text: &str, width: u16) -> Vec<Row> {
+    let theme = cx.theme;
+    let indent = Span::raw(cx.code_indent.to_string());
+    let mut rows = Vec::new();
+    let lang = info.map(language_label).filter(|lang| !lang.is_empty());
+    if let Some(lang) = lang {
+        rows.push(Row {
+            spans: vec![
+                indent.clone(),
+                Span::styled(lang.to_string(), theme.style(Token::MdCodeBlockBorder)),
+            ],
+            links: Vec::new(),
+        });
+    }
+    let code_width = usize::from(width)
+        .saturating_sub(str_width(cx.code_indent))
+        .max(1);
+    let styled = highlight::highlight_lines(text, lang.unwrap_or(""), theme);
+    let sources: Vec<&str> = text.split('\n').collect();
+    for (index, line) in styled.into_iter().enumerate() {
+        if line_width(&line) <= code_width {
+            let mut spans = vec![indent.clone()];
+            spans.extend(line.spans);
+            rows.push(Row {
+                spans,
+                links: Vec::new(),
+            });
+            continue;
+        }
+        let source = sources.get(index).copied().unwrap_or("");
+        let leading = source.chars().take_while(|ch| *ch == ' ').count();
+        let hang = leading.min(code_width / 2);
+        let (body, prefix) = if hang == 0 {
+            (line, vec![indent.clone()])
+        } else {
+            (
+                drop_cells(&line, hang),
+                vec![indent.clone(), Span::raw(" ".repeat(hang))],
+            )
+        };
+        let inner = u16::try_from(code_width.saturating_sub(hang).max(1)).unwrap_or(u16::MAX);
+        for part in wrap_line(&body, inner, &WrapOptions::default()) {
+            let mut spans = prefix.clone();
+            spans.extend(part.spans);
+            rows.push(Row {
+                spans,
+                links: Vec::new(),
+            });
+        }
+    }
+    rows
+}
+
+/// `line` without its first `count` cells (spaces).
+fn drop_cells(line: &Line<'static>, count: usize) -> Line<'static> {
+    let mut left = count;
+    let mut spans = Vec::new();
+    for span in &line.spans {
+        if left == 0 {
+            spans.push(span.clone());
+            continue;
+        }
+        let width = str_width(&span.content);
+        if width <= left {
+            left -= width;
+            continue;
+        }
+        let rest: String = span.content.chars().skip(left).collect();
+        left = 0;
+        spans.push(Span::styled(rest, span.style));
+    }
+    Line::from(spans)
+}
+
+fn alert_style(theme: &Theme, kind: AlertKind) -> Style {
+    theme.style(match kind {
+        AlertKind::Note => Token::Accent,
+        AlertKind::Tip => Token::Success,
+        AlertKind::Important => Token::MdHeading,
+        AlertKind::Warning => Token::Warning,
+        AlertKind::Caution => Token::Error,
+    })
+}
+
+fn alert_label(kind: AlertKind) -> &'static str {
+    match kind {
+        AlertKind::Note => "ℹ Note",
+        AlertKind::Tip => "✦ Tip",
+        AlertKind::Important => "‼ Important",
+        AlertKind::Warning => "⚠ Warning",
+        AlertKind::Caution => "⊘ Caution",
+    }
+}
+
+fn quote(cx: &Cx<'_>, alert: Option<AlertKind>, children: &[BlockNode], width: u16) -> Vec<Row> {
+    let theme = cx.theme;
+    let content = width.saturating_sub(2).max(1);
+    let (base, bar) = match alert {
+        Some(kind) => (Style::default(), ("┃ ", alert_style(theme, kind))),
+        None => (
+            theme.style(Token::MdQuote).add_modifier(Modifier::ITALIC),
+            ("│ ", theme.style(Token::MdQuoteBorder)),
+        ),
+    };
+    let mut rows = Vec::new();
+    if let Some(kind) = alert {
+        rows.push(Row::plain(
+            alert_label(kind),
+            alert_style(theme, kind).add_modifier(Modifier::BOLD),
+        ));
+    }
+    rows.extend(blocks(cx, children, content, base, true, false));
+    while rows.last().is_some_and(Row::is_blank) {
+        rows.pop();
+    }
+    let prefix = [Span::styled(bar.0, bar.1)];
+    rows.into_iter().map(|row| row.prefixed(&prefix)).collect()
+}
+
+fn list_rows(cx: &Cx<'_>, list: &List, depth: usize, width: u16, base: Style) -> Vec<Row> {
+    let theme = cx.theme;
+    let indent = "    ".repeat(depth);
+    let preserve = cx.preserve_markers;
+    let mut rows = Vec::new();
+    for (index, item) in list.items.iter().enumerate() {
+        let marker = item_marker(list, item, index, preserve);
+        let first: Vec<Span<'static>> = vec![
+            Span::raw(indent.clone()),
+            Span::styled(marker.clone(), theme.style(Token::MdListBullet)),
+        ];
+        let continuation: Vec<Span<'static>> = vec![Span::raw(
+            " ".repeat(str_width(&indent) + str_width(&marker)),
+        )];
+        let item_width = usize::from(width)
+            .saturating_sub(str_width(&indent) + str_width(&marker))
+            .max(1);
+        let item_width = u16::try_from(item_width).unwrap_or(u16::MAX);
+        let done = item.task == Some(true) && !preserve;
+        let mut any = false;
+        for (child_index, child) in item.children.iter().enumerate() {
+            if let Block::List(nested) = &child.block {
+                rows.extend(list_rows(cx, nested, depth + 1, width, base));
+                any = true;
+                continue;
+            }
+            for row in block(cx, &child.block, item_width, base) {
+                let row = if done && !row.is_blank() {
+                    row.over(Style::default().add_modifier(Modifier::CROSSED_OUT))
+                } else {
+                    row
+                };
+                rows.push(row.prefixed(if any { &continuation } else { &first }));
+                any = true;
+            }
+            if child.blank_after && child_index + 1 < item.children.len() {
+                rows.push(Row::default().prefixed(if any { &continuation } else { &first }));
+                any = true;
+            }
+        }
+        if !any {
+            rows.push(Row::default().prefixed(&first));
+            any = true;
+        }
+        if item.spaced && index + 1 < list.items.len() {
+            rows.push(Row::default().prefixed(if any { &continuation } else { &first }));
+        }
+        if list.loose && index + 1 < list.items.len() {
+            rows.push(Row::default());
+        }
+    }
+    rows
+}
+
+/// The marker text of one item: bullet or number, then a task box.
+fn item_marker(list: &List, item: &Item, index: usize, preserve: bool) -> String {
+    let bullet = if list.ordered {
+        match (&item.marker, preserve) {
+            (Some(marker), true) => format!("{marker} "),
+            _ => format!("{}. ", list.start + index as u64),
+        }
+    } else {
+        match (&item.marker, preserve) {
+            (Some(marker), true) => format!("{marker} "),
+            _ => "- ".to_string(),
+        }
+    };
+    let Some(checked) = item.task else {
+        return bullet;
+    };
+    let task = if preserve {
+        format!("[{}] ", if checked { "x" } else { " " })
+    } else if checked {
+        "✔ ".to_string()
+    } else {
+        "☐ ".to_string()
+    };
+    if !preserve && !list.ordered {
+        task
+    } else {
+        bullet + &task
+    }
+}
+
+#[cfg(test)]
+mod tests;

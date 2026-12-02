@@ -46,9 +46,12 @@ export interface CompactOptions {
 }
 
 /**
- * Context passed to feature event handlers.
+ * How the session is shown. `terminal-client` is a terminal UI in another process (the Rust terminal UI): a person
+ * is at the terminal, as in `tui`, but nothing draws components, so the UI gets only serializable requests, as over
+ * `rpc`. A check for `"tui"` means "this process draws terminal components"; a feature that serves the person at
+ * the terminal checks both values.
  */
-export type UiMode = "tui" | "rpc" | "json" | "print";
+export type UiMode = "tui" | "rpc" | "json" | "print" | "terminal-client";
 
 export interface FeatureContext {
 	/** UI methods for user interaction */

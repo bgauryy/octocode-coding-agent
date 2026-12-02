@@ -140,3 +140,25 @@ describe("dialog broker", () => {
 		expect(vi.fn()).toBeDefined();
 	});
 });
+
+describe("ask working line title", () => {
+	const q = (id: string, question: string) => ({ id, type: "text" as const, question });
+	const askTitleOf = async (questions: ReturnType<typeof q>[]) => {
+		const { t, events, flush } = tracker();
+		const wrapped = t.wrap({ ...fakeUi().ui, ask: () => new Promise(() => {}) } as unknown as SessionUI);
+		void wrapped.ask?.(questions);
+		await flush();
+		const start = events.find((e) => e.type === "ui_prompt_start");
+		return start?.title as string;
+	};
+
+	it("carries the question count for a batch and nothing extra for one question", async () => {
+		const one = await askTitleOf([q("a", "Which database?")]);
+		const two = await askTitleOf([q("a", "Which database?"), q("b", "Which region?")]);
+		expect(one).toContain("Which database?");
+		expect(one).not.toMatch(/\d/);
+		expect(two).toContain("2");
+		expect(two).toContain("Which database?");
+		expect(two).not.toBe(one);
+	});
+});

@@ -133,17 +133,21 @@ export function registerCollab(
 			const verdict = await confineNode(command, process.env, async (text) =>
 				parse ? ((await parse(text)) ?? null) : undefined,
 			);
-			if (verdict && "refusal" in verdict && !verdict.refusal.interpreter) {
+			const refusedRun = verdict && "refusal" in verdict ? verdict : undefined;
+			// A refusal that is no interpreter run holds the line back; so does one beside an inline run (`env PATH=/tmp/x node -e …`)
+			// that names no reserved path, which would otherwise run unconfined.
+			const unchecked = refusedRun && (!refusedRun.refusal.interpreter ? refusedRun.refusal : refusedRun.unchecked);
+			const named =
+				refusedRun?.refusal.interpreter || !refusedRun
+					? namedReservation(command, ctx.cwd, (absolute, display) => team.reservation(absolute, display))
+					: undefined;
+			if (unchecked && !(named && refusedRun?.refusal.interpreter)) {
 				// A line of readers with no write form runs even with a computed word (`rg foo "$dir"`), but still meets the
 				// write check below: a redirection on a group or loop (`{ cat "$f"; } > held`) is not part of the reader parse.
 				const parsed = parse ? await parse(command) : undefined;
 				if (!onlyAllowedReaders(parsed))
-					return { block: true, reason: `${NOT_CHECKED_HELD(refusedStage(parsed) ?? verdict.refusal)} ${held}` };
+					return { block: true, reason: `${NOT_CHECKED_HELD(refusedStage(parsed) ?? unchecked)} ${held}` };
 			}
-			const named =
-				verdict && !("refusal" in verdict && !verdict.refusal.interpreter)
-					? namedReservation(command, ctx.cwd, (absolute, display) => team.reservation(absolute, display))
-					: undefined;
 			if (verdict && "refusal" in verdict && named)
 				return { block: true, reason: `${INTERPRETER_HELD(verdict.refusal)} ${named}` };
 			if (verdict && !("refusal" in verdict) && named && isRecord(event.input)) {
@@ -204,7 +208,7 @@ function registerCoordinateTool(
 			label: "Coordinate",
 			promptSnippet: renderPrompt("tools/coordinate/snippet.md"),
 			description:
-				"List teammates and reserve files (blocks conflicting edits and parsed bash writes; scripts/editors ignore). All git worktrees share a team (`· worktree <dir>`); locks, `changes`, scratch are per worktree.",
+				"List teammates and reserve files (blocks conflicting edits and parsed bash writes; while a peer holds a lock, script runs are refused). All git worktrees share a team (`· worktree <dir>`); locks, `changes`, scratch are per worktree.",
 			promptGuidelines: renderPrompt("tools/coordinate/guidelines.md", { readOnly: readOnlyRole() })
 				.split("\n")
 				.filter(Boolean),

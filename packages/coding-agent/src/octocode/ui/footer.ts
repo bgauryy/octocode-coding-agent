@@ -50,8 +50,10 @@ function messageEntry(message: unknown): SessionEntry {
  * Mounts the footer, `footerLines`, in the host's footer slot. The state is sampled on events (session start, each finished message,
  * model, thinking and context-size changes, compaction, tree moves), never inside render: context usage walks the whole session.
  * The state lives in a store and the footer is a `Connected` view of it, the permission chip, the live agents the panel
- * publishes (for `Σ`), the git branch and the statuses: a frame whose selection is unchanged reuses its lines. It also
- * warns once when a reply's model has no pricing, and when the model declares no reasoning that a built-in twin declares.
+ * publishes (for `Σ`), the git branch and the statuses: a frame whose selection is unchanged reuses its lines. A terminal
+ * client draws its own footer: it gets the same state, with the chip and live agents, through `setFooterState` on each
+ * change. It also warns once when a reply's model has no pricing, and when the model declares no reasoning that a
+ * built-in twin declares.
  */
 export function registerFooter(api: FeatureSetup, quotas: Pick<ProviderQuotas, "current"> = providerQuotas): void {
 	registerUnpricedNotice(api);
@@ -149,8 +151,9 @@ export function registerFooter(api: FeatureSetup, quotas: Pick<ProviderQuotas, "
 				window && window > 0
 					? {
 							percent: typeof usage?.tokens === "number" ? (usage.tokens / window) * 100 : null,
-							window,
-							...(compactAt && compactAt > 0 ? { compactAt } : {}),
+							window: Math.floor(window),
+							// Whole tokens, as `core/application/service/usage.ts` reads the same threshold.
+							...(compactAt && compactAt >= 1 ? { compactAt: Math.floor(compactAt) } : {}),
 						}
 					: model
 						? { percent: null, window: 0 }
@@ -160,11 +163,37 @@ export function registerFooter(api: FeatureSetup, quotas: Pick<ProviderQuotas, "
 			githubToken: githubTokenPresent(),
 		});
 	};
-	// The footer is a terminal component (setFooter does nothing over RPC), so its bookkeeping runs only in the TUI.
+	// The footer is a terminal component (setFooter does nothing over RPC), so its bookkeeping runs only for a terminal:
+	// the TUI draws it, a terminal client gets its state (`setFooterState`).
+	const drawn = (ctx: FeatureContext) => ctx.hasUI && (ctx.mode === "tui" || ctx.mode === "terminal-client");
 	const refresh = async (_event: unknown, ctx: FeatureContext) => {
-		if (!ctx.hasUI || ctx.mode !== "tui") return;
+		if (!drawn(ctx)) return;
 		sample(ctx);
 		commit();
+	};
+	/** The client's state is what the TUI's view reads, JSON-ready (`reported` as a list). */
+	const clientState = () => {
+		const { reported, ...state } = store.getState();
+		return {
+			...state,
+			reported: [...(reported ?? [])],
+			chip: chipStore.getState().chip,
+			live: liveAgentsStore.getState().live,
+		};
+	};
+	/** Stops sending the footer state to the previous session's client. */
+	let stopClient: (() => void) | undefined;
+	const sendState = (ctx: FeatureContext) => {
+		stopClient?.();
+		stopClient = undefined;
+		const setFooterState = ctx.ui.setFooterState?.bind(ctx.ui);
+		if (!setFooterState) return;
+		const send = () => setFooterState(clientState());
+		const stops = [store.subscribe(send), chipStore.subscribe(send), liveAgentsStore.subscribe(send)];
+		stopClient = () => {
+			for (const stop of stops) stop();
+		};
+		send();
 	};
 
 	/** Stops following the previous session's activity light. */
@@ -174,12 +203,14 @@ export function registerFooter(api: FeatureSetup, quotas: Pick<ProviderQuotas, "
 		stopActivity = undefined;
 		if (sessionId === undefined) return;
 		stopActivity = followSessionActivity(sessionId, (activity) => {
-			set({ activity });
+			set({ activity, activitySince: Date.now() });
 			commit();
 		});
 	};
 	api.bus.on("session_start", async (_event, ctx) => {
-		if (!ctx.hasUI || ctx.mode !== "tui") return;
+		stopClient?.();
+		stopClient = undefined;
+		if (!drawn(ctx)) return;
 		set({ running: false, usage: emptyTotals(), planBilled: undefined, reported: new Set() });
 		followActivity(ctx.sessionManager.getSessionId());
 		scan.reset();
@@ -192,6 +223,10 @@ export function registerFooter(api: FeatureSetup, quotas: Pick<ProviderQuotas, "
 		countCompactions();
 		sample(ctx);
 		commit();
+		if (ctx.mode === "terminal-client") {
+			sendState(ctx);
+			return;
+		}
 		ctx.ui.setFooter((tui, theme, data) => {
 			// A host without footer state gives texts only: wrap them once per change of the host's map.
 			let wrapped: { from: ReadonlyMap<string, string>; entries: ReadonlyMap<string, StatusEntry> } | undefined;
@@ -246,7 +281,7 @@ export function registerFooter(api: FeatureSetup, quotas: Pick<ProviderQuotas, "
 		});
 	});
 	api.bus.on("message_end", async (event, ctx) => {
-		if (!ctx.hasUI || ctx.mode !== "tui") return;
+		if (!drawn(ctx)) return;
 		noteReport(event.message);
 		add(spendOf(event.message), messageEntry(event.message), ctx);
 		// Context usage walks the session: only a reply changes it. A subagent's result or report only adds usage.
@@ -257,29 +292,31 @@ export function registerFooter(api: FeatureSetup, quotas: Pick<ProviderQuotas, "
 		commit();
 	});
 	api.bus.on("session_tree", async (event, ctx) => {
-		if (!ctx.hasUI || ctx.mode !== "tui") return;
+		if (!drawn(ctx)) return;
 		addEntry(event.summaryEntry, ctx);
 		await refresh(event, ctx);
 	});
 	api.bus.on("model_select", refresh);
 	api.bus.on("thinking_level_select", refresh);
 	api.bus.on("session_compact", async (event, ctx) => {
-		if (!ctx.hasUI || ctx.mode !== "tui") return;
+		if (!drawn(ctx)) return;
 		addEntry(event.compactionEntry, ctx);
 		addRecorded(ctx);
 		countCompactions();
 		await refresh(event, ctx);
 	});
 	api.bus.on("agent_start", async (_event, ctx) => {
-		if (ctx.hasUI && ctx.mode === "tui") setRunning(true);
+		if (drawn(ctx)) setRunning(true);
 	});
 	api.bus.on("agent_settled", async () => setRunning(false));
 	api.bus.on("session_shutdown", async () => {
 		followActivity(undefined);
 		setRunning(false);
+		stopClient?.();
+		stopClient = undefined;
 	});
 	api.bus.on("agent_end", async (event, ctx) => {
-		if (ctx.hasUI && ctx.mode === "tui") addRecorded(ctx);
+		if (drawn(ctx)) addRecorded(ctx);
 		await refresh(event, ctx);
 	});
 	api.bus.on("session_info_changed", refresh);

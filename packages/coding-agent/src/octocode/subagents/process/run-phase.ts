@@ -1,3 +1,5 @@
+import type { Api, Model } from "@octocodeai/octocode-ai";
+import type { ModelRegistry } from "../../../core/model-registry.ts";
 import type { WatchdogLimits, ChildProgress } from "../events.ts";
 import type { AgentProfile } from "../profiles.ts";
 import type { RelayHost } from "../relay.ts";
@@ -12,6 +14,10 @@ export interface ChildRun {
 	cwd: string;
 	profile?: AgentProfile;
 	identity: Identity;
+	/** The model the run was planned with. */
+	model?: Model<Api>;
+	/** The parent session's `ModelRegistry` the run was planned with. */
+	modelRegistry?: ModelRegistry;
 	/** Stops the run: the child is aborted, its input closed and its process tree stopped. */
 	signal?: AbortSignal;
 	/** Display only: a throw here never ends the run. */

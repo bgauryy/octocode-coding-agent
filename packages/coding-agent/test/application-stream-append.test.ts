@@ -168,7 +168,7 @@ describe("append-only message deltas", () => {
 			for (const piece of tokens(30)) g.token(piece);
 		}
 		// No frame was made or kept before a view connected, though the events were counted as frames would be.
-		expect((f.service as unknown as { replay: { frames: unknown[] } }).replay.frames).toEqual([]);
+		expect((f.service as unknown as { stream: { replay: { frames: unknown[] } } }).stream.replay.frames).toEqual([]);
 		const late = reader(f.service);
 		await settle();
 		expect(late[0].type).toBe("snapshot");

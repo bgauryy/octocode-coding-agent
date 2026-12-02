@@ -1,7 +1,9 @@
 import { Type } from "typebox";
+import type { ToolDisplay } from "@octocodeai/octocode-contracts";
 import type { AgentToolCallOutcome } from "@octocodeai/octocode-agent-core";
 import type { FeatureSetup } from "../../../../core/features/index.ts";
 import { renderPrompt } from "../../../../core/prompt-template.ts";
+import { textResultDisplay } from "../../../render/display.ts";
 import { timedTool } from "../../../render/rows.ts";
 import { toolHeader } from "../../../render/tool.ts";
 import { clip } from "../../../shared/text.ts";
@@ -11,7 +13,7 @@ import { untrustedResultOrigin } from "../../../permission/result-origin.ts";
 import { type CallAnswer, CodemodeExecutors, type CodemodeOutcome, quickjsWasmPath } from "./pool.ts";
 import { CODEMODE_LIMITS } from "./protocol.ts";
 import { findOnPath } from "@octocodeai/octocode-common/find-on-path";
-import type { ToolInvocation } from "../../../../core/features/types.ts";
+import type { ToolDisplayInput, ToolInvocation } from "../../../../core/features/types.ts";
 import { CodemodBlocks, checkBlockName } from "./blocks.ts";
 import { type ReadRule, workspaceFiles } from "./reader.ts";
 
@@ -122,6 +124,26 @@ function fullText(outcome: CodemodeOutcome): string {
 	if (outcome.ok && outcome.value !== undefined) parts.push(`Returned:\n${shown(outcome.value)}`);
 	if (!outcome.ok && outcome.error) parts.push(`Error: ${outcome.error}`);
 	return parts.join("\n");
+}
+
+/** The first non-blank line of a script, the call's label. */
+function firstCodeLine(args: unknown): string {
+	const raw = (args as { code?: unknown } | undefined)?.code;
+	return (
+		(typeof raw === "string" ? raw : "")
+			.split("\n")
+			.find((line) => line.trim().length > 0)
+			?.trim() ?? ""
+	);
+}
+
+/** `Codemode(<first line of the script>)`, then the status line as the outcome and the script's output under it. */
+export function codemodeDisplay(input: ToolDisplayInput): ToolDisplay {
+	const first = clip(firstCodeLine(input.args), 80);
+	return textResultDisplay(
+		{ title: "Codemode", ...(first ? { summary: first } : {}), kind: "execute", blocks: [] },
+		input,
+	);
 }
 
 /**
@@ -273,15 +295,9 @@ export function registerCodemode(
 				// A failed script is still a result: its details carry the origins its fence needs.
 				return { content: [{ type: "text", text }], details, ...(outcome.ok ? {} : { isError: true }) };
 			},
+			display: codemodeDisplay,
 			renderCall(args, theme, context) {
-				const raw = (args as { code?: unknown }).code;
-				const code = typeof raw === "string" ? raw : "";
-				const first =
-					code
-						.split("\n")
-						.find((line) => line.trim().length > 0)
-						?.trim() ?? "";
-				return toolHeader(theme, context, "Codemode", clip(first, 80));
+				return toolHeader(theme, context, "Codemode", clip(firstCodeLine(args), 80));
 			},
 		}) as never,
 	);

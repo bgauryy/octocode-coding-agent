@@ -1,8 +1,7 @@
 /** The `/mcp` manager in the TUI: server list, server actions, tools and sign-in screens. */
 
 import { addMcpWithUi } from "./add-ui.ts";
-import type { SelectItem } from "./host/types.ts";
-import type { McpContext } from "./host/types.ts";
+import type { McpContext, SelectItem } from "./host/types.ts";
 import { hostPaths, hostToolSwitch } from "./host.ts";
 import { reconnect, signIn, signOut } from "./connections.ts";
 import { exposureOf } from "./exposure.ts";

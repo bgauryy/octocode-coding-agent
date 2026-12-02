@@ -852,6 +852,11 @@
           "description": "Use the emoji marks (🐚 🦀 🦈 beside notices, 🦑 in the terminal title) instead of the width-safe glyphs. Emoji width varies by terminal.",
           "default": false
         },
+        "rustTuiExtras": {
+          "type": "boolean",
+          "description": "Rust terminal UI (OCTOCODE_TUI=rust): right-click menus, middle click, the horizontal wheel and sixel images (with OCTOCODE_IMAGE_PROTOCOL=sixel). The Node terminal UI has none of them.",
+          "default": false
+        },
         "hyperlinks": {
           "anyOf": [
             {
@@ -1842,6 +1847,17 @@
       },
       "additionalProperties": false
     },
+    "team": {
+      "type": "object",
+      "properties": {
+        "autoBindPeerStore": {
+          "type": "boolean",
+          "description": "Register interactive Octocode sessions in an existing agents-communication database (`communication.sqlite`) with `vendorSession` set to this session's id so external peers recognise Octocode's leases without a manual bind. Off: read peer leases only and warn when unbound.",
+          "default": true
+        }
+      },
+      "additionalProperties": false
+    },
     "subagents": {
       "type": "object",
       "properties": {
@@ -1849,18 +1865,16 @@
           "type": "string",
           "enum": [
             "auto",
-            "rust-pool",
-            "node-pool",
             "process"
           ],
-          "description": "Execution engine for eligible `lean` and `readOnly` subagents: `auto` prefers the Rust pool (`rust-pool`), falls back to the Node worker pool (`node-pool`), and runs isolated, write-capable, browser, desktop or hooked children in their own RPC processes (`process`). Overridden by `OCTOCODE_SUBAGENT_ENGINE`.",
+          "description": "Where subagents run: `auto` runs each child's real session (any profile, hooks, permission mode, MCP servers and model) in the Rust runtime, and runs browser, desktop and scripted-CLI children, and team children that can receive messages, in their own RPC processes; a missing Rust build (`yarn build:rust`) is an error for the children the runtime would run. `process` runs every child in its own RPC process. Overridden by `OCTOCODE_SUBAGENT_ENGINE`.",
           "default": "auto"
         },
         "maxPool": {
           "type": "integer",
           "minimum": 1,
           "maximum": 256,
-          "description": "Maximum pooled subagents (`rust-pool` or `node-pool`) that may run concurrently in one session; calls past it wait for a pool slot. Overridden by `OCTOCODE_MAX_POOL_SUBAGENTS`.",
+          "description": "Maximum subagents run by the Rust runtime that may run concurrently in one session; calls past it wait for a pool slot. Overridden by `OCTOCODE_MAX_POOL_SUBAGENTS`.",
           "default": 64
         },
         "models": {

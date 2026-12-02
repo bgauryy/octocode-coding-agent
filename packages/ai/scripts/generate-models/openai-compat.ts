@@ -23,6 +23,7 @@ type OpenAICompletionsResolvedCompat = Required<
 		| "toolSchemaFlavor"
 		| "supportsTemperature"
 		| "supportsExplicitPromptCacheMode"
+		| "supportsPromptCacheKey"
 	>
 > & {
 	cacheControlFormat?: OpenAICompletionsCompat["cacheControlFormat"];

@@ -11,6 +11,7 @@ import type {
 	ProfileUpdate,
 } from "@octocodeai/octocode-contracts/profiler";
 import type { FeedCursor, Traffic } from "@octocodeai/octocode-contracts/team";
+import type { ModelPriceSource } from "../../core/cache-stats.ts";
 import type { EndpointDirectory } from "../team/endpoint.ts";
 import { deriveInsights } from "./insights.ts";
 import type { SilenceEpisode } from "./silences.ts";
@@ -65,6 +66,8 @@ export interface ProfilerSource {
 	 * Absent for stored sources: their agents list without a window.
 	 */
 	contextWindowOf?(provider: string, model: string): number | undefined;
+	/** Prices a full cache miss as the session scan does; absent (stored sources): a full miss is priced at a zero read rate. */
+	models?: ModelPriceSource;
 	/** The silence episodes (lifecycle events) of the agents `agentIds` names; absent: none are recorded. */
 	silences?(agentIds: string[]): SilenceEpisode[];
 	/** Whether the session behind the source has closed; a failing check then ends live updates without a report. */
@@ -79,7 +82,7 @@ const MAX_FRAMES = 5;
 /** The analysis of one session: agents, requests, timeline, insights and trace over the same transcripts and traffic. */
 export function createProfiler(
 	source: ProfilerSource,
-	cache = new TranscriptCache(),
+	cache = new TranscriptCache(undefined, source.models),
 ): ProfilerPort & { close(): void } {
 	const listeners = new Set<(update: ProfileUpdate) => void>();
 	let timer: (() => void) | undefined;

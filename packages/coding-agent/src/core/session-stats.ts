@@ -1,6 +1,6 @@
 import type { AgentMessage } from "@octocodeai/octocode-agent-core";
 import type { AssistantMessage, Model } from "@octocodeai/octocode-ai";
-import { type CacheMetrics, computeCacheMetrics } from "./cache-stats.ts";
+import { type CacheMetrics, computeCacheMetrics } from "./cache-metrics.ts";
 import { calculateContextTokens } from "@octocodeai/octocode-ai/utils/estimate";
 import { estimateLeafContextTokens } from "./compaction/index.ts";
 import type { ContextUsage } from "./features/index.ts";

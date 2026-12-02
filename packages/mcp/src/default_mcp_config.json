@@ -43,7 +43,6 @@
 			"description": "Local Ollama models: pick one that fits this machine, run or delegate tasks to it, and manage models.",
 			"command": "freellama-mcp-server",
 			"exposure": "onDemand",
-			"instructionsOnDemand": true,
 			"inheritEnv": true,
 			"install": { "npm": "@octocodeai/freellama-mcp-server", "version": "0.13.0", "bin": "freellama-mcp-server" }
 		},
@@ -52,8 +51,7 @@
 			"description": "Isolated Chrome for pages that need JavaScript, interaction, screenshots or saved evidence.",
 			"command": "octocode-chrome-devtools",
 			"inheritEnv": true,
-			"exposure": "onDemand",
-			"instructionsOnDemand": true
+			"exposure": "onDemand"
 		},
 		"desktop": {
 			"enabledEnv": "OCTOCODE_MCP_DESKTOP",
@@ -62,7 +60,6 @@
 			"args": ["mcp"],
 			"inheritEnv": true,
 			"defaultActive": false,
-			"instructionsOnDemand": true,
 			"toolExposure": {
 				"list_apps": "onDemand",
 				"get_desktop_state": "onDemand",

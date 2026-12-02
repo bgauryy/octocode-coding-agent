@@ -49,6 +49,8 @@ export interface ProfileCacheFacts {
 	readonly groupsByPrefix?: true;
 	/** Only ids with this prefix get request-level cache fields; every other model caches by itself, with none sent. */
 	readonly explicitCacheModelPrefix?: string;
+	/** A local runner: it bills no cache and has no lifetime to plan with, so no cache field is sent and none is planned. */
+	readonly noPromptCache?: true;
 }
 
 /** What a profile says about the request format. */
@@ -185,5 +187,10 @@ export const PROVIDER_PROFILES: Readonly<Record<ProviderProfileId, ProviderProfi
 		match: { providers: ["github-copilot"], domains: ["githubcopilot.com"] },
 		cache: { noLongRetention: "always" },
 		quirks: { nonStandard: true },
+	},
+	// By provider id only: a loopback host is as often a proxy to a caching provider (LiteLLM) or a test server.
+	local: {
+		match: { providers: ["ollama", "ollama-responses", "lmstudio", "llama-cpp", "freellama", "jan", "localai"] },
+		cache: { noPromptCache: true },
 	},
 };

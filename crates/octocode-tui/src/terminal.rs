@@ -1,137 +1,867 @@
+//! The terminal guard: raw mode, alternate screen, bracketed paste, focus reporting, mouse modes, kitty keyboard flags
+//! or xterm modifyOtherKeys; paced, synchronized-update drawing through the output queue; restore on drop, on panic
+//! (before the message prints; a panic on any thread then ends the process with code 101) and from the exit backstop. Alt screen only: there is no inline viewport.
+//!
+//! Terminal I/O is in `input`, `output`, `probe` and `exit`. Behaviour follows
+//! `packages/tui/src/terminal.ts` and `tui-alt-screen/terminal-modes.ts`: the startup queries (`probe`) decide the
+//! keyboard protocol (kitty flags when the terminal answers the flags query, modifyOtherKeys mode 2 when DA1 comes
+//! first; event types only where reliable) and whether frames are wrapped in synchronized-update markers (only when
+//! DECRQM says mode 2026 is known); modes are written again after FocusGained, a resize and a resume; bare pointer
+//! motion (?1003) is tracked only while the loop asks for it (`app/hover.rs`); the drawn size is held until the resize debounce settles; input
+//! is drained for up to 1000 ms at exit (ending after 50 ms of quiet, or at once when the terminal is gone) so late
+//! replies never reach the shell. The leave sequence is written once per enter, so a panic restore followed by the
+//! guard's drop never leaves the alternate screen twice (a second `?1049l` would move the cursor back over the panic
+//! message).
+
+pub mod caps;
+pub mod decor;
+pub mod exit;
+pub mod external_editor;
+pub mod input;
+pub mod modes;
+pub mod osc;
+pub mod output;
+pub mod probe;
+pub mod suspend;
+pub mod title;
+
+use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
 use anyhow::Result;
-use crossterm::{
-    cursor,
-    event::{
-        DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
-        KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
-    },
-    execute,
-    terminal::{
-        BeginSynchronizedUpdate, EndSynchronizedUpdate, EnterAlternateScreen, LeaveAlternateScreen,
-        disable_raw_mode, enable_raw_mode,
-    },
+use ratatui::backend::CrosstermBackend;
+use ratatui::crossterm::cursor;
+use ratatui::crossterm::event::{Event, KeyboardEnhancementFlags, MouseEventKind};
+use ratatui::crossterm::queue;
+use ratatui::crossterm::terminal::{
+    BeginSynchronizedUpdate, EndSynchronizedUpdate, disable_raw_mode, enable_raw_mode,
 };
-use ratatui::{Terminal, TerminalOptions, Viewport, backend::CrosstermBackend};
-use std::io::{self, Stdout, Write};
+use ratatui::layout::{Rect, Size};
+use ratatui::{Terminal, TerminalOptions, Viewport};
 
-pub type TuiTerminal = Terminal<CrosstermBackend<Stdout>>;
+use caps::Caps;
+use modes::{EnterOptions, LeaveOptions, MouseModes};
+use output::QueueWriter;
 
-/// RAII guard that enters raw mode (and optionally alt-screen) and guarantees
-/// clean terminal restoration on drop or panic.
+pub type TuiTerminal = Terminal<CrosstermBackend<QueueWriter>>;
+
+/// How long input is drained at exit (`drainInput(1000)`: late replies must not reach the shell).
+const EXIT_DRAIN_MAX: Duration = Duration::from_millis(1000);
+/// The drain ends early after this long without input (`drainInput`'s `idleMs`).
+const EXIT_DRAIN_QUIET: Duration = Duration::from_millis(50);
+/// How long queued output may take to reach the terminal before the restore is written (`drain(1000)`).
+const OUTPUT_DRAIN_MAX: Duration = Duration::from_millis(1000);
+/// The modes are on and the leave sequence is still owed.
+static ENTERED: AtomicBool = AtomicBool::new(false);
+/// Whether kitty keyboard flags were pushed (restore pops them).
+static KITTY_PUSHED: AtomicBool = AtomicBool::new(false);
+/// Whether modifyOtherKeys was turned on (restore turns it off).
+static MODIFY_OTHER_KEYS: AtomicBool = AtomicBool::new(false);
+/// Whether kitty images may be on screen (restore deletes them).
+static KITTY_IMAGES: AtomicBool = AtomicBool::new(false);
+/// Whether the shell's title was saved on the terminal's stack (restore gives it back).
+static TITLE_PUSHED: AtomicBool = AtomicBool::new(false);
+/// Whether an OSC 9;4 indicator may be showing (restore clears it).
+static PROGRESS_SHOWN: AtomicBool = AtomicBool::new(false);
+/// Whether this client turned alternate scroll (?1007) on (restore turns it off; otherwise it is never touched).
+static ALT_SCROLL_SET: AtomicBool = AtomicBool::new(false);
+/// A tmux passthrough reaches the terminal: the image deletion at exit goes through it.
+static TMUX_PASSTHROUGH: AtomicBool = AtomicBool::new(false);
+
+/// Marks that kitty images were drawn, so restore deletes them.
+pub fn note_kitty_images() {
+    KITTY_IMAGES.store(true, Ordering::Relaxed);
+}
+
+/// Marks whether the tab progress indicator is showing, so restore clears it.
+pub fn note_progress(shown: bool) {
+    PROGRESS_SHOWN.store(shown, Ordering::Relaxed);
+}
+
+/// Whether the image deletion at exit goes through tmux's passthrough (the host's multiplexer facts).
+pub fn note_tmux_passthrough(passthrough: bool) {
+    TMUX_PASSTHROUGH.store(passthrough, Ordering::Relaxed);
+}
+
+/// The keyboard protocol in use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Keyboard {
+    /// Legacy bytes (no answer yet, or kitty turned off and no DA1).
+    #[default]
+    Legacy,
+    /// Kitty flags pushed.
+    Kitty(KeyboardEnhancementFlags),
+    /// xterm modifyOtherKeys mode 2 (`CSI > 4 ; 2 m`).
+    ModifyOtherKeys,
+}
+
+/// What the startup queries found, for the caller: the answers, the keys typed while they were read, and the decoder
+/// that read them, which the input loop goes on with (a reply cut by the timeout is finished there, never typed).
+#[derive(Debug, Default)]
+pub struct Startup {
+    pub answers: probe::Answers,
+    pub typed: Vec<Event>,
+    pub decoder: input::Decoder,
+}
+
+/// RAII guard over the terminal.
 pub struct TerminalGuard {
     pub terminal: TuiTerminal,
-    alt_screen: bool,
+    pub caps: Caps,
+    modes: MouseModes,
+    keyboard: Keyboard,
+    /// Frames are wrapped in synchronized-update markers (DECRQM said mode 2026 is known).
+    synchronized: bool,
+    /// The size at the last draw; a change writes the modes again.
+    size: Size,
+    /// The terminal was handed to another program (`release`) and not yet re-entered.
+    released: bool,
+    /// A bracketed paste is arriving: re-asserting the modes leaves bracketed paste alone (`BracketedPasteRearm`).
+    pub pasting: bool,
+}
+
+/// The size to use (`columns`/`rows`): each measured dimension when positive, else `COLUMNS` or `LINES` when a
+/// positive number, else 80 or 24.
+pub fn resolve_size(
+    measured: Option<(u16, u16)>,
+    env: impl Fn(&str) -> Option<String>,
+) -> (u16, u16) {
+    let read = |name: &str| {
+        env(name)
+            .and_then(|value| value.trim().parse::<u16>().ok())
+            .filter(|value| *value > 0)
+    };
+    let (width, height) = measured.unwrap_or((0, 0));
+    let columns = if width > 0 {
+        width
+    } else {
+        read("COLUMNS").unwrap_or(80)
+    };
+    let rows = if height > 0 {
+        height
+    } else {
+        read("LINES").unwrap_or(24)
+    };
+    (columns, rows)
+}
+
+/// The terminal's size now (or the environment's, else 80x24).
+pub fn measure() -> (u16, u16) {
+    resolve_size(ratatui::crossterm::terminal::size().ok(), |name| {
+        std::env::var(name).ok()
+    })
+}
+
+/// The bytes that turn `keyboard` on.
+fn keyboard_sequence(keyboard: Keyboard) -> String {
+    match keyboard {
+        Keyboard::Legacy => String::new(),
+        Keyboard::Kitty(flags) => modes::ansi(
+            ratatui::crossterm::event::PushKeyboardEnhancementFlags(flags),
+        ),
+        Keyboard::ModifyOtherKeys => modes::MODIFY_OTHER_KEYS_ON.to_string(),
+    }
+}
+
+/// Records what turning `keyboard` on must undo.
+fn note_keyboard(keyboard: Keyboard) {
+    match keyboard {
+        Keyboard::Legacy => {}
+        Keyboard::Kitty(_) => KITTY_PUSHED.store(true, Ordering::Relaxed),
+        Keyboard::ModifyOtherKeys => MODIFY_OTHER_KEYS.store(true, Ordering::Relaxed),
+    }
+}
+
+/// Writes the mode sequence for entering and records what must be undone.
+fn enter_modes(modes: &MouseModes, keyboard: Keyboard) -> io::Result<()> {
+    let flags = match keyboard {
+        Keyboard::Kitty(flags) => Some(flags),
+        Keyboard::Legacy | Keyboard::ModifyOtherKeys => None,
+    };
+    let mut sequence = modes::enter_sequence(&EnterOptions {
+        mouse: modes.capture(),
+        any_motion: modes.hover_tracking(),
+        keyboard: flags,
+        push_title: true,
+    });
+    if keyboard == Keyboard::ModifyOtherKeys {
+        sequence.push_str(modes::MODIFY_OTHER_KEYS_ON);
+    }
+    // Recorded before the write: a write that fails half way is still undone.
+    ENTERED.store(true, Ordering::Relaxed);
+    TITLE_PUSHED.store(true, Ordering::Relaxed);
+    note_keyboard(keyboard);
+    if !modes.capture() {
+        ALT_SCROLL_SET.store(true, Ordering::Relaxed);
+    }
+    output::write_essential(sequence.as_bytes())
+}
+
+/// Every leave sequence, taking back what was pushed, once per enter; `None` when nothing is owed. Raw mode stays on
+/// (see `restore_terminal`).
+fn leave_sequence() -> Option<String> {
+    if !ENTERED.swap(false, Ordering::Relaxed) {
+        return None;
+    }
+    Some(modes::leave_sequence(&LeaveOptions {
+        keyboard_pushed: KITTY_PUSHED.swap(false, Ordering::Relaxed),
+        modify_other_keys: MODIFY_OTHER_KEYS.swap(false, Ordering::Relaxed),
+        title_pushed: TITLE_PUSHED.swap(false, Ordering::Relaxed),
+        images: KITTY_IMAGES.swap(false, Ordering::Relaxed),
+        tmux: TMUX_PASSTHROUGH.load(Ordering::Relaxed),
+        progress: PROGRESS_SHOWN.swap(false, Ordering::Relaxed),
+        alternate_scroll: ALT_SCROLL_SET.swap(false, Ordering::Relaxed),
+    }))
+}
+
+/// Writes the leave sequence after everything already queued (waiting up to `OUTPUT_DRAIN_MAX` for it); whether it
+/// was owed.
+fn leave_modes() -> bool {
+    let Some(sequence) = leave_sequence() else {
+        return false;
+    };
+    let _ = output::write_essential(sequence.as_bytes());
+    if let Some(queue) = output::queue() {
+        queue.drain(OUTPUT_DRAIN_MAX);
+    }
+    true
+}
+
+/// Writes raw bytes (modes, OSC sequences) to the terminal, in order with the frames.
+pub fn write_raw(bytes: &str) -> Result<()> {
+    output::write_essential(bytes.as_bytes())?;
+    Ok(())
+}
+
+/// Writes the tab title and progress sequences `TerminalDecor::update` built: each is the latest of its kind, so a
+/// terminal that stopped reading holds one title and one progress state, not every change since.
+pub fn write_status(bytes: &str) -> Result<()> {
+    let mut rest = bytes;
+    while !rest.is_empty() {
+        let end = rest.find('\x07').map_or(rest.len(), |at| at + 1).max(1);
+        let (sequence, tail) = rest.split_at(end);
+        let decor = if sequence.starts_with("\x1b]9;4;") {
+            output::Decor::Progress
+        } else if sequence.starts_with("\x1b]0;") {
+            output::Decor::Title
+        } else {
+            return write_raw(rest);
+        };
+        output::write_decoration(decor, sequence.as_bytes())?;
+        rest = tail;
+    }
+    Ok(())
+}
+
+/// Writes an OSC 52 copy; a newer copy replaces one the terminal has not read yet.
+pub fn write_clipboard(bytes: &str) -> Result<()> {
+    output::write_decoration(output::Decor::Clipboard, bytes.as_bytes())?;
+    Ok(())
+}
+
+/// Leaves every mode this client turned on. Safe to call twice; also what the panic hook and `release` run.
+pub fn restore_terminal() {
+    leave_modes();
+    let _ = disable_raw_mode();
+}
+
+/// The exit backstop's restore: the leave sequence straight to the descriptor, past a queue that may be stuck.
+pub fn restore_terminal_direct() {
+    if let Some(sequence) = leave_sequence() {
+        #[cfg(unix)]
+        {
+            let mut rest = sequence.as_bytes();
+            while !rest.is_empty() {
+                // SAFETY: `rest` is valid for reads of its length for the duration of the call.
+                let written = unsafe { libc::write(1, rest.as_ptr().cast(), rest.len()) };
+                match usize::try_from(written) {
+                    Ok(count @ 1..) => rest = &rest[count..],
+                    _ => break,
+                }
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            use std::io::Write as _;
+            let _ = io::stdout().write_all(sequence.as_bytes());
+        }
+    }
+    let _ = disable_raw_mode();
+}
+
+/// Reads and drops whatever the terminal still sends (replies to the queries, a late paste end, key releases) for up
+/// to `EXIT_DRAIN_MAX`, ending early once input has been quiet, and at once when the terminal is gone. Raw mode is
+/// still on and the input reader has stopped.
+fn drain_input() {
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        let fd = io::stdin().as_raw_fd();
+        if !input::reader::is_terminal(fd) {
+            return;
+        }
+        let deadline = Instant::now() + EXIT_DRAIN_MAX;
+        let mut chunk = [0u8; 1024];
+        while Instant::now() < deadline {
+            let mut poll = libc::pollfd {
+                fd,
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            let quiet = i32::try_from(EXIT_DRAIN_QUIET.as_millis()).unwrap_or(50);
+            // SAFETY: one valid pollfd for the duration of the call.
+            if unsafe { libc::poll(&mut poll, 1, quiet) } <= 0 {
+                break;
+            }
+            // SAFETY: `chunk` is a valid writable buffer of its length.
+            let count = unsafe { libc::read(fd, chunk.as_mut_ptr().cast(), chunk.len()) };
+            // End of input or an error: the terminal is gone, nothing more will come.
+            if count <= 0 {
+                break;
+            }
+        }
+    }
+}
+
+/// The exit code of a panic, as the Rust runtime gives a panicking main thread.
+const PANIC_EXIT_CODE: i32 = 101;
+
+/// Threads whose panics their own code catches and reports (the thumbnail workers of `ui/rich/image.rs`): the UI goes
+/// on, so the hook neither restores the terminal nor ends the process for them.
+pub const CONTAINED_PANIC_THREADS: &[&str] = &["octocode-image"];
+
+/// What the panic hook does for a panicking thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PanicExit {
+    /// The thread catches its own panics: nothing to do.
+    Contained,
+    /// The event loop's thread: the panic unwinds through `main`, which exits; the process gets `grace` to do so.
+    Unwinding { grace: Duration },
+    /// Any other thread (a tokio task, the input reader, the output queue, the file index): the loop would go on
+    /// drawing on a restored terminal or wait for ever, so the process ends at once.
+    Now,
+}
+
+fn panic_exit(thread_name: Option<&str>, on_loop_thread: bool) -> PanicExit {
+    if thread_name.is_some_and(|name| CONTAINED_PANIC_THREADS.contains(&name)) {
+        PanicExit::Contained
+    } else if on_loop_thread {
+        PanicExit::Unwinding { grace: exit::GRACE }
+    } else {
+        PanicExit::Now
+    }
+}
+
+/// Restores the terminal before a panic's message prints, then ends the process with code 101 through the exit
+/// backstop, whichever thread panicked. Installed from the event loop's thread.
+fn install_panic_hook() {
+    let loop_thread = std::thread::current().id();
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let thread = std::thread::current();
+        let grace = match panic_exit(thread.name(), thread.id() == loop_thread) {
+            PanicExit::Contained => return,
+            PanicExit::Unwinding { grace } => grace,
+            PanicExit::Now => Duration::ZERO,
+        };
+        restore_terminal();
+        previous(info);
+        exit::begin(PANIC_EXIT_CODE, grace);
+    }));
+}
+
+/// A fixed-viewport terminal at `size`: the drawn size changes only through `TerminalGuard::resize`.
+fn new_terminal(size: (u16, u16)) -> io::Result<TuiTerminal> {
+    Terminal::with_options(
+        CrosstermBackend::new(QueueWriter::default()),
+        TerminalOptions {
+            viewport: Viewport::Fixed(Rect::new(0, 0, size.0, size.1)),
+        },
+    )
 }
 
 impl TerminalGuard {
-    pub fn enter(inline: bool) -> Result<Self> {
-        let alt_screen = !inline;
-        install_panic_hook(alt_screen);
-
+    /// Enters raw mode, asks the startup queries, then enters the alternate screen and every input mode. On failure
+    /// the terminal is restored before the error returns.
+    pub fn enter(caps: Caps, mouse: bool) -> Result<(Self, Startup)> {
+        install_panic_hook();
         enable_raw_mode()?;
-        let mut stdout = io::stdout();
-        if alt_screen {
-            execute!(
-                stdout,
-                EnterAlternateScreen,
-                EnableMouseCapture,
-                EnableBracketedPaste
-            )?;
-        } else {
-            execute!(stdout, EnableBracketedPaste)?;
-        }
-        // Best-effort Kitty keyboard protocol for unambiguous Shift+Enter / Esc
-        let _ = execute!(
-            stdout,
-            PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
-        );
-
-        let backend = CrosstermBackend::new(stdout);
-        let terminal = if inline {
-            Terminal::with_options(
-                backend,
-                TerminalOptions {
-                    viewport: Viewport::Inline(12),
-                },
-            )?
-        } else {
-            Terminal::new(backend)?
-        };
-
-        Ok(Self {
-            terminal,
-            alt_screen,
-        })
+        Self::enter_raw(caps, mouse).inspect_err(|_| restore_terminal())
     }
 
-    pub fn set_mouse_capture(&mut self, enabled: bool) -> Result<()> {
-        if !self.alt_screen {
-            return Ok(());
+    fn enter_raw(caps: Caps, mouse: bool) -> Result<(Self, Startup)> {
+        let startup = ask_startup(&caps);
+        let keyboard = negotiated(&caps, &startup.answers);
+        let mut modes = MouseModes::new(caps.any_motion);
+        if !mouse {
+            modes.set_capture(false);
         }
-        if enabled {
-            execute!(self.terminal.backend_mut(), EnableMouseCapture)?;
-        } else {
-            execute!(self.terminal.backend_mut(), DisableMouseCapture)?;
+        TMUX_PASSTHROUGH.store(caps.tmux, Ordering::Relaxed);
+        enter_modes(&modes, keyboard)?;
+        let terminal = new_terminal(measure())?;
+        let mut guard = Self {
+            terminal,
+            caps,
+            modes,
+            keyboard,
+            synchronized: startup.answers.synchronized_output == Some(true),
+            size: Size::default(),
+            released: false,
+            pasting: false,
+        };
+        guard.size = guard.frame_size();
+        Ok((guard, startup))
+    }
+
+    /// The keyboard protocol in use.
+    pub fn keyboard(&self) -> Keyboard {
+        self.keyboard
+    }
+
+    /// A late answer to the startup queries: a kitty flags reply turns the kitty protocol on (and modifyOtherKeys
+    /// off); DA1 with no kitty answer turns modifyOtherKeys on; a DECRPM for 2026 decides synchronized output. Returns
+    /// whether the keyboard protocol changed.
+    pub fn late_answers(&mut self, answers: &probe::Answers) -> bool {
+        if let Some(synchronized) = answers.synchronized_output {
+            self.synchronized = synchronized;
+        }
+        let next = match (self.keyboard, negotiated(&self.caps, answers)) {
+            (Keyboard::Kitty(_), _) | (_, Keyboard::Legacy) => return false,
+            (current, next) if current == next => return false,
+            (_, next) => next,
+        };
+        let mut sequence = String::new();
+        if self.keyboard == Keyboard::ModifyOtherKeys {
+            sequence.push_str(modes::MODIFY_OTHER_KEYS_OFF);
+            MODIFY_OTHER_KEYS.store(false, Ordering::Relaxed);
+        }
+        sequence.push_str(&keyboard_sequence(next));
+        note_keyboard(next);
+        self.keyboard = next;
+        let _ = write_raw(&sequence);
+        true
+    }
+
+    /// The size frames are drawn at (no terminal query).
+    fn frame_size(&mut self) -> Size {
+        let area = self.terminal.get_frame().area();
+        Size::new(area.width, area.height)
+    }
+
+    /// The size frames are drawn at.
+    pub fn drawn_size(&mut self) -> Size {
+        self.frame_size()
+    }
+
+    /// Draws at `cols` x `rows` from the next frame on (the resize debounce settled); the whole screen repaints.
+    pub fn resize(&mut self, cols: u16, rows: u16) -> Result<()> {
+        if Size::new(cols, rows) != self.frame_size() {
+            self.terminal.resize(Rect::new(0, 0, cols, rows))?;
         }
         Ok(())
     }
 
-    /// In inline mode, commit completed lines above the viewport into native terminal scrollback.
-    pub fn commit_inline_lines(&mut self, lines: &[String]) -> Result<()> {
-        if self.alt_screen || lines.is_empty() {
-            return Ok(());
+    /// Turns mouse capture on or off (off gives the terminal's native selection back and the wheel to alternate
+    /// scroll).
+    pub fn set_mouse_capture(&mut self, enabled: bool) -> Result<()> {
+        if let Some(sequence) = self.modes.set_capture(enabled) {
+            if !enabled {
+                ALT_SCROLL_SET.store(true, Ordering::Relaxed);
+            }
+            write_raw(&sequence)?;
         }
-        let height = lines.len().min(u16::MAX as usize) as u16;
-        self.terminal.insert_before(height, |buf| {
-            for (row, text) in lines.iter().enumerate() {
-                if row < buf.area.height as usize {
-                    buf.set_string(0, row as u16, text, ratatui::style::Style::default());
+        Ok(())
+    }
+
+    /// Tracks bare pointer movement (?1003) while something reacts to hover (`app::hover::hover_wanted`); a switch while a
+    /// button is down waits for the release.
+    pub fn set_hover_tracking(&mut self, needed: bool) -> Result<()> {
+        if let Some(sequence) = self.modes.set_hover(needed) {
+            write_raw(&sequence)?;
+        }
+        Ok(())
+    }
+
+    /// Records whether a mouse button is held.
+    pub fn note_mouse_button(&mut self, down: bool) -> Result<()> {
+        if let Some(sequence) = self.modes.note_button(down) {
+            write_raw(&sequence)?;
+        }
+        Ok(())
+    }
+
+    /// Follows the mouse buttons in a batch of terminal events (a press defers a hover switch to its release).
+    pub fn note_events(&mut self, events: &[Event]) -> Result<()> {
+        for event in events {
+            if let Event::Mouse(mouse) = event {
+                match mouse.kind {
+                    MouseEventKind::Down(_) | MouseEventKind::Drag(_) => {
+                        self.note_mouse_button(true)?;
+                    }
+                    MouseEventKind::Up(_) => self.note_mouse_button(false)?,
+                    _ => {}
                 }
             }
-        })?;
+        }
         Ok(())
     }
 
-    /// Draw a frame wrapped in CSI 2026 synchronized output markers to prevent flicker.
-    pub fn draw_synced<F>(&mut self, f: F) -> Result<()>
-    where
-        F: FnOnce(&mut ratatui::Frame),
-    {
-        execute!(self.terminal.backend_mut(), BeginSynchronizedUpdate)?;
-        let res = self.terminal.draw(f).map(|_| ());
-        let _ = execute!(self.terminal.backend_mut(), EndSynchronizedUpdate);
-        let _ = self.terminal.backend_mut().flush();
-        res?;
+    /// The bytes `reassert_modes` writes.
+    fn reassert_sequence(&self) -> String {
+        // tmux can drop bracketed paste across a detach: arm it again there, but not in the middle of a paste.
+        let paste = if self.caps.tmux && !self.pasting {
+            modes::ansi(ratatui::crossterm::event::EnableBracketedPaste)
+        } else {
+            String::new()
+        };
+        format!(
+            "{paste}{}{}{}",
+            modes::ansi(ratatui::crossterm::event::EnableFocusChange),
+            modes::ansi(modes::Autowrap(false)),
+            self.modes.sequence()
+        )
+    }
+
+    /// Re-asserts the modes (after FocusGained, a resize or a resume: some terminals drop them).
+    pub fn reassert_modes(&mut self) -> Result<()> {
+        let sequence = self.reassert_sequence();
+        write_raw(&sequence)
+    }
+
+    /// Hands the terminal back (suspend, `$EDITOR`); `resume` re-enters.
+    pub fn release(&mut self) {
+        restore_terminal();
+        self.released = true;
+    }
+
+    /// Re-enters after `release` and forces a full repaint at the terminal's size now (a resize while stopped was
+    /// never reported).
+    pub fn resume(&mut self) -> Result<()> {
+        self.released = false;
+        enable_raw_mode()?;
+        enter_modes(&self.modes, self.keyboard)?;
+        let (cols, rows) = measure();
+        self.terminal.resize(Rect::new(0, 0, cols, rows))?;
+        self.terminal.clear()?;
+        self.size = self.frame_size();
         Ok(())
+    }
+
+    /// Draws a frame (`frame_bytes`) and queues it as one write. The returned flag is false when the queue dropped the
+    /// frame at its cap.
+    pub fn draw_synced<F, R>(&mut self, hide_cursor: bool, render: F) -> Result<(R, bool)>
+    where
+        F: FnOnce(&mut ratatui::Frame<'_>) -> R,
+    {
+        let (output, bytes) =
+            frame_bytes(&mut self.terminal, self.synchronized, hide_cursor, render)?;
+        let written = output::write_frame(bytes);
+        // A resize may follow a terminal reset: write the modes again.
+        let size = self.frame_size();
+        if size != self.size {
+            self.size = size;
+            let _ = self.reassert_modes();
+        }
+        Ok((output, written))
+    }
+}
+
+/// Draws one frame and returns its bytes: inside CSI 2026 synchronized-update markers when `synchronized`, and with
+/// `hide_cursor` the terminal cursor left at the frame's cursor position (where an IME composes) but hidden.
+fn frame_bytes<F, R>(
+    terminal: &mut TuiTerminal,
+    synchronized: bool,
+    hide_cursor: bool,
+    render: F,
+) -> Result<(R, Vec<u8>)>
+where
+    F: FnOnce(&mut ratatui::Frame<'_>) -> R,
+{
+    terminal.backend_mut().writer_mut().frame = true;
+    if synchronized {
+        queue!(terminal.backend_mut(), BeginSynchronizedUpdate)?;
+    }
+    let mut output = None;
+    let result = terminal
+        .draw(|frame| output = Some(render(frame)))
+        .map(|_| ());
+    if hide_cursor {
+        let _ = queue!(terminal.backend_mut(), cursor::Hide);
+    }
+    if synchronized {
+        let _ = queue!(terminal.backend_mut(), EndSynchronizedUpdate);
+    }
+    let bytes = terminal.backend_mut().writer_mut().take_frame();
+    result?;
+    output
+        .map(|output| (output, bytes))
+        .ok_or_else(|| anyhow::anyhow!("draw produced no frame"))
+}
+
+/// Asks the startup queries on stdin and stdout; nothing when stdin is not a terminal.
+fn ask_startup(caps: &Caps) -> Startup {
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        let fd = io::stdin().as_raw_fd();
+        if !input::reader::is_terminal(fd) {
+            return Startup::default();
+        }
+        let mut out = io::stdout();
+        let (answers, typed, decoder) = probe::ask(
+            &mut out,
+            fd,
+            &probe::startup_query(caps.kitty_keyboard),
+            probe::TIMEOUT,
+        );
+        Startup {
+            answers,
+            typed,
+            decoder,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = caps;
+        Startup::default()
+    }
+}
+
+/// The keyboard protocol the answers call for: kitty flags when the terminal answered the flags query, modifyOtherKeys
+/// when DA1 arrived without that answer, else legacy until a late answer decides.
+fn negotiated(caps: &Caps, answers: &probe::Answers) -> Keyboard {
+    if caps.kitty_keyboard && answers.kitty_flags.is_some() {
+        Keyboard::Kitty(modes::keyboard_flags(caps))
+    } else if answers.complete {
+        Keyboard::ModifyOtherKeys
+    } else {
+        Keyboard::Legacy
     }
 }
 
 impl Drop for TerminalGuard {
     fn drop(&mut self) {
-        restore_terminal(self.alt_screen);
+        if self.released {
+            return;
+        }
+        // Nothing to drain when the panic hook already restored the terminal.
+        if leave_modes() {
+            drain_input();
+        }
+        let _ = disable_raw_mode();
     }
 }
 
-fn restore_terminal(alt_screen: bool) {
-    let _ = disable_raw_mode();
-    let mut stdout = io::stdout();
-    let _ = execute!(
-        stdout,
-        PopKeyboardEnhancementFlags,
-        EndSynchronizedUpdate,
-        DisableBracketedPaste
-    );
-    if alt_screen {
-        let _ = execute!(stdout, DisableMouseCapture, LeaveAlternateScreen);
-    }
-    let _ = execute!(stdout, cursor::Show);
-    let _ = stdout.flush();
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::layout::Position;
 
-fn install_panic_hook(alt_screen: bool) {
-    let prev = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        restore_terminal(alt_screen);
-        prev(info);
-    }));
+    #[test]
+    fn a_panic_off_the_loop_thread_ends_the_process_at_once() {
+        assert_eq!(
+            panic_exit(Some("tokio-runtime-worker"), false),
+            PanicExit::Now
+        );
+        assert_eq!(panic_exit(Some("file-index"), false), PanicExit::Now);
+        assert_eq!(panic_exit(None, false), PanicExit::Now);
+        // The loop's own thread unwinds through `main`; the backstop only bounds how long that may take.
+        assert_eq!(
+            panic_exit(Some("main"), true),
+            PanicExit::Unwinding { grace: exit::GRACE }
+        );
+        // A thumbnail worker catches its panic and reports a failed build: the UI goes on.
+        let worker = crate::ui::rich::image::WORKER_THREAD;
+        assert_eq!(panic_exit(Some(worker), false), PanicExit::Contained);
+        assert_eq!(CONTAINED_PANIC_THREADS, [worker]);
+    }
+
+    const PANIC_CHILD: &str = "OCTOCODE_TUI_TEST_PANIC_CHILD";
+
+    /// The child of the test below: a thread other than the one that installed the hook panics while this one waits,
+    /// as the event loop would. Does nothing unless that test started it.
+    #[test]
+    #[ignore = "run by a_panicking_thread_ends_the_process_with_code_101"]
+    fn panic_child() {
+        if std::env::var_os(PANIC_CHILD).is_none() {
+            return;
+        }
+        install_panic_hook();
+        let _ = std::thread::Builder::new()
+            .name("reader".to_string())
+            .spawn(|| panic!("reader thread failed"));
+        std::thread::sleep(Duration::from_secs(30));
+        std::process::exit(0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_panicking_thread_ends_the_process_with_code_101() {
+        use std::process::{Command, Stdio};
+        let started = Instant::now();
+        let mut child = Command::new(std::env::current_exe().expect("test binary"))
+            .args([
+                "--exact",
+                "terminal::tests::panic_child",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(PANIC_CHILD, "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn the test binary");
+        let deadline = started + Duration::from_secs(20);
+        let status = loop {
+            match child.try_wait().expect("wait") {
+                Some(status) => break status,
+                None if Instant::now() >= deadline => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    panic!("the process outlived a panicking thread");
+                }
+                None => std::thread::sleep(Duration::from_millis(20)),
+            }
+        };
+        let mut message = String::new();
+        if let Some(mut stderr) = child.stderr.take() {
+            let _ = io::Read::read_to_string(&mut stderr, &mut message);
+        }
+        assert_eq!(status.code(), Some(PANIC_EXIT_CODE), "{message}");
+        assert!(message.contains("reader thread failed"), "{message}");
+    }
+
+    fn env(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
+        move |name: &str| {
+            pairs
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| (*value).to_string())
+        }
+    }
+
+    #[test]
+    fn size_falls_back_per_dimension_to_the_environment_then_80x24() {
+        assert_eq!(
+            resolve_size(None, env(&[("COLUMNS", "132"), ("LINES", "50")])),
+            (132, 50)
+        );
+        // `columns || COLUMNS || 80` and `rows || LINES || 24`, each on its own.
+        assert_eq!(resolve_size(None, env(&[("COLUMNS", "132")])), (132, 24));
+        assert_eq!(resolve_size(None, env(&[("LINES", " 40 ")])), (80, 40));
+        assert_eq!(
+            resolve_size(None, env(&[("COLUMNS", "0"), ("LINES", "x")])),
+            (80, 24)
+        );
+        assert_eq!(resolve_size(None, env(&[])), (80, 24));
+        // A measured dimension wins; a zero one falls back.
+        assert_eq!(
+            resolve_size(Some((100, 0)), env(&[("COLUMNS", "132"), ("LINES", "50")])),
+            (100, 50)
+        );
+        assert_eq!(resolve_size(Some((0, 30)), env(&[])), (80, 30));
+    }
+
+    #[test]
+    fn statics_record_what_restore_must_undo() {
+        note_kitty_images();
+        note_progress(true);
+        assert!(KITTY_IMAGES.load(Ordering::Relaxed));
+        assert!(PROGRESS_SHOWN.load(Ordering::Relaxed));
+        note_progress(false);
+        assert!(!PROGRESS_SHOWN.load(Ordering::Relaxed));
+        KITTY_IMAGES.store(false, Ordering::Relaxed);
+        // Nothing was entered: restore writes nothing and reports so (the panic-then-drop path).
+        assert!(!leave_modes());
+    }
+
+    fn parse(bytes: &[u8]) -> vt100::Parser {
+        let mut parser = vt100::Parser::new(
+            std::num::NonZeroU16::new(5).unwrap_or(std::num::NonZeroU16::MIN),
+            std::num::NonZeroU16::new(20).unwrap_or(std::num::NonZeroU16::MIN),
+            0,
+        );
+        parser.process(bytes);
+        parser
+    }
+
+    #[test]
+    fn without_the_hardware_cursor_the_cursor_sits_at_the_caret_hidden() {
+        let mut terminal = new_terminal((20, 5)).unwrap_or_else(|error| panic!("{error}"));
+        let caret = |frame: &mut ratatui::Frame<'_>| frame.set_cursor_position(Position::new(7, 3));
+        let (_, hidden) = frame_bytes(&mut terminal, false, true, caret)
+            .unwrap_or_else(|error| panic!("{error}"));
+        let screen = parse(&hidden);
+        assert!(screen.screen().hide_cursor(), "hidden");
+        assert_eq!(
+            screen.screen().cursor_position(),
+            (3, 7),
+            "but placed for an IME"
+        );
+        let (_, shown) = frame_bytes(&mut terminal, false, false, caret)
+            .unwrap_or_else(|error| panic!("{error}"));
+        let screen = parse(&shown);
+        assert!(!screen.screen().hide_cursor());
+        assert_eq!(screen.screen().cursor_position(), (3, 7));
+    }
+
+    #[test]
+    fn synchronized_update_markers_only_where_the_terminal_knows_them() {
+        let mut terminal = new_terminal((20, 5)).unwrap_or_else(|error| panic!("{error}"));
+        let (_, plain) = frame_bytes(&mut terminal, false, true, |_| {})
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert!(!String::from_utf8_lossy(&plain).contains("2026"));
+        let (_, synced) = frame_bytes(&mut terminal, true, true, |_| {})
+            .unwrap_or_else(|error| panic!("{error}"));
+        let synced = String::from_utf8_lossy(&synced);
+        assert!(synced.starts_with("\x1b[?2026h") && synced.ends_with("\x1b[?2026l"));
+    }
+
+    #[test]
+    fn the_drawn_size_holds_until_a_resize_settles() {
+        let mut terminal = new_terminal((30, 6)).unwrap_or_else(|error| panic!("{error}"));
+        let area = |terminal: &mut TuiTerminal| {
+            let (area, _) = frame_bytes(terminal, false, true, |frame| frame.area())
+                .unwrap_or_else(|error| panic!("{error}"));
+            area
+        };
+        // Whatever the real terminal measures now, frames keep the fixed size.
+        assert_eq!(area(&mut terminal), Rect::new(0, 0, 30, 6));
+        assert_eq!(area(&mut terminal), Rect::new(0, 0, 30, 6));
+        // The resize's clear is kept in the writer, not written to the test's terminal.
+        terminal.backend_mut().writer_mut().frame = true;
+        assert!(terminal.resize(Rect::new(0, 0, 50, 10)).is_ok());
+        terminal.backend_mut().writer_mut().take_frame();
+        assert_eq!(area(&mut terminal), Rect::new(0, 0, 50, 10));
+    }
+
+    #[test]
+    fn the_answers_pick_kitty_then_modify_other_keys_then_legacy() {
+        let caps = Caps::default();
+        let mut answers = probe::Answers::default();
+        assert_eq!(
+            negotiated(&caps, &answers),
+            Keyboard::Legacy,
+            "no answer yet"
+        );
+        answers.take(&input::Reply::DeviceAttributes);
+        assert_eq!(
+            negotiated(&caps, &answers),
+            Keyboard::ModifyOtherKeys,
+            "DA1 first"
+        );
+        answers.take(&input::Reply::KittyFlags(0));
+        assert_eq!(
+            negotiated(&caps, &answers),
+            Keyboard::Kitty(modes::keyboard_flags(&caps))
+        );
+        let off = Caps {
+            kitty_keyboard: false,
+            ..Caps::default()
+        };
+        assert_eq!(negotiated(&off, &answers), Keyboard::ModifyOtherKeys);
+    }
 }

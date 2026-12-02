@@ -2,11 +2,14 @@ import {
 	APPLICATION_THINKING_LEVELS,
 	type ApplicationBilling,
 	type ApplicationEvent,
+	type ApplicationModelBadge,
 	type ApplicationModelOption,
 	type ApplicationProviderKind,
 	type ApplicationSnapshot,
+	type ApplicationStartupModel,
 	type ApplicationThinkingLevel,
 } from "@octocodeai/octocode-contracts";
+import type { SettingsManager } from "../../settings-manager.ts";
 import { activeRates } from "@octocodeai/octocode-ai";
 import type { ApplicationSession } from "../session-port.ts";
 import type { ApplicationStateStore } from "../state.ts";
@@ -39,6 +42,35 @@ export function applicationModel(session: ModelSource): ApplicationSnapshot["mod
 	};
 }
 
+type StartupSettings = Pick<
+	SettingsManager,
+	"getDefaultProvider" | "getDefaultModel" | "getGlobalSettings" | "getProjectSettings" | "getProviderModels"
+>;
+
+/**
+ * The model a new chat starts with, and which settings decide it, as the Node model picker's `Startup default` line
+ * reads them (`interactive-mode/model-picker.ts`): this process's options win over the files (`run`), then this
+ * folder's settings (`project`), then the user's (`global`). A provider without a model uses its preferred model.
+ */
+export function startupModel(settings: StartupSettings): ApplicationStartupModel {
+	const provider = settings.getDefaultProvider();
+	const model = settings.getDefaultModel();
+	const project = settings.getProjectSettings();
+	const configured = { ...settings.getGlobalSettings(), ...project };
+	const source =
+		provider !== configured.defaultProvider || model !== configured.defaultModel
+			? "run"
+			: project.defaultProvider !== undefined || project.defaultModel !== undefined
+				? "project"
+				: "global";
+	const id = model ?? (provider ? settings.getProviderModels()[provider] : undefined);
+	return {
+		source,
+		...(provider && provider.length <= 128 ? { provider } : {}),
+		...(provider && provider.length <= 128 && id && id.length <= 256 ? { id } : {}),
+	};
+}
+
 const price = (value: unknown): number =>
 	typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
 
@@ -49,9 +81,19 @@ const price = (value: unknown): number =>
  */
 export function applicationModels(
 	session: Pick<ApplicationSession, "modelRuntime">,
+	startup?: ApplicationStartupModel,
 ): ApplicationModelOption[] | undefined {
 	const runtime = session.modelRuntime;
 	if (!runtime) return undefined;
+	// The row marks the Node picker draws (`model-selector/rows.ts`): the startup default, a catalog addition, a
+	// deprecated model.
+	const badges = (model: { provider: string; id: string }): ApplicationModelBadge[] => [
+		...(startup?.id !== undefined && startup.provider === model.provider && startup.id === model.id
+			? (["default"] as const)
+			: []),
+		...(runtime.getCatalogUpdate(model)?.source === "models.dev" ? (["new"] as const) : []),
+		...(runtime.isModelDeprecated(model) ? (["deprecated"] as const) : []),
+	];
 	const providers = new Map<string, { billing: ApplicationBilling; kind: ApplicationProviderKind }>();
 	const options: ApplicationModelOption[] = [];
 	for (const model of runtime.getAvailableSnapshot()) {
@@ -69,6 +111,7 @@ export function applicationModels(
 			);
 		const rates = model.cost ? activeRates(model.cost) : undefined;
 		const window = Math.floor(price(model.contextWindow));
+		const marks = badges(model);
 		options.push({
 			provider: model.provider,
 			id: model.id,
@@ -78,6 +121,7 @@ export function applicationModels(
 			...(rates ? { cost: { input: price(rates.input), output: price(rates.output) } } : {}),
 			...(model.reasoning ? { reasoning: true } : {}),
 			...(window > 0 ? { contextWindow: window } : {}),
+			...(marks.length > 0 ? { badges: marks } : {}),
 		});
 	}
 	return options;

@@ -95,8 +95,24 @@ describe("session status precedence", () => {
 			quiet(0),
 		);
 		expect(published).toEqual([
-			{ type: "session.status", status: "compacting" },
+			{ type: "session.status", status: "compacting", compaction: { reason: "manual" } },
 			{ type: "session.status", status: "idle" },
+		]);
+	});
+
+	it("updates a compaction's progress in place and publishes nothing for a repeat", () => {
+		const { feed, published } = follow();
+		const progress = (elapsedMs: number, receivedChars: number): AgentSessionEvent => ({
+			type: "compaction_progress",
+			reason: "threshold",
+			elapsedMs,
+			receivedChars,
+		});
+		feed({ type: "compaction_start", reason: "threshold" }, progress(1000, 0), progress(1000, 0), progress(2000, 400));
+		expect(published.map((event) => (event.type === "session.status" ? event.compaction : undefined))).toEqual([
+			{ reason: "threshold" },
+			{ reason: "threshold", elapsedMs: 1000, receivedChars: 0 },
+			{ reason: "threshold", elapsedMs: 2000, receivedChars: 400 },
 		]);
 	});
 });

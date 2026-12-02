@@ -2,7 +2,7 @@ import type { ToolValidationFailure } from "./tool-validation.ts";
 import type { TSchema } from "typebox";
 import type { ModelThinkingLevel } from "../providers/model-schema.ts";
 import type { AssistantMessageDiagnostic } from "../utils/diagnostics.ts";
-import type { RequestTrace } from "../utils/payload-layers.ts";
+import type { RequestTrace } from "../utils/request-trace.ts";
 import type { Api, ProviderId } from "./ids.ts";
 import type { IsJsonCompatible, JsonObject, JsonRepresentation, JsonValue } from "./json.ts";
 import type {

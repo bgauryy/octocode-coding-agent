@@ -20,6 +20,7 @@ export const PROVIDER_PROFILE_IDS = [
 	"xai",
 	"chutes",
 	"github-copilot",
+	"local",
 ] as const;
 
 export type ProviderProfileId = (typeof PROVIDER_PROFILE_IDS)[number];

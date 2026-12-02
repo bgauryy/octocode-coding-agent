@@ -17,6 +17,41 @@ import { ApplicationCollection } from "../collection.ts";
 import { APPLICATION_EVENT_ROUTES, entryActivity, nativeActivity, type ActivityData } from "./activity-data.ts";
 
 type ActivityPage = Pick<ApplicationHistory, "activities" | "activityBefore" | "hasMoreActivities">;
+/** A user command that runs now, by its execution id. */
+interface Shell {
+	command: string;
+	excludeFromContext: boolean;
+}
+
+/** Longest activity text sent inline; longer text goes behind a `full` asset and the text keeps its start. */
+const ACTIVITY_TEXT_CHARS = 4000;
+/** Longest serialized command and live tail a shell's activity data carries, so the data stays inline. */
+const SHELL_COMMAND_JSON = 1200;
+const SHELL_TAIL_JSON = 2000;
+
+/** `text` cut to its start (or, with `tail`, its end) so that its JSON form fits `max` characters. */
+function boundedJson(text: string, max: number, tail = false): string {
+	let kept = tail ? text.slice(-max) : text.slice(0, max);
+	while (kept && JSON.stringify(kept).length > max) {
+		const cut = Math.ceil(kept.length / 2);
+		kept = tail ? kept.slice(cut) : kept.slice(0, kept.length - cut);
+	}
+	return kept;
+}
+
+/**
+ * What a user command's live output activity carries besides the output: the command, whether it stays out of the
+ * model's context, and, once the output outgrew the inline text (which keeps its start), the output's end, so a view
+ * can draw the command's running card with its latest lines.
+ */
+function shellData(shell: Shell, output: string): Record<string, unknown> {
+	return {
+		command: boundedJson(shell.command, SHELL_COMMAND_JSON),
+		...(shell.excludeFromContext ? { excludeFromContext: true } : {}),
+		...(output.length > ACTIVITY_TEXT_CHARS ? { tail: boundedJson(output, SHELL_TAIL_JSON, true) } : {}),
+	};
+}
+
 /** Current-branch metadata and current-process notifications, retained independently of bounded views. */
 export class ApplicationActivities {
 	private readonly entries: ApplicationCollection<ApplicationActivity>;
@@ -24,6 +59,8 @@ export class ApplicationActivities {
 		return this.entries.values;
 	}
 	private shellId = randomUUID();
+	/** The user commands running now, by the execution id their `bash_execution_update` events carry. */
+	private readonly shells = new Map<string, Shell>();
 	/** When each notice (level and text) was last sent, so a repeat within `APPLICATION_NOTICE_REPEAT_MS` is not. */
 	private readonly noticed = new Map<string, number>();
 	private readonly assets: ApplicationAssets;
@@ -45,16 +82,17 @@ export class ApplicationActivities {
 		const activity: ApplicationActivity = {
 			...identity,
 			kind: input.kind,
-			text: input.text.slice(0, 4000),
+			text: input.text.slice(0, ACTIVITY_TEXT_CHARS),
 			...(input.failed ? { outcome: "failed" as const } : {}),
 		};
 		if (input.data !== undefined) {
 			const data = cloneDisplay(input.data);
 			const json = JSON.stringify(data);
-			if (json.length > 4000) activity.full = this.assets.put(json, "application/json", "utf8", undefined, slot);
+			if (json.length > ACTIVITY_TEXT_CHARS)
+				activity.full = this.assets.put(json, "application/json", "utf8", undefined, slot);
 			else activity.data = data;
 		}
-		if (input.text.length > 4000) {
+		if (input.text.length > ACTIVITY_TEXT_CHARS) {
 			const text = this.assets.put(input.text, "text/plain", "utf8", undefined, activity.full ? undefined : slot);
 			if (activity.full) activity.fullText = text;
 			else activity.full = text;
@@ -80,18 +118,20 @@ export class ApplicationActivities {
 		if (event.type === "entry_appended") return this.entry(event.entry);
 		if (event.type === "bash_execution_update") {
 			const id = `bash:${event.id ?? this.shellId}`;
+			const shell = event.id === undefined ? undefined : this.shells.get(event.id);
 			const previous = this.values.get(id);
 			// Past the preview, the delta goes onto the stored output: rewriting it per delta made long output quadratic.
 			const appended = previous?.full && this.assets.append(id, event.delta);
 			if (appended) {
-				const activity = { ...previous, full: appended };
+				const output = shell ? (this.assets.get(appended.id)?.data ?? "") : "";
+				const activity = { ...previous, full: appended, ...(shell ? { data: shellData(shell, output) } : {}) };
 				this.entries.set(id, activity);
 				return cloneDisplay(activity);
 			}
 			const text =
 				(previous?.full ? (this.assets.get(previous.full.id)?.data ?? "") : (previous?.text ?? "")) + event.delta;
 			const activity = this.put(
-				{ kind: event.type, text },
+				{ kind: event.type, text, ...(shell ? { data: shellData(shell, text) } : {}) },
 				{ id, at: this.values.get(id)?.at ?? Date.now(), source: "live" },
 				id,
 			);
@@ -99,6 +139,34 @@ export class ApplicationActivities {
 		}
 		const data = nativeActivity(event);
 		return data ? this.put(data, { id: `activity:${randomUUID()}`, at: Date.now(), source: "live" }) : undefined;
+	}
+	/** A user command starts under execution id `id`: its live output activities name it until `shellEnded`. */
+	shellStarted(id: string, command: string, excludeFromContext: boolean): void {
+		this.shells.set(id, { command, excludeFromContext });
+	}
+	/**
+	 * User command `id` ended, with `result` when it produced one: its live output, when there is any, says so (`ended`,
+	 * the exit code, a cancel), so a view stops counting its time; the recorded result waits for a streaming run's end.
+	 */
+	shellEnded(
+		id: string,
+		result?: { exitCode: number | undefined; cancelled: boolean },
+	): ApplicationActivity | undefined {
+		const known = this.shells.delete(id);
+		const key = `bash:${id}`;
+		const previous = this.values.get(key);
+		if (!known || !previous?.data || typeof previous.data !== "object") return undefined;
+		const activity: ApplicationActivity = {
+			...previous,
+			data: {
+				...(previous.data as Record<string, unknown>),
+				ended: true,
+				...(result?.exitCode === undefined ? {} : { exitCode: result.exitCode }),
+				...(result?.cancelled ? { cancelled: true } : {}),
+			},
+		};
+		this.entries.set(key, activity);
+		return cloneDisplay(activity);
 	}
 	/** A notice the session's UI showed, as a live activity; undefined when the same notice was sent just before. */
 	notice(text: string, level: ApplicationNoticeLevel, now = Date.now()): ApplicationActivity | undefined {

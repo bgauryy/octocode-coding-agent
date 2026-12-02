@@ -9,6 +9,11 @@ import type {
 	SessionTreeNode,
 } from "../src/core/session-manager.ts";
 import { TreeSelectorComponent } from "../src/modes/interactive/components/tree-selector.ts";
+import {
+	getEntryCopyText,
+	getEntryDisplayText,
+	getSearchableText,
+} from "../src/modes/interactive/components/tree-selector/entry-text.ts";
 import { initTheme } from "../src/theme/theme.ts";
 
 beforeAll(() => {
@@ -776,4 +781,30 @@ test.each(["😀", "👩‍💻", "e\u0301"])("erases the whole %s grapheme from
 	expect(selector.getTreeList().getSearchQuery()).toBe("hello");
 	const rows = selector.render(80).map(stripVTControlCharacters);
 	expect(rows.filter((line) => line.includes("hello") && !line.includes("⌕"))).toHaveLength(2);
+});
+
+describe("provenance prefix of typed lines", () => {
+	const header = "[src terminal:terminal ✓proven via terminal] t4 ";
+	const node = (text: string) => buildTree([userMessage("u", null, text)])[0];
+
+	test("is hidden in the row, the searchable text and the copy text", () => {
+		const n = node(`${header}hi there`);
+		const row = stripVTControlCharacters(getEntryDisplayText(n, false, new Map()));
+		expect(row).toBe("user: hi there");
+		expect(getSearchableText(n)).not.toContain("[src");
+		expect(getSearchableText(n)).toContain("hi there");
+		expect(getEntryCopyText(n)).toBe("hi there");
+	});
+
+	test("is stripped before the 200-character cut, and the stored entry is untouched", () => {
+		const n = node(`${header}${"a".repeat(300)}`);
+		const row = stripVTControlCharacters(getEntryDisplayText(n, false, new Map()));
+		expect(row).toBe(`user: ${"a".repeat(200)}`);
+		expect((n.entry as any).message.content.startsWith("[src")).toBe(true);
+	});
+
+	test("is kept for other roles", () => {
+		const n = buildTree([assistantMessage("a", null, `${header}x`)])[0];
+		expect(getSearchableText(n)).toContain("[src");
+	});
 });

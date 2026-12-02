@@ -28,7 +28,7 @@ export function bindSessionSignals(
 	);
 	api.bus.on("turn_start", async () => run((loop) => loop.turnStarted()));
 	api.bus.on("agent_settled", async (event, ctx) =>
-		run((loop) => loop.settled(ctx.hasPendingMessages() && !event.aborted, event.aborted)),
+		run((loop) => loop.settled(event.willContinue ?? (ctx.hasPendingMessages() && !event.aborted), event.aborted)),
 	);
 	api.bus.on("session_before_compact", async () => run((loop) => loop.compactionStarted()));
 	api.bus.on("session_compact", async () => run((loop) => loop.compactionEnded()));

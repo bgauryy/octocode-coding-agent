@@ -72,8 +72,10 @@ export function processesCommand(options: ProcessesCommandOptions): Subcommand {
 			if (!current)
 				return say(ctx, "The process table cannot be read here (it needs `ps`, which Windows lacks).", "warning");
 			if (args === "stop") return stop(ctx, current.orphans);
-			// A terminal wraps at its width, so rows are laid out for it; other modes get the full table.
-			const width = ctx.mode === "tui" && process.stdout.columns ? process.stdout.columns - 2 : undefined;
+			// A terminal wraps at its width, so rows are laid out for it (a terminal client shares this process's
+			// terminal); other modes get the full table.
+			const terminal = ctx.mode === "tui" || ctx.mode === "terminal-client";
+			const width = terminal && process.stdout.columns ? process.stdout.columns - 2 : undefined;
 			const shown = args === "all" ? { report: current, hidden: 0 } : scopeToWorkspace(current, ctx.cwd, process.pid);
 			say(
 				ctx,

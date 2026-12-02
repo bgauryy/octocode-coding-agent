@@ -26,7 +26,7 @@ export function maxSubagents(env: NodeJS.ProcessEnv, fallback: number = thisMach
 	return value >= 1 ? value : fallback;
 }
 
-/** How many pooled subagents (`rust-pool` / `node-pool`) may run at once (`1..256`, default `64`). */
+/** How many pooled subagents (the Rust runtime's) may run at once (`1..256`, default `64`). */
 export function maxPoolSubagents(env: NodeJS.ProcessEnv, fallback: number = DEFAULT_MAX_POOL_SUBAGENTS): number {
 	const clampedFallback = Math.min(MAX_POOL_SUBAGENTS_CAP, Math.max(1, fallback));
 	const value = envInt(env, MAX_POOL_SUBAGENTS_ENV, clampedFallback, { max: MAX_POOL_SUBAGENTS_CAP });

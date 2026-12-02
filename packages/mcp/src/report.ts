@@ -38,7 +38,7 @@ export function reportProblems(state: McpFeatureState, ctx: McpContext, only?: r
 	}
 	// One registry entry per problem, so a late failure updates the startup summary instead of adding a block.
 	for (const { id, title, detail } of problems)
-		ctx.ui.notify(`MCP: ${[title, ...detail].join(" ")}. Run /mcp to fix.`, "warning", {
+		ctx.ui.notify(`MCP: ${endSentence([title, ...detail].join(" "))} Run /mcp to fix.`, "warning", {
 			id,
 			source: "mcp",
 			severity: "error",
@@ -47,6 +47,9 @@ export function reportProblems(state: McpFeatureState, ctx: McpContext, only?: r
 			fix: { command: "/mcp" },
 		});
 }
+
+/** The text ended as a sentence: a period is added only when it does not already end in . ! or ?. */
+const endSentence = (text: string): string => (/[.!?]$/.test(text) ? text : `${text}.`);
 
 export function formatStatus(state: McpFeatureState): string {
 	const { servers, configErrors, overridden } = state;

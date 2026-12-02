@@ -1,7 +1,14 @@
 import type { ProfileRequestOutcomes } from "@octocodeai/octocode-contracts/profiler";
 import { isMcpToolName } from "@octocodeai/octocode-common/mcp-names";
 import { createHash } from "node:crypto";
-import { cacheMissNoiseFloorTokens, type CacheMiss } from "../../core/cache-stats.ts";
+import {
+	stepMissState,
+	type CacheMiss,
+	type MissEntry,
+	type MissMessage,
+	type ModelPriceSource,
+	type PreviousRequest,
+} from "../../core/cache-stats.ts";
 import { SessionCodec } from "../../core/session-manager/codec.ts";
 import { asRecord } from "@octocodeai/octocode-contracts/guards";
 
@@ -51,117 +58,62 @@ export function promptTokens(usage: Record<string, unknown>): number {
 	return num(usage.input) + num(usage.cacheRead) + num(usage.cacheWrite);
 }
 
-const CLEARED_RESULTS_ENTRY = "octocode-cleared-results";
-
-type ContextChange = "cleared-results" | "context-edit";
-
-interface MissCursorState {
-	promptTokens: number;
-	modelKey: string;
-	timestamp: number;
-	reportedCache: boolean;
-	promptChanged: boolean;
-	contextChange?: ContextChange;
-}
-
 interface PreparedCursor {
 	latest: Map<string, number | undefined>;
 	filed: number | undefined;
-	missStateAfter: Map<string, MissCursorState | undefined>;
+	missStateAfter: Map<string, PreviousRequest | undefined>;
+	/** Prices full misses like the session scan does; without it their cache-read rate is 0. */
+	models: ModelPriceSource | undefined;
 }
 
 const preparedCursors = new WeakMap<Prepared, PreparedCursor>();
 
-function clearingBrokeCache(data: unknown): boolean {
-	if (typeof data !== "object" || data === null) return true;
-	const { trigger, rewriteAnyway } = data as { trigger?: unknown; rewriteAnyway?: unknown };
-	return trigger === undefined ? rewriteAnyway !== true : trigger === "warm" || trigger === "limit";
-}
-
-function modelKeyOf(message: Record<string, unknown>): string {
-	return `${str(message.provider, "")}/${str(message.responseModel ?? message.model, "")}`;
-}
-
-function apiMissReason(message: Record<string, unknown>): string | undefined {
-	if (!Array.isArray(message.diagnostics)) return undefined;
-	const found = message.diagnostics.find((d) => asRecord(d).type === "cache_miss");
-	const reason = asRecord(asRecord(found).details).reason;
-	return typeof reason === "string" ? reason : undefined;
-}
-
-function detectEntryMiss(prev: MissCursorState | undefined, message: Record<string, unknown>): CacheMiss | undefined {
+/** An assistant reply as the miss calculation reads it, from a loose record. */
+function missMessageOf(message: Record<string, unknown>): MissMessage {
 	const usage = asRecord(message.usage);
-	const input = num(usage.input);
-	const cacheRead = num(usage.cacheRead);
-	const cacheWrite = num(usage.cacheWrite);
-	const prompt = input + cacheRead + cacheWrite;
-	if (!prev || prompt <= 0 || (cacheRead + cacheWrite === 0 && !prev.reportedCache)) return undefined;
-	const missedTokens = Math.min(prev.promptTokens, prompt) - cacheRead;
-	const floor = cacheMissNoiseFloorTokens(str(message.provider, ""), str(message.responseModel ?? message.model, ""));
-	if (missedTokens <= floor) return undefined;
 	const cost = asRecord(usage.cost);
-	const paidTokens = input + cacheWrite;
-	const paidPerToken = paidTokens > 0 ? (num(cost.input) + num(cost.cacheWrite)) / paidTokens : 0;
-	const readPerToken = cacheRead > 0 ? num(cost.cacheRead) / cacheRead : 0;
-	const reason = apiMissReason(message);
 	return {
-		missedTokens,
-		missedCost: missedTokens * Math.max(0, paidPerToken - readPerToken),
-		idleMs: Math.max(0, num(message.timestamp) - prev.timestamp),
-		modelChanged: modelKeyOf(message) !== prev.modelKey,
-		fullMiss: cacheRead === 0,
-		promptChanged: prev.promptChanged,
-		...(prev.contextChange ? { contextChange: prev.contextChange } : {}),
-		...(reason ? { apiReason: reason } : {}),
+		role: str(message.role, ""),
+		provider: str(message.provider, ""),
+		model: str(message.model, ""),
+		...(typeof message.responseModel === "string" ? { responseModel: message.responseModel } : {}),
+		timestamp: num(message.timestamp),
+		usage: {
+			input: num(usage.input),
+			cacheRead: num(usage.cacheRead),
+			cacheWrite: num(usage.cacheWrite),
+			cost: { input: num(cost.input), cacheRead: num(cost.cacheRead), cacheWrite: num(cost.cacheWrite) },
+		},
+		diagnostics: Array.isArray(message.diagnostics)
+			? message.diagnostics.map((d) => {
+					const found = asRecord(d);
+					return { type: str(found.type, ""), details: { reason: asRecord(found.details).reason } };
+				})
+			: undefined,
 	};
 }
 
-function stepMissState(
-	stateAfter: Map<string, MissCursorState | undefined>,
-	entry: Entry,
-): { next: MissCursorState | undefined; miss?: CacheMiss } {
-	let prev = entry.parentId && typeof entry.parentId === "string" ? stateAfter.get(entry.parentId) : undefined;
-	let miss: CacheMiss | undefined;
-	if (entry.type === "compaction" || entry.type === "branch_summary") {
-		prev = undefined;
-	} else if (entry.type === "usage" && entry.kind === "cache_warm") {
-		const usage = asRecord(entry.usage);
-		const prompt = promptTokens(usage);
-		if (prompt > 0) {
-			prev = {
-				promptTokens: prompt,
-				modelKey: `${str(entry.provider, "")}/${str(entry.model, "")}`,
-				timestamp: Date.parse(String(entry.timestamp)),
-				reportedCache: true,
-				promptChanged: prev?.promptChanged ?? false,
-				...(prev?.contextChange ? { contextChange: prev.contextChange } : {}),
-			};
-		}
-	} else if (entry.type === "message") {
-		const message = asRecord(entry.message);
-		if (message.role === "system") {
-			if (prev) prev = { ...prev, promptChanged: true };
-		} else if (message.role === "assistant") {
-			miss = detectEntryMiss(prev, message);
-			const usage = asRecord(message.usage);
-			const prompt = promptTokens(usage);
-			if (prompt > 0) {
-				prev = {
-					promptTokens: prompt,
-					modelKey: modelKeyOf(message),
-					timestamp: num(message.timestamp),
-					reportedCache: (prev?.reportedCache ?? false) || num(usage.cacheRead) + num(usage.cacheWrite) > 0,
-					promptChanged: false,
-				};
-			}
-		}
-	} else if (entry.type === "context_edit") {
-		if (prev) prev = { ...prev, contextChange: "context-edit" };
-	} else if (entry.type === "custom" && entry.customType === CLEARED_RESULTS_ENTRY && clearingBrokeCache(entry.data)) {
-		if (prev) prev = { ...prev, contextChange: "cleared-results" };
-	}
-	if (typeof entry.id === "string") stateAfter.set(entry.id, prev);
-	return { next: prev, miss };
+/** A loose transcript entry as the shared miss step (`core/cache-stats.ts`) reads it. */
+function missEntryOf(entry: Entry): MissEntry {
+	const message = entry.type === "message" ? asRecord(entry.message) : undefined;
+	const usage = entry.type === "usage" ? asRecord(entry.usage) : undefined;
+	return {
+		type: entry.type,
+		...(typeof entry.id === "string" ? { id: entry.id } : {}),
+		...(typeof entry.parentId === "string" ? { parentId: entry.parentId } : {}),
+		kind: typeof entry.kind === "string" ? entry.kind : undefined,
+		provider: str(entry.provider, ""),
+		model: str(entry.model, ""),
+		timestamp: String(entry.timestamp),
+		...(usage
+			? { usage: { input: num(usage.input), cacheRead: num(usage.cacheRead), cacheWrite: num(usage.cacheWrite) } }
+			: {}),
+		customType: typeof entry.customType === "string" ? entry.customType : undefined,
+		data: entry.data,
+		...(message
+			? { message: message.role === "assistant" ? missMessageOf(message) : { role: str(message.role, "") } }
+			: {}),
+	};
 }
 
 export function str(value: unknown, fallback: string): string {
@@ -216,7 +168,7 @@ function recordOutcome(
 		counts.validationErrors++;
 }
 
-function emptyPrepared(): Prepared {
+function emptyPrepared(models?: ModelPriceSource): Prepared {
 	const prepared: Prepared = {
 		entries: [],
 		byId: new Map(),
@@ -229,6 +181,7 @@ function emptyPrepared(): Prepared {
 		latest: new Map(),
 		filed: undefined,
 		missStateAfter: new Map(),
+		models,
 	});
 	return prepared;
 }
@@ -272,20 +225,21 @@ export function appendPrepared(base: Prepared, added: Entry[]): Prepared {
 		} else if (before !== undefined) {
 			recordOutcome(outcomes, before, entry, clonedOutcomes);
 		}
-		const { miss } = stepMissState(missStateAfter, entry);
+		const { miss } = stepMissState(missStateAfter, missEntryOf(entry), cursor.models);
 		if (message && miss) misses.set(position, miss);
 	}
 
 	const next: Prepared = { entries, byId, requests, previous, misses, outcomes };
-	preparedCursors.set(next, { latest, filed, missStateAfter });
+	preparedCursors.set(next, { latest, filed, missStateAfter, models: cursor.models });
 	// Only the latest generation continues appending; earlier ones fall back to full prepare if ever branched.
 	preparedCursors.delete(base);
 	return next;
 }
 
-export function prepare(entries: Entry[]): Prepared {
-	if (entries.length === 0) return emptyPrepared();
-	const result = appendPrepared(emptyPrepared(), entries);
+/** `models` prices full misses as the session scan does; later `appendPrepared` calls keep it. */
+export function prepare(entries: Entry[], models?: ModelPriceSource): Prepared {
+	if (entries.length === 0) return emptyPrepared(models);
+	const result = appendPrepared(emptyPrepared(models), entries);
 	result.entries = entries;
 	return result;
 }

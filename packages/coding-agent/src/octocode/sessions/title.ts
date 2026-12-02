@@ -112,10 +112,10 @@ export function createAutoTitler(
 		running?.abort();
 		running = undefined;
 	};
-	/** An unnamed, saved, interactive or RPC session with titles on. */
+	/** An unnamed, saved, interactive (either terminal UI) or RPC session with titles on. */
 	const wantsTitle = (ctx: FeatureContext): boolean =>
 		options.enabled() &&
-		(ctx.mode === "tui" || ctx.mode === "rpc") &&
+		(ctx.mode === "tui" || ctx.mode === "terminal-client" || ctx.mode === "rpc") &&
 		!ctx.sessionManager.getSessionName() &&
 		Boolean(ctx.sessionManager.getSessionFile());
 	/** One call for `request`; names the session unless the call says no task, fails, or the session changed meanwhile. */

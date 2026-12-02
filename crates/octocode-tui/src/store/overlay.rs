@@ -1,0 +1,462 @@
+//! `OverlaySlice`: which dialogs and pickers are open (a stack; the top one gets input), the pending `ui.request`
+//! dialogs, and the data pickers fetched from the host. The layer objects themselves (with their view state) live in
+//! `ui::layers::LayerStack`, which `ui::layers::sync` keeps in step with `stack` after every reduce.
+//!
+//! Dialog source: dialogs come only from `ui.request` (`select`, `confirm`, `input`, `editor`, `ask`,
+//! `trust`, `pickSession`, `page`), one layer per request id, closed by `ui.dismiss` or by its answer
+//! (`ui.response`). `session.awaiting` describes the same prompt under another id and feeds only the phase, the title
+//! and the footer: it never opens a layer.
+
+use crate::protocol::{
+    ClientFrame, ForkMessage, RpcCommand, SessionInfo, SettingItem, ThemeList, UiAnswer, UiRequest,
+    UiResponse,
+};
+
+use super::Store;
+use super::action::Outgoing;
+use super::effect::Effect;
+
+/// What an overlay entry shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OverlayKind {
+    /// A `ui.request` dialog, by request id (ask, approval, trust, confirm, input, editor, pickSession,
+    /// page).
+    UiDialog { request_id: String },
+    /// `/model`, Ctrl+L.
+    ModelPicker,
+    /// `/effort`.
+    ThinkingPicker,
+    /// `/tree`.
+    TreePicker,
+    /// `/fork`, `/clone`.
+    ForkPicker,
+    /// `/settings`.
+    SettingsPicker,
+    /// Theme submenu.
+    ThemePicker,
+    /// `/hotkeys`, `?` on an empty editor.
+    Hotkeys,
+    /// The queue list.
+    QueueList,
+    /// The command selector, `open{view: "commands", query}`.
+    Commands { query: Option<String> },
+    /// `/links`: the links drawn in the transcript, newest first.
+    Links,
+}
+
+/// The editor `$EDITOR` returned for a dialog's `ctrl+g`: the dialog follows `seq` to take each result once.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExternalEdit {
+    pub seq: u64,
+    pub request_id: String,
+    pub result: Result<String, String>,
+}
+
+/// One open overlay.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OverlayEntry {
+    pub id: u64,
+    pub kind: OverlayKind,
+}
+
+/// Data the pickers asked the host for; `None` while loading.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PickerData {
+    pub sessions: Option<Vec<SessionInfo>>,
+    /// The decoded `get_tree` answer.
+    pub tree: Option<crate::protocol::TreeData>,
+    /// Bumped with every `get_tree` answer, so the tree picker knows it changed without walking it.
+    pub tree_rev: u64,
+    pub fork_messages: Option<Vec<ForkMessage>>,
+    pub thinking_levels: Option<Vec<crate::protocol::ThinkingLevel>>,
+    pub settings: Option<Vec<SettingItem>>,
+    pub themes: Option<ThemeList>,
+    /// What the host knows about each listed session, by session id (`sessions.list{picker}`).
+    pub session_extras: std::collections::BTreeMap<String, crate::protocol::SessionExtras>,
+    /// Bumped when a `sessions.list` answer lands, so the session picker knows its reload finished.
+    pub sessions_rev: u64,
+    /// The latest `sessions.remove` answer and a counter bumped with it.
+    pub session_removal: Option<crate::protocol::SessionRemoval>,
+    pub session_removal_rev: u64,
+    /// The search the model picker opens with (`open{view: "model", query}`). Set before the picker opens and
+    /// dropped when it closes, so a later Ctrl+L starts empty.
+    pub model_query: Option<String>,
+}
+
+/// Overlay changes.
+#[derive(Debug, Clone, PartialEq)]
+pub enum OverlayAction {
+    Open(OverlayKind),
+    Close(u64),
+    /// Answer a `ui.request` dialog and close it.
+    AnswerUi {
+        request_id: String,
+        answer: UiAnswer,
+    },
+    /// Answer a `page` dialog with a row id and, when a row key was pressed, that key.
+    AnswerPage {
+        request_id: String,
+        value: String,
+        key: Option<String>,
+    },
+    /// Answer a `ui.request` dialog with the chosen action label (`pickSession`) and close it.
+    AnswerUiAction {
+        request_id: String,
+        answer: UiAnswer,
+        action: String,
+    },
+    /// The person started answering `ui.request` dialog `request_id`: the host holds its countdown (`ui.hold`).
+    Hold {
+        request_id: String,
+    },
+    /// `ctrl+g` in an editor dialog: open `$EDITOR` on `text`; the result comes back in `external`.
+    EditExternally {
+        request_id: String,
+        text: String,
+    },
+}
+
+/// The overlay slice.
+#[derive(Debug, Clone, Default)]
+pub struct OverlaySlice {
+    stack: Vec<OverlayEntry>,
+    next_id: u64,
+    /// Open `ui.request` dialogs, in arrival order.
+    ui_requests: Vec<UiRequest>,
+    /// The dialog waiting for `$EDITOR`'s result.
+    external_target: Option<String>,
+    /// The last `$EDITOR` result for a dialog.
+    pub external: Option<ExternalEdit>,
+    pub data: PickerData,
+}
+
+impl OverlaySlice {
+    /// Open entries, bottom first.
+    pub fn stack(&self) -> &[OverlayEntry] {
+        &self.stack
+    }
+
+    /// Entries to draw and route input to, bottom first.
+    pub fn visible(&self) -> impl Iterator<Item = &OverlayEntry> {
+        self.stack.iter()
+    }
+
+    #[cfg(test)]
+    pub fn top(&self) -> Option<&OverlayEntry> {
+        self.visible().last()
+    }
+
+    pub fn is_open(&self, kind: &OverlayKind) -> bool {
+        self.stack.iter().any(|entry| &entry.kind == kind)
+    }
+
+    /// Pushes an entry (a picker already open moves to the top instead of opening twice).
+    pub fn push(&mut self, kind: OverlayKind) -> u64 {
+        if let Some(position) = self.stack.iter().position(|entry| entry.kind == kind) {
+            let entry = self.stack.remove(position);
+            let id = entry.id;
+            self.stack.push(entry);
+            return id;
+        }
+        self.next_id += 1;
+        self.stack.push(OverlayEntry {
+            id: self.next_id,
+            kind,
+        });
+        self.next_id
+    }
+
+    pub fn remove(&mut self, id: u64) -> Option<OverlayEntry> {
+        let position = self.stack.iter().position(|entry| entry.id == id)?;
+        let entry = self.stack.remove(position);
+        if let OverlayKind::UiDialog { request_id } = &entry.kind {
+            self.ui_requests
+                .retain(|request| request.id() != request_id);
+        }
+        if entry.kind == OverlayKind::ModelPicker {
+            self.data.model_query = None;
+        }
+        Some(entry)
+    }
+
+    pub fn remove_kind(&mut self, kind: &OverlayKind) {
+        let ids: Vec<u64> = self
+            .stack
+            .iter()
+            .filter(|entry| &entry.kind == kind)
+            .map(|entry| entry.id)
+            .collect();
+        for id in ids {
+            self.remove(id);
+        }
+    }
+
+    /// The `ui.request` behind a `UiDialog` entry.
+    pub fn ui_request(&self, request_id: &str) -> Option<&UiRequest> {
+        self.ui_requests
+            .iter()
+            .find(|request| request.id() == request_id)
+    }
+
+    /// Opens a `ui.request` dialog.
+    pub fn push_ui_request(&mut self, request: UiRequest) -> u64 {
+        let request_id = request.id().to_string();
+        self.ui_requests
+            .retain(|existing| existing.id() != request_id);
+        self.ui_requests.push(request);
+        self.push(OverlayKind::UiDialog { request_id })
+    }
+
+    /// `ui.dismiss`: the host closed the dialog.
+    pub fn dismiss_ui(&mut self, request_id: &str) {
+        self.remove_kind(&OverlayKind::UiDialog {
+            request_id: request_id.to_string(),
+        });
+        self.ui_requests
+            .retain(|request| request.id() != request_id);
+    }
+}
+
+/// The host requests a picker needs when it opens.
+fn open_effects(store: &mut Store, kind: &OverlayKind) -> Vec<Effect> {
+    let outgoing = match kind {
+        OverlayKind::TreePicker => {
+            store.overlay.data.tree = None;
+            vec![Outgoing::Rpc(RpcCommand::GetTree)]
+        }
+        OverlayKind::ForkPicker => {
+            store.overlay.data.fork_messages = None;
+            vec![Outgoing::Rpc(RpcCommand::GetForkMessages)]
+        }
+        OverlayKind::ThinkingPicker => vec![Outgoing::Rpc(RpcCommand::GetAvailableThinkingLevels)],
+        OverlayKind::SettingsPicker => vec![Outgoing::SettingsList],
+        OverlayKind::ThemePicker => vec![Outgoing::ThemesList],
+        _ => Vec::new(),
+    };
+    outgoing
+        .into_iter()
+        .filter_map(|outgoing| store.send(outgoing))
+        .collect()
+}
+
+/// Applies an `OverlayAction`.
+pub fn reduce(store: &mut Store, action: OverlayAction) -> Vec<Effect> {
+    match action {
+        OverlayAction::Open(kind) => {
+            store.overlay.push(kind.clone());
+            open_effects(store, &kind)
+        }
+        OverlayAction::Close(id) => {
+            // Closing a host dialog without an answer cancels it, so the host never waits forever.
+            let kind = store
+                .overlay
+                .stack
+                .iter()
+                .find(|entry| entry.id == id)
+                .map(|entry| entry.kind.clone());
+            store.overlay.remove(id);
+            match kind {
+                Some(OverlayKind::UiDialog { request_id }) => {
+                    vec![Effect::Send(ClientFrame::UiResponse {
+                        response: UiResponse::new(request_id, UiAnswer::Cancelled(true)),
+                    })]
+                }
+                // A message held for editing goes back to the queue when its list closes by any route.
+                Some(OverlayKind::QueueList) => super::status::release_orphaned_hold(store),
+                _ => Vec::new(),
+            }
+        }
+        OverlayAction::AnswerUi { request_id, answer } => {
+            store.overlay.dismiss_ui(&request_id);
+            vec![Effect::Send(ClientFrame::UiResponse {
+                response: UiResponse::new(request_id, answer),
+            })]
+        }
+        OverlayAction::AnswerPage {
+            request_id,
+            value,
+            key,
+        } => {
+            store.overlay.dismiss_ui(&request_id);
+            let mut response = UiResponse::new(request_id, UiAnswer::Value(value));
+            response.key = key;
+            vec![Effect::Send(ClientFrame::UiResponse { response })]
+        }
+        OverlayAction::AnswerUiAction {
+            request_id,
+            answer,
+            action,
+        } => {
+            store.overlay.dismiss_ui(&request_id);
+            let mut response = UiResponse::new(request_id, answer);
+            response.action = Some(action);
+            vec![Effect::Send(ClientFrame::UiResponse { response })]
+        }
+        OverlayAction::Hold { request_id } => {
+            vec![Effect::Send(ClientFrame::UiHold { id: request_id })]
+        }
+        OverlayAction::EditExternally { request_id, text } => {
+            store.overlay.external_target = Some(request_id);
+            vec![Effect::OpenExternalEditor {
+                text,
+                command: store.session.meta.settings.external_editor.clone(),
+            }]
+        }
+    }
+}
+
+/// `$EDITOR` returned. When a dialog asked for it the result goes to that dialog (`overlay.external`) and this
+/// returns true; otherwise it belongs to the prompt editor.
+pub fn take_external(store: &mut Store, result: &Result<String, String>) -> bool {
+    let Some(request_id) = store.overlay.external_target.take() else {
+        return false;
+    };
+    let seq = store
+        .overlay
+        .external
+        .as_ref()
+        .map_or(1, |last| last.seq + 1);
+    store.overlay.external = Some(ExternalEdit {
+        seq,
+        request_id,
+        result: result.clone(),
+    });
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::protocol::decode_host_line;
+    use crate::store::{Action, reduce};
+
+    fn request(store: &mut Store, request: serde_json::Value) {
+        let mut request = request;
+        request["type"] = json!("extension_ui_request");
+        let line = json!({ "type": "ui.request", "request": request }).to_string();
+        reduce(
+            store,
+            Action::Host(decode_host_line(&line).expect("decodes")),
+        );
+    }
+
+    #[test]
+    fn one_entry_per_request_id_and_dismiss_removes_it() {
+        let mut store = Store::new();
+        request(
+            &mut store,
+            json!({ "id": "a", "method": "confirm", "title": "t", "message": "m" }),
+        );
+        request(
+            &mut store,
+            json!({ "id": "a", "method": "confirm", "title": "t2", "message": "m" }),
+        );
+        request(
+            &mut store,
+            json!({ "id": "b", "method": "input", "title": "i" }),
+        );
+        assert_eq!(store.overlay.stack().len(), 2);
+        store.overlay.dismiss_ui("a");
+        assert_eq!(store.overlay.stack().len(), 1);
+        assert!(store.overlay.ui_request("a").is_none());
+        assert!(store.overlay.ui_request("b").is_some());
+    }
+
+    #[test]
+    fn a_trust_request_opens_a_layer_instead_of_being_cancelled() {
+        let mut store = Store::new();
+        let effects = {
+            let mut request = json!({ "id": "t", "method": "trust", "title": "Trust?", "subject": "/x",
+                "body": ["b"], "detail": "d", "rows": [{ "label": "Not now", "note": "n", "value": "not-now" }],
+                "armDelayMs": 300 });
+            request["type"] = json!("extension_ui_request");
+            let line = json!({ "type": "ui.request", "request": request }).to_string();
+            reduce(
+                &mut store,
+                Action::Host(decode_host_line(&line).expect("decodes")),
+            )
+        };
+        assert!(effects.is_empty());
+        assert!(store.overlay.ui_request("t").is_some());
+    }
+
+    #[test]
+    fn hold_sends_ui_hold_and_answering_sends_one_response() {
+        let mut store = Store::new();
+        let effects = reduce(
+            &mut store,
+            Action::Overlay(OverlayAction::Hold {
+                request_id: "a".to_string(),
+            }),
+        );
+        assert_eq!(
+            effects,
+            vec![Effect::Send(ClientFrame::UiHold {
+                id: "a".to_string()
+            })]
+        );
+        request(
+            &mut store,
+            json!({ "id": "a", "method": "input", "title": "t" }),
+        );
+        let effects = reduce(
+            &mut store,
+            Action::Overlay(OverlayAction::AnswerUi {
+                request_id: "a".to_string(),
+                answer: UiAnswer::Value("x".to_string()),
+            }),
+        );
+        assert_eq!(effects.len(), 1);
+        assert!(store.overlay.stack().is_empty());
+    }
+
+    #[test]
+    fn the_external_editor_result_goes_to_the_dialog_that_asked_and_to_the_prompt_otherwise() {
+        let mut store = Store::new();
+        store.editor.set_text("prompt");
+        let effects = reduce(
+            &mut store,
+            Action::Overlay(OverlayAction::EditExternally {
+                request_id: "e".to_string(),
+                text: "seed".to_string(),
+            }),
+        );
+        assert!(
+            matches!(effects.as_slice(), [Effect::OpenExternalEditor { text, .. }] if text == "seed")
+        );
+        reduce(
+            &mut store,
+            Action::ExternalEditorDone(Ok("one".to_string())),
+        );
+        assert_eq!(store.editor.text(), "prompt", "the prompt is untouched");
+        let first = store.overlay.external.clone().expect("delivered");
+        assert_eq!((first.request_id.as_str(), first.seq), ("e", 1));
+        // The next result is the prompt editor's again.
+        reduce(
+            &mut store,
+            Action::ExternalEditorDone(Ok("two".to_string())),
+        );
+        assert_eq!(store.editor.text(), "two");
+        assert_eq!(
+            store.overlay.external.as_ref().map(|edit| edit.seq),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn closing_the_queue_list_releases_a_held_message() {
+        let mut store = Store::new();
+        store.status.held = Some(crate::store::status::Held {
+            id: "q1".to_string(),
+            mode: crate::store::status::QueueMode::Steer,
+            text: "edit me".to_string(),
+        });
+        let id = store.overlay.push(OverlayKind::QueueList);
+        let effects = reduce(&mut store, Action::Overlay(OverlayAction::Close(id)));
+        assert!(store.status.held.is_none());
+        // The release is a request to the host (or nothing without a session); the hold is gone either way.
+        let _ = effects;
+    }
+}

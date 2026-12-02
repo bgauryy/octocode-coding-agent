@@ -1,0 +1,2 @@
+{"type":"host_call","callId":"c-3","runId":"run-7f3a","port":"tool.execute","payload":{"toolCallId":"toolu_01","name":"read","input":{"path":"src/main.rs"}}}
+{"type":"host_call","callId":"c-4","runId":"run-7f3a","port":"tool.execute","payload":{"toolCallId":"toolu_02","name":"bash","input":{"command":"ls"},"early":true}}

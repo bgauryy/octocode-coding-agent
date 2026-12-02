@@ -221,12 +221,18 @@ describe.each((["full", "workspace"] as const).map((mode) => [mode]))("read-only
 		for (const command of [
 			`PATH=${planted} cat src/a.ts`,
 			`PATH=${planted}; cat src/a.ts`,
+			`env PATH=${planted} rg a src`,
 			"export X=1; cat src/a.ts",
 			"LD_PRELOAD=/tmp/x.so cat src/a.ts",
 			"[[ -v 'a[$(touch src/p.ts)]' ]] && cat src/a.ts",
 		])
 			expect(await attempt("bash", { command }), command).toMatch(/may run a program it does not name/);
-		for (const command of ['f=src/a.ts; cat "$f"', "LC_ALL=C sort src/a.ts", `D=${planted}; ls "$D"`])
+		for (const command of [
+			'f=src/a.ts; cat "$f"',
+			"LC_ALL=C sort src/a.ts",
+			`D=${planted}; ls "$D"`,
+			"env TMPDIR=/tmp/x rg a src",
+		])
 			expect(await attempt("bash", { command }), command).toBeUndefined();
 		expect(fs.existsSync(path.join(cwd, "src/p.ts"))).toBe(false);
 	});

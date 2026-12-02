@@ -1,0 +1,829 @@
+//! The `Store`: the single owner of UI domain state, split into slices, changed only by `reduce`.
+//!
+//! `reduce(&mut Store, Action) -> Vec<Effect>` is synchronous and does no I/O; effects run in `app/effects.rs` and
+//! report back as actions. Components never mutate the store; they read it through `ui::Ctx` and return actions.
+//!
+//! The store may import `text`, `protocol`, `theme` and `keymap`, never `ui` or `app`. What the reducer needs is here:
+//! the editor's data model (`editor/{buffer,history,kill_ring,undo,paste}.rs`), the thinking timings
+//! (`thinking.rs`), the copy and mouse notice texts (`copy_text.rs`) and the session's activity light
+//! (`SessionSlice::light`). The keymap is `src/keymap.rs`.
+
+pub mod action;
+pub mod assets;
+pub mod copy_text;
+pub mod editor;
+pub mod effect;
+pub mod history;
+pub mod overlay;
+pub mod queue;
+pub mod session;
+pub mod status;
+pub mod thinking;
+pub mod transcript;
+pub mod wire;
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Instant;
+
+pub use action::{Action, Outgoing, SubmitKind};
+pub use editor::{EditorAction, EditorMode, EditorSlice};
+pub use effect::Effect;
+pub use overlay::{OverlayAction, OverlayEntry, OverlayKind, OverlaySlice};
+pub use session::{Link, SessionSlice};
+pub use status::StatusSlice;
+pub use transcript::{Cell, CellBody, CellId, NoticeLevel, TranscriptAction, TranscriptSlice};
+
+use crate::keymap::Keymap;
+use crate::protocol::{
+    Appearance, ApplicationCommand, BRIDGE_PROTOCOL_VERSION, ClientFrame, CommandBody, InvokeOp,
+    RpcCommand, SessionStatus,
+};
+
+/// A line the editor sent: put back in the editor when the host refuses it (`refused`, or `ok: false`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Draft {
+    pub text: String,
+}
+
+/// What a pending request was for, so its `response` can be interpreted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Purpose {
+    /// An application command (`action` name).
+    App(&'static str),
+    /// An RPC command (`type` name).
+    Rpc(&'static str),
+    /// A `submit` line (WIRE.md 5.1): `label` names it in notices; `draft` is the editor text to restore on refusal.
+    Submit {
+        label: String,
+        draft: Option<Draft>,
+    },
+    Invoke(InvokeOp),
+    SessionsList,
+    SessionsRemove,
+    SessionsRename,
+    History,
+    AssetRead(String),
+    SettingsList,
+    SettingsSet,
+    ThemesList,
+    ThemeSet,
+    Open,
+    PermissionCycle,
+}
+
+impl Purpose {
+    /// A short label for notices.
+    pub fn label(&self) -> String {
+        match self {
+            Self::App(action) => (*action).to_string(),
+            Self::Rpc(kind) => (*kind).to_string(),
+            Self::Submit { label, .. } => label.clone(),
+            Self::Invoke(op) => format!("{op:?}"),
+            Self::SessionsList | Self::SessionsRemove | Self::SessionsRename => {
+                "sessions".to_string()
+            }
+            Self::History => "history".to_string(),
+            Self::AssetRead(_) => "read".to_string(),
+            Self::SettingsList | Self::SettingsSet => "settings".to_string(),
+            Self::ThemesList | Self::ThemeSet => "theme".to_string(),
+            Self::Open => "open".to_string(),
+            Self::PermissionCycle => "permissions".to_string(),
+        }
+    }
+}
+
+/// Whether a walk of `root` still belongs to this session: the folder the popup resolves paths against, or the
+/// host's folder the session-start build walked (the footer may name another one after it).
+fn files_root_is_current(store: &Store, root: &std::path::Path) -> bool {
+    root == std::path::Path::new(store.session.cwd())
+        || root == std::path::Path::new(&store.session.meta.cwd)
+}
+
+/// How a `submit` line is named in a notice: its command word, else `message`.
+fn submit_label(text: &str) -> String {
+    match text.split_whitespace().next() {
+        Some(word) if word.starts_with('/') || word.starts_with('!') => word.to_string(),
+        _ => "message".to_string(),
+    }
+}
+
+/// Requests waiting for a `response`.
+#[derive(Debug, Clone, Default)]
+pub struct Requests {
+    next: u64,
+    pending: HashMap<String, Purpose>,
+}
+
+impl Requests {
+    /// A fresh request id, registered with its purpose.
+    pub fn issue(&mut self, purpose: Purpose) -> String {
+        self.next += 1;
+        let id = format!("tui-{}", self.next);
+        self.pending.insert(id.clone(), purpose);
+        id
+    }
+
+    /// The purpose of a request, removed.
+    pub fn take(&mut self, id: &str) -> Option<Purpose> {
+        self.pending.remove(id)
+    }
+
+    #[cfg(test)]
+    pub fn pending(&self) -> usize {
+        self.pending.len()
+    }
+
+    /// Forgets every request: the host is gone, no answer will come.
+    pub fn clear(&mut self) {
+        self.pending.clear();
+    }
+
+    /// Forgets the requests `stale` picks: their answers, if any still come, are ignored.
+    pub fn forget(&mut self, stale: impl Fn(&Purpose) -> bool) {
+        self.pending.retain(|_, purpose| !stale(purpose));
+    }
+
+    /// Whether a request with `purpose` still waits for its response (a failed `sessions.list` or
+    /// `sessions.remove` ends the session picker's wait).
+    pub fn has(&self, purpose: &Purpose) -> bool {
+        self.pending.values().any(|pending| pending == purpose)
+    }
+}
+
+/// Client-wide flags.
+#[derive(Debug, Clone)]
+pub struct AppFlags {
+    pub quit: bool,
+    /// `--demo`: no host.
+    pub demo: bool,
+    /// Terminal focus (FocusGained / FocusLost); animations pause without it.
+    pub focused: bool,
+    pub mouse_capture: bool,
+    pub cols: u16,
+    pub rows: u16,
+    /// Bumps when `host.meta.theme` changes; the event loop rebuilds its `Theme` then.
+    pub theme_rev: u64,
+    /// When `keypress-activity` last went out (at most one a second while keys arrive).
+    pub keypress_sent: Option<Instant>,
+    /// A `copy` outcome waits for the last reply's full text (`asset.read`), and how it confirms the copy.
+    pub copy_pending: Option<CopyConfirm>,
+    /// What a finished copy of the last reply says (`Copied last agent message to clipboard · …`), when a typed
+    /// `/copy` started it.
+    pub copy_status: Option<String>,
+    /// What the startup OSC 11 probe found (`hello.terminal.appearance`).
+    pub appearance: Option<crate::protocol::ProbedAppearance>,
+    /// The terminal's colours the probes read (`Action::TerminalColors`): the theme draws terminal-default tokens
+    /// with them, and the host builds its system theme from them (`hello.terminal.colors`,
+    /// `terminal.appearance.colors`).
+    pub terminal_colors: crate::theme::TerminalColors,
+    /// Bumps when `terminal_colors` changed; the event loop rebuilds its `Theme` then (quietly: a host theme that
+    /// does not load was reported for the change that made it).
+    pub colors_rev: u64,
+    /// The process's exit code once `quit` is set: 0, 1 when the terminal went away, 128 plus the signal.
+    pub exit_code: i32,
+    /// Bumps when the host switched to another session (`host.meta.sessionId` changed): the loop drops what it drew for
+    /// the old one (kitty images).
+    pub session_rev: u64,
+}
+
+impl Default for AppFlags {
+    fn default() -> Self {
+        Self {
+            quit: false,
+            demo: false,
+            focused: true,
+            mouse_capture: true,
+            cols: 80,
+            rows: 24,
+            theme_rev: 0,
+            keypress_sent: None,
+            copy_pending: None,
+            copy_status: None,
+            appearance: None,
+            terminal_colors: crate::theme::TerminalColors::default(),
+            colors_rev: 0,
+            exit_code: 0,
+            session_rev: 0,
+        }
+    }
+}
+
+/// The store.
+#[derive(Debug, Clone)]
+pub struct Store {
+    /// The time `reduce` runs at; the event loop sets it before each batch (tests set it directly).
+    pub now: Instant,
+    pub session: SessionSlice,
+    pub transcript: TranscriptSlice,
+    pub editor: EditorSlice,
+    pub overlay: OverlaySlice,
+    pub status: StatusSlice,
+    pub requests: Requests,
+    pub app: AppFlags,
+    /// The resolved keymap: Node defaults plus `host.meta.keybindings`.
+    pub keymap: Arc<Keymap>,
+    /// Where drops are recorded when the host asked for a debug log; records nothing otherwise.
+    pub debug: crate::debug_log::DebugLog,
+}
+
+impl Default for Store {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Store {
+    pub fn new() -> Self {
+        Self {
+            now: Instant::now(),
+            session: SessionSlice::default(),
+            transcript: TranscriptSlice::default(),
+            editor: EditorSlice::default(),
+            overlay: OverlaySlice::default(),
+            status: StatusSlice::default(),
+            requests: Requests::default(),
+            app: AppFlags::default(),
+            keymap: Arc::new(Keymap::defaults()),
+            debug: crate::debug_log::DebugLog::default(),
+        }
+    }
+
+    /// The session id commands are addressed to.
+    pub fn session_id(&self) -> Option<String> {
+        if !self.session.session_id.is_empty() {
+            return Some(self.session.session_id.clone());
+        }
+        self.session
+            .meta
+            .session_id
+            .clone()
+            .filter(|id| !id.is_empty())
+    }
+
+    /// A local notice.
+    pub fn notice(&mut self, level: NoticeLevel, text: impl Into<String>) {
+        self.transcript.push_notice(level, text);
+    }
+
+    /// Builds the frame for `outgoing`, registering its id; `None` (with a notice) when it cannot be sent.
+    pub fn send(&mut self, outgoing: Outgoing) -> Option<Effect> {
+        let frame = match outgoing {
+            Outgoing::App(body) => {
+                let Some(session_id) = self.session_id() else {
+                    self.notice(NoticeLevel::Warning, "Not connected to a session yet");
+                    return None;
+                };
+                let id = self.requests.issue(Purpose::App(command_name(&body)));
+                ClientFrame::App {
+                    id: id.clone(),
+                    command: ApplicationCommand {
+                        id,
+                        session_id,
+                        body,
+                    },
+                }
+            }
+            Outgoing::Rpc(command) => {
+                let id = self.requests.issue(Purpose::Rpc(command.type_name()));
+                ClientFrame::Rpc { id, command }
+            }
+            Outgoing::Submit { text, intent } => ClientFrame::Submit {
+                id: self.requests.issue(Purpose::Submit {
+                    label: submit_label(&text),
+                    draft: None,
+                }),
+                text,
+                intent,
+            },
+            Outgoing::Invoke { op, args } => ClientFrame::Invoke {
+                id: self.requests.issue(Purpose::Invoke(op)),
+                op,
+                args,
+            },
+            Outgoing::SessionsListPicker { picker, scope } => ClientFrame::SessionsList {
+                id: self.requests.issue(Purpose::SessionsList),
+                all: scope == "all",
+                picker: Some(picker),
+                scope: Some(scope),
+                query: None,
+            },
+            Outgoing::SessionsSearch {
+                picker,
+                scope,
+                query,
+            } => ClientFrame::SessionsList {
+                id: self.requests.issue(Purpose::SessionsList),
+                all: scope == "all",
+                picker: Some(picker),
+                scope: Some(scope),
+                query: Some(query),
+            },
+            Outgoing::SessionsRemove { picker, paths } => ClientFrame::SessionsRemove {
+                id: self.requests.issue(Purpose::SessionsRemove),
+                picker,
+                paths,
+            },
+            Outgoing::SessionsRename { picker, path, name } => ClientFrame::SessionsRename {
+                id: self.requests.issue(Purpose::SessionsRename),
+                picker,
+                path,
+                name,
+            },
+            Outgoing::History {
+                before,
+                activity_before,
+                limit,
+            } => {
+                // Cursors the caller left out come from the transcript; the id ties the answer to this window.
+                let id = self.requests.issue(Purpose::History);
+                let (before, activity_before) =
+                    history::prepare(&mut self.transcript, &id, before, activity_before);
+                ClientFrame::History {
+                    id,
+                    before,
+                    activity_before,
+                    limit,
+                }
+            }
+            Outgoing::AssetRead { asset_id } => {
+                // An evicted body that is asked for again is an ordinary request from here on.
+                self.transcript.history.evicted.remove(&asset_id);
+                ClientFrame::AssetRead {
+                    id: self.requests.issue(Purpose::AssetRead(asset_id.clone())),
+                    asset_id,
+                }
+            }
+            Outgoing::SettingsList => ClientFrame::SettingsList {
+                id: self.requests.issue(Purpose::SettingsList),
+                scope: None,
+            },
+            Outgoing::SettingsListAt { scope } => ClientFrame::SettingsList {
+                id: self.requests.issue(Purpose::SettingsList),
+                scope: Some(scope),
+            },
+            Outgoing::SettingsSet { key, value } => ClientFrame::SettingsSet {
+                id: self.requests.issue(Purpose::SettingsSet),
+                key,
+                value,
+                scope: None,
+            },
+            Outgoing::SettingsSetAt { key, value, scope } => ClientFrame::SettingsSet {
+                id: self.requests.issue(Purpose::SettingsSet),
+                key,
+                value,
+                scope: Some(scope),
+            },
+            Outgoing::ThemesList => ClientFrame::ThemesList {
+                id: self.requests.issue(Purpose::ThemesList),
+            },
+            Outgoing::ThemeSet { name, preview } => ClientFrame::ThemeSet {
+                id: self.requests.issue(Purpose::ThemeSet),
+                name,
+                preview,
+                auto: None,
+            },
+            Outgoing::ThemeSetPair { name, pair } => ClientFrame::ThemeSet {
+                id: self.requests.issue(Purpose::ThemeSet),
+                name,
+                preview: false,
+                auto: Some(pair),
+            },
+            Outgoing::Open(target) => {
+                let Some(target) = target.reference(self.session.cwd()) else {
+                    self.notice(NoticeLevel::Warning, "This link cannot be opened");
+                    return None;
+                };
+                ClientFrame::Open {
+                    id: self.requests.issue(Purpose::Open),
+                    target,
+                }
+            }
+            Outgoing::PermissionCycle => ClientFrame::PermissionCycle {
+                id: self.requests.issue(Purpose::PermissionCycle),
+            },
+        };
+        Some(Effect::Send(frame))
+    }
+}
+
+fn command_name(body: &CommandBody) -> &'static str {
+    match body {
+        CommandBody::Abort { .. } => "abort",
+        CommandBody::SetModel { .. } => "setModel",
+        CommandBody::SetThinking { .. } => "setThinking",
+    }
+}
+
+/// Applies one action.
+pub fn reduce(store: &mut Store, action: Action) -> Vec<Effect> {
+    match action {
+        Action::Host(frame) => wire::apply(store, frame),
+        Action::DecodeFailed(error) => wire::decode_failed(store, &error),
+        Action::Connected => {
+            store.session.link = if store.app.demo {
+                Link::Demo
+            } else {
+                Link::Connected
+            };
+            vec![Effect::Send(ClientFrame::Hello {
+                protocol: BRIDGE_PROTOCOL_VERSION,
+                client: "octocode-tui".to_string(),
+                terminal: store
+                    .app
+                    .appearance
+                    .map(|appearance| crate::protocol::HelloTerminal {
+                        appearance,
+                        colors: store.app.terminal_colors.wire(),
+                    }),
+            })]
+        }
+        Action::Disconnected { reason } => {
+            store.notice(
+                NoticeLevel::Warning,
+                format!("Disconnected from Octocode: {reason}"),
+            );
+            store.session.link = Link::Disconnected(reason);
+            store.session.streaming = false;
+            store.status.working = None;
+            // No answer comes any more.
+            store.requests.clear();
+            // The host closed its end (it exits, or it gave up on this client): leave, restoring the terminal and
+            // printing the transcript, before the host's deadline stops the process (`crates/octocode-tui/WIRE.md` 3.9).
+            if store.app.demo {
+                Vec::new()
+            } else {
+                store.app.quit = true;
+                Vec::new()
+            }
+        }
+        Action::Editor(action) => editor::reduce(store, action),
+        Action::Submit(kind) => submit(store, kind),
+        Action::Interrupt => interrupt(store),
+        Action::Send(outgoing) => store.send(outgoing).into_iter().collect(),
+        Action::Overlay(action) => overlay::reduce(store, action),
+        Action::Queue(action) => status::reduce(store, action),
+        Action::Transcript(action) => {
+            let expands = matches!(
+                action,
+                transcript::TranscriptAction::ToggleExpandAll
+                    | transcript::TranscriptAction::ToggleCell(_)
+            );
+            let mut effects = transcript::reduce(store, action);
+            // An expanded cell with a truncated body asks for the rest.
+            if expands {
+                effects.extend(history::expansion_requests(store));
+            }
+            effects
+        }
+        Action::Notice { level, text } => {
+            store.notice(level, text);
+            Vec::new()
+        }
+        Action::FilesIndexed { root, files } => {
+            // A walk of a folder the session has left since (a resume changed the cwd while it ran) is dropped: the
+            // walk the new cwd started brings the index and ends the build.
+            if files_root_is_current(store, &root) {
+                store.session.files = Arc::new(files);
+                store.session.files_status.built(store.now);
+            }
+            Vec::new()
+        }
+        Action::FilesProgress { root, count } => {
+            if files_root_is_current(store, &root) {
+                store.session.files_status.count = count;
+            }
+            Vec::new()
+        }
+        Action::RefreshFiles => {
+            // The popup resolves `@` paths against `session.cwd()`, so that is the folder the index covers.
+            let cwd = store.session.cwd().to_string();
+            if cwd.is_empty() || !crate::files::refresh_due(&store.session.files_status, store.now)
+            {
+                return Vec::new();
+            }
+            store.session.files_status.start();
+            vec![Effect::IndexFiles {
+                root: std::path::PathBuf::from(cwd),
+            }]
+        }
+        Action::Copy(text) => vec![Effect::CopyToClipboard(text)],
+        Action::Copied(result) => {
+            let hint = store
+                .app
+                .mouse_capture
+                .then(|| mouse_notice(store, MouseNotice::SelectionHint));
+            // A selection copy and ctrl+x confirm with a flash; a typed `/copy` and any other copy with a notice.
+            let status = store.app.copy_status.take();
+            if !store.transcript.finish_copy(&result, store.now, hint) {
+                match result {
+                    Ok(()) => match status {
+                        Some(status) => store.notice(NoticeLevel::Info, status),
+                        None => store.notice(NoticeLevel::Success, "Copied to the clipboard"),
+                    },
+                    Err(error) => {
+                        store.notice(NoticeLevel::Error, format!("Clipboard failed: {error}"));
+                    }
+                }
+            }
+            Vec::new()
+        }
+        Action::ExternalEditorDone(result) => {
+            // A dialog that asked for `$EDITOR` (ctrl+g in the editor dialog) takes the result.
+            if overlay::take_external(store, &result) {
+                return Vec::new();
+            }
+            match result {
+                Ok(text) => store
+                    .editor
+                    .set_text(text.strip_suffix('\n').unwrap_or(&text)),
+                Err(error) => store.notice(
+                    NoticeLevel::Error,
+                    format!("External editor failed: {error}"),
+                ),
+            }
+            Vec::new()
+        }
+        Action::OpenExternalEditor => vec![Effect::OpenExternalEditor {
+            text: store.editor.expanded_text(),
+            command: store.session.meta.settings.external_editor.clone(),
+        }],
+        Action::Suspend => vec![Effect::Suspend],
+        Action::Focus(focused) => {
+            store.app.focused = focused;
+            if store.session.link == Link::Connected {
+                vec![Effect::Send(ClientFrame::FocusChanged { focused })]
+            } else {
+                Vec::new()
+            }
+        }
+        Action::TerminalColors(colors) => {
+            let moved = colors != store.app.terminal_colors;
+            store.app.terminal_colors = colors;
+            if moved {
+                store.app.colors_rev += 1;
+            }
+            let next = colors.detected();
+            let Some(known) = store.app.appearance else {
+                // The startup answer: `hello` says it, `unknown` when the terminal did not answer.
+                store.app.appearance = Some(next.into());
+                return Vec::new();
+            };
+            let last = match known {
+                crate::protocol::ProbedAppearance::Dark => Some(Appearance::Dark),
+                crate::protocol::ProbedAppearance::Light => Some(Appearance::Light),
+                crate::protocol::ProbedAppearance::Unknown => None,
+            };
+            // A changed appearance is reported; so are changed colours under the same one (`terminal.appearance`
+            // carries both). An unanswered probe changes nothing.
+            let report = next
+                .filter(|next| Some(*next) != last)
+                .or_else(|| last.filter(|_| moved && colors.wire().is_some()));
+            let Some(appearance) = report else {
+                return Vec::new();
+            };
+            store.app.appearance = Some(Some(appearance).into());
+            if store.session.link == Link::Connected {
+                vec![Effect::Send(ClientFrame::TerminalAppearance {
+                    appearance,
+                    colors: colors.wire(),
+                })]
+            } else {
+                Vec::new()
+            }
+        }
+        Action::TerminalGone => {
+            store.app.exit_code = 1;
+            store.app.quit = true;
+            Vec::new()
+        }
+        Action::Signal(code) => {
+            store.app.exit_code = code;
+            store.app.quit = true;
+            Vec::new()
+        }
+        Action::KeypressActivity => {
+            let due = store.app.keypress_sent.is_none_or(|last| {
+                store.now.saturating_duration_since(last) >= KEYPRESS_ACTIVITY_EVERY
+            });
+            if store.session.link != Link::Connected || !due {
+                return Vec::new();
+            }
+            store.app.keypress_sent = Some(store.now);
+            vec![Effect::Send(ClientFrame::KeypressActivity)]
+        }
+        Action::Resize { cols, rows } => {
+            store.app.cols = cols;
+            store.app.rows = rows;
+            Vec::new()
+        }
+        Action::SetMouseCapture(on) => {
+            store.app.mouse_capture = on;
+            let message = mouse_notice(
+                store,
+                if on {
+                    MouseNotice::On
+                } else {
+                    MouseNotice::Off
+                },
+            );
+            let now = store.now;
+            store
+                .transcript
+                .flash(message, std::time::Duration::from_millis(4_000), now);
+            vec![Effect::SetMouseCapture(on)]
+        }
+        Action::Quit => {
+            store.app.quit = true;
+            Vec::new()
+        }
+    }
+}
+
+/// A notice about the mouse: capture turned on or off, and the hint after a first selection copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MouseNotice {
+    On,
+    Off,
+    SelectionHint,
+}
+
+/// The host's wording of `notice` (`host.settings.interaction.mouseNotices`, from `mouseCaptureMessage` and
+/// `terminalSelectionHint`, which know the terminal program and its selection modifier). A client the host sent no
+/// settings (the demo) words it without the terminal program.
+fn mouse_notice(store: &Store, notice: MouseNotice) -> String {
+    let notices = &store.session.meta.settings.interaction.mouse_notices;
+    let worded = match notice {
+        MouseNotice::On => &notices.on,
+        MouseNotice::Off => &notices.off,
+        MouseNotice::SelectionHint => &notices.selection_hint,
+    };
+    if !worded.is_empty() {
+        return worded.clone();
+    }
+    let keys = store.keymap.keys(crate::keymap::cmd::TOGGLE_MOUSE);
+    let key = keys.first().map(String::as_str);
+    let platform = store.session.meta.platform.as_deref();
+    match notice {
+        MouseNotice::SelectionHint => {
+            crate::store::copy_text::terminal_selection_hint(key, platform, None)
+        }
+        on_off => crate::store::copy_text::mouse_capture_message(
+            on_off == MouseNotice::On,
+            key,
+            platform,
+            None,
+        ),
+    }
+}
+
+/// The least time between two `keypress-activity` frames.
+pub const KEYPRESS_ACTIVITY_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Sends the editor's text as `submit` (WIRE.md 5.1): the host runs the editor's submit order (`!`/`!!` shell lines, the
+/// slash table, held input during compaction, steering or a follow-up while a run streams, a prompt otherwise). The
+/// editor clears at once; a refusal puts the text back. Enter on an empty editor sends the messages a session switch
+/// carried, when there are any.
+fn submit(store: &mut Store, kind: SubmitKind) -> Vec<Effect> {
+    let Some(text) = store.editor.take_submission() else {
+        if store.status.queue_view.enter_sends() {
+            return send_submit(store, String::new(), kind, None);
+        }
+        return Vec::new();
+    };
+    let draft = Draft { text: text.clone() };
+    send_submit(store, text, kind, Some(draft))
+}
+
+/// One `submit` frame; `draft` carries the editor text to restore on refusal.
+fn send_submit(
+    store: &mut Store,
+    text: String,
+    kind: SubmitKind,
+    draft: Option<Draft>,
+) -> Vec<Effect> {
+    let id = store.requests.issue(Purpose::Submit {
+        label: submit_label(&text),
+        draft,
+    });
+    vec![Effect::Send(ClientFrame::Submit {
+        id,
+        text,
+        intent: kind.intent(),
+    })]
+}
+
+/// Puts a refused line back: whole, with its paste markers and undo history, when the editor is still empty; before
+/// what was typed meanwhile otherwise.
+pub fn restore_draft(store: &mut Store, draft: Draft) {
+    if store.editor.is_empty() {
+        editor::reduce(store, EditorAction::RestoreSubmitted(draft.text));
+    } else {
+        editor::reduce(store, EditorAction::PrependText(draft.text));
+    }
+}
+
+/// How a copy of the last reply confirms itself (`handleCopyCommand`): a typed `/copy` with a status line, ctrl+x (and
+/// the menu) with a `Copied …` flash.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyConfirm {
+    Status,
+    Flash,
+}
+
+/// `handleCopyCommand`'s answer when there is nothing to copy.
+const NOTHING_TO_COPY: &str = "No agent messages to copy yet.";
+
+/// The `copy` outcome: the last assistant reply's text, once its full text has arrived (`asset.read`).
+pub fn copy_last_reply(store: &mut Store, confirm: CopyConfirm) -> Vec<Effect> {
+    let reply = store
+        .transcript
+        .visible()
+        .filter_map(Cell::message)
+        .filter(|message| message.role == "assistant")
+        .last()
+        .cloned();
+    let Some(reply) = reply else {
+        store.app.copy_pending = None;
+        store.notice(NoticeLevel::Warning, NOTHING_TO_COPY);
+        return Vec::new();
+    };
+    // A message-level `full` is resolved into the cell until then its blocks are previews.
+    let mut missing = reply.full.as_ref().map(|asset| asset.id.clone());
+    let mut parts = Vec::new();
+    for block in reply.content.iter().flatten() {
+        if let crate::protocol::ContentBlock::Text(text) = block {
+            match &text.full {
+                Some(asset) => match store.transcript.assets.get(&asset.id) {
+                    Some(payload) if payload.encoding == "utf8" => parts.push(payload.data.clone()),
+                    _ if store.transcript.history.unavailable.contains(&asset.id) => {
+                        parts.push(text.text.clone());
+                    }
+                    _ => missing = missing.or_else(|| Some(asset.id.clone())),
+                },
+                None => parts.push(text.text.clone()),
+            }
+        }
+    }
+    let unavailable = missing
+        .as_ref()
+        .is_some_and(|asset| store.transcript.history.unavailable.contains(asset));
+    if let Some(asset_id) = missing.filter(|_| !unavailable) {
+        store.app.copy_pending = Some(confirm);
+        if store.transcript.history.requested.contains(&asset_id) {
+            return Vec::new();
+        }
+        store.transcript.history.requested.insert(asset_id.clone());
+        return store
+            .send(Outgoing::AssetRead { asset_id })
+            .into_iter()
+            .collect();
+    }
+    store.app.copy_pending = None;
+    let text = parts.join("\n");
+    if text.trim().is_empty() {
+        store.notice(NoticeLevel::Warning, NOTHING_TO_COPY);
+        return Vec::new();
+    }
+    let amount = crate::store::copy_text::copied_amount(&text);
+    match confirm {
+        CopyConfirm::Flash => store.transcript.pending_copy = Some(amount),
+        CopyConfirm::Status => {
+            store.app.copy_status =
+                Some(format!("Copied last agent message to clipboard · {amount}"));
+        }
+    }
+    vec![Effect::CopyToClipboard(text)]
+}
+
+/// Stops what runs: the run (contract `abort` with its run id), else compaction, else a retry wait, else a run that has
+/// no id yet because its prompt still prepares (the compaction check, `before_agent_start`: `run.started` comes at the
+/// agent's start), which the session's own Stop ends (`stopActiveWork`), as Esc does in the Node terminal.
+fn interrupt(store: &mut Store) -> Vec<Effect> {
+    if let Some(run_id) = store.session.run_id.clone() {
+        return store
+            .send(Outgoing::App(CommandBody::Abort { run_id }))
+            .into_iter()
+            .collect();
+    }
+    let preparing = matches!(
+        store.session.phase,
+        Some(crate::protocol::Phase::Working(_) | crate::protocol::Phase::Blocked(_))
+    );
+    let outgoing = match store.session.status {
+        SessionStatus::Compacting => Outgoing::Invoke {
+            op: InvokeOp::AbortCompaction,
+            args: Vec::new(),
+        },
+        SessionStatus::Retrying => Outgoing::Rpc(RpcCommand::AbortRetry),
+        _ if preparing => Outgoing::Invoke {
+            op: InvokeOp::StopActiveWork,
+            args: Vec::new(),
+        },
+        _ => return Vec::new(),
+    };
+    store.send(outgoing).into_iter().collect()
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,3 +1,4 @@
+import { resolveModelCapabilities } from "@octocodeai/octocode-ai";
 import {
 	effectiveOutputTokens,
 	resolveCacheRetention,
@@ -8,10 +9,11 @@ import {
 	estimateInstructionPrefixTokens,
 	getCacheWarmingDelayMs,
 	getPromptCacheLifetime,
+	isCacheWarmingRefreshable,
 	isReplayable,
 	lastPromptTokens,
 	idleWarmingLimitMs,
-	MAX_WARMING_AGE_MS,
+	streamingWarmingLimitMs,
 } from "./cache-warmer/economics.ts";
 import { IdleContinuationPool } from "./cache-warmer/idle-pool.ts";
 import type {
@@ -30,6 +32,7 @@ export {
 	getCacheWarmingDelayMs,
 	getPromptCacheLifetime,
 	getPromptCacheTtlMs,
+	isCacheWarmingRefreshable,
 	isReplayable,
 } from "./cache-warmer/economics.ts";
 export { formatCacheWarmingStatus, formatCacheWarmingUsage } from "./cache-warmer/format.ts";
@@ -117,8 +120,11 @@ export class CacheWarmer {
 		};
 	}
 
+	/** Keep the prompt cache entry written by `request` warm while the session manager's session is `sessionId`. */
+	start(request: CacheWarmRequest, sessionId: string): void;
 	/** Keep the prompt cache entry written by `request` warm while `isCurrent` holds. */
-	start(request: CacheWarmRequest, isCurrent: () => boolean): void {
+	start(request: CacheWarmRequest, isCurrent: () => boolean): void;
+	start(request: CacheWarmRequest, isCurrent: (() => boolean) | string): void {
 		// The request that ends an idle gap: the gap joins the pool of q(t) estimates.
 		if (this.finishedAt !== undefined && this.recordGaps) this.idle.record(Date.now() - this.finishedAt);
 		this.finishedAt = undefined;
@@ -126,6 +132,11 @@ export class CacheWarmer {
 		const mode = this.getMode();
 		if (mode === "off") {
 			this.stop("cache warming disabled");
+			return;
+		}
+		// A local runner, or a model that opts out with `promptCache: false`: there is no entry to keep.
+		if (resolveModelCapabilities(request.model, request.options.env).cache.mechanism === "none") {
+			this.stop("model does not cache prompts");
 			return;
 		}
 		if (this.models.getProviderBilling(request.model.provider) === "plan") {
@@ -148,6 +159,10 @@ export class CacheWarmer {
 			);
 			return;
 		}
+		if (!isCacheWarmingRefreshable(lifetime)) {
+			this.stop("12-hour cache tier is not refreshed by reads");
+			return;
+		}
 		const { ttlMs, layered, writeTier: historyWriteTier } = lifetime;
 		const delayMs = getCacheWarmingDelayMs(ttlMs);
 		if (delayMs === undefined) {
@@ -157,7 +172,7 @@ export class CacheWarmer {
 		this.run = {
 			...request,
 			options,
-			isCurrent,
+			isCurrent: typeof isCurrent === "string" ? () => this.sessionManager.getSessionId() === isCurrent : isCurrent,
 			ttlMs,
 			historyWriteTier,
 			instructionTokens: layered ? estimateInstructionPrefixTokens(request.context, request.model, options) : 0,
@@ -220,9 +235,12 @@ export class CacheWarmer {
 		// late refresh is likely a full-price cache write, not a cache warm.
 		run.refreshDeadlineAt = run.nextWarmAt + Math.floor((run.ttlMs - run.delayMs) / 2);
 		if (this.refreshDeadlineMissed(run)) return;
-		const deadline = run.startedAt + (run.phase === "idle" ? idleWarmingLimitMs(run.ttlMs) : MAX_WARMING_AGE_MS);
+		const idle = run.phase === "idle";
+		const deadline = run.startedAt + (idle ? idleWarmingLimitMs(run.ttlMs) : streamingWarmingLimitMs(run.ttlMs));
 		if (run.nextWarmAt > deadline || Date.now() >= deadline) {
-			this.stop(run.phase === "idle" ? "idle safety limit reached" : "one-hour safety limit reached");
+			// The streaming limit is named by its length: one hour, or two lifetimes of a longer entry.
+			const hours = Math.round(streamingWarmingLimitMs(run.ttlMs) / 360_000) / 10;
+			this.stop(idle ? "idle safety limit reached" : `${hours === 1 ? "one" : hours}-hour safety limit reached`);
 			return;
 		}
 		run.timer = setTimeout(() => void this.refresh(run), Math.max(0, run.nextWarmAt - Date.now()));

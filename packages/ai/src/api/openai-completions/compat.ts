@@ -63,6 +63,8 @@ function detectCompat(model: Model<"openai-completions">): ResolvedOpenAIComplet
 		cacheControlFormat,
 		sendSessionAffinityHeaders: cache.sessionAffinity !== undefined,
 		sessionAffinityFormat: cache.sessionAffinity ?? "openai",
+		// `api.openai.com` routes by `prompt_cache_key`; on another host the long-retention rule decides.
+		supportsPromptCacheKey: cache.keyWhenCached,
 		// OpenCode Go streams `reasoning` but expects it back as `reasoning_content`.
 		reasoningReplayField: provider === "opencode-go" ? "reasoning_content" : undefined,
 		toolCallIdMaxLength: quirks.toolCallIdMaxLength,
@@ -118,6 +120,7 @@ export function getCompat(model: Model<"openai-completions">): ResolvedOpenAICom
 		sendSessionAffinityHeaders: model.compat.sendSessionAffinityHeaders ?? detected.sendSessionAffinityHeaders,
 		sessionAffinityFormat: model.compat.sessionAffinityFormat ?? detected.sessionAffinityFormat,
 		supportsLongCacheRetention: model.compat.supportsLongCacheRetention ?? detected.supportsLongCacheRetention,
+		supportsPromptCacheKey: model.compat.supportsPromptCacheKey ?? detected.supportsPromptCacheKey,
 		vllmPriority: model.compat.vllmPriority,
 		// "standard" is an explicit opt-out: it is truthy, so it overrides any auto-detected "moonshot".
 		toolSchemaFlavor: model.compat.toolSchemaFlavor ?? detected.toolSchemaFlavor,

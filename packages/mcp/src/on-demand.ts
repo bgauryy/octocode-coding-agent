@@ -1,7 +1,8 @@
 /**
  * On-demand exposure (`toolExposure: "onDemand"`). Such a tool is registered and callable but left out of the request's
- * tool list: its server's block lists it by name and trigger, and the session declares it the first time it needs it,
- * when the `mcp` tool reads its schema (intent `tools`) or the model calls it (the host's `ToolDefinition.onDemand`).
+ * tool list: its server's block lists it by name and whole description (only the schema waits), and the session
+ * declares it the first time it needs it, when the `mcp` tool reads its schema (intent `tools`) or the model calls it
+ * (the host's `ToolDefinition.onDemand`).
  * The declaration is then an addition after the cached prefix, so the tier applies only where the model's transport
  * adds tools mid-conversation (tool loading mode `changes` or `additions`) and the agent has the `mcp` tool to load
  * with. Everywhere else the tool is `deferred`, as is one the transcript already declares (a resumed or forked session

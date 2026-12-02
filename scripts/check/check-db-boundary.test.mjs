@@ -58,3 +58,16 @@ test("flags agentdb imports other than its API outside agentdb", () => {
 test("ignores unrelated prepare calls", () => {
 	assert.deepEqual(violations([at("core/agent-session/run-loop.ts", "await retry.prepare(message)")]), []);
 });
+
+test("catches dynamic import, createRequire, and non-db SQL exec calls", () => {
+	const bad = [
+		at("coding-agent/src/a.ts", 'const s = createRequire(import.meta.url)("node:sqlite");'),
+		at("coding-agent/src/b.ts", 'const s = await import("node:sqlite");'),
+		at("coding-agent/src/c.ts", 'conn.exec("PRAGMA journal_mode=WAL");'),
+	];
+	assert.deepEqual(
+		violations(bad),
+		bad.map((f) => f.file),
+	);
+	assert.deepEqual(violations([at("coding-agent/src/ok.ts", "/^foo/.exec(line); await ops.exec(cmd, cwd);")]), []);
+});

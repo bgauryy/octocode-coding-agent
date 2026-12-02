@@ -125,7 +125,10 @@ function withoutReasons(value: unknown): unknown {
 export function registerLoopGuard(api: FeatureSetup): Gate {
 	registerRepeatedProseGuard(api);
 	/** Call key and executed outcome of each top-level call of the current message, by tool call id. */
-	const calls = new Map<string, { key?: string; outcome?: string; checked?: boolean }>();
+	const calls = new Map<
+		string,
+		{ rawKey?: string; key?: string; outcome?: string; checked?: boolean; rewritten?: boolean }
+	>();
 	const readHashes = new Map<string, string>();
 	let lastCall: string | undefined;
 	let last: string | undefined;
@@ -166,10 +169,13 @@ export function registerLoopGuard(api: FeatureSetup): Gate {
 		else progressed();
 	});
 	api.bus.on("tool_execution_start", async (event) => {
-		if (!event.parentToolCallId) calls.set(event.toolCallId, { key: loopCallKey(event.toolName, event.args) });
+		if (event.parentToolCallId) return;
+		const rawKey = loopCallKey(event.toolName, event.args);
+		calls.set(event.toolCallId, { rawKey, key: rawKey });
 	});
 	api.bus.on("tool_result", async (event) => {
 		const call = event.parentToolCallId ? undefined : calls.get(event.toolCallId);
+		if (call && event.input !== undefined) call.key = loopCallKey(event.toolName, event.input);
 		if (call && !event.isError) {
 			const unchangedOf = isRecord(event.details) ? event.details.unchangedOf : undefined;
 			if (typeof unchangedOf === "string" && readHashes.has(unchangedOf)) {
@@ -235,16 +241,19 @@ export function registerLoopGuard(api: FeatureSetup): Gate {
 			? { message: { ...message, content: [...message.content, { type: "text" as const, text: note }] } }
 			: undefined;
 	});
-	// The `loop` step: every call that reaches the `tool_call` pipeline passes here first.
+	// The `loop` step: every call that reaches the `tool_call` pipeline passes here first, and again if a hook rewrites it.
 	return async (event, ctx) => {
 		const call = calls.get(event.toolCallId);
-		if (call) call.checked = true;
-		if (event.parentToolCallId || count < counts(ctx).haltAt) return undefined;
-		// The count keys calls by the arguments the model sent; `event.input` is already validated (and maybe coerced).
-		const key = calls.has(event.toolCallId)
-			? calls.get(event.toolCallId)?.key
-			: loopCallKey(event.toolName, event.input);
-		if (key !== lastCall) return undefined;
+		const inputKey = loopCallKey(event.toolName, event.input);
+		if (call) {
+			if (call.checked) call.rewritten = true;
+			call.checked = true;
+			call.key = inputKey;
+		}
+		if (event.parentToolCallId || count < counts(ctx).haltAt || !lastCall) return undefined;
+		// Before any rewrite, a coerced call also matches the raw arguments counted when earlier calls failed validation.
+		const matches = call && !call.rewritten ? inputKey === lastCall || call.rawKey === lastCall : inputKey === lastCall;
+		if (!matches) return undefined;
 		if (event.early) return { defer: true };
 		halted(ctx, event.toolName, count);
 		return { block: true, halt: true, terminate: true, reason: refusal(event.toolName, count) };

@@ -1,6 +1,6 @@
 import type { AgentContext, AgentLoopConfig, AgentMessage, AgentRequestUpdate } from "../types.ts";
 import type { AgentEventSink } from "./events.ts";
-import { inputCommitter } from "./input.ts";
+import { commitInputBatch, inputCommitter } from "./input.ts";
 
 /** The config with the model and thinking level an update replaces; `"off"` clears reasoning. */
 export function withModelUpdate(config: AgentLoopConfig, update: AgentRequestUpdate): AgentLoopConfig {
@@ -47,10 +47,10 @@ export async function prepareProviderRequest(
 		if (!messages.length) break;
 		const batch = { kind: "steer" as const, messages };
 		config.onInputSelected?.(batch);
-		const commit = inputCommitter(context, recorded, emit);
-		const input = await config.prepareInput?.(batch, signal, commit);
-		await commit(input?.messages ?? messages, input?.stop ? signal : undefined);
-		if (input?.stop) return { context, config, update, stop: true };
+		const commit = inputCommitter(context, recorded, emit, config.syncTools);
+		if (await commitInputBatch(batch, [], config, signal, commit)) {
+			return { context, config, update, stop: true };
+		}
 	}
 	return { context, config, update, stop: false };
 }

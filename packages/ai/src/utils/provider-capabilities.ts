@@ -10,6 +10,8 @@ export interface ProviderCapabilities {
 	anthropicBearerAuth: boolean;
 	/** Sends the session id as `x-grok-conv-id`, which xAI uses to route to a cache. */
 	grokConversationHeader: boolean;
+	/** Its streams carry the prompt cache key as `x-opencode-session` (`withOpenCodeSessionHeader`), which OpenCode routes by. */
+	opencodeSessionHeader: boolean;
 	/** Always asks Responses for `reasoning.encrypted_content`, even when no reasoning level is requested. */
 	alwaysIncludeEncryptedReasoning: boolean;
 	/** Accepts an explicit "reasoning off" effort on the Responses API. */
@@ -24,6 +26,7 @@ const DEFAULT_CAPABILITIES: ProviderCapabilities = {
 	copilotDynamicHeaders: false,
 	anthropicBearerAuth: false,
 	grokConversationHeader: false,
+	opencodeSessionHeader: false,
 	alwaysIncludeEncryptedReasoning: false,
 	acceptsReasoningOff: true,
 	claudeEffortLimits: false,
@@ -39,8 +42,8 @@ const PROVIDER_CAPABILITIES: Readonly<Record<string, Partial<ProviderCapabilitie
 	},
 	xai: { grokConversationHeader: true, alwaysIncludeEncryptedReasoning: true },
 	anthropic: { claudeEffortLimits: true },
-	opencode: { claudeEffortLimits: true },
-	"opencode-go": { claudeEffortLimits: true },
+	opencode: { claudeEffortLimits: true, opencodeSessionHeader: true },
+	"opencode-go": { claudeEffortLimits: true, opencodeSessionHeader: true },
 	cerebras: { bodylessContextOverflow: true },
 };
 

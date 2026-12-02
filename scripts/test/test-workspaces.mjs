@@ -29,5 +29,6 @@ const workspaces = discovery.output
 const args = process.argv.slice(2);
 process.exitCode = await runTestSuites([
 	{ label: "scripts", args: ["run", "test:scripts", ...args] },
+	{ label: "rust", args: ["run", "test:rust"] },
 	...workspaces.map(({ name }) => ({ label: name, args: ["workspace", name, "run", "test", ...args] })),
 ]);

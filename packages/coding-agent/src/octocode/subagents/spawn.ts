@@ -120,6 +120,9 @@ export async function spawnAgent(
 				hooks: params.hooks ?? resumed?.child.hooks,
 				apps: params.apps,
 				taskServers,
+				parentId: joined.parentId,
+				parentWaits: params.background !== true,
+				relay: ctx.hasUI,
 			}),
 	);
 	const slot = { held: false, lane: slotLane };
@@ -288,6 +291,8 @@ export async function spawnAgent(
 							cwd,
 							profile: run.profile,
 							identity: run.identity,
+							model: run.model,
+							modelRegistry: ctx.modelRegistry,
 							signal: runSignal,
 							onProgress: progress,
 							onSpawn,

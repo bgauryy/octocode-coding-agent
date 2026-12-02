@@ -3,9 +3,7 @@ import type { JsonObject, Message, Model, ToolResultMessage, Usage } from "@octo
 import { createEmptyUsage } from "@octocodeai/octocode-ai/utils/assistant-message";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import type { ExternalReply } from "@octocodeai/octocode-contracts/external";
-import { AcpBackend, type AcpTurnUpdate } from "../../../../acp/src/client/client.ts";
-import type { AcpImage } from "../../../../acp/src/client/session-config.ts";
-import { authRequiredIn } from "../../../../acp/src/client/auth.ts";
+import { AcpBackend, type AcpImage, type AcpTurnUpdate, authRequiredIn } from "../../../../acp/src/host.ts";
 import {
 	type CallToolResult,
 	type ServedCall,

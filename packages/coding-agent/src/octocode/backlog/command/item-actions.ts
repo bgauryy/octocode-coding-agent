@@ -3,7 +3,7 @@ import type { FeatureSetup, CommandContext } from "../../../core/features/index.
 import { USER_AUTHOR } from "../../../../../db/src/api.ts";
 import { sanitizeTerminalText } from "@octocodeai/octocode-common/sanitize";
 import { refuse, say, type Subcommand } from "../../shared/commands.ts";
-import { showCommandPage } from "../../shared/page.ts";
+import { drawsPages, showCommandPage } from "../../shared/page.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { delegatePrompt, doItPrompt } from "../actions.ts";
 import { type Backlog, type BacklogOptions, userActor } from "../context.ts";
@@ -323,20 +323,19 @@ export function createItemActions(api: FeatureSetup, deps: CommandDeps) {
 			},
 		];
 		const labels = choices.map(({ label }) => label);
-		const choice =
-			ctx.mode === "tui"
-				? (
-						await showCommandPage(ctx.ui, {
-							title: `${item.ref} ${sanitizeTerminalText(item.title)}`,
-							facts: [
-								{ label: "State", value: item.state },
-								{ label: "Priority", value: priorityName(item.priority) },
-							],
-							sections: [{ heading: "Actions", rows: labels.map((name) => ({ id: name, name })) }],
-							nested: true,
-						})
-					)?.id
-				: await ctx.ui.select(itemLine(item, backlog.session), labels);
+		const choice = drawsPages(ctx)
+			? (
+					await showCommandPage(ctx.ui, {
+						title: `${item.ref} ${sanitizeTerminalText(item.title)}`,
+						facts: [
+							{ label: "State", value: item.state },
+							{ label: "Priority", value: priorityName(item.priority) },
+						],
+						sections: [{ heading: "Actions", rows: labels.map((name) => ({ id: name, name })) }],
+						nested: true,
+					})
+				)?.id
+			: await ctx.ui.select(itemLine(item, backlog.session), labels);
 		return (await choices.find(({ label }) => label === choice)?.run()) === true;
 	};
 	return { apply, handOff, move, closeItem, add, actions, tasks };

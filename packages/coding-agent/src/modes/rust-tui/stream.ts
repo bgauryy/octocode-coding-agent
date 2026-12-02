@@ -1,0 +1,77 @@
+/**
+ * The application stream the bridge forwards (`crates/octocode-tui/WIRE.md` §3, §4.1): one connection on the bound
+ * session, opened with the terminal's origin, a snapshot first, then every frame verbatim. An application `resync` is
+ * forwarded and the connection reopens from a snapshot: the client, like `ApplicationStream`, forgets its cursor on a
+ * resync and accepts nothing but a snapshot after it (a `resumed` would only ask for another resync).
+ */
+
+import type { ApplicationConnection, ApplicationFrame } from "@octocodeai/octocode-contracts";
+import type { AgentSession } from "../../core/agent-session.ts";
+import { getApplicationPort } from "../../core/application/index.ts";
+
+interface StreamPorts {
+	/** Writes one frame to the client and resolves once the client has room for the next; throws once it has gone. */
+	write(frame: ApplicationFrame): Promise<void>;
+	session(): AgentSession;
+	/** Nothing more reaches the client. */
+	closed(): boolean;
+	run(work: () => Promise<void>): void;
+	/** The connection reopened after the stream's own resync: what the client takes after a snapshot goes out again. */
+	resynced(): void;
+}
+
+export class ClientStream {
+	private connection: ApplicationConnection | undefined;
+	private generation = 0;
+	private readonly ports: StreamPorts;
+
+	constructor(ports: StreamPorts) {
+		this.ports = ports;
+	}
+
+	/** The open connection; absent only while a rebind swaps it. */
+	get current(): ApplicationConnection | undefined {
+		return this.connection;
+	}
+
+	/** Opens the connection and forwards its frames; resolves once the first went out (or the stream ended). */
+	connect(): Promise<void> {
+		this.close();
+		if (this.ports.closed()) return Promise.resolve();
+		const generation = this.generation;
+		const opened = Promise.withResolvers<void>();
+		const session = this.ports.session();
+		const connection = getApplicationPort(session).connect({ sessionId: session.sessionId, origin: "terminal" });
+		this.connection = connection;
+		this.ports.run(async () => {
+			try {
+				for await (const frame of connection) {
+					if (generation !== this.generation || this.ports.closed()) break;
+					await this.ports.write(frame);
+					opened.resolve();
+					if (frame.type === "resync") {
+						if (generation === this.generation) this.resync();
+						break;
+					}
+				}
+			} finally {
+				opened.resolve();
+			}
+		});
+		return opened.promise;
+	}
+
+	/** The stream said the client's cursor is no good: reopen from a snapshot. */
+	private resync(): void {
+		this.ports.run(async () => {
+			await this.connect();
+			this.ports.resynced();
+		});
+	}
+
+	close(): void {
+		this.generation++;
+		this.connection?.close();
+		this.connection = undefined;
+	}
+}

@@ -20,6 +20,8 @@ import type { NativeFeatureSet } from "../core/resource-loader/types.ts";
 import type { SkillResourceSnapshot } from "../core/skill-resource-snapshot.ts";
 import { collectSettingsDiagnostics } from "../core/settings-diagnostics.ts";
 import { SettingsManager } from "../core/settings-manager.ts";
+import type { ModelRuntime } from "../core/model-runtime.ts";
+import type { DefaultResourceLoaderOptions } from "../core/resource-loader.ts";
 import { isLocalPath } from "@octocodeai/octocode-common/paths";
 import { setPlanStartup } from "../octocode/plan/startup.ts";
 import { recordOperatorLimits } from "../octocode/subagents/process/operator-limits.ts";
@@ -48,12 +50,21 @@ export interface CliRuntimeFactoryOptions {
 	skillResourceSnapshot: SkillResourceSnapshot | undefined;
 	/** The native feature set every runtime registers; a CLI session never runs without it. */
 	nativeFeatures: NativeFeatureSet;
+	/**
+	 * A session a host runs inside its own process (the run host of a Rust-driven subagent): it shares the host's model
+	 * runtime, may add resource loader options, and leaves the process-wide start flags alone (`--plan`).
+	 */
+	embedded?: {
+		modelRuntime?: ModelRuntime;
+		resourceLoaderOptions?: Omit<DefaultResourceLoaderOptions, "cwd" | "agentDir" | "settingsManager">;
+	};
 }
 
 /** Create the factory that builds each CLI runtime, initially and after session switches. */
 export function createCliRuntimeFactory(options: CliRuntimeFactoryOptions): CreateAgentSessionRuntimeFactory {
 	const { parsed, cwd, folderTrust, requireTrust, getAppMode, acpWorker, skillResourceSnapshot, nativeFeatures } =
 		options;
+	const { embedded } = options;
 	// Without the native set a session would run with no permission checks or native tools: refuse to build one.
 	if (!nativeFeatures) throw new Error("createCliRuntimeFactory needs the native feature set (nativeFeatures).");
 
@@ -61,7 +72,7 @@ export function createCliRuntimeFactory(options: CliRuntimeFactoryOptions): Crea
 	const resolvedPromptTemplatePaths = resolveCliPaths(cwd, parsed.promptTemplates);
 	const resolvedThemePaths = resolveCliPaths(cwd, parsed.themes);
 	recordOperatorLimits(parsed);
-	setPlanStartup(parsed.plan === true);
+	if (!embedded) setPlanStartup(parsed.plan === true);
 	// The runtime that receives these services releases them when it replaces or disposes them; a creation that fails
 	// after building them releases them here.
 	return async ({ cwd, agentDir, sessionManager, sessionStartEvent }) => {
@@ -83,9 +94,11 @@ export function createCliRuntimeFactory(options: CliRuntimeFactoryOptions): Crea
 			cwd,
 			agentDir,
 			settingsManager: runtimeSettingsManager,
+			modelRuntime: embedded?.modelRuntime,
 			modelRuntimeSignal: loading.signal,
 			unattended,
 			resourceLoaderOptions: {
+				...embedded?.resourceLoaderOptions,
 				skillResourceSnapshot,
 				nativeFeatures,
 				additionalSkillPaths: resolvedSkillPaths,

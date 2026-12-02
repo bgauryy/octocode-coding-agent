@@ -1,4 +1,5 @@
 import { Type, type Static } from "typebox";
+import { u64 } from "./integer-bounds.ts";
 import { StringEnum } from "./schema.ts";
 
 /**
@@ -62,6 +63,14 @@ export const ApplicationModelSchema = Type.Object({
 });
 export type ApplicationModel = Static<typeof ApplicationModelSchema>;
 
+/**
+ * What a model picker marks on a row: the startup default (`ApplicationStartupModel`), a model the catalog added
+ * since this release (`models.dev`), or one the catalog lists as deprecated.
+ */
+export const APPLICATION_MODEL_BADGES = ["default", "new", "deprecated"] as const;
+export const ApplicationModelBadgeSchema = StringEnum(APPLICATION_MODEL_BADGES);
+export type ApplicationModelBadge = Static<typeof ApplicationModelBadgeSchema>;
+
 /** One model `setModel` accepts, for a picker. */
 export const ApplicationModelOptionSchema = Type.Object({
 	provider: Type.String({ minLength: 1, maxLength: 128 }),
@@ -72,11 +81,25 @@ export const ApplicationModelOptionSchema = Type.Object({
 	cost: Type.Optional(Type.Object({ input: Type.Number({ minimum: 0 }), output: Type.Number({ minimum: 0 }) })),
 	/** The model can think (its levels are known once it is selected). */
 	reasoning: Type.Optional(Type.Boolean()),
-	contextWindow: Type.Optional(Type.Integer({ minimum: 0 })),
+	contextWindow: Type.Optional(u64()),
 	kind: Type.Optional(ApplicationProviderKindSchema),
+	/** What a picker marks on the row; absent when none applies. */
+	badges: Type.Optional(Type.Array(ApplicationModelBadgeSchema, { maxItems: APPLICATION_MODEL_BADGES.length })),
 });
 export type ApplicationModelOption = Static<typeof ApplicationModelOptionSchema>;
 const ModelOptionsSchema = Type.Array(ApplicationModelOptionSchema, { maxItems: 2000 });
+
+/**
+ * The model a new chat starts with and which settings decide it: `run` when this process's options override the
+ * files, else `project` when this folder's settings name one, else `global`. A `provider` without an `id` starts with
+ * that provider's automatic model; neither starts with the automatic choice.
+ */
+export const ApplicationStartupModelSchema = Type.Object({
+	source: StringEnum(["global", "project", "run"] as const),
+	provider: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+	id: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
+});
+export type ApplicationStartupModel = Static<typeof ApplicationStartupModelSchema>;
 
 /** The session's spend so far, money apart from plan estimates (US dollars). */
 export const ApplicationUsageSchema = Type.Object({
@@ -85,13 +108,13 @@ export const ApplicationUsageSchema = Type.Object({
 	/** Replies a plan paid for, at list price: an estimate, not money. */
 	planEstimate: Type.Number({ minimum: 0 }),
 	/** Replies that spent tokens on a model without pricing; neither sum includes them. */
-	unpriced: Type.Integer({ minimum: 0 }),
+	unpriced: u64(),
 	/** How full the context window is, in percent, when the host knows. */
 	contextPercent: Type.Optional(Type.Number({ minimum: 0 })),
 	/** The window `contextPercent` is of, in tokens: what `/context` and the footer measure against. */
-	contextWindow: Type.Optional(Type.Integer({ minimum: 0 })),
+	contextWindow: Type.Optional(u64()),
 	/** Where Octocode compacts automatically, in tokens; the footer's gauge turns red at 80 % of it. */
-	compactAt: Type.Optional(Type.Integer({ minimum: 0 })),
+	compactAt: Type.Optional(u64()),
 });
 export type ApplicationUsage = Static<typeof ApplicationUsageSchema>;
 
@@ -153,6 +176,8 @@ export const SessionQuotaEventSchema = Type.Object({ type: Type.Literal("session
 export const SessionModelsEventSchema = Type.Object({
 	type: Type.Literal("session.models"),
 	models: ModelOptionsSchema,
+	/** The startup default as it is now; absent for a session without settings. */
+	startupModel: Type.Optional(ApplicationStartupModelSchema),
 });
 
 /** Snapshot fields of this module; each is absent until the host publishes it. */
@@ -160,6 +185,7 @@ export const applicationModelSnapshotFields = {
 	usage: Type.Optional(ApplicationUsageSchema),
 	quota: Type.Optional(QuotaSchema),
 	models: Type.Optional(ModelOptionsSchema),
+	startupModel: Type.Optional(ApplicationStartupModelSchema),
 };
 
 /**

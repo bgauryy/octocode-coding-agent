@@ -130,14 +130,23 @@ export function registerToolGates(
 			(await desktopRefusal(event.toolName, event.input));
 		return reason ? { block: true, reason } : undefined;
 	};
-	// An ask of the git-state step is no invariant: only its refusals stop a rewritten command here.
 	const blocking = (verdict: GateVerdict | undefined) => (verdict?.block ? verdict : undefined);
-	// The invariants again for a command a hook rewrote.
-	const invariants: Gate = async (event, ctx) =>
-		planning?.gate(event) ??
-		blocking(await gitState?.(event, ctx)) ??
-		blocking(await reservation(event, ctx)) ??
-		metadata(event, ctx);
+	// The invariants again for a command a hook rewrote; a git-state ask is carried forward when nothing blocks.
+	const invariants: Gate = async (event, ctx) => {
+		const planned = planning?.gate(event);
+		if (planned) return planned;
+		const git = await gitState?.(event, ctx);
+		if (git?.block) return git;
+		const reserved = blocking(await reservation(event, ctx)) ?? (await metadata(event, ctx));
+		if (reserved) return reserved;
+		return git?.ask
+			? {
+					ask: typeof git.ask === "string" ? git.ask : "Confirm git state change",
+					...(git.askReason ? { askReason: git.askReason } : {}),
+					...(git.askGrant ? { askGrant: git.askGrant } : {}),
+				}
+			: undefined;
+	};
 	// An early call's audit entries, by call id: written when it ends, dropped when it is discarded.
 	const parked = new Map<string, Array<() => void>>();
 	const permissionStep: Gate = (event, ctx, prior) =>

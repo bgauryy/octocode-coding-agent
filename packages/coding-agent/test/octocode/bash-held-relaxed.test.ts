@@ -13,10 +13,13 @@ const RUNS = [
 	"rg foo *.ts",
 	"rg foo $(git ls-files)",
 	"rg foo $(git ls-files src) | head -3",
-	"env HOME=/tmp/x node script.js",
-	"HOME=/tmp/x node script.js",
+	// HOME and TMPDIR only move where a program that loads nothing from there keeps its files.
+	"env HOME=/tmp/x cat a > b.txt",
+	"HOME=/tmp/x cat a > b.txt",
 	"env TMPDIR=/tmp/x rg foo .",
-	"env FOO=1 node script.js",
+	"env FOO=1 cat a > b.txt",
+	"env -i rg foo .",
+	"rg -P pattern src",
 ];
 const REFUSED = [
 	// A computed word may become an option that writes or runs a program.
@@ -25,8 +28,19 @@ const REFUSED = [
 	"env HOME=/tmp/x git fetch",
 	"HOME=/tmp/x yarn install",
 	// The assignments that swap which program runs stay refused, whatever the command.
+	"env PATH=/tmp/x cat a > b.txt",
 	"env PATH=/tmp/x node script.js",
+	// After `env` the assignment is a plain argument word to the parse: it still swaps the program that runs.
+	"env PATH=/tmp/x rg foo .",
+	"env PATH=/tmp/x node -e '1'",
+	// `env -P altpath` replaces the PATH the program is found on.
+	"env -P /tmp/x rg foo .",
+	"env -P/tmp/x rg foo .",
 	"env LD_PRELOAD=/tmp/x.so node script.js",
+	// A script's writes are not in the line: unconfined, it stays refused whatever is set before it.
+	"env HOME=/tmp/x node script.js",
+	"HOME=/tmp/x node script.js",
+	"env FOO=1 node script.js",
 	// A writing command is judged by the command, not by the wrapper.
 	"env HOME=/tmp/x sed -i s/a/b/ src/a.ts",
 	"env HOME=/tmp/x tee src/a.ts",
@@ -78,6 +92,9 @@ describe("the reservation gate while a peer holds src/a.ts", () => {
 	});
 
 	it.each(REFUSED)("refuses %j", async (command) => {
-		expect(await (await peer()).gate(command)).toMatchObject({ block: true });
+		const refused = await (await peer()).gate(command);
+		expect(refused).toMatchObject({ block: true });
+		// No refusal points at a script file to run: running one is itself refused while a peer holds a reservation.
+		expect(refused?.reason).not.toContain("agent/temp");
 	});
 });

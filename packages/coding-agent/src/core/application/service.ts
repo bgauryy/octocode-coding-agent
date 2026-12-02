@@ -21,18 +21,18 @@ import {
 } from "@octocodeai/octocode-contracts";
 import type { AgentSessionEvent } from "../agent-session/types.ts";
 import { type ApplicationOperations, type ApplicationSession, invokeOperation } from "./session-port.ts";
-import { acceptApplicationCommand, type RecordingCommand } from "./service/accept.ts";
+import { acceptApplicationCommand, type CommandOrigin, type RecordingCommand } from "./service/accept.ts";
 import { ApplicationTranscript } from "./transcript.ts";
 import { applicationSnapshot } from "./snapshot.ts";
 import { contentUnavailableError, projectSessionEvent, SessionStatusTracker } from "./service/lifecycle.ts";
 import { applicationModel } from "./service/model.ts";
 import { SessionFacts } from "./service/facts.ts";
+import { SessionSync } from "./service/session-sync.ts";
 import { acceptApplicationEvent, createApplicationState, initialApplicationState } from "./state.ts";
 import { readOnlyApplicationState } from "./service/state-source.ts";
 import { ApplicationActivities } from "./service/activities.ts";
 import { ApplicationDelivery, type ListenerErrorHandler, type NativeListener } from "./service/delivery.ts";
 import { ContextSource } from "./service/context-source.ts";
-import { cloneDisplay } from "./normalize.ts";
 import { getWarningRegistry } from "./warnings.ts";
 import { ApplicationFrameStream } from "./service/stream.ts";
 import type { StreamHint } from "./service/wire.ts";
@@ -92,6 +92,21 @@ export class ApplicationService implements LocalApplicationPort<AgentSessionEven
 	private following = false;
 	private readonly stream = new ApplicationFrameStream(() => this.currentSession);
 	private disposed = false;
+	private readonly sync = new SessionSync({
+		session: () => this.session,
+		state: this.state,
+		transcript: this.transcript,
+		activities: this.activities,
+		source: this.source,
+		facts: this.facts,
+		stream: this.stream,
+		following: () => this.following,
+		disposed: () => this.disposed,
+		project: (event) => this.project(event),
+		publish: (event) => void this.publish(event),
+		safely: (work) => this.safely(work),
+		syncFacts: () => this.syncFacts(),
+	});
 
 	private readonly session: ApplicationSession;
 	private readonly onDispose?: (service: ApplicationService) => void;
@@ -135,10 +150,10 @@ export class ApplicationService implements LocalApplicationPort<AgentSessionEven
 				if (this.following || this.disposed) return;
 				this.checkSession();
 				this.source.reset(this.session);
-				this.seedActivities();
+				this.sync.seedActivities();
 				if (this.session.isStreaming && !this.state.getState().runId)
 					this.state.setState({ runId: randomUUID(), streaming: true });
-				this.hydrate(true);
+				this.sync.hydrate(true);
 				this.following = true;
 				this.syncFacts();
 			});
@@ -153,26 +168,6 @@ export class ApplicationService implements LocalApplicationPort<AgentSessionEven
 			}),
 		);
 	}
-	private hydrate(initial = false): void {
-		this.transcript.batch(() => {
-			for (const message of this.session.messages ?? []) {
-				if (this.disposed) break;
-				this.safely(() =>
-					initial
-						? this.project({ type: "message_end", message })
-						: this.transcript.message({ type: "message_end", message }, () => {}),
-				);
-			}
-		});
-	}
-	private seedActivities(): void {
-		this.activities.batch(() => {
-			for (const entry of this.session.sessionManager?.getBranch() ?? [])
-				this.safely(() => {
-					this.activities.entry(entry);
-				});
-		});
-	}
 	private safely(work: () => void): void {
 		try {
 			work();
@@ -180,55 +175,9 @@ export class ApplicationService implements LocalApplicationPort<AgentSessionEven
 			this.publish(contentUnavailableError(error));
 		}
 	}
+	/** Catches the projection up with the session (`SessionSync.check`). */
 	private checkSession(): void {
-		const changedSession = this.currentSession !== this.session.sessionId;
-		if (!this.following) {
-			// Nothing is projected before the first observer: a new session only drops what the last one published.
-			if (changedSession) this.forgetSession();
-			return;
-		}
-		const unseen = changedSession ? undefined : this.source.adopt(this.session, this.transcript);
-		if (unseen) {
-			// The context grew by messages nothing announced (a boundary draft): show them without rebuilding the rest.
-			for (const message of unseen)
-				this.safely(() => this.transcript.message({ type: "message_end", message }, this.publish.bind(this)));
-			return;
-		}
-		this.state.setState({ sessionId: this.session.sessionId, model: applicationModel(this.session) });
-		if (changedSession) {
-			this.state.setState({ usage: undefined, quota: undefined, models: undefined });
-			this.facts.reset();
-		}
-		this.source.reset(this.session);
-		this.stream.restart(true);
-		this.transcript.clear();
-		this.activities.clear();
-		this.state.setState(
-			changedSession
-				? { ...initialApplicationState(this.session.sessionId), revision: this.state.getState().revision }
-				: { errors: [] },
-		);
-		this.stream.resync("session-changed");
-		this.hydrate();
-		this.seedActivities();
-		this.publish({
-			type: "session.reset",
-			...this.transcript.window(),
-			...this.activities.window(),
-			errors: cloneDisplay(this.state.getState().errors),
-		});
-		this.syncFacts();
-	}
-	/** Before the first observer: the published domain events and notices of the session that ended are dropped. */
-	private forgetSession(): void {
-		this.stream.restart(true);
-		this.activities.clear();
-		this.facts.reset();
-		this.state.setState({
-			...initialApplicationState(this.session.sessionId),
-			revision: this.state.getState().revision,
-			model: applicationModel(this.session),
-		});
+		this.sync.check();
 	}
 	/** Publish changed facts (model, spend, quota, models) while a listener or view follows them; else the check waits. */
 	private syncFacts(event?: AgentSessionEvent): void {
@@ -287,7 +236,7 @@ export class ApplicationService implements LocalApplicationPort<AgentSessionEven
 		this.catchUpFacts();
 		return this.delivery.subscribeState(listener, onError);
 	}
-	connect(options: { sessionId?: string; cursor?: ApplicationCursor } = {}): ApplicationConnection {
+	connect(options: { sessionId?: string; cursor?: ApplicationCursor } & CommandOrigin = {}): ApplicationConnection {
 		this.attach();
 		this.delivery.run(() => this.checkSession());
 		this.catchUpFacts();
@@ -297,7 +246,7 @@ export class ApplicationService implements LocalApplicationPort<AgentSessionEven
 			cursor: options.cursor,
 			snapshot: () => this.snapshot(),
 			isCurrentSession: () => this.sessionId === boundSession,
-			execute: (command) => this.execute(command),
+			execute: (command) => this.execute(command, { origin: options.origin }),
 		});
 	}
 	/** The same semantic events consumed by remote interfaces, delivered synchronously for terminal rendering. */
@@ -342,11 +291,42 @@ export class ApplicationService implements LocalApplicationPort<AgentSessionEven
 	}
 	invoke<K extends Method>(operation: K, ...args: Args<K>): Result<K> {
 		if (this.disposed) throw new Error("Application service is closed");
+		if (operation === "runUserBash")
+			return this.runUserBash(...(args as unknown as Args<"runUserBash">)) as unknown as Result<K>;
 		return invokeOperation(this.session, operation, args);
 	}
-	async execute(command: ApplicationCommand): Promise<ApplicationReceipt> {
+	/**
+	 * A user `!` command: while it runs, its live output names the command, so a view draws the command's card from the
+	 * moment it starts (`onStart`, as the Node terminal shows it) until the command ends; a streaming run records the
+	 * result only when the run ends.
+	 */
+	private runUserBash(...[command, options = {}]: Args<"runUserBash">): Result<"runUserBash"> {
+		const id = options.id ?? randomUUID();
+		this.activities.shellStarted(id, command, options.excludeFromContext === true);
+		const onStart = (): void => {
+			options.onStart?.();
+			this.publishShell(() => this.activities.project({ type: "bash_execution_update", id, delta: "" }));
+		};
+		const running = invokeOperation(this.session, "runUserBash", [command, { ...options, id, onStart }]);
+		void running.then(
+			(result) => this.publishShell(() => this.activities.shellEnded(id, result)),
+			() => this.publishShell(() => this.activities.shellEnded(id)),
+		);
+		return running;
+	}
+	/** Publishes the user command activity `change` makes; nothing once the service closed. */
+	private publishShell(change: () => ReturnType<ApplicationActivities["shellEnded"]>): void {
+		if (this.disposed) return;
+		this.delivery.run(() => {
+			const activity = change();
+			if (activity) this.publish({ type: "session.activity", activity });
+		});
+	}
+	/** A connection's or caller's `origin` decides the command's authority (`CommandOrigin`). */
+	async execute(command: ApplicationCommand, options: CommandOrigin = {}): Promise<ApplicationReceipt> {
 		this.attach();
 		return acceptApplicationCommand(command, {
+			origin: options.origin,
 			state: this.state,
 			assets: this.transcript.assets,
 			session: this.session,

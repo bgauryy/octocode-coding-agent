@@ -104,7 +104,7 @@ describe("toolHeader", () => {
 		expect(rendered(toolHeader(theme, row(), "Bash", "ls"))).toBe("○ Bash(ls)");
 	});
 
-	it("draws each phase as its light: grey, yellow, green while running, quiet when done, red", () => {
+	it("draws each phase as its light: grey, yellow, green while running and when done, red", () => {
 		vi.useFakeTimers();
 		const mark = (context: ReturnType<typeof row>, options?: { state: "waiting" }) =>
 			// ⏺ means running only: each settled phase draws its own circle (○ ◐ ◉ ⊗ ⊘), in its colour.
@@ -114,8 +114,8 @@ describe("toolHeader", () => {
 			expect(mark(row({ executionStarted: true, toolCallId: "call-phase" }))?.[1]).toBe("warning");
 			void timed(async (_id: string) => ({ content: [] }))("call-phase");
 			const running = rendered(toolHeader(tagged, row({ executionStarted: true }), "Bash", "ls"));
-			// Contract change (user request): a tool row is grey while it runs, green once its result returned, red on error.
-			expect(running).toMatch(new RegExp(`^<muted>${STILL_RUN} `));
+			// A tool row draws the shared state light: green while it runs and once its result returned, red on error.
+			expect(running).toMatch(new RegExp(`^<success>${STILL_RUN} `));
 			const done = rendered(
 				toolHeader(tagged, row({ executionStarted: true, isPartial: false, durationMs: 1_500 }), "Bash", "ls"),
 			);
@@ -655,7 +655,8 @@ describe("interrupted rows and expandable prefaces", () => {
 		const context = { isPartial: false, isError: true, executionStarted: true, state, invalidate };
 		expect(rendered(toolHeader(colored, context, "Bash", "sleep 9") as never)).toContain("<error>⊗");
 		const body = rendered(resultBlock(colored, context, { summary: "Operation aborted" }));
-		expect(body).toContain("<warning>Operation aborted");
+		// An interrupted row's text takes the stopped tone (`STATE_COLOR.stopped`), without the Error prefix.
+		expect(body).toContain("<error>Operation aborted");
 		expect(body).not.toContain("Error:");
 		await Promise.resolve();
 		expect(invalidate).toHaveBeenCalledTimes(1);
@@ -672,7 +673,7 @@ describe("interrupted rows and expandable prefaces", () => {
 		const state: ToolRow = {};
 		const context = { isPartial: false, isError: true, executionStarted: true, state, invalidate: vi.fn() };
 		const body = rendered(resultBlock(colored, context, { summary: "Not run: the model response failed" }));
-		expect(body).toContain("<warning>Not run: the model response failed");
+		expect(body).toContain("<error>Not run: the model response failed");
 		expect(body).not.toContain("Error:");
 		await Promise.resolve();
 		expect(rendered(toolHeader(colored, context, "Bash", "ls") as never)).toContain("<error>⊘");
@@ -789,14 +790,14 @@ describe("tool row motion", () => {
 		expect(rendered(toolHeader(theme, context, "Bash", "ls"))).toBe("◐ Bash(ls) · waiting");
 	});
 
-	it("shows a row that waits for its checks or approval as a still yellow light, then the grey running light when its run begins", () => {
+	it("shows a row that waits for its checks or approval as a still yellow light, then the green running light when its run begins", () => {
 		vi.useFakeTimers();
 		const context = row({ executionStarted: true, toolCallId: "call-breathe" });
 		expect(rendered(toolHeader(tagged, context, "Bash", "ls"))).toContain("<warning>◐");
 		void timed(async (_id: string) => ({ content: [] }))("call-breathe");
-		// A running tool light is grey and still: the row draws no spinner frame.
+		// A running tool light is the green ⏺: the row draws no spinner frame.
 		expect(rendered(toolHeader(tagged, context, "Bash", "ls"))).toBe(
-			`<muted>${STILL_RUN} <toolTitle>Bash<muted>(<muted>ls<muted>)<dim> · 0ms`,
+			`<success>${STILL_RUN} <toolTitle>Bash<muted>(<muted>ls<muted>)<dim> · 0ms`,
 		);
 	});
 

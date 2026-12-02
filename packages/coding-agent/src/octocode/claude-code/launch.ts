@@ -1,4 +1,4 @@
-import type { AcpPermission } from "../../../../acp/src/client/client.ts";
+import type { AcpPermission } from "../../../../acp/src/host.ts";
 import { findOnPath } from "@octocodeai/octocode-common/find-on-path";
 import type { CliModelRoute } from "../cli-models/route.ts";
 import { TOOL_SERVER } from "../cli-models/route.ts";

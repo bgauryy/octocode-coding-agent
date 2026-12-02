@@ -3,7 +3,8 @@
 
 use crate::read_search::ToolExecutionOutput;
 use octocode_core_policy::file_guard::{
-    FileGuard, FileMutationMode, KnownContent, line_count, sha256_hex, validate_edit_anchors,
+    FileGuard, FileMutationMode, KnownContent, canonicalize_tool_path, line_count, sha256_hex,
+    validate_edit_anchors,
 };
 use serde_json::{Value, json};
 use std::fs;
@@ -22,9 +23,18 @@ struct EditSpec {
 
 #[derive(Clone, Debug)]
 enum ParsedFileOp {
-    Write { path: String, content: String },
-    Edit { path: String, edits: Vec<EditSpec> },
-    Delete { path: String },
+    Write {
+        path: String,
+        content: String,
+    },
+    Edit {
+        path: String,
+        move_to: Option<String>,
+        edits: Vec<EditSpec>,
+    },
+    Delete {
+        path: String,
+    },
 }
 
 fn atomic_write_bytes(canonical_target: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -115,7 +125,15 @@ fn parse_codex_patch(patch: &str) -> Result<Vec<ParsedFileOp>, String> {
         } else if let Some(raw_path) = header.strip_prefix("*** Update File: ") {
             let path = raw_path.trim().to_owned();
             i += 1;
-            if i < body.len() && body[i].starts_with("*** Move to: ") {
+            let mut move_to = None;
+            if i < body.len()
+                && let Some(raw_dest) = body[i].strip_prefix("*** Move to: ")
+            {
+                let dest = raw_dest.trim().to_owned();
+                if dest.is_empty() {
+                    return Err(format!("Move to directive in `{path}` is empty."));
+                }
+                move_to = Some(dest);
                 i += 1;
             }
             let mut edits = Vec::new();
@@ -154,10 +172,14 @@ fn parse_codex_patch(patch: &str) -> Result<Vec<ParsedFileOp>, String> {
                 i += 1;
             }
             flush_hunk(&mut edits, &mut old_lines, &mut new_lines);
-            if edits.is_empty() {
+            if edits.is_empty() && move_to.is_none() {
                 return Err(format!("Update File `{path}` contained no diff hunks."));
             }
-            ops.push(ParsedFileOp::Edit { path, edits });
+            ops.push(ParsedFileOp::Edit {
+                path,
+                move_to,
+                edits,
+            });
         } else {
             return Err(format!("Unrecognized patch directive: {header}"));
         }
@@ -238,7 +260,11 @@ fn parse_queries_input(input: &Value) -> Result<(Vec<ParsedFileOp>, bool), Strin
                         replace_all,
                     });
                 }
-                ops.push(ParsedFileOp::Edit { path, edits });
+                ops.push(ParsedFileOp::Edit {
+                    path,
+                    move_to: None,
+                    edits,
+                });
             }
             other => return Err(format!("Unsupported file query type `{other}`.")),
         }
@@ -269,11 +295,21 @@ pub fn execute_file(input: &Value, guard: &mut FileGuard) -> ToolExecutionOutput
                 ParsedFileOp::Delete { path } => {
                     guard.inspect_mutation(Path::new(path), FileMutationMode::Delete, path)
                 }
-                ParsedFileOp::Edit { path, edits } => guard
+                ParsedFileOp::Edit {
+                    path,
+                    move_to,
+                    edits,
+                } => guard
                     .inspect_mutation(Path::new(path), FileMutationMode::Edit, path)
                     .and_then(|insp| {
                         let bytes = insp.current_bytes.as_deref().unwrap_or(&[]);
                         let text = std::str::from_utf8(bytes).unwrap_or("");
+                        if edits.is_empty() && insp.unread {
+                            return Err(format!(
+                                "{path} already exists and was not read in this session. Read it first with `{}`.",
+                                guard.reader_name()
+                            ));
+                        }
                         let pairs: Vec<(String, bool)> = edits
                             .iter()
                             .map(|e| (e.old_text.clone(), e.replace_all))
@@ -285,6 +321,16 @@ pub fn execute_file(input: &Value, guard: &mut FileGuard) -> ToolExecutionOutput
                             guard.reader_name(),
                             insp.unread,
                         )?;
+                        if let Some(dest) = move_to {
+                            let dest_canon = canonicalize_tool_path(guard.cwd(), Path::new(dest));
+                            if dest_canon != insp.canonical_path {
+                                guard.inspect_mutation(
+                                    Path::new(dest),
+                                    FileMutationMode::Write,
+                                    dest,
+                                )?;
+                            }
+                        }
                         Ok(insp)
                     }),
             };
@@ -362,7 +408,11 @@ pub fn execute_file(input: &Value, guard: &mut FileGuard) -> ToolExecutionOutput
                     },
                 }
             }
-            ParsedFileOp::Edit { path, edits } => {
+            ParsedFileOp::Edit {
+                path,
+                move_to,
+                edits,
+            } => {
                 match guard.inspect_mutation(Path::new(&path), FileMutationMode::Edit, &path) {
                     Err(refusal) => {
                         any_error = true;
@@ -375,6 +425,14 @@ pub fn execute_file(input: &Value, guard: &mut FileGuard) -> ToolExecutionOutput
                             summaries.push(format!("✗ edit {path}: invalid UTF-8"));
                             continue;
                         };
+                        if edits.is_empty() && insp.unread {
+                            any_error = true;
+                            summaries.push(format!(
+                                "✗ edit {path}: {path} already exists and was not read in this session. Read it first with `{}`.",
+                                guard.reader_name()
+                            ));
+                            continue;
+                        }
                         let pairs: Vec<(String, bool)> = edits
                             .iter()
                             .map(|e| (e.old_text.clone(), e.replace_all))
@@ -390,6 +448,29 @@ pub fn execute_file(input: &Value, guard: &mut FileGuard) -> ToolExecutionOutput
                             summaries.push(format!("✗ edit {path}: {refusal}"));
                             continue;
                         }
+
+                        let dest_target = if let Some(ref dest) = move_to {
+                            let dest_canon = canonicalize_tool_path(guard.cwd(), Path::new(dest));
+                            if dest_canon != insp.canonical_path {
+                                match guard.inspect_mutation(
+                                    Path::new(dest),
+                                    FileMutationMode::Write,
+                                    dest,
+                                ) {
+                                    Ok(dest_insp) => Some((dest.clone(), dest_insp.canonical_path)),
+                                    Err(refusal) => {
+                                        any_error = true;
+                                        summaries.push(format!("✗ move {path} -> {dest}: {refusal}"));
+                                        continue;
+                                    }
+                                }
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        };
+
                         let uses_crlf = orig_str.contains("\r\n");
                         let mut updated = orig_str.replace("\r\n", "\n");
                         for ed in &edits {
@@ -405,34 +486,70 @@ pub fn execute_file(input: &Value, guard: &mut FileGuard) -> ToolExecutionOutput
                             updated = updated.replace('\n', "\r\n");
                         }
                         let new_bytes = updated.as_bytes();
-                        if let Err(err) = atomic_write_bytes(&insp.canonical_path, new_bytes) {
-                            any_error = true;
-                            summaries.push(format!("✗ edit {path}: {err}"));
-                            continue;
-                        }
                         let old_lines = isize::try_from(line_count(&orig_bytes)).unwrap_or(0);
                         let new_lines = isize::try_from(line_count(new_bytes)).unwrap_or(0);
                         let delta = new_lines.saturating_sub(old_lines);
                         let digest = sha256_hex(new_bytes);
                         let size = u64::try_from(new_bytes.len()).unwrap_or(u64::MAX);
-                        guard.record_edit(
-                            &insp.canonical_path,
-                            Some(KnownContent {
-                                sha256: digest,
-                                size,
-                            }),
-                            Some(delta),
-                        );
-                        summaries.push(format!(
-                            "✓ edited {path} ({} hunk(s), lineDelta={delta:+})",
-                            edits.len()
-                        ));
-                        outcomes.push(json!({
-                            "type": "edit",
-                            "path": path,
-                            "applied": true,
-                            "lineDelta": delta,
-                        }));
+
+                        if let Some((dest_display, dest_canon)) = dest_target {
+                            if let Err(err) = atomic_write_bytes(&dest_canon, new_bytes) {
+                                any_error = true;
+                                summaries.push(format!("✗ move {path} -> {dest_display}: {err}"));
+                                continue;
+                            }
+                            if let Err(err) = fs::remove_file(&insp.canonical_path) {
+                                any_error = true;
+                                summaries.push(format!(
+                                    "✗ move {path} -> {dest_display}: wrote destination but failed removing source: {err}"
+                                ));
+                                continue;
+                            }
+                            guard.record_move(
+                                &insp.canonical_path,
+                                &dest_canon,
+                                Some(KnownContent {
+                                    sha256: digest,
+                                    size,
+                                }),
+                                Some(delta),
+                            );
+                            summaries.push(format!(
+                                "✓ moved {path} -> {dest_display} ({} hunk(s), lineDelta={delta:+})",
+                                edits.len()
+                            ));
+                            outcomes.push(json!({
+                                "type": "move",
+                                "path": path,
+                                "moveTo": dest_display,
+                                "applied": true,
+                                "lineDelta": delta,
+                            }));
+                        } else {
+                            if let Err(err) = atomic_write_bytes(&insp.canonical_path, new_bytes) {
+                                any_error = true;
+                                summaries.push(format!("✗ edit {path}: {err}"));
+                                continue;
+                            }
+                            guard.record_edit(
+                                &insp.canonical_path,
+                                Some(KnownContent {
+                                    sha256: digest,
+                                    size,
+                                }),
+                                Some(delta),
+                            );
+                            summaries.push(format!(
+                                "✓ edited {path} ({} hunk(s), lineDelta={delta:+})",
+                                edits.len()
+                            ));
+                            outcomes.push(json!({
+                                "type": "edit",
+                                "path": path,
+                                "applied": true,
+                                "lineDelta": delta,
+                            }));
+                        }
                     }
                 }
             }

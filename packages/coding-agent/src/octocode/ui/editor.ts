@@ -165,7 +165,8 @@ const isEditor = (component: Component): component is CustomEditor =>
  * editor action sees the key; it is a reserved built-in binding, so the override
  * lives in the editor. `decorateEditor` draws the prompt. A prior
  * factory's editor is kept and decorated when it is an editor; any other component only gets the shortcut. The hint
- * shows until the conversation starts: by then the footer chip carries the Shift+Tab reminder.
+ * shows until the conversation starts: by then the footer chip carries the Shift+Tab reminder. A terminal client draws
+ * its own editor; its `permission.cycle` event takes the same step.
  */
 export function registerEditor(api: FeatureSetup, permission: EditorPermission): void {
 	let installed: EditorFactory | undefined;
@@ -176,10 +177,14 @@ export function registerEditor(api: FeatureSetup, permission: EditorPermission):
 	// /new, /resume or /reload.
 	let repaint: (() => void) | undefined;
 	let stopNotes: (() => void) | undefined;
+	/** Stops listening to the previous session's terminal client. */
+	let stopClient: (() => void) | undefined;
 	api.bus.on("session_shutdown", async () => {
 		stopNotes?.();
 		stopNotes = undefined;
 		repaint = undefined;
+		stopClient?.();
+		stopClient = undefined;
 	});
 	const sample = (ctx: FeatureContext) => {
 		started = ctx.sessionManager.getBranch().some((entry) => entry.type === "message");
@@ -189,6 +194,15 @@ export function registerEditor(api: FeatureSetup, permission: EditorPermission):
 	});
 	api.bus.on("session_tree", async (_event, ctx) => sample(ctx));
 	api.bus.on("session_start", async (_event, ctx) => {
+		stopClient?.();
+		stopClient = undefined;
+		// A terminal client draws its own editor and sends the key as an event; its outcome answers the client.
+		if (ctx.hasUI && ctx.mode === "terminal-client") {
+			stopClient = ctx.ui.onClientEvent?.((event) =>
+				event.type === "permission.cycle" ? permission.cycle(ctx) : undefined,
+			);
+			return;
+		}
 		if (!ctx.hasUI || ctx.mode !== "tui") return;
 		stopNotes ??= watchSelection(
 			promptNoteStore,

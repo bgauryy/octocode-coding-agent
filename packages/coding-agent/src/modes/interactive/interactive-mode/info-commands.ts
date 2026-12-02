@@ -12,7 +12,7 @@ import { getDebugLogPath } from "../../../config.ts";
 import { cacheWarmingReport } from "../../../core/cache-warmer/report.ts";
 import type { AppKeybinding } from "../../../core/keybindings.ts";
 import { formatSessionReport } from "../../../octocode/shared/session-report.ts";
-import { getChangelogPath, normalizeChangelogLinks, parseChangelog } from "../../../utils/changelog.ts";
+import { changelogMarkdown } from "../../../utils/changelog.ts";
 import { DynamicBorder } from "../../../theme/dynamic-border.ts";
 import { keyText } from "../../../theme/theme-tui-helpers.ts";
 import { theme } from "../../../theme/theme.ts";
@@ -72,22 +72,13 @@ export function handleSessionCommand(host: InfoCommandsHost): void {
 }
 
 export function handleChangelogCommand(host: InfoCommandsHost): void {
-	const changelogPath = getChangelogPath();
-	const allEntries = parseChangelog(changelogPath);
-
-	const changelogMarkdown =
-		allEntries.length > 0
-			? allEntries
-					.reverse()
-					.map((e) => normalizeChangelogLinks(e.content, e))
-					.join("\n\n")
-			: "No changelog entries found.";
+	const changelog = changelogMarkdown();
 
 	host.chatContainer.addChild(new Spacer(1));
 	host.chatContainer.addChild(new DynamicBorder());
 	host.chatContainer.addChild(new ThemedText(() => theme.bold(theme.fg("accent", "What's New")), 1, 0));
 	host.chatContainer.addChild(new Spacer(1));
-	host.chatContainer.addChild(new Markdown(changelogMarkdown, 1, 1, host.getMarkdownThemeWithSettings()));
+	host.chatContainer.addChild(new Markdown(changelog, 1, 1, host.getMarkdownThemeWithSettings()));
 	host.chatContainer.addChild(new DynamicBorder());
 	host.ui.requestRender();
 }

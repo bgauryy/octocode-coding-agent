@@ -6,9 +6,10 @@ import { fileURLToPath } from "node:url";
 
 const packages = fileURLToPath(new URL("../../packages/", import.meta.url));
 const PEER_READER = "coding-agent/src/octocode/team/peer-leases.ts";
-const SQL = /\.prepare\(\s*[`"']|\bdb\.exec\(|from ["']node:sqlite["']|\bloadSqlite\b/;
+const SQL =
+	/\.prepare\(\s*[`"']|\bdb\.exec\(|\.exec\(\s*[`"']\s*(?:PRAGMA|CREATE|ALTER|INSERT|UPDATE|DELETE|DROP|BEGIN|COMMIT|ROLLBACK|SELECT|WITH)\b|(?:from\s+|import\s*\(\s*|require\s*\(\s*|createRequire\([^)]*\)\s*\(\s*)["'](?:node:)?sqlite["']|\bloadSqlite\b/i;
 const PRIVATE_IMPORT =
-	/(?:from\s+|import\s*\(\s*|import\s+)["'](?:[^"']*\/db\/src\/(?!api\.ts["'])[^"']+|@octocodeai\/octocode-db\/[^"']+)["']/;
+	/(?:from\s+|import\s*\(\s*|import\s+|require\s*\(\s*|createRequire\([^)]*\)\s*\(\s*)["'](?:[^"']*\/db\/src\/(?!api\.ts["'])[^"']+|@octocodeai\/octocode-db\/[^"']+)["']/;
 
 export function violations(files) {
 	return files

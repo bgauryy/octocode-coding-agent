@@ -225,11 +225,19 @@ export function executeCommand(commandConfig: string): string | undefined {
 	return result;
 }
 
+/** Runs a `!command` without blocking and without the cache, like `runCommandUncached`: every call runs it again. */
+export function runCommandUncachedAsync(commandConfig: string): Promise<CommandRun> {
+	return executeCommandInBackground(commandConfig, true).catch((): CommandRun => ({
+		value: undefined,
+		failure: "could not be run",
+	}));
+}
+
 /**
  * Runs a `!command` asynchronously with TTL caching on non-empty exit-0 outputs (never caching failures) and returns
  * the diagnostic failure reason when it produces no value. Concurrent calls for one reference share one run.
  */
-export function runCommandCachedAsync(commandConfig: string): Promise<CommandRun> {
+function runCommandCachedAsync(commandConfig: string): Promise<CommandRun> {
 	const cached = commandResultCache.get(commandConfig);
 	const now = Date.now();
 	if (cached && cached.expiresAt > now) {

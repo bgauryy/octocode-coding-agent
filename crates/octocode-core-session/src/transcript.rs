@@ -1,16 +1,66 @@
 //! Version-3 `.jsonl` transcript writer and reader wire-compatible with
 //! `packages/coding-agent/src/core/session-manager/file-reader.ts` and `PooledSessionSink`.
 
-use crate::codec::SessionCodec;
-use octocode_core_contracts::messages::{AgentMessage, TokenUsage, ToolCall};
+use crate::codec::{MAX_JSON_DEPTH, SessionCodec, json_exceeds_depth};
+use octocode_core_contracts::messages::{AgentMessage, Role};
 use octocode_core_contracts::session::{CURRENT_SESSION_VERSION, SessionEntry, SessionHeader};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
+
+fn ensure_private_dir(dir: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)
+            .map_err(|err| format!("Failed creating session dir {}: {err}", dir.display()))?;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(|err| {
+            format!(
+                "Failed setting 0700 permissions on session dir {}: {err}",
+                dir.display()
+            )
+        })?;
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        fs::create_dir_all(dir)
+            .map_err(|err| format!("Failed creating session dir {}: {err}", dir.display()))
+    }
+}
+
+fn open_private_append(path: &Path) -> Result<fs::File, String> {
+    let mut opts = OpenOptions::new();
+    opts.create(true).append(true);
+    #[cfg(unix)]
+    {
+        opts.mode(0o600);
+    }
+    let file = opts.open(path).map_err(|err| {
+        format!(
+            "Failed opening session file {} for append: {err}",
+            path.display()
+        )
+    })?;
+    #[cfg(unix)]
+    {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(|err| {
+            format!(
+                "Failed setting 0600 permissions on session file {}: {err}",
+                path.display()
+            )
+        })?;
+    }
+    Ok(file)
+}
 
 fn now_epoch_ms() -> u64 {
     SystemTime::now()
@@ -75,78 +125,28 @@ fn generate_short_id(existing: &BTreeSet<String>) -> String {
     Uuid::new_v4().to_string()
 }
 
-/// Convert `AgentMessage` to the exact Pi/Octocode `SessionMessageEntry.message` wire JSON.
+/// Convert `AgentMessage` to the `SessionMessageEntry.message` wire JSON: the message as it is, with the fields the
+/// TypeScript reader expects filled in when a Rust-made message lacks them (a timestamp, an assistant's usage and stop reason).
 #[must_use]
 pub fn agent_message_to_session_json(msg: &AgentMessage) -> Value {
-    let ts = now_epoch_ms();
-    match msg {
-        AgentMessage::User { content, timestamp } => json!({
-            "role": "user",
-            "content": [{ "type": "text", "text": content }],
-            "timestamp": timestamp.unwrap_or(ts),
-        }),
-        AgentMessage::Assistant {
-            text,
-            thinking,
-            tool_calls,
-            usage,
-            stop_reason,
-            timestamp,
-        } => {
-            let mut parts: Vec<Value> = Vec::new();
-            if let Some(thought) = thinking
-                && !thought.is_empty()
-            {
-                parts.push(json!({ "type": "thinking", "thinking": thought }));
-            }
-            if !text.is_empty() {
-                parts.push(json!({ "type": "text", "text": text }));
-            }
-            for call in tool_calls {
-                parts.push(json!({
-                    "type": "toolCall",
-                    "id": call.id,
-                    "name": call.name,
-                    "arguments": call.arguments,
-                }));
-            }
+    let mut value =
+        serde_json::to_value(msg).unwrap_or_else(|_| json!({ "role": msg.role.as_str() }));
+    let Some(object) = value.as_object_mut() else {
+        return value;
+    };
+    object
+        .entry("timestamp")
+        .or_insert_with(|| json!(now_epoch_ms()));
+    if msg.role == Role::Assistant {
+        object.entry("usage").or_insert_with(|| {
             json!({
-                "role": "assistant",
-                "content": parts,
-                "usage": {
-                    "input": usage.input,
-                    "output": usage.output,
-                    "cacheRead": usage.cache_read,
-                    "cacheWrite": usage.cache_write,
-                    "totalTokens": usage.total_tokens,
-                    "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0 }
-                },
-                "stopReason": if stop_reason.is_empty() { "stop" } else { stop_reason },
-                "timestamp": timestamp.unwrap_or(ts),
+                "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 0,
+                "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0 }
             })
-        }
-        AgentMessage::ToolResult {
-            tool_call_id,
-            tool_name,
-            content,
-            is_error,
-            details,
-            timestamp,
-        } => {
-            let mut obj = json!({
-                "role": "toolResult",
-                "toolCallId": tool_call_id,
-                "toolName": tool_name,
-                "content": [{ "type": "text", "text": content }],
-                "isError": is_error,
-                "timestamp": timestamp.unwrap_or(ts),
-            });
-            if let Some(d) = details {
-                obj["details"] = d.clone();
-            }
-            obj
-        }
+        });
+        object.entry("stopReason").or_insert_with(|| json!("stop"));
     }
+    value
 }
 
 fn extract_text_content(val: &Value) -> String {
@@ -169,116 +169,11 @@ fn extract_text_content(val: &Value) -> String {
     String::new()
 }
 
-/// Convert a decoded `SessionMessageEntry.message` JSON object back into `AgentMessage`.
+/// Convert a decoded `SessionMessageEntry.message` JSON object into `AgentMessage`, keeping every role, block and
+/// field. `None` only when the value is not a message object with a string `role`.
 #[must_use]
 pub fn session_json_to_agent_message(msg: &Value) -> Option<AgentMessage> {
-    let role = msg.get("role").and_then(Value::as_str)?;
-    let timestamp = msg.get("timestamp").and_then(Value::as_u64);
-    match role {
-        "user" => {
-            let content = msg
-                .get("content")
-                .map_or_else(String::new, extract_text_content);
-            Some(AgentMessage::User { content, timestamp })
-        }
-        "assistant" => {
-            let mut text_parts = Vec::new();
-            let mut thinking_parts = Vec::new();
-            let mut tool_calls = Vec::new();
-            if let Some(arr) = msg.get("content").and_then(Value::as_array) {
-                for part in arr {
-                    match part.get("type").and_then(Value::as_str) {
-                        Some("text") => {
-                            if let Some(t) = part.get("text").and_then(Value::as_str) {
-                                text_parts.push(t);
-                            }
-                        }
-                        Some("thinking") => {
-                            if let Some(t) = part.get("thinking").and_then(Value::as_str) {
-                                thinking_parts.push(t);
-                            }
-                        }
-                        Some("toolCall") => {
-                            if let (Some(id), Some(name)) = (
-                                part.get("id").and_then(Value::as_str),
-                                part.get("name").and_then(Value::as_str),
-                            ) {
-                                tool_calls.push(ToolCall {
-                                    id: id.to_owned(),
-                                    name: name.to_owned(),
-                                    arguments: part
-                                        .get("arguments")
-                                        .cloned()
-                                        .unwrap_or_else(|| json!({})),
-                                });
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-            } else if let Some(s) = msg.get("content").and_then(Value::as_str) {
-                text_parts.push(s);
-            }
-            let usage_val = msg.get("usage");
-            let usage = TokenUsage {
-                input: usage_val
-                    .and_then(|u| u.get("input"))
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0),
-                output: usage_val
-                    .and_then(|u| u.get("output"))
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0),
-                cache_read: usage_val
-                    .and_then(|u| u.get("cacheRead"))
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0),
-                cache_write: usage_val
-                    .and_then(|u| u.get("cacheWrite"))
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0),
-                total_tokens: usage_val
-                    .and_then(|u| u.get("totalTokens"))
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0),
-            };
-            let stop_reason = msg
-                .get("stopReason")
-                .and_then(Value::as_str)
-                .unwrap_or("stop")
-                .to_owned();
-            Some(AgentMessage::Assistant {
-                text: text_parts.join(""),
-                thinking: (!thinking_parts.is_empty()).then(|| thinking_parts.join("")),
-                tool_calls,
-                usage,
-                stop_reason,
-                timestamp,
-            })
-        }
-        "toolResult" => {
-            let tool_call_id = msg.get("toolCallId").and_then(Value::as_str)?.to_owned();
-            let tool_name = msg
-                .get("toolName")
-                .and_then(Value::as_str)
-                .unwrap_or("unknown")
-                .to_owned();
-            let content = msg
-                .get("content")
-                .map_or_else(String::new, extract_text_content);
-            let is_error = msg.get("isError").and_then(Value::as_bool).unwrap_or(false);
-            let details = msg.get("details").cloned();
-            Some(AgentMessage::ToolResult {
-                tool_call_id,
-                tool_name,
-                content,
-                is_error,
-                details,
-                timestamp,
-            })
-        }
-        _ => None,
-    }
+    serde_json::from_value(msg.clone()).ok()
 }
 
 /// Loaded v3 session file with decoded entries and active branch projection.
@@ -315,10 +210,10 @@ impl LoadedSession {
         }
         chain.reverse();
 
-        // Collect `ContextEdit` overrides on this branch
+        // Collect `ContextEdit` overrides and latest `Compaction` index on this branch
         let mut edits: BTreeMap<&str, Option<&Value>> = BTreeMap::new();
-        let mut latest_compaction: Option<(&str, &str)> = None;
-        for entry in &chain {
+        let mut latest_compaction: Option<(usize, &str, &str)> = None;
+        for (idx, entry) in chain.iter().enumerate() {
             match entry {
                 SessionEntry::ContextEdit {
                     target_id,
@@ -332,38 +227,75 @@ impl LoadedSession {
                     first_kept_entry_id,
                     ..
                 } => {
-                    latest_compaction = Some((summary.as_str(), first_kept_entry_id.as_str()));
+                    latest_compaction = Some((idx, summary.as_str(), first_kept_entry_id.as_str()));
                 }
                 _ => {}
             }
         }
 
+        let mut active_entries: Vec<&SessionEntry> = Vec::new();
         let mut out = Vec::new();
-        let mut skipping_until_kept = latest_compaction.map(|(summary, kept_id)| {
-            out.push(AgentMessage::User {
-                content: format!("[Compacted earlier session summary]\n{summary}"),
-                timestamp: None,
-            });
-            kept_id
-        });
-
-        for entry in chain {
-            if let Some(kept_id) = skipping_until_kept {
+        if let Some((compaction_idx, summary, kept_id)) = latest_compaction {
+            out.push(AgentMessage::user(format!(
+                "[Compacted earlier session summary]\n{summary}"
+            )));
+            let mut found_kept = false;
+            for entry in &chain[..compaction_idx] {
                 if entry.id() == kept_id {
-                    skipping_until_kept = None;
-                } else {
-                    continue;
+                    found_kept = true;
+                }
+                if found_kept {
+                    active_entries.push(*entry);
                 }
             }
-            if let SessionEntry::Message { id, message, .. } = entry {
-                let effective = match edits.get(id.as_str()) {
-                    Some(None) => continue,
-                    Some(Some(repl)) => *repl,
-                    None => message,
-                };
-                if let Some(agent_msg) = session_json_to_agent_message(effective) {
-                    out.push(agent_msg);
+            for entry in &chain[compaction_idx.saturating_add(1)..] {
+                active_entries.push(*entry);
+            }
+        } else {
+            active_entries.extend(chain);
+        }
+
+        for entry in active_entries {
+            match entry {
+                SessionEntry::Message { id, message, .. } => {
+                    let effective: std::borrow::Cow<'_, Value> = match edits.get(id.as_str()) {
+                        Some(None) => continue,
+                        Some(Some(repl)) => {
+                            if repl.get("role").is_some() {
+                                std::borrow::Cow::Borrowed(*repl)
+                            } else if let Some(content) = repl.get("content") {
+                                let mut merged = message.clone();
+                                if let Some(obj) = merged.as_object_mut() {
+                                    obj.insert("content".to_owned(), content.clone());
+                                }
+                                std::borrow::Cow::Owned(merged)
+                            } else {
+                                std::borrow::Cow::Borrowed(*repl)
+                            }
+                        }
+                        None => std::borrow::Cow::Borrowed(message),
+                    };
+                    if let Some(agent_msg) = session_json_to_agent_message(&effective) {
+                        out.push(agent_msg);
+                    }
                 }
+                SessionEntry::CustomMessage { id, content, .. } => {
+                    if matches!(edits.get(id.as_str()), Some(None)) {
+                        continue;
+                    }
+                    let effective_content = edits
+                        .get(id.as_str())
+                        .and_then(|r| r.and_then(|v| v.get("content")))
+                        .unwrap_or(content);
+                    let text = extract_text_content(effective_content);
+                    if !text.is_empty() {
+                        out.push(AgentMessage::user(text));
+                    }
+                }
+                SessionEntry::BranchSummary { summary, .. } if !summary.is_empty() => {
+                    out.push(AgentMessage::user(format!("[Branch summary]\n{summary}")));
+                }
+                _ => {}
             }
         }
         out
@@ -381,7 +313,7 @@ pub fn load_session_file(path: &Path) -> Result<LoadedSession, String> {
 
     for line in raw.lines() {
         let trimmed = line.trim();
-        if trimmed.is_empty() {
+        if trimmed.is_empty() || json_exceeds_depth(trimmed, MAX_JSON_DEPTH) {
             continue;
         }
         let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
@@ -441,6 +373,8 @@ pub struct SessionWriter {
     session_id: String,
     leaf_id: Option<String>,
     message_count: usize,
+    /// The message entries the file had when it was opened, in file order: `(entry id, message)`.
+    existing_messages: Vec<(String, Value)>,
     known_ids: BTreeSet<String>,
     codec: SessionCodec,
     pending_lines: Vec<String>,
@@ -455,8 +389,7 @@ impl SessionWriter {
         parent_session: Option<String>,
         goal: Option<&str>,
     ) -> Result<Self, String> {
-        fs::create_dir_all(dir)
-            .map_err(|err| format!("Failed creating session dir {}: {err}", dir.display()))?;
+        ensure_private_dir(dir)?;
 
         if let Some(existing) = find_existing_session_file(dir, session_id) {
             let loaded = load_session_file(&existing)?;
@@ -466,7 +399,18 @@ impl SessionWriter {
                 .filter(|e| matches!(e, SessionEntry::Message { .. }))
                 .count();
             let known_ids = loaded.entries.iter().map(|e| e.id().to_owned()).collect();
+            let existing_messages = loaded
+                .entries
+                .iter()
+                .filter_map(|entry| match entry {
+                    SessionEntry::Message { id, message, .. } => {
+                        Some((id.clone(), message.clone()))
+                    }
+                    _ => None,
+                })
+                .collect();
             return Ok(Self {
+                existing_messages,
                 file_path: existing,
                 session_id: session_id.to_owned(),
                 leaf_id: loaded.leaf_id,
@@ -493,6 +437,7 @@ impl SessionWriter {
             session_id: session_id.to_owned(),
             leaf_id: None,
             message_count: 0,
+            existing_messages: Vec::new(),
             known_ids: BTreeSet::new(),
             codec: SessionCodec::new(),
             pending_lines: vec![header_line],
@@ -526,12 +471,35 @@ impl SessionWriter {
         self.message_count > 0
     }
 
+    /// Entry ids for the history a resumed run starts from, in order (shorter when the file cannot be matched to it).
+    /// When the file holds exactly as many messages as the history, they are the file's messages in order; otherwise
+    /// the history is matched to the file's first messages by role and content for as long as they agree.
+    #[must_use]
+    pub fn history_entry_ids(&self, history: &[AgentMessage]) -> Vec<String> {
+        if history.len() == self.existing_messages.len() {
+            return self
+                .existing_messages
+                .iter()
+                .map(|(id, _)| id.clone())
+                .collect();
+        }
+        history
+            .iter()
+            .zip(&self.existing_messages)
+            .take_while(|(msg, (_, stored))| {
+                serde_json::to_value(msg).is_ok_and(|now| {
+                    now.get("role") == stored.get("role")
+                        && now.get("content") == stored.get("content")
+                })
+            })
+            .map(|(_, (id, _))| id.clone())
+            .collect()
+    }
+
     pub fn append_entry(&mut self, entry: &SessionEntry) -> Result<String, String> {
         let raw_val = serde_json::to_value(entry)
             .map_err(|err| format!("Failed converting entry to JSON: {err}"))?;
-        let encoded = self.codec.encode_record(&raw_val);
-        let line = serde_json::to_string(&encoded)
-            .map_err(|err| format!("Failed serializing session line: {err}"))?;
+        let (_, line) = self.codec.encode_record_line(&raw_val)?;
         let id = entry.id().to_owned();
         if matches!(entry, SessionEntry::Message { .. }) {
             self.message_count = self.message_count.saturating_add(1);
@@ -602,16 +570,7 @@ impl SessionWriter {
         let mut payload = self.pending_lines.join("\n");
         payload.push('\n');
 
-        let mut file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.file_path)
-            .map_err(|err| {
-                format!(
-                    "Failed opening session file {} for append: {err}",
-                    self.file_path.display()
-                )
-            })?;
+        let mut file = open_private_append(&self.file_path)?;
         file.write_all(payload.as_bytes()).map_err(|err| {
             format!(
                 "Failed appending session file {}: {err}",

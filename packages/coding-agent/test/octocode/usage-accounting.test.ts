@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { computeCacheMetrics } from "../../src/core/cache-stats.ts";
+import { computeCacheMetrics } from "../../src/core/cache-metrics.ts";
 import type { SessionEntry } from "../../src/core/session-manager.ts";
 import { computeSessionStats } from "../../src/core/session-stats.ts";
 import { customMessageUsage, getUsageCostBreakdown } from "../../src/core/usage-totals.ts";

@@ -1,12 +1,7 @@
 import { homedir } from "node:os";
 import * as path from "node:path";
-import {
-	type AutocompleteProvider,
-	CombinedAutocompleteProvider,
-	getKeybindings,
-	setKeybindings,
-} from "@octocodeai/octocode-tui";
-import { beforeAll, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
+import { type AutocompleteProvider, CombinedAutocompleteProvider } from "@octocodeai/octocode-tui";
+import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { type Component, Container, type Focusable, type TUI } from "../../tui/src/tui.ts";
 import { TuiMainScreen } from "../../tui/src/tui-main-screen.ts";
 import { VirtualTerminal } from "../../tui/test/virtual-terminal.ts";
@@ -30,7 +25,6 @@ import type { ToolStatus } from "../src/utils/tools-manager.ts";
 import { createFakeHost } from "./interactive-mode-host.ts";
 import { bindViewState } from "../src/modes/interactive/state/bind-view.ts";
 import { createUiStore } from "../src/modes/interactive/state/store.ts";
-import { KeybindingsManager } from "../src/core/keybindings.ts";
 
 function renderLastLine(container: Container, width = 120): string {
 	const last = container.children[container.children.length - 1];

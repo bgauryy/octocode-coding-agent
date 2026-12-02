@@ -22,7 +22,8 @@ export const INFERRED_CACHE_TTL_SECONDS = { short: 300, long: 3600 } as const;
 /** q(t) from a session's own idle gaps (`core/cache-warmer/idle-pool.ts`), re-exported for the feature's callers. */
 export { idleContinuation };
 
-type PromptCache = NonNullable<Model<Api>["promptCache"]>;
+/** Declared lifetimes; a model that opts out (`promptCache: false`) has none and resolves to no cache tiers. */
+type PromptCache = Exclude<NonNullable<Model<Api>["promptCache"]>, false>;
 type CacheModel = Pick<Model<Api>, "provider" | "id" | "api" | "promptCache" | "compat">;
 
 /**

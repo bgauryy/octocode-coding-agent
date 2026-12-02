@@ -330,7 +330,15 @@ export function defineTool<TParams extends TSchema, TDetails = unknown, TState =
 /** Tool info with name, description, parameter schema, prompt guidelines, and source metadata. */
 export type ToolInfo = Pick<
 	ToolDefinition,
-	"name" | "description" | "parameters" | "outputSchema" | "promptGuidelines"
+	| "name"
+	| "description"
+	| "parameters"
+	| "validationParameters"
+	| "validationHint"
+	| "coerceArguments"
+	| "prepareArguments"
+	| "outputSchema"
+	| "promptGuidelines"
 > & {
 	/** An inactive tool the session policy allows the model to load by name. */
 	onDemand?: boolean;

@@ -1,0 +1,372 @@
+//! Cell layout: one transcript item becomes a `CellLayout` — styled lines, rich blocks placed at rows, and
+//! interaction regions (toggles, links, paths) in cell coordinates. The transcript caches layouts by
+//! `(id, rev, width, flags, animation tick)` and turns regions into screen rects only for visible rows.
+//!
+//! A cell module exports `layout(..) -> CellLayout` and, when it animates, `animation(..)`.
+
+pub mod assistant;
+pub mod bash;
+pub mod columns;
+pub mod diff;
+pub mod notice;
+pub mod roles;
+pub mod summary;
+pub mod thinking;
+pub mod tool;
+pub mod user;
+pub mod wake;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use ratatui::text::Line;
+
+use crate::store::transcript::Report;
+use crate::store::{Cell, CellBody};
+use crate::text::{WrapOptions, wrap_plain};
+use crate::theme::Token;
+
+pub use assistant::StreamCaches;
+
+use super::component::Ctx;
+use super::interact::{HoverStyle, Target};
+use super::rich::RichBlock;
+
+/// A rich block placed in a cell: rows `row..row + height` are blank in `lines` and drawn by the block.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlacedBlock {
+    pub row: usize,
+    pub height: u16,
+    pub block: Arc<RichBlock>,
+}
+
+/// An interaction region in cell coordinates.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CellRegion {
+    pub row: usize,
+    pub col: u16,
+    /// Cells wide; 0 means the full row.
+    pub width: u16,
+    pub target: Target,
+    pub hover: HoverStyle,
+    pub tooltip: Option<String>,
+}
+
+impl CellRegion {
+    /// A full-row region.
+    pub fn row(row: usize, target: Target) -> Self {
+        Self {
+            row,
+            col: 0,
+            width: 0,
+            target,
+            hover: HoverStyle::None,
+            tooltip: None,
+        }
+    }
+}
+
+/// A cell laid out at one width.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct CellLayout {
+    pub lines: Vec<Line<'static>>,
+    pub blocks: Vec<PlacedBlock>,
+    pub regions: Vec<CellRegion>,
+    /// The rows that change with the animation tick (a running light, a clock, a spinner) and nothing else: the
+    /// layout cache redraws just these on a tick instead of laying the cell out again (see [`repaint`]).
+    pub animated: Option<std::ops::Range<usize>>,
+}
+
+impl CellLayout {
+    pub fn from_lines(lines: Vec<Line<'static>>) -> Self {
+        Self {
+            lines,
+            ..Self::default()
+        }
+    }
+
+    pub fn height(&self) -> usize {
+        self.lines.len()
+    }
+
+    /// Appends another layout below this one, shifting its rows.
+    pub fn append(&mut self, other: Self) {
+        let offset = self.lines.len();
+        if self.animated.is_none() {
+            self.animated = other
+                .animated
+                .map(|rows| rows.start + offset..rows.end + offset);
+        }
+        self.lines.extend(other.lines);
+        self.blocks
+            .extend(other.blocks.into_iter().map(|block| PlacedBlock {
+                row: block.row + offset,
+                ..block
+            }));
+        self.regions
+            .extend(other.regions.into_iter().map(|region| CellRegion {
+                row: region.row + offset,
+                ..region
+            }));
+    }
+
+    /// Appends a rich block, reserving its rows.
+    pub fn push_block(&mut self, block: RichBlock, height: u16) {
+        let row = self.lines.len();
+        self.lines
+            .extend(std::iter::repeat_n(Line::default(), usize::from(height)));
+        self.blocks.push(PlacedBlock {
+            row,
+            height,
+            block: Arc::new(block),
+        });
+    }
+
+    pub fn push_region(&mut self, region: CellRegion) {
+        self.regions.push(region);
+    }
+}
+
+/// A cell as the transcript draws it: [`layout`] without its leading `Spacer(1)` row. The transcript puts one blank row
+/// between cells, which is the `Spacer(1)` each Node chat component starts with; a cell that kept its own drew two
+/// (a notice, a reply). A cell with a second spacer of its own (a compaction summary) keeps that one.
+pub fn transcript_layout(
+    cell: &Cell,
+    ctx: &Ctx<'_>,
+    width: u16,
+    streams: &mut StreamCaches,
+) -> CellLayout {
+    let mut layout = layout(cell, ctx, width, streams);
+    if layout.lines.first().is_some_and(is_spacer)
+        && !layout.blocks.iter().any(|block| block.row == 0)
+    {
+        layout.lines.remove(0);
+        layout.regions.retain(|region| region.row > 0);
+        for block in &mut layout.blocks {
+            block.row -= 1;
+        }
+        layout.animated = layout
+            .animated
+            .take()
+            .filter(|rows| rows.start > 0)
+            .map(|rows| rows.start - 1..rows.end - 1);
+        for region in &mut layout.regions {
+            region.row -= 1;
+        }
+    }
+    layout
+}
+
+/// A row that draws nothing: no text and no style of its own.
+fn is_spacer(line: &Line<'_>) -> bool {
+    line.style == ratatui::style::Style::default()
+        && line.spans.iter().all(|span| {
+            span.content.trim().is_empty() && span.style == ratatui::style::Style::default()
+        })
+}
+
+/// Lays out one cell at `width`.
+pub fn layout(cell: &Cell, ctx: &Ctx<'_>, width: u16, streams: &mut StreamCaches) -> CellLayout {
+    match &cell.body {
+        CellBody::Message(message) => match message.role.as_str() {
+            "user" => user::layout(cell, message, ctx, width),
+            // Each text block folds on its own once final (`LongResponse`); the message is not folded again.
+            "assistant" => assistant::layout(cell, message, ctx, width, streams),
+            "compactionSummary" | "branchSummary" | "custom" => {
+                summary::layout(cell, message, ctx, width)
+            }
+            "bashExecution" => bash::message_layout(cell, message, ctx, width),
+            _ => notice::message_layout(cell, message, ctx, width),
+        },
+        CellBody::Tool(tool) => tool::layout(cell, tool, ctx, width),
+        CellBody::Activity(activity) => notice::activity_layout(cell, activity, ctx, width),
+        CellBody::Error(error) => notice::error_layout(cell, error, ctx, width),
+        CellBody::Notice(notice) => notice::notice_layout(cell, notice, ctx, width),
+        CellBody::Report(report) => report_layout(report, ctx, width),
+    }
+}
+
+/// A host report (`submit` outcome `report`, a local cell; `appendReport`): a blank spacer, a rule, its title as a
+/// heading, a blank row, its Markdown inside the output pad with one blank row above and below it (`Markdown(…, 1, 1)`),
+/// and a closing rule. The rules are `DynamicBorder`s in the theme's rule gradient.
+fn report_layout(report: &Report, ctx: &Ctx<'_>, width: u16) -> CellLayout {
+    let pad = notice::pad_of(ctx);
+    let rule = || Line::from(ctx.theme.rule_spans(&"─".repeat(usize::from(width))));
+    let mut layout = CellLayout::from_lines(vec![notice::blank(), rule()]);
+    let title = crate::text::sanitize_terminal_text(report.title.trim());
+    layout.lines.extend(notice::with_pad(
+        wrap_plain(
+            &title,
+            ctx.theme.bold(Token::Accent),
+            width.saturating_sub(pad.saturating_mul(2)).max(1),
+            &WrapOptions::default(),
+        ),
+        pad,
+    ));
+    // The `Spacer(1)` under the title, then the Markdown's own top padding row.
+    layout.lines.extend([notice::blank(), notice::blank()]);
+    layout.append(super::markdown::render(
+        &report.markdown,
+        ctx,
+        width.saturating_sub(pad).max(1),
+        ctx.theme.style(Token::Text),
+        pad,
+    ));
+    layout.lines.push(notice::blank());
+    layout.lines.push(rule());
+    layout
+}
+
+/// A cell that changes on its own: `(tick, next change)`. The tick joins the layout cache key.
+pub fn animation(cell: &Cell, ctx: &Ctx<'_>) -> Option<(u64, Duration)> {
+    match &cell.body {
+        CellBody::Tool(tool) => tool::animation(tool, ctx),
+        CellBody::Message(message) if message.role == "assistant" => {
+            assistant::animation(message, ctx)
+        }
+        CellBody::Message(message) if message.role == "bashExecution" => {
+            bash::animation(message, ctx)
+        }
+        _ => None,
+    }
+}
+
+/// Redraws the animated rows of `layout` (built for `cell` at `width`) for the frame in `ctx`, in place. `false` when
+/// that cannot be done without moving anything (the rows changed width or count, or the cell has none): the caller
+/// lays the cell out again.
+pub fn repaint(cell: &Cell, ctx: &Ctx<'_>, width: u16, layout: &mut CellLayout) -> bool {
+    let Some(rows) = layout.animated.clone() else {
+        return false;
+    };
+    let Some(old) = layout.lines.get(rows.clone()) else {
+        return false;
+    };
+    let fresh = match &cell.body {
+        CellBody::Tool(tool) => tool::animated_rows(cell, tool, ctx, width, old),
+        CellBody::Message(message) if message.role == "bashExecution" => {
+            bash::animated_rows(message, ctx, width, old)
+        }
+        _ => None,
+    };
+    let Some(fresh) = fresh.filter(|fresh| fresh.len() == rows.len()) else {
+        return false;
+    };
+    for (slot, line) in layout.lines[rows].iter_mut().zip(fresh) {
+        *slot = line;
+    }
+    true
+}
+
+/// Whether the cell shows its expanded form: the global Ctrl+O state, flipped by the cell's own toggle.
+pub fn expanded(cell: &Cell, ctx: &Ctx<'_>) -> bool {
+    ctx.store.transcript.expand_all != cell.toggled
+}
+
+/// The plain text of each row of a layout: what selection copies and search reads. Rows a rich block covers carry
+/// the block's own plain form and are marked `opaque`, so search skips them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RowText {
+    pub text: Vec<String>,
+    pub opaque: Vec<bool>,
+}
+
+/// Plain rows of `layout`.
+pub fn text_rows(layout: &CellLayout) -> RowText {
+    let mut text: Vec<String> = layout
+        .lines
+        .iter()
+        .map(|line| {
+            line.spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect::<String>()
+        })
+        .collect();
+    let mut opaque = vec![false; text.len()];
+    for placed in &layout.blocks {
+        let mut plain = placed.block.text().lines();
+        for row in placed.row..placed.row + usize::from(placed.height) {
+            if let (Some(slot), Some(flag)) = (text.get_mut(row), opaque.get_mut(row)) {
+                *slot = plain.next().unwrap_or("").to_string();
+                *flag = true;
+            }
+        }
+    }
+    RowText { text, opaque }
+}
+
+/// The text every expand hint ends in. `expandHint()` is only shown where content is hidden, so search reads it as
+/// the fold mark (the Node UI's zero-width mark): `No matches · collapsed blocks not searched`.
+pub const FOLD_MARK: &str = "to expand)";
+
+/// Whether a row carries an expand hint (`… N lines hidden (ctrl+o to expand)`, a collapsed card's or summary's
+/// `(click to expand)`). A hint wrapped over two rows is found in the joined search corpus instead.
+pub fn is_fold_row(text: &str) -> bool {
+    text.contains(FOLD_MARK)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_expand_hint_marks_a_fold() {
+        assert!(is_fold_row(" … 5 lines hidden (ctrl+o to expand)"));
+        assert!(is_fold_row(
+            " [compaction] summary (ctrl+o or click to expand)"
+        ));
+        assert!(!is_fold_row("plain text about expanding"));
+    }
+
+    #[test]
+    fn block_rows_carry_the_blocks_plain_text() {
+        let block: Result<RichBlock, _> = serde_json::from_value(serde_json::json!({
+            "type": "tree", "text": "root\n a", "nodes": [{ "label": "root" }]
+        }));
+        let Ok(block) = block else {
+            panic!("tree block decodes");
+        };
+        let mut layout = CellLayout::from_lines(vec![Line::from("before")]);
+        layout.push_block(block, 2);
+        let rows = text_rows(&layout);
+        assert_eq!(rows.text, vec!["before", "root", " a"]);
+        assert_eq!(rows.opaque, vec![false, true, true]);
+    }
+
+    #[test]
+    fn a_report_is_framed_by_rules_above_its_title_and_below_its_text() {
+        use crate::store::transcript::Report;
+        use crate::ui::cells::notice::testing::{rows, with_ctx};
+        let store = crate::store::Store::new();
+        let report = Report {
+            title: "Context".to_string(),
+            markdown: "used 12k of 200k".to_string(),
+        };
+        let layout = with_ctx(&store, |ctx| report_layout(&report, ctx, 20));
+        let drawn: Vec<String> = rows(&layout)
+            .iter()
+            .map(|row| row.trim_end().to_string())
+            .collect();
+        let rule = "\u{2500}".repeat(20);
+        // `appendReport`: Spacer, rule, title, Spacer, then the Markdown padded by a blank row above and below, rule.
+        assert_eq!(
+            drawn,
+            vec![
+                String::new(),
+                rule.clone(),
+                " Context".to_string(),
+                String::new(),
+                String::new(),
+                " used 12k of 200k".to_string(),
+                String::new(),
+                rule,
+            ]
+        );
+        // The rules are painted in the theme's rule gradient, not as plain text.
+        let theme = crate::theme::Theme::default();
+        assert_eq!(
+            layout.lines[1].spans,
+            theme.rule_spans(&"\u{2500}".repeat(20))
+        );
+    }
+}

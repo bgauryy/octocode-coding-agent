@@ -205,14 +205,14 @@ describe("compact startup", () => {
 				id: "skills:dup:0",
 				source: "skills" as const,
 				severity: "info" as const,
-				title: parsed.duplicates[0]!.text,
+				title: parsed.duplicates[0].text,
 				detail: [],
 			},
 			{
 				id: "skills:budget",
 				source: "skills" as const,
 				severity: "warning" as const,
-				title: parsed.warnings[0]!.text,
+				title: parsed.warnings[0].text,
 				detail: [],
 			},
 			{
@@ -268,5 +268,27 @@ describe("compact startup", () => {
 		for (const entry of sources) {
 			expect(listed.find((w) => w.id === entry.id)?.title).toBe(entry.title);
 		}
+	});
+});
+
+describe("MCP failure message terminator", () => {
+	const messageFor = (error: string) => {
+		const notify = vi.fn();
+		const server = { entry: { name: "term-test", config: {} }, connection: { state: "failed", error } } as never;
+		reportProblems({ configErrors: [], servers: [server] } as never, { hasUI: true, ui: { notify } } as never);
+		return notify.mock.calls[0]?.[0] as string;
+	};
+
+	test.each(["not installed.", "not installed!", "not installed?"])(
+		"%s is not followed by a second terminator",
+		(error) => {
+			const message = messageFor(error);
+			expect(message).not.toMatch(/[.!?]\./);
+			expect(message.endsWith("Run /mcp to fix.")).toBe(true);
+		},
+	);
+
+	test("an error without a terminator gets one period", () => {
+		expect(messageFor("not installed")).toMatch(/not installed\. Run \/mcp to fix\.$/);
 	});
 });

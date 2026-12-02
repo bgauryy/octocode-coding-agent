@@ -3,6 +3,7 @@
  * scroll window with its position label, and the named-outcome prompt. Pure functions: no I/O, no page state.
  */
 
+import { GLYPH } from "@octocodeai/octocode-common/terminal-colors";
 import { lightOf, type UiState } from "./status.ts";
 import { keyText, type RankedHint } from "./theme-tui-helpers.ts";
 
@@ -20,11 +21,11 @@ export interface Badge {
 }
 
 const BADGES: Record<BadgeState, { glyph: string; word: string; tone: BadgeTone }> = {
-	ready: { glyph: "✓", word: "ready", tone: "success" },
-	attention: { glyph: "⚠", word: "needs action", tone: "warning" },
-	broken: { glyph: "✗", word: "broken", tone: "error" },
+	ready: { glyph: GLYPH.done, word: "ready", tone: "success" },
+	attention: { glyph: GLYPH.warning, word: "needs action", tone: "warning" },
+	broken: { glyph: GLYPH.failed, word: "broken", tone: "error" },
 	// Not `○`: that is the idle and queued state's glyph without colour, and a page badge never shares a light's glyph.
-	off: { glyph: "∅", word: "off", tone: "muted" },
+	off: { glyph: GLYPH.none, word: "off", tone: "muted" },
 };
 
 /** The one state → glyph, word and tone table. Throws on a state it does not know. */
@@ -45,9 +46,13 @@ const ACTIVITY_STATE: Record<ActivityBadgeTone, { state: UiState; word: string }
 	idle: { state: "pending", word: "idle" },
 };
 
-/** The badge of an activity: `⏺ working`, `◐ needs you`, `⊗ failed`, `○ idle`; glyph and tone are the light's (`lightOf`). `word` replaces the default word. */
+/**
+ * The badge of an activity: `⏺ working`, `◐ needs you`, `⊗ failed`, `○ idle`; glyph and tone are the light's
+ * (`lightOf`). `word` replaces the default word. Throws on an activity it does not know.
+ */
 export function activityBadge(tone: ActivityBadgeTone, word?: string): Badge {
 	const entry = ACTIVITY_STATE[tone];
+	if (!entry) throw new Error(`Unknown activity: ${tone}`);
 	const { glyph, color } = lightOf(entry.state, { now: 0 });
 	const shown = word ?? entry.word;
 	const badgeTone: BadgeTone = color === "success" || color === "warning" || color === "error" ? color : "muted";

@@ -11,6 +11,7 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { askTitle } from "@octocodeai/octocode-common/ask-title";
 import { checkedReplies, type Question } from "@octocodeai/octocode-contracts";
 import { getWarningRegistry } from "../../application/warnings.ts";
 import { inputOrigin } from "../../input-origin.ts";
@@ -88,7 +89,7 @@ export class UIPromptTracker {
 							this.tracked(
 								{
 									kind: "ask",
-									title: questions[0]?.question,
+									title: askTitle(questions),
 									allowsText: false,
 									questions,
 									...(questions.some((question) => question.type === "approval") ? { approval: true } : {}),

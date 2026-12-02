@@ -33,6 +33,8 @@ function setup() {
 	vi.stubEnv("OCTOCODE_HOME", path.join(cwd, "home"));
 	vi.stubEnv("OCTOCODE_AGENT_DB", path.join(cwd, "team.sqlite"));
 	vi.stubEnv("OCTOCODE_MAX_SUBAGENTS", "1");
+	// These tests are about the process lane's limit; a host-backed pool would take the child into its own lane.
+	vi.stubEnv("OCTOCODE_SUBAGENT_ENGINE", "process");
 	vi.stubEnv("OCTOCODE_SUBAGENT_LINGER_SECONDS", "0");
 	const f = fakeHost();
 	const team = new Team(f.api);

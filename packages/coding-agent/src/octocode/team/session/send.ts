@@ -236,7 +236,7 @@ export async function sendMessage(
 		interrupt: options.interrupt === true,
 	};
 	const reply = effectiveReplyTo !== undefined ? { replyTo: effectiveReplyTo } : {};
-	const callbacks = sendCallbacks(db, from, options, replyRequired, text);
+	const callbacks = sendCallbacks(db, from, { ...options, ...reply }, replyRequired, text);
 	// Stored with controls shown as escapes: every reader (the model, the panel, other processes) gets text that cannot steer a terminal, and the evidence stays.
 	const stored = () => spilledMessage(visibleControls(text), from);
 	if (typeof targets === "string") {
@@ -301,9 +301,17 @@ export async function sendMessage(
 			to,
 			from,
 			() => {
-				const { id, at } = db.refs.storeResumed(from, to, delivered, { replyRequired, ...reply });
+				const { id, at, completedQuestion } = db.refs.storeResumed(from, to, delivered, { replyRequired, ...reply });
 				const message = { id, from, to, text: delivered, at, replyRequired, ...reply };
-				return { id, message, undo: () => db.refs.retract(id) };
+				return {
+					id,
+					message,
+					undo: () =>
+						db.refs.retract(
+							id,
+							completedQuestion !== undefined ? { message: completedQuestion, recipient: from } : undefined,
+						),
+				};
 			},
 			text,
 			signal,

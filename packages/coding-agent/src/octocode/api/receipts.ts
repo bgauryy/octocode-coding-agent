@@ -86,11 +86,25 @@ export class SendReceipts {
 
 	/** What an earlier process recorded for `key` in this session, when no receipt of this process holds it. */
 	persisted(key: string): StoredReceipt | undefined {
-		return this.sessionId === undefined ? undefined : this.store?.find(this.sessionId, key);
+		try {
+			return this.sessionId === undefined ? undefined : this.store?.find(this.sessionId, key);
+		} catch {
+			return undefined;
+		}
+	}
+
+	private tryStore(work: (store: ReceiptStore) => void): void {
+		if (!this.store) return;
+		try {
+			work(this.store);
+		} catch {
+			// A transient SQLite lock must never leave in-memory receipt state or `activeKey` wedged.
+		}
 	}
 
 	private forgetStored(receipt: SendReceipt): void {
-		if (receipt.durable) this.store?.forget(receipt.durable.sessionId, receipt.durable.key);
+		const durable = receipt.durable;
+		if (durable) this.tryStore((store) => store.forget(durable.sessionId, durable.key));
 	}
 
 	get settlementVersion(): number {
@@ -192,13 +206,16 @@ export class SendReceipts {
 		this.preparing.add(receipt);
 		if (key) {
 			if (this.store && this.sessionId !== undefined) {
-				receipt.durable = { sessionId: this.sessionId, key };
-				this.store.save(this.sessionId, key, {
-					fingerprint,
-					messageId: accepted.id,
-					queued: accepted.queued,
-					phase: "preparing",
-				});
+				const sessionId = this.sessionId;
+				receipt.durable = { sessionId, key };
+				this.tryStore((store) =>
+					store.save(sessionId, key, {
+						fingerprint,
+						messageId: accepted.id,
+						queued: accepted.queued,
+						phase: "preparing",
+					}),
+				);
 			}
 			this.byKey.set(key, receipt);
 			if (!busy) this.activeKey = key;
@@ -222,13 +239,16 @@ export class SendReceipts {
 		receipt.phase = "accepted";
 		receipt.accepted.queued = queued;
 		if (key && queued === "turn" && this.activeKey === undefined) this.activeKey = key;
-		if (receipt.durable)
-			this.store?.save(receipt.durable.sessionId, receipt.durable.key, {
-				fingerprint: receipt.fingerprint,
-				messageId: receipt.accepted.id,
-				queued: receipt.accepted.queued,
-				phase: "accepted",
-			});
+		const durable = receipt.durable;
+		if (durable)
+			this.tryStore((store) =>
+				store.save(durable.sessionId, durable.key, {
+					fingerprint: receipt.fingerprint,
+					messageId: receipt.accepted.id,
+					queued: receipt.accepted.queued,
+					phase: "accepted",
+				}),
+			);
 		if (keep) this.waiters.add(waiter);
 		else waiter.resolve({ text: "" });
 	}
@@ -251,7 +271,8 @@ export class SendReceipts {
 		if (outcome === "dispatched") {
 			receipt.phase = "uncertain";
 			receipt.failure = failure;
-			if (receipt.durable) this.store?.setPhase(receipt.durable.sessionId, receipt.durable.key, "uncertain");
+			const durable = receipt.durable;
+			if (durable) this.tryStore((store) => store.setPhase(durable.sessionId, durable.key, "uncertain"));
 			// This receipt cannot own turn.abort now, and a rejected handoff may never emit agent_settled.
 			// The session's actual idle/pending state still controls whether a new send may start.
 		} else {
@@ -334,6 +355,36 @@ export class SendReceipts {
 			return await Promise.race([receipt.settlement, expired]);
 		} finally {
 			clearTimeout(timer);
+		}
+	}
+
+	/** Waits for the currently running turn to settle when an accepted receipt was recovered from storage while active. */
+	async waitActiveRun(accepted: { id: string; queued: string }, timeout: number): Promise<RunResult> {
+		let waiter!: Waiter;
+		const settlement = new Promise<RunResult>((resolve, reject) => {
+			waiter = { resolve, reject };
+		});
+		settlement.catch(() => undefined);
+		this.waiters.add(waiter);
+		let timer: NodeJS.Timeout | undefined;
+		const expired = new Promise<never>((_, reject) => {
+			timer = setTimeout(
+				() =>
+					reject(
+						new RpcError(ERR.timeout, "Timed out waiting for the agent to finish; the message was delivered", {
+							...accepted,
+							execution: "accepted",
+						}),
+					),
+				timeout,
+			);
+			timer.unref();
+		});
+		try {
+			return await Promise.race([settlement, expired]);
+		} finally {
+			clearTimeout(timer);
+			this.waiters.delete(waiter);
 		}
 	}
 }

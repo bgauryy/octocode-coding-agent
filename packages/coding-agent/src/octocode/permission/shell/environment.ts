@@ -1,6 +1,7 @@
 import type { Node } from "web-tree-sitter";
 import { hiddenVariableTest, numericValue } from "./arithmetic.ts";
 import { gitVariable, programSetting } from "./git-programs.ts";
+import { LEADING_OPERANDS, optionWidth, WRAPPERS } from "./wrapper-options.ts";
 
 /**
  * Variables a line may set without changing which program a later command runs or what it loads. A variable reaches
@@ -143,6 +144,81 @@ function unsetRisk(node: Node, env: NodeJS.ProcessEnv): string | undefined {
 	return undefined;
 }
 
+const basename = (word: string): string => word.slice(word.lastIndexOf("/") + 1);
+
+const LOOKUP_SWAP = (option: string): string =>
+	`\`env ${option}\` changes the path the program after it is looked up on, so it may run another program than the one named`;
+
+/** Whether the name given to `env -u` may be `PATH`: spelled so, missing, or an expansion the line does not resolve (`-u $X`). */
+const unsetsPath = (value: string | undefined): boolean =>
+	value === undefined || value === "PATH" || /[$`]/.test(value);
+
+/**
+ * Why an `env` option changes which program runs: BSD and macOS \`-P altpath\` (alone, attached, or last in a cluster such as
+ * \`-iP\`) searches \`altpath\` instead of \`PATH\`; \`-u PATH\` (\`--unset PATH\`, \`-uPATH\`) drops \`PATH\`, so the lookup falls back to the
+ * C library's default, which is system dirs on macOS but starts with the current directory in older glibc. \`next\` is the word after.
+ */
+export function envLookupSwap(option: string, next: string | undefined): string | undefined {
+	if (option.startsWith("--")) {
+		const [name, value = next] = option.split(/=(.*)/s);
+		return name === "--unset" && unsetsPath(value) ? LOOKUP_SWAP(option) : undefined;
+	}
+	for (let at = 1; at < option.length; at++) {
+		const letter = option[at];
+		if (letter === "P") return LOOKUP_SWAP("-P");
+		if (letter === "u") {
+			const value = at + 1 < option.length ? option.slice(at + 1) : next;
+			return unsetsPath(value) ? LOOKUP_SWAP("-u PATH") : undefined;
+		}
+		// The other options that take a value end the cluster: the rest is theirs.
+		if ("CLUS".includes(letter)) return undefined;
+	}
+	return undefined;
+}
+
+/**
+ * Why an assignment given to a wrapper (`env PATH=/tmp/x rg foo .`, `sudo env A=1 cmd`) may change what the command after it
+ * runs. The parse reads such a word as a plain argument, not a `variable_assignment`, so it is walked here: wrappers, their
+ * options and `NAME=value` words up to the program, which `settingRisk` then judges each against (`env HOME=… rg` stays allowed).
+ * Quotes are dropped first (`env "PATH=/x"`, `env PA"TH"=/x` set `PATH` too); a name spelled with a backslash or `$` (`env P\ATH=/x`, `env $'PATH'=/x`) is refused as unreadable.
+ */
+function wrapperAssignmentRisk(command: Node, env: NodeJS.ProcessEnv): string | undefined {
+	const words = [command.childForFieldName("name"), ...command.childrenForFieldName("argument")]
+		.filter((node): node is Node => node !== null)
+		.map((node) => node.text.replace(/["']/g, ""));
+	const assignments: string[] = [];
+	let wrapper: string | undefined;
+	let at = 0;
+	let operands = 0;
+	while (at < words.length) {
+		const word = words[at];
+		if (WRAPPERS.has(basename(word))) {
+			wrapper = basename(word);
+			operands = LEADING_OPERANDS[wrapper] ?? 0;
+			at++;
+		} else if (wrapper === undefined) break;
+		else if (/^[^=\s]*[\\$][^=\s]*=/.test(word))
+			return `\`${word}\` spells a variable name with an escape or expansion the line does not resolve; write the name plainly`;
+		else if (ASSIGNMENT.test(word)) {
+			assignments.push(word);
+			at++;
+		} else if (word.startsWith("-")) {
+			const because = wrapper === "env" ? envLookupSwap(word, words[at + 1]) : undefined;
+			if (because !== undefined) return because;
+			at += optionWidth(wrapper, word) ?? 1;
+		} else if (operands > 0) {
+			operands--;
+			at++;
+		} else break;
+	}
+	const program = words[at] === undefined ? undefined : basename(words[at]);
+	for (const word of assignments) {
+		const because = settingRisk(word, undefined, env, program);
+		if (because !== undefined) return because;
+	}
+	return undefined;
+}
+
 /**
  * Why a variable set in `root` may change which program a later command runs or what it loads: an assignment alone, in a
  * declaration, or `unset`; with `prefixes`, also the assignments in front of a command (`PATH=/tmp/x cat f`). Undefined
@@ -155,6 +231,11 @@ function environmentChange(root: Node, prefixes: boolean, env: NodeJS.ProcessEnv
 		const because = settingRisk(node.text, numericValue(node.childForFieldName("value")), env);
 		if (because !== undefined) return because;
 	}
+	if (prefixes)
+		for (const node of root.descendantsOfType("command")) {
+			const because = node && wrapperAssignmentRisk(node, env);
+			if (because) return because;
+		}
 	for (const node of root.descendantsOfType(["declaration_command", "unset_command"])) {
 		const because = node && (node.type === "declaration_command" ? declarationRisk(node) : unsetRisk(node, env));
 		if (because) return because;

@@ -8,7 +8,7 @@ import { createEmptyUsage } from "@octocodeai/octocode-ai/utils/assistant-messag
 import { abortedAssistantResponse, streamAssistantResponse } from "./agent-loop/assistant-stream.ts";
 import { EarlyToolCalls } from "./agent-loop/early-start.ts";
 import type { AgentEventSink } from "./agent-loop/events.ts";
-import { inputCommitter } from "./agent-loop/input.ts";
+import { commitInputBatch, inputCommitter } from "./agent-loop/input.ts";
 import { prepareProviderRequest, withModelUpdate } from "./agent-loop/request.ts";
 import { executeToolCalls, failToolCallsFromTruncatedMessage } from "./agent-loop/tool-batch.ts";
 import { getDefaultStreamFn } from "./stream-fn.ts";
@@ -101,7 +101,7 @@ export function agentLoopContinue(
 	signal: AbortSignal | undefined,
 	streamFn: StreamFn,
 ): EventStream<AgentEvent, AgentMessage[]> {
-	if (context.messages.length === 0) {
+	if (context.messages.length === 0 || context.messages.every((message) => message.role === "system")) {
 		throw new Error("Cannot continue: no messages in context");
 	}
 
@@ -142,11 +142,8 @@ export async function runAgentLoop(
 	await emit({ type: "agent_start" });
 	if (prompts.length) config.onInputSelected?.({ kind: initialKind, messages: prompts });
 	await emit({ type: "turn_start" });
-	const commit = inputCommitter(currentContext, newMessages, emit);
-	const input = await config.prepareInput?.({ kind: initialKind, messages: prompts }, signal, commit);
-	await commit(input?.messages ?? prompts, input?.stop ? signal : undefined);
-
-	if (input?.stop) {
+	const commit = inputCommitter(currentContext, newMessages, emit, config.syncTools);
+	if (await commitInputBatch({ kind: initialKind, messages: prompts }, [], config, signal, commit)) {
 		await emit({ type: "agent_end", messages: newMessages });
 		return newMessages;
 	}
@@ -169,7 +166,7 @@ export async function runAgentLoopContinue(
 	signal: AbortSignal | undefined,
 	streamFn: StreamFn,
 ): Promise<AgentMessage[]> {
-	if (context.messages.length === 0) {
+	if (context.messages.length === 0 || context.messages.every((message) => message.role === "system")) {
 		throw new Error("Cannot continue: no messages in context");
 	}
 
@@ -224,46 +221,42 @@ async function runLoop(
 		// Inner loop: process tool calls and steering messages
 		while (hasMoreToolCalls || pendingMessages.length > 0) {
 			let preparedMessages: AgentMessage[] = [];
-			const selected = pendingMessages.length > 0;
-			if (selected) config.onInputSelected?.({ kind: pendingKind, messages: pendingMessages });
-			if (lastCompletedTurn) {
-				// A run aborted during its tools goes on only to record the interruption: its next turn is not prepared.
-				const nextTurnSnapshot = signal?.aborted ? undefined : await config.prepareNextTurn?.(lastCompletedTurn);
-				if (nextTurnSnapshot) {
-					currentContext = nextTurnSnapshot.context ?? currentContext;
-					preparedMessages = nextTurnSnapshot.messages ?? [];
-					config = withModelUpdate(config, nextTurnSnapshot);
+			try {
+				const selected = pendingMessages.length > 0;
+				if (selected) config.onInputSelected?.({ kind: pendingKind, messages: pendingMessages });
+				if (lastCompletedTurn) {
+					// A run aborted during its tools goes on only to record the interruption: its next turn is not prepared.
+					const nextTurnSnapshot = signal?.aborted ? undefined : await config.prepareNextTurn?.(lastCompletedTurn);
+					if (nextTurnSnapshot) {
+						currentContext = nextTurnSnapshot.context ?? currentContext;
+						preparedMessages = nextTurnSnapshot.messages ?? [];
+						config = withModelUpdate(config, nextTurnSnapshot);
+					}
+					// Preparation can be long-running (for example, compaction). Pick up steering
+					// queued while it ran. Only poll again if the earlier poll returned nothing;
+					// otherwise one-at-a-time mode would deliver two messages in this turn.
+					if (pendingMessages.length === 0) {
+						pendingMessages = (await config.getSteeringMessages?.()) ?? [];
+					}
+					await emit({ type: "turn_start" });
 				}
-				// Preparation can be long-running (for example, compaction). Pick up steering
-				// queued while it ran. Only poll again if the earlier poll returned nothing;
-				// otherwise one-at-a-time mode would deliver two messages in this turn.
-				if (pendingMessages.length === 0) {
-					pendingMessages = (await config.getSteeringMessages?.()) ?? [];
+				if (boundaryMessages.length > 0) {
+					preparedMessages = [...preparedMessages, ...boundaryMessages];
+					boundaryMessages = [];
 				}
-				await emit({ type: "turn_start" });
+				if (!selected && pendingMessages.length)
+					config.onInputSelected?.({ kind: pendingKind, messages: pendingMessages });
+			} catch (error) {
+				if (pendingMessages.length > 0) config.restoreQueuedMessages?.(pendingKind, pendingMessages);
+				throw error;
 			}
-			if (boundaryMessages.length > 0) {
-				preparedMessages = [...preparedMessages, ...boundaryMessages];
-				boundaryMessages = [];
-			}
-
-			if (!selected && pendingMessages.length)
-				config.onInputSelected?.({ kind: pendingKind, messages: pendingMessages });
-			const inputSelected = pendingMessages.length > 0 || firstTurnDrained;
-			firstTurnDrained = false;
-			const commit = inputCommitter(currentContext, newMessages, emit);
-			if (config.prepareInput && pendingMessages.length > 0) {
-				await commit(preparedMessages);
-				preparedMessages = [];
-			}
-			const input =
-				pendingMessages.length > 0
-					? await config.prepareInput?.({ kind: pendingKind, messages: pendingMessages }, signal, commit)
-					: undefined;
-			await commit([...preparedMessages, ...(input?.messages ?? pendingMessages)], input?.stop ? signal : undefined);
+			const batch = { kind: pendingKind, messages: pendingMessages };
 			pendingMessages = [];
 			pendingKind = "steer";
-			if (input?.stop) {
+			const inputSelected = batch.messages.length > 0 || firstTurnDrained;
+			firstTurnDrained = false;
+			const commit = inputCommitter(currentContext, newMessages, emit, config.syncTools);
+			if (await commitInputBatch(batch, preparedMessages, config, signal, commit)) {
 				await emit({ type: "agent_end", messages: newMessages });
 				return;
 			}

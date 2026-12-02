@@ -375,6 +375,12 @@ export interface AgentLoopConfig extends SimpleStreamOptions {
 	 * the batch has ended. The loop does not stop them; the owner of the signal aborts it and may wait on `settled`.
 	 */
 	onAbandonedTools?: (settled: Promise<void>) => void;
+
+	/** Refresh executable tools during input commitment when `prepareInput` mutates the host's tool loadout. */
+	syncTools?: () => AgentTool<any>[] | undefined;
+
+	/** Restore drained steering/follow-up messages that were never committed because input preparation aborted or threw. */
+	restoreQueuedMessages?: (kind: "steer" | "followUp", messages: readonly AgentMessage[]) => void;
 }
 
 /**

@@ -22,7 +22,9 @@ function reportsUnpriced(entry: SessionEntry): boolean {
 type ContextMeasure = Pick<ApplicationUsage, "contextPercent" | "contextWindow" | "compactAt">;
 
 const tokens = (value: unknown): number | undefined =>
-	typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : undefined;
+	typeof value === "number" && Number.isFinite(value) && value > 0
+		? Math.min(Math.floor(value), Number.MAX_SAFE_INTEGER)
+		: undefined;
 
 /**
  * How full the context is, of which window, and where Octocode compacts automatically, as the footer's gauge reads

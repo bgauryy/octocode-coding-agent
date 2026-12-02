@@ -80,6 +80,16 @@
 			"source": "./src/guards.ts",
 			"types": "./dist/guards.d.ts",
 			"import": "./dist/guards.js"
+		},
+		"./terminal-client": {
+			"source": "./src/terminal-client.ts",
+			"types": "./dist/terminal-client.d.ts",
+			"import": "./dist/terminal-client.js"
+		},
+		"./host-ports": {
+			"source": "./src/host-ports.ts",
+			"types": "./dist/host-ports.d.ts",
+			"import": "./dist/host-ports.js"
 		}
 	},
 	"files": [

@@ -1,6 +1,5 @@
-import { activeRates, type AssistantMessage, type ModelCost, type Usage } from "@octocodeai/octocode-ai";
+import { activeRates, type AssistantMessage, type ModelCost } from "@octocodeai/octocode-ai";
 import type { SessionEntry } from "./session-manager.ts";
-import { customMessageUsage } from "./usage-totals.ts";
 
 /**
  * Per-turn misses at or below this are provider cache granularity or trailing-window behavior, not a lost prefix:
@@ -34,8 +33,8 @@ export interface CacheMiss {
 	promptChanged: boolean;
 	/**
 	 * How the history already sent was rewritten since the previous request, which moves the cached prefix: old tool
-	 * results replaced by placeholders on a warm cache (`cleared-results`, Octocode's clearing) or an entry edited in place
-	 * (`context-edit`).
+	 * results replaced by placeholders on a warm cache (`cleared-results`, Octocode's clearing) or an entry edited in
+	 * place (`context-edit`).
 	 */
 	contextChange?: ContextChange;
 	/** Why the provider says the prefix diverged (`OCTOCODE_CACHE_DIAGNOSTICS`), for example `tools_changed`. */
@@ -49,9 +48,9 @@ type ContextChange = "cleared-results" | "context-edit";
 const CLEARED_RESULTS_ENTRY = "octocode-cleared-results";
 
 /**
- * Whether a clearing entry broke a warm cache: its `trigger` is `limit` (the context neared its limit) or the older `warm` (it paid on its own). A clearing at a point that
- * rewrote the cache anyway (`idle`, `compaction`, a model or prompt change) breaks nothing. An entry from before
- * `trigger` was recorded counts unless it says `rewriteAnyway`.
+ * Whether a clearing entry broke a warm cache: its `trigger` is `limit` (the context neared its limit) or the older
+ * `warm` (it paid on its own). A clearing at a point that rewrote the cache anyway (`idle`, `compaction`, a model or
+ * prompt change) breaks nothing. An entry from before `trigger` was recorded counts unless it says `rewriteAnyway`.
  */
 function clearingBrokeCache(data: unknown): boolean {
 	if (typeof data !== "object" || data === null) return true;
@@ -64,8 +63,43 @@ const CONTEXT_CHANGE_CAUSE: Record<ContextChange, string> = {
 	"context-edit": "after context edit",
 };
 
+/**
+ * The fields of an assistant reply the miss calculation reads. A transcript line that is not typed (the profiler
+ * reads parsed JSON) is adapted to this shape rather than reimplementing the scan.
+ */
+export interface MissMessage {
+	role: string;
+	provider: string;
+	model: string;
+	responseModel?: string;
+	timestamp: number;
+	usage: {
+		input: number;
+		cacheRead: number;
+		cacheWrite: number;
+		cost: { input: number; cacheRead: number; cacheWrite: number };
+	};
+	diagnostics?: ReadonlyArray<{ type: string; details?: { reason?: unknown } }>;
+}
+
+/** The fields of a transcript entry the miss scan reads; see {@link stepMissState}. */
+export interface MissEntry {
+	type: string;
+	id?: string;
+	parentId?: string | null;
+	/** Usage entries: `cache_warm` is a cache refresh. */
+	kind?: string;
+	provider?: string;
+	model?: string;
+	timestamp?: string;
+	usage?: { input: number; cacheRead: number; cacheWrite: number };
+	customType?: string;
+	data?: unknown;
+	message?: { role: string } & Partial<MissMessage>;
+}
+
 /** The reason the provider reported for this reply's miss, from the `cache_miss` diagnostic the adapter records. */
-function apiMissReason(message: AssistantMessage): string | undefined {
+function apiMissReason(message: Pick<MissMessage, "diagnostics">): string | undefined {
 	const reason = message.diagnostics?.find((diagnostic) => diagnostic.type === "cache_miss")?.details?.reason;
 	return typeof reason === "string" ? reason : undefined;
 }
@@ -74,9 +108,9 @@ function apiMissReason(message: AssistantMessage): string | undefined {
  * The area a miss re-billed and its likely cause. The cause is a model switch, an instruction or tool update, an idle
  * gap past a known `ttlMs` (the lifetime of the history entry the previous request wrote), or else a rewrite of the
  * history already sent: tool-result clearing or a context edit. An idle gap outranks a rewrite, since clearing after
- * the entry expired costs nothing extra; an unknown lifetime or shorter gap with no rewrite does not explain the miss,
- * so none is named. The area is "Full" when the instructions were re-billed too, "History" when a cached prefix was
- * still read.
+ * the entry expired costs nothing extra; an unknown lifetime or shorter gap with no rewrite does not explain the
+ * miss, so none is named. The area is "Full" when the instructions were re-billed too, "History" when a cached prefix
+ * was still read.
  */
 export function cacheMissLabel(miss: CacheMiss, ttlMs?: number): string {
 	// The provider compared the two requests; that outranks every inference below.
@@ -103,20 +137,22 @@ export interface ModelPriceSource {
 }
 
 /** The model's cache-read price per token at the time `message` was billed, 0 when the model is unknown. */
-export function cacheReadRatePerToken(models: ModelPriceSource, message: AssistantMessage): number {
+export function cacheReadRatePerToken(
+	models: ModelPriceSource,
+	message: Pick<AssistantMessage, "provider" | "model" | "timestamp">,
+): number {
 	const model = models.getModel(message.provider, message.model);
 	return model ? activeRates(model.cost, message.timestamp).cacheRead / 1_000_000 : 0;
 }
 
 /** The last request seen by the scan; everything in its prompt should be cached. */
-interface PreviousRequest {
+export interface PreviousRequest {
 	promptTokens: number;
 	modelKey: string;
 	timestamp: number;
 	/**
-	 * Sticky: some earlier request in this scan segment reported cache activity.
-	 * Distinguishes a total miss on a cache-read-only provider (OpenAI-style,
-	 * writes unreported) from a provider that never reports caching at all.
+	 * Sticky: some earlier request in this scan segment reported cache activity. Distinguishes a total miss on a
+	 * cache-read-only provider (OpenAI-style, writes unreported) from a provider that never reports caching at all.
 	 */
 	reportedCache: boolean;
 	/** A system message (instruction or tool update) was recorded after this request. */
@@ -129,7 +165,7 @@ interface PreviousRequest {
  * The model a request was answered by: the concrete model the provider reported (a dated snapshot of an alias, or the
  * model a router chose), else the requested one. Cache refreshes record the same, so both compare alike.
  */
-function modelKeyOf(message: Pick<AssistantMessage, "provider" | "model" | "responseModel">): string {
+function modelKeyOf(message: Pick<MissMessage, "provider" | "model" | "responseModel">): string {
 	return `${message.provider}/${message.responseModel ?? message.model}`;
 }
 
@@ -141,8 +177,8 @@ function modelKeyOf(message: Pick<AssistantMessage, "provider" | "model" | "resp
  */
 function detectMiss(
 	prev: PreviousRequest | undefined,
-	message: AssistantMessage,
-	models: ModelPriceSource,
+	message: MissMessage,
+	models: ModelPriceSource | undefined,
 ): CacheMiss | undefined {
 	const usage = message.usage;
 	const promptTokens = usage.input + usage.cacheRead + usage.cacheWrite;
@@ -164,8 +200,9 @@ function detectMiss(
 	// from this message's own cost breakdown.
 	const paidTokens = usage.input + usage.cacheWrite;
 	const paidPerToken = paidTokens > 0 ? (usage.cost.input + usage.cost.cacheWrite) / paidTokens : 0;
+	// A full miss has no read cost to divide, so it is priced from the model's rate; without a price source it is 0.
 	const readPerToken =
-		usage.cacheRead > 0 ? usage.cost.cacheRead / usage.cacheRead : cacheReadRatePerToken(models, message);
+		usage.cacheRead > 0 ? usage.cost.cacheRead / usage.cacheRead : models ? cacheReadRatePerToken(models, message) : 0;
 
 	return {
 		missedTokens,
@@ -179,7 +216,7 @@ function detectMiss(
 	};
 }
 
-function asPreviousRequest(message: AssistantMessage, reportedCache: boolean): PreviousRequest | undefined {
+function asPreviousRequest(message: MissMessage, reportedCache: boolean): PreviousRequest | undefined {
 	const usage = message.usage;
 	const promptTokens = usage.input + usage.cacheRead + usage.cacheWrite;
 	if (promptTokens <= 0) return undefined;
@@ -190,6 +227,52 @@ function asPreviousRequest(message: AssistantMessage, reportedCache: boolean): P
 		reportedCache: reportedCache || usage.cacheRead + usage.cacheWrite > 0,
 		promptChanged: false,
 	};
+}
+
+/**
+ * One step of the miss scan: the request state after `entry`, and the miss an assistant reply paid. The state before it
+ * is the one recorded after the entry's parent in `stateAfter`, to which the result is added under the entry's id; the
+ * session scan and the profiler both walk their entries through this. A full miss is priced from `models` when given,
+ * else its cache-read rate is 0.
+ */
+export function stepMissState(
+	stateAfter: Map<string, PreviousRequest | undefined>,
+	entry: MissEntry,
+	models?: ModelPriceSource,
+): { next: PreviousRequest | undefined; miss?: CacheMiss } {
+	let prev = entry.parentId ? stateAfter.get(entry.parentId) : undefined;
+	let miss: CacheMiss | undefined;
+	const message = entry.message;
+	if (entry.type === "compaction" || entry.type === "branch_summary") {
+		// The context legitimately changed; the next turn's prompt is new content,
+		// not re-billed content. Model switches are NOT exempt: they re-bill the
+		// full prompt and should be counted.
+		prev = undefined;
+	} else if (entry.type === "usage" && entry.kind === "cache_warm") {
+		const usage = entry.usage;
+		const promptTokens = usage ? usage.input + usage.cacheRead + usage.cacheWrite : 0;
+		if (promptTokens > 0) {
+			prev = {
+				promptTokens,
+				modelKey: `${entry.provider}/${entry.model}`,
+				timestamp: Date.parse(String(entry.timestamp)),
+				reportedCache: true,
+				promptChanged: prev?.promptChanged ?? false,
+				...(prev?.contextChange ? { contextChange: prev.contextChange } : {}),
+			};
+		}
+	} else if (entry.type === "message" && message?.role === "system") {
+		if (prev) prev = { ...prev, promptChanged: true };
+	} else if (entry.type === "context_edit") {
+		if (prev) prev = { ...prev, contextChange: "context-edit" };
+	} else if (entry.type === "custom" && entry.customType === CLEARED_RESULTS_ENTRY && clearingBrokeCache(entry.data)) {
+		if (prev) prev = { ...prev, contextChange: "cleared-results" };
+	} else if (entry.type === "message" && message?.role === "assistant") {
+		miss = detectMiss(prev, message as MissMessage, models);
+		prev = asPreviousRequest(message as MissMessage, prev?.reportedCache ?? false) ?? prev;
+	}
+	if (typeof entry.id === "string") stateAfter.set(entry.id, prev);
+	return { next: prev, miss };
 }
 
 /**
@@ -207,45 +290,14 @@ function scan(
 	const stateAfter = new Map<string, PreviousRequest | undefined>();
 
 	for (const entry of entries) {
-		prev = entry.parentId ? stateAfter.get(entry.parentId) : undefined;
-		if (entry.type === "compaction" || entry.type === "branch_summary") {
-			// The context legitimately changed; the next turn's prompt is new content,
-			// not re-billed content. Model switches are NOT exempt: they re-bill the
-			// full prompt and should be counted.
-			prev = undefined;
-		} else if (entry.type === "usage" && entry.kind === "cache_warm") {
-			const promptTokens = entry.usage.input + entry.usage.cacheRead + entry.usage.cacheWrite;
-			if (promptTokens > 0) {
-				prev = {
-					promptTokens,
-					modelKey: `${entry.provider}/${entry.model}`,
-					timestamp: Date.parse(entry.timestamp),
-					reportedCache: true,
-					promptChanged: prev?.promptChanged ?? false,
-					...(prev?.contextChange ? { contextChange: prev.contextChange } : {}),
-				};
-			}
-		} else if (entry.type === "message" && entry.message.role === "system") {
-			if (prev) prev = { ...prev, promptChanged: true };
-		} else if (entry.type === "context_edit") {
-			if (prev) prev = { ...prev, contextChange: "context-edit" };
-		} else if (
-			entry.type === "custom" &&
-			entry.customType === CLEARED_RESULTS_ENTRY &&
-			clearingBrokeCache(entry.data)
-		) {
-			if (prev) prev = { ...prev, contextChange: "cleared-results" };
-		} else if (entry.type === "message" && entry.message.role === "assistant") {
-			const miss = detectMiss(prev, entry.message, models);
-			if (miss) {
-				totals.missedTokens += miss.missedTokens;
-				totals.missedCost += miss.missedCost;
-				totals.missCount += 1;
-				misses.set(entry.message, miss);
-			}
-			prev = asPreviousRequest(entry.message, prev?.reportedCache ?? false) ?? prev;
+		const step = stepMissState(stateAfter, entry, models);
+		prev = step.next;
+		if (step.miss && entry.type === "message" && entry.message.role === "assistant") {
+			totals.missedTokens += step.miss.missedTokens;
+			totals.missedCost += step.miss.missedCost;
+			totals.missCount += 1;
+			misses.set(entry.message, step.miss);
 		}
-		stateAfter.set(entry.id, prev);
 	}
 	return { prev, totals, misses };
 }
@@ -280,71 +332,4 @@ export function detectCacheMiss(
 	models: ModelPriceSource,
 ): CacheMiss | undefined {
 	return detectMiss(scan(entries, models).prev, message, models);
-}
-
-interface CacheUsageMetrics {
-	/**
-	 * Recorded requests that reported prompt tokens, as the profiler counts them: a reply that failed or was aborted
-	 * before the provider counted it reports none and is left out (its cost, if any, still counts). Tool usage may
-	 * aggregate child requests.
-	 */
-	requests: number;
-	promptTokens: number;
-	cacheRead: number;
-	cacheWrite: number;
-	/** Token-weighted cache reads / prompt tokens, or null without input usage. */
-	hitRate: number | null;
-	cost: number;
-}
-
-export type CacheMetrics = Record<
-	"conversation" | "warming" | "compaction" | "branchSummary" | "tools" | "other",
-	CacheUsageMetrics
->;
-
-/** Separate real conversation usage from auxiliary requests so refreshes cannot inflate its hit rate. */
-export function computeCacheMetrics(entries: readonly SessionEntry[]): CacheMetrics {
-	const empty = (): CacheUsageMetrics => ({
-		requests: 0,
-		promptTokens: 0,
-		cacheRead: 0,
-		cacheWrite: 0,
-		hitRate: null,
-		cost: 0,
-	});
-	const metrics: CacheMetrics = {
-		conversation: empty(),
-		warming: empty(),
-		compaction: empty(),
-		branchSummary: empty(),
-		tools: empty(),
-		other: empty(),
-	};
-	const add = (purpose: keyof CacheMetrics, usage: Usage): void => {
-		const target = metrics[purpose];
-		const prompt = usage.input + usage.cacheRead + usage.cacheWrite;
-		if (prompt > 0) target.requests++;
-		target.promptTokens += prompt;
-		target.cacheRead += usage.cacheRead;
-		target.cacheWrite += usage.cacheWrite;
-		target.cost += usage.cost.total;
-		target.hitRate = target.promptTokens > 0 ? target.cacheRead / target.promptTokens : null;
-	};
-	for (const entry of entries) {
-		if (entry.type === "message") {
-			if (entry.message.role === "assistant") add("conversation", entry.message.usage);
-			else if (entry.message.role === "toolResult" && entry.message.usage) add("tools", entry.message.usage);
-		} else if (entry.type === "usage") {
-			add(
-				entry.kind === "cache_warm" ? "warming" : entry.kind === "compaction_attempt" ? "compaction" : "other",
-				entry.usage,
-			);
-		} else if (entry.type === "compaction" && entry.usage) add("compaction", entry.usage);
-		else if (entry.type === "branch_summary" && entry.usage) add("branchSummary", entry.usage);
-		else if (entry.type === "custom_message") {
-			const usage = customMessageUsage(entry);
-			if (usage) add("tools", usage);
-		}
-	}
-	return metrics;
 }

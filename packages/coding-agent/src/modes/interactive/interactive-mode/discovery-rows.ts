@@ -3,6 +3,7 @@
  * sources the items came from, what did not apply, and (expanded) every item with its path. Pure: the view in, specs out.
  */
 
+import type { WarningSource } from "@octocodeai/octocode-contracts";
 import { plural } from "@octocodeai/octocode-common/clip";
 import { sanitizeTerminalText } from "@octocodeai/octocode-common/sanitize";
 import type { ResourceDiagnostic } from "../../../core/diagnostics.ts";
@@ -162,16 +163,23 @@ export function harnessRow(statuses: readonly HarnessStatus[]): LoadedRowSpec {
 const isCodexNote = (diagnostic: ResourceDiagnostic): boolean =>
 	/[\\/]agents[\\/]openai\.yaml$/.test(diagnostic.path ?? "");
 
+/** A startup warning and the registry source it is filed under (`skills` when unset). */
+export type StartupWarning = ContextWarning & { source?: WarningSource };
+
+/** A `N duplicate <kind> skipped…` line: copies skipped because another of the same name loads. */
+const isDuplicateLine = (warning: ContextWarning): boolean => /^\d+ duplicate \S.*? skipped\b/.test(warning.text);
+
 /**
- * The startup warnings, one line each saying what is wrong and what to do (`details` are listed by ctrl+o), and the
- * notes shown only expanded: skipped duplicates (discovery's shadowed copies, then loader collisions of other names),
- * skill files with problems, and keybinding entries the loader ignores. Codex metadata notes are information.
+ * The startup warnings, one line each saying what is wrong and what to do (`details` are listed by ctrl+o): skill files
+ * with problems, project items skipped for trust and keybinding entries the loader ignores. Skipped duplicates
+ * (discovery's shadowed copies, then loader collisions of other names) are `duplicates`, information like the Codex
+ * metadata `notes`: the same skill installed in two places is routine, not something to fix.
  */
 export function startupWarnings(
 	view: ContextView,
 	skillDiagnostics: readonly ResourceDiagnostic[],
 	keybindings: readonly KeybindingProblem[],
-): { warnings: ContextWarning[]; notes: ContextWarning[] } {
+): { warnings: StartupWarning[]; duplicates: ContextWarning[]; notes: ContextWarning[] } {
 	const shadowedSkills = new Set(
 		view.groups
 			.filter((group) => group.id === "skill")
@@ -183,7 +191,7 @@ export function startupWarnings(
 	const notes = skillDiagnostics.filter(isCodexNote);
 	const problems = skillDiagnostics.filter((d) => d.type !== "collision" && !isCodexNote(d));
 	const line = (d: ResourceDiagnostic) => `${d.path ? `${homeTilde(d.path)}: ` : ""}${d.message}`;
-	const warnings: ContextWarning[] = [...view.warnings];
+	const warnings: StartupWarning[] = [...view.warnings];
 	const winner = collisions[0]?.collision?.winnerPath;
 	if (collisions.length > 0 && winner)
 		warnings.push({
@@ -196,9 +204,11 @@ export function startupWarnings(
 			text: `${plural(problemFiles.size, "skill file", "skill files")} with problems: invalid SKILL.md or folder (ctrl+o lists)`,
 			details: problems.map(line),
 		});
-	for (const { path, problem } of keybindings) warnings.push({ text: `${homeTilde(path)}: ${problem}`, details: [] });
+	for (const { path, problem } of keybindings)
+		warnings.push({ text: `${homeTilde(path)}: ${problem}`, details: [], source: "settings" });
 	return {
-		warnings,
+		warnings: warnings.filter((warning) => !isDuplicateLine(warning)),
+		duplicates: warnings.filter(isDuplicateLine),
 		notes:
 			notes.length > 0
 				? [

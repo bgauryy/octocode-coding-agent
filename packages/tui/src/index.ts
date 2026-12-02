@@ -2,6 +2,11 @@
 
 export { Marked, type Token, type Tokens } from "marked";
 // Autocomplete support
+export {
+	getNativeFileLister,
+	type NativeFileLister,
+	registerNativeFileLister,
+} from "@octocodeai/octocode-common/native-file-lister";
 export type {
 	AutocompleteItem,
 	AutocompleteProvider,
@@ -270,6 +275,8 @@ export {
 } from "./tui/exports.ts";
 export type { ScrollToEndIndicatorLabel, TuiAltScreenOptions } from "./tui-alt-screen/types.ts";
 export { copiedAmount, copiedMessage } from "./tui-alt-screen/selection-copy.ts";
+export { mouseCaptureMessage, terminalSelectionHint } from "./tui-alt-screen/mouse-capture.ts";
+export { resolveEscapeTimeoutMs, resolvePasteTimeoutMs } from "./terminal/environment.ts";
 export { TuiAltScreen } from "./tui-alt-screen.ts";
 export type { TuiMainScreenRenderState } from "./tui-main-screen/render-diff.ts";
 export { TuiMainScreen } from "./tui-main-screen.ts";

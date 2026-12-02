@@ -21,7 +21,8 @@ it("shares entity schemas with transport and rejects invalid lifecycle values", 
 	).toBe(true);
 	expect(Value.Check(BacklogMutationSchema, { op: "update", state: "invented" })).toBe(false);
 	expect(Value.Check(BacklogMutationSchema, { op: "update", priority: 9 })).toBe(false);
-	expect(new Set(Object.values(WORKSPACE_ROUTES)).size).toBe(10);
+	expect(new Set(Object.values(WORKSPACE_ROUTES)).size).toBe(Object.keys(WORKSPACE_ROUTES).length);
+	expect(Object.keys(WORKSPACE_ROUTES)).toHaveLength(11);
 });
 it("validates report index and file payloads without admitting unknown kinds", () => {
 	const summary = {

@@ -61,6 +61,12 @@ export type TicketOutcome = { opened: TicketRow } | { refused: "requester" | "ta
 const get = (db: DatabaseSync, id: number) =>
 	keptStatement(db, "SELECT * FROM tickets WHERE id = ?").get(id) as unknown as TicketRow | undefined;
 
+/** Matches `workspace_id = ?1` and any linked Git worktree sharing the same `git_common_dir`. */
+const IN_REPO_SCOPE = `(workspace_id = ?1 OR workspace_id IN (
+	SELECT peer.id FROM workspaces self JOIN workspaces peer ON peer.git_common_dir = self.git_common_dir
+	WHERE self.id = ?1 AND self.git_common_dir IS NOT NULL
+))`;
+
 export const find = get;
 
 /** How many tickets `requester` has pending, not counting those asked of `except` (none: every one). */
@@ -68,7 +74,7 @@ export function pendingOf(db: DatabaseSync, workspaceId: string, requester: stri
 	return (
 		keptStatement(
 			db,
-			"SELECT COUNT(*) AS n FROM tickets WHERE workspace_id = ? AND requester = ? AND state = 'pending' AND target != ?",
+			`SELECT COUNT(*) AS n FROM tickets WHERE ${IN_REPO_SCOPE} AND requester = ?2 AND state = 'pending' AND target != ?3`,
 		).get(workspaceId, requester, except) as { n: number }
 	).n;
 }
@@ -76,7 +82,7 @@ export function pendingOf(db: DatabaseSync, workspaceId: string, requester: stri
 /** Whether any ticket in the workspace is still pending: when none is, no result can arrive and none can expire. */
 export function anyPending(db: DatabaseSync, workspaceId: string): boolean {
 	return (
-		keptStatement(db, "SELECT 1 FROM tickets WHERE workspace_id = ? AND state = 'pending' LIMIT 1").get(workspaceId) !==
+		keptStatement(db, `SELECT 1 FROM tickets WHERE ${IN_REPO_SCOPE} AND state = 'pending' LIMIT 1`).get(workspaceId) !==
 		undefined
 	);
 }
@@ -86,7 +92,7 @@ export function pendingBetween(db: DatabaseSync, workspaceId: string, requester:
 	return allRows<TicketRow>(
 		keptStatement(
 			db,
-			"SELECT * FROM tickets WHERE workspace_id = ? AND requester = ? AND target = ? AND on_kind = 'reply' AND state = 'pending' ORDER BY id",
+			`SELECT * FROM tickets WHERE ${IN_REPO_SCOPE} AND requester = ?2 AND target = ?3 AND on_kind = 'reply' AND state = 'pending' ORDER BY id`,
 		),
 		workspaceId,
 		requester,
@@ -157,7 +163,7 @@ export function pendingFor(
 	return allRows<TicketRow>(
 		keptStatement(
 			db,
-			`SELECT * FROM tickets WHERE workspace_id = ? AND target = ? AND on_kind = ? AND state = 'pending'
+			`SELECT * FROM tickets WHERE ${IN_REPO_SCOPE} AND target = ?2 AND on_kind = ?3 AND state = 'pending'
 			 AND (?4 IS NULL OR request_message = ?4) ORDER BY id`,
 		),
 		workspaceId,
@@ -170,7 +176,10 @@ export function pendingFor(
 /** Pending tickets of `onKind` whatever the target: the event kinds a producer resolves (`item.state`, `job.exit`). */
 export function pendingOfKind(db: DatabaseSync, workspaceId: string, onKind: string): TicketRow[] {
 	return allRows<TicketRow>(
-		keptStatement(db, "SELECT * FROM tickets WHERE workspace_id = ? AND on_kind = ? AND state = 'pending' ORDER BY id"),
+		keptStatement(
+			db,
+			`SELECT * FROM tickets WHERE ${IN_REPO_SCOPE} AND on_kind = ?2 AND state = 'pending' ORDER BY id`,
+		),
 		workspaceId,
 		onKind,
 	);
@@ -205,7 +214,7 @@ export function overdue(db: DatabaseSync, workspaceId: string, now: number): Tic
 	return allRows<TicketRow>(
 		keptStatement(
 			db,
-			"SELECT * FROM tickets WHERE workspace_id = ? AND state = 'pending' AND deadline <= ? ORDER BY id",
+			`SELECT * FROM tickets WHERE ${IN_REPO_SCOPE} AND state = 'pending' AND deadline <= ?2 ORDER BY id`,
 		),
 		workspaceId,
 		now,
@@ -217,7 +226,7 @@ export function pendingInvolving(db: DatabaseSync, workspaceId: string, agent: s
 	return allRows<TicketRow>(
 		keptStatement(
 			db,
-			"SELECT * FROM tickets WHERE workspace_id = ?1 AND (requester = ?2 OR target = ?2) AND state = 'pending' ORDER BY id",
+			`SELECT * FROM tickets WHERE ${IN_REPO_SCOPE} AND (requester = ?2 OR target = ?2) AND state = 'pending' ORDER BY id`,
 		),
 		workspaceId,
 		agent,

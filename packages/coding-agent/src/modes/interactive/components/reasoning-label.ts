@@ -65,8 +65,9 @@ export function revealHint(): string {
 	return expandHint("expand", keyText("app.thinking.toggle"));
 }
 
+// `AbortError: ` is how an abort reads when the thrown value was turned into text (`String(domException)`).
 const ABORT_WORDING =
-	/^(?:this operation was aborted|the operation was aborted|request was aborted|operation aborted|aborted)\.?$/i;
+	/^(?:aborterror:\s*)?(?:this operation was aborted|the operation was aborted|request was aborted|operation aborted|aborted)\.?$/i;
 
 /** Whether a runtime abort message (`AbortError` text from fetch, a provider's own wording) says only that the user stopped. */
 export function isAbortWording(message: string | undefined): boolean {

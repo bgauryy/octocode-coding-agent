@@ -52,6 +52,7 @@ export function createAgentLoopConfig(
 	options: { skipInitialSteeringPoll?: boolean } = {},
 ): AgentLoopConfig {
 	let skipInitialSteeringPoll = options.skipInitialSteeringPoll === true;
+	let observedTools = state.tools;
 	return {
 		model: state.model,
 		reasoning: state.thinkingLevel === "off" ? undefined : state.thinkingLevel,
@@ -78,9 +79,18 @@ export function createAgentLoopConfig(
 		},
 		prepareInput: agent.prepareInput,
 		onInputSelected: agent.onInputSelected,
+		syncTools: () => {
+			if (sameTools(state.tools, observedTools)) return undefined;
+			observedTools = state.tools;
+			return state.tools.slice();
+		},
+		restoreQueuedMessages: (kind, messages) => {
+			(kind === "steer" ? steeringQueue : followUpQueue).prepend(messages);
+		},
 		prepareNextTurn: async (context) => {
 			const update = await agent.prepareNextTurnWithContext?.(context, agent.signal);
 			const target = update?.context ?? context.context;
+			observedTools = state.tools;
 			// Refresh only inherited stale tools. A hook that deliberately returned a different tool set owns that replacement.
 			if (update?.context && !sameTools(target.tools, context.context.tools)) return update;
 			if (sameTools(target.tools, state.tools)) return update ?? undefined;

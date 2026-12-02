@@ -140,10 +140,13 @@ export class AgentsView {
 
 	/** Without a widget: follows the team's live agents for the footer count. */
 	private track(ctx: FeatureContext): void {
-		const { members, error } = this.team.view;
+		const { members, error, retrying } = this.team.view;
 		this.members = members;
 		this.refreshLive(error);
 		this.showRunning(ctx);
+		// No widget names this session or shows the outage, so the footer's team status does (as `paint` does with none).
+		if (error) this.setStatus(ctx, retrying ? "team retrying" : "team off", retrying ? "warning" : "error");
+		else this.setStatus(ctx, this.team.id ? `${ENTITY.main} ${safe(this.team.id, 64)}` : undefined, "muted");
 	}
 
 	/** This session's live agents: a finished parent still links its running children, as the roster draws them. */

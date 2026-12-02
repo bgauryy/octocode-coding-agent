@@ -7,7 +7,7 @@ import { apiDir, listInstances, matchInstances } from "../api/registry.ts";
 import type { MessageEnvelope } from "../shared/messages.ts";
 import type { ReferenceContext } from "../child-sessions/references.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
-import { type AcpBackend, type AcpConnectInput, type AcpPermission } from "../../../../acp/src/client/client.ts";
+import { type AcpBackend, type AcpConnectInput, type AcpPermission } from "../../../../acp/src/host.ts";
 import { connectAcp } from "./acp-host.ts";
 import { runnerSessionMeta } from "./runner-isolation.ts";
 import { selectedExternalAgent } from "./selection.ts";

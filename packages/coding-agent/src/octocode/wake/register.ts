@@ -33,7 +33,7 @@ export function registerWake(api: FeatureSetup, loops: { live?: LiveHostOptions 
 		gate.toolEnded(event.toolCallId, event.isError);
 	});
 	api.bus.on("agent_settled", async (event, ctx) => {
-		gate.settled(ctx.hasPendingMessages() && !event.aborted);
+		gate.settled(event.willContinue ?? (ctx.hasPendingMessages() && !event.aborted));
 	});
 	api.bus.on("agent_settle_end", async () => {
 		gate.settleEnded();

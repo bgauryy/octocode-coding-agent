@@ -29,6 +29,10 @@ function isLive(ctx: FeatureContext): boolean {
 	}
 }
 
+/** A terminal shows the working line: the TUI, or a terminal client in another process. */
+const drawsWorkingLine = (ctx: FeatureContext): boolean =>
+	ctx.hasUI && (ctx.mode === "tui" || ctx.mode === "terminal-client");
+
 export function registerActivity(
 	api: FeatureSetup,
 	options: { onChange?: (line: string | undefined) => void; workingLine: boolean },
@@ -59,8 +63,9 @@ export function registerActivity(
 			reported = line;
 			options.onChange?.(line);
 		}
-		// Only the TUI draws a working line (its indicator counts the run's time itself): RPC's setWorkingMessage is a no-op.
-		if (!options.workingLine || !ctx?.hasUI || ctx.mode !== "tui") return;
+		// Only a terminal draws a working line (its indicator counts the run's time itself): the TUI, or a terminal client
+		// through `setWorkingMessage`. RPC's setWorkingMessage is a no-op.
+		if (!options.workingLine || !ctx || !drawsWorkingLine(ctx)) return;
 		let working = activity.ticking() ? activity.working(dialogsWaiting()) : undefined;
 		const silence = activity.modelSilenceMs(Date.now());
 		if (working && silence !== undefined && silence >= 30_000)
@@ -101,7 +106,7 @@ export function registerActivity(
 		const now = Date.now();
 		activity.start(now);
 		clearHeartbeat();
-		if (options.workingLine && next.hasUI && next.mode === "tui") {
+		if (options.workingLine && drawsWorkingLine(next)) {
 			heartbeat = animationClock.subscribe(() => paint(), { everyMs: 1000, kind: "info" });
 		}
 		if (options.workingLine) beginRun(now);
@@ -138,7 +143,7 @@ export function registerActivity(
 	});
 	api.bus.on("agent_settled", async (event, next) => {
 		// A queued message continues the run: the working line resumes on the same clock.
-		if (options.workingLine) settleRun(Date.now(), next.hasPendingMessages() && !event.aborted);
+		if (options.workingLine) settleRun(Date.now(), event.willContinue ?? (next.hasPendingMessages() && !event.aborted));
 		stop();
 	});
 	return {

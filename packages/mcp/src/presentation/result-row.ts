@@ -1,8 +1,7 @@
 import { toolProgressFraction, toolProgressText, type ApplicationToolProgress } from "@octocodeai/octocode-contracts";
-import type { Container } from "../host/types.ts";
+import type { Container, McpToolRenderers } from "../host/types.ts";
 import { visibleControls } from "@octocodeai/octocode-common/sanitize";
 import { hostRender, hostUi } from "../host.ts";
-import type { McpToolRenderers } from "../host/types.ts";
 import type { McpToolDetails } from "../tools.ts";
 import { colorJson, isJsonDocument } from "@octocodeai/octocode-common/json-color";
 

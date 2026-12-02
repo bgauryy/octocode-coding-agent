@@ -20,7 +20,7 @@ import {
 export class SharedSessionStream {
 	private readonly projection = new ApplicationStream();
 	private readonly replay = new ReplayBuffer();
-	private readonly sinks = new Set<{ push: (frame: ApplicationFrame) => void; close: () => void }>();
+	private readonly sinks = new Set<{ push: (frame: ApplicationFrame) => void; end: () => void; close: () => void }>();
 	private upstream?: ApplicationConnection;
 	private readonly port: ApplicationPort;
 	private readonly sessionId: string;
@@ -32,12 +32,13 @@ export class SharedSessionStream {
 
 	connect(options?: { sessionId?: string; cursor?: ApplicationCursor }): ApplicationConnection {
 		if (options?.sessionId && options.sessionId !== this.sessionId) throw new Error("Session changed");
-		// If an active upstream resumed from a cursor without a snapshot and a second tab joins, fall back to a direct
-		// connection for that tab unless our local projection already holds a synchronized snapshot.
+		// While the initial snapshot from upstream is still in flight, fall back to a direct connection only if our local
+		// projection has not received its snapshot yet.
 		if (this.upstream && (!this.projection.snapshot || !this.projection.cursor)) return this.port.connect(options);
 
 		const entry = {
 			push: (_frame: ApplicationFrame) => {},
+			end: () => {},
 			close: () => {},
 		};
 		const fallbackCursor = () =>
@@ -50,11 +51,12 @@ export class SharedSessionStream {
 			},
 		);
 		entry.push = queue.push;
+		entry.end = queue.end;
 		entry.close = queue.close;
 
 		if (!this.upstream) {
 			this.sinks.add(entry);
-			this.startUpstream(options?.cursor);
+			this.startUpstream();
 		} else {
 			const current = this.projection.cursor!;
 			const cursor = options?.cursor;
@@ -81,11 +83,12 @@ export class SharedSessionStream {
 		};
 	}
 
-	private startUpstream(cursor?: ApplicationCursor): void {
+	private startUpstream(): void {
 		this.projection.cursor = undefined;
 		this.projection.snapshot = undefined;
 		this.replay.clear();
-		const connection = this.port.connect({ sessionId: this.sessionId, ...(cursor ? { cursor } : {}) });
+		// Always open upstream without a cursor so `this.projection.snapshot` is populated for multiplexing later tabs.
+		const connection = this.port.connect({ sessionId: this.sessionId });
 		this.upstream = connection;
 		void (async () => {
 			try {
@@ -109,7 +112,7 @@ export class SharedSessionStream {
 					this.projection.snapshot = undefined;
 					this.replay.clear();
 					connection.close();
-					for (const sink of Array.from(this.sinks)) sink.close();
+					for (const sink of Array.from(this.sinks)) sink.end();
 				}
 			}
 		})();

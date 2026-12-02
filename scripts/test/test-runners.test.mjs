@@ -57,7 +57,7 @@ if (args[0] === "workspace" && args[1] === "@octocodeai/octocode-agent") {
     { cwd: join(root, "packages/coding-agent"), stdio: "inherit" });
   process.exit(result.status ?? 1);
 }
-const label = args[0] === "workspace" ? "tail" : args[1] === "test:scripts" ? "scripts" :
+const label = args[0] === "workspace" ? "tail" : args[1] === "test:scripts" ? "scripts" : args[1] === "test:rust" ? "rust" :
   args[1] === "test:e2e" ? "e2e" : args.includes("--config") ? "native" : "core";
 record(label);
 if (config.signalStage === label) process.kill(process.pid, config.signal);
@@ -137,14 +137,14 @@ function run(root, entry, args = []) {
 }
 
 test("isolated launcher uses pinned Yarn, preserves literal arguments and runs every failing stage and workspace", (t) => {
-	const { root, events } = fixture(t, { failures: { scripts: 7, core: 2, native: 3, e2e: 4 } });
+	const { root, events } = fixture(t, { failures: { scripts: 7, rust: 6, core: 2, native: 3, e2e: 4 } });
 	const args = ["--filter", "path with spaces", "$(must-stay-literal);*"];
 	const result = run(root, "test.sh", args);
 	assert.equal(result.status, 1, result.stderr);
 	const rows = events();
 	assert.deepEqual(
 		rows.map(({ label }) => label),
-		["discovery", "scripts", "coding-agent", "core", "native", "e2e", "tail"],
+		["discovery", "scripts", "rust", "coding-agent", "core", "native", "e2e", "tail"],
 	);
 	for (const row of rows) {
 		assert.equal(row.secret, undefined);
@@ -152,10 +152,11 @@ test("isolated launcher uses pinned Yarn, preserves literal arguments and runs e
 		assert.equal(row.xdg, join(row.home, ".config"));
 		assert.equal(row.npm, join(dirname(row.home), "npm-userconfig"));
 		assert.equal(existsSync(dirname(row.home)), false, "launcher removed its owned isolation directory");
-		if (row.label !== "discovery") assert.deepEqual(row.args.slice(-args.length), args);
+		if (row.label === "rust") assert.deepEqual(row.args, ["run", "test:rust"], "rust suite gets no vitest args");
+		else if (row.label !== "discovery") assert.deepEqual(row.args.slice(-args.length), args);
 	}
 	assert.match(result.stderr, /Failed: coding-agent core, coding-agent native, coding-agent e2e/);
-	assert.match(result.stderr, /Failed: scripts, @octocodeai\/octocode-agent/);
+	assert.match(result.stderr, /Failed: scripts, rust, @octocodeai\/octocode-agent/);
 	assert.equal(rows[0].cwd, root);
 	assert.equal(rows.find(({ label }) => label === "core").cwd, join(root, "packages/coding-agent"));
 });
