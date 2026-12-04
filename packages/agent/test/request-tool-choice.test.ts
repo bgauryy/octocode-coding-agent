@@ -6,7 +6,7 @@ import {
 } from "@octocodeai/octocode-ai";
 import { Type } from "typebox";
 import { describe, expect, it } from "vitest";
-import { runAgentLoop } from "../src/agent-loop.ts";
+import { runAgentLoop } from "./utils/agent-factory.ts";
 import { createAgentLoopConfig } from "../src/agent/loop-config.ts";
 import { PendingMessageQueue } from "../src/agent/state.ts";
 import type { AgentLoopConfig, AgentMessage, AgentTool } from "../src/types.ts";

@@ -9,14 +9,15 @@ import { plainText } from "./files/reads.ts";
 import { say } from "./shared/commands.ts";
 import { limitsFor } from "./compaction/limits.ts";
 import type { Gate } from "./permission/judge.ts";
+import { planModel } from "@octocodeai/octocode-ai";
 
 /**
  * Repeated calls without progress. The same tool, the same arguments and the same outcome several times in a row means
- * the model is retrying something that will not change: the result gets a short note that says so. Thresholds come from
- * the session logs (`docs/native-features.md`): across 12.6 K tool calls the longest run of an identical call with an
- * identical result was 2, so 3 had no false positive; the one real loop (seven broken `file` calls) got a different error
- * text each time, so an error counts by its call alone, not its text. Past `LOOP_HALT_AT` the next identical call is
- * refused and ends the run, so a call that keeps failing (a denied command, invalid arguments) cannot repeat forever.
+ * the model is retrying something that will not change: the result gets a short note that says so. What a streak earns
+ * is the Rust `loop-guard` decision (`crates/octocode-core-ai/src/policy/loop_guard.rs`: a note at 3, a stronger one at
+ * 5 and every 3 after, a refusal that ends the run past 8, or `limits.loop`). The one real loop in the session logs
+ * (seven broken `file` calls) got a different error text each time, so an error counts by its call alone, not its text.
+ * A call that keeps failing (a denied command, invalid arguments) cannot repeat forever.
  *
  * Every result is counted from `message_end`, which the agent loop emits in tool-call order for executed, blocked,
  * invalid and unknown calls alike; the outcome of an executed call is hashed earlier, on `tool_result`, before the turn
@@ -24,31 +25,8 @@ import type { Gate } from "./permission/judge.ts";
  * so it is audited like every other refusal; this module only supplies the step's body.
  */
 
-/** Identical outcomes in a row that earn the first note. */
-export const LOOP_NOTE_AT = 3;
-/** Identical outcomes in a row that earn the stronger note, and again every `LOOP_REPEAT_EVERY` after it. */
-export const LOOP_STOP_AT = 5;
-const LOOP_REPEAT_EVERY = 3;
-/** Identical outcomes in a row after which the same call is refused and the run ends. */
-export const LOOP_HALT_AT = 8;
-
-/** Recent top-level calls kept to find a failing cycle (`failingCycle`). */
+/** Recent top-level calls kept for the decision to find a failing cycle of different calls. */
 const CYCLE_WINDOW = 12;
-
-/**
- * The period (2 or 3) of a cycle of different calls that failed with the same outcomes, repeated over the last `calls`
- * entries of `history`, else undefined: a model alternating between failing calls never makes an identical streak.
- */
-function failingCycle(history: readonly { key: string; failed: boolean }[], calls: number): number | undefined {
-	if (history.length < calls) return undefined;
-	const window = history.slice(-calls);
-	if (!window.every((entry) => entry.failed)) return undefined;
-	for (const period of [2, 3]) {
-		if (new Set(window.slice(0, period).map((entry) => entry.key)).size < 2) continue;
-		if (window.every((entry, index) => index < period || entry.key === window[index - period]?.key)) return period;
-	}
-	return undefined;
-}
 
 /** Tools whose repeated, identical calls are legitimate: messaging, questions and bookkeeping. */
 const EXEMPT = new Set(["askUser", "backlog", "backlogPlan", "coordinate", "sendMessage"]);
@@ -63,20 +41,30 @@ const COUNTS_FAILURES_ONLY = "agent";
  */
 const WAITING = /(?:^|[;&|]\s*)(?:sleep|wait|watch)\b|\btail\s+(?:-\S*\s+)*-\S*f/;
 
-/** The three counts in force: `limits.loop` for the model in use, else the constants above. */
+/** The three counts in force: `limits.loop` for the model in use; undefined for the built-in ones. */
 export interface LoopCounts {
 	noteAt: number;
 	stopAt: number;
 	haltAt: number;
 }
-const BUILT_IN: LoopCounts = { noteAt: LOOP_NOTE_AT, stopAt: LOOP_STOP_AT, haltAt: LOOP_HALT_AT };
+
+/** The note a notice renders as. */
+function renderNotice(tool: string, count: number, failed: boolean, notice: "note" | "stop" | undefined) {
+	if (notice === "note") return renderPrompt("notices/loop-guard/note.md", { tool, count, failed });
+	if (notice === "stop") return renderPrompt("notices/loop-guard/stop.md", { tool, count });
+	return undefined;
+}
 
 /** The note for the `count`-th identical outcome in a row, or undefined when none is due. */
-export function loopNote(tool: string, count: number, failed: boolean, at: LoopCounts = BUILT_IN): string | undefined {
-	if (count === at.noteAt) return renderPrompt("notices/loop-guard/note.md", { tool, count, failed });
-	if (count >= at.stopAt && (count - at.stopAt) % LOOP_REPEAT_EVERY === 0)
-		return renderPrompt("notices/loop-guard/stop.md", { tool, count });
-	return undefined;
+export function loopNote(tool: string, count: number, failed: boolean, at?: LoopCounts): string | undefined {
+	const plan = planModel("loop-guard", {
+		phase: "result",
+		count,
+		failed,
+		checked: true,
+		...(at ? { counts: at } : {}),
+	});
+	return renderNotice(tool, count, failed, plan.notice);
 }
 
 /**
@@ -120,7 +108,7 @@ function withoutReasons(value: unknown): unknown {
 
 /**
  * Counts results and adds the notes; returns the `loop` step's body, which refuses the next identical call past
- * `LOOP_HALT_AT` and ends the run. `tool-gates.ts` runs it first in the pipeline.
+ * the halt count and ends the run. `tool-gates.ts` runs it first in the pipeline.
  */
 export function registerLoopGuard(api: FeatureSetup): Gate {
 	registerRepeatedProseGuard(api);
@@ -142,9 +130,12 @@ export function registerLoopGuard(api: FeatureSetup): Gate {
 		say(ctx, `Loop guard ended this run: ${previous} identical ${tool} calls with the same outcome.`, "error");
 		ctx.failRun("Stopped by the loop guard.");
 	};
-	/** The last top-level calls with their outcomes, for `failingCycle`. */
+	/** The last top-level calls with their outcomes, for the decision's failing cycle. */
 	const history: Array<{ key: string; failed: boolean }> = [];
-	const counts = (ctx: Pick<FeatureContext, "model">): LoopCounts => limitsFor(api, ctx.model).loop ?? BUILT_IN;
+	const counts = (ctx: Pick<FeatureContext, "model">): { counts?: LoopCounts } => {
+		const at = limitsFor(api, ctx.model).loop;
+		return at ? { counts: at } : {};
+	};
 	const reset = () => {
 		calls.clear();
 		readHashes.clear();
@@ -217,26 +208,32 @@ export function registerLoopGuard(api: FeatureSetup): Gate {
 		history.push({ key, failed: message.isError });
 		if (history.length > CYCLE_WINDOW) history.shift();
 		// Unknown tools and schema-invalid arguments never reach tool_call. Their result still ends the run here.
-		const at = counts(ctx);
-		const period = failingCycle(history, at.haltAt);
-		if (period !== undefined) {
+		const plan = planModel("loop-guard", {
+			phase: "result",
+			count,
+			failed: message.isError,
+			checked: Boolean(call.checked),
+			history,
+			...counts(ctx),
+		});
+		if (plan.cycle !== undefined) {
 			say(
 				ctx,
-				`Loop guard ended this run: the last ${at.haltAt} calls repeated a cycle of ${period} different calls that kept failing the same way.`,
+				`Loop guard ended this run: the last ${plan.haltAt} calls repeated a cycle of ${plan.cycle} different calls that kept failing the same way.`,
 				"error",
 			);
 			ctx.failRun("Stopped by the loop guard.");
 			ctx.abort("internal");
 			return undefined;
 		}
-		if (!call.checked && count > at.haltAt && message.isError) {
+		if (plan.halt) {
 			halted(ctx, message.toolName, count - 1);
 			ctx.abort("internal");
 			return {
 				message: { ...message, content: [{ type: "text" as const, text: refusal(message.toolName, count - 1) }] },
 			};
 		}
-		const note = loopNote(message.toolName, count, message.isError, at);
+		const note = renderNotice(message.toolName, count, message.isError, plan.notice);
 		return note
 			? { message: { ...message, content: [...message.content, { type: "text" as const, text: note }] } }
 			: undefined;
@@ -250,7 +247,8 @@ export function registerLoopGuard(api: FeatureSetup): Gate {
 			call.checked = true;
 			call.key = inputKey;
 		}
-		if (event.parentToolCallId || count < counts(ctx).haltAt || !lastCall) return undefined;
+		if (event.parentToolCallId || !lastCall) return undefined;
+		if (!planModel("loop-guard", { phase: "call", count, ...counts(ctx) }).halt) return undefined;
 		// Before any rewrite, a coerced call also matches the raw arguments counted when earlier calls failed validation.
 		const matches = call && !call.rewritten ? inputKey === lastCall || call.rawKey === lastCall : inputKey === lastCall;
 		if (!matches) return undefined;

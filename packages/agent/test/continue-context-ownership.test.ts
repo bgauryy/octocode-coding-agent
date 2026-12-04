@@ -6,7 +6,7 @@ import {
 } from "@octocodeai/octocode-ai";
 import { Type } from "typebox";
 import { expect, it } from "vitest";
-import { agentLoopContinue } from "../src/agent-loop.ts";
+import { agentLoopContinue } from "./utils/agent-factory.ts";
 import type { AgentContext } from "../src/types.ts";
 
 it("continues through tools without appending to the caller's messages", async () => {

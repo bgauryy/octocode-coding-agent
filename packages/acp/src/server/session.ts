@@ -7,7 +7,7 @@ import {
 	type SessionNotification,
 	type SessionConfigOption,
 } from "@agentclientprotocol/sdk";
-import type { AcpUiRequest, AcpWorkerClient, AcpWorkerEvent } from "../host.ts";
+import type { AcpUiRequest, AcpWorkerClient, AcpWorkerEvent } from "../host-types.ts";
 import { modelConfigOptions } from "./config-options.ts";
 import { advertiseCommands } from "./commands.ts";
 import type { CompactionText } from "./events.ts";

@@ -14,7 +14,8 @@ import {
 } from "../../../core/agent-session-runtime.ts";
 import { MissingSessionCwdError } from "../../../core/session-cwd.ts";
 import { theme } from "../../../theme/theme.ts";
-import { shareSession } from "../session-share.ts";
+import { nodeShareProgress, shareSession } from "../session-share.ts";
+import type { StatusText } from "./types.ts";
 import { countProblem } from "./display.ts";
 import { getEditorSlot, type SlotHost } from "./dialog-slot.ts";
 import type { InteractiveModeHost } from "./host.ts";
@@ -179,11 +180,11 @@ export async function handleShareCommand(host: SessionFileCommandsHost): Promise
 		showCancelled(host, "Share cancelled");
 		return;
 	}
+	const showStatus = (message: StatusText) => host.showStatus(message);
 	await shareSession({
 		session: host.session,
-		ui: host.ui,
-		editorSlot: getEditorSlot(host),
-		showStatus: (message) => host.showStatus(message),
+		showStatus,
 		showError: (message) => host.showError(message),
+		beginProgress: nodeShareProgress(host.ui, getEditorSlot(host), showStatus),
 	});
 }

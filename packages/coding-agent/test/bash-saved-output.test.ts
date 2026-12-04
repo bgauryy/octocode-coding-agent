@@ -8,11 +8,16 @@ import {
 	releaseSavedOutput,
 	rememberSavedOutput,
 	restoreBashResult,
-	storeBashResult,
 } from "../src/core/tools/bash/stored-result.ts";
 import { SessionCodec } from "../src/core/session-manager/codec.ts";
 
 type Message = Record<string, unknown> & { structuredContent: Record<string, unknown> };
+
+/** The stored form of a bash result message, as the session file's line holds it. */
+function storeBashResult(message: unknown): Message {
+	const entry = { type: "message", id: "e1", parentId: null, timestamp: "t", message };
+	return (JSON.parse(new SessionCodec().line(entry)) as { message: Message }).message;
+}
 
 let dir: string;
 beforeEach(() => {
@@ -55,15 +60,13 @@ describe("bash saved output", () => {
 		rmSync(details.fullOutputPath, { force: true });
 	});
 
-	it("stores a spilled result as a reference to its file without reading the file back", async () => {
+	it("stores a spilled result as a reference to its file", async () => {
 		const result = await createBashTool(dir, { operations: chatty(5000) }).execute("c1", { command: "x" });
 		const file = (result.details as { fullOutputPath: string }).fullOutputPath;
 		const message = { role: "toolResult", toolName: "bash", toolCallId: "c1", ...result } as unknown as Message;
 		const text = readFileSync(file, "utf8");
 		expect(message.structuredContent.output).toBe(text);
-		// Gone: a read would fail the proof and keep the output inline.
-		rmSync(file);
-		const stored = storeBashResult(message) as Message;
+		const stored = storeBashResult(message);
 		expect(stored.structuredContent).toMatchObject({ outputFile: file });
 		expect(stored.structuredContent).not.toHaveProperty("output");
 	});
@@ -73,7 +76,7 @@ describe("bash saved output", () => {
 		const message = spilled(file, "x".repeat(200));
 		rememberSavedOutput(message.structuredContent, file);
 		message.structuredContent.output = "changed";
-		expect((storeBashResult(message) as Message).structuredContent).toMatchObject({ output: "changed" });
+		expect(storeBashResult(message).structuredContent).toMatchObject({ output: "changed" });
 	});
 
 	it("carries the knowledge to a copy whose file moved", () => {
@@ -84,7 +87,8 @@ describe("bash saved output", () => {
 		renameSync(file, moved);
 		const copy = { ...message.structuredContent, verification: { ok: true } };
 		carrySavedOutput(message.structuredContent, copy, moved);
-		const stored = storeBashResult({ ...message, structuredContent: copy }) as Message;
+		const details = { ...(message.details as object), fullOutputPath: moved };
+		const stored = storeBashResult({ ...message, details, structuredContent: copy });
 		expect(stored.structuredContent).toMatchObject({ outputFile: moved, verification: { ok: true } });
 	});
 
@@ -97,11 +101,8 @@ describe("bash saved output", () => {
 		releaseSavedOutput(message);
 		expect(message.structuredContent).not.toBe(returned);
 		expect(returned.output).toBe(text);
-		// Storing the released form reads nothing: the file is gone and the reference stays.
-		rmSync(file);
-		const codec = new SessionCodec();
-		const entry = { type: "message", id: "e1", parentId: null, timestamp: "t", message };
-		const stored = codec.encode(entry) as unknown as { message: Message };
+		// Storing the released form keeps the reference to the file.
+		const stored = { message: storeBashResult(message) };
 		expect(stored.message.structuredContent).toMatchObject({ outputFile: file });
 		expect(Object.keys(message.structuredContent)).toEqual(Object.keys(returned));
 	});

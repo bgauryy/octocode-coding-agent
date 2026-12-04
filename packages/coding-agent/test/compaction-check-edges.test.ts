@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Agent, type AgentMessage } from "@octocodeai/octocode-agent-core";
+import { type AgentMessage } from "@octocodeai/octocode-agent-core";
+import { Agent } from "./helpers/runtime-agent.ts";
 import type { AssistantMessage } from "@octocodeai/octocode-ai";
 import { streamSimple } from "@octocodeai/octocode-ai/compat";
 import { getBuiltinModel } from "@octocodeai/octocode-ai/providers/all";

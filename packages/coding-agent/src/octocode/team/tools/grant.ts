@@ -1,3 +1,4 @@
+import type { FeatureContext } from "../../../core/features/index.ts";
 import { renderPrompt } from "../../../core/prompt-template.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { formatCost } from "../../shared/format.ts";
@@ -18,6 +19,8 @@ export interface ChildBudgets {
 	queued?(): string[];
 	/** How full running child `id`'s context is (`context 45% (90k of 200k)`); undefined before its first reply. */
 	context?(id: string): string | undefined;
+	/** The agents this session started with their lifecycle and prompt cache state (`coordinate list`); empty when none. */
+	cache?(ctx: FeatureContext): string;
 	/** Hands a backlog item to running child `id` (`sendMessage` with `item`). */
 	hand?: HandItem;
 }

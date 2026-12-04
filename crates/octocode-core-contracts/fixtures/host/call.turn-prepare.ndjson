@@ -1,0 +1,2 @@
+{"type":"host_call","callId":"c-19","runId":"run-7f3a","port":"turn.prepare","payload":{"turn":2,"pendingInput":[]}}
+{"type":"host_call","callId":"c-20","runId":"run-7f3a","port":"turn.prepare","payload":{"turn":3,"pendingInput":[{"role":"user","content":"boundary note","timestamp":1764590403000}],"kind":"steer","aborted":true}}

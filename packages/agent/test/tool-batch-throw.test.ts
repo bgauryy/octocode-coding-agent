@@ -1,7 +1,8 @@
 import { type AssistantMessage, createAssistantMessageEventStream } from "@octocodeai/octocode-ai/compat";
 import { Type } from "typebox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { Agent, type AgentTool, type StreamFn } from "../src/index.ts";
+import { type AgentTool, type StreamFn } from "../src/index.ts";
+import { makeAgent } from "./utils/agent-factory.ts";
 
 const usage = {
 	input: 0,
@@ -71,7 +72,7 @@ describe("a throw while scheduling a parallel tool batch", () => {
 			});
 			return stream;
 		};
-		const agent = new Agent({
+		const agent = makeAgent({
 			streamFn,
 			initialState: { tools: [tool] },
 			toolExecution: "parallel",

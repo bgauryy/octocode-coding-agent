@@ -1,3 +1,4 @@
+import { bindToCurrentContext } from "@octocodeai/octocode-common/async-context";
 import { onSecond } from "./clock.ts";
 
 /**
@@ -16,10 +17,17 @@ export class DatabaseFollower {
 
 	private readonly busy: (error: unknown) => boolean;
 
-	/** `busy` tells another process's lock (the database's busy error) from a failure, which propagates. */
-	constructor(stamp: () => string, busy: (error: unknown) => boolean) {
+	private readonly ended: (() => boolean) | undefined;
+
+	/**
+	 * `busy` tells another process's lock (the database's busy error) from a failure, which propagates. `ended`: whether
+	 * the one session this follower serves is gone (disposed with no shutdown event); the next tick then drops every
+	 * listener and the clock subscription, so nothing of that session outlives it.
+	 */
+	constructor(stamp: () => string, busy: (error: unknown) => boolean, ended?: () => boolean) {
 		this.stamp = stamp;
 		this.busy = busy;
+		this.ended = ended;
 	}
 
 	get listening(): number {
@@ -27,7 +35,9 @@ export class DatabaseFollower {
 	}
 
 	/** `initial`: the listener is also asked at the next tick, whether or not the file moves, for a change since it last looked. */
-	subscribe(poke: () => void, { initial = false } = {}): () => void {
+	subscribe(listener: () => void, { initial = false } = {}): () => void {
+		// A follower serves listeners of several sessions: each runs in the scope that subscribed it, not the first one's.
+		const poke = bindToCurrentContext(listener);
 		this.listeners.add(poke);
 		if (!this.stop) {
 			this.last = this.stamp();
@@ -49,6 +59,12 @@ export class DatabaseFollower {
 	}
 
 	private tick(): void {
+		if (this.ended?.()) {
+			this.listeners.clear();
+			this.stop?.();
+			this.stop = undefined;
+			return;
+		}
 		const next = this.stamp();
 		if (next === this.last) return;
 		this.last = next;

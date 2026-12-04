@@ -1867,14 +1867,14 @@
             "auto",
             "process"
           ],
-          "description": "Where subagents run: `auto` runs each child's real session (any profile, hooks, permission mode, MCP servers and model) in the Rust runtime, and runs browser, desktop and scripted-CLI children, and team children that can receive messages, in their own RPC processes; a missing Rust build (`yarn build:rust`) is an error for the children the runtime would run. `process` runs every child in its own RPC process. Overridden by `OCTOCODE_SUBAGENT_ENGINE`.",
+          "description": "Where subagents run: `auto` runs each child's real session (any profile, hooks, permission mode, MCP servers and model) in the Rust runtime, and runs browser, desktop and scripted-CLI children in their own RPC processes; a missing Rust build (`yarn build:rust`) is an error for the children the runtime would run. `process` runs every child in its own RPC process. Overridden by `OCTOCODE_SUBAGENT_ENGINE`.",
           "default": "auto"
         },
         "maxPool": {
           "type": "integer",
           "minimum": 1,
           "maximum": 256,
-          "description": "Maximum subagents run by the Rust runtime that may run concurrently in one session; calls past it wait for a pool slot. Overridden by `OCTOCODE_MAX_POOL_SUBAGENTS`.",
+          "description": "The one limit of subagents run by the Rust runtime: how many may run concurrently in one session (the runtime is started with this number); calls past it wait for a slot. Overridden by `OCTOCODE_MAX_POOL_SUBAGENTS`.",
           "default": 64
         },
         "models": {
@@ -1961,7 +1961,7 @@
             "maxRequests": {
               "type": "integer",
               "minimum": 0,
-              "description": "Model requests the main session may make from one of the user's prompts until the next, runs that wakes start included: a note at this count, a stop at 1.5 times it. 0 turns it off. Default: off with a user present, 300 without. Read from the global settings file only."
+              "description": "Model requests the main session may make from one of the user's prompts until the next, runs that wakes start included: a note at this count, a stop at 1.5 times it. 0 turns it off. Default: 150 with a user present (asked to go on at 225), 300 without. Read from the global settings file only."
             }
           },
           "additionalProperties": false
@@ -2064,7 +2064,7 @@
                     "maxRequests": {
                       "type": "integer",
                       "minimum": 0,
-                      "description": "Model requests the main session may make from one of the user's prompts until the next, runs that wakes start included: a note at this count, a stop at 1.5 times it. 0 turns it off. Default: off with a user present, 300 without. Read from the global settings file only."
+                      "description": "Model requests the main session may make from one of the user's prompts until the next, runs that wakes start included: a note at this count, a stop at 1.5 times it. 0 turns it off. Default: 150 with a user present (asked to go on at 225), 300 without. Read from the global settings file only."
                     }
                   },
                   "additionalProperties": false

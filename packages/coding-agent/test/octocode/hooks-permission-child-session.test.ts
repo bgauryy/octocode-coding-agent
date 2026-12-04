@@ -375,7 +375,9 @@ it.each([
 			const toolMessages = messages.filter((message) => message.role === "tool");
 			expect(toolMessages).toHaveLength(1);
 			expect(fs.existsSync(f.effect)).toBe(false);
-			expect(JSON.stringify(toolMessages)).toMatch(/Not run|denied|not found|disabled/i);
+			// The refusal comes from the child's pipeline, or from the runtime for a tool the source's deny rule removed from
+			// the child (it names the tool); either way the model gets one result, none of the allowed output, and nothing ran.
+			expect(JSON.stringify(toolMessages)).toMatch(/Not run|denied|not found|disabled|`bash`/i);
 		} finally {
 			await f.close();
 		}

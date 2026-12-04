@@ -174,21 +174,6 @@ fn the_fixtures_carry_an_image_block_two_tool_calls_a_failure_and_rewritten_inpu
     assert_eq!(reply.normalized.usage.cost, Some(0.0123));
     assert_eq!(reply.message["content"][0]["thinkingSignature"], "sig==");
 
-    let gate: HostFrame = serde_json::from_value(read("reply.gate-ask.ndjson")?.remove(1))?;
-    let HostFrame::Reply(HostReply {
-        result: Ok(payload),
-        ..
-    }) = gate
-    else {
-        return Err("gate reply is not a success".into());
-    };
-    let verdict: GateAskReply = serde_json::from_value(payload)?;
-    assert!(verdict.allowed);
-    assert_eq!(
-        verdict.input,
-        Some(json!({ "path": "safe/a.txt", "content": "redacted" }))
-    );
-
     let failed: HostFrame = serde_json::from_value(read("reply.error.ndjson")?.remove(0))?;
     let HostFrame::Reply(HostReply {
         result: Err(error), ..
@@ -226,13 +211,69 @@ fn a_reply_states_a_payload_or_an_error_and_a_silent_port_takes_no_chunk() {
             result: Ok(Value::Null)
         })
     );
-    assert!(HostChunkBody::decode(HostPort::GateAsk, json!({})).is_err());
-    assert!(HostChunkBody::decode(HostPort::SessionMirror, json!({})).is_err());
-    assert!(
-        HostRequest::decode(
-            HostPort::ModelStream,
-            json!({"options": {"maxTokens": 1.5}})
-        )
-        .is_err()
+    assert!(HostChunkBody::decode(HostPort::ToolPrepare, json!({})).is_err());
+    assert!(HostChunkBody::decode(HostPort::Event, json!({})).is_err());
+    assert!(HostRequest::decode(HostPort::ModelStream, json!({})).is_ok());
+    assert!(HostRequest::decode(HostPort::ModelStream, json!({"systemPrompt": ""})).is_err());
+}
+
+#[test]
+fn the_turn_and_tool_prepare_fixtures_carry_input_batches_boundaries_and_a_halting_block()
+-> TestResult {
+    let replies = |name: &str| -> Result<Vec<Value>, Box<dyn std::error::Error>> {
+        std::fs::read_to_string(fixture_dir().join(name))?
+            .lines()
+            .map(|line| {
+                let frame: HostFrame = serde_json::from_str(line)?;
+                match frame {
+                    HostFrame::Reply(HostReply {
+                        result: Ok(payload),
+                        ..
+                    }) => Ok(payload),
+                    _ => Err("not a success reply".into()),
+                }
+            })
+            .collect()
+    };
+    let prepares = replies("reply.tool-prepare.ndjson")?;
+    let early: ToolPrepareReply = serde_json::from_value(prepares[1].clone())?;
+    assert_eq!(early.run, ToolRun::Shared);
+    assert_eq!(early.may_start_early, Some(true));
+    assert_eq!(early.input, Some(json!({ "path": "b.rs", "limit": 50 })));
+    let exclusive: ToolPrepareReply = serde_json::from_value(prepares[2].clone())?;
+    assert_eq!(exclusive.abort_grace_ms, Some(2000));
+    let blocked: ToolPrepareReply = serde_json::from_value(prepares[4].clone())?;
+    assert_eq!(blocked.run, ToolRun::Blocked);
+    assert_eq!(blocked.halt, Some(true));
+    assert_eq!(blocked.result.and_then(|r| r.terminate), Some(true));
+
+    let begins = replies("reply.turn-begin.ndjson")?;
+    let stop: TurnBeginReply = serde_json::from_value(begins[1].clone())?;
+    assert!(!stop.proceed);
+    assert_eq!(
+        stop.stop.map(|s| s.reason).as_deref(),
+        Some("input refused by a hook")
     );
+
+    let finishes = replies("reply.turn-finish.ndjson")?;
+    let queued: TurnFinishReply = serde_json::from_value(finishes[1].clone())?;
+    assert!(queued.proceed);
+    assert_eq!(queued.steering.map(|m| m.len()), Some(1));
+    assert_eq!(queued.follow_ups.map(|m| m.len()), Some(1));
+    assert_eq!(queued.messages.map(|m| m.len()), Some(1));
+    let end: TurnFinishReply = serde_json::from_value(finishes[2].clone())?;
+    assert!(!end.proceed);
+
+    let prepares = replies("reply.turn-prepare.ndjson")?;
+    let prepared: TurnPrepareReply = serde_json::from_value(prepares[1].clone())?;
+    assert_eq!(prepared.messages.map(|m| m.len()), Some(1));
+    let polls = replies("reply.turn-poll.ndjson")?;
+    let polled: TurnPollReply = serde_json::from_value(polls[1].clone())?;
+    assert_eq!(polled.steering.map(|m| m.len()), Some(1));
+    let follow: TurnPollReply = serde_json::from_value(polls[2].clone())?;
+    assert_eq!(follow.follow_ups.map(|m| m.len()), Some(1));
+    let executes = replies("reply.tool-execute.ndjson")?;
+    let timed: HostToolResult = serde_json::from_value(executes[2].clone())?;
+    assert_eq!(timed.phases.and_then(|p| p.finalize_ms), Some(3));
+    Ok(())
 }

@@ -8,11 +8,6 @@ export function memoryMutation(input: Record<string, unknown>): boolean {
 	return input.op === "set" || input.op === "delete";
 }
 
-/** A `memory` call that only reads. `op` is required there, so a call without one is not a read. */
-export function memoryRead(input: Record<string, unknown>): boolean {
-	return input.op === "list" || input.op === "search" || input.op === "get";
-}
-
 /**
  * The `memory` operation a recorded `archive` call meant, from before the two tools split: `set` and `delete` only ever
  * acted on memories, `source: "memories"` read them, and an `M<n>` id named one. Undefined for a call `archive` answers.

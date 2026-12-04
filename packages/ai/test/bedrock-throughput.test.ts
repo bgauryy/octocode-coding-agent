@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { getBuiltinModel } from "../src/providers/all.ts";
 import type { Api, Model } from "../src/types.ts";
-import { bedrockReplyBudget } from "../src/utils/bedrock-models.ts";
+import { planOutputLimit } from "../src/api/ai-sdk/output-limit-plan.ts";
+import { isBedrockKimi31 } from "../src/utils/bedrock-models.ts";
 import {
 	bedrockOutputBurndown,
 	bedrockQuotaTokens,
@@ -15,6 +16,10 @@ const custom: Model<Api> = {
 	api: "openai-completions",
 	baseUrl: "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
 };
+
+/** The reply budget the planner sets for a model that burns quota on output; undefined for any other model. */
+const bedrockReplyBudget = (model: Model<Api>, requested?: number): number | undefined =>
+	isBedrockKimi31(model) ? planOutputLimit(model, requested).maxOutputTokens : undefined;
 
 describe("Bedrock reply budget", () => {
 	it("defaults Kimi K3.1 to 8192 and honors explicit sizes within the model cap", () => {

@@ -175,8 +175,6 @@ describe("context edits", () => {
 			"files/dedupe.ts",
 			"memory/inject.ts",
 			"memory/session-notes.ts",
-			// Reads one only to name it as a cache miss's cause, as core/cache-stats.ts does.
-			"profiler/entries.ts",
 		]);
 	});
 

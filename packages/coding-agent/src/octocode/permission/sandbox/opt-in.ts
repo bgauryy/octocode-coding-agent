@@ -90,6 +90,8 @@ export async function executorSandboxLaunch(
 	const key = JSON.stringify([workspace, readable]);
 	const own = slots();
 	if (own.executor?.key !== key) {
+		// The sandbox it replaces still counts as open until closed, which would keep the library from stopping.
+		await own.executor?.sandbox.close();
 		const current = own.session;
 		own.executor = {
 			key,

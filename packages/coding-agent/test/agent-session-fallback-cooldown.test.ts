@@ -1,7 +1,7 @@
 import { mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Agent } from "@octocodeai/octocode-agent-core";
+import { Agent } from "./helpers/runtime-agent.ts";
 import { type AssistantMessage, createAssistantMessageEventStream } from "@octocodeai/octocode-ai/compat";
 import { getBuiltinModel } from "@octocodeai/octocode-ai/providers/all";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";

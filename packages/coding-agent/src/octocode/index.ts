@@ -56,7 +56,6 @@ import { registerPermissionCommand } from "./permission/command.ts";
 import { createProvenance } from "./permission/provenance.ts";
 import { recordChildReports, startPermissionState } from "./permission/provenance/reports.ts";
 import { installPermissionPorts } from "./permission/ports.ts";
-import { planReadOnly } from "./permission/shell/plan-reads.ts";
 import { stopConfirmation } from "./permission/stop-confirm.ts";
 import { registerProcesses } from "./processes/register.ts";
 import { registerMonitor } from "./monitor/register.ts";
@@ -185,7 +184,6 @@ export default function octocode(host: FeatureSetup): void {
 			later.get("hooks").suspend?.(),
 		]);
 	});
-	planning.readOnlyShell = planReadOnly;
 	registerContextRows(api);
 	registerLeaveConfirmation(api, { isSubagent, jobs, agents: () => agents, external: () => external });
 	registerCheckpoints(api, checkpoints, (file) => guard.forget(file), commands);

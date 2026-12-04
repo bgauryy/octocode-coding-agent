@@ -5,10 +5,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ToolCallEvent } from "../../src/core/features/index.ts";
 import { PERMISSION_ENV } from "@octocodeai/octocode-common/env";
 import { registerHooks } from "../../src/octocode/hooks/register.ts";
-import { LOOP_HALT_AT, LOOP_NOTE_AT, registerLoopGuard } from "../../src/octocode/loop-guard.ts";
+import { registerLoopGuard } from "../../src/octocode/loop-guard.ts";
+import { LOOP_HALT_AT, LOOP_NOTE_AT } from "./loop-counts.ts";
 import { Permission } from "../../src/octocode/permission/ask.ts";
 import { prepareReplacement } from "../../src/octocode/permission/gate/replacement.ts";
-import { GATE_STEPS, judge, type Gate, type GateStepBodies } from "../../src/octocode/permission/judge.ts";
+import { gateSteps, judge, type Gate, type GateStepBodies } from "../../src/octocode/permission/judge.ts";
 import { sessionPhaseOf } from "../../src/octocode/shared/session-phase.ts";
 import { registerToolGates, type ToolGatesOptions } from "../../src/octocode/tool-gates.ts";
 import { registerPhaseFeed } from "../../src/octocode/ui/phase-feed.ts";
@@ -311,7 +312,7 @@ describe("PreToolUse rewritten-input gate bypasses", () => {
 		// Also verify judge() directly re-runs `loop` on `rewritten: true` when `invariants` only returns an ask.
 		let loopChecks = 0;
 		const bodies = Object.fromEntries(
-			GATE_STEPS.map((step): [typeof step.name, Gate] => [
+			gateSteps("tool").steps.map((step): [typeof step.name, Gate] => [
 				step.name,
 				async () => {
 					if (step.name === "loop") {

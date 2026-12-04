@@ -5,7 +5,9 @@ import type { FeatureSetup, FeatureContext } from "../../core/features/index.ts"
 import type { Permission } from "../permission/ask.ts";
 import { type Subcommand, notify } from "../shared/commands.ts";
 import { timedTool } from "../render/rows.ts";
-import { settleWithin } from "../shared/util.ts";
+import { modelLookup, settleWithin } from "../shared/util.ts";
+import { sessionChildren } from "../child-sessions/session-children.ts";
+import { agentCacheText } from "./agent-cache.ts";
 import { UserQuestions } from "../team/asks.ts";
 import { runningWorkOf } from "../shared/running-work.ts";
 import { liveAgentsOf } from "../shared/team-spend.ts";
@@ -69,6 +71,8 @@ export interface AgentControl {
 	serving(): Iterable<readonly [string, string]>;
 	handItem(child: string, ref: string, ctx: FeatureContext): Promise<Handoff>;
 	context(id: string): ChildContext | undefined;
+	/** The agents this session started with their lifecycle and prompt cache state, for `coordinate list`. */
+	cache(ctx: FeatureContext): string;
 	stopAll(reason?: string): Promise<void>;
 	parked: typeof Lingering.parkedChildren;
 	command: Subcommand;
@@ -100,6 +104,9 @@ export function registerAgentTool(api: FeatureSetup, options: AgentToolOptions):
 	registerAgentMessageRenderer(api); // Per registration: a replaced session starts clean.
 	const panel = new AgentsView(team, runningWorkOf(api), liveAgentsOf(api));
 	const budgets = new RunningBudgets();
+	/** The one limit of pooled runs: the slot lane below waits on it and the runtime is started with it. */
+	const poolLimit = () =>
+		limits.maxPoolSubagents ?? maxPoolSubagents(process.env, api.settings.get().subagents?.maxPool);
 	let current: FeatureContext | undefined; // The current session, for graph wakes and the graph watch.
 	let backlog: Backlog | undefined;
 	const board = () => (backlog ??= current ? openBacklog(current, { isSubagent: false }) : undefined);
@@ -117,10 +124,7 @@ export function registerAgentTool(api: FeatureSetup, options: AgentToolOptions):
 		running: new Map(),
 		items,
 		handed: new HandedItems(),
-		slots: new Slots(
-			() => limits.maxSubagents,
-			() => limits.maxPoolSubagents ?? maxPoolSubagents(process.env, api.settings.get().subagents?.maxPool),
-		),
+		slots: new Slots(() => limits.maxSubagents, poolLimit),
 		limits,
 		session: 0,
 		changed: () => panel.setBackground([...runs.background.keys()]),
@@ -273,7 +277,7 @@ export function registerAgentTool(api: FeatureSetup, options: AgentToolOptions):
 	});
 	// Worktrees left by a dead process save their changes to the agent's ref before removal.
 	api.bus.on("session_start", async (event, ctx) => {
-		defaultSubagentRouter().configureSession(api.settings.get().subagents?.engine, () => api.settings.get());
+		defaultSubagentRouter().configureSession(api.settings.get().subagents?.engine, poolLimit);
 		const forked = event.reason === "fork" ? forkNote(ctx.sessionManager.getEntries()) : undefined;
 		const tell = (content: string) =>
 			api.session.sendMessage({ customType: FORK_NOTE_TYPE, content, display: false }, NOTE_SEND);
@@ -333,6 +337,15 @@ export function registerAgentTool(api: FeatureSetup, options: AgentToolOptions):
 		}),
 	);
 	team.setResumer(messageResumer(spawnEnv), runs.running);
+	/** The agents this session started with their lifecycle and prompt cache state (`coordinate list`, `/agents`). */
+	const cacheOf = (ctx: FeatureContext): string =>
+		agentCacheText({
+			running: () => [...runs.running.keys()],
+			lingering: () => lingering.windows(),
+			children: () => sessionChildren(ctx.sessionManager.getEntries()),
+			live: (id) => defaultSubagentRouter().cacheFacts(id),
+			find: modelLookup(ctx),
+		});
 	return {
 		// A lingering run has nothing running: stopping it ends its window.
 		stop: (id, by) => (lingering.forget(id) ? undefined : stopBackground(background, id, by)),
@@ -350,8 +363,9 @@ export function registerAgentTool(api: FeatureSetup, options: AgentToolOptions):
 		serving: () => [...servedItems(runs)],
 		handItem: (child, ref, ctx) => handItemWhenReady(runs, lingering, child, ref, ctx),
 		context: (id) => contextOf(runs, id),
+		cache: cacheOf,
 		stopAll,
 		parked: Lingering.parkedChildren,
-		command: agentsCommand(team, background, runs.foreground, questions, (id) => budgets.usage(id)),
+		command: agentsCommand(team, background, runs.foreground, questions, (id) => budgets.usage(id), cacheOf),
 	};
 }

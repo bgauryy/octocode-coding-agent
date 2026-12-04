@@ -1,0 +1,1087 @@
+{
+	"runsLaterAtRoot": [
+		".git",
+		".pi",
+		".claude",
+		".codex",
+		".cursor",
+		".agents"
+	],
+	"runsLaterAnywhere": [
+		".envrc",
+		".git/config",
+		".git/hooks",
+		".github/workflows",
+		".gitmodules",
+		".husky",
+		".lefthook.yml",
+		".mcp.json",
+		".npmrc",
+		".pre-commit-config.yaml",
+		".vscode/tasks.json",
+		"AGENTS.MD",
+		"AGENTS.md",
+		"AGENTS.override.md",
+		"CLAUDE.md",
+		"lefthook.yaml",
+		"lefthook.yml"
+	],
+	"loadedByLaterSessions": [
+		"skills",
+		"agents",
+		"prompts",
+		"themes",
+		"plugins",
+		"npm",
+		"git",
+		"hooks",
+		"hooks.json",
+		"settings.json",
+		"mcp.json",
+		"models.json",
+		"lsp-servers.json",
+		"SYSTEM.md",
+		"APPEND_SYSTEM.md",
+		"AGENTS.override.md",
+		"AGENTS.md",
+		"AGENTS.MD",
+		"CLAUDE.md"
+	],
+	"agentStateNames": [
+		"agents.txt",
+		"backlog.html",
+		"backlog.md",
+		"session-data",
+		"sessions",
+		"workspace"
+	],
+	"agentStatePrefix": "agents.txt",
+	"agentNotDataNames": [
+		"memory.md",
+		"worktrees"
+	],
+	"readers": [
+		"[",
+		"basename",
+		"cat",
+		"cd",
+		"cmp",
+		"column",
+		"cut",
+		"date",
+		"df",
+		"diff",
+		"dirname",
+		"du",
+		"echo",
+		"egrep",
+		"false",
+		"fgrep",
+		"file",
+		"find",
+		"grep",
+		"head",
+		"id",
+		"jq",
+		"ls",
+		"md5sum",
+		"nl",
+		"printf",
+		"pwd",
+		"readlink",
+		"realpath",
+		"rg",
+		"sha256sum",
+		"shasum",
+		"sort",
+		"stat",
+		"tail",
+		"test",
+		"tr",
+		"tree",
+		"true",
+		"uname",
+		"uniq",
+		"uptime",
+		"wc",
+		"which",
+		"whoami"
+	],
+	"gitReaders": [
+		"blame",
+		"cat-file",
+		"check-ignore",
+		"cherry",
+		"describe",
+		"diff",
+		"for-each-ref",
+		"grep",
+		"log",
+		"ls-files",
+		"ls-tree",
+		"merge-base",
+		"name-rev",
+		"range-diff",
+		"rev-list",
+		"rev-parse",
+		"shortlog",
+		"show",
+		"show-branch",
+		"show-ref",
+		"status"
+	],
+	"wrappers": [
+		"arch",
+		"bunx",
+		"caffeinate",
+		"chrt",
+		"command",
+		"conda",
+		"coproc",
+		"doas",
+		"env",
+		"exec",
+		"flock",
+		"ionice",
+		"nice",
+		"nohup",
+		"npx",
+		"parallel",
+		"pipenv",
+		"poetry",
+		"pyenv",
+		"rye",
+		"setsid",
+		"stdbuf",
+		"sudo",
+		"taskset",
+		"time",
+		"timeout",
+		"uv",
+		"watch",
+		"xargs"
+	],
+	"leadingOperands": {
+		"timeout": 1,
+		"chrt": 1,
+		"taskset": 1,
+		"flock": 1,
+		"uv": 1,
+		"poetry": 1,
+		"pipenv": 1,
+		"pyenv": 1,
+		"conda": 1,
+		"rye": 1
+	},
+	"wrapperOptionValues": {
+		"sudo": [
+			"--chdir",
+			"--chroot",
+			"--close-from",
+			"--command-timeout",
+			"--group",
+			"--host",
+			"--other-user",
+			"--prompt",
+			"--role",
+			"--type",
+			"--user",
+			"-C",
+			"-D",
+			"-R",
+			"-T",
+			"-U",
+			"-g",
+			"-h",
+			"-p",
+			"-r",
+			"-t",
+			"-u"
+		],
+		"doas": [
+			"-C",
+			"-u"
+		],
+		"env": [
+			"--chdir",
+			"--unset",
+			"-C",
+			"-L",
+			"-P",
+			"-U",
+			"-u"
+		],
+		"exec": [
+			"-a"
+		],
+		"xargs": [
+			"--arg-file",
+			"--delimiter",
+			"--max-args",
+			"--max-chars",
+			"--max-procs",
+			"--process-slot-var",
+			"-E",
+			"-I",
+			"-J",
+			"-L",
+			"-P",
+			"-R",
+			"-S",
+			"-a",
+			"-d",
+			"-n",
+			"-s"
+		],
+		"parallel": [
+			"--arg-file",
+			"--colsep",
+			"--delay",
+			"--delimiter",
+			"--halt",
+			"--jobs",
+			"--max-args",
+			"--max-lines",
+			"--tagstring",
+			"--timeout",
+			"-C",
+			"-I",
+			"-L",
+			"-N",
+			"-P",
+			"-a",
+			"-d",
+			"-j",
+			"-n"
+		],
+		"timeout": [
+			"--kill-after",
+			"--signal",
+			"-k",
+			"-s"
+		],
+		"nice": [
+			"--adjustment",
+			"-n"
+		],
+		"ionice": [
+			"--class",
+			"--classdata",
+			"--pgid",
+			"--pid",
+			"--uid",
+			"-P",
+			"-c",
+			"-n",
+			"-p",
+			"-u"
+		],
+		"stdbuf": [
+			"--error",
+			"--input",
+			"--output",
+			"-e",
+			"-i",
+			"-o"
+		],
+		"caffeinate": [
+			"-t",
+			"-w"
+		],
+		"flock": [
+			"--conflict-exit-code",
+			"--timeout",
+			"--wait",
+			"-E",
+			"-w"
+		],
+		"watch": [
+			"--equexit",
+			"--interval",
+			"-n",
+			"-q"
+		],
+		"conda": [
+			"--name",
+			"--prefix",
+			"-n",
+			"-p"
+		],
+		"npx": [
+			"--package",
+			"-p"
+		],
+		"bunx": [
+			"--package",
+			"-p"
+		],
+		"chrt": [
+			"--sched-deadline",
+			"--sched-period",
+			"--sched-runtime",
+			"-D",
+			"-P",
+			"-T"
+		]
+	},
+	"wrapperFlags": {
+		"sudo": [
+			"--askpass",
+			"--background",
+			"--bell",
+			"--login",
+			"--non-interactive",
+			"--preserve-env",
+			"--preserve-groups",
+			"--remove-timestamp",
+			"--reset-timestamp",
+			"--set-home",
+			"--shell",
+			"--stdin",
+			"-A",
+			"-B",
+			"-E",
+			"-H",
+			"-K",
+			"-N",
+			"-P",
+			"-S",
+			"-b",
+			"-i",
+			"-k",
+			"-n",
+			"-s"
+		],
+		"doas": [
+			"-L",
+			"-n",
+			"-s"
+		],
+		"command": [
+			"-p"
+		],
+		"exec": [
+			"-c",
+			"-l"
+		],
+		"time": [
+			"-h",
+			"-l",
+			"-p"
+		],
+		"env": [
+			"-",
+			"--debug",
+			"--ignore-environment",
+			"--null",
+			"-0",
+			"-i",
+			"-v"
+		],
+		"xargs": [
+			"--eof",
+			"--exit",
+			"--interactive",
+			"--max-lines",
+			"--no-run-if-empty",
+			"--null",
+			"--open-tty",
+			"--replace",
+			"--verbose",
+			"-0",
+			"-e",
+			"-i",
+			"-l",
+			"-o",
+			"-p",
+			"-r",
+			"-t",
+			"-x"
+		],
+		"parallel": [
+			"--bar",
+			"--dry-run",
+			"--eta",
+			"--group",
+			"--keep-order",
+			"--line-buffer",
+			"--no-run-if-empty",
+			"--null",
+			"--pipe",
+			"--progress",
+			"--quote",
+			"--tag",
+			"--ungroup",
+			"--verbose",
+			"--will-cite",
+			"--xargs",
+			"-0",
+			"-X",
+			"-g",
+			"-k",
+			"-m",
+			"-q",
+			"-r",
+			"-t",
+			"-u",
+			"-v"
+		],
+		"timeout": [
+			"--foreground",
+			"--preserve-status",
+			"--verbose",
+			"-v"
+		],
+		"ionice": [
+			"--ignore",
+			"-t"
+		],
+		"caffeinate": [
+			"-d",
+			"-i",
+			"-m",
+			"-s",
+			"-u"
+		],
+		"chrt": [
+			"--batch",
+			"--fifo",
+			"--idle",
+			"--other",
+			"--rr",
+			"-R",
+			"-a",
+			"-b",
+			"-d",
+			"-f",
+			"-i",
+			"-o",
+			"-r",
+			"-v"
+		],
+		"taskset": [
+			"--all-tasks",
+			"--cpu-list",
+			"-a",
+			"-c"
+		],
+		"setsid": [
+			"--ctty",
+			"--fork",
+			"--wait",
+			"-c",
+			"-f",
+			"-w"
+		],
+		"flock": [
+			"--exclusive",
+			"--nonblock",
+			"--shared",
+			"--unlock",
+			"-F",
+			"-e",
+			"-n",
+			"-o",
+			"-s",
+			"-u",
+			"-x"
+		],
+		"arch": [
+			"-32",
+			"-64",
+			"-arm64",
+			"-arm64e",
+			"-i386",
+			"-x86_64",
+			"-x86_64h"
+		],
+		"watch": [
+			"--beep",
+			"--differences",
+			"--no-title",
+			"-b",
+			"-c",
+			"-d",
+			"-e",
+			"-g",
+			"-p",
+			"-t",
+			"-w"
+		],
+		"npx": [
+			"--ignore-existing",
+			"--no",
+			"--no-install",
+			"--quiet",
+			"--yes",
+			"-q",
+			"-y"
+		],
+		"bunx": [
+			"--bun"
+		]
+	},
+	"allOperands": [
+		"chgrp",
+		"chmod",
+		"chown",
+		"mkdir",
+		"mkfifo",
+		"mktemp",
+		"mv",
+		"rm",
+		"rmdir",
+		"shred",
+		"touch",
+		"truncate",
+		"unlink"
+	],
+	"destinationOnly": [
+		"cp",
+		"install",
+		"link",
+		"ln"
+	],
+	"packageRunners": [
+		"dlx",
+		"exec",
+		"x"
+	],
+	"gitMutating": [
+		"add",
+		"am",
+		"apply",
+		"checkout",
+		"cherry-pick",
+		"clean",
+		"clone",
+		"commit",
+		"init",
+		"merge",
+		"mv",
+		"pull",
+		"push",
+		"rebase",
+		"reset",
+		"restore",
+		"revert",
+		"rm",
+		"switch"
+	],
+	"packageManagers": [
+		"bun",
+		"npm",
+		"pnpm",
+		"yarn"
+	],
+	"packageMutating": [
+		"add",
+		"ci",
+		"dedupe",
+		"i",
+		"install",
+		"link",
+		"prune",
+		"publish",
+		"remove",
+		"rm",
+		"uninstall",
+		"unlink",
+		"update",
+		"upgrade",
+		"version"
+	],
+	"packageConfigWrites": {
+		"pkg": [
+			"delete",
+			"fix",
+			"set"
+		],
+		"config": [
+			"delete",
+			"edit",
+			"fix",
+			"set"
+		]
+	},
+	"opaqueWriters": [
+		"dd",
+		"ed",
+		"ex",
+		"patch",
+		"rsync",
+		"unzip",
+		"wget"
+	],
+	"shellPrograms": [
+		"bash",
+		"dash",
+		"fish",
+		"ksh",
+		"sh",
+		"zsh"
+	],
+	"shells": [
+		"bash",
+		"dash",
+		"ksh",
+		"sh",
+		"zsh"
+	],
+	"findActions": [
+		"-delete",
+		"-exec",
+		"-execdir",
+		"-fls",
+		"-fprint",
+		"-fprint0",
+		"-fprintf",
+		"-ok",
+		"-okdir"
+	],
+	"wordWriters": [
+		"7z",
+		"7za",
+		"7zr",
+		"7zz",
+		"ar",
+		"bash",
+		"bun",
+		"bunzip2",
+		"bzip2",
+		"chgrp",
+		"chmod",
+		"chown",
+		"cp",
+		"cpio",
+		"csplit",
+		"curl",
+		"dash",
+		"dd",
+		"ditto",
+		"ed",
+		"eval",
+		"ex",
+		"fish",
+		"gunzip",
+		"gzip",
+		"install",
+		"ksh",
+		"less",
+		"link",
+		"ln",
+		"mkdir",
+		"mkfifo",
+		"mktemp",
+		"mv",
+		"npm",
+		"openssl",
+		"patch",
+		"perl",
+		"pnpm",
+		"rm",
+		"rmdir",
+		"rsync",
+		"script",
+		"sed",
+		"sh",
+		"shred",
+		"shuf",
+		"split",
+		"sponge",
+		"strip",
+		"tar",
+		"tee",
+		"touch",
+		"truncate",
+		"unlink",
+		"unxz",
+		"unzip",
+		"unzstd",
+		"wget",
+		"xxd",
+		"xz",
+		"yarn",
+		"zip",
+		"zsh",
+		"zstd"
+	],
+	"writerPrograms": [
+		"7z",
+		"7za",
+		"7zr",
+		"7zz",
+		"ar",
+		"bunzip2",
+		"bzip2",
+		"cpio",
+		"csplit",
+		"ditto",
+		"gunzip",
+		"gzip",
+		"less",
+		"openssl",
+		"script",
+		"shuf",
+		"split",
+		"sponge",
+		"strip",
+		"unxz",
+		"unzstd",
+		"xxd",
+		"xz",
+		"zip",
+		"zstd"
+	],
+	"compressors": [
+		"bunzip2",
+		"bzip2",
+		"gunzip",
+		"gzip",
+		"unxz",
+		"unzstd",
+		"xz",
+		"zstd"
+	],
+	"sevenZip": [
+		"7z",
+		"7za",
+		"7zr",
+		"7zz"
+	],
+	"gitOptionValues": [
+		"--config-env",
+		"--git-dir",
+		"--namespace",
+		"--super-prefix",
+		"--work-tree",
+		"-C",
+		"-c"
+	],
+	"setsVariables": [
+		".",
+		"declare",
+		"eval",
+		"export",
+		"getopts",
+		"let",
+		"local",
+		"mapfile",
+		"printf",
+		"read",
+		"readarray",
+		"readonly",
+		"source",
+		"typeset",
+		"unset"
+	],
+	"dataVariables": [
+		"CLICOLOR",
+		"CLICOLOR_FORCE",
+		"COLUMNS",
+		"FORCE_COLOR",
+		"LANG",
+		"LANGUAGE",
+		"LINES",
+		"NO_COLOR",
+		"TERM",
+		"TZ"
+	],
+	"shellVariables": [
+		"BASHOPTS",
+		"BASH_COMPAT",
+		"BASH_ENV",
+		"BASH_XTRACEFD",
+		"BROWSER",
+		"CDPATH",
+		"ENV",
+		"EXECIGNORE",
+		"GLOBIGNORE",
+		"HOME",
+		"IFS",
+		"LESSCLOSE",
+		"LESSOPEN",
+		"OLDPWD",
+		"PATH",
+		"POSIXLY_CORRECT",
+		"PROMPT_COMMAND",
+		"PS4",
+		"PWD",
+		"PYTHONSTARTUP",
+		"SHELL",
+		"SHELLOPTS",
+		"TMPDIR"
+	],
+	"homeVariables": [
+		"HOME",
+		"TMPDIR"
+	],
+	"homeSafePrograms": [
+		"cat",
+		"fd",
+		"grep",
+		"head",
+		"jq",
+		"ls",
+		"node",
+		"nodejs",
+		"rg",
+		"tail",
+		"wc"
+	],
+	"gitHarmlessPrograms": [
+		"",
+		":",
+		"cat",
+		"false",
+		"true"
+	],
+	"gitDataKeys": [
+		"author.email",
+		"author.name",
+		"column.ui",
+		"commit.gpgsign",
+		"committer.email",
+		"committer.name",
+		"core.abbrev",
+		"core.quotepath",
+		"gc.auto",
+		"init.defaultbranch",
+		"maintenance.auto",
+		"pull.ff",
+		"pull.rebase",
+		"tag.gpgsign",
+		"user.email",
+		"user.name"
+	],
+	"gitDataSections": [
+		"advice",
+		"color"
+	],
+	"gitProgramKeys": [
+		"core.editor",
+		"core.fsmonitor",
+		"core.pager",
+		"core.sshcommand",
+		"sequence.editor"
+	],
+	"gitProgramVariables": [
+		"EDITOR",
+		"GIT_ASKPASS",
+		"GIT_EDITOR",
+		"GIT_EXTERNAL_DIFF",
+		"GIT_PAGER",
+		"GIT_PROXY_COMMAND",
+		"GIT_SEQUENCE_EDITOR",
+		"GIT_SSH",
+		"GIT_SSH_COMMAND",
+		"PAGER",
+		"SSH_ASKPASS",
+		"VISUAL"
+	],
+	"gitLocationVariables": [
+		"GIT_COMMON_DIR",
+		"GIT_DIR",
+		"GIT_EXEC_PATH",
+		"GIT_OBJECT_DIRECTORY",
+		"GIT_TEMPLATE_DIR",
+		"GIT_WORK_TREE"
+	],
+	"gitConfigFiles": [
+		"GIT_CONFIG_GLOBAL",
+		"GIT_CONFIG_SYSTEM"
+	],
+	"roleGitGlobals": [
+		"--glob-pathspecs",
+		"--help",
+		"--icase-pathspecs",
+		"--literal-pathspecs",
+		"--no-advice",
+		"--no-lazy-fetch",
+		"--no-optional-locks",
+		"--no-pager",
+		"--no-replace-objects",
+		"--noglob-pathspecs",
+		"--version",
+		"-C",
+		"-P",
+		"-h",
+		"-v"
+	],
+	"remoteShells": [
+		"nc",
+		"ncat",
+		"rsync",
+		"scp",
+		"sftp",
+		"socat",
+		"ssh",
+		"telnet"
+	],
+	"ghReads": [
+		"--help",
+		"checks",
+		"diff",
+		"help",
+		"list",
+		"ls",
+		"search",
+		"status",
+		"version",
+		"view"
+	],
+	"gitRefPlumbing": [
+		"filter-branch",
+		"gc",
+		"prune",
+		"replace",
+		"symbolic-ref",
+		"update-ref"
+	],
+	"modeRules": {
+		"read.outside": [
+			"ask",
+			"allow",
+			"allow"
+		],
+		"file.workspace": [
+			"ask",
+			"allow",
+			"allow"
+		],
+		"file.outside": [
+			"ask",
+			"ask",
+			"allow"
+		],
+		"shell": [
+			"ask",
+			"allow",
+			"allow"
+		],
+		"shell.destructive": [
+			"ask",
+			"ask",
+			"allow"
+		],
+		"shell.unsandboxed": [
+			"ask",
+			"ask",
+			"ask"
+		],
+		"web": [
+			"ask",
+			"allow",
+			"allow"
+		],
+		"browser": [
+			"ask",
+			"allow",
+			"allow"
+		],
+		"browser.control": [
+			"ask",
+			"ask",
+			"allow"
+		],
+		"browser.cookies": [
+			"ask",
+			"ask",
+			"ask"
+		],
+		"desktop.control": [
+			"ask",
+			"ask",
+			"ask"
+		],
+		"desktop.sensitive": [
+			"ask",
+			"ask",
+			"ask"
+		],
+		"net.private": [
+			"ask",
+			"ask",
+			"allow"
+		],
+		"net.shell": [
+			"ask",
+			"ask",
+			"allow"
+		],
+		"upload.outside": [
+			"ask",
+			"ask",
+			"allow"
+		],
+		"mcp.read": [
+			"allow",
+			"allow",
+			"allow"
+		],
+		"mcp.write": [
+			"ask",
+			"allow",
+			"allow"
+		],
+		"mcp.destructive": [
+			"ask",
+			"ask",
+			"allow"
+		],
+		"agent.spawn": [
+			"ask",
+			"allow",
+			"allow"
+		],
+		"message.external": [
+			"ask",
+			"ask",
+			"allow"
+		],
+		"worktree.merge": [
+			"ask",
+			"ask",
+			"ask"
+		]
+	},
+	"loopExempt": [
+		"askUser",
+		"backlog",
+		"backlogPlan",
+		"coordinate",
+		"sendMessage"
+	],
+	"loopWaiting": "(?:^|[;&|]\\s*)(?:sleep|wait|watch)\\b|\\btail\\s+(?:-\\S*\\s+)*-\\S*f",
+	"loopHaltAt": 8,
+	"formatRunners": [
+		"bunx",
+		"npm",
+		"npx",
+		"pnpm",
+		"yarn"
+	],
+	"formatScriptRuns": [
+		"fmt",
+		"format"
+	],
+	"formatReadOnlyFlags": [
+		"--check",
+		"--help",
+		"--list-different",
+		"--version",
+		"-V",
+		"-h",
+		"-l"
+	],
+	"formatWholeTree": [
+		"*",
+		"**",
+		".",
+		"./",
+		"packages",
+		"packages/",
+		"scripts",
+		"scripts/"
+	]
+}

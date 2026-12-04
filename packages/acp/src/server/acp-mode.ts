@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { ndJsonStream } from "@agentclientprotocol/sdk";
 import { ACP_WORKER_ENV } from "@octocodeai/octocode-common/env";
 import { normalizePath } from "@octocodeai/octocode-common/paths";
-import type { AcpLaunchOptions, AcpServerHost } from "../host.ts";
+import type { AcpLaunchOptions, AcpServerHost } from "../host-types.ts";
 import { AcpBroker, type AcpWorker } from "./broker.ts";
 import { prepareAcpMcpServers } from "./mcp.ts";
 

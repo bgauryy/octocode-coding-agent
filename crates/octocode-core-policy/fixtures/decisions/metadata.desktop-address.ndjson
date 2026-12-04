@@ -1,0 +1,2 @@
+{"id":"metadata.desktop-address/8e08f01e9904","step":"metadata","area":"desktop-address","source":["desktop-mcp-permission"],"tool":"mcp__desktop__browser_navigate","input":{"url":"http://169.254.169.254/latest"},"facts":{},"decision":"refuse","decidedBy":"metadata","code":"metadata.address"}
+{"id":"metadata.desktop-address/5c55a9ef6be6","step":"metadata","area":"desktop-address","source":["desktop-mcp-permission"],"tool":"mcp__desktop__browser_navigate","input":{"url":"https://example.com/"},"facts":{},"decision":"ask","decidedBy":"permission","code":"mcp.write"}

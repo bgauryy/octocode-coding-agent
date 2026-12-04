@@ -118,7 +118,6 @@ export const LAYER_RULES = [
 			"coding-agent/src/octocode/compaction/register.ts",
 			"coding-agent/src/octocode/files/bash-reads.ts",
 			"coding-agent/src/octocode/files/bash/mutation.ts",
-			"coding-agent/src/octocode/index.ts",
 			"coding-agent/src/octocode/team-surfaces.ts",
 			"coding-agent/src/octocode/timer/conditions/command.ts",
 		],

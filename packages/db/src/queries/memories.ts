@@ -135,6 +135,25 @@ export function searchFts(
 		.all(match, ...where.params, JSON.stringify([...exclude]), limit, offset);
 }
 
+/**
+ * How many notes `scope` sees match each of `words` (letters and digits only, so each is a safe quoted FTS5 term), in one
+ * statement of one index lookup per word. Parallel to `words`.
+ */
+export function documentFrequencies(
+	db: DatabaseSync,
+	repoKey: MemoryContext,
+	words: readonly string[],
+	scope: ScopeFilter,
+): number[] {
+	if (words.length === 0) return [];
+	const where = scopeSql(repoKey, scope);
+	const one = `(SELECT count(*) FROM memories_fts JOIN memories m ON m.id = memories_fts.rowid WHERE memories_fts MATCH ? AND ${where.sql} AND ${showSql()})`;
+	const row = db
+		.prepare(`SELECT ${words.map((_, i) => `${one} AS n${i}`).join(", ")}`)
+		.get(...words.flatMap((word) => [`"${word}"`, ...where.params])) as Row;
+	return words.map((_, i) => num(row[`n${i}`]));
+}
+
 /** The searchable text of every memory, whatever its scope: an offline report replays stored prompts against it. */
 export function texts(db: DatabaseSync): Array<{ title: string; keywords: string; body: string }> {
 	return db

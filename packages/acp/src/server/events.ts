@@ -2,7 +2,7 @@ import type { ImageContent, TextContent } from "@octocodeai/octocode-ai";
 import type { SessionNotification, StopReason, ToolCallContent, ToolKind } from "@agentclientprotocol/sdk";
 import { toolDisplayText, type ToolDisplay } from "@octocodeai/octocode-contracts";
 import { redactData } from "@octocodeai/octocode-common/sanitize";
-import type { AcpWorkerEvent } from "../host.ts";
+import type { AcpWorkerEvent } from "../host-types.ts";
 
 /** A compaction summary as the Markdown a person reads (the host owns the summary format). */
 export type CompactionText = (summary: string, tokensBefore: number) => string;

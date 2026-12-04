@@ -13,6 +13,7 @@
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 
 pub mod events;
+pub mod gate;
 pub mod host;
 pub mod messages;
 pub mod rpc;
@@ -23,11 +24,10 @@ mod tests {
     use crate::events::{AgentLoopEvent, AssistantDelta};
     use crate::messages::{
         AgentMessage, ModelEndpointConfig, ProviderWireApi, QueueDrainMode, TokenUsage,
-        ToolDeclaration,
     };
     use crate::rpc::{
-        LoopTexts, ModelTransportKind, PoolCommand, PoolEvent, PrefixStaggerConfig,
-        RunCapabilityLease, RunToolDeclaration, StartRunRequest, ToolRunner,
+        CacheFacts, CacheStartConfig, LoopTexts, PoolCommand, PoolEvent, PrefixMove,
+        PrefixStaggerConfig, RunCapabilityLease, StartRunRequest,
     };
     use crate::session::{CURRENT_SESSION_VERSION, SessionEntry, SessionHeader};
     use serde_json::json;
@@ -72,25 +72,18 @@ mod tests {
                 "hooks": "off", "permissionMode": "full", "permissionGrants": [],
                 "localResearchPreauthorized": true, "allowedScratchRoots": [], "allowedWriteRoots": []
             },
-            "systemPrompt": "s",
-            "initialMessages": [],
             "endpoint": {
                 "api": "anthropic-messages", "url": "http://x", "model": "m", "provider": "p"
-            },
-            "maxRequests": 0
+            }
         });
         let bare: StartRunRequest = serde_json::from_value(base.clone())?;
-        assert_eq!(bare.max_requests, 0);
-        assert_eq!(bare.auto_compact_tokens, None);
         assert_eq!(bare.prefix_stagger, None);
         assert_eq!(bare.texts, LoopTexts::default());
 
         let mut full = base;
-        full["autoCompactTokens"] = json!(115_200);
         full["prefixStagger"] = json!({ "ttlMs": 300_000, "maxWaitMs": 20_000 });
-        full["texts"] = json!({ "budgetWrapUp": "w", "truncatedTurn": "t", "unknownTool": "u" });
+        full["texts"] = json!({ "truncatedTurn": "t", "unknownTool": "u" });
         let read: StartRunRequest = serde_json::from_value(full)?;
-        assert_eq!(read.auto_compact_tokens, Some(115_200));
         assert_eq!(
             read.prefix_stagger,
             Some(PrefixStaggerConfig {
@@ -103,8 +96,7 @@ mod tests {
     }
 
     #[test]
-    fn start_run_tools_and_transport_default_to_native_and_direct_and_read_host()
-    -> Result<(), serde_json::Error> {
+    fn start_run_reads_the_host_model_extras() -> Result<(), serde_json::Error> {
         let mut start = json!({
             "runId": "r-1",
             "lease": {
@@ -112,38 +104,21 @@ mod tests {
                 "hooks": "off", "permissionMode": "full", "permissionGrants": [],
                 "localResearchPreauthorized": false, "allowedScratchRoots": [], "allowedWriteRoots": []
             },
-            "systemPrompt": "s",
-            "initialMessages": [],
-            "tools": [
-                { "name": "read", "description": "d", "parameters": { "type": "object" } },
-                { "name": "mcp__x__y", "description": "d", "parameters": { "type": "object" }, "runner": "host" }
-            ],
             "endpoint": { "api": "anthropic-messages", "url": "http://x", "model": "m", "provider": "p" }
         });
         let bare: StartRunRequest = serde_json::from_value(start.clone())?;
-        assert_eq!(bare.model_transport, ModelTransportKind::Direct);
         assert_eq!(bare.host_model, None);
         assert_eq!(bare.thinking, None);
-        assert_eq!(bare.tools[0].runner, ToolRunner::Native);
-        assert_eq!(bare.tools[1].runner, ToolRunner::Host);
-        assert_eq!(bare.tools[1].declaration.name, "mcp__x__y");
 
-        start["modelTransport"] = json!("host");
         start["hostModel"] =
             json!({ "provider": "bedrock", "id": "m", "api": "bedrock-converse-stream" });
         start["thinking"] = json!("high");
         let host: StartRunRequest = serde_json::from_value(start)?;
-        assert_eq!(host.model_transport, ModelTransportKind::Host);
         assert_eq!(host.thinking.as_deref(), Some("high"));
         assert_eq!(
             host.host_model.as_ref().map(|model| model.api.as_str()),
             Some("bedrock-converse-stream")
         );
-        // The wire form stays flat: the runner sits beside the declaration's own fields.
-        let wire = serde_json::to_value(&host.tools[1])?;
-        assert_eq!(wire["runner"], "host");
-        assert_eq!(wire["name"], "mcp__x__y");
-        let _: RunToolDeclaration = serde_json::from_value(wire)?;
         Ok(())
     }
 
@@ -177,47 +152,36 @@ mod tests {
                     allowed_scratch_roots: vec![],
                     allowed_write_roots: vec![],
                 },
-                system_prompt: "Investigate.".to_owned(),
-                initial_messages: vec![
-                    AgentMessage::user("Check loop").with_timestamp(1_700_000_000_000),
-                ],
-                tools: vec![
-                    ToolDeclaration {
-                        name: "read".to_owned(),
-                        description: "Read file".to_owned(),
-                        parameters: json!({"type": "object"}),
-                        read_only_hint: true,
-                    }
-                    .into(),
-                    RunToolDeclaration {
-                        declaration: ToolDeclaration {
-                            name: "mcp__docs__search".to_owned(),
-                            description: "Search docs".to_owned(),
-                            parameters: json!({"type": "object"}),
-                            read_only_hint: false,
-                        },
-                        runner: ToolRunner::Host,
-                    },
-                ],
                 endpoint: endpoint.clone(),
-                model_transport: ModelTransportKind::Host,
                 host_model: None,
-                history_messages: None,
                 thinking: Some("high".to_owned()),
-                max_requests: 60,
-                session_dir: Some("/tmp/scratch/session".to_owned()),
                 session_id: Some("researcher-01".to_owned()),
-                goal: Some("audit loop".to_owned()),
-                auto_compact_tokens: Some(115_200),
                 prefix_stagger: Some(PrefixStaggerConfig {
                     ttl_ms: 300_000,
                     max_wait_ms: 20_000,
                 }),
+                cache: Some(CacheStartConfig {
+                    lifetime_ms: Some(300_000),
+                    prior: Some(CacheFacts {
+                        provider: "anthropic".to_owned(),
+                        model: "claude-sonnet".to_owned(),
+                        cache_key: Some("key-1".to_owned()),
+                        lifetime_ms: Some(300_000),
+                        request_at_ms: 1_700_000_000_000,
+                        prompt_tokens: 41_000,
+                        cache_read_tokens: 40_000,
+                        cache_write_tokens: 1_000,
+                        requests: 3,
+                        reported_cache: true,
+                        prefix_moved: Some(PrefixMove::Compaction),
+                    }),
+                }),
                 texts: LoopTexts {
-                    budget_wrap_up: Some("wrap up".to_owned()),
                     truncated_turn: Some("cut {tool}".to_owned()),
                     unknown_tool: None,
                 },
+                host_turns: None,
+                lane: Default::default(),
             }),
         };
         let s = serde_json::to_string(&pool_cmd)?;
@@ -257,6 +221,16 @@ mod tests {
             exposed: false,
             cancelled: false,
             session_file: Some("/tmp/scratch/session/2026_researcher-01.jsonl".to_owned()),
+            cache: Some(CacheFacts {
+                provider: "anthropic".to_owned(),
+                model: "claude-sonnet".to_owned(),
+                request_at_ms: 1_700_000_100_000,
+                prompt_tokens: 42_000,
+                cache_read_tokens: 41_000,
+                requests: 4,
+                reported_cache: true,
+                ..CacheFacts::default()
+            }),
         };
         let ss = serde_json::to_string(&settled)?;
         let parsed_settled: PoolEvent = serde_json::from_str(&ss)?;
@@ -272,8 +246,24 @@ mod tests {
             steer,
             PoolCommand::Steer {
                 run_id: "r-1".to_owned(),
-                content: "wrap up".to_owned()
+                content: "wrap up".to_owned(),
+                tool_choice: None,
             }
+        );
+        let last_word: PoolCommand = serde_json::from_str(
+            r#"{"type":"steer","runId":"r-1","content":"answer now","toolChoice":"none"}"#,
+        )?;
+        assert_eq!(
+            last_word,
+            PoolCommand::Steer {
+                run_id: "r-1".to_owned(),
+                content: "answer now".to_owned(),
+                tool_choice: Some(crate::host::ToolChoice::None),
+            }
+        );
+        assert_eq!(
+            serde_json::to_value(&last_word)?,
+            json!({"type": "steer", "runId": "r-1", "content": "answer now", "toolChoice": "none"})
         );
         let follow_up = PoolCommand::FollowUp {
             run_id: "r-2".to_owned(),

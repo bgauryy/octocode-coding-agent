@@ -4,8 +4,7 @@ import { interactive } from "../../shared/interactive.ts";
 import { withDialog } from "../../shared/locks.ts";
 import { errorMessage, isRecord } from "@octocodeai/octocode-contracts/guards";
 import type { SourceDecision } from "../source-policy/rules.ts";
-import { shellTargetAccess } from "../file-access.ts";
-import { commandWriteTargets } from "../shell/write-targets.ts";
+import { shellTargets } from "./shell-targets.ts";
 import { computeCard } from "../effect.ts";
 import { type ActionClass, decide, kindOf, type PermissionMode, UNGRANTABLE } from "../mode.ts";
 import type { PermissionRequest } from "../request.ts";
@@ -88,47 +87,11 @@ export async function checkPermission(
 			reasons: [...(request.reasons ?? []), "source.ask"],
 			reason: [request.reason, source.message].filter(Boolean).join("\n"),
 		};
-	const targetClasses = new Set<ActionClass>();
 	const cwd = request.cwd ?? ctx.cwd ?? process.cwd();
-	// The source policy's redirect and `tee` targets (with its rule verdicts), then every other place the command writes.
-	const shellTargets = [
-		...(source?.shellTargets ?? []),
-		...(invocation ? commandWriteTargets(invocation, cwd, source?.shellTargets) : []),
-	];
-	for (const target of shellTargets) {
-		const access = shellTargetAccess(target, cwd);
-		if (access.refusal)
-			return host.decided(request, {
-				allowed: false,
-				via: "policy",
-				message: access.refusal,
-			});
-		// One reason line per card, however many targets are unresolved; this is the only place that adds the reason.
-		if (
-			access.uncertain &&
-			!(source?.shellBroadAllowance && target.uncertain === "dynamic file target") &&
-			!request.reasons?.includes("shell.target")
-		)
-			request = {
-				...request,
-				reasons: [...(request.reasons ?? []), "shell.target"],
-				reason: [request.reason, "Bash file target cannot be resolved before execution"].filter(Boolean).join("\n"),
-			};
-		if ((!target.allowed || access.protected) && !(source?.shellBroadAllowance && !access.protected) && access.action)
-			targetClasses.add(access.action);
-	}
-	if (targetClasses.size)
-		request = {
-			...request,
-			// Only a class that asks in this mode joins the dialog: one that is allowed anyway must not take its session answer away.
-			also: [
-				...new Set([
-					...(request.also ?? []),
-					...[...targetClasses].filter((each) => decide(request.asMode ?? host.mode(), each) === "ask"),
-				]),
-			],
-			what: [...request.what, ...shellTargets.map((target) => `${target.kind} ${target.raw}`)],
-		};
+	const targeted = shellTargets(request, { source, invocation, cwd, mode: request.asMode ?? host.mode() });
+	if (targeted.refusal) return host.decided(request, { allowed: false, via: "policy", message: targeted.refusal });
+	request = targeted.request;
+	const targetClasses = targeted.classes;
 	const signal = request.signal ? AbortSignal.any([request.signal, host.policy().signal]) : host.policy().signal;
 	const action = request.action;
 	const forced = (): boolean => forcingReasons(host.mode(), request).length > 0;

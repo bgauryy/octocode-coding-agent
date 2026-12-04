@@ -4,7 +4,7 @@ Two ways to work beyond text: a browser for web pages and native desktop apps. B
 
 ## Browser
 
-Browsing uses the built-in `browser` MCP server (`mcp__browser__*`, powered by `@octocodeai/octocode-chrome-devtools`); the native `browser` tool was retired. Its own instructions and the bundled `octocode-chrome-devtools` skill say how to use it; launch and exposure are in the [MCP reference](mcp-reference.md#configuration-and-precedence).
+Browsing uses the built-in `browser` MCP server (`mcp__browser__*`, powered by `@octocodeai/octocode-browser-tools`); the native `browser` tool was retired. Its own instructions and the bundled `octocode-browser-tools` skill say how to use it; launch and exposure are in the [MCP reference](mcp-reference.md#configuration-and-precedence).
 
 ```mermaid
 flowchart TD

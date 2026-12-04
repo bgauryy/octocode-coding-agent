@@ -15,6 +15,7 @@
 
 pub mod caps;
 pub mod decor;
+pub mod encode;
 pub mod exit;
 pub mod external_editor;
 pub mod input;

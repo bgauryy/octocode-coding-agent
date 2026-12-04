@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vitest";
-import {
-	LOOP_HALT_AT,
-	LOOP_NOTE_AT,
-	LOOP_STOP_AT,
-	loopNote,
-	registerLoopGuard,
-} from "../../src/octocode/loop-guard.ts";
+import { loopNote, registerLoopGuard } from "../../src/octocode/loop-guard.ts";
+import { LOOP_HALT_AT, LOOP_NOTE_AT, LOOP_STOP_AT } from "./loop-counts.ts";
 import { fakeCtx, fakeHost } from "./fake-host.ts";
 
 type Result = { message: { content: Array<{ text: string }>; structuredContent?: unknown } } | undefined;

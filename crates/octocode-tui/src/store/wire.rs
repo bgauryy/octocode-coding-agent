@@ -89,6 +89,11 @@ pub fn apply(store: &mut Store, frame: HostFrame) -> Vec<Effect> {
             Vec::new()
         }
         HostFrame::Unknown { type_name, raw } => {
+            match crate::protocol::extension::ExtensionFrame::decode(&type_name, &raw) {
+                Ok(Some(frame)) => return super::extension::apply(store, frame),
+                Ok(None) => {}
+                Err(error) => return decode_failed(store, &error),
+            }
             store.debug.record("frame.unknown", || {
                 vec![("type", type_name), ("bytes", json_len(&raw))]
             });
@@ -689,6 +694,7 @@ fn running_shell(activity: &Activity) -> Option<Message> {
         custom_type: None,
         display: None,
         details: Some(details),
+        rendered: None,
     })
 }
 
@@ -1046,6 +1052,13 @@ fn apply_ui_request(store: &mut Store, request: UiRequest) -> Vec<Effect> {
             store.editor.set_text(&text.text);
             Vec::new()
         }
+        UiRequest::OpenView(open) => open_view(
+            store,
+            SlashOpen {
+                view: open.view,
+                query: open.query,
+            },
+        ),
         dialog @ (UiRequest::Select(_)
         | UiRequest::Confirm(_)
         | UiRequest::Input(_)

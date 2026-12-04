@@ -63,17 +63,22 @@ interface Live extends Job {
 	finish(outcome: JobOutcome): void;
 }
 
+/** How long a finished job's report may take to be handed over before it counts as undelivered. */
+const DELIVER_TIMEOUT_MS = 30_000;
+
 export class AsyncJobs {
 	private readonly live = new Map<string, Live>();
 	/** One promise per job, settled after its report was handed over. */
 	private readonly pending = new Set<Promise<void>>();
 	private next?: number;
 	private ports: JobPorts | undefined;
+	private dropCancel: (() => void) | undefined;
 
 	/** Connects the session: where reports go and which rows show the jobs. Replaces an earlier connection. */
 	attach(ports: JobPorts): void {
+		this.dropCancel?.();
 		this.ports = ports;
-		ports.work?.onCancel("job", (id) => this.stop(id, "user"));
+		this.dropCancel = ports.work?.onCancel("job", (id) => this.stop(id, "user"));
 		this.publish();
 	}
 
@@ -167,10 +172,20 @@ export class AsyncJobs {
 	}
 
 	private async report(job: Live, ended: JobOutcome): Promise<void> {
+		const ports = this.ports;
+		let timer: ReturnType<typeof setTimeout> | undefined;
 		try {
-			await this.ports?.deliver(job, ended);
+			const bound = new Promise<never>((_, reject) => {
+				timer = setTimeout(
+					() => reject(new Error(`report of ${job.id} was not delivered within ${DELIVER_TIMEOUT_MS} ms`)),
+					DELIVER_TIMEOUT_MS,
+				);
+			});
+			await Promise.race([Promise.resolve(ports?.deliver(job, ended)), bound]);
 		} catch (error) {
-			this.ports?.failed(job, error);
+			ports?.failed(job, error);
+		} finally {
+			clearTimeout(timer);
 		}
 	}
 

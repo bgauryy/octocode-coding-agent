@@ -1,13 +1,18 @@
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Agent, type AgentEvent, type AgentTool } from "@octocodeai/octocode-agent-core";
+import { type AgentEvent, type AgentTool } from "@octocodeai/octocode-agent-core";
+import { Agent } from "./helpers/runtime-agent.ts";
 import { type AssistantMessage, createAssistantMessageEventStream } from "@octocodeai/octocode-ai/compat";
 import { getBuiltinModel } from "@octocodeai/octocode-ai/providers/all";
 import { Type } from "typebox";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentSession } from "../src/core/agent-session.ts";
-import { RATE_LIMIT_MIN_RETRIES, RATE_LIMIT_WINDOW_MS, retryFailureText } from "../src/core/agent-session/retry.ts";
+import { retryFailureText } from "../src/core/agent-session/retry.ts";
+
+/** The retry decision's floor and window for a failure that clears by waiting (`retry.rs`). */
+const RATE_LIMIT_MIN_RETRIES = 6;
+const RATE_LIMIT_WINDOW_MS = 180_000;
 import { AuthStorage } from "../src/core/auth-storage.ts";
 import { SessionManager } from "../src/core/session-manager.ts";
 import { SettingsManager } from "../src/core/settings-manager.ts";
@@ -203,7 +208,14 @@ describe("AgentSession retry", () => {
 	});
 
 	it("spreads rate-limit retries so concurrent sessions sharing a quota do not retry in lockstep", async () => {
-		const random = vi.spyOn(Math, "random").mockReturnValueOnce(0).mockReturnValueOnce(1).mockReturnValue(0.5);
+		// Each retry draws twice: the backoff spread, then the spread over a provider's wait (none here).
+		const random = vi
+			.spyOn(Math, "random")
+			.mockReturnValueOnce(0)
+			.mockReturnValueOnce(0)
+			.mockReturnValueOnce(1)
+			.mockReturnValueOnce(1)
+			.mockReturnValue(0.5);
 		try {
 			const created = await createSession({
 				failCount: 3,

@@ -1,0 +1,205 @@
+//! What an awk call changes on its own and why the guard cannot read all of it (a fail-safe allowlist). Ports
+//! `shell/awk-program.ts`.
+
+use super::forms::{Word, awk_words};
+use regex::Regex;
+use std::sync::LazyLock;
+
+fn in_place_takes(word: &str, next: &Word) -> Option<usize> {
+    let inplace = |value: Option<&str>| {
+        value.is_some_and(|v| {
+            let stem = v.strip_suffix(".awk").unwrap_or(v);
+            stem == "inplace"
+        })
+    };
+    if word == "-i" {
+        return inplace(next.as_deref()).then_some(1);
+    }
+    if let Some(rest) = word.strip_prefix("-i") {
+        return inplace(Some(rest)).then_some(0);
+    }
+    // `^--([a-z]+)(?:=(.*))?$`
+    let body = word.strip_prefix("--")?;
+    let (name, value) = match body.split_once('=') {
+        Some((name, value)) => (name, Some(value)),
+        None => (body, None),
+    };
+    if name.is_empty()
+        || !name.chars().all(|c| c.is_ascii_lowercase())
+        || !"include".starts_with(name)
+    {
+        return None;
+    }
+    if let Some(value) = value {
+        return inplace(Some(value)).then_some(0);
+    }
+    inplace(next.as_deref()).then_some(1)
+}
+
+struct AwkCall {
+    program: Word,
+    has_program: bool,
+    option: Option<String>,
+    in_place: bool,
+    files: Vec<Word>,
+}
+
+static SHORT_WITH_VALUE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"^-[fEilWe]$").ok());
+static LONG_WITH_VALUE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"^--(?:file|exec|include|load|source)$").ok());
+static PROGRAM_FILE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"^(?:-[fE]|--(?:file|exec))(?:$|=)|^-[fE].").ok());
+static FV_ATTACHED: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"^-[Fv].").ok());
+
+fn test(re: &LazyLock<Option<Regex>>, word: &str) -> bool {
+    re.as_ref().is_some_and(|re| re.is_match(word))
+}
+
+fn read_call(words: &[Word]) -> AwkCall {
+    let mut in_place = false;
+    let mut option: Option<String> = None;
+    let mut program_file = false;
+    let mut at = 0;
+    while at < words.len() {
+        let word = &words[at];
+        if word.as_deref() == Some("--") {
+            at += 1;
+            break;
+        }
+        let Some(word) = word.as_deref().filter(|w| *w != "-" && w.starts_with('-')) else {
+            break;
+        };
+        if word == "-F" || word == "-v" {
+            at += 1;
+            if words.get(at).is_none_or(Option::is_none) && option.is_none() {
+                option = Some(word.to_owned());
+            }
+            at += 1;
+            continue;
+        }
+        if test(&FV_ATTACHED, word) {
+            at += 1;
+            continue;
+        }
+        if let Some(takes) = in_place_takes(word, words.get(at + 1).unwrap_or(&None)) {
+            in_place = true;
+            at += takes + 1;
+            continue;
+        }
+        if option.is_none() {
+            option = Some(word.to_owned());
+        }
+        if test(&PROGRAM_FILE, word) {
+            program_file = true;
+        }
+        if test(&SHORT_WITH_VALUE, word) || test(&LONG_WITH_VALUE, word) {
+            at += 1;
+        }
+        at += 1;
+    }
+    let at = at.min(words.len());
+    if program_file {
+        return AwkCall {
+            program: None,
+            has_program: false,
+            option,
+            in_place,
+            files: words[at..].to_vec(),
+        };
+    }
+    AwkCall {
+        program: words.get(at).cloned().flatten(),
+        has_program: at < words.len(),
+        option,
+        in_place,
+        files: words.iter().skip(at + 1).cloned().collect(),
+    }
+}
+
+/// Text that makes an awk program uncertain, in the order the TypeScript list checks it.
+fn unread_reason(program: &str) -> Option<&'static str> {
+    if program.contains("\\\n") || program.contains("\\\r\n") {
+        Some("continues a line with a backslash-newline")
+    } else if program.contains('>') {
+        Some("has `>` (`print > f` writes a file; the guard does not tell a comparison apart)")
+    } else if program.contains('|') {
+        Some(
+            "has `|` (`print | cmd` and `cmd | getline` run a command; the guard does not tell a regex or string apart)",
+        )
+    } else if program.contains('@') {
+        Some("has `@` (an indirect call `@f()`, `@include` or `@load`)")
+    } else if program.contains("system") {
+        Some("names `system` (`system()` runs a command)")
+    } else if program.contains("getline") {
+        Some("names `getline` (it reads from a file or a command)")
+    } else if program.contains("close") || program.contains("fflush") {
+        Some("names `close` or `fflush` (they act on a command or file the program opened)")
+    } else {
+        None
+    }
+}
+
+fn awk_uncertainty(call: &AwkCall) -> Option<String> {
+    if let Some(option) = &call.option {
+        return Some(format!(
+            "awk's program runs with `{option}`, outside the options the guard reads (`-F`, `-v`, `--`)"
+        ));
+    }
+    if !call.has_program {
+        return None;
+    }
+    let Some(program) = &call.program else {
+        return Some("awk's program is an expansion the guard cannot read".to_owned());
+    };
+    unread_reason(program).map(|why| format!("awk's program {why}"))
+}
+
+const IN_PLACE_LOAD: &str = "`-i inplace` loads inplace.awk through AWKPATH, which looks in `.` first and which the command can set";
+
+/// The effect of a call to `name` with words `rest` when it runs an awk.
+pub(crate) struct AwkEffect {
+    pub(crate) because: Option<String>,
+    pub(crate) in_place: Option<(String, Vec<Word>)>,
+}
+
+pub(crate) fn awk_effect(name: &str, rest: &[Word]) -> Option<AwkEffect> {
+    let words = awk_words(name, rest)?;
+    let call = read_call(words);
+    let because =
+        awk_uncertainty(&call).or_else(|| call.in_place.then(|| format!("awk's {IN_PLACE_LOAD}")));
+    let label = if words.len() == rest.len() {
+        name.to_owned()
+    } else {
+        format!(
+            "{name} {}",
+            rest.first().cloned().flatten().unwrap_or_default()
+        )
+    };
+    let in_place = call
+        .in_place
+        .then(|| (format!("{label} -i inplace"), call.files));
+    if because.is_none() && in_place.is_none() {
+        return None;
+    }
+    Some(AwkEffect { because, in_place })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn w(words: &[&str]) -> Vec<Word> {
+        words.iter().map(|w| Some((*w).to_owned())).collect()
+    }
+
+    #[test]
+    fn a_plain_program_is_read_and_a_redirect_or_system_is_not() {
+        assert!(awk_effect("awk", &w(&["{print $1}", "f"])).is_none());
+        assert!(awk_effect("awk", &w(&["-F", ",", "{print $1}", "f"])).is_none());
+        assert!(awk_effect("awk", &w(&["{print > \"x\"}", "f"])).is_some());
+        assert!(awk_effect("awk", &w(&["BEGIN{system(\"ls\")}"])).is_some());
+        assert!(awk_effect("awk", &w(&["-f", "p.awk", "f"])).is_some());
+        assert!(awk_effect("cat", &w(&["x"])).is_none());
+    }
+}

@@ -73,15 +73,27 @@ const hasString = (value: unknown, key: string): string | undefined => {
  */
 export class HostPortRegistry {
 	readonly #handlers = new Map<string, AnyHandler>();
+	readonly #repliesAfterCancel = new Set<string>();
 	readonly #defaultRuns = new HostRunScope();
 	readonly #calls = new Map<string, AbortController>();
 
-	/** Registers the handler of `port`; returns a function that removes it. A port has one handler. */
-	register<P extends HostPortName>(port: P, handler: HostPortHandler<P>): () => void {
+	/**
+	 * Registers the handler of `port`; returns a function that removes it. A port has one handler. A port that
+	 * `repliesAfterCancel` still sends its reply after the runtime cancelled the call: the runtime keeps such a call open
+	 * for the reply (a request aborted by the host answers with the message it had, a tool that stops answers with its own result).
+	 */
+	register<P extends HostPortName>(
+		port: P,
+		handler: HostPortHandler<P>,
+		options: { repliesAfterCancel?: boolean } = {},
+	): () => void {
 		if (this.#handlers.has(port)) throw new Error(`host port already registered: ${port}`);
 		this.#handlers.set(port, handler as AnyHandler);
+		if (options.repliesAfterCancel) this.#repliesAfterCancel.add(port);
 		return () => {
-			if (this.#handlers.get(port) === handler) this.#handlers.delete(port);
+			if (this.#handlers.get(port) !== handler) return;
+			this.#handlers.delete(port);
+			this.#repliesAfterCancel.delete(port);
 		};
 	}
 
@@ -155,38 +167,11 @@ export class HostPortRegistry {
 		} finally {
 			this.#calls.delete(callId);
 		}
-		// The runtime already dropped a cancelled call, so its reply would only be ignored.
-		if (!controller.signal.aborted) send(reply);
+		// The runtime already dropped a cancelled call, so its reply would only be ignored, unless the port's call stays open.
+		if (!controller.signal.aborted || this.#repliesAfterCancel.has(port)) send(reply);
 	}
 }
 
 function failure(callId: string, message: string): HostReply {
 	return { type: "host_reply", callId, ok: false, error: { message } };
-}
-
-/** The handlers one run serves, by port. */
-export type RunPortHandlers = { [P in HostPortName]?: HostPortHandler<P> };
-
-/**
- * Registers `ports` once for every run: a call goes to the handlers `route` returns for its run id, and a run with no
- * handlers (or none for that port) fails the call with a clear error instead of reaching another run's service.
- * Returns a function that removes the registrations.
- */
-export function registerRunPorts(
-	registry: HostPortRegistry,
-	route: (runId: string) => RunPortHandlers | undefined,
-	ports: readonly HostPortName[],
-): () => void {
-	const removers = ports.map((port) =>
-		registry.register(port, (payload: unknown, ctx: HostCallContext) => {
-			const handlers = route(ctx.runId);
-			const found: unknown = handlers ? Reflect.get(handlers, port) : undefined;
-			const handler = typeof found === "function" ? (found as AnyHandler) : undefined;
-			if (!handler) throw new Error(`no run host serves ${port} for run ${ctx.runId}`);
-			return handler(payload, ctx);
-		}),
-	);
-	return () => {
-		for (const remove of removers) remove();
-	};
 }

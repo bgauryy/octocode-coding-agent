@@ -24,7 +24,7 @@ export function browserMcpEntry(): string | undefined {
 
 /**
  * The browser server process: the installed package bin under this Node, started in the workspace. The server keeps its
- * captures under `<cwd>/.octocode/octocode-chrome-devtools/`, and its continuations resolve relative to that cwd.
+ * captures under `<cwd>/.octocode/octocode-browser-tools/`, and its continuations resolve relative to that cwd.
  */
 export function browserLaunch(cwd: string, entry = browserMcpEntry()): BrowserLaunch {
 	if (!entry)

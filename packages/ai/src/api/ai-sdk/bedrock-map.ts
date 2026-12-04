@@ -1,24 +1,14 @@
-import { isBedrockNova2 } from "../../utils/bedrock-models.ts";
-import { jsonSchema, tool, type ModelMessage } from "ai";
+import { jsonSchema, tool } from "ai";
 import type { Model, TranscriptContext, Usage } from "../../types.ts";
 import { calculateCost } from "../../models/model-helpers.ts";
 import { createUsage, sumUsageTokens } from "../../utils/assistant-message.ts";
-import { collapseSystemMessages, getInitialSystemMessage, getCurrentTools } from "../../utils/transcript.ts";
-import { splitSystemMessageIntoBlocks } from "../../utils/instruction-split.ts";
-import { CACHE_PROFILES, countHistoryTurns, planCacheMarkers } from "../../utils/cache-profiles.ts";
-import { resolveLayeredCacheRetention } from "../../utils/cache-policy.ts";
+import { collapseSystemMessages, getCurrentTools } from "../../utils/transcript.ts";
 import { charsToTokens, ESTIMATED_IMAGE_TOKENS } from "../../utils/estimate.ts";
 import type { BedrockOptions } from "../bedrock-converse-stream/types.ts";
 import { REDACTED_THINKING_PLACEHOLDER } from "../bedrock-converse-stream/types.ts";
-import { buildAdditionalModelRequestFields } from "../bedrock-converse-stream/request-fields.ts";
-import {
-	supportsPromptCaching,
-	bedrockCacheProfile,
-	isAnthropicClaudeModel,
-	isUnrecognizedCacheProfile,
-} from "../bedrock-converse-stream/model-match.ts";
+import { isAnthropicClaudeModel } from "../bedrock-converse-stream/model-match.ts";
 import { appendAssistantMessageDiagnostic, type AssistantMessageDiagnostic } from "../../utils/diagnostics.ts";
-import { longCacheTtl, supportsThinkingSignature } from "../bedrock-converse-stream/model-support.ts";
+import { supportsThinkingSignature } from "../bedrock-converse-stream/model-support.ts";
 import { transformMessages } from "../transform-messages.ts";
 import { fitToolCallId } from "../tool-call-id.ts";
 import { normalizeBedrockMessages } from "./bedrock-normalize.ts";
@@ -31,6 +21,12 @@ import { appendBedrockFailureDiagnostic, formatBedrockError } from "../bedrock-c
 import { parseRetryAfterMs } from "../../utils/retry.ts";
 import { capCacheBreakpoints } from "../anthropic-messages/cache-breakpoints.ts";
 import { modelKey, requestDiagnostics } from "./request-diagnostics.ts";
+import {
+	applyBedrockCachePlan,
+	applyBedrockSampling,
+	applyBedrockToolPoint,
+	planBedrockRequest,
+} from "./bedrock-plan.ts";
 import type { SdkMapping } from "./stream.ts";
 
 /** Profiles whose missing cache points this process already reported: once per profile, not on every reply. */
@@ -103,72 +99,15 @@ export function bedrockSdkMapping(
 			}
 		}
 	}
-	const retention = resolveLayeredCacheRetention(options);
-	const shortInstructions = retention.instructions !== "none" && !longCacheTtl(model, retention.instructions).ttl;
-	const history = shortInstructions && longCacheTtl(model, retention.history).ttl ? "short" : retention.history;
-	const point = (value: typeof retention.history) =>
-		value !== "none" && supportsPromptCaching(model, options.env)
-			? { bedrock: { cachePoint: { type: "default", ...longCacheTtl(model, value) } } }
-			: undefined;
-	const uncachedProfile =
-		(retention.history !== "none" || retention.instructions !== "none") &&
-		!reportedUncachedProfiles.has(model.id) &&
-		isUnrecognizedCacheProfile(model, options.env);
-	const names = syntheticTools ? [] : Object.keys(tools);
-	const profile = bedrockCacheProfile(model, options.env);
-	const toolPoints = names.length > 0 && profile.markers.tools && point(retention.instructions) !== undefined;
-	// The end of the tools every role declares alike: its point lets an agent of one role read the tool prefix another
-	// role wrote, and takes the base block's slot when the prompt is split, as on Anthropic (`anthropic-cache.ts`).
-	const sharedEnd = toolPoints && options.toolCacheBoundary ? Math.max(0, names.indexOf(options.toolCacheBoundary)) : 0;
-	const initial = getInitialSystemMessage(normalized.messages);
-	const split = initial
-		? splitSystemMessageIntoBlocks(
-				initial,
-				options.instructionCacheBoundary,
-				options.instructionVolatileBoundary,
-				options.instructionWorkspaceBoundary,
-			)
-		: undefined;
-	const systemIndex = messages.findIndex((m) => m.role === "system");
-	const plan = planCacheMarkers(profile, {
-		instructionBlocks: split ? split.cached.length : systemIndex >= 0 ? 1 : 0,
-		workspaceBlock: split?.workspace === true,
-		instructions: point(retention.instructions) !== undefined,
-		history: point(history) !== undefined,
-		historyTurns: countHistoryTurns(messages),
-		tools: names.length,
-		toolBoundary: sharedEnd > 0,
+	const plan = planBedrockRequest(model, normalized, options, {
+		roles: messages.map((message) => message.role),
+		toolNames: syntheticTools ? [] : Object.keys(tools),
 	});
-	if (systemIndex >= 0 && split) {
-		const system: ModelMessage[] = split.cached.map((content, index) => ({
-			role: "system",
-			content,
-			providerOptions: plan.blocks[index] ? point(retention.instructions) : undefined,
-		}));
-		if (split.volatile !== undefined) system.push({ role: "system", content: split.volatile });
-		messages.splice(systemIndex, 1, ...system);
-	} else if (systemIndex >= 0)
-		messages[systemIndex].providerOptions = plan.blocks[0] ? point(retention.instructions) : undefined;
-	const toolCachePoint = plan.tool && toolPoints ? point(retention.instructions)?.bedrock.cachePoint : undefined;
-	const sharedTool = sharedEnd > 0 ? names[sharedEnd - 1] : undefined;
-	const last = messages.at(-1);
-	if (last?.role === "user" || last?.role === "tool") {
-		last.providerOptions = plan.history > 0 ? point(history) : undefined;
-		const assistant = messages.findLastIndex((m) => m.role === "assistant");
-		const previous = messages[assistant - 1];
-		if (previous && (previous.role === "user" || previous.role === "tool") && plan.history > 1)
-			previous.providerOptions = point(history);
-	}
+	const cache = plan.cache;
+	const uncachedProfile = cache.unrecognizedProfile && !reportedUncachedProfiles.has(model.id);
+	applyBedrockCachePlan(cache, messages);
 	const diagnostics = requestDiagnostics();
-	const longRequested =
-		(retention.instructions === "long" && (toolPoints || plan.blocks.some(Boolean))) ||
-		(retention.history === "long" && plan.history > 0);
-	if (
-		profile === CACHE_PROFILES.bedrockClaude &&
-		longRequested &&
-		point("long") !== undefined &&
-		!longCacheTtl(model, "long").ttl
-	)
+	if (cache.downgraded)
 		diagnostics.report(
 			"cache_retention_downgraded",
 			{
@@ -179,7 +118,7 @@ export function bedrockSdkMapping(
 			},
 			modelKey(model),
 		);
-	if (profile.maxCachedTokens !== undefined) {
+	if (cache.maxCachedTokens !== undefined) {
 		let prefix = charsToTokens(JSON.stringify(syntheticTools ? {} : tools).length);
 		let stripped = 0;
 		for (const message of messages) {
@@ -191,7 +130,7 @@ export function bedrockSdkMapping(
 			} else {
 				prefix += charsToTokens(JSON.stringify(message.content).length);
 			}
-			if (prefix >= profile.maxCachedTokens) {
+			if (prefix >= cache.maxCachedTokens) {
 				if (message.providerOptions?.bedrock?.cachePoint) stripped++;
 				delete message.providerOptions;
 			}
@@ -204,7 +143,7 @@ export function bedrockSdkMapping(
 					reason: "estimated_prefix_over_cache_limit",
 					model: model.id,
 					stripped,
-					maxCachedTokens: profile.maxCachedTokens,
+					maxCachedTokens: cache.maxCachedTokens,
 					estimatedPrefixTokens: prefix,
 				},
 				modelKey(model),
@@ -226,13 +165,7 @@ export function bedrockSdkMapping(
 			responseRetryAfterMs = parseRetryAfterMs(response.headers);
 		}),
 		augmentRequest(body) {
-			if (isBedrockNova2(model.id) && ["high", "xhigh", "max"].includes(options.reasoning ?? "")) {
-				const inference = body.inferenceConfig as { temperature?: number; topP?: number } | undefined;
-				if (inference) {
-					delete inference.temperature;
-					delete inference.topP;
-				}
-			}
+			applyBedrockSampling(plan, body);
 			if (Array.isArray(body.system) && body.system.length === 0) delete body.system;
 			if (emptyMessages) body.messages = [];
 			if (syntheticTools) delete body.toolConfig;
@@ -260,17 +193,11 @@ export function bedrockSdkMapping(
 				const schema = entry.toolSpec?.inputSchema?.json;
 				if (!entry.toolSpec?.strict && schema?.required?.length === 0) delete schema.required;
 			}
-			const config = body.toolConfig as
-				| { tools?: { toolSpec?: { name?: string }; cachePoint?: typeof toolCachePoint }[] }
-				| undefined;
-			if (toolCachePoint && config?.tools?.length) {
-				const after = sharedTool ? config.tools.findIndex((entry) => entry.toolSpec?.name === sharedTool) + 1 : 0;
-				config.tools.splice(after > 0 ? after : config.tools.length, 0, { cachePoint: toolCachePoint });
-			}
-			if (profile.maxMarkers > 0) {
-				const removed = capCacheBreakpoints(body, profile.maxMarkers);
+			applyBedrockToolPoint(cache, body);
+			if (cache.maxMarkers > 0) {
+				const removed = capCacheBreakpoints(body, cache.maxMarkers);
 				if (removed > 0)
-					diagnostics.report("cache_markers_capped", { removed, max: profile.maxMarkers, model: model.id });
+					diagnostics.report("cache_markers_capped", { removed, max: cache.maxMarkers, model: model.id });
 			}
 		},
 		toolChoice:
@@ -282,7 +209,7 @@ export function bedrockSdkMapping(
 		includeRawChunks: true,
 		providerOptions: {
 			bedrock: {
-				additionalModelRequestFields: buildAdditionalModelRequestFields(model, options),
+				additionalModelRequestFields: plan.additionalModelRequestFields as never,
 				requestMetadata: options.requestMetadata,
 			},
 		},

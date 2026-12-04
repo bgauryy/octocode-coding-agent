@@ -13,7 +13,9 @@ export default defineConfig({
 		globalSetup: [fileURLToPath(new URL("../../vitest.tmp.global.ts", import.meta.url))],
 		globals: true,
 		environment: "node",
-		setupFiles: live ? ["./test/setup-cache-env.ts"] : ["./test/setup-cache-env.ts", "./test/setup/no-network.ts"],
+		setupFiles: live
+			? ["./test/setup-cache-env.ts", "./test/setup/rust-planner.ts"]
+			: ["./test/setup-cache-env.ts", "./test/setup/rust-planner.ts", "./test/setup/no-network.ts"],
 		testTimeout: 30000, // 30 seconds for API calls
 		reporters: process.env.GITHUB_ACTIONS ? ["dot", "github-actions"] : ["dot"],
 		silent: "passed-only",

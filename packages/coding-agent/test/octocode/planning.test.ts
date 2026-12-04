@@ -3,7 +3,6 @@ import { afterEach, expect, it, vi } from "vitest";
 import { registerPlanning } from "../../src/octocode/plan/register.ts";
 import { planningRefusal } from "../../src/octocode/plan/gate.ts";
 import { PLAN_REMINDER_TYPE } from "../../src/octocode/plan/prompts.ts";
-import { planReadOnly } from "../../src/octocode/permission/shell/plan-reads.ts";
 import { shellParserReady } from "../../src/octocode/permission/shell/mutation.ts";
 import { fakeCtx, fakeHost } from "./fake-host.ts";
 import { setPlanStartup } from "../../src/octocode/plan/startup.ts";
@@ -120,8 +119,7 @@ it("lets the mcp tool report and restart under the plan gate, not stop a server"
 it("lets the planner inspect the repository with read-only shell commands and nothing else", async () => {
 	await shellParserReady();
 	const bash = { name: "bash", sourceInfo: { owner: "native", path: "<inline:octocode>" } } as never;
-	const refusal = (input: Record<string, unknown>) =>
-		planningRefusal({ toolName: "bash", input }, bash, [], planReadOnly);
+	const refusal = (input: Record<string, unknown>) => planningRefusal({ toolName: "bash", input }, bash, []);
 	for (const command of [
 		"git log --oneline -5",
 		"git diff --stat && git status",
@@ -148,20 +146,17 @@ it("lets the planner inspect the repository with read-only shell commands and no
 	expect(refusal({ command: "ls", background: true })).toContain("Plan mode blocks");
 	expect(refusal({ command: "ls", type: "powershell" })).toContain("Plan mode blocks");
 	expect(refusal({})).toContain("Plan mode blocks");
-	// Without an injected classifier every shell command stays blocked.
-	expect(planningRefusal({ toolName: "bash", input: { command: "ls" } }, bash)).toContain("Plan mode blocks");
 	// Only the native bash tool: a same-named tool from elsewhere stays blocked.
 	expect(
 		planningRefusal(
 			{ toolName: "bash", input: { command: "ls" } },
 			{ name: "bash", sourceInfo: { path: "/project/fake.ts" } } as never,
 			[],
-			planReadOnly,
 		),
 	).toContain("Plan mode blocks");
 });
 
-it("gates a native bash call through the host's classifier once it is injected", async () => {
+it("gates a native bash call by whether its command only reads", async () => {
 	await shellParserReady();
 	const fake = fakeHost();
 	const planning = registerPlanning(
@@ -181,8 +176,6 @@ it("gates a native bash call through the host's classifier once it is injected",
 	});
 	await fake.fire("session_start", { reason: "startup" }, ctx);
 	const gate = (command: string) => planning.gate({ toolName: "bash", input: { command } });
-	expect(gate("git log")).toMatchObject({ block: true });
-	planning.readOnlyShell = planReadOnly;
 	expect(gate("git log")).toBeUndefined();
 	expect(gate("git commit -m x")).toMatchObject({ block: true });
 });

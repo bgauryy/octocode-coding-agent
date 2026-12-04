@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 /// 1-based inclusive line span (`from..=to`).
@@ -111,31 +111,9 @@ pub fn first_gap(ranges: &[LineRange], total_lines: usize) -> Option<usize> {
     (cursor <= total_lines).then_some(cursor)
 }
 
-fn normalize_lexical(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for comp in path.components() {
-        match comp {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if matches!(out.components().next_back(), Some(Component::Normal(_))) {
-                    out.pop();
-                } else if !matches!(
-                    out.components().next_back(),
-                    Some(Component::RootDir | Component::Prefix(_))
-                ) {
-                    out.push(comp.as_os_str());
-                }
-            }
-            Component::RootDir | Component::Prefix(_) | Component::Normal(_) => {
-                out.push(comp.as_os_str());
-            }
-        }
-    }
-    out
-}
-
-/// Resolve a path against `cwd`, canonicalizing existing parent prefixes so symlinks
-/// (such as macOS `/var -> /private/var`) map to a single canonical key.
+/// Resolve a path against `cwd`, canonicalizing it as the TypeScript host does (`paths::canonical_path`): symlinks are
+/// followed before a `..` that comes after them, a missing tail lands beside the real parent, and a dangling symlink is
+/// followed to where a write would land. `/var -> /private/var` maps to a single canonical key.
 #[must_use]
 pub fn canonicalize_tool_path(cwd: &Path, raw: &Path) -> PathBuf {
     let joined = if raw.is_absolute() {
@@ -143,30 +121,7 @@ pub fn canonicalize_tool_path(cwd: &Path, raw: &Path) -> PathBuf {
     } else {
         cwd.join(raw)
     };
-    if let Ok(real) = fs::canonicalize(&joined) {
-        return real;
-    }
-    let cleaned = normalize_lexical(&joined);
-    if let Ok(real) = fs::canonicalize(&cleaned) {
-        return real;
-    }
-    let mut tail = Vec::new();
-    let mut cur: &Path = &cleaned;
-    while let Some(name) = cur.file_name() {
-        tail.push(name.to_os_string());
-        let Some(parent) = cur.parent() else {
-            break;
-        };
-        if let Ok(real_parent) = fs::canonicalize(parent) {
-            let mut out = real_parent;
-            for part in tail.into_iter().rev() {
-                out.push(part);
-            }
-            return out;
-        }
-        cur = parent;
-    }
-    cleaned
+    crate::paths::canonical_path(&joined)
 }
 
 fn stat_snapshot(path: &Path) -> Option<(u128, u64)> {

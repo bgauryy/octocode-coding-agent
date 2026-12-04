@@ -5,6 +5,18 @@ import { MODEL_WAIT_AFTER_MS } from "../../src/core/agent-session/model-wait.ts"
 import { testFeatures } from "../helpers/features.ts";
 import { createHarness, type Harness } from "./harness.ts";
 
+// The run's turns are sequenced by the runtime on its own thread: each hop takes real time, which a fake clock does not
+// advance. A test waits for the hop it needs with the real timer functions it captured before faking the clock.
+const realSetImmediate = globalThis.setImmediate;
+const realNow = Date.now.bind(Date);
+async function realUntil(done: () => boolean, what: string): Promise<void> {
+	const limit = realNow() + 10_000;
+	while (!done()) {
+		if (realNow() > limit) throw new Error(`Timed out waiting for ${what}`);
+		await new Promise<void>((resolve) => realSetImmediate(resolve));
+	}
+}
+
 describe("a stalled model request is visible to the user", () => {
 	let harness: Harness | undefined;
 	afterEach(() => {
@@ -46,6 +58,7 @@ describe("a stalled model request is visible to the user", () => {
 		]);
 
 		const run = harness.session.prompt("hi");
+		await realUntil(() => harness!.faux.state.callCount === 1, "the first request");
 		await vi.advanceTimersByTimeAsync(MODEL_WAIT_AFTER_MS - 1000);
 		expect(seen.some((s) => s.status === "stalled")).toBe(false);
 
@@ -55,11 +68,13 @@ describe("a stalled model request is visible to the user", () => {
 		expect(getApplicationPort(harness.session).getSnapshot().status).toBe("stalled");
 
 		timeOut();
+		await realUntil(() => seen.at(-1)?.status === "retrying", "the retry");
 		await vi.advanceTimersByTimeAsync(1);
 		// The retry names itself and says when its attempt starts, so a client counts down instead of showing a fixed delay.
 		expect(seen.at(-1)).toMatchObject({ status: "retrying", detail: "Retry 1 of 2", until: Date.now() + 30_000 - 1 });
 
 		await vi.advanceTimersByTimeAsync(30_000);
+		await realUntil(() => harness!.faux.state.callCount === 2, "the retried request");
 		await vi.advanceTimersByTimeAsync(MODEL_WAIT_AFTER_MS + 1000);
 		expect(getApplicationPort(harness.session).getSnapshot().status).toBe("stalled");
 
@@ -109,11 +124,13 @@ describe("a stalled model request is visible to the user", () => {
 		]);
 
 		const run = harness.session.prompt("hi");
+		await realUntil(() => port.getSnapshot().status === "compacting", "the compaction");
 		await vi.advanceTimersByTimeAsync(MODEL_WAIT_AFTER_MS + 5000);
 		expect(port.getSnapshot().status).toBe("compacting");
 		expect(harness.eventsOfType("model_wait")).toEqual([]);
 
 		release();
+		await realUntil(() => harness!.faux.state.callCount === 1, "the request after the compaction");
 		await vi.advanceTimersByTimeAsync(MODEL_WAIT_AFTER_MS - 1000);
 		expect(harness.eventsOfType("compaction_end")).toHaveLength(1);
 		expect(port.getSnapshot().status).toBe("idle");
@@ -141,6 +158,7 @@ describe("a stalled model request is visible to the user", () => {
 				}),
 		]);
 		const run = harness.session.prompt("hi");
+		await realUntil(() => harness!.faux.state.callCount === 1, "the request");
 		await vi.advanceTimersByTimeAsync(MODEL_WAIT_AFTER_MS + 1000);
 		expect(getApplicationPort(harness.session).getSnapshot().status).toBe("stalled");
 		fail();
@@ -151,6 +169,8 @@ describe("a stalled model request is visible to the user", () => {
 
 	it("tells features once per quiet request, not on each refresh, and never for a request that answers in time", async () => {
 		vi.useFakeTimers();
+		// Retry delays carry random spread; zero random pins the delay to the base.
+		vi.spyOn(Math, "random").mockReturnValue(0);
 		const stalls: number[] = [];
 		harness = await createHarness({
 			settings: { retry: { enabled: true, maxRetries: 2, baseDelayMs: 1000 } },
@@ -174,6 +194,7 @@ describe("a stalled model request is visible to the user", () => {
 			() => fauxAssistantMessage("quick"),
 		]);
 		const run = harness.session.prompt("hi");
+		await realUntil(() => harness!.faux.state.callCount === 1, "the first request");
 		// The status refreshes every few seconds while the first request is quiet; features hear of it once.
 		await vi.advanceTimersByTimeAsync(MODEL_WAIT_AFTER_MS + 30_000);
 		expect(harness.eventsOfType("model_wait").length).toBeGreaterThan(3);
@@ -181,7 +202,10 @@ describe("a stalled model request is visible to the user", () => {
 		expect(stalls[0]).toBeGreaterThanOrEqual(MODEL_WAIT_AFTER_MS);
 		// The retry is a new request: its own silence is news again.
 		timeOut();
-		await vi.advanceTimersByTimeAsync(1000 + MODEL_WAIT_AFTER_MS + 1000);
+		await realUntil(() => getApplicationPort(harness!.session).getSnapshot().status === "retrying", "the retry");
+		await vi.advanceTimersByTimeAsync(1000);
+		await realUntil(() => harness!.faux.state.callCount === 2, "the retried request");
+		await vi.advanceTimersByTimeAsync(MODEL_WAIT_AFTER_MS + 1000);
 		expect(stalls).toHaveLength(2);
 		answer();
 		await vi.advanceTimersByTimeAsync(1);

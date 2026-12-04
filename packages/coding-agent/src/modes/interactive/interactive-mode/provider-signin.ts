@@ -1,7 +1,8 @@
 import type { CredentialInfo } from "@octocodeai/octocode-ai";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
-import { OAuthSelectorComponent, type AuthSelectorProvider } from "../components/oauth-selector.ts";
+import type { AuthSelectorProvider } from "../components/oauth-selector.ts";
 import type { ProviderManagerHost } from "./provider-manager-host.ts";
+import { chooseProvider } from "./provider-ui.ts";
 
 /** What the page modules need to move between pages: the host, and a way back after a dialog closes. */
 export interface PageContext {
@@ -122,24 +123,7 @@ export async function showSignIn(
 	// its page rather than signed in here.
 	for (const entry of external) providers.push({ ...entry, authType: "api_key" });
 	const externalIds = new Set(external.map((entry) => entry.id));
-	const id = await new Promise<string | undefined>((resolve) => {
-		void host.showSelector((done) => {
-			const selector = new OAuthSelectorComponent(
-				"sign-in",
-				providers,
-				(providerId) => {
-					done();
-					resolve(providerId);
-				},
-				() => {
-					done();
-					resolve(undefined);
-				},
-				query,
-			);
-			return { component: selector, focus: selector };
-		});
-	});
+	const id = await chooseProvider(host, "sign-in", providers, query);
 	if (!id) return false;
 	if (externalIds.has(id)) return id;
 	try {

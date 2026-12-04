@@ -1,0 +1,2 @@
+{"family":"isolated-tree","tool":"file","facts":{"mainTree":"/work/main","scratch":"/work/main/.octocode/agent/temp/agents/a-1","changes":[{"path":"../main/a.ts","target":"/work/main/a.ts"}]}}
+{"family":"isolated-tree","tool":"file","facts":{"mainTree":"/work/main","changes":[]}}

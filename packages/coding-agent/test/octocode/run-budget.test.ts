@@ -1,6 +1,11 @@
 import { expect, it } from "vitest";
 import { loopNote } from "../../src/octocode/loop-guard.ts";
-import { registerRunBudget, runRequestLimit, UNATTENDED_MAX_REQUESTS } from "../../src/octocode/run-budget.ts";
+import { registerRunBudget, runBudget } from "../../src/octocode/run-budget.ts";
+
+/** The soft limits when `limits.run.maxRequests` names none (`request_budget.rs`). */
+const ATTENDED_MAX_REQUESTS = 150;
+const UNATTENDED_MAX_REQUESTS = 300;
+const runRequestLimit = (configured: number | undefined, hasUI: boolean) => runBudget(configured, hasUI).soft;
 import { inRecentUse } from "../../src/octocode/compaction/clearing-recent.ts";
 import { withDialog } from "../../src/octocode/shared/locks.ts";
 import { fakeCtx, fakeHost } from "./fake-host.ts";
@@ -38,7 +43,7 @@ async function run(
 }
 
 it("has no request limit with a user present and one without", () => {
-	expect(runRequestLimit(undefined, true)).toBe(0);
+	expect(runRequestLimit(undefined, true)).toBe(ATTENDED_MAX_REQUESTS);
 	expect(runRequestLimit(undefined, false)).toBe(UNATTENDED_MAX_REQUESTS);
 	expect(runRequestLimit(40, true)).toBe(40);
 	expect(runRequestLimit(0, false)).toBe(0);

@@ -97,8 +97,11 @@ export class RunningWork {
 	private readonly cancellers = new Map<WorkKind, (id: string, ctx: unknown) => boolean>();
 
 	/** The owner of `kind` says how a user ends one of its rows; the function returns false when the row had already ended. */
-	onCancel(kind: WorkKind, cancel: (id: string, ctx: unknown) => boolean): void {
+	onCancel(kind: WorkKind, cancel: (id: string, ctx: unknown) => boolean): () => void {
 		this.cancellers.set(kind, cancel);
+		return () => {
+			if (this.cancellers.get(kind) === cancel) this.cancellers.delete(kind);
+		};
 	}
 
 	/** Ends the row `id` of `kind` through its owner; undefined when no row of that kind has the id or the kind has no canceller. */

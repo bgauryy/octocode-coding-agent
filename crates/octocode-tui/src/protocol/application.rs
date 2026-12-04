@@ -441,6 +441,8 @@ pub struct Message {
     /// Host policy for context-only custom messages; a client must not display `false`.
     pub display: Option<bool>,
     pub details: Option<Value>,
+    /// A custom message as the host's registered renderer drew it: SGR rows, drawn in place of the default `[label]` box.
+    pub rendered: Option<Vec<String>>,
 }
 
 impl Message {

@@ -8,13 +8,11 @@ import { readSavedOutput } from "../saved-output.ts";
  * `output` is replaced by `outputAt: [start, length]` when it is a span of the content text, and
  * `structuredContent.output` by `outputFile: <path>` when it is what that saved file reads back as. Reading puts
  * `output` back in its place: from the content text, or, for `outputFile`, from the file when a caller first reads it.
+ * Storing is the Rust writer's (`crates/octocode-core-session/src/bash_result.rs`); this module reads results back.
  */
 
 /** Most bytes of `structuredContent.output` that programmatic callers receive. */
 export const STRUCTURED_OUTPUT_MAX_BYTES = 1024 * 1024;
-
-/** Outputs shorter than this stay inline: a reference would save little. */
-const MIN_OUTPUT_CHARS = 64;
 
 type Record_ = Record<string, unknown>;
 
@@ -76,43 +74,6 @@ function contentText(message: Record_): string | undefined {
 	if (!Array.isArray(content) || content.length !== 1) return undefined;
 	const block = content[0] as Record_ | undefined;
 	return block?.type === "text" && typeof block.text === "string" ? block.text : undefined;
-}
-
-function spanOf(text: string | undefined, output: unknown): [number, number] | undefined {
-	if (text === undefined || typeof output !== "string" || output.length < MIN_OUTPUT_CHARS) return undefined;
-	const start = text.indexOf(output);
-	return start >= 0 ? [start, output.length] : undefined;
-}
-
-function storedStructured(structured: Record_, text: string | undefined, fullOutputPath: unknown): Record_ {
-	const saved = knownSavedPath(structured);
-	if (saved !== undefined) return replaceKey(structured, "output", "outputFile", saved);
-	const span = spanOf(text, structured.output);
-	if (span) return replaceKey(structured, "output", "outputAt", span);
-	if (typeof fullOutputPath === "string" && typeof structured.output === "string") {
-		// Only when the file reads back as exactly this text, so reading the result later restores it. Remembered,
-		// so storing this result again (a rewrite of the whole file) does not read the file again.
-		if (savedOutput(fullOutputPath) === structured.output) {
-			rememberSavedOutput(structured, fullOutputPath);
-			return replaceKey(structured, "output", "outputFile", fullOutputPath);
-		}
-	}
-	return structured;
-}
-
-/** The stored form of a bash tool result message: the copies of its output become references. */
-export function storeBashResult(message: Record_): Record_ {
-	const text = contentText(message);
-	const details = isRecord(message.details) ? message.details : undefined;
-	const structured = isRecord(message.structuredContent) ? message.structuredContent : undefined;
-	let stored = message;
-	const detailsSpan = spanOf(text, details?.output);
-	if (details && detailsSpan) stored = { ...stored, details: replaceKey(details, "output", "outputAt", detailsSpan) };
-	if (structured && "output" in structured) {
-		const kept = storedStructured(structured, text, details?.fullOutputPath);
-		if (kept !== structured) stored = { ...stored, structuredContent: kept };
-	}
-	return stored;
 }
 
 function restoredSpan(record: Record_, text: string | undefined): Record_ {

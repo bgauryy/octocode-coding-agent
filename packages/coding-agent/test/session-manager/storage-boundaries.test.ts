@@ -1,9 +1,14 @@
 import fs, { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionManager } from "../../src/core/session-manager.ts";
+
+import type * as SessionIoModule from "../../src/core/session-manager/session-io.ts";
+import { faults } from "./fault-io.ts";
+vi.mock("../../src/core/session-manager/session-io.ts", async (original) =>
+	(await import("./fault-io.ts")).withFaults(await original<typeof SessionIoModule>()),
+);
 
 describe("session storage boundaries", () => {
 	let dir: string;
@@ -82,15 +87,11 @@ describe("session storage boundaries", () => {
 		const context = manager.buildSessionContext();
 		const file = manager.getSessionFile()!;
 		const bytes = readFileSync(file, "utf8");
-		const append = vi.spyOn(fs, "appendFileSync").mockImplementation(() => {
-			throw new Error("append failure");
-		});
-		syncBuiltinESMExports();
+		faults.next = () => ({ keep: 0, message: "append failure" });
 		try {
 			expect(() => manager.appendCompaction("new boundary", root, 1000)).toThrow("append failure");
 		} finally {
-			append.mockRestore();
-			syncBuiltinESMExports();
+			faults.next = undefined;
 		}
 		expect(manager.getLeafId()).toBe(root);
 		expect(manager.getEntries()).toEqual(before);
@@ -107,15 +108,11 @@ describe("session storage boundaries", () => {
 		const leaf = manager.appendMessage({ role: "user", content: "other branch", timestamp: 2 });
 		const before = manager.getEntries();
 		const context = manager.buildSessionContext();
-		const append = vi.spyOn(fs, "appendFileSync").mockImplementation(() => {
-			throw new Error("append failure");
-		});
-		syncBuiltinESMExports();
+		faults.next = () => ({ keep: 0, message: "append failure" });
 		try {
 			expect(() => manager.branchWithSummary(root, "left the other branch")).toThrow("append failure");
 		} finally {
-			append.mockRestore();
-			syncBuiltinESMExports();
+			faults.next = undefined;
 		}
 		expect(manager.getLeafId()).toBe(leaf);
 		expect(manager.getEntries()).toEqual(before);
@@ -126,18 +123,11 @@ describe("session storage boundaries", () => {
 		const root = manager.appendMessage({ role: "user", content: "keep original", timestamp: 1 });
 		const file = manager.getSessionFile()!;
 		const bytes = readFileSync(file, "utf8");
-		const originalAppend = fs.appendFileSync;
-		const append = vi.spyOn(fs, "appendFileSync").mockImplementation((target, data) => {
-			const text = String(data);
-			originalAppend(target, mode === "partial" ? text.slice(0, 30) : text);
-			throw new Error("flush failure");
-		});
-		syncBuiltinESMExports();
+		faults.next = (text) => ({ keep: mode === "partial" ? 30 : text.length, message: "flush failure" });
 		try {
 			expect(() => manager.appendCompaction("not committed", root, 1000)).toThrow("flush failure");
 		} finally {
-			append.mockRestore();
-			syncBuiltinESMExports();
+			faults.next = undefined;
 		}
 		const uncertain = readFileSync(file, "utf8");
 		expect(uncertain.startsWith(bytes)).toBe(true);

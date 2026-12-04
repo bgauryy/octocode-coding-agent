@@ -9,7 +9,7 @@ import {
 } from "@octocodeai/octocode-ai";
 import { createEmptyUsage } from "../../../ai/src/utils/assistant-message.ts";
 import { type AgentEvent, type AgentTool } from "@octocodeai/octocode-agent-core";
-import { agentLoop } from "../../../agent/src/agent-loop.ts";
+import { agentLoop } from "../../../agent/test/utils/agent-factory.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { closeSharedAgentDb } from "../../../db/src/api.ts";
 import { workspaceDb } from "../../src/storage/workspace-database.ts";

@@ -6,6 +6,7 @@
  * the contract, so `app`, `rpc` and `invoke` arrive only with their allowlisted commands; each is checked again here.
  */
 
+import { renderHistoryMessages } from "./message-render.ts";
 import {
 	TERMINAL_INVOKE_OPERATIONS,
 	type TerminalClientFrame,
@@ -131,13 +132,16 @@ const ANSWERS: { [T in TerminalRequestType]: Answer<T> } = {
 		const result = await withInputOrigin("terminal", () => invoke(frame.op, ...frame.args));
 		return result === undefined ? null : JSON.parse(JSON.stringify(result));
 	},
-	history: (bridge, frame) =>
-		bridge.port.history({
-			...(frame.before !== undefined ? { before: frame.before } : {}),
-			...(frame.activityBefore !== undefined ? { activityBefore: frame.activityBefore } : {}),
-			...(frame.limit !== undefined ? { limit: frame.limit } : {}),
-			sessionId: bridge.session.sessionId,
-		}),
+	history: async (bridge, frame) =>
+		renderHistoryMessages(
+			await bridge.port.history({
+				...(frame.before !== undefined ? { before: frame.before } : {}),
+				...(frame.activityBefore !== undefined ? { activityBefore: frame.activityBefore } : {}),
+				...(frame.limit !== undefined ? { limit: frame.limit } : {}),
+				sessionId: bridge.session.sessionId,
+			}),
+			(type) => bridge.session.featureHost.getMessageRenderer(type),
+		),
 	"asset.read": (bridge, frame) => {
 		const payload = bridge.port.readAsset(frame.assetId, bridge.session.sessionId);
 		if (!payload) throw new Error(`Asset ${frame.assetId} is not available`);
@@ -243,6 +247,13 @@ async function notification(bridge: Bridge, frame: Exclude<TerminalClientFrame, 
 			break;
 		case "resync":
 			bridge.resync();
+			break;
+		case "panel.key":
+		case "panel.size":
+		case "input.key":
+		case "editor.change":
+		case "editor.complete":
+			await bridge.ui.extension.handle(frame);
 			break;
 		case "hello":
 			// Only the first frame is a greeting; a second one changes nothing.

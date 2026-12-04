@@ -1,0 +1,1 @@
+{"family":"role-file-write","tool":"file","facts":{"cwd":"/work/repo","home":"/home/me","scratch":"/work/repo/.octocode/agent/temp/agents/r-1","agentDir":"/work/repo/.octocode/agent","tempDir":"/work/repo/.octocode/agent/temp","tmpFolder":"tmp","sessionsFolder":"sessions","agentStateNames":["memory.md","worktrees"],"agentStatePrefix":"agents.txt","changes":[{"path":"src/a.ts"}]}}

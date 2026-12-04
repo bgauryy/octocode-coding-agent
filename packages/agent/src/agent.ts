@@ -12,7 +12,6 @@ import { createAgentLoopConfig } from "./agent/loop-config.ts";
 import type { AgentOptions } from "./agent/options.ts";
 import {
 	createMutableAgentState,
-	createAgentContext,
 	defaultConvertToLlm,
 	type MutableAgentState,
 	normalizePromptInput,
@@ -20,7 +19,6 @@ import {
 	reduceAgentState,
 } from "./agent/state.ts";
 import { type ActiveRun, reportRunFailure, settleAbandonedTools } from "./agent/run-end.ts";
-import { runAgentLoop, runAgentLoopContinue } from "./agent-loop.ts";
 import { getDefaultStreamFn } from "./stream-fn.ts";
 import type {
 	AgentEvent,
@@ -44,16 +42,16 @@ export { isUnsetModel } from "./agent/state.ts";
 export type { QueueMode } from "./types.ts";
 
 /**
- * Stateful wrapper around the low-level agent loop.
+ * Stateful wrapper around an agent loop that a subclass supplies (the runtime-backed agent of the application).
  *
- * `Agent` owns the current transcript, emits lifecycle events, executes tools,
+ * `Agent` owns the current transcript, emits lifecycle events, prepares and executes tools for the loop,
  * and exposes queueing APIs for steering and follow-up messages.
  */
-export class Agent {
-	private _state: MutableAgentState;
-	private readonly listeners = new Set<AgentEventListener>();
-	private readonly steeringQueue: PendingMessageQueue;
-	private readonly followUpQueue: PendingMessageQueue;
+export abstract class Agent {
+	protected _state: MutableAgentState;
+	protected readonly listeners = new Set<AgentEventListener>();
+	protected readonly steeringQueue: PendingMessageQueue;
+	protected readonly followUpQueue: PendingMessageQueue;
 
 	public convertToLlm: (messages: AgentMessage[]) => Message[] | Promise<Message[]>;
 	public transformContext?: (messages: AgentMessage[], signal?: AbortSignal) => Promise<AgentMessage[]>;
@@ -81,7 +79,7 @@ export class Agent {
 		context: PrepareNextTurnContext,
 		signal?: AbortSignal,
 	) => Promise<AgentLoopTurnUpdate | undefined> | AgentLoopTurnUpdate | undefined;
-	private activeRun?: ActiveRun;
+	protected activeRun?: ActiveRun;
 	/** Session identifier forwarded to providers for cache-aware backends. */
 	public sessionId?: string;
 	/** Optional per-level thinking token budgets forwarded to the stream function. */
@@ -294,42 +292,22 @@ export class Agent {
 		await this.runContinuation();
 	}
 
-	private async runPromptMessages(
+	/** Runs the messages as a prompt (or a queued batch of `initialKind`): the subclass hands the run to its loop. */
+	protected abstract runPromptMessages(
 		messages: AgentMessage[],
-		options: { skipInitialSteeringPoll?: boolean; initialKind?: InputBatch["kind"] } = {},
-	): Promise<void> {
-		await this.runWithLifecycle(async (signal, emit) => {
-			await runAgentLoop(
-				messages,
-				createAgentContext(this._state, this.pendingToolNames),
-				this.createLoopConfig(options),
-				emit,
-				signal,
-				this.streamFunction,
-				options.initialKind ? { initialKind: options.initialKind } : undefined,
-			);
-		});
-	}
+		options?: { skipInitialSteeringPoll?: boolean; initialKind?: InputBatch["kind"] },
+	): Promise<void>;
 
-	private async runContinuation(): Promise<void> {
-		await this.runWithLifecycle(async (signal, emit) => {
-			await runAgentLoopContinue(
-				createAgentContext(this._state, this.pendingToolNames),
-				this.createLoopConfig(),
-				emit,
-				signal,
-				this.streamFunction,
-			);
-		});
-	}
+	/** Runs the transcript on from its last user or tool-result message. */
+	protected abstract runContinuation(): Promise<void>;
 
-	private createLoopConfig(options: { skipInitialSteeringPoll?: boolean } = {}): AgentLoopConfig {
+	protected createLoopConfig(options: { skipInitialSteeringPoll?: boolean } = {}): AgentLoopConfig {
 		const run = this.activeRun;
 		const config = createAgentLoopConfig(this, this._state, this.steeringQueue, this.followUpQueue, options);
 		return { ...config, onAbandonedTools: (settled) => run?.abandoned.push(settled) };
 	}
 
-	private async runWithLifecycle(
+	protected async runWithLifecycle(
 		executor: (signal: AbortSignal, emit: (event: AgentEvent) => Promise<void>) => Promise<void>,
 	): Promise<void> {
 		if (this.activeRun) {
@@ -386,7 +364,7 @@ export class Agent {
 	 * only means no further loop events will be emitted; the run is idle after its `agent_end` listeners finish and
 	 * `finishRun()` clears runtime-owned state.
 	 */
-	private async processEvents(event: AgentEvent, run: ActiveRun): Promise<void> {
+	protected async processEvents(event: AgentEvent, run: ActiveRun): Promise<void> {
 		if (this.activeRun !== run) throw new Error("Agent listener invoked outside active run");
 		reduceAgentState(this._state, event);
 		if (event.type === "agent_end") run.ended = true;

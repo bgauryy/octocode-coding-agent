@@ -56,7 +56,7 @@ function mapEntrySnapshots(entry: Record<string, unknown>, part: Part): Record<s
 	return entry;
 }
 
-function holdsSnapshots(entry: Record<string, unknown>): boolean {
+export function holdsSnapshots(entry: Record<string, unknown>): boolean {
 	if (entry.type === "compaction") return entry.systemMessage !== undefined || entry.systemBase !== undefined;
 	return entry.type === "message" && (entry.message as { role?: unknown } | undefined)?.role === "system";
 }
@@ -79,23 +79,6 @@ export class SnapshotIndex {
 		if (!holdsSnapshots(entry)) return;
 		mapEntrySnapshots(entry, (value) => {
 			if (value !== undefined && !isSnapshotRef(value)) this.remember(value);
-			return value;
-		});
-	}
-
-	/** The stored form of an entry: each part this file already holds becomes a reference to it. */
-	encode(entry: Record<string, unknown>): Record<string, unknown> {
-		if (!holdsSnapshots(entry)) return entry;
-		const added = new Map<string, string>();
-		return mapEntrySnapshots(entry, (value) => {
-			if (value === undefined || isSnapshotRef(value)) return value;
-			const raw = JSON.stringify(value) as string | undefined;
-			if (raw === undefined || raw.length < MIN_PART_CHARS) return value;
-			const json = strictJsonText(raw);
-			const hash = hashOf(json);
-			// The same part twice in one entry (a compaction's base and folded state) is written once, at its first place.
-			if (this.parts.get(hash) === json || added.get(hash) === json) return { $ref: hash };
-			added.set(hash, json);
 			return value;
 		});
 	}

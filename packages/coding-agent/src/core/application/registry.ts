@@ -1,3 +1,4 @@
+import { bindToCurrentContext } from "@octocodeai/octocode-common/async-context";
 import { envFlag, SUBAGENT_ENV } from "@octocodeai/octocode-common/env";
 import { ApplicationService } from "./service.ts";
 import type { ApplicationSession } from "./session-port.ts";
@@ -12,8 +13,9 @@ const openedListeners = new Set<(service: ApplicationService) => void>();
  * what it published before. Returns the function that removes the listener.
  */
 export function onApplicationPortOpened(listener: (service: ApplicationService) => void): () => void {
-	openedListeners.add(listener);
-	return () => openedListeners.delete(listener);
+	const bound = bindToCurrentContext(listener);
+	openedListeners.add(bound);
+	return () => openedListeners.delete(bound);
 }
 
 export function getApplicationPort(session: ApplicationSession): ApplicationService {

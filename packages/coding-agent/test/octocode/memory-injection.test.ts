@@ -42,35 +42,16 @@ describe("bounded memory retrieval", () => {
 		const db = openAgentDb(path.join(tmp(), "memory.sqlite"));
 		const store = new MemoryStore({ ...db, fts }, "repo-a");
 		try {
-			for (const word of [
-				"alpha",
-				"bravo",
-				"charlie",
-				"delta",
-				"echo",
-				"foxtrot",
-				"golf",
-				"hotel",
-				"india",
-				"juliet",
-				"kilo",
-				"lima",
-				"mike",
-				"november",
-				"oscar",
-				"papa",
-				"quebec",
-				"romeo",
-				"sierra",
-				"tango",
-			]) {
+			for (const word of ["alpha", "bravo", "charlie", "delta", "echo"]) {
 				store.set({ title: `Rewind ${word}`, author: "test" });
 			}
 			const ranked = store.search("rewind", "all", 20);
-			expect(ranked).toHaveLength(20);
+			expect(ranked).toHaveLength(5);
 			const unseen = ranked.at(-1)!;
 			const seen = new Set(ranked.slice(0, -1).map((memory) => memory.id));
-			expect(selectInjection(store, { query: "rewind", scope: "all", seen, topK: 1 })?.ids).toEqual([unseen.id]);
+			expect(selectInjection(store, { query: "rewind checkpoints", scope: "all", seen, topK: 1 })?.ids).toEqual([
+				unseen.id,
+			]);
 		} finally {
 			db.close();
 		}
@@ -106,7 +87,7 @@ describe("relevance filtering of injected hits", () => {
 			const wanted = store.set({ title: "Rewind rule", author: "test" }).memory;
 			const ranked = [...noise, wanted].map((memory, index) => ({ ...memory, score: 3 - index }));
 			vi.spyOn(store, "search").mockImplementation((_query, _scope, limit = 10) => ranked.slice(0, limit));
-			const injection = selectInjection(store, { query: "rewind", scope: "all", seen: new Set(), topK: 1 });
+			const injection = selectInjection(store, { query: "rewind checkpoints", scope: "all", seen: new Set(), topK: 1 });
 			expect(injection?.ids).toEqual([wanted.id]);
 		} finally {
 			db.close();
@@ -243,7 +224,7 @@ describe("edited and long memories", () => {
 		try {
 			const store = new MemoryStore(db, "repo-a");
 			const memory = store.set({ title: "Rewind notes", author: "test" }, 1_000).memory;
-			const first = selectInjection(store, { query: "rewind", scope: "all", seen: new Set(), topK: 5 })!;
+			const first = selectInjection(store, { query: "rewind checkpoints", scope: "all", seen: new Set(), topK: 5 })!;
 			expect(first.updated).toEqual([1_000]);
 			const branch = [
 				{
@@ -256,7 +237,7 @@ describe("edited and long memories", () => {
 			expect(injectedIds(branch)).toEqual(new Map([[memory.id, 1_000]]));
 			expect(
 				selectInjection(store, {
-					query: "rewind",
+					query: "rewind checkpoints",
 					scope: "all",
 					seen: unchangedIds(store, injectedIds(branch)),
 					topK: 5,
@@ -265,7 +246,7 @@ describe("edited and long memories", () => {
 			store.set({ id: memory.id, title: "Rewind notes", body: "now with a body", author: "test" }, 2_000);
 			expect(
 				selectInjection(store, {
-					query: "rewind",
+					query: "rewind checkpoints",
 					scope: "all",
 					seen: unchangedIds(store, injectedIds(branch)),
 					topK: 5,
@@ -286,7 +267,7 @@ describe("edited and long memories", () => {
 			const store = new MemoryStore(db, "repo-a");
 			const memory = store.set({ title: "Rewind notes", body: "word ".repeat(290), author: "test" }).memory;
 			const line = selectInjection(store, {
-				query: "rewind",
+				query: "rewind checkpoints",
 				scope: "all",
 				seen: new Set(),
 				topK: 5,

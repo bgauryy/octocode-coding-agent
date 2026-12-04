@@ -4,10 +4,9 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { AGENT_SCRATCH_ENV, PERMISSION_ENV, READ_ONLY_ENV, SUBAGENT_ENV } from "@octocodeai/octocode-common/env";
 import { registerFileTool } from "../../src/octocode/native/tools/file/tool.ts";
 import { FileGuard } from "../../src/octocode/files/tool/guard.ts";
-import { shellTargetAccess } from "../../src/octocode/permission/file-access.ts";
 import { readOnlyRoleRefusal } from "../../src/octocode/permission/read-only-role.ts";
 import { shellMutation, shellParserReady } from "../../src/octocode/permission/shell/mutation.ts";
-import { commandWriteTargets } from "../../src/octocode/permission/shell/write-targets.ts";
+import { shellDetail, shellMode, shellRefusal } from "../../src/octocode/permission/shell-mode.ts";
 import { getOctocodeHome } from "../../src/config.ts";
 import { fakePermission, asSetup } from "./fake-host.ts";
 import { tmp } from "./helpers.ts";
@@ -18,12 +17,9 @@ beforeAll(async () => {
 
 /** What the state-folder guard says about a bash command: whether it refuses, and whether it could not place a write. */
 function stateGuard(command: string, cwd: string) {
-	const targets = commandWriteTargets({ toolName: "bash", input: { command } }, cwd);
-	const access = targets.map((target) => shellTargetAccess(target, cwd));
-	return {
-		refusal: access.find((entry) => entry.refusal)?.refusal,
-		uncertain: access.some((entry) => entry.uncertain),
-	};
+	const answer = shellMode({ toolName: "bash", input: { command } }, cwd, "workspace");
+	if (!answer) throw new Error("not a shell call");
+	return { refusal: shellRefusal(answer), uncertain: shellDetail(answer).reasons.includes("shell.target") };
 }
 
 // A working directory two levels below the folder that holds the real state folder: the wrong resolution of
@@ -174,5 +170,21 @@ describe("file edits of an unread file", () => {
 			/changed on disk since you last read it/,
 		);
 		expect(fs.readFileSync(file, "utf8")).toBe("1\ntwo\ntwo\nthree\n");
+	});
+});
+
+describe("shell writes are judged against the file system at each call", () => {
+	it("asks for the same command once its target became a symlink out of the workspace", () => {
+		const cwd = fs.realpathSync(tmp());
+		fs.mkdirSync(path.join(cwd, ".git"));
+		const outside = fs.realpathSync(tmp());
+		fs.writeFileSync(path.join(outside, "t.txt"), "x");
+		const invocation = { toolName: "bash", input: { command: "echo x > out.txt" } };
+		const before = shellMode(invocation, cwd, "workspace");
+		expect(before && shellDetail(before).classes).not.toContain("file.outside");
+		fs.symlinkSync(path.join(outside, "t.txt"), path.join(cwd, "out.txt"));
+		const after = shellMode(invocation, cwd, "workspace");
+		expect(after && shellDetail(after).classes).toContain("file.outside");
+		expect(after?.decision).toBe("ask");
 	});
 });

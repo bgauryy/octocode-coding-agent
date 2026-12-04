@@ -1,0 +1,14 @@
+{
+	"gitState": {
+		"optionArgs": ["--config-env", "--exec-path", "--git-dir", "--namespace", "--work-tree", "-C", "-c"],
+		"stashReads": ["create", "list", "show"],
+		"treeChanges": ["add", "clean", "commit", "mv", "pull", "rm"],
+		"historyChanges": ["am", "cherry-pick", "merge", "rebase", "reset", "restore", "revert"],
+		"branchCreate": ["--create", "--force-create", "-B", "-C", "-b", "-c"]
+	},
+	"planMode": {
+		"reads": ["askUser", "render", "skill", "web"],
+		"backlogReads": { "backlog": ["get"], "backlogPlan": ["list", "stat"] },
+		"mcpManage": { "tool": "mcp", "reads": ["list", "read", "resources", "restart", "tools"] }
+	}
+}

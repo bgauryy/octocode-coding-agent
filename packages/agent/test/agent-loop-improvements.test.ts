@@ -7,8 +7,8 @@ import {
 } from "@octocodeai/octocode-ai";
 import { Type } from "typebox";
 import { describe, expect, it, vi } from "vitest";
-import { Agent, type AgentEvent, type AgentMessage, type AgentTool, type InputBatch } from "../src/index.ts";
-import { agentLoop } from "../src/agent-loop.ts";
+import { type AgentEvent, type AgentMessage, type AgentTool, type InputBatch } from "../src/index.ts";
+import { agentLoop, makeAgent } from "./utils/agent-factory.ts";
 
 const usage = {
 	input: 0,
@@ -70,7 +70,7 @@ describe("Agent & loop reliability and de-rigidification (TDD)", () => {
 	it("wires resolveUndeclaredTool from AgentOptions and refreshes context.tools across turns", async () => {
 		const hiddenTool = makeTool("on_demand");
 		let turn = 0;
-		const agent = new Agent({
+		const agent = makeAgent({
 			initialState: { model, systemPrompt: "Test", tools: [] },
 			resolveUndeclaredTool: (name) => {
 				if (name !== "on_demand") return undefined;
@@ -117,7 +117,7 @@ describe("Agent & loop reliability and de-rigidification (TDD)", () => {
 		const hookTool = makeTool("hook_tool");
 		const requests: string[][] = [];
 		let turn = 0;
-		const agent = new Agent({
+		const agent = makeAgent({
 			initialState: { model, tools: [stateTool] },
 			prepareNextTurnWithContext: (next) => ({
 				context: { ...next.context, tools: [hookTool] },
@@ -165,7 +165,7 @@ describe("Agent & loop reliability and de-rigidification (TDD)", () => {
 			return { content: [{ type: "text", text: "third" }], details: {} };
 		});
 
-		const agent = new Agent({
+		const agent = makeAgent({
 			initialState: { model, tools: [okTool, guardTool, thirdTool] },
 			beforeToolCall: async ({ toolCall }) => {
 				if (toolCall.id === "call-3") preparedThird();
@@ -222,7 +222,7 @@ describe("Agent & loop reliability and de-rigidification (TDD)", () => {
 	it("preserves steer/followUp batch kind and prevents double-drain on Agent.continue() with refreshInput", async () => {
 		const selected: InputBatch[] = [];
 		let requests = 0;
-		const agent = new Agent({
+		const agent = makeAgent({
 			initialState: {
 				model,
 				messages: [

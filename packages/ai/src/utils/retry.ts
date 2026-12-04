@@ -1,3 +1,4 @@
+import { planModel, type RetryFacts, type RetryPlan } from "../model-planner.ts";
 import type { AssistantMessage } from "../types.ts";
 import { createAbortError, sleepUnlessAborted } from "./abort.ts";
 import { isMachineOffline } from "./connectivity.ts";
@@ -16,117 +17,17 @@ export {
 export { isCredentialError, isModelAccessError } from "./credential-errors.ts";
 export { isMachineOffline } from "./connectivity.ts";
 
-/** A failure that clears by waiting gets at least this many retries, because a token bucket refills meanwhile and an outage ends. */
-export const RATE_LIMIT_MIN_RETRIES = 6;
-/** Wall-clock time from the first failure during which a failure that clears by waiting may use retries beyond the configured ones. */
-export const RATE_LIMIT_WINDOW_MS = 180_000;
-/** Spread added on top of a provider-requested delay, so sessions given the same `retry-after` do not return together. */
-const RETRY_AFTER_SPREAD_MS = 1000;
-/** Wall-clock time from the first failure during which a no-route network failure keeps retrying: the connection may return. */
-export const OFFLINE_WINDOW_MS = 600_000;
-/** Longest wait between two retries of a no-route network failure, so a returning connection is noticed soon. */
-export const OFFLINE_MAX_GAP_MS = 30_000;
-/** Upper bound on retries of a no-route network failure; the window ends them first unless each attempt fails at once. */
-const OFFLINE_MAX_RETRIES = 40;
-
-/**
- * Wall-clock time from the first request's start after which a failure that is a timeout is final. A timeout means the
- * request already waited out its whole idle or deadline window, so each further attempt costs that window again:
- * the configured attempts alone would stack to several windows.
- */
-export const TIMEOUT_RETRY_WINDOW_MS = 600_000;
-
 /** Whether the error is a request, header or stream-idle timeout (as the transport words them). */
 function isTimeoutText(errorText: string): boolean {
 	return /timed out/i.test(errorText);
 }
 
-/** Retries allowed for this failure: the configured budget, raised for a failure that clears by waiting unless retries are off. */
-export function retryBudget(maxRetries: number, errorText: string): number {
-	if (maxRetries > 0 && isOfflineText(errorText)) return Math.max(maxRetries, OFFLINE_MAX_RETRIES);
-	if (maxRetries <= 0 || !clearsWithWaiting(errorText)) return maxRetries;
-	return Math.max(maxRetries, RATE_LIMIT_MIN_RETRIES);
-}
-
 /**
- * Whether retry number `attempt` (1-indexed) may run, `elapsedMs` after the first failure. The configured attempts are
- * always allowed; the window bounds only the ones a failure that clears by waiting adds on top, and it is wall clock,
- * so time spent inside each failed request counts as much as time spent sleeping. A timeout is also final once
- * `sinceRequestStartMs` (time since the first request began, defaulting to `elapsedMs`) reaches
- * {@link TIMEOUT_RETRY_WINDOW_MS}, configured attempts included.
- */
-export function mayRetry(
-	attempt: number,
-	maxRetries: number,
-	errorText: string,
-	elapsedMs: number,
-	sinceRequestStartMs: number = elapsedMs,
-): boolean {
-	if (attempt > retryBudget(maxRetries, errorText)) return false;
-	if (isTimeoutText(errorText) && sinceRequestStartMs >= TIMEOUT_RETRY_WINDOW_MS) return false;
-	const windowMs = isOfflineText(errorText) ? OFFLINE_WINDOW_MS : RATE_LIMIT_WINDOW_MS;
-	return attempt <= maxRetries || elapsedMs < windowMs;
-}
-
-/** The wait a failure's provider asked for (`retry-after`), or 0 when it named none. */
-function askedDelayMs(failure: Pick<AssistantMessage, "retryAfterMs">): number {
-	const requested = failure.retryAfterMs;
-	return requested !== undefined && requested > 0 ? requested : 0;
-}
-
-/**
- * Delay before retry number `attempt`; never less than the provider's `retry-after`, since a retry sent sooner is
- * refused again. A failure that clears by waiting waits up to half again the backoff, so parallel subagents hit by one
- * outage or quota spread their retries (any other error spreads the same way within the cap), plus up to 1 s over a provider's wait. `maxAgentDelayMs` caps the backoff and the
- * spread, never the provider's wait: a wait past the cap is no retry at all ({@link retryAfterBeyondCap}). An attempt past
- * the configured ones is pulled into what is left of the window, but not below the provider's wait.
- */
-export function retryDelayFor(
-	policy: Pick<RetryPolicy, "baseDelayMs" | "maxAgentDelayMs" | "maxRetries">,
-	attempt: number,
-	failure: Pick<AssistantMessage, "errorMessage" | "retryAfterMs">,
-	elapsedMs: number,
-	random: () => number = Math.random,
-): number {
-	const backoffMs = retryDelayMs(policy, attempt);
-	if (isOfflineText(failure.errorMessage ?? "")) {
-		// Retrying sooner than the gap costs nothing while offline: no request reaches a provider.
-		const spread = Math.round(backoffMs + (backoffMs / 2) * random());
-		return Math.min(spread, OFFLINE_MAX_GAP_MS, Math.max(0, OFFLINE_WINDOW_MS - elapsedMs));
-	}
-	const asked = askedDelayMs(failure);
-	const cap = policy.maxAgentDelayMs ?? DEFAULT_MAX_RETRY_DELAY_MS;
-	const spread = Math.round(backoffMs + (backoffMs / 2) * random());
-	if (!clearsWithWaiting(failure.errorMessage ?? "")) return Math.max(Math.min(spread, cap), asked);
-	const providerDelay = asked > 0 ? asked + Math.round(RETRY_AFTER_SPREAD_MS * random()) : 0;
-	const delayMs = Math.max(Math.min(Math.max(spread, providerDelay), cap), asked);
-	if (attempt <= policy.maxRetries) return delayMs;
-	const leftMs = Math.max(0, RATE_LIMIT_WINDOW_MS - elapsedMs);
-	return Math.max(Math.min(delayMs, leftMs), asked);
-}
-
-/**
- * Why a retryable failure is final at once: its provider asked for a wait longer than `maxAgentDelayMs` (default
- * {@link DEFAULT_MAX_RETRY_DELAY_MS}). No retry goes out before the provider's time and none waits past the cap, so
- * the failure ends the series with this note on its message. Undefined when the wait fits the cap or none was asked.
- */
-export function retryAfterBeyondCap(
-	policy: Pick<RetryPolicy, "maxAgentDelayMs">,
-	failure: Pick<AssistantMessage, "retryAfterMs">,
-): string | undefined {
-	const asked = askedDelayMs(failure);
-	const cap = policy.maxAgentDelayMs ?? DEFAULT_MAX_RETRY_DELAY_MS;
-	if (asked <= Math.max(0, cap)) return undefined;
-	return `The provider asked to wait ${Math.ceil(asked / 1000)}s before a retry, longer than retry.maxAgentDelayMs (${Math.ceil(Math.max(0, cap) / 1000)}s), so it was not retried.`;
-}
-
-/**
- * Retry policy: bounded attempts with exponential backoff (`baseDelayMs * 2^(attempt-1)`).
- * `maxAgentDelayMs` caps each delay this side computes and is the longest provider-requested wait a retry waits out
- * (a longer one ends the series, {@link retryAfterBeyondCap}); it defaults to 60 seconds.
- * Matches `settings.retry` (`enabled`, `maxRetries`, `baseDelayMs`, `maxAgentDelayMs`) in coding-agent; kept
- * here so the classifier and the policy-driven retry loop live together and stay reusable
- * by the SDK and other callers.
+ * Retry settings (`settings.retry` in coding-agent). The decision they feed is Rust's (`retry` plan kind,
+ * `crates/octocode-core-ai/src/policy/retry.rs`): bounded attempts with exponential backoff
+ * (`baseDelayMs * 2^(attempt-1)`), `maxAgentDelayMs` capping each delay and being the longest provider-requested wait a
+ * retry waits out (a longer one ends the series); it defaults to 60 seconds. This side classifies the failure, asks the
+ * network, keeps the series' clock and sleeps.
  */
 export interface RetryPolicy {
 	enabled: boolean;
@@ -145,47 +46,13 @@ export interface RetryPolicy {
 /** Wait between retries while the machine is offline: a returning connection is noticed within it. */
 export const DEFAULT_OFFLINE_INTERVAL_MS = 60_000;
 
-/**
- * What to do about a failure while the machine may be offline. `online`: the network works, so the ordinary policy
- * decides. `wait`: offline since `since`; retry after `delayMs`, with no attempt cap. `stop`: offline past `offlineMaxMs`.
- */
-export type OfflineRetryPlan =
-	| { kind: "online" }
-	| { kind: "wait"; since: number; delayMs: number }
-	| { kind: "stop"; since: number };
-
-/** Whether a retry may still run `offlineMs` into an outage. */
-export function mayRetryOffline(policy: Pick<RetryPolicy, "offlineMaxMs">, offlineMs: number): boolean {
-	const maxMs = policy.offlineMaxMs ?? 0;
-	return maxMs <= 0 || offlineMs < maxMs;
-}
-
-/**
- * Plans the retry of a failure that a lost network could explain, asking the network whether it is gone. `since` is when
- * the outage began (the first failure of the series); `now` the current time.
- */
-export async function planOfflineRetry(
-	policy: Pick<RetryPolicy, "offlineIntervalMs" | "offlineMaxMs">,
-	errorText: string,
-	since: number,
-	now: number = Date.now(),
-): Promise<OfflineRetryPlan> {
-	if (!isNetworkFailureText(errorText) || !(await isMachineOffline())) return { kind: "online" };
-	const offlineMs = Math.max(0, now - since);
-	if (!mayRetryOffline(policy, offlineMs)) return { kind: "stop", since };
-	const intervalMs = policy.offlineIntervalMs ?? DEFAULT_OFFLINE_INTERVAL_MS;
-	const maxMs = policy.offlineMaxMs ?? 0;
-	return { kind: "wait", since, delayMs: maxMs > 0 ? Math.min(intervalMs, maxMs - offlineMs) : intervalMs };
+/** Whether `errorText` is a failure a lost network explains and the machine is offline now: asks the network. */
+export async function offlineFailure(errorText: string): Promise<boolean> {
+	return isNetworkFailureText(errorText) && (await isMachineOffline());
 }
 
 /** Longest retry delay any layer waits: the agent backoff cap and the longest `Retry-After` a provider request accepts. */
 export const DEFAULT_MAX_RETRY_DELAY_MS = 60_000;
-
-export function retryDelayMs(policy: Pick<RetryPolicy, "baseDelayMs" | "maxAgentDelayMs">, attempt: number): number {
-	const delay = policy.baseDelayMs * 2 ** Math.max(0, attempt - 1);
-	const safeDelay = Number.isSafeInteger(delay) ? delay : Number.MAX_SAFE_INTEGER;
-	return Math.min(safeDelay, policy.maxAgentDelayMs ?? DEFAULT_MAX_RETRY_DELAY_MS);
-}
 
 function parseNonNegativeNumber(value: string | null | undefined): number | undefined {
 	if (value === null || value === undefined || value.trim() === "") return undefined;
@@ -269,8 +136,8 @@ export interface RetryCallbacks {
  *   too, so callers do not need to care when cancellation happened.
  * - A non-retryable error (per {@link isRetryableAssistantError}, including quota/
  *   billing exhaustion) is returned immediately so deterministic errors fail fast, and so is one whose
- *   provider asked for a wait past `maxAgentDelayMs` ({@link retryAfterBeyondCap}).
- * - Otherwise retries by the same policy as an agent turn ({@link mayRetry}, {@link retryDelayFor}), emitting
+ *   provider asked for a wait past `maxAgentDelayMs` (the decision's `beyond-cap` stop, its note on the error).
+ * - Otherwise retries by the same decision as an agent turn ({@link decideRetry}), emitting
  *   `onRetryScheduled` before each sleep, `onRetryAttemptStart` after each sleep before
  *   the retried call starts, and `onRetryFinished` once at the end (whether the loop
  *   ends in success, exhausted retries, or an aborted backoff).
@@ -309,25 +176,27 @@ export async function retryAssistantCall(
 
 		// Non-retryable, or budget exhausted: return the final error message.
 		const errorText = response.errorMessage ?? "";
-		const retryable = maxRetries > 0 && isRetryableAssistantError(response);
-		const offline = retryable
-			? await planOfflineRetry(policy!, errorText, offlineSince ?? firstFailureAt ?? Date.now())
-			: undefined;
-		if (offline?.kind === "online" && offlineSince !== undefined) {
+		if (!(maxRetries > 0 && isRetryableAssistantError(response))) {
+			if (lastRetry) await callbacks?.onRetryFinished?.(false, lastRetry.attempt, response.errorMessage);
+			return response;
+		}
+		const offline = await offlineFailure(errorText);
+		if (!offline && offlineSince !== undefined) {
 			// The network is back and a different failure took over: it gets the ordinary budget from the start.
 			offlineSince = undefined;
 			attempt = 0;
 			firstFailureAt = undefined;
 		}
-		const elapsedMs = firstFailureAt === undefined ? 0 : Date.now() - firstFailureAt;
-		const beyondCap = retryable && offline?.kind !== "wait" ? retryAfterBeyondCap(policy!, response) : undefined;
-		if (
-			!retryable ||
-			offline?.kind === "stop" ||
-			beyondCap !== undefined ||
-			(offline?.kind !== "wait" && !mayRetry(attempt + 1, maxRetries, errorText, elapsedMs, Date.now() - startedAt))
-		) {
-			const final = beyondCap ? { ...response, errorMessage: `${errorText}\n${beyondCap}` } : response;
+		const now = Date.now();
+		const since = offlineSince ?? firstFailureAt ?? now;
+		const plan = decideRetry(policy!, response, {
+			attempt: attempt + 1,
+			elapsedMs: firstFailureAt === undefined ? 0 : now - firstFailureAt,
+			sinceRequestStartMs: now - startedAt,
+			...(offline ? { offlineMs: Math.max(0, now - since) } : {}),
+		});
+		if (plan.action === "stop") {
+			const final = plan.note ? { ...response, errorMessage: `${errorText}\n${plan.note}` } : response;
 			if (lastRetry) await callbacks?.onRetryFinished?.(false, lastRetry.attempt, final.errorMessage);
 			return final;
 		}
@@ -335,9 +204,8 @@ export async function retryAssistantCall(
 		attempt++;
 		firstFailureAt ??= Date.now();
 		lastRetry = { attempt, errorMessage: response.errorMessage || "Unknown error" };
-		if (offline?.kind === "wait") offlineSince = offline.since;
-		const delayMs = offline?.kind === "wait" ? offline.delayMs : retryDelayFor(policy!, attempt, response, elapsedMs);
-		const maxAttempts = offline?.kind === "wait" ? 0 : retryBudget(maxRetries, errorText);
+		if (plan.offline) offlineSince = since;
+		const { delayMs, maxAttempts } = plan;
 		await callbacks?.onRetryScheduled?.(attempt, maxAttempts, delayMs, lastRetry.errorMessage, offlineSince);
 
 		// Normalize aborts during retry backoff to the same AssistantMessage shape as
@@ -367,4 +235,57 @@ export function describeRetryOutcome(errorMessage: string, attempts: number, ela
 	return lineEnd === -1
 		? `${errorMessage}${note}`
 		: `${errorMessage.slice(0, lineEnd)}${note}${errorMessage.slice(lineEnd)}`;
+}
+
+/** What a series of retries has spent when its next retry is considered. */
+export interface RetrySeries {
+	/** The retry being considered, 1-indexed; the first request is not a retry. */
+	attempt: number;
+	/** Wall-clock time since the series' first failure (0 before it). */
+	elapsedMs: number;
+	/** Wall-clock time since the series' first request began. */
+	sinceRequestStartMs: number;
+	/** How long the machine has been offline, while it is and the failure is one a lost network explains. */
+	offlineMs?: number;
+}
+
+export type { RetryFacts, RetryPlan } from "../model-planner.ts";
+
+/** Decides retry `series.attempt` of `failure`: the Rust `retry` plan for {@link retryFacts}. */
+export function decideRetry(
+	policy: Parameters<typeof retryFacts>[0],
+	failure: Pick<AssistantMessage, "errorMessage" | "retryAfterMs">,
+	series: RetrySeries,
+	random: () => number = Math.random,
+): RetryPlan {
+	return planModel("retry", retryFacts(policy, failure, series, random));
+}
+
+/** The decision's facts: the policy with its defaults, the failure as its text classifies, and the series so far. */
+export function retryFacts(
+	policy: Pick<RetryPolicy, "maxRetries" | "baseDelayMs" | "maxAgentDelayMs" | "offlineIntervalMs" | "offlineMaxMs">,
+	failure: Pick<AssistantMessage, "errorMessage" | "retryAfterMs">,
+	series: RetrySeries,
+	random: () => number = Math.random,
+): RetryFacts {
+	const text = failure.errorMessage ?? "";
+	const first = random();
+	return {
+		attempt: series.attempt,
+		maxRetries: policy.maxRetries,
+		baseDelayMs: policy.baseDelayMs,
+		maxAgentDelayMs: policy.maxAgentDelayMs ?? DEFAULT_MAX_RETRY_DELAY_MS,
+		offlineIntervalMs: policy.offlineIntervalMs ?? DEFAULT_OFFLINE_INTERVAL_MS,
+		offlineMaxMs: policy.offlineMaxMs ?? 0,
+		failure: {
+			offlineText: isOfflineText(text),
+			clearsWithWaiting: clearsWithWaiting(text),
+			timeout: isTimeoutText(text),
+			...(failure.retryAfterMs === undefined ? {} : { retryAfterMs: failure.retryAfterMs }),
+		},
+		elapsedMs: series.elapsedMs,
+		sinceRequestStartMs: series.sinceRequestStartMs,
+		...(series.offlineMs === undefined ? {} : { offlineMs: series.offlineMs }),
+		random: [first, random()],
+	};
 }

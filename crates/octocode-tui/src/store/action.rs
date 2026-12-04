@@ -143,6 +143,8 @@ pub enum Action {
     Send(Outgoing),
     /// Open, close or answer a dialog or picker.
     Overlay(OverlayAction),
+    /// Panels, raw keys and completion for the host's features.
+    Extension(super::ExtensionAction),
     /// Transcript presentation (expand, collapse, clear view).
     Transcript(TranscriptAction),
     /// A local notice in the transcript.

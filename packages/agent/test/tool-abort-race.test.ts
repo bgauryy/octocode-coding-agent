@@ -1,9 +1,10 @@
-import type { AssistantMessage } from "@octocodeai/octocode-ai";
+import { type AssistantMessage, planModel } from "@octocodeai/octocode-ai";
 import { Type } from "typebox";
 import { describe, expect, it } from "vitest";
-import { runToolCall } from "../src/agent-loop.ts";
-import { ABANDONED_MESSAGE } from "../src/agent-loop/tool-call.ts";
+import { runToolCall } from "../src/agent-loop/tool-call.ts";
 import type { AgentTool, AgentToolResult } from "../src/types.ts";
+
+const ABANDONED_MESSAGE = planModel("tool-abort", {}).text;
 
 const assistantMessage = { role: "assistant", content: [] } as unknown as AssistantMessage;
 const context = { messages: [], tools: [] };

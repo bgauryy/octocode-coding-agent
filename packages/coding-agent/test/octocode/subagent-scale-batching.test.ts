@@ -82,12 +82,10 @@ describe("DualSlots and pool concurrency configuration", () => {
 		expect(router.willDispatchToPool({ name: "lean", description: "", prompt: "", lean: true })).toBe(true);
 		// Every profile runs in the pool: its run host serves the child's real session.
 		expect(router.willDispatchToPool({ name: "implementer", description: "", prompt: "" })).toBe(true);
-		expect(
-			router.willDispatchToPool({ name: "lean", description: "", prompt: "", lean: true }, { isolate: true }),
-		).toBe(true);
-		expect(router.willDispatchToPool({ name: "implementer", description: "", prompt: "" }, { isolate: true })).toBe(
+		expect(router.willDispatchToPool({ name: "lean", description: "", prompt: "", lean: true }, { relay: true })).toBe(
 			true,
 		);
+		expect(router.willDispatchToPool({ name: "implementer", description: "", prompt: "" }, { relay: true })).toBe(true);
 		await router.close();
 	});
 });

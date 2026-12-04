@@ -15,12 +15,45 @@ import { theme } from "../../theme/theme.ts";
 import type { EditorSlot } from "./interactive-mode/dialog-slot.ts";
 import type { StatusText } from "./interactive-mode/types.ts";
 
-interface SessionShareContext {
+/** A running upload as the screen shows it. */
+export interface ShareProgress {
+	/** The person cancelled it, or another dialog took its place. */
+	cancelled(): boolean;
+	release(): void;
+}
+
+export interface SessionShareContext {
 	session: AgentSession;
-	ui: TUI;
-	editorSlot: Pick<EditorSlot, "acquire">;
 	showStatus: (message: StatusText) => void;
 	showError: (message: string) => void;
+	/** Shows `message` while the upload runs; `stop` ends the upload when the person cancels or the screen is taken. */
+	beginProgress: (message: string, stop: () => void) => ShareProgress;
+}
+
+/** The Node UI's progress row: a loader in the editor slot; Escape cancels and says so. */
+export function nodeShareProgress(
+	ui: TUI,
+	editorSlot: Pick<EditorSlot, "acquire">,
+	showStatus: (message: StatusText) => void,
+): SessionShareContext["beginProgress"] {
+	return (message, stop) => {
+		const loader = new BorderedLoader(ui, theme, message);
+		let displaced = false;
+		// A dialog that opens while the upload runs takes the slot; the upload is abandoned, not the dialog.
+		const lease = editorSlot.acquire({
+			cancel: () => {
+				displaced = true;
+				stop();
+			},
+		});
+		lease.mount(loader, loader, () => loader.dispose());
+		loader.onAbort = () => {
+			stop();
+			lease.release();
+			showStatus("Share cancelled");
+		};
+		return { cancelled: () => loader.signal.aborted || displaced, release: () => lease.release() };
+	};
 }
 
 /** Trailing `octocode.share` entry carrying the system prompt and tool schemas for the session viewer. */
@@ -111,31 +144,16 @@ export async function shareSession(context: SessionShareContext): Promise<void> 
 }
 
 async function shareViaGist(tmpFile: string, context: SessionShareContext): Promise<void> {
-	const loader = new BorderedLoader(context.ui, theme, `Creating gist${ELLIPSIS}`);
 	let proc: ChildProcess | undefined;
-	let displaced = false;
-	// A dialog that opens while the upload runs takes the slot; the upload is abandoned, not the dialog.
-	const lease = context.editorSlot.acquire({
-		cancel: () => {
-			displaced = true;
-			proc?.kill();
-		},
-	});
-	lease.mount(loader, loader, () => loader.dispose());
-
-	loader.onAbort = () => {
-		proc?.kill();
-		lease.release();
-		context.showStatus("Share cancelled");
-	};
+	const progress = context.beginProgress(`Creating gist${ELLIPSIS}`, () => proc?.kill());
 
 	try {
 		const result = await runGh(["gist", "create", "--public=false", tmpFile], (child) => {
 			proc = child;
 		});
 
-		if (loader.signal.aborted || displaced) return;
-		lease.release();
+		if (progress.cancelled()) return;
+		progress.release();
 
 		if (result.code !== 0) {
 			context.showError(`Failed to create gist: ${result.stderr?.trim() || "Unknown error"}`);
@@ -158,8 +176,8 @@ async function shareViaGist(tmpFile: string, context: SessionShareContext): Prom
 			`\nAnyone with the link can read it; delete it with: gh gist delete ${gistId}`,
 		]);
 	} catch (error: unknown) {
-		if (!loader.signal.aborted && !displaced) {
-			lease.release();
+		if (!progress.cancelled()) {
+			progress.release();
 			context.showError(`Failed to create gist: ${errorMessage(error)}`);
 		}
 	}

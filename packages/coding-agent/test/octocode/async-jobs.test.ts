@@ -181,3 +181,35 @@ describe("AsyncJobs stop", () => {
 		expect(jobs.stop(job.id, "user")).toBe(false);
 	});
 });
+
+describe("AsyncJobs bounds and wiring", () => {
+	it("settles and stops even when a report is never delivered", async () => {
+		vi.useFakeTimers();
+		try {
+			const { jobs, ports, failures } = attached();
+			jobs.attach({ ...ports, deliver: () => new Promise<void>(() => undefined) });
+			const slow = gate();
+			const started = jobs.run(spec(0), () => slow.promise);
+			await vi.advanceTimersByTimeAsync(10);
+			await started;
+			slow.release("done");
+			await vi.advanceTimersByTimeAsync(0);
+			const settled = jobs.settle();
+			await vi.advanceTimersByTimeAsync(60_000);
+			await settled;
+			expect(failures).toHaveLength(1);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("drops the cancel handler of an earlier connection when attaching again", () => {
+		const { jobs, ports, work } = attached();
+		const second = new RunningWork();
+		jobs.attach({ ...ports, work: second });
+		const stale = vi.spyOn(jobs, "stop");
+		work.set("job", [{ kind: "job", id: "task-1", title: "t", detail: "d", startedAt: 0 } as never]);
+		expect(work.cancel("job", "task-1", undefined)).toBeUndefined();
+		expect(stale).not.toHaveBeenCalled();
+	});
+});

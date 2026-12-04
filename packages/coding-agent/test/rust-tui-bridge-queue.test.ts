@@ -15,6 +15,19 @@ afterEach(async () => {
 	for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
+/** Holds the next model request until the run is aborted; the returned function tells whether it has started. */
+function holdFirstRequest(env: Awaited<ReturnType<typeof createBridgeRuntime>>): () => boolean {
+	let started = false;
+	env.faux.setResponses([
+		(_context, options) =>
+			new Promise((resolve) => {
+				started = true;
+				options?.signal?.addEventListener("abort", () => resolve(fauxReply("stopped")), { once: true });
+			}),
+	]);
+	return () => started;
+}
+
 async function start() {
 	const peer = createPeer();
 	cleanups.push(peer.close);
@@ -38,14 +51,11 @@ describe("the queue list's mode switch on the session's messages", () => {
 		const { env, client, outcome } = await start();
 		client.send(helloFrame());
 		await client.wait((frame) => frame.type === "snapshot");
-		env.faux.setResponses([
-			(_context, options) =>
-				new Promise((resolve) =>
-					options?.signal?.addEventListener("abort", () => resolve(fauxReply("stopped")), { once: true }),
-				),
-		]);
+		const requested = holdFirstRequest(env);
 		await client.request({ type: "submit", text: "start a run", intent: "send" });
 		await vi.waitFor(() => expect(env.runtime.session.isStreaming).toBe(true));
+		// Messages queue behind a request in flight; one sent while the run is still starting joins that request.
+		await vi.waitFor(() => expect(requested()).toBe(true));
 		await client.request({ type: "submit", text: "first", intent: "send" });
 		await client.request({ type: "submit", text: "second", intent: "followUp" });
 		await client.request({ type: "submit", text: "third", intent: "followUp" });
@@ -94,14 +104,11 @@ describe("Esc with queued messages", () => {
 		client.send(helloFrame());
 		const snapshot = await client.wait((frame) => frame.type === "snapshot");
 		const sessionId = (snapshot as Extract<TerminalHostFrame, { type: "snapshot" }>).cursor.sessionId;
-		env.faux.setResponses([
-			(_context, options) =>
-				new Promise((resolve) =>
-					options?.signal?.addEventListener("abort", () => resolve(fauxReply("stopped")), { once: true }),
-				),
-		]);
+		const requested = holdFirstRequest(env);
 		await client.request({ type: "submit", text: "start a run", intent: "send" });
 		await vi.waitFor(() => expect(env.runtime.session.isStreaming).toBe(true));
+		// Messages queue behind a request in flight; one sent while the run is still starting joins that request.
+		await vi.waitFor(() => expect(requested()).toBe(true));
 		const started = await client.wait((frame) => frame.type === "event" && frame.event.type === "run.started", 0);
 		const runId = (started as { event: { runId: string } }).event.runId;
 
@@ -130,14 +137,11 @@ describe("Esc with queued messages", () => {
 		const { env, client, outcome } = await start();
 		client.send(helloFrame());
 		await client.wait((frame) => frame.type === "snapshot");
-		env.faux.setResponses([
-			(_context, options) =>
-				new Promise((resolve) =>
-					options?.signal?.addEventListener("abort", () => resolve(fauxReply("stopped")), { once: true }),
-				),
-		]);
+		const requested = holdFirstRequest(env);
 		await client.request({ type: "submit", text: "start a run", intent: "send" });
 		await vi.waitFor(() => expect(env.runtime.session.isStreaming).toBe(true));
+		// Messages queue behind a request in flight; one sent while the run is still starting joins that request.
+		await vi.waitFor(() => expect(requested()).toBe(true));
 		await client.request({ type: "submit", text: "steer one", intent: "send" });
 		await client.request({ type: "submit", text: "follow one", intent: "followUp" });
 		await vi.waitFor(() =>

@@ -235,7 +235,7 @@ describe("agent task context: fork", () => {
 		const at = 1_700_000_000_000;
 		const cwd = fx.cwd;
 		writeForkedSession(child, cwd, "parent", [], at);
-		expect(() => writeForkedSession(child, cwd, "parent", [], at)).toThrow(/EEXIST/);
+		expect(() => writeForkedSession(child, cwd, "parent", [], at)).toThrow(/File exists|EEXIST/);
 	});
 });
 

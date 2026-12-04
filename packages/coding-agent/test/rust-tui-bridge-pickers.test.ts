@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { TerminalTreeDataSchema } from "@octocodeai/octocode-contracts";
 import { Value } from "typebox/value";
@@ -136,11 +136,26 @@ describe("renaming a session from the picker", () => {
 		return other;
 	};
 
+	/**
+	 * Waits until the session's file holds `text`. A record is held in memory and written by a retry when another writer has
+	 * the session lock, so under load a listing made at once can read a file that lacks the last message.
+	 */
+	const onDisk = async (session: SessionManager, text: string) => {
+		const file = session.getSessionFile() ?? "";
+		const deadline = Date.now() + 10_000;
+		while (Date.now() < deadline) {
+			if (existsSync(file) && readFileSync(file, "utf8").includes(text)) return;
+			await new Promise((resolve) => setTimeout(resolve, 25));
+		}
+		throw new Error(`${file} never held ${text}`);
+	};
+
 	it("marks the rows a search matches only in their messages, and names each folder's checkout", async () => {
 		const { env } = await setup();
 		const manager = env.runtime.session.sessionManager;
 		mkdirSync(join(manager.getCwd(), ".git"), { recursive: true });
 		const other = otherSession(manager, "hello there", "the login loop is fixed now");
+		await onDisk(other, "the login loop is fixed now");
 		const picker = new SessionPickers({} as never, () => manager);
 		await listed(picker, "p1", manager);
 		const id = other.getSessionId();

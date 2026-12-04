@@ -432,6 +432,18 @@ impl Component for Editor {
                     cursor_style,
                 );
             }
+            // The suggestion's untyped rest, dimmed after the cursor cell.
+            if let Some(rest) = ctx
+                .store
+                .extension
+                .ghost(editor.buffer.text(), editor.buffer.cursor())
+            {
+                let from = cursor_x.saturating_add(1);
+                let room = usize::from(right.saturating_sub(from));
+                if room > 0 {
+                    buf.set_stringn(from, cursor_y, rest, room, theme.style(Token::Dim));
+                }
+            }
             if ctx.focused {
                 view.cursor = Some(CursorRequest {
                     position: Position {
@@ -671,6 +683,22 @@ pub fn handle_key_at(
 
     let editor = &store.editor;
     if let Some(command) = keymap.command(KeyContext::Editor, key) {
+        // Right or End at the end of the draft takes the ghost text; word-right takes its next word.
+        if matches!(command, cmd::CURSOR_RIGHT | cmd::LINE_END | cmd::WORD_RIGHT)
+            && let Some(rest) = store.extension.ghost(editor.text(), editor.buffer.cursor())
+        {
+            let text = if command == cmd::WORD_RIGHT {
+                crate::store::extension::next_word(rest)
+            } else {
+                rest
+            };
+            let end = editor.text().len();
+            return KeyOutcome::action(Action::Editor(EditorAction::ReplaceRange {
+                start: end,
+                end,
+                text: text.to_string(),
+            }));
+        }
         if command != cmd::SUBMIT {
             view.editor.burst.reset();
         }

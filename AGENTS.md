@@ -16,7 +16,7 @@ Rust (`crates/`) is the core and is required: `yarn build` builds it and `yarn t
 - **One owner and one implementation per concern.** A concern that moves to its owner deletes its old copy in the same change.
 - **TS defines contracts, Rust mirrors them.** Types live in TS (`packages/contracts`, `coding-agent/src/core/rust-core/napi-bridge.ts`); `octocode-core-contracts` mirrors them with fixtures TypeScript writes and Rust reads. Change TS first, then the mirror.
 - **Requests stay identical when a concern moves.** Request bodies and prompt-cache prefixes do not change; prove it in the cache matrix.
-- **Fallbacks that still exist** and are being replaced: process children for the subagents the runtime does not serve (browser, desktop, team children that take messages), the TypeScript agent loop for the main session, and the Node terminal UI. A missing addon is an error for subagents (`yarn build:rust`), not a fallback. Do not add new fallbacks.
+- **Fallbacks that still exist** and are being replaced: process children for the subagents the runtime does not serve (browser, desktop, team children that take messages) and the Node terminal UI. The main session's loop runs in the Rust runtime too (`packages/agent` keeps the state, queues and tool-call preparation it serves). A missing addon is an error for the main session and for subagents (`yarn build:rust`), not a fallback. Do not add new fallbacks.
 
 | Crate | Role |
 | --- | --- |

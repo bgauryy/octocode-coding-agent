@@ -15,7 +15,7 @@ import { psFieldsSync } from "@octocodeai/octocode-common/process-start";
 
 /** Where the package keeps the isolated profile and session of the Chrome on a port, under the workspace. */
 export const browserStateDir = (cwd: string): string =>
-	join(cwd, ".octocode", "octocode-chrome-devtools", "tmp", "browser-state");
+	join(cwd, ".octocode", "octocode-browser-tools", "tmp", "browser-state");
 
 const RECORD = /^octocode-proxy-(\d+)\.json$/;
 const proxyRecord = (cwd: string, port: string): string => join(browserStateDir(cwd), `octocode-proxy-${port}.json`);

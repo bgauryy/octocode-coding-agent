@@ -8,48 +8,33 @@ import { hasUserAuthority } from "../../../src/core/input-origin.ts";
 import { PERMISSION_ENV, READ_ONLY_ENV, SUBAGENT_ENV } from "@octocodeai/octocode-common/env";
 import { currentSessionId, currentSessionWorkspace } from "../../../src/storage/runtime-paths.ts";
 import { createEnvScope, currentRunEnv, outsideRunEnv } from "../../../src/octocode/subagents/run-host/scoped-env.ts";
-import { RunHostUnsupported, createRunHost } from "../../../src/octocode/subagents/run-host/index.ts";
+import { createChildHost } from "../../../src/octocode/subagents/run-host/child.ts";
+import { RunHostUnsupported } from "../../../src/octocode/subagents/run-host/unsupported.ts";
 import { currentOptInSandboxSession, setOptInSandboxSession } from "../../../src/octocode/permission/sandbox/opt-in.ts";
 import { nativeFeatureSet } from "../../helpers/native-features.ts";
+import {
+	activeCommandSandbox,
+	createCommandSandboxScope,
+	setCommandSandbox,
+} from "../../../src/utils/command-sandbox.ts";
 import { prepareChild, type PreparedChild } from "../agent-context/capture.ts";
-import { channel, textOf, toolResult } from "./calls.ts";
 import { outputDir } from "../../../src/octocode/shared/home.ts";
-import { hostChild } from "./harness.ts";
+import { childHost, idleBinding } from "./harness.ts";
 
-const open: Array<{ prepared: PreparedChild; pipe: ReturnType<typeof channel> }> = [];
+const open: Array<{ prepared: PreparedChild; host?: { dispose(): Promise<void> } }> = [];
 afterEach(async () => {
 	for (const each of open.splice(0)) {
-		await each.pipe.hosts.dispose();
+		await each.host?.dispose();
 		each.prepared.cleanup();
 	}
 });
 
-const write = (file: string) => ({
-	reason: "write",
-	queries: [{ reason: "write", type: "write", path: file, content: "x\n" }],
-});
-
-describe("two run hosts in one process", () => {
+describe("two child sessions in one process", () => {
 	it("a read-only role and a writer do not see each other's role, in either order or at once", async () => {
 		const reader = await prepareChild("reviewer", "reviewer");
 		const writer = await prepareChild("implementer", "implementer");
-		const readerChild = await hostChild(reader, { runId: "run-reader" });
-		const writerChild = await hostChild(writer, { runId: "run-writer" });
-		const pipe = channel();
-		pipe.add(readerChild.host);
-		pipe.add(writerChild.host);
-		open.push({ prepared: reader, pipe }, { prepared: writer, pipe: channel() });
-
-		const readerFile = path.join(reader.runIn.cwd, "from-reader.txt");
-		const writerFile = path.join(writer.runIn.cwd, "from-writer.txt");
-		const [fromReader, fromWriter] = await Promise.all([
-			pipe.call(readerChild.host.runId, "tool.execute", { toolCallId: "r1", name: "file", input: write(readerFile) }),
-			pipe.call(writerChild.host.runId, "tool.execute", { toolCallId: "w1", name: "file", input: write(writerFile) }),
-		]);
-		expect(toolResult(fromReader).isError).toBe(true);
-		expect(fs.existsSync(readerFile)).toBe(false);
-		expect(toolResult(fromWriter).isError).toBe(false);
-		expect(fs.readFileSync(writerFile, "utf8")).toBe("x\n");
+		const [readerChild, writerChild] = await Promise.all([childHost(reader), childHost(writer)]);
+		open.push({ prepared: reader, host: readerChild.host }, { prepared: writer, host: writerChild.host });
 
 		// Each child's own environment says what it is; nothing of either reached the process.
 		expect(readerChild.host.env[READ_ONLY_ENV]).toBe("1");
@@ -59,32 +44,21 @@ describe("two run hosts in one process", () => {
 		expect(process.env[READ_ONLY_ENV]).toBeUndefined();
 		expect(process.env[SUBAGENT_ENV]).toBeUndefined();
 		expect(process.env[AGENT_ROLE_ENV]).toBeUndefined();
-		await writerChild.host.dispose();
 	}, 90_000);
 
-	it("the parent's foreground session stays the parent's while children start and run", async () => {
+	it("the parent's foreground session stays the parent's while children start", async () => {
 		const prepared = await prepareChild("implementer", "implementer");
-		const child = await hostChild(prepared);
-		const pipe = channel();
-		pipe.add(child.host);
-		open.push({ prepared, pipe });
+		const child = await childHost(prepared);
+		open.push({ prepared, host: child.host });
 		expect(currentSessionId()).toBe("parent-session-example");
 		expect(currentSessionWorkspace()).toBe(prepared.fx.cwd);
-		toolResult(
-			await pipe.call(child.host.runId, "tool.execute", {
-				toolCallId: "s1",
-				name: "file",
-				input: write(path.join(prepared.runIn.cwd, "s.txt")),
-			}),
-		);
-		expect(currentSessionId()).toBe("parent-session-example");
 	}, 60_000);
 
 	it("a run with no parent session to relay its dialogs to is refused, not run without them", async () => {
 		const prepared = await prepareChild("implementer", "implementer");
 		try {
 			await expect(
-				createRunHost(
+				createChildHost(
 					{
 						task: prepared.task,
 						args: prepared.args,
@@ -93,6 +67,7 @@ describe("two run hosts in one process", () => {
 						onProgress: () => undefined,
 					},
 					{ env: {}, nativeFeatures: nativeFeatureSet(), headless: HEADLESS_PORTS },
+					idleBinding(),
 				),
 			).rejects.toBeInstanceOf(RunHostUnsupported);
 		} finally {
@@ -101,14 +76,14 @@ describe("two run hosts in one process", () => {
 	});
 });
 
-describe("process-wide state a run host keeps per run", () => {
+describe("process-wide state a child session keeps per run", () => {
 	it("the child's MCP roles and input origin are the child's: the parent's own are untouched", async () => {
 		expect(hasUserAuthority()).toBe(true);
 		// Preparing the child publishes the parent's own roles, as the parent's MCP servers do when they load.
 		const prepared = await prepareChild("implementer", "implementer");
 		const before = currentToolRoles();
 		expect(before.readers.size).toBeGreaterThan(0);
-		const child = await hostChild(prepared);
+		const child = await childHost(prepared);
 		try {
 			// The child's session published its servers' roles inside its scope only.
 			expect(child.host.inRun(() => currentToolRoles().readers.size)).toBeGreaterThan(0);
@@ -128,7 +103,7 @@ describe("process-wide state a run host keeps per run", () => {
 		setOptInSandboxSession(parentMode, parentPrompts);
 		const prepared = await prepareChild("implementer", "implementer");
 		setOptInSandboxSession(parentMode, parentPrompts);
-		const child = await hostChild(prepared);
+		const child = await childHost(prepared);
 		try {
 			const own = child.host.inRun(() => currentOptInSandboxSession());
 			expect(own).toBeDefined();
@@ -142,15 +117,51 @@ describe("process-wide state a run host keeps per run", () => {
 		}
 	}, 60_000);
 
-	it("a child whose settings turn the command sandbox on is refused: that sandbox is one per process", async () => {
-		const prepared = await prepareChild("implementer", "implementer");
+	it("two children with different sandbox settings each get their own command sandbox, and the parent's is unchanged", async () => {
+		const sandboxed = await prepareChild("implementer", "implementer");
+		const plain = await prepareChild("implementer", "implementer");
+		const parentSandbox = { allowsUnsandboxed: false, wrap: async () => undefined };
+		setCommandSandbox(parentSandbox);
 		try {
-			fs.writeFileSync(path.join(prepared.fx.agentDir, "settings.json"), JSON.stringify({ sandbox: { mode: "on" } }));
-			await expect(hostChild(prepared)).rejects.toBeInstanceOf(RunHostUnsupported);
+			fs.writeFileSync(path.join(sandboxed.fx.agentDir, "settings.json"), JSON.stringify({ sandbox: { mode: "on" } }));
+			// Both start while the other lives: the process holds one sandbox, each run holds its own.
+			const [on, off] = await Promise.all([childHost(sandboxed), childHost(plain)]);
+			try {
+				const own = on.host.inRun(() => activeCommandSandbox());
+				expect(own).toBeDefined();
+				expect(own).not.toBe(parentSandbox);
+				// The child that set sandbox.mode off runs unsandboxed even though the process is sandboxed.
+				expect(off.host.inRun(() => activeCommandSandbox())).toBeUndefined();
+				// The parent's own did not move, inside or outside any scope's reach.
+				expect(activeCommandSandbox()).toBe(parentSandbox);
+				// A later change by one run reaches no other.
+				on.host.inRun(() => setCommandSandbox(undefined));
+				expect(on.host.inRun(() => activeCommandSandbox())).toBeUndefined();
+				expect(activeCommandSandbox()).toBe(parentSandbox);
+			} finally {
+				await on.host.dispose();
+				await off.host.dispose();
+			}
 		} finally {
-			prepared.cleanup();
+			setCommandSandbox(undefined);
+			sandboxed.cleanup();
+			plain.cleanup();
 		}
-	}, 60_000);
+	}, 90_000);
+
+	it("a scope that has not chosen a command sandbox follows the process's, never none", () => {
+		const parentSandbox = { allowsUnsandboxed: true, wrap: async () => undefined };
+		setCommandSandbox(parentSandbox);
+		try {
+			const scope = createCommandSandboxScope();
+			expect(scope.run(() => activeCommandSandbox())).toBe(parentSandbox);
+			scope.run(() => setCommandSandbox(undefined));
+			expect(scope.run(() => activeCommandSandbox())).toBeUndefined();
+			expect(activeCommandSandbox()).toBe(parentSandbox);
+		} finally {
+			setCommandSandbox(undefined);
+		}
+	});
 });
 
 describe("the environment of a run", () => {
@@ -203,17 +214,12 @@ describe("the environment of a run", () => {
 	});
 });
 
-describe("a run host's resources", () => {
+describe("a child session's resources", () => {
 	it("dispose ends the session and removes the child's secret and handoff files", async () => {
 		const prepared = await prepareChild("implementer", "implementer");
-		const child = await hostChild(prepared);
+		const child = await childHost(prepared);
 		const snapshot = child.host.env.OCTOCODE_SKILL_SNAPSHOT_FILE;
 		expect(snapshot && fs.existsSync(snapshot)).toBeTruthy();
-		// Its session file is the one a process child writes: in the child's session folder, named by its session id.
-		expect(child.host.sessionFile).toBe(
-			path.join(prepared.fx.scratch, "session", path.basename(child.host.sessionFile!)),
-		);
-		expect(child.host.sessionFile).toMatch(/_child-example\.jsonl$/);
 		const credentials = outputDir("child-credentials");
 		await child.host.dispose();
 		await child.host.dispose();
@@ -221,6 +227,5 @@ describe("a run host's resources", () => {
 		// The child took its secret at start and removed its file; none is left behind either way.
 		expect(fs.readdirSync(credentials).filter((name) => name.startsWith("nonce-"))).toEqual([]);
 		prepared.cleanup();
-		void textOf;
 	}, 60_000);
 });

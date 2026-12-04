@@ -6,6 +6,7 @@ import {
 	SetThinkingCommandSchema,
 } from "./application-model.ts";
 import { ReplySchema } from "./question.ts";
+import { TerminalExtensionClientFrameSchemas } from "./terminal-extension.ts";
 import { StringEnum } from "./schema.ts";
 import {
 	AppearanceSchema,
@@ -239,6 +240,7 @@ export const TerminalClientFrameSchema = Type.Union([
 	frame("terminal.appearance", { appearance: AppearanceSchema, colors: Type.Optional(TerminalColorsSchema) }),
 	/** The client lost track of the stream; no response frame. */
 	frame("resync", { reason: Type.String() }),
+	...TerminalExtensionClientFrameSchemas,
 ]);
 export type TerminalClientFrame = Static<typeof TerminalClientFrameSchema>;
 export type TerminalClientFrameType = TerminalClientFrame["type"];

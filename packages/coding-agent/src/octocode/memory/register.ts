@@ -25,8 +25,8 @@ import { sessionNotes } from "./session-notes.ts";
 import { memoryStore } from "./store.ts";
 import { createMemoryTool } from "../native/tools/memory/tool.ts";
 
-/** BM25 hits injected per prompt beside the pinned memories: fewer in a subagent, whose task is narrow. */
-const TOP_K = 5;
+/** BM25 hits injected per prompt beside the pinned memories: recall is rare and precise, and a subagent's task is narrow. */
+const TOP_K = 3;
 const SUBAGENT_TOP_K = 3;
 
 /**
@@ -102,6 +102,7 @@ export function registerMemory(
 					updated: injection.updated,
 					titles: injection.titles,
 					scopes: injection.scopes,
+					...(injection.fromGoal ? { fromGoal: true } : {}),
 					...(injection.sessionNotes ? { sessionNotes: injection.sessionNotes } : {}),
 				},
 			},
@@ -125,11 +126,12 @@ export function registerMemory(
 			if (!recallOn()) return lone();
 			const store = storeFor(ctx);
 			const earlier = sessionInjections(ctx.sessionManager);
-			// The span's first injection also searches the active item's goal: a bare "continue" prompt names nothing.
+			// The span's first injection searches the active item's goal only for a prompt that names nothing (a bare "continue").
 			const first = earlier.injected.size === 0 && !earlier.headerInContext;
 			const itemGoal = withActiveGoal && first && query ? activeItemGoal(ctx, options) : undefined;
 			const injection = selectInjection(store, {
-				query: itemGoal ? `${query} ${itemGoal}` : query,
+				query,
+				...(itemGoal ? { goal: itemGoal } : {}),
 				scope: "all",
 				// A note whose title is a MEMORY.md line in the prompt is already in context.
 				seen: new Set([...unchangedIds(store, earlier.injected), ...fileMemberIds(store, section.lineKeys())]),
@@ -179,7 +181,9 @@ export function registerMemory(
 	api.bus.on("message_end", async (event, ctx) => {
 		const { message } = event;
 		if (message.role !== "custom" || message.customType !== MEMORY_MESSAGE_TYPE) return;
-		const details = message.details as { ids?: unknown; titles?: unknown; scopes?: unknown } | undefined;
+		const details = message.details as
+			| { ids?: unknown; titles?: unknown; scopes?: unknown; fromGoal?: unknown }
+			| undefined;
 		const ids = details?.ids;
 		if (!Array.isArray(ids)) return;
 		const used = ids.filter((id): id is number => typeof id === "number");
@@ -190,6 +194,7 @@ export function registerMemory(
 					used,
 					recalledMemories({ ids: used, titles: details?.titles, scopes: details?.scopes }),
 					process.stdout.columns,
+					details?.fromGoal === true,
 				),
 				"info",
 			);

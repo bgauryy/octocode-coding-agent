@@ -1,4 +1,4 @@
-import { type AssistantMessage, validateToolArguments } from "@octocodeai/octocode-ai";
+import { type AssistantMessage, planModel, validateToolArguments } from "@octocodeai/octocode-ai";
 import type {
 	AgentContext,
 	BeforeToolCallResult,
@@ -186,27 +186,37 @@ export async function runToolCall(toolCall: AgentToolCall, options: RunToolCallO
 	return finalizeExecutedToolCall(context, assistantMessage, preparation, executed, options, signal);
 }
 
-/** How long a tool may keep running after an abort before the loop stops waiting for it, unless it declares `abortGraceMs`. */
-const ABORT_GRACE_MS = 50;
-
 const ABANDONED = Symbol("abandoned");
 
-/** An abandoned tool may still finish its work: retrying it blindly could repeat a side effect. */
-export const ABANDONED_MESSAGE =
-	"Operation aborted. The tool did not stop when asked and may still be running, so its effects (a write, a command) may still happen; check the current state before retrying it.";
+/**
+ * The runtime's `tool-abort` plan for a tool that has not settled: how long it may keep running after an abort (its
+ * declared `abortGraceMs`, else the default) and the text it reports once abandoned.
+ */
+function abortPlan(declared: number | undefined) {
+	return planModel("tool-abort", declared === undefined ? {} : { abortGraceMs: declared });
+}
+
+/** What an abandoned call reports: the tool may still finish its work. */
+function abandonedResult(declared: number | undefined): AgentToolResult<any> {
+	const { text } = abortPlan(declared);
+	if (text === undefined) throw new Error("The tool-abort plan gave no text for an abandoned call");
+	return createErrorToolResult(text);
+}
 
 /**
- * Resolve with the operation's outcome, or with {@link ABANDONED} once `signal` has been aborted for `graceMs`.
- * A tool that honors the signal settles inside the grace period and keeps its own result; one that ignores it is
- * abandoned. The abandoned promise stays observed so a later rejection is never unhandled.
+ * Resolve with the operation's outcome, or with {@link ABANDONED} once `signal` has been aborted for the grace the
+ * `tool-abort` plan gives `declaredGraceMs`. A tool that honors the signal settles inside the grace period and keeps
+ * its own result; one that ignores it is abandoned. The abandoned promise stays observed so a later rejection is never
+ * unhandled.
  */
 function raceAbort<T>(
 	operation: Promise<T>,
 	signal: AbortSignal | undefined,
-	graceMs: number,
+	declaredGraceMs?: number,
 ): Promise<T | typeof ABANDONED> {
 	void operation.catch(() => {});
 	if (!signal) return operation;
+	const { graceMs } = abortPlan(declaredGraceMs);
 	return new Promise<T | typeof ABANDONED>((resolve, reject) => {
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const cleanup = () => {
@@ -236,7 +246,7 @@ function raceAbort<T>(
 
 /**
  * Execute a prepared call. An abort ends the call within a grace period (short, unless the tool declares its own)
- * even when the tool ignores the signal: the call then reports {@link ABANDONED_MESSAGE} and the tool keeps running in the background,
+ * even when the tool ignores the signal: the call then reports the abandoned text and the tool keeps running in the background,
  * with its late result, updates and errors discarded.
  */
 export async function executePreparedToolCall(
@@ -262,7 +272,7 @@ export async function executePreparedToolCall(
 	try {
 		// Not awaited without a check: a tool that starts at once must still run before the next call's thunk begins.
 		const revalidation = prepared.revalidate ? Promise.resolve(prepared.revalidate(signal)) : undefined;
-		const stale = revalidation ? await raceAbort(revalidation, signal, ABORT_GRACE_MS) : undefined;
+		const stale = revalidation ? await raceAbort(revalidation, signal) : undefined;
 		if (stale === ABANDONED && revalidation) onAbandonedTools?.(settleSilently(revalidation));
 		if (stale === ABANDONED || stale?.block || signal?.aborted) {
 			return {
@@ -287,19 +297,19 @@ export async function executePreparedToolCall(
 					reportUpdateFailure(error);
 				}
 			}))();
-		const result = await raceAbort(execution, signal, prepared.tool.abortGraceMs ?? ABORT_GRACE_MS);
+		const result = await raceAbort(execution, signal, prepared.tool.abortGraceMs);
 		const durationMs = elapsed();
 		acceptingUpdates = false;
-		if (updateEvents.size > 0) await raceAbort(Promise.all(updateEvents), signal, ABORT_GRACE_MS);
+		if (updateEvents.size > 0) await raceAbort(Promise.all(updateEvents), signal);
 		if (result === ABANDONED) {
 			onAbandonedTools?.(settleSilently(execution));
-			return { result: createErrorToolResult(ABANDONED_MESSAGE), isError: true, durationMs };
+			return { result: abandonedResult(prepared.tool.abortGraceMs), isError: true, durationMs };
 		}
 		return { result, isError: result.isError === true, durationMs };
 	} catch (error) {
 		const durationMs = elapsed();
 		acceptingUpdates = false;
-		if (updateEvents.size > 0) await raceAbort(Promise.allSettled(updateEvents), signal, ABORT_GRACE_MS);
+		if (updateEvents.size > 0) await raceAbort(Promise.allSettled(updateEvents), signal);
 		return {
 			result:
 				error instanceof AgentToolExecutionError

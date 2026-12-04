@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { type AgentContext, methods } from "@agentclientprotocol/sdk";
-import type { AcpUiRequest } from "../host.ts";
+import type { AcpUiRequest } from "../host-types.ts";
 import { withAbort } from "./abort.ts";
 import { toolKind } from "./events.ts";
 import { reportFailure } from "./failure.ts";

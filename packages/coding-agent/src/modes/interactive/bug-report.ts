@@ -26,11 +26,19 @@ import { createShareTrailingEntries } from "./session-share.ts";
 import { theme } from "../../theme/theme.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
-interface BugReportContext {
+/** The questions and the progress row of the `/bug` flow, drawn by the screen it runs in. */
+export interface BugReportScreen {
+	choose(title: string, options: string[], description?: string): Promise<string | undefined>;
+	/** A text the person edits; null when they cancel. */
+	input(title: string, description: string, initialValue?: string): Promise<string | null>;
+	loader(message: string): LoaderHandle;
+	/** Renderer stalls to attach to the diagnostics, when the screen measures them. */
+	stalls?(): ReturnType<NonNullable<TUI["terminal"]["getOutputTelemetry"]>>["stalls"] | undefined;
+}
+
+export interface BugReportContext {
 	session: AgentSession;
-	ui: TUI;
-	editorSlot: Pick<EditorSlot, "acquire">;
-	keybindings: KeybindingsManager;
+	screen: BugReportScreen;
 	showStatus: (message: string) => void;
 	showError: (message: string) => void;
 }
@@ -63,7 +71,9 @@ export async function reportBug(context: BugReportContext, initialHint?: string)
 
 	let summary: string | undefined;
 	if (options.includeSummary) {
-		const loader = showLoader(context, `Writing summary with ${context.session.model?.name ?? "the current model"}...`);
+		const loader = context.screen.loader(
+			`Writing summary with ${context.session.model?.name ?? "the current model"}...`,
+		);
 		try {
 			summary = await getApplicationPort(context.session).invoke("summarizeForBugReport", {
 				hint: options.hint,
@@ -84,7 +94,7 @@ export async function reportBug(context: BugReportContext, initialHint?: string)
 
 	let bundle: BugReportBundle;
 	try {
-		bundle = buildBundle(context.session, context.ui.terminal, options, summary);
+		bundle = buildBundle(context.session, context.screen.stalls?.(), options, summary);
 	} catch (error: unknown) {
 		context.showError(`Failed to build bug report: ${errorMessage(error)}`);
 		return;
@@ -93,8 +103,7 @@ export async function reportBug(context: BugReportContext, initialHint?: string)
 	if (options.delivery === "upload") {
 		const failure = await upload(context, bundle);
 		if (failure === undefined) return;
-		const fallback = await choose(
-			context,
+		const fallback = await context.screen.choose(
 			"Upload failed",
 			["Export as Zip", "Cancel"],
 			`${failure}\n\nExport the report as a zip archive instead?`,
@@ -111,10 +120,9 @@ async function promptForOptions(
 	context: BugReportContext,
 	initialHint: string | undefined,
 ): Promise<BugReportOptions | undefined> {
-	const hint = await input(context, "Report a bug", `${DISCLAIMER}\n\nWhat went wrong? (optional)`, initialHint);
+	const hint = await context.screen.input("Report a bug", `${DISCLAIMER}\n\nWhat went wrong? (optional)`, initialHint);
 	if (hint === null) return undefined;
-	const transcript = await choose(
-		context,
+	const transcript = await context.screen.choose(
 		"Include the session transcript?",
 		["Yes, include the transcript", "No"],
 		TRANSCRIPT_NOTE,
@@ -124,8 +132,7 @@ async function promptForOptions(
 	let includeSummary = false;
 	if (!includeSession) {
 		const model = context.session.model;
-		const summary = await choose(
-			context,
+		const summary = await context.screen.choose(
 			`Attach a summary written by ${model?.name ?? "the current model"} instead?`,
 			["Yes, generate a summary", "No"],
 			`The transcript is sent to ${model?.provider ?? "your provider"} with your credentials and tokens. Only the generated summary is attached; the transcript stays on your machine.`,
@@ -140,8 +147,7 @@ async function promptForOptions(
 	const deliveryNote = uploadTo
 		? `Upload sends the report to ${uploadTo}. Export writes a zip archive to the current directory instead.`
 		: `${target && "error" in target ? `${target.error} ` : ""}Export writes a zip archive to the current directory.`;
-	const delivery = await choose(
-		context,
+	const delivery = await context.screen.choose(
 		"Bug report",
 		uploadTo ? ["Upload Report", "Export as Zip", "Cancel"] : ["Export as Zip", "Cancel"],
 		`Description: ${description || "none"}\nTranscript: ${includeSession ? "included" : "not included"}\nSummary: ${includeSummary ? `written by ${context.session.model?.name ?? "the current model"}` : "none"}\n\n${deliveryNote}`,
@@ -157,7 +163,7 @@ async function promptForOptions(
 
 function buildBundle(
 	session: AgentSession,
-	terminal: TUI["terminal"],
+	stalls: ReturnType<NonNullable<BugReportScreen["stalls"]>>,
 	options: BugReportOptions,
 	summary: string | undefined,
 ): BugReportBundle {
@@ -178,12 +184,7 @@ function buildBundle(
 			globalSettings: session.settingsManager.getGlobalSettings(),
 			projectSettings: session.settingsManager.getProjectSettings(),
 		}),
-		diagnostics: collectBugReportDiagnostics(
-			session.sessionManager,
-			readCrashLog(),
-			readProblems(),
-			terminal.getOutputTelemetry?.().stalls,
-		),
+		diagnostics: collectBugReportDiagnostics(session.sessionManager, readCrashLog(), readProblems(), stalls),
 		summary,
 		sessionJsonl: options.includeSession
 			? serializeSessionBranch(session.sessionManager, (parentId, timestamp) =>
@@ -194,7 +195,7 @@ function buildBundle(
 }
 
 async function upload(context: BugReportContext, bundle: BugReportBundle): Promise<string | undefined> {
-	const loader = showLoader(context, `Uploading bug report${ELLIPSIS}`);
+	const loader = context.screen.loader(`Uploading bug report${ELLIPSIS}`);
 	try {
 		const result = await uploadBugReport(bundle, { signal: loader.signal });
 		loader.release();
@@ -239,66 +240,63 @@ function recordInSession(
 	if (bundle.diagnostics.crashes.length > 0) clearCrashLog();
 }
 
-function input(
-	context: BugReportContext,
-	title: string,
-	description: string,
-	initialValue?: string,
-): Promise<string | null> {
-	return new Promise((resolve) => {
-		const finish = (value: string | null) => {
-			lease.release();
-			resolve(value);
-		};
-		const component = new DialogEditorComponent(
-			context.ui,
-			context.keybindings,
-			title,
-			initialValue,
-			(value) => finish(value),
-			() => finish(null),
-			{ description },
-			context.session.settingsManager.getExternalEditorCommand(),
-		);
-		const lease = showOverlay(context, component, () => finish(null));
-	});
+/** The Node UI's screen: dialogs in the editor slot. */
+export function nodeBugReportScreen(
+	ui: TUI,
+	editorSlot: Pick<EditorSlot, "acquire">,
+	keybindings: KeybindingsManager,
+	session: AgentSession,
+): BugReportScreen {
+	return {
+		input: (title, description, initialValue) =>
+			new Promise((resolve) => {
+				const finish = (value: string | null) => {
+					lease.release();
+					resolve(value);
+				};
+				const component = new DialogEditorComponent(
+					ui,
+					keybindings,
+					title,
+					initialValue,
+					(value) => finish(value),
+					() => finish(null),
+					{ description },
+					session.settingsManager.getExternalEditorCommand(),
+				);
+				const lease = showOverlay(editorSlot, component, () => finish(null));
+			}),
+		choose: (title, options, description) =>
+			new Promise((resolve) => {
+				const finish = (value?: string) => {
+					lease.release();
+					resolve(value);
+				};
+				const component = new DialogSelectorComponent(title, options, finish, () => finish(), {
+					tui: ui,
+					description,
+				});
+				const lease = showOverlay(editorSlot, component, () => finish());
+			}),
+		loader: (message) => {
+			const loader = new BorderedLoader(ui, theme, message);
+			const displaced = new AbortController();
+			const lease = showOverlay(editorSlot, loader, () => displaced.abort());
+			return { signal: AbortSignal.any([loader.signal, displaced.signal]), release: () => lease.release() };
+		},
+		stalls: () => ui.terminal.getOutputTelemetry?.().stalls,
+	};
 }
 
-function choose(
-	context: BugReportContext,
-	title: string,
-	options: string[],
-	description?: string,
-): Promise<string | undefined> {
-	return new Promise((resolve) => {
-		const finish = (value?: string) => {
-			lease.release();
-			resolve(value);
-		};
-		const component = new DialogSelectorComponent(title, options, finish, () => finish(), {
-			tui: context.ui,
-			description,
-		});
-		const lease = showOverlay(context, component, () => finish());
-	});
-}
-
-interface LoaderHandle {
+export interface LoaderHandle {
 	/** Aborts on Esc or when another dialog takes the slot. */
 	signal: AbortSignal;
 	release: () => void;
 }
 
-function showLoader(context: BugReportContext, message: string): LoaderHandle {
-	const loader = new BorderedLoader(context.ui, theme, message);
-	const displaced = new AbortController();
-	const lease = showOverlay(context, loader, () => displaced.abort());
-	return { signal: AbortSignal.any([loader.signal, displaced.signal]), release: () => lease.release() };
-}
-
 /** Mounts `component` in the editor slot; a dialog that opens meanwhile displaces it through `cancel`. */
-function showOverlay(context: BugReportContext, component: Overlay, cancel: () => void): SlotLease {
-	const lease = context.editorSlot.acquire({ cancel });
+function showOverlay(slot: Pick<EditorSlot, "acquire">, component: Overlay, cancel: () => void): SlotLease {
+	const lease = slot.acquire({ cancel });
 	lease.mount(component, component, () => component.dispose?.());
 	return lease;
 }

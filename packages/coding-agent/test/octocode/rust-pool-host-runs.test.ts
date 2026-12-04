@@ -49,32 +49,25 @@ describe.runIf(hostRuns)("a host-backed run through the real addon", () => {
 		expect(outcome.usage.cost.total).toBeGreaterThan(0);
 		expect(outcome.usage.input + outcome.usage.cacheWrite).toBeGreaterThan(0);
 
-		// Exactly one writer: the runtime's. One header, the task, the tool call and its result, the closing reply.
+		// Exactly one writer: the child's session. One header, the task, the tool call and its result, the closing reply.
 		const file = child.sessionFile();
 		expect(file).toBeDefined();
 		const lines = sessionLines(file!);
 		expect(lines.filter((line) => line.type === "session")).toHaveLength(1);
-		const roles = lines.flatMap((line) => (line.type === "message" ? [line.message.role] : []));
+		const roles = lines.flatMap((line) =>
+			line.type === "message" && line.message.role !== "system" ? [line.message.role] : [],
+		);
 		expect(roles).toEqual(["user", "assistant", "toolResult", "assistant"]);
 		expect(loadSessionFile(file!).entries.length).toBe(lines.length);
-		// The transcript is mirrored into the agent database, as a process child's own writes are.
+		// The transcript is mirrored into the agent database the child's environment names, as a process child's own writes are.
 		expect(await sessionMirrorSettled()).toBe(true);
-		expect(transcripts.stamp(sharedAgentDb().mirror.db, "child-example")?.file).toBe(fs.realpathSync(file!));
+		expect(transcripts.stamp(sharedAgentDb(baseEnv(child.prepared.fx)).mirror.db, "child-example")?.file).toBe(
+			fs.realpathSync(file!),
+		);
 
-		// The run host is gone: nothing serves the run any more.
-		const reply = await new Promise<{ ok: boolean }>((resolve) => {
-			void child.registry.dispatch(
-				{
-					type: "host_call",
-					callId: "late",
-					runId: "child-example-1",
-					port: "tool.execute",
-					payload: { toolCallId: "x", name: "file", input: {} },
-				},
-				(frame) => (frame.type === "host_reply" ? (resolve(frame), true) : true),
-			);
-		});
-		expect(reply.ok).toBe(false);
+		// The child's session is released: the pool holds nothing of the run.
+		expect(child.pool.cacheFacts("child-example")).toBeUndefined();
+		expect(child.pool.runtime()).toMatchObject({ running: 0, active: 0 });
 	}, 120_000);
 
 	it("a child with a thinking level keeps its signed thinking blocks across two turns", async () => {

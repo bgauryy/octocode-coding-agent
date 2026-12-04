@@ -13,6 +13,7 @@ pub mod assets;
 pub mod copy_text;
 pub mod editor;
 pub mod effect;
+pub mod extension;
 pub mod history;
 pub mod overlay;
 pub mod queue;
@@ -29,6 +30,7 @@ use std::time::Instant;
 pub use action::{Action, Outgoing, SubmitKind};
 pub use editor::{EditorAction, EditorMode, EditorSlice};
 pub use effect::Effect;
+pub use extension::{ExtensionAction, ExtensionSlice};
 pub use overlay::{OverlayAction, OverlayEntry, OverlayKind, OverlaySlice};
 pub use session::{Link, SessionSlice};
 pub use status::StatusSlice;
@@ -218,6 +220,7 @@ pub struct Store {
     pub transcript: TranscriptSlice,
     pub editor: EditorSlice,
     pub overlay: OverlaySlice,
+    pub extension: ExtensionSlice,
     pub status: StatusSlice,
     pub requests: Requests,
     pub app: AppFlags,
@@ -241,6 +244,7 @@ impl Store {
             transcript: TranscriptSlice::default(),
             editor: EditorSlice::default(),
             overlay: OverlaySlice::default(),
+            extension: ExtensionSlice::default(),
             status: StatusSlice::default(),
             requests: Requests::default(),
             app: AppFlags::default(),
@@ -417,6 +421,12 @@ fn command_name(body: &CommandBody) -> &'static str {
 
 /// Applies one action.
 pub fn reduce(store: &mut Store, action: Action) -> Vec<Effect> {
+    let mut effects = reduce_action(store, action);
+    extension::after_reduce(store, &mut effects);
+    effects
+}
+
+fn reduce_action(store: &mut Store, action: Action) -> Vec<Effect> {
     match action {
         Action::Host(frame) => wire::apply(store, frame),
         Action::DecodeFailed(error) => wire::decode_failed(store, &error),
@@ -462,6 +472,7 @@ pub fn reduce(store: &mut Store, action: Action) -> Vec<Effect> {
         Action::Interrupt => interrupt(store),
         Action::Send(outgoing) => store.send(outgoing).into_iter().collect(),
         Action::Overlay(action) => overlay::reduce(store, action),
+        Action::Extension(action) => extension::reduce(store, action),
         Action::Queue(action) => status::reduce(store, action),
         Action::Transcript(action) => {
             let expands = matches!(

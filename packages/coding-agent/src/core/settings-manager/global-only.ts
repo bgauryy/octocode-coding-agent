@@ -32,6 +32,12 @@ export const GLOBAL_ONLY_SETTINGS: readonly string[] = [
 	"hiddenModels",
 ];
 
+/**
+ * Global-only keys a per-run value (`--set`, the operator's own flag) may still set: a project file never can, and
+ * their reader honors run overrides. A parent passes each child its routed fallback models this way.
+ */
+export const RUN_SETTABLE_GLOBAL_ONLY: ReadonlySet<string> = new Set(["retry.fallbackModels"]);
+
 /** The global-only key `key` is or falls under, or undefined. */
 export const globalOnlyRoot = (key: string): string | undefined =>
 	GLOBAL_ONLY_SETTINGS.find((root) => key === root || key.startsWith(`${root}.`));

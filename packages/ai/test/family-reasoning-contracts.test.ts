@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveGoogleThinkingLevel, toGoogleThinkingLevel } from "../src/api/ai-sdk/google-thinking.ts";
+import { resolveGoogleSimpleThinking } from "../src/api/ai-sdk/google-options.ts";
 import { getSupportedThinkingLevels } from "../src/models/thinking.ts";
 import { getBuiltinModels } from "../src/providers/all.ts";
 import type { Api, Model } from "../src/types.ts";
@@ -25,7 +25,7 @@ describe("family reasoning contracts", () => {
 			for (const level of getSupportedThinkingLevels(model)) {
 				if (level === "off") continue;
 				expect(
-					() => toGoogleThinkingLevel(resolveGoogleThinkingLevel(model as Model<"google-generative-ai">, level)),
+					() => resolveGoogleSimpleThinking(model as Model<"google-generative-ai">, { reasoning: level }),
 					`${model.id} ${level}`,
 				).not.toThrow();
 			}

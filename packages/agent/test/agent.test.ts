@@ -9,7 +9,6 @@ import { getBuiltinModel } from "@octocodeai/octocode-ai/providers/all";
 import { Type } from "typebox";
 import { describe, expect, it } from "vitest";
 import {
-	Agent,
 	type AgentEvent,
 	type AgentTool,
 	type AgentToolUpdateCallback,
@@ -17,6 +16,7 @@ import {
 	type StreamFn,
 	setDefaultStreamFn,
 } from "../src/index.ts";
+import { makeAgent } from "./utils/agent-factory.ts";
 
 function createUserMessage(text: string): UserMessage {
 	return { role: "user", content: text, timestamp: Date.now() };
@@ -103,7 +103,7 @@ describe("Agent", () => {
 		});
 
 		try {
-			const agent = Reflect.construct(Agent, [{}]) as Agent;
+			const agent = makeAgent({} as never);
 			await agent.prompt("Hello");
 			expect(calls).toBe(1);
 		} finally {
@@ -112,7 +112,7 @@ describe("Agent", () => {
 	});
 
 	it("should create an agent instance with default state", () => {
-		const agent = new Agent({ streamFn: unusedStreamFunction });
+		const agent = makeAgent({ streamFn: unusedStreamFunction });
 
 		expect(agent.state).toBeDefined();
 		expect(agent.state.model).toBeDefined();
@@ -127,7 +127,7 @@ describe("Agent", () => {
 
 	it("should create an agent instance with custom initial state", () => {
 		const customModel = getBuiltinModel("openai", "gpt-4o-mini");
-		const agent = new Agent({
+		const agent = makeAgent({
 			streamFn: unusedStreamFunction,
 			initialState: {
 				systemPrompt: "You are a helpful assistant.",
@@ -144,11 +144,11 @@ describe("Agent", () => {
 
 	it("marks the placeholder it holds when no model was given, also for an explicit undefined", () => {
 		for (const initialState of [undefined, { model: undefined }]) {
-			const agent = new Agent({ streamFn: unusedStreamFunction, initialState });
+			const agent = makeAgent({ streamFn: unusedStreamFunction, initialState });
 			expect(isUnsetModel(agent.state.model)).toBe(true);
 		}
 		// A copy is a model someone chose, not the placeholder.
-		const agent = new Agent({ streamFn: unusedStreamFunction });
+		const agent = makeAgent({ streamFn: unusedStreamFunction });
 		expect(isUnsetModel({ ...agent.state.model })).toBe(false);
 	});
 
@@ -160,7 +160,7 @@ describe("Agent", () => {
 			parameters: Type.Object({}),
 			execute: async () => ({ content: [{ type: "text", text: "echo" }], details: {} }),
 		};
-		const agent = new Agent({
+		const agent = makeAgent({
 			initialState: { systemPrompt: "You are helpful.", tools: [tool] },
 			streamFn: unusedStreamFunction,
 		});
@@ -176,7 +176,7 @@ describe("Agent", () => {
 		const first = createTool("first");
 		const second = createTool("second");
 		const requests: string[][] = [];
-		const agent = new Agent({
+		const agent = makeAgent({
 			initialState: { systemPrompt: "You are helpful.", tools: [first] },
 			streamFn: (_model, context) => {
 				requests.push(
@@ -228,7 +228,7 @@ describe("Agent", () => {
 			parameters: Type.Object({}),
 			execute: async () => ({ content: [{ type: "text", text: "echo" }], details: {} }),
 		};
-		const agent = new Agent({
+		const agent = makeAgent({
 			initialState: { systemPrompt: "You are helpful." },
 			streamFn: (_model, context) => {
 				expect(context.messages.filter((message) => message.role === "system")).toHaveLength(2);
@@ -256,7 +256,7 @@ describe("Agent", () => {
 	});
 
 	it("rewrites pending tool declarations to match the executable set", async () => {
-		const agent = new Agent({
+		const agent = makeAgent({
 			initialState: { systemPrompt: "You are helpful.", tools: [createTool("first")] },
 			streamFn: () => {
 				const stream = createAssistantMessageEventStream();
@@ -298,7 +298,7 @@ describe("Agent", () => {
 			parameters: Type.Object({}),
 			execute: async () => ({ content: [{ type: "text", text: "echo" }], details: {} }),
 		};
-		const agent = new Agent({
+		const agent = makeAgent({
 			initialState: {
 				systemPrompt: "You are helpful.",
 				tools: [tool],
@@ -318,7 +318,7 @@ describe("Agent", () => {
 	});
 
 	it("should subscribe to events", () => {
-		const agent = new Agent({ streamFn: unusedStreamFunction });
+		const agent = makeAgent({ streamFn: unusedStreamFunction });
 
 		let eventCount = 0;
 		const unsubscribe = agent.subscribe((_event) => {
@@ -340,7 +340,7 @@ describe("Agent", () => {
 	});
 
 	it("emits full lifecycle events for thrown run failures", async () => {
-		const agent = new Agent({
+		const agent = makeAgent({
 			streamFn: () => {
 				throw new Error("provider exploded");
 			},
@@ -372,7 +372,7 @@ describe("Agent", () => {
 
 	it("should await async subscribers before prompt resolves", async () => {
 		const barrier = createDeferred();
-		const agent = new Agent({
+		const agent = makeAgent({
 			streamFn: () => {
 				const stream = createAssistantMessageEventStream();
 				queueMicrotask(() => {
@@ -410,7 +410,7 @@ describe("Agent", () => {
 
 	it("waitForIdle should wait for async subscribers", async () => {
 		const barrier = createDeferred();
-		const agent = new Agent({
+		const agent = makeAgent({
 			streamFn: () => {
 				const stream = createAssistantMessageEventStream();
 				queueMicrotask(() => {
@@ -445,7 +445,7 @@ describe("Agent", () => {
 
 	it("should pass the active abort signal to subscribers", async () => {
 		let receivedSignal: AbortSignal | undefined;
-		const agent = new Agent({
+		const agent = makeAgent({
 			streamFn: (_model, _context, options) => {
 				const stream = createAssistantMessageEventStream();
 				queueMicrotask(() => {
@@ -507,7 +507,7 @@ describe("Agent", () => {
 				};
 			},
 		};
-		const agent = new Agent({
+		const agent = makeAgent({
 			initialState: { tools: [tool] },
 			streamFn: () => {
 				const stream = createAssistantMessageEventStream();
@@ -582,7 +582,7 @@ describe("Agent", () => {
 				};
 			},
 		};
-		const agent = new Agent({
+		const agent = makeAgent({
 			initialState: { tools: [settledTool, slowTool] },
 			streamFn: () => {
 				const stream = createAssistantMessageEventStream();
@@ -645,7 +645,7 @@ describe("Agent", () => {
 				return { content: [{ type: "text", text: "stopped" }], details: {} };
 			},
 		};
-		const agent = new Agent({
+		const agent = makeAgent({
 			initialState: { tools: [fastTool, slowTool] },
 			streamFn: () => {
 				const stream = createAssistantMessageEventStream();
@@ -677,7 +677,7 @@ describe("Agent", () => {
 		const ends: AgentEvent[] = [];
 		const reported: string[] = [];
 		let secondListenerSawEnd = false;
-		const agent = new Agent({
+		const agent = makeAgent({
 			onListenerError: (message) => reported.push(message),
 			streamFn: () => {
 				const stream = createAssistantMessageEventStream();
@@ -702,7 +702,7 @@ describe("Agent", () => {
 	});
 
 	it("should update state with mutators", () => {
-		const agent = new Agent({ streamFn: unusedStreamFunction });
+		const agent = makeAgent({ streamFn: unusedStreamFunction });
 
 		// Test setModel
 		const newModel = getBuiltinModel("google", "gemini-2.5-flash");
@@ -737,7 +737,7 @@ describe("Agent", () => {
 	});
 
 	it("should support steering message queue", async () => {
-		const agent = new Agent({ streamFn: unusedStreamFunction });
+		const agent = makeAgent({ streamFn: unusedStreamFunction });
 
 		const message = { role: "user" as const, content: "Steering message", timestamp: Date.now() };
 		agent.steer(message);
@@ -747,7 +747,7 @@ describe("Agent", () => {
 	});
 
 	it("drains follow-ups marked together as one, in a queue that otherwise takes one at a time", () => {
-		const agent = new Agent({ streamFn: unusedStreamFunction });
+		const agent = makeAgent({ streamFn: unusedStreamFunction });
 		const message = (content: string) => ({ role: "user" as const, content, timestamp: 1 });
 		const [first, second, own, third] = ["first", "second", "own", "third"].map(message);
 		agent.followUp(first, { together: true });
@@ -764,7 +764,7 @@ describe("Agent", () => {
 		expect(agent.peekQueuedMessages()).toEqual([third]);
 	});
 	it("should support follow-up message queue", async () => {
-		const agent = new Agent({ streamFn: unusedStreamFunction });
+		const agent = makeAgent({ streamFn: unusedStreamFunction });
 
 		const message = { role: "user" as const, content: "Follow-up message", timestamp: Date.now() };
 		agent.followUp(message);
@@ -774,7 +774,7 @@ describe("Agent", () => {
 	});
 
 	it("selectively edits pending messages without dropping interleaved or other-lane input", () => {
-		const agent = new Agent({ streamFn: unusedStreamFunction });
+		const agent = makeAgent({ streamFn: unusedStreamFunction });
 		agent.steeringMode = "all";
 		const first = { role: "user" as const, content: "first", timestamp: 1 };
 		const untouched = { role: "user" as const, content: "unrelated", timestamp: 2 };
@@ -797,7 +797,7 @@ describe("Agent", () => {
 	});
 
 	it("places a message into either queue at a chosen position", () => {
-		const agent = new Agent({ streamFn: unusedStreamFunction });
+		const agent = makeAgent({ streamFn: unusedStreamFunction });
 		agent.steeringMode = "all";
 		agent.followUpMode = "all";
 		const a = { role: "user" as const, content: "a", timestamp: 1 };
@@ -819,7 +819,7 @@ describe("Agent", () => {
 	});
 
 	it("should handle abort controller", () => {
-		const agent = new Agent({ streamFn: unusedStreamFunction });
+		const agent = makeAgent({ streamFn: unusedStreamFunction });
 
 		// Should not throw even if nothing is running
 		expect(() => agent.abort()).not.toThrow();
@@ -828,7 +828,7 @@ describe("Agent", () => {
 	it("should reject reset while processing without corrupting the transcript", async () => {
 		const streamStarted = createDeferred();
 		const releaseResponse = createDeferred();
-		const agent = new Agent({
+		const agent = makeAgent({
 			streamFn: () => {
 				const stream = createAssistantMessageEventStream();
 				queueMicrotask(async () => {
@@ -861,7 +861,7 @@ describe("Agent", () => {
 
 	it("should throw when prompt() called while streaming", async () => {
 		let abortSignal: AbortSignal | undefined;
-		const agent = new Agent({
+		const agent = makeAgent({
 			// Use a stream function that responds to abort
 			streamFn: (_model, _context, options) => {
 				abortSignal = options?.signal;
@@ -901,7 +901,7 @@ describe("Agent", () => {
 
 	it("should throw when continue() called while streaming", async () => {
 		let abortSignal: AbortSignal | undefined;
-		const agent = new Agent({
+		const agent = makeAgent({
 			streamFn: (_model, _context, options) => {
 				abortSignal = options?.signal;
 				const stream = createAssistantMessageEventStream();
@@ -936,7 +936,7 @@ describe("Agent", () => {
 	});
 
 	it("continue() should process queued follow-up messages after an assistant turn", async () => {
-		const agent = new Agent({
+		const agent = makeAgent({
 			streamFn: () => {
 				const stream = createAssistantMessageEventStream();
 				queueMicrotask(() => {
@@ -978,7 +978,7 @@ describe("Agent", () => {
 		{ mode: "all" as const, expectedRequests: 1 },
 	])("continue() keeps $mode steering semantics for assistant-tail fallback", async ({ mode, expectedRequests }) => {
 		const requests: string[][] = [];
-		const agent = new Agent({
+		const agent = makeAgent({
 			steeringMode: mode,
 			streamFn: (_model, context) => {
 				requests.push(
@@ -1023,7 +1023,7 @@ describe("Agent", () => {
 		};
 		const reported: string[] = [];
 		let requestCount = 0;
-		const agent = new Agent({
+		const agent = makeAgent({
 			initialState: { tools: [tool] },
 			onListenerError: (message) => reported.push(message),
 			streamFn: () => {
@@ -1061,7 +1061,7 @@ describe("Agent", () => {
 		};
 		let requestCount = 0;
 		let sawAbortSignal = false;
-		const agent = new Agent({
+		const agent = makeAgent({
 			initialState: { tools: [tool] },
 			prepareNextTurnWithContext: async (_context, signal) => {
 				sawAbortSignal = signal instanceof AbortSignal;
@@ -1103,7 +1103,7 @@ describe("Agent", () => {
 		let requestCount = 0;
 		let sawAbortSignal = false;
 		let callbackContextRoles: string[] = [];
-		const agent = new Agent({
+		const agent = makeAgent({
 			initialState: { tools: [tool] },
 			finishTurn: (context, signal) => {
 				sawAbortSignal = signal instanceof AbortSignal;
@@ -1139,7 +1139,7 @@ describe("Agent", () => {
 		{ name: "empty", messages: [] },
 		{ name: "system-only", messages: [{ role: "system" as const, content: "system only", timestamp: 1 }] },
 	])("rejects a queued continuation from $name context without draining queues", async ({ messages }) => {
-		const agent = new Agent({ initialState: { messages }, streamFn: unusedStreamFunction });
+		const agent = makeAgent({ initialState: { messages }, streamFn: unusedStreamFunction });
 		const steering = createUserMessage("steering");
 		const followUp = createUserMessage("follow-up");
 		agent.steer(steering);
@@ -1173,7 +1173,7 @@ describe("Agent", () => {
 		},
 	])("defers follow-up input on the first continuation request from a $name tail", async ({ messages }) => {
 		const requests: string[][] = [];
-		const agent = new Agent({
+		const agent = makeAgent({
 			initialState: { messages },
 			streamFn: (_model, context) => {
 				requests.push(
@@ -1200,7 +1200,7 @@ describe("Agent", () => {
 		{ mode: "all" as const, expectedRequests: 1 },
 	])("polls $mode steering at continuation startup", async ({ mode, expectedRequests }) => {
 		const requests: string[][] = [];
-		const agent = new Agent({
+		const agent = makeAgent({
 			initialState: { messages: [createUserMessage("existing")] },
 			steeringMode: mode,
 			streamFn: (_model, context) => {
@@ -1231,7 +1231,7 @@ describe("Agent", () => {
 
 	it("keeps steering ahead of follow-up from a non-assistant continuation tail", async () => {
 		const requests: string[][] = [];
-		const agent = new Agent({
+		const agent = makeAgent({
 			initialState: { messages: [createUserMessage("existing")] },
 			streamFn: (_model, context) => {
 				requests.push(
@@ -1260,7 +1260,7 @@ describe("Agent", () => {
 		async (stopReason) => {
 			const queuedDuringResponse = createUserMessage("steering");
 			const followUp = createUserMessage("follow-up");
-			const agent = new Agent({
+			const agent = makeAgent({
 				finishTurn: () => ({ action: "continue" }),
 				streamFn: () => {
 					const stream = createAssistantMessageEventStream();
@@ -1296,7 +1296,7 @@ describe("Agent", () => {
 	it("keeps queues when finishTurn ends the run", async () => {
 		const queuedDuringResponse = createUserMessage("steering");
 		const followUp = createUserMessage("follow-up");
-		const agent = new Agent({
+		const agent = makeAgent({
 			finishTurn: () => ({ action: "end" }),
 			streamFn: () => {
 				const stream = createAssistantMessageEventStream();
@@ -1319,7 +1319,7 @@ describe("Agent", () => {
 	});
 
 	it("previews the next selected queued messages without consuming them", () => {
-		const agent = new Agent({
+		const agent = makeAgent({
 			steeringMode: "one-at-a-time",
 			followUpMode: "all",
 			streamFn: () => createAssistantMessageEventStream(),
@@ -1339,7 +1339,7 @@ describe("Agent", () => {
 
 	it("forwards provider stream event observers through AgentOptions", async () => {
 		const providerEvents: unknown[] = [];
-		const agent = new Agent({
+		const agent = makeAgent({
 			onProviderStreamEvent: (data) => {
 				providerEvents.push(data);
 			},
@@ -1361,7 +1361,7 @@ describe("Agent", () => {
 
 	it("forwards sessionId to streamFunction options", async () => {
 		let receivedSessionId: string | undefined;
-		const agent = new Agent({
+		const agent = makeAgent({
 			sessionId: "session-abc",
 			streamFn: (_model, _context, options) => {
 				receivedSessionId = options?.sessionId;

@@ -55,3 +55,8 @@
 {"type":"terminal.appearance","appearance":"dark"}
 {"type":"terminal.appearance","appearance":"light","colors":{"background":"#fafafa"}}
 {"type":"resync","reason":"delta length mismatch"}
+{"type":"panel.key","id":"panel-1","data":"\u001b[A"}
+{"type":"panel.size","id":"panel-1","width":100,"height":30}
+{"type":"input.key","data":"\u001b"}
+{"type":"editor.change","text":"!git st","cursor":7}
+{"type":"editor.complete","id":"complete-1","text":"!git sta","cursor":8}

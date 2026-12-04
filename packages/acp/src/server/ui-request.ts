@@ -1,5 +1,5 @@
 import type { AgentContext } from "@agentclientprotocol/sdk";
-import type { AcpUiRequest, AcpUiResponse } from "../host.ts";
+import type { AcpUiRequest, AcpUiResponse } from "../host-types.ts";
 import { askClient } from "./ask.ts";
 import { reportFailure } from "./failure.ts";
 import { askPermission } from "./permission.ts";

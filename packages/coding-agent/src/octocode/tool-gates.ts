@@ -94,7 +94,7 @@ export function registerToolGates(
 		peerSessions,
 	}: ToolGatesOptions,
 ): void {
-	// The tool-call pipeline: `GATE_STEPS` in `permission/judge.ts` is its order (the first block wins); this function
+	// The tool-call pipeline: `gateSteps` in `permission/judge.ts` is its order (the first block wins); this function
 	// supplies each step's body. A refusal by an earlier step is audited here; the permission gate audits its own. A call's
 	// check time is shown live on the working line, then in the row (`timed` reads `recordCheck`).
 	const audited =

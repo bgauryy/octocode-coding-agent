@@ -273,7 +273,7 @@ describe("the bridge's dialogs", () => {
 		expect([first, second]).toMatchObject([{ timeout: 400 }, { timeout: 400 }]);
 		client.send({ type: "ui.hold", id: first.id });
 		// The second countdown started after the first: once it closed the second, the first would have closed already.
-		await client.wait((frame) => frame.type === "ui.dismiss" && frame.id === second.id);
+		await client.wait((frame) => frame.type === "ui.dismiss" && frame.id === second.id, 0);
 		expect(ofType(client, "ui.dismiss").some((frame) => frame.id === first.id)).toBe(false);
 		client.send({ type: "ui.response", response: { type: "extension_ui_response", id: first.id, confirmed: true } });
 		await ran;
@@ -322,7 +322,10 @@ describe("the bridge's dialogs", () => {
 			data: { kind: "report", title: "Side question", markdown: expect.stringContaining("Answering… (/btw --cancel") },
 		});
 		const { id } = response.ok ? (response.data as { id: string }) : { id: "" };
-		const update = await client.wait((frame) => frame.type === "report" && frame.id === id);
+		const update = await client.wait(
+			(frame) => frame.type === "report" && frame.id === id,
+			client.frames.indexOf(response),
+		);
 		expect(update).toMatchObject({ title: "Side question" });
 		expect((update as { markdown: string }).markdown).toContain("the side answer");
 		// The block was the client's before its first update.
@@ -335,9 +338,9 @@ describe("the bridge's dialogs", () => {
 		});
 		const diffId = diff.ok ? (diff.data as { id: string }).id : "";
 		expect(diffId).not.toBe(id);
-		expect(await client.wait((frame) => frame.type === "report" && frame.id === diffId)).toMatchObject({
-			title: "Repository diff",
-		});
+		expect(
+			await client.wait((frame) => frame.type === "report" && frame.id === diffId, client.frames.indexOf(diff)),
+		).toMatchObject({ title: "Repository diff" });
 		await finish(client, outcome);
 	}, 60_000);
 

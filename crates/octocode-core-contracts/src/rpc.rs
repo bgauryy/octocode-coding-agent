@@ -1,8 +1,8 @@
 //! JSON frames of the subagent pool: the commands the host sends the in-process addon (`NapiPoolHandle`) and the
 //! events it sends back (1..=256 parallel subagent runs).
 
-use crate::host::{HostCall, HostCancel, HostChunk, HostReply, ModelRef};
-use crate::messages::{AgentMessage, ModelEndpointConfig, TokenUsage, ToolDeclaration};
+use crate::host::{HostCall, HostCancel, HostChunk, HostReply, HostTurns, ModelRef, ToolChoice};
+use crate::messages::{ModelEndpointConfig, TokenUsage};
 use serde::{Deserialize, Serialize};
 
 /// Immutable capability lease evaluated at subagent start.
@@ -41,92 +41,148 @@ pub struct HostToolExecution {
     pub exposed: bool,
 }
 
-/// Request starting one concurrent subagent in the pool. The pool refuses a request with no `tools` or an empty
-/// `system_prompt`: the host assembles both for the child's real tool set.
+/// Request starting one run in the pool. Every run is host-backed: the host keeps its prompt, tools and messages, and
+/// the pool refuses a request without `host_turns`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StartRunRequest {
     pub run_id: String,
     pub lease: RunCapabilityLease,
-    pub system_prompt: String,
-    pub initial_messages: Vec<AgentMessage>,
-    /// How many leading `initial_messages` the session file already holds; the rest are written when the run starts.
-    /// Absent: all but the last, the task, which a resumed run adds to its file.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub history_messages: Option<usize>,
-    #[serde(default)]
-    pub tools: Vec<RunToolDeclaration>,
+    /// The model endpoint: a host-backed run only names the provider, the model and the cache settings in it (the host
+    /// sends every request).
     pub endpoint: ModelEndpointConfig,
-    /// Who sends the model request. `direct` (the default) streams over `endpoint`; `host` asks the `model.stream`
-    /// port, and `endpoint` then only names the provider, the model and the cache settings.
-    #[serde(default)]
-    pub model_transport: ModelTransportKind,
-    /// The model the `model.stream` port runs, as the host's model registry names it (`api` is the host's api id,
-    /// which can be one `endpoint.api` cannot spell). Absent: derived from `endpoint`.
+    /// The model the `model.stream` port runs for a host-backed run, as the host's model registry names it (`api` is
+    /// the host's api id, which can be one `endpoint.api` cannot spell). Absent: derived from `endpoint`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_model: Option<ModelRef>,
-    /// Thinking level passed to the `model.stream` port; absent: the model's default.
+    /// Thinking level passed to the `model.stream` port of a host-backed run; absent: the model's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking: Option<String>,
-    #[serde(default = "default_max_requests")]
-    pub max_requests: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub session_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub goal: Option<String>,
-    /// Context size at which the loop compacts; absent: the loop never compacts.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub auto_compact_tokens: Option<u64>,
     /// Present only when TS decided the run waits for its siblings' cache entry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prefix_stagger: Option<PrefixStaggerConfig>,
+    /// What the runtime needs to keep the run's cache ledger; absent: the ledger has no lifetime and no history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache: Option<CacheStartConfig>,
     /// Model-visible texts rendered by TS; absent fields fall back to short literals.
     #[serde(default)]
     pub texts: LoopTexts,
+    /// Present for a host-backed run (the main session): the host keeps the canonical messages and the runtime
+    /// sequences the run through the turn, tool, event and model ports.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_turns: Option<HostTurns>,
+    /// Which concurrency lane the run counts in; `subagent` when absent.
+    #[serde(default, skip_serializing_if = "RunLane::is_default")]
+    pub lane: RunLane,
 }
 
-/// Who runs a tool of a run.
+/// The concurrency lane of a run. The pool's limit (`subagents.maxPool`) bounds the `subagent` lane only: the main
+/// session's own run never takes a permit, so a main run that waits on the child it started cannot starve it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ToolRunner {
-    /// Rust runs the tool (its own read, search, file and bash tools) behind its own gate.
+#[serde(rename_all = "snake_case")]
+pub enum RunLane {
     #[default]
-    Native,
-    /// The host runs the tool through the `tool.execute` port, behind the host's own permission pipeline: Rust runs
-    /// no gate for it and calls no native tool of that name.
-    Host,
+    Subagent,
+    Main,
 }
 
-/// Who sends a run's model requests.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ModelTransportKind {
-    /// Rust builds and sends the request over `endpoint`.
-    #[default]
-    Direct,
-    /// The host streams the model through the `model.stream` port.
-    Host,
-}
-
-/// A tool declaration of a start request: the declaration the model sees, flat, plus who runs it. `runner` is not part
-/// of the declaration handed to a model.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct RunToolDeclaration {
-    #[serde(flatten)]
-    pub declaration: ToolDeclaration,
-    #[serde(default)]
-    pub runner: ToolRunner,
-}
-
-impl From<ToolDeclaration> for RunToolDeclaration {
-    fn from(declaration: ToolDeclaration) -> Self {
-        Self {
-            declaration,
-            runner: ToolRunner::Native,
-        }
+impl RunLane {
+    #[must_use]
+    pub const fn is_default(&self) -> bool {
+        matches!(self, Self::Subagent)
     }
+}
+
+/// Why a prefix the provider cached no longer matches what the next request sends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PrefixMove {
+    /// The next request goes to another provider or model.
+    Model,
+    /// The next request uses another cache key.
+    Key,
+    /// The history was compacted after the last request.
+    Compaction,
+}
+
+/// What the runtime saw of one agent's prompt cache: the last request and what its reply reported. TypeScript saves it
+/// with the child's record and hands it back to the pure rule (`cache_state`), so the rule has one owner.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CacheFacts {
+    pub provider: String,
+    pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_key: Option<String>,
+    /// Lifetime of the history entry the last request wrote; absent when the catalog names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lifetime_ms: Option<u64>,
+    /// When the last request was made (epoch milliseconds); 0 before the first reply.
+    pub request_at_ms: u64,
+    /// Prompt tokens of the last request: input, cache reads and cache writes.
+    pub prompt_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+    /// Replies recorded, across every run of the agent.
+    pub requests: u32,
+    /// Whether any reply reported cache activity (a read or a write).
+    pub reported_cache: bool,
+    /// A change after the last request that moves the cached prefix.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix_moved: Option<PrefixMove>,
+}
+
+/// What a start request gives the run's cache ledger.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CacheStartConfig {
+    /// Lifetime of the history entry this run's requests write (from the catalog); absent: unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lifetime_ms: Option<u64>,
+    /// The facts the agent's earlier run saved: a resumed run continues the same ledger entry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prior: Option<CacheFacts>,
+}
+
+/// The state of an agent's prompt cache.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CacheStateKind {
+    Warm,
+    Cold,
+    Unknown,
+}
+
+/// Why a cache is cold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ColdCause {
+    /// Past 90% of the entry's lifetime since the last request.
+    Expired,
+    /// The last reply read and wrote no cache tokens.
+    NoCacheActivity,
+    ModelChanged,
+    KeyChanged,
+    Compacted,
+}
+
+/// The result of the cache rule for one agent at one time.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CacheState {
+    pub state: CacheStateKind,
+    /// When a warm cache turns cold (epoch milliseconds); only when `state` is `warm`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warm_until_ms: Option<u64>,
+    /// Milliseconds left until `warm_until_ms`; only when `state` is `warm`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remaining_ms: Option<u64>,
+    /// Prompt tokens of the last request: the prefix a follow-up would read warm or rewrite cold.
+    pub cached_prefix_tokens: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cold_cause: Option<ColdCause>,
 }
 
 /// Cache-prefix wait for a run: the lifetime of the entry it writes and how long a follower waits for a leader's.
@@ -141,19 +197,12 @@ pub struct PrefixStaggerConfig {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LoopTexts {
-    /// User note added when two requests remain.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub budget_wrap_up: Option<String>,
     /// Error result of a tool call cut off by the output limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub truncated_turn: Option<String>,
     /// Error result of a call to a tool the run does not have.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unknown_tool: Option<String>,
-}
-
-const fn default_max_requests() -> u32 {
-    160
 }
 
 /// Command sent from the host to the pool.
@@ -173,11 +222,19 @@ pub enum PoolCommand {
         user_stop: bool,
     },
     /// Queue a steering message for the active run; it reaches the model's next request.
-    /// A run that is unknown or already settled ignores it, as `CancelRun` does.
+    /// A run that is unknown or already settled ignores it, as `CancelRun` does. With `toolChoice: "none"` the message
+    /// is the run's last word: its next request and every later one declare no tool choice but `none` (the host's
+    /// final request at the hard request limit).
     Steer {
         #[serde(rename = "runId")]
         run_id: String,
         content: String,
+        #[serde(
+            rename = "toolChoice",
+            default,
+            skip_serializing_if = "Option::is_none"
+        )]
+        tool_choice: Option<ToolChoice>,
     },
     /// Queue a follow-up message for the active run; it starts another turn once the run would otherwise settle.
     FollowUp {
@@ -247,5 +304,8 @@ pub enum PoolEvent {
             skip_serializing_if = "Option::is_none"
         )]
         session_file: Option<String>,
+        /// The run's cache ledger entry, when it made a request or continued an earlier one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cache: Option<CacheFacts>,
     },
 }

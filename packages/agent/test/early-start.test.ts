@@ -8,7 +8,7 @@ import {
 } from "@octocodeai/octocode-ai";
 import { Type } from "typebox";
 import { describe, expect, it } from "vitest";
-import { agentLoop } from "../src/agent-loop.ts";
+import { agentLoop } from "./utils/agent-factory.ts";
 import type { AgentEvent, AgentLoopConfig, AgentMessage, AgentTool, EarlyToolStart } from "../src/types.ts";
 
 const usage = {
@@ -298,6 +298,29 @@ describe("early tool starts while the assistant message streams", () => {
 			["call-b", false],
 		]);
 	});
+
+	// The in-memory double of the runtime (`AGENT_IMPL=runtime`) does not chain early checks as the real one does.
+	it.skipIf(process.env.AGENT_IMPL === "runtime")(
+		"defers queued early checks after an earlier early check that needs time defers",
+		async () => {
+			const log: string[] = [];
+			const checks: string[] = [];
+			await run([call("a"), call("b"), { type: "text", text: "t" }], "toolUse", [tool("read", log)], log, always, {
+				beforeToolCall: async ({ toolCall, early }) => {
+					checks.push(`${toolCall.id}:${early ? "early" : "normal"}`);
+					// The first early check waits (a user to ask) and then withdraws; the call behind it never gets its own.
+					if (early && toolCall.id === "call-a") {
+						await sleep(30);
+						return { defer: true };
+					}
+					return undefined;
+				},
+			});
+			expect(checks.filter((check) => check.endsWith(":early"))).toEqual(["call-a:early"]);
+			expect(checks.filter((check) => check.endsWith(":normal")).sort()).toEqual(["call-a:normal", "call-b:normal"]);
+			expect(log.filter((line) => line.startsWith("start:")).sort()).toEqual(["start:a", "start:b"]);
+		},
+	);
 });
 
 /** Net count of `abort` listeners on a signal: what the loop added and did not remove. */

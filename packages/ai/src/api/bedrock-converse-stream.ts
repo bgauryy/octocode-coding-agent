@@ -1,18 +1,10 @@
 import type { SimpleStreamOptions, StreamFunction } from "../types.ts";
 import { streamSdk } from "./ai-sdk/stream.ts";
 import { bedrockSdkMapping } from "./ai-sdk/bedrock-map.ts";
+import { streamWithPlanner } from "./ai-sdk/planner-failure.ts";
 import { lazyApi } from "./lazy.ts";
-import {
-	adjustMaxTokensForThinking,
-	buildBaseOptions,
-	requestedReasoningEffort,
-	clampMaxTokensToContext,
-	clampReasoning,
-	thinkingBudgetForLevel,
-	thinkingBudgetReduction,
-} from "./simple-options.ts";
-import { fitClaudeThinkingBudget } from "./anthropic-messages/thinking-budget.ts";
-import { isAnthropicClaudeModel, supportsAdaptiveThinking } from "./bedrock-converse-stream/model-match.ts";
+import { buildBaseOptions } from "./simple-options.ts";
+import { applyBedrockThinkingPlan, planBedrockThinking } from "./bedrock-converse-stream/thinking-plan.ts";
 import type { BedrockOptions } from "./bedrock-converse-stream/types.ts";
 export type { BedrockOptions, BedrockThinkingDisplay } from "./bedrock-converse-stream/types.ts";
 
@@ -22,37 +14,15 @@ export const stream: StreamFunction<"bedrock-converse-stream", BedrockOptions> =
 		streamSimple,
 	})).stream(model, context, options);
 
-export const streamSimple: StreamFunction<"bedrock-converse-stream", SimpleStreamOptions> = (
-	model,
-	context,
-	options,
-) => {
-	const base = {
-		...buildBaseOptions(model, context, options, undefined),
-		toolChoice: options?.toolChoice,
-	} satisfies BedrockOptions;
-	if (!options?.reasoning) return stream(model, context, { ...base, reasoning: undefined });
-	if (!isAnthropicClaudeModel(model))
-		return stream(model, context, { ...base, reasoning: requestedReasoningEffort(model, options) });
-	if (supportsAdaptiveThinking(model.id, model.name))
-		return stream(model, context, { ...base, reasoning: options.reasoning, thinkingBudgets: options.thinkingBudgets });
-	const adjusted = adjustMaxTokensForThinking(
-		base.maxTokens,
-		model.maxTokens,
-		options.reasoning,
-		options.thinkingBudgets,
-	);
-	const maxTokens = clampMaxTokensToContext(model, context, adjusted.maxTokens);
-	const thinkingBudget = fitClaudeThinkingBudget(adjusted.thinkingBudget, maxTokens);
-	const reduction = thinkingBudgetReduction(
-		fitClaudeThinkingBudget(thinkingBudgetForLevel(options.reasoning, options.thinkingBudgets), model.maxTokens),
-		thinkingBudget,
-	);
-	return stream(model, context, {
-		...base,
-		maxTokens,
-		reasoning: thinkingBudget === 0 ? undefined : options.reasoning,
-		thinkingBudgetReduction: reduction,
-		thinkingBudgets: { ...options.thinkingBudgets, [clampReasoning(options.reasoning)!]: thinkingBudget },
+export const streamSimple: StreamFunction<"bedrock-converse-stream", SimpleStreamOptions> = (model, context, options) =>
+	streamWithPlanner(model, options?.signal, () => {
+		const base = {
+			...buildBaseOptions(model, context, options, undefined),
+			toolChoice: options?.toolChoice,
+		} satisfies BedrockOptions;
+		return stream(
+			model,
+			context,
+			applyBedrockThinkingPlan(base, planBedrockThinking(model, context, options, base.maxTokens)),
+		);
 	});
-};

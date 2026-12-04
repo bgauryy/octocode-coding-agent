@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getLayeredCacheControl } from "../src/api/anthropic-messages/compat.ts";
+import { layeredCacheControl } from "./anthropic-layered-control.ts";
 import { getBuiltinModel } from "../src/providers/all.ts";
 import { capture, markers, transcript, user } from "./anthropic-cache-fixtures.ts";
 
@@ -12,23 +12,23 @@ const model = getBuiltinModel("anthropic", "claude-haiku-4-5");
 
 describe("Anthropic layered TTL cap", () => {
 	it("caps long history behind short instructions", () => {
-		expect(getLayeredCacheControl(model, { history: "long", instructions: "short" })).toEqual({
+		expect(layeredCacheControl(model, { history: "long", instructions: "short" })).toEqual({
 			instructions: { type: "ephemeral" },
 			history: { type: "ephemeral" },
 		});
 	});
 
 	it("keeps the requested TTLs when the order is valid", () => {
-		expect(getLayeredCacheControl(model, { history: "short", instructions: "long" })).toEqual({
+		expect(layeredCacheControl(model, { history: "short", instructions: "long" })).toEqual({
 			instructions: { type: "ephemeral", ttl: "1h" },
 			history: { type: "ephemeral" },
 		});
-		expect(getLayeredCacheControl(model, { history: "long", instructions: "long" })).toEqual({
+		expect(layeredCacheControl(model, { history: "long", instructions: "long" })).toEqual({
 			instructions: { type: "ephemeral", ttl: "1h" },
 			history: { type: "ephemeral", ttl: "1h" },
 		});
 		// Without instruction markers nothing precedes the history, so it keeps one hour.
-		expect(getLayeredCacheControl(model, { history: "long", instructions: "none" })).toEqual({
+		expect(layeredCacheControl(model, { history: "long", instructions: "none" })).toEqual({
 			instructions: undefined,
 			history: { type: "ephemeral", ttl: "1h" },
 		});

@@ -5,7 +5,8 @@ import {
 } from "@octocodeai/octocode-ai/compat";
 import { Type } from "typebox";
 import { describe, expect, it } from "vitest";
-import { Agent, type AgentTool, type StreamFn } from "../src/index.ts";
+import type { Agent, AgentTool, StreamFn } from "../src/index.ts";
+import { makeAgent } from "./utils/agent-factory.ts";
 
 function tool(name: string): AgentTool {
 	return {
@@ -49,7 +50,7 @@ const removals = (agent: Agent) =>
 describe("pending tool names", () => {
 	it("does not declare pending tools removed, and declares them removed once the host drops them", async () => {
 		const pending = new Set(["slow"]);
-		const agent = new Agent({
+		const agent = makeAgent({
 			initialState: { systemPrompt: "x", tools: [tool("fast"), tool("slow")] },
 			streamFn,
 			pendingToolNames: () => pending,
@@ -79,7 +80,7 @@ describe("pending tool names", () => {
 	});
 
 	it("keeps declaring other missing tools removed while some are pending", async () => {
-		const agent = new Agent({
+		const agent = makeAgent({
 			initialState: { systemPrompt: "x", tools: [tool("a"), tool("b"), tool("c")] },
 			streamFn,
 			pendingToolNames: () => new Set(["b"]),

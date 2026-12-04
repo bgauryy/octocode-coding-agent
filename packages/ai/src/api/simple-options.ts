@@ -1,4 +1,5 @@
-import { bedrockReplyBudget } from "../utils/bedrock-models.ts";
+import { isBedrockKimi31 } from "../utils/bedrock-models.ts";
+import { planOutputLimit } from "./ai-sdk/output-limit-plan.ts";
 import { cachesNothing } from "../utils/cache-profile-resolve.ts";
 import { clampThinkingLevel } from "../models/model-helpers.ts";
 import type {
@@ -8,7 +9,6 @@ import type {
 	SamplingParams,
 	SimpleStreamOptions,
 	StreamOptions,
-	ThinkingBudgetReduction,
 	ThinkingBudgets,
 	ThinkingLevel,
 	TranscriptContext,
@@ -29,7 +29,7 @@ export function clampMaxTokensToContext(model: Model<Api>, context: TranscriptCo
 	return Math.min(outputLimit, Math.max(MIN_MAX_TOKENS, available));
 }
 
-export function resolveSamplingParams(
+function resolveSamplingParams(
 	model: Model<Api>,
 	thinkingLevel: ModelThinkingLevel,
 	requestParams?: SamplingParams,
@@ -65,7 +65,10 @@ export function buildBaseOptions(
 		maxTokens: clampMaxTokensToContext(
 			model,
 			context,
-			bedrockReplyBudget(model, options?.maxTokens) ?? options?.maxTokens ?? model.maxTokens,
+			// Kimi on Bedrock burns quota on output: the planner sets its reply budget.
+			(isBedrockKimi31(model) ? planOutputLimit(model, options?.maxTokens).maxOutputTokens : undefined) ??
+				options?.maxTokens ??
+				model.maxTokens,
 		),
 		signal: options?.signal,
 		telemetry: options?.telemetry,
@@ -106,7 +109,7 @@ const DEFAULT_THINKING_BUDGETS: ThinkingBudgets = {
 	high: 16384,
 };
 
-export function clampReasoning(effort: ThinkingLevel | undefined): Exclude<ThinkingLevel, "xhigh" | "max"> | undefined {
+function clampReasoning(effort: ThinkingLevel | undefined): Exclude<ThinkingLevel, "xhigh" | "max"> | undefined {
 	return effort === "xhigh" || effort === "max" ? "high" : effort;
 }
 
@@ -119,27 +122,4 @@ export function thinkingBudgetForLevel(reasoningLevel: ThinkingLevel, customBudg
 /** Cap a thinking budget so at least MIN_ANSWER_TOKENS remain under a shared response ceiling. */
 export function clampThinkingBudgetToAnswerRoom(thinkingBudget: number, ceiling: number): number {
 	return Math.min(thinkingBudget, Math.max(0, ceiling - MIN_ANSWER_TOKENS));
-}
-
-/** The reduction record for a request whose thinking budget shrank from `requested` to `sent`; undefined when it did not. */
-export function thinkingBudgetReduction(requested: number, sent: number): ThinkingBudgetReduction | undefined {
-	return sent < requested ? { requested, sent } : undefined;
-}
-
-export function adjustMaxTokensForThinking(
-	// Undefined means no explicit caller cap. Use the model cap and fit thinking inside it.
-	baseMaxTokens: number | undefined,
-	modelMaxTokens: number,
-	reasoningLevel: ThinkingLevel,
-	customBudgets?: ThinkingBudgets,
-): { maxTokens: number; thinkingBudget: number } {
-	let thinkingBudget = thinkingBudgetForLevel(reasoningLevel, customBudgets);
-	const maxTokens =
-		baseMaxTokens === undefined ? modelMaxTokens : Math.min(baseMaxTokens + thinkingBudget, modelMaxTokens);
-
-	if (maxTokens <= thinkingBudget) {
-		thinkingBudget = clampThinkingBudgetToAnswerRoom(thinkingBudget, maxTokens);
-	}
-
-	return { maxTokens, thinkingBudget };
 }

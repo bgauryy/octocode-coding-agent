@@ -1059,7 +1059,7 @@ impl InputLayer {
             request_id: request_id.to_string(),
             title: input.title.clone(),
             // The Node dialog ignores `placeholder`.
-            input: RefCell::new(LineInput::new("> ")),
+            input: RefCell::new(LineInput::new("> ").secret(input.secret)),
             countdown: input
                 .timeout
                 .filter(|ms| *ms > 0)
@@ -1811,6 +1811,23 @@ mod tests {
             .tick(start + Duration::from_secs(10), &rig.store);
         rig.apply(actions);
         assert_eq!(rig.responses()[0].answer, UiAnswer::Cancelled(true));
+    }
+
+    #[test]
+    fn a_secret_input_draws_stars_and_answers_the_typed_text() {
+        let mut rig = Rig::new(80, 24);
+        rig.request(json!({ "id": "k1", "method": "input", "title": "API key", "secret": true }));
+        rig.draw();
+        rig.type_text("sk-abc");
+        rig.draw();
+        let screen = rig.screen();
+        assert!(screen.contains("******"), "{screen}");
+        assert!(!screen.contains("sk-abc"), "{screen}");
+        rig.key(KeyCode::Enter);
+        assert_eq!(
+            rig.responses()[0].answer,
+            UiAnswer::Value("sk-abc".to_string())
+        );
     }
 
     #[test]

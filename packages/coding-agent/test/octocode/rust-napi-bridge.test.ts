@@ -81,36 +81,31 @@ describe.runIf(Boolean(addon))("rust napi addon in-process", () => {
 		expect(pool.sendCommand(JSON.stringify({ type: "shutdown" }))).toBe(false);
 	});
 
-	it("NapiPoolHandle refuses a start request that has no tools or no prompt, before any model request", () => {
+	it("NapiPoolHandle refuses a start request without host turns, before any model request", () => {
 		const pool = new (addon?.NapiPoolHandle ?? Object)(2, 1) as NonNullable<
 			typeof addon
 		>["NapiPoolHandle"]["prototype"];
-		const start = (runId: string, tools: unknown[], systemPrompt: string) =>
+		const start = (runId: string, model: string) =>
 			pool.sendCommand(
 				JSON.stringify({
 					type: "start_run",
 					run: {
 						runId,
 						lease: { runId, agentId: "a", cwd: dir, hooks: "off" },
-						systemPrompt,
-						initialMessages: [{ role: "user", content: "go" }],
-						tools,
 						// Nothing listens here: a run that got past the refusal would fail to connect, not settle as refused.
-						endpoint: { api: "anthropic-messages", url: "http://127.0.0.1:9/v1/messages", model: "m", provider: "p" },
-						maxRequests: 3,
+						endpoint: { api: "anthropic-messages", url: "http://127.0.0.1:9/v1/messages", model, provider: "p" },
 					},
 				}),
 			);
-		const tool = { name: "read", description: "d", parameters: { type: "object" }, runner: "host" };
-		expect(start("no-tools", [], "prompt")).toBe(true);
-		expect(start("no-prompt", [tool], "  ")).toBe(true);
+		expect(start("first", "m")).toBe(true);
+		expect(start("second", "n")).toBe(true);
 		const settled = pool
 			.drainEvents()
 			.map((e: string) => JSON.parse(e))
 			.filter((e: { type: string }) => e.type === "run_settled");
-		expect(settled.map((e: { runId: string }) => e.runId)).toEqual(["no-tools", "no-prompt"]);
+		expect(settled.map((e: { runId: string }) => e.runId)).toEqual(["first", "second"]);
 		for (const event of settled) {
-			expect(event.error).toMatch(/started without/);
+			expect(event.error).toMatch(/refused/);
 			expect(event.requests).toBe(0);
 			expect(event.cancelled).toBe(false);
 		}

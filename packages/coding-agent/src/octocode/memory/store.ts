@@ -28,7 +28,7 @@ import {
 import { extractTextFileAnchors, mergeAnchors } from "./anchors.ts";
 import { type Memory, type MemoryHit, type MemoryInput, refuseMemorySecrets, toMemory } from "./record.ts";
 import { canonicalSources, readableSources } from "./sources.ts";
-import { searchMemories, searchMemoryPage } from "./search.ts";
+import { documentFrequencies, searchMemories, searchMemoryPage } from "./search.ts";
 export { MemoryError, noMemory } from "./errors.ts";
 export { describeMemory, memoryAge, memoryGetCall, memoryLine, memoryTags, memoryToolLine } from "./format.ts";
 export {
@@ -133,6 +133,11 @@ export class MemoryStore {
 			now,
 			...(anchorQuery !== undefined ? { anchorQuery } : {}),
 		});
+	}
+
+	/** How many notes of `scope` contain each of `words`, one query (`search.ts`): what recall weighs a word's specificity by. */
+	documentFrequencies(words: readonly string[], scope: ScopeFilter = "all"): Map<string, number> {
+		return documentFrequencies(this.agentDb, this.context, words, scope);
 	}
 
 	/** The `memory` tool pages ranked matches from the existing full-text index; absent FTS uses its bounded scan. */

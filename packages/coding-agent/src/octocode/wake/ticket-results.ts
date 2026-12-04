@@ -6,7 +6,7 @@ import { type AgentDb, dbStamp, isBusy, withoutWaiting } from "../../../../db/sr
 import { EventSubscribers } from "../events/subscribers.ts";
 import { Tickets } from "../events/tickets.ts";
 import type { AgentEvent, PayloadEvent } from "../events/topics.ts";
-import { teamWorkspace } from "../team/store/workspace.ts";
+import { sessionWorkspace } from "../shared/home/workspace.ts";
 import type { WakeGate } from "./gate.ts";
 
 /**
@@ -147,7 +147,7 @@ export function installTicketResults(api: FeatureSetup, gate: WakeGate): void {
 	let running: TicketResults | undefined;
 	api.bus.on("session_start", async (_event, ctx) => {
 		await running?.close();
-		const { agent, workspace } = await workspaceDbWhenReady(teamWorkspace(ctx.cwd));
+		const { agent, workspace } = await workspaceDbWhenReady(sessionWorkspace(ctx.cwd));
 		running = new TicketResults(agent, {
 			workspaceId: workspace.id,
 			sessionId: ctx.sessionManager.getSessionId(),

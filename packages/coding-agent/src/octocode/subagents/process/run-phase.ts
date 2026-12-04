@@ -46,7 +46,7 @@ export interface ChildRun {
 /**
  * Where a run is:
  * - `booting`: spawned, the task held back until `ready`;
- * - `prompted`: the task was sent and the child works on it (an interrupt or the outcome ask may start another run);
+ * - `prompted`: the task was sent and the child works on it;
  * - `leaving`: the child settled and its input is closed; with a report it has `SETTLED_EXIT_MS` to exit;
  * - `concluded`: the run settled once; every timer is cleared and nothing else may change it.
  * A stop of the process tree is not a phase: an abort, a late leave or a group the child left behind can start it in any
@@ -62,7 +62,6 @@ export class RunPhase {
 	/** The child settled with its report, was told to leave, and was stopped when it did not exit in time. */
 	#leftLate = false;
 	#exitDeadline: NodeJS.Timeout | undefined;
-	#followUp: NodeJS.Timeout | undefined;
 	#exitGrace: NodeJS.Timeout | undefined;
 	/** Other cleanup the run waits for before it concludes (the shell groups a crashed child left). */
 	readonly #cleanups: Promise<unknown>[] = [];
@@ -118,16 +117,6 @@ export class RunPhase {
 		this.#exitDeadline.unref();
 	}
 
-	/** Waits `ms` after an aborted settle nobody here asked for, then runs `then` (replacing any earlier wait). */
-	followUp(ms: number, then: () => void): void {
-		clearTimeout(this.#followUp);
-		this.#followUp = setTimeout(then, ms);
-	}
-
-	cancelFollowUp(): void {
-		clearTimeout(this.#followUp);
-	}
-
 	/** The child exited; the run settles after `ms` if its pipes stay open. */
 	exited(ms: number, settle: () => void): void {
 		if (this.concluded) return;
@@ -140,7 +129,6 @@ export class RunPhase {
 		this.#name = "concluded";
 		clearTimeout(this.#exitGrace);
 		clearTimeout(this.#exitDeadline);
-		clearTimeout(this.#followUp);
 		return true;
 	}
 }

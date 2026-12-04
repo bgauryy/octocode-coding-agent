@@ -12,7 +12,7 @@ import {
 	type RequestPermissionResponse,
 	type SessionNotification,
 } from "@agentclientprotocol/sdk";
-import type { AcpClientHost } from "../host.ts";
+import type { AcpClientHost } from "../host-types.ts";
 import type { ExternalBackend, ExternalReply } from "@octocodeai/octocode-contracts/external";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { withAuthentication } from "./auth.ts";

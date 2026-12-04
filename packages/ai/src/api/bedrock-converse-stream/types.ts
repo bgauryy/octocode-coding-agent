@@ -39,7 +39,5 @@ export interface BedrockOptions extends StreamOptions {
 	bearerToken?: string;
 }
 
-export const THINKING_BINDING_CONTROLS_BETA = "thinking-binding-controls-2026-08-01";
-
 /** Matches the placeholder the Anthropic API path uses for redacted thinking. */
 export const REDACTED_THINKING_PLACEHOLDER = "[Reasoning redacted]";

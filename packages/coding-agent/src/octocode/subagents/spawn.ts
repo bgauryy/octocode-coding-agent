@@ -114,16 +114,7 @@ export async function spawnAgent(
 	const unhold = holdItem(runs, linked, id);
 	const place = chained ? runs.chain!.reserve(linked?.ref, after) : undefined;
 	const slotLane = runs.slots.lane(
-		!runner &&
-			defaultSubagentRouter().willDispatchToPool(plan.profile, {
-				isolate: Boolean(params.isolate || resumed?.worktree),
-				hooks: params.hooks ?? resumed?.child.hooks,
-				apps: params.apps,
-				taskServers,
-				parentId: joined.parentId,
-				parentWaits: params.background !== true,
-				relay: ctx.hasUI,
-			}),
+		!runner && defaultSubagentRouter().willDispatchToPool(plan.profile, { apps: params.apps, relay: ctx.hasUI }),
 	);
 	const slot = { held: false, lane: slotLane };
 	const held = startGate.holds(plan.route);

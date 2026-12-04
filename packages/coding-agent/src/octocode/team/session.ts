@@ -1,4 +1,5 @@
 import type { FeatureContext } from "../../core/features/index.ts";
+import { unlessSessionReplaced } from "./session/ended.ts";
 import { interactive } from "../shared/interactive.ts";
 import { renderPrompt } from "../../core/prompt-template.ts";
 import { storedText } from "@octocodeai/octocode-common/sanitize";
@@ -135,12 +136,13 @@ export class Team extends TeamState {
 	 * a refused removal still rejects, but leaves nothing stale (the row ages out). Another process's write lock delays
 	 * the removal on a timer, never on this thread.
 	 */
-	leave(reason?: EndReason, settled = false): Promise<void> {
+	leave(reason?: EndReason, settled = false, sessionGone = false): Promise<void> {
 		this.peers.unbind();
 		const me = this.me;
 		this.me = undefined;
 		this.inRun = false;
-		this.shownName.set(undefined);
+		// A disposed session's terminal is not ours to repaint: the title painter reads the session's stale context.
+		if (!sessionGone) this.shownName.set(undefined);
 		this.ticker.sync();
 		this.held.clear();
 		const db = this.database.current;
@@ -154,10 +156,10 @@ export class Team extends TeamState {
 	}
 
 	/** Leave and let go of the database (session end; the process connection stays open for the next session). */
-	stop(): Promise<void> {
+	stop(sessionGone = false): Promise<void> {
 		let leaving = Promise.resolve();
 		try {
-			leaving = this.leave();
+			leaving = this.leave(undefined, false, sessionGone);
 		} finally {
 			this.stopParentWatch?.();
 			this.stopParentWatch = undefined;
@@ -173,6 +175,12 @@ export class Team extends TeamState {
 			this.ctx = undefined;
 		}
 		return leaving;
+	}
+
+	protected abandon(): void {
+		this.stop(true).catch(() => {
+			/* the row stays (locked or closed database) and ages out; stop() cleared the state */
+		});
 	}
 
 	/** Call `listener` on every tick with a fresh `view` (shared ticker and cache; watchers never read the database). */
@@ -362,7 +370,7 @@ export class Team extends TeamState {
 	/** Hands waiting mail to Octocode: every second from the ticker, and at the end of a turn that ran tools (`tools.ts`, `stepEnded`). */
 	deliverMail(stepEnded = false): void {
 		this.delivery.deliver(this.database.current, stepEnded);
-		this.syncPeerSession(false);
+		unlessSessionReplaced(() => this.syncPeerSession(false));
 		// The idle-agent rule (`session/idle.ts`) rides this beat and reads its timestamps once a minute.
 		this.idle.check();
 	}

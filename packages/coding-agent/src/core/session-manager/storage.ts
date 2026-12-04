@@ -1,14 +1,4 @@
-import {
-	closeSync,
-	existsSync,
-	fsyncSync,
-	mkdirSync,
-	openSync,
-	readdirSync,
-	readSync,
-	statSync,
-	writeFileSync,
-} from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { transcripts } from "../../../../db/src/api.ts";
@@ -27,6 +17,7 @@ import {
 } from "./entries.ts";
 import { decodeSessionRecords, encodeSessionLines, type SessionCodec } from "./codec.ts";
 import { loadSessionFile, loadSessionFileAsync } from "./file-reader.ts";
+import { createSessionFile } from "./session-io.ts";
 export { loadSessionFile } from "./file-reader.ts";
 import type { FileEntry, NewSessionOptions, SessionHeader } from "./types.ts";
 
@@ -183,15 +174,7 @@ export function writeNewSessionFile(
 	fileEntries: readonly FileEntry[],
 ): { lines: string[]; codec: SessionCodec } {
 	const encoded = encodeSessionLines(fileEntries);
-	const fd = openSync(sessionFile, "wx", 0o600);
-	try {
-		for (const line of encoded.lines) {
-			writeFileSync(fd, `${line}\n`);
-		}
-		fsyncSync(fd);
-	} finally {
-		closeSync(fd);
-	}
+	createSessionFile(sessionFile, encoded.lines.map((line) => `${line}\n`).join(""));
 	return encoded;
 }
 

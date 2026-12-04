@@ -86,6 +86,28 @@ export function searchMemories(
 		.slice(0, limit);
 }
 
+/**
+ * For each of `words` (lower-case letters and digits), how many notes `scope` sees contain it. One statement with FTS5; a
+ * scan of the newest `LIKE_SCAN_LIMIT` notes without it.
+ */
+export function documentFrequencies(
+	agentDb: AgentDb,
+	context: memories.MemoryContext,
+	words: readonly string[],
+	scope: ScopeFilter,
+): Map<string, number> {
+	if (words.length === 0) return new Map();
+	if (agentDb.fts) {
+		const counts = memories.documentFrequencies(agentDb.db, context, words, scope);
+		return new Map(words.map((word, i) => [word, counts[i] ?? 0]));
+	}
+	const docs = memories.newest(agentDb.db, context, scope, LIKE_SCAN_LIMIT).map((row) => {
+		const memory = toMemory(row);
+		return new Set(terms(`${memory.title} ${memory.keywords} ${memory.body}`).map(stem));
+	});
+	return new Map(words.map((word) => [word, docs.filter((doc) => doc.has(stem(word))).length]));
+}
+
 /** One page of ranked matches from the full-text index for the `memory` tool; undefined when the database has none. */
 export function searchMemoryPage(
 	agentDb: AgentDb,

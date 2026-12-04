@@ -1,0 +1,1 @@
+{"family":"isolated-shell","tool":"bash","input":{"command":"touch ../main/a.ts"},"facts":{"cwd":"/work/wt","home":"/home/me","mainTree":"/work/main","mainSpelled":"/work/main","scratch":"/work/main/.octocode/agent/temp/agents/a-1","envNames":["HOME","PATH"],"cdPath":false}}

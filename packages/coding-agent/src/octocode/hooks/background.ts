@@ -1,3 +1,4 @@
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import type { FeatureSetup } from "../../core/features/index.ts";
 import { parseJson } from "../shared/util.ts";
 import { visibleControls } from "@octocodeai/octocode-common/sanitize";
@@ -107,10 +108,10 @@ export function registerBackgroundHooks(api: FeatureSetup) {
 			: undefined;
 	});
 	// Sending may await an entire new turn; cleanup must not await that turn through the job that asked.
-	const sendRewake = (reason: string) => {
-		void Promise.resolve(
-			sendHookFeedback(api, "octocode-hook-context", capContext(`Background hook feedback:\n${reason}`)),
-		).catch(() => undefined);
+	const sendRewake = (reason: string, warn: (message: string) => void) => {
+		void Promise.resolve()
+			.then(() => sendHookFeedback(api, "octocode-hook-context", capContext(`Background hook feedback:\n${reason}`)))
+			.catch((error: unknown) => warn(`Background hook feedback was not delivered: ${errorMessage(error)}`));
 	};
 	return {
 		reset,
@@ -160,7 +161,7 @@ export function registerBackgroundHooks(api: FeatureSetup) {
 							}
 							consecutiveRewakes++;
 							runRewakes++;
-							sendRewake(reason);
+							sendRewake(reason, warn);
 							return;
 						}
 						if (hook.asyncRewake && result.code === 0) consecutiveRewakes = 0;

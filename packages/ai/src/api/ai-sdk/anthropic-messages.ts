@@ -10,6 +10,7 @@ import { getAnthropicCompat } from "../anthropic-messages/compat.ts";
 import { isAnthropicEffort, type AnthropicOptions } from "../anthropic-messages/types.ts";
 import { anthropicToolSchema } from "./anthropic-map.ts";
 import { documentPart } from "./document-part.ts";
+import { planAnthropicRequest, type AnthropicRequestPlan } from "./anthropic-thinking-plan.ts";
 
 export function anthropicSdkMessages(
 	model: Model<"anthropic-messages">,
@@ -17,16 +18,13 @@ export function anthropicSdkMessages(
 	options: AnthropicOptions,
 	inlineTools: boolean,
 	disablePreferredStrictTools = false,
+	request: AnthropicRequestPlan = planAnthropicRequest(model, options),
 ): ModelMessage[] {
 	const compat = getAnthropicCompat(model);
 	const initial = getInitialSystemMessage(context.messages);
 	const messages: ModelMessage[] = [];
 	const pending: ModelMessage[] = [];
-	const betweenTools =
-		model.reasoning && options.thinkingEnabled === false && model.compat?.offThinkingType === "between_tools";
-	const disabled =
-		model.reasoning && options.thinkingEnabled === false && model.thinkingLevelMap?.off !== null && !betweenTools;
-	const managed = model.compat?.supportsMidConvoEffort === true && !disabled && !betweenTools;
+	const { managed } = request;
 	const definition = (declared: Tool) => {
 		const { schema, strict } = anthropicToolSchema(declared, compat.supportsStrictTools, disablePreferredStrictTools);
 		return {

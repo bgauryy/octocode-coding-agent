@@ -7,11 +7,14 @@ import { takesCallReason } from "../native-tools.ts";
 import type { PermissionRequest } from "../request.ts";
 import { SHELL_TOOLS, simpleCommand } from "../shell.ts";
 import { canonicalPath } from "@octocodeai/octocode-common/canonical-path";
-import { catastrophicCommand } from "../shell/destructive.ts";
 import { activeCommandSandbox } from "../../../utils/command-sandbox.ts";
+import { shellDetail, shellMode } from "../shell-mode.ts";
 
-/** Whether `command` is a shell command a destructive pattern matches, relative targets resolved against `cwd`: a `shell.destructive` call, ask each time. */
-const destructive = (command: string, cwd: string): boolean => catastrophicCommand(command, cwd) !== undefined;
+/** Whether a destructive pattern matches `tool`'s command, relative targets resolved against `cwd`: a `shell.destructive` call, ask each time. Rust reads the command (`shell-mode`). */
+const destructive = (tool: string, input: Record<string, unknown>, cwd: string): boolean => {
+	const answer = shellMode({ toolName: tool, input }, cwd, "bypass");
+	return answer !== undefined && shellDetail(answer).destructive;
+};
 
 /** The call's arguments, whole: the user approves exactly what is shown. */
 export const args = (input: Record<string, unknown>): string => JSON.stringify(input);
@@ -71,7 +74,7 @@ function classOf(
 		if (input.sandbox === false && activeCommandSandbox())
 			return {
 				action: "shell.unsandboxed",
-				...(forceDestructive || destructive(command, cwd) ? { also: ["shell.destructive" as const] } : {}),
+				...(forceDestructive || destructive(tool, input, cwd) ? { also: ["shell.destructive" as const] } : {}),
 				title: "Run this command outside the sandbox?",
 				what: [command, `cwd: ${cwd}`],
 				grant: {
@@ -79,7 +82,7 @@ function classOf(
 					label: `\`${command}\` outside the sandbox in ${cwd}`,
 				},
 			};
-		if (forceDestructive || destructive(command, cwd))
+		if (forceDestructive || destructive(tool, input, cwd))
 			return { action: "shell.destructive", title: "Run this destructive command?", what: [command, `cwd: ${cwd}`] };
 		const grant = simple
 			? {

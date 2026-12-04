@@ -8,7 +8,7 @@ license.workspace = true
 repository.workspace = true
 autobins = false
 autotests = false
-description = "Full Rust agentic event loop (streaming, speculative earlyStart, steer/follow-up queues, compaction) and 1..=256 parallel subagent pool"
+description = "Rust agent loop sequencing host-backed runs (steps, tool scheduling, steer/follow-up queues, cancel) and the 1..=256 parallel run pool"
 
 [lib]
 doctest = false
@@ -16,10 +16,9 @@ doctest = false
 [dependencies]
 octocode-core-ai = { path = "../octocode-core-ai" }
 octocode-core-contracts = { path = "../octocode-core-contracts" }
-octocode-core-policy = { path = "../octocode-core-policy" }
-octocode-core-session = { path = "../octocode-core-session" }
 octocode-core-tools = { path = "../octocode-core-tools" }
-reqwest = { workspace = true }
+futures-util = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["io-std", "io-util", "macros", "rt", "sync", "time"] }
 uuid = { workspace = true }
@@ -27,7 +26,6 @@ uuid = { workspace = true }
 [dev-dependencies]
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
-wiremock = { workspace = true }
 
 [lints]
 workspace = true

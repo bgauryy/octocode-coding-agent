@@ -1,0 +1,216 @@
+//! Credential removal for session lines, matching `redactEntry` / `redactSecrets` of the TypeScript writer: every
+//! string of an entry has credential-looking spans and the credential values this process registered replaced by
+//! `[redacted]`. Patterns follow JavaScript semantics (ASCII `\b`, `\d`, `\w`; JavaScript's `\s`).
+
+use fancy_regex::{NoExpand, Regex, RegexBuilder};
+use serde_json::{Map, Value};
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
+
+const REPLACEMENT: &str = "[redacted]";
+/// Nesting below which redaction no longer recurses (the TypeScript writer would overflow its stack long before).
+const MAX_REDACT_DEPTH: usize = 4096;
+const BACKTRACK_LIMIT: usize = 5_000_000;
+
+const UNTOUCHED_KEYS: &[&str] = &["requestTrace", "systemMessage", "systemBase", "$ref"];
+
+/// JavaScript's `\s` as characters of a class.
+const WS: &str = r"\t\n\x0b\x0c\r \u{a0}\u{1680}\u{2000}-\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\u{feff}";
+/// JavaScript's `\b`: ASCII word boundary.
+const WB: &str = r"(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))";
+
+struct Pattern {
+    regex: Regex,
+    requires_digit: bool,
+}
+
+fn compile(pattern: &str) -> Regex {
+    RegexBuilder::new(pattern)
+        .backtrack_limit(BACKTRACK_LIMIT)
+        .build()
+        .unwrap_or_else(|error| unreachable!("secret pattern {pattern} is invalid: {error}"))
+}
+
+static PATTERNS: LazyLock<Vec<Pattern>> = LazyLock::new(|| {
+    let assignment = r#"(?<![A-Za-z0-9])(?:password|passwd|secret(?:[_-](?:access[_-])?key)?|api[_-]?key|token)["']?"#;
+    let plain = |pattern: String| Pattern {
+        regex: compile(&pattern),
+        requires_digit: false,
+    };
+    vec![
+        plain(r"-----BEGIN ([A-Z ]*PRIVATE KEY)-----[\s\S]*?(?:-----END \1-----|$)".to_owned()),
+        plain(format!("{WB}(?:AKIA|ASIA)[0-9A-Z]{{16}}{WB}")),
+        plain(format!(
+            "{WB}ghp_[A-Za-z0-9]{{30,}}|{WB}github_pat_[A-Za-z0-9_]{{30,}}|{WB}gh[ousr]_[A-Za-z0-9]{{30,}}"
+        )),
+        plain(format!("{WB}sk-(?:proj-|ant-)?[A-Za-z0-9_-]{{20,}}")),
+        plain(format!("{WB}xox[bpas]-[A-Za-z0-9-]{{10,}}")),
+        plain(format!(
+            r"{WB}eyJ[A-Za-z0-9_-]{{8,}}\.eyJ[A-Za-z0-9_-]{{8,}}\.[A-Za-z0-9_-]{{8,}}"
+        )),
+        plain(format!("{WB}[sr]k_(?:live|test)_[A-Za-z0-9]{{16,}}")),
+        plain(format!("{WB}AIza[0-9A-Za-z_-]{{35}}")),
+        plain(format!("{WB}npm_[A-Za-z0-9]{{36}}")),
+        plain(format!("{WB}glpat-[A-Za-z0-9_-]{{20,}}")),
+        plain(format!("{WB}gsk_[A-Za-z0-9]{{20,}}")),
+        plain(format!("{WB}hf_[A-Za-z0-9]{{20,}}")),
+        plain(format!(
+            r"(?i)(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{{0,31}}://[^{WS}:@/]+:[^{WS}@/${{}}<>]{{3,}}@"
+        )),
+        plain(format!(
+            r#"(?i)(?<=[?&])(?:[A-Za-z0-9_.-]*(?:key|secret|token|password|passwd|signature|credential|authorization)|sig|auth)=[^&{WS}"'<>#]{{2,}}"#
+        )),
+        Pattern {
+            regex: compile(&format!(
+                r#"(?i){assignment}[{WS}]*[:=][{WS}]*['"]?(?=[^{WS}'"(){{}}<>,;$]{{0,255}}[0-9])[^{WS}'"(){{}}<>,;$]{{8,}}"#
+            )),
+            requires_digit: true,
+        },
+        plain(format!(r"{WB}Bearer[{WS}]+[A-Za-z0-9._~+/-]{{20,}}")),
+    ]
+});
+
+struct Registered {
+    values: Vec<String>,
+    pattern: Option<Regex>,
+}
+
+static REGISTERED: Mutex<Registered> = Mutex::new(Registered {
+    values: Vec::new(),
+    pattern: None,
+});
+
+fn registered() -> MutexGuard<'static, Registered> {
+    REGISTERED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Replaces the credential values `redact_secrets` removes wherever they appear, in registration order.
+pub fn set_secret_values(values: Vec<String>) {
+    let mut held = registered();
+    if held.values == values {
+        return;
+    }
+    held.pattern = None;
+    held.values = values;
+}
+
+fn registered_pattern(held: &mut Registered) -> Option<Regex> {
+    if held.values.is_empty() {
+        return None;
+    }
+    if held.pattern.is_none() {
+        let mut forms: Vec<String> = Vec::new();
+        for value in &held.values {
+            let json = serde_json::to_string(value).unwrap_or_default();
+            for form in [value.clone(), json.trim_matches('"').to_owned()] {
+                if !forms.contains(&form) {
+                    forms.push(form);
+                }
+            }
+        }
+        forms.sort_by_key(|form| std::cmp::Reverse(crate::js_json::utf16_len(form)));
+        let escaped: Vec<String> = forms
+            .iter()
+            .map(|form| fancy_regex::escape(form).into_owned())
+            .collect();
+        held.pattern = Some(compile(&escaped.join("|")));
+    }
+    held.pattern.clone()
+}
+
+fn replace(regex: &Regex, text: &str) -> String {
+    // A pattern that gives up (backtrack limit) cannot say the text is clean: remove all of it.
+    match regex.is_match(text) {
+        Ok(false) => text.to_owned(),
+        Ok(true) => regex.replace_all(text, NoExpand(REPLACEMENT)).into_owned(),
+        Err(_) => REPLACEMENT.to_owned(),
+    }
+}
+
+/// `text` with credential-looking spans and registered credential values replaced by `[redacted]`.
+#[must_use]
+pub fn redact_secrets(text: &str) -> String {
+    let pattern = registered_pattern(&mut registered());
+    let mut out = pattern.map_or_else(|| text.to_owned(), |regex| replace(&regex, text));
+    for entry in PATTERNS.iter() {
+        if entry.requires_digit && !out.bytes().any(|byte| byte.is_ascii_digit()) {
+            continue;
+        }
+        out = replace(&entry.regex, &out);
+    }
+    out
+}
+
+fn is_signature_key(key: &str) -> bool {
+    key.to_ascii_lowercase().ends_with("signature")
+}
+
+fn redact_value(value: &Value, depth: usize) -> Value {
+    match value {
+        Value::String(text) => Value::String(redact_secrets(text)),
+        Value::Array(items) if depth < MAX_REDACT_DEPTH => Value::Array(
+            items
+                .iter()
+                .map(|item| redact_value(item, depth + 1))
+                .collect(),
+        ),
+        Value::Object(map) if depth < MAX_REDACT_DEPTH => {
+            if map.get("type").and_then(Value::as_str) == Some("image") {
+                value.clone()
+            } else {
+                Value::Object(redact_record(map, depth))
+            }
+        }
+        other => other.clone(),
+    }
+}
+
+fn redact_record(record: &Map<String, Value>, depth: usize) -> Map<String, Value> {
+    record
+        .iter()
+        .map(|(key, value)| {
+            let kept = UNTOUCHED_KEYS.contains(&key.as_str()) || is_signature_key(key);
+            let next = if kept {
+                value.clone()
+            } else {
+                redact_value(value, depth + 1)
+            };
+            (key.clone(), next)
+        })
+        .collect()
+}
+
+/// `entry` with credentials removed from its text; a system message entry is left as it is.
+#[must_use]
+pub fn redact_entry(entry: &Value) -> Value {
+    let Some(record) = entry.as_object() else {
+        return entry.clone();
+    };
+    let system = record.get("type").and_then(Value::as_str) == Some("message")
+        && record
+            .get("message")
+            .and_then(|message| message.get("role"))
+            .and_then(Value::as_str)
+            == Some("system");
+    if system {
+        return entry.clone();
+    }
+    Value::Object(redact_record(record, 0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn removes_credentials_and_keeps_exempt_fields() {
+        let entry = json!({
+            "type": "message",
+            "message": {"role": "user", "content": "key sk-ant-api03-abcdefghijklmnopqrstuvwx and password = hunter2hunter2"},
+            "thoughtSignature": "sk-ant-api03-abcdefghijklmnopqrstuvwx",
+        });
+        let out = redact_entry(&entry);
+        assert_eq!(out["message"]["content"], "key [redacted] and [redacted]");
+        assert_eq!(out["thoughtSignature"], entry["thoughtSignature"]);
+    }
+}

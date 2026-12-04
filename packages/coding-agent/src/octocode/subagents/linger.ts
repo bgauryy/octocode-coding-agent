@@ -4,8 +4,10 @@ import type { Permission } from "../permission/ask.ts";
 import { getMcpSessionHandoff } from "../../../../mcp/src/api.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { USER_SENDER } from "../shared/messages.ts";
+import { modelLookup } from "../shared/util.ts";
 import type { ResumeRequest } from "../team/session/send.ts";
 import type { ReportStatus } from "../native/prompts/report.ts";
+import { savedCacheText } from "./agent-cache.ts";
 import { followUpText } from "./follow-up.ts";
 import { type AgentRuns, claimRun, reachableSeconds, type Run, subagentLimitError } from "./claim.ts";
 import { joinTeamPatiently } from "./team-join.ts";
@@ -193,6 +195,17 @@ export class Lingering {
 		expire();
 	}
 
+	/** The runs whose follow-up window is open: where each one's conversation is saved, and when its window closes. */
+	windows(): { id: string; folder: string; until: number }[] {
+		return [...this.entries.values()].flatMap(({ run, until }) => {
+			try {
+				return [{ id: run.identity.id, folder: childSession(run.identity).dir, until }];
+			} catch {
+				return [];
+			}
+		});
+	}
+
 	/** The lingering run started for backlog item `ref` (`agent` `item`), if one still is reachable. */
 	onItem(ref: string): string | undefined {
 		for (const [id, entry] of this.entries) if (entry.run.identity.item === ref && Date.now() < entry.until) return id;
@@ -248,6 +261,8 @@ export class Lingering {
 				requests: spent?.requests ?? 0,
 				one: spent?.requests === 1,
 				cost: spent?.cost ?? "",
+				// What the runtime saw of its prompt cache when the run settled, so the coordinator can weigh continuing it.
+				cache: savedCacheText(run.identity, modelLookup(ctx)),
 			});
 			return `\n\n${note}`;
 		};

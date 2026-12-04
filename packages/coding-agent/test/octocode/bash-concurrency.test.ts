@@ -1,5 +1,14 @@
+import type { AgentTool } from "@octocodeai/octocode-agent-core";
+import {
+	type AssistantMessage,
+	createAssistantMessageEventStream,
+	type Message,
+	type Model,
+} from "@octocodeai/octocode-ai";
+import { createEmptyUsage } from "@octocodeai/octocode-ai/utils/assistant-message";
 import { beforeAll, describe, expect, it } from "vitest";
-import { resolveToolConcurrency, ToolSchedule } from "../../../agent/src/agent-loop/tool-schedule.ts";
+import { Agent } from "../helpers/runtime-agent.ts";
+import { resolveToolConcurrency } from "@octocodeai/octocode-agent-core";
 import { registerBashTool } from "../../src/octocode/native/tools/bash/tool.ts";
 import { BashJobs } from "../../src/octocode/files/bash-jobs.ts";
 import { bashConcurrency } from "../../src/octocode/files/bash/mutation.ts";
@@ -7,6 +16,19 @@ import { shellParserReady } from "../../src/octocode/permission/shell/mutation.t
 import { Subcommands } from "../../src/octocode/shared/commands.ts";
 import { fakeCtx, fakeHost } from "./fake-host.ts";
 import { tmp } from "./helpers.ts";
+
+const model = {
+	id: "mock",
+	name: "mock",
+	api: "openai-responses",
+	provider: "openai",
+	baseUrl: "https://example.invalid",
+	reasoning: false,
+	input: ["text"],
+	cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+	contextWindow: 8192,
+	maxTokens: 2048,
+} as Model<"openai-responses">;
 
 /** RFC 2026-11-11 core tools, step B5: a mutating bash command runs alone in its message; reads stay concurrent. */
 beforeAll(() => shellParserReady());
@@ -51,19 +73,46 @@ describe.runIf(process.platform !== "win32")("two bash calls of one message (V9)
 	const run = async (commands: string[]) => {
 		const { api, tools } = fakeHost();
 		registerBashTool(api, new Subcommands(), new BashJobs(tmp()), () => ({ backgroundAfterSeconds: 0 }));
-		const tool = tools.get("bash");
+		const bash = tools.get("bash");
 		const ctx = fakeCtx({ cwd: tmp() });
-		const schedule = new ToolSchedule();
 		const spans: Array<{ command: string; start: number; end: number }> = [];
-		await Promise.all(
-			commands.map((command, index) =>
-				schedule.add(resolveToolConcurrency(tool, { command }), async () => {
-					const start = Date.now();
-					await tool.execute(`t${index}`, { command }, undefined, undefined, ctx);
-					spans.push({ command, start, end: Date.now() });
-				}),
-			),
-		);
+		const tool: AgentTool = {
+			...bash,
+			concurrency: (args) => resolveToolConcurrency(bash, args),
+			execute: async (id, params, signal, update) => {
+				const start = Date.now();
+				const result = await bash.execute(id, params, signal, update, ctx);
+				spans.push({ command: (params as { command: string }).command, start, end: Date.now() });
+				return result;
+			},
+		};
+		let requests = 0;
+		const agent = new Agent({
+			initialState: { model, tools: [tool] },
+			convertToLlm: (messages) => messages.filter((message) => message.role !== "toolResult") as Message[],
+			streamFn: () => {
+				const output = createAssistantMessageEventStream();
+				const calls = commands.map((command, index) => ({
+					type: "toolCall" as const,
+					id: `t${index}`,
+					name: "bash",
+					arguments: { command, reason: "fixture" },
+				}));
+				const message: AssistantMessage = {
+					role: "assistant",
+					api: model.api,
+					provider: model.provider,
+					model: model.id,
+					usage: createEmptyUsage(),
+					timestamp: Date.now(),
+					stopReason: requests++ === 0 ? "toolUse" : "stop",
+					content: requests === 1 ? calls : [{ type: "text", text: "done" }],
+				};
+				queueMicrotask(() => output.push({ type: "done", reason: message.stopReason as "toolUse" | "stop", message }));
+				return output;
+			},
+		});
+		await agent.prompt("run them");
 		return spans.sort((a, b) => a.start - b.start);
 	};
 

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { isAnthropicTemperatureUnsupportedModel } from "../scripts/generate-models/anthropic.ts";
 import { stream, streamSimple } from "../src/api/anthropic-messages.ts";
-import { getAnthropicCompat, getLayeredCacheControl } from "../src/api/anthropic-messages/compat.ts";
+import { getAnthropicCompat } from "../src/api/anthropic-messages/compat.ts";
+import { layeredCacheControl } from "./anthropic-layered-control.ts";
 import { supportsAdaptiveThinking, supportsPromptCaching } from "../src/api/bedrock-converse-stream/model-match.ts";
 import { normalizeContext } from "../src/compat.ts";
 import { resolveModelCapabilities } from "../src/models/capabilities.ts";
@@ -30,7 +31,7 @@ describe("Anthropic models audit fixes", () => {
 			};
 
 			expect(getAnthropicCompat(wixClaude).supportsLongCacheRetention).toBe(true);
-			expect(getLayeredCacheControl(wixClaude, { instructions: "long", history: "long" })).toEqual({
+			expect(layeredCacheControl(wixClaude, { instructions: "long", history: "long" })).toEqual({
 				instructions: { type: "ephemeral", ttl: "1h" },
 				history: { type: "ephemeral", ttl: "1h" },
 			});
@@ -44,7 +45,7 @@ describe("Anthropic models audit fixes", () => {
 				compat: undefined,
 			};
 			expect(getAnthropicCompat(unverifiedSpread).supportsLongCacheRetention).toBe(false);
-			expect(getLayeredCacheControl(unverifiedSpread, { instructions: "long", history: "long" })).toEqual({
+			expect(layeredCacheControl(unverifiedSpread, { instructions: "long", history: "long" })).toEqual({
 				instructions: { type: "ephemeral" },
 				history: { type: "ephemeral" },
 			});

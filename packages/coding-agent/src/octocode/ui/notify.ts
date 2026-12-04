@@ -8,6 +8,7 @@ import {
 import { sanitizeTerminalText } from "@octocodeai/octocode-common/sanitize";
 import type { FeatureSetup, FeatureContext } from "../../core/features/index.ts";
 import { NOTIFY_ENV, NOTIFY_METHOD_ENV } from "@octocodeai/octocode-common/env";
+import { sessionEnded } from "../shared/session-ended.ts";
 import { promptTitle } from "../shared/locks.ts";
 import { agentNameOf } from "../shared/agent-name.ts";
 import { runningWorkOf } from "../shared/running-work.ts";
@@ -189,7 +190,11 @@ export function registerNotify(api: FeatureSetup, options: NotifyOptions = {}): 
 		{
 			// The session's light (a running child keeps it working, so the tab waits) refined by its own run.
 			state: () => title.state,
-			target: () => (terminal(ctx) ? { cwd: ctx.cwd, setTitle: (text) => ctx?.ui.setTitle(text) } : undefined),
+			target: () => {
+				// A session disposed with no shutdown event leaves this painter on the animation clock: it lets go of the tab.
+				if (ctx && sessionEnded(ctx)) ctx = undefined;
+				return terminal(ctx) ? { cwd: ctx.cwd, setTitle: (text) => ctx?.ui.setTitle(text) } : undefined;
+			},
 			description: () => api.session.getName()?.trim() || firstPrompt,
 			agents: () => work.agents() ?? work.background().length,
 		},

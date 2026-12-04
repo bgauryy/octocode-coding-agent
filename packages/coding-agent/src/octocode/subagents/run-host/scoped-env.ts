@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { outsideChildRun } from "../../../core/rust-core/child-run.ts";
 
 /**
  * The environment of the code a run host runs. A process child reads its whole configuration (role, read-only, lean,
@@ -56,7 +57,11 @@ export function currentRunEnv(): NodeJS.ProcessEnv | undefined {
 	return store.getStore();
 }
 
-/** Runs `fn` as the host process runs: outside every run's environment. A child's call into its parent (a dialog, a notice) goes through it. */
+/**
+ * Runs `fn` as the host process runs: outside every run's environment, and outside the child's binding to its runtime
+ * (a run the parent starts from there is the parent's own). A child's call into its parent (a dialog, a notice) goes
+ * through it.
+ */
 export function outsideRunEnv<T>(fn: () => T): T {
-	return store.exit(fn);
+	return store.exit(() => outsideChildRun(fn));
 }

@@ -195,16 +195,16 @@ describe("RunCapabilityLease", () => {
 describe("pool eligibility of team children", () => {
 	const background = { id: "mate-1", parentId: "lead-1" };
 
-	it("keeps a child that can receive team mail out of the pool", () => {
-		expect(isPoolEligibleRun(makeRun({ identity: background }), STANDARD_CLI)).toBe(false);
-		expect(isPoolEligibleRun(makeRun({ identity: { ...background, parentWaits: false } }), STANDARD_CLI)).toBe(false);
+	it("pools a child that can receive team mail: its run host reads the mail and the runtime steers with it", () => {
+		expect(isPoolEligibleRun(makeRun({ identity: background }), STANDARD_CLI)).toBe(true);
+		expect(isPoolEligibleRun(makeRun({ identity: { ...background, parentWaits: false } }), STANDARD_CLI)).toBe(true);
 		const router = new SubagentRouter({
 			mode: "auto",
 			env: {},
 			rustPool: stubExecutor("rust-pool"),
 			processExecutor: stubExecutor("process"),
 		});
-		expect(router.select(makeRun({ identity: background }), STANDARD_CLI).kind).toBe("process");
+		expect(router.select(makeRun({ identity: background }), STANDARD_CLI).kind).toBe("rust-pool");
 	});
 
 	it("pools a foreground child whose parent waits, and a child with no parent", () => {

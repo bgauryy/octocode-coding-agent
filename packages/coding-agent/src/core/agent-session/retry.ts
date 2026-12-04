@@ -2,15 +2,12 @@
 
 import type { AgentEvent } from "@octocodeai/octocode-agent-core";
 import {
+	decideRetry,
 	describeRetryOutcome,
 	isMachineOffline,
 	isNetworkFailureText,
-	mayRetry,
-	mayRetryOffline,
-	planOfflineRetry,
-	retryAfterBeyondCap,
-	retryBudget,
-	retryDelayFor,
+	offlineFailure,
+	type RetrySeries,
 } from "@octocodeai/octocode-ai";
 import {
 	type AssistantMessage,
@@ -57,8 +54,6 @@ function networkOutageNote(since: number, until: number, attempts: number, end: 
 	return `[Network was unavailable for ${lasted} (${clockTime(since)}–${clockTime(until)}). ${OUTAGE_END_TEXT[end](retries)} Time-dependent state (servers, CI, background jobs, peers) may have changed meanwhile.]`;
 }
 
-export { RATE_LIMIT_MIN_RETRIES, RATE_LIMIT_WINDOW_MS } from "@octocodeai/octocode-ai";
-
 /**
  * A failure as the retry lines show it: `<provider>/<model>: <error>`, and for a request that never reached its endpoint
  * `<provider>/<model> at <host>: <error>`, so a retry against a custom endpoint says what failed and where. Only these
@@ -74,6 +69,9 @@ export function retryFailureText(message: AssistantMessage, baseUrl: string | un
 
 /** What `prepare` decided for a retryable failure: retry it, let it stand, or stop because the wait was cancelled. */
 export type RetryDecision = "retry" | "no_retry" | "cancelled";
+
+/** Jitter for a decision whose delay is not used: whether a retry runs does not depend on it. */
+const noJitter = (): number => 0;
 
 export interface RetryHost extends Pick<SessionInternals, "session" | "run" | "emit"> {
 	modelForMessage(message: AssistantMessage): Model<any> | undefined;
@@ -171,18 +169,13 @@ export class SessionRetry {
 			const message = event.messages[i];
 			if (message.role === "assistant") {
 				// An outage under way keeps retrying past the attempt cap; `prepare` asks the network again.
-				const offline = this._offlineSince !== undefined && mayRetryOffline(settings, Date.now() - this._offlineSince);
+				const series = this.series(message);
+				const offline =
+					this._offlineSince !== undefined &&
+					decideRetry(settings, message, { ...series, offlineMs: Date.now() - this._offlineSince }, noJitter).action ===
+						"retry";
 				return (
-					(offline ||
-						(retryAfterBeyondCap(settings, message) === undefined &&
-							mayRetry(
-								this.attempt + 1,
-								settings.maxRetries,
-								message.errorMessage ?? "",
-								this.sinceFirstFailureMs(),
-								this.sinceFirstRequestMs(message),
-							))) &&
-					this.mayReplay(message)
+					(offline || decideRetry(settings, message, series, noJitter).action === "retry") && this.mayReplay(message)
 				);
 			}
 		}
@@ -197,9 +190,19 @@ export class SessionRetry {
 	noteRetryAfterBeyondCap(message: AssistantMessage): void {
 		const settings = this.host.session.settingsManager.getRetrySettings();
 		if (!settings.enabled || message.stopReason !== "error" || !this.isRetryableError(message)) return;
-		const note = retryAfterBeyondCap(settings, message);
+		const plan = decideRetry(settings, message, this.series(message), noJitter);
+		const note = plan.action === "stop" && plan.reason === "beyond-cap" ? plan.note : undefined;
 		if (note && !message.errorMessage?.includes(note))
 			message.errorMessage = `${message.errorMessage || "Unknown error"}\n${note}`;
+	}
+
+	/** The series so far, with `message` the failure its next retry would answer. */
+	private series(message: AssistantMessage): RetrySeries {
+		return {
+			attempt: this.attempt + 1,
+			elapsedMs: this.sinceFirstFailureMs(),
+			sinceRequestStartMs: this.sinceFirstRequestMs(message),
+		};
 	}
 
 	/** Wall-clock time since the first failure, so a request that stalls before failing spends the window as a sleep does. */
@@ -308,36 +311,29 @@ export class SessionRetry {
 			return "no_retry";
 		}
 
-		const errorText = message.errorMessage ?? "";
-		const offline = await planOfflineRetry(settings, errorText, this._offlineSince ?? Date.now());
-		if (offline.kind === "online" && this._offlineSince !== undefined) {
+		const offline = await offlineFailure(message.errorMessage ?? "");
+		if (!offline && this._offlineSince !== undefined) {
 			// The network is back and another failure took over: it gets the ordinary budget from the start.
 			this.endOutage("network_back");
 			this.resetAttempts();
 		}
-		// A wait past the cap is no retry at all (`noteRetryAfterBeyondCap` put the reason on the error); offline waits differ.
-		if (offline.kind !== "wait" && retryAfterBeyondCap(settings, message) !== undefined) return "no_retry";
+		const since = this._offlineSince ?? Date.now();
+		// A stop keeps the completed attempt count so post-run handling can emit the final failure; a wait past the cap
+		// (`noteRetryAfterBeyondCap` put the reason on the error) is no retry at all.
+		const plan = decideRetry(settings, message, {
+			...this.series(message),
+			...(offline ? { offlineMs: Math.max(0, Date.now() - since) } : {}),
+		});
+		if (plan.action === "stop") return "no_retry";
 		this.attempt++;
-		const elapsedMs = this.sinceFirstFailureMs();
-
-		if (
-			offline.kind === "stop" ||
-			(offline.kind === "online" &&
-				!mayRetry(this.attempt, settings.maxRetries, errorText, elapsedMs, this.sinceFirstRequestMs(message)))
-		) {
-			// Preserve the completed attempt count so post-run handling can emit the final failure.
-			this.attempt--;
-			return "no_retry";
-		}
 
 		this._firstFailureAt ??= Date.now();
 		this._firstRequestAt ??= message.timestamp;
-		if (offline.kind === "wait") {
-			this._offlineSince = offline.since;
+		if (plan.offline) {
+			this._offlineSince = since;
 			this._offlineAttempts++;
 		}
-		const delayMs =
-			offline.kind === "wait" ? offline.delayMs : retryDelayFor(settings, this.attempt, message, elapsedMs);
+		const { delayMs } = plan;
 
 		const controller = new AbortController();
 		this._abortController = controller;
@@ -345,14 +341,13 @@ export class SessionRetry {
 			this.host.emit({
 				type: "auto_retry_start",
 				attempt: this.attempt,
-				maxAttempts: offline.kind === "wait" ? 0 : retryBudget(settings.maxRetries, errorText),
+				maxAttempts: plan.maxAttempts,
 				delayMs,
 				// Offline, the machine's own network is down: the line names the outage, not one endpoint.
-				errorMessage:
-					offline.kind === "wait"
-						? message.errorMessage || "Unknown error"
-						: retryFailureText(message, this.host.modelForMessage(message)?.baseUrl),
-				...(offline.kind === "wait" ? { offlineSince: offline.since } : {}),
+				errorMessage: plan.offline
+					? message.errorMessage || "Unknown error"
+					: retryFailureText(message, this.host.modelForMessage(message)?.baseUrl),
+				...(plan.offline ? { offlineSince: since } : {}),
 			});
 
 			const omittedId = this.host.omitRecoveryAttempt(message);

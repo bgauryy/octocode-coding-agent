@@ -7,11 +7,11 @@ import type { RunDetails } from "./run-types.ts";
 import { stopFacts } from "./stop-facts.ts";
 import type { BudgetStanding } from "../team/model.ts";
 import type { Team } from "../team/session.ts";
-import type { Usage } from "@octocodeai/octocode-ai";
+import { planModel, type Usage } from "@octocodeai/octocode-ai";
 
 /**
  * A subagent task's request budget: how many model requests the child may make before the parent tells it where it stands
- * (the soft limit) and, past `HARD_LIMIT_FACTOR` times that, stops it. The parent counts one request per assistant reply
+ * (the soft limit) and, past the hard limit (`hardLimit`), stops it. The parent counts one request per assistant reply
  * (`reduceEvent`); a compaction summary is not a reply. Resuming the same child continues its saved request count.
  * The child may ask for more; its parent can grant more to this run (`RunningBudgets`), and a resume at or past the soft
  * limit is itself a grant. Nothing waits for an answer: without one the child stops at the hard limit, as ever.
@@ -26,10 +26,8 @@ export const MAX_REQUESTS_ENV = "OCTOCODE_SUBAGENT_MAX_REQUESTS";
  */
 export const DEFAULT_MAX_REQUESTS = 160;
 
-/** The hard limit, as a multiple of the soft limit. */
-const HARD_LIMIT_FACTOR = 1.5;
-
-export const hardLimit = (soft: number): number => Math.ceil(soft * HARD_LIMIT_FACTOR);
+/** The hard limit of a soft limit: the Rust `request-budget` decision (1.5 times, rounded up). */
+export const hardLimit = (soft: number): number => planModel("request-budget", { soft }).hard;
 
 /**
  * The soft limit of a run: the profile's `maxRequests` (0 there turns the budget off for that profile), else

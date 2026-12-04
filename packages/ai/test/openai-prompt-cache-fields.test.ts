@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { azureInstructionCacheTtl } from "../src/api/azure-openai-config.ts";
-import { resolveOpenAIResponsesCacheFields } from "../src/api/openai-prompt-cache.ts";
 import { isChatGPTSignIn } from "../src/api/openai-responses/compat.ts";
 import { getBuiltinModel } from "../src/providers/all.ts";
+import { responsesCacheFields } from "./openai-responses-cache-fields.ts";
 
 const explicit = { supportsExplicitPromptCacheMode: true, supportsLongCacheRetention: true };
 const legacy = { supportsExplicitPromptCacheMode: false, supportsLongCacheRetention: true };
 const sessionId = "session-1";
 
-describe("resolveOpenAIResponsesCacheFields", () => {
+describe("Responses cache fields", () => {
 	it.each([
 		// [compat, history, instructions, expected fields]
 		[explicit, "short", "long", { prompt_cache_key: sessionId, instructionCacheTtl: "12h" }],
@@ -32,7 +32,7 @@ describe("resolveOpenAIResponsesCacheFields", () => {
 		[{ ...legacy, supportsLongCacheRetention: false }, "long", undefined, { prompt_cache_key: sessionId }],
 	] as const)("maps %o history=%s instructions=%s", (compat, history, instructions, expected) => {
 		expect(
-			resolveOpenAIResponsesCacheFields(
+			responsesCacheFields(
 				compat,
 				{ cacheRetention: history, instructionCacheRetention: instructions, sessionId },
 				false,
@@ -42,7 +42,7 @@ describe("resolveOpenAIResponsesCacheFields", () => {
 
 	it("keeps long history on the request TTL where breakpoints take no ttl of their own (Azure)", () => {
 		const options = { cacheRetention: "long", instructionCacheRetention: "long", sessionId } as const;
-		expect(resolveOpenAIResponsesCacheFields(explicit, options, false, false)).toEqual({
+		expect(responsesCacheFields(explicit, options, false, true)).toEqual({
 			prompt_cache_key: sessionId,
 			prompt_cache_options: { ttl: "12h" },
 			instructionCacheTtl: "12h",
@@ -51,11 +51,11 @@ describe("resolveOpenAIResponsesCacheFields", () => {
 
 	it("keeps the instruction breakpoint of a cold-history request that sets keepInstructionCache", () => {
 		const options = { cacheRetention: "none", instructionCacheRetention: "long", sessionId } as const;
-		expect(resolveOpenAIResponsesCacheFields(explicit, options, false)).toEqual({
+		expect(responsesCacheFields(explicit, options, false)).toEqual({
 			prompt_cache_key: undefined,
 			prompt_cache_options: { mode: "explicit" },
 		});
-		expect(resolveOpenAIResponsesCacheFields(explicit, { ...options, keepInstructionCache: true }, false)).toEqual({
+		expect(responsesCacheFields(explicit, { ...options, keepInstructionCache: true }, false)).toEqual({
 			prompt_cache_key: undefined,
 			prompt_cache_options: { mode: "explicit" },
 			instructionCacheTtl: "12h",
@@ -73,16 +73,12 @@ describe("resolveOpenAIResponsesCacheFields", () => {
 
 	it("keeps only the key for credentials that reject the cache parameters", () => {
 		expect(
-			resolveOpenAIResponsesCacheFields(
-				explicit,
-				{ cacheRetention: "long", instructionCacheRetention: "long", sessionId },
-				true,
-			),
+			responsesCacheFields(explicit, { cacheRetention: "long", instructionCacheRetention: "long", sessionId }, true),
 		).toEqual({ prompt_cache_key: sessionId });
 	});
 
 	it("clamps the key to 64 characters", () => {
-		const key = resolveOpenAIResponsesCacheFields(legacy, { sessionId: "x".repeat(80) }, false).prompt_cache_key;
+		const key = responsesCacheFields(legacy, { sessionId: "x".repeat(80) }, false).prompt_cache_key;
 		expect(key).toHaveLength(64);
 	});
 });

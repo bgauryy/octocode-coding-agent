@@ -6,10 +6,9 @@ import {
 } from "@octocodeai/octocode-ai";
 import { Type } from "typebox";
 import { describe, expect, it } from "vitest";
-import { Agent } from "../src/agent.ts";
 import { settleAbandonedTools } from "../src/agent/run-end.ts";
-import { agentLoop } from "../src/agent-loop.ts";
 import type { AgentContext, AgentEvent, AgentLoopConfig, AgentMessage, AgentTool } from "../src/types.ts";
+import { agentLoop, makeAgent } from "./utils/agent-factory.ts";
 
 const usage = {
 	input: 0,
@@ -157,7 +156,7 @@ describe("a failed tool batch", () => {
 				},
 			},
 		];
-		const agent = new Agent({
+		const agent = makeAgent({
 			initialState: { tools },
 			streamFn: () =>
 				replyWith(

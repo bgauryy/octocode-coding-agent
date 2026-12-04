@@ -31,5 +31,6 @@ export const budgetsThrough = (agents: () => AgentControl | undefined) => ({
 		const context = agents()?.context(id);
 		return context ? contextText(context) : undefined;
 	},
+	cache: (ctx: FeatureContext): string => agents()?.cache(ctx) ?? "",
 	hand: handThrough(agents),
 });

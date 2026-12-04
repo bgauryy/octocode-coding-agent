@@ -343,12 +343,13 @@ async function runSessionUnguarded(
 			initialImages,
 			initialMessages,
 		};
-		// The binary is resolved before a UI is chosen; the Node UI starts when the Rust client cannot (or fails).
-		if (process.env.OCTOCODE_TUI === "rust") {
+		// The Rust UI is the default; OCTOCODE_TUI=node picks the Node UI, which also starts when the Rust client cannot (or fails).
+		if (process.env.OCTOCODE_TUI !== "node") {
 			printTimings();
 			startup = await runChosenRustTui(runtime, resolveRustTuiBinary(), startup, {
 				createFolderTrustAsker: askTrust,
 				verbose: parsed.verbose,
+				tuiMode: parsed.tuiMode,
 			});
 		}
 		// Loaded only here: print, RPC and subagent processes never evaluate the terminal UI's modules (the Mermaid

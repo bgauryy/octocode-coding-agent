@@ -70,9 +70,13 @@ function descendantsOf(root: number): number[] {
 }
 
 describe("a coordinator that exits with a running background child", () => {
-	/** A coordinator whose background child runs a command that records its pid and never ends. */
-	async function coordinatorWithRunningChild() {
+	/**
+	 * A coordinator whose background child runs a command that records its pid and never ends. `engine` is where the child
+	 * runs: its own process (`process`), or inside the coordinator's (the default, `hosted`).
+	 */
+	async function coordinatorWithRunningChild(engine: "process" | "hosted") {
 		const box = sandbox(endpoint);
+		if (engine === "process") box.env.OCTOCODE_SUBAGENT_ENGINE = "process";
 		const marker = path.join(box.root, "held.pid");
 		const child = script([
 			{ tool: "bash", args: { command: box.holdCommand(marker), reason: "hold" } },
@@ -83,14 +87,19 @@ describe("a coordinator that exits with a running background child", () => {
 		await until(() => fs.existsSync(marker) && Number.isInteger(pidFrom(marker)), "the child's command to run");
 		const coordinator = parent.instance.pid;
 		const childPids = descendantsOf(coordinator);
-		// The child process itself, not only the command it started.
-		expect(childPids.length).toBeGreaterThan(1);
-		return { box, parent, coordinator, childPids, held: pidFrom(marker) };
+		const held = pidFrom(marker);
+		// A process child is a process of its own besides its command; a hosted one is only its command, below the coordinator.
+		if (engine === "process") expect(childPids.length).toBeGreaterThan(1);
+		else expect(childPids).toContain(held);
+		return { box, parent, coordinator, childPids, held };
 	}
 
 	/** The two exits wait out the same bounded shutdown, so they run side by side in separate sandboxes. */
-	it("stops the child on SIGTERM and leaves no process of the sandbox behind; lets it exit within about 15 s of a SIGKILLed coordinator", async () => {
-		const [termed, killed] = await Promise.all([coordinatorWithRunningChild(), coordinatorWithRunningChild()]);
+	it("stops a child process on SIGTERM and leaves no process of the sandbox behind; lets it exit within about 15 s of a SIGKILLed coordinator", async () => {
+		const [termed, killed] = await Promise.all([
+			coordinatorWithRunningChild("process"),
+			coordinatorWithRunningChild("process"),
+		]);
 		termed.parent.run.process.kill("SIGTERM");
 		const killedAt = Date.now();
 		killed.parent.run.process.kill("SIGKILL");
@@ -107,6 +116,16 @@ describe("a coordinator that exits with a running background child", () => {
 		// A loaded machine adds to the 10 s deadline; the child still must not live on.
 		expect(Date.now() - killedAt).toBeLessThan(25_000);
 		expect(killed.box.survivors()).toEqual([]);
+	});
+
+	it("stops a hosted child with its coordinator on SIGTERM: its command ends and nothing of the sandbox is left running", async () => {
+		const termed = await coordinatorWithRunningChild("hosted");
+		termed.parent.run.process.kill("SIGTERM");
+		await termed.parent.run.exited;
+		// The child ran inside the coordinator: its run, its host and its command all end with the coordinator's shutdown.
+		await until(() => termed.childPids.every((pid) => !alive(pid)), "the child's command to end", 60_000);
+		expect(alive(termed.held)).toBe(false);
+		expect(termed.box.survivors()).toEqual([]);
 	});
 });
 

@@ -1,8 +1,8 @@
-import { appendFileSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { getFileStamp } from "@octocodeai/octocode-common/paths";
-import { scheduleSessionSync, sessionSyncFailed, sessionSyncRecovered } from "./deferred-sync.ts";
 import { entryWritten } from "./entry-receipt.ts";
 import { mirrorAppended } from "./mirror.ts";
+import { appendSessionText, SessionWriteError } from "./session-io.ts";
 import type { FileEnd } from "./session-tail.ts";
 import type { SessionState } from "./state.ts";
 import type { SessionEntry } from "./types.ts";
@@ -43,17 +43,10 @@ export function appendRecords(
 			// Stored against the lines before it, and remembered for the lines after it only once it is written.
 			const line = `${state.codec.line(entry)}\n`;
 			try {
-				if (sessionSyncFailed(file)) {
-					// The last deferred sync failed: flush here, so the error is raised by this append and handled below.
-					appendFileSync(file, line, { flush: true });
-					sessionSyncRecovered(file);
-				} else {
-					// Written now, synced to the drive off the main thread (`deferred-sync.ts`).
-					appendFileSync(file, line);
-					scheduleSessionSync(file);
-				}
+				// Written now; synced to the drive off the main thread, or flushed here when the last sync failed.
+				appendSessionText(file, line, "deferred");
 			} catch (error) {
-				const after = fileSizeNow(file);
+				const after = error instanceof SessionWriteError ? error.after : fileSizeNow(file);
 				state.failedWrite = { from: state.fileSize, after, line, entry };
 				partial = after !== state.fileSize;
 				throw error;

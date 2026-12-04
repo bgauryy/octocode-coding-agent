@@ -1,0 +1,2 @@
+{"type":"host_reply","callId":"c-12","ok":true,"payload":{"proceed":true,"messages":[{"role":"user","content":"fix the bug","timestamp":1764590400000}]}}
+{"type":"host_reply","callId":"c-13","ok":true,"payload":{"proceed":false,"stop":{"reason":"input refused by a hook"}}}

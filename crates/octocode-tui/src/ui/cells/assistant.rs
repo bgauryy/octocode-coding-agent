@@ -136,7 +136,11 @@ impl StreamCaches {
         base: Style,
         indent: u16,
     ) -> CellLayout {
-        let options = markdown::Options::default();
+        // A streaming reply shows Mermaid as source until it is final.
+        let options = markdown::Options {
+            plain_diagrams: true,
+            ..markdown::Options::default()
+        };
         let position = self.0.iter().position(|(id, _)| id == key);
         let mut entry = match position.and_then(|index| self.0.remove(index)) {
             Some(entry) => entry,

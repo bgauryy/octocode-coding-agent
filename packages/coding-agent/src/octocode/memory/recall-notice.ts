@@ -29,30 +29,44 @@ export function recalledMemories(details: {
 	return ids.map((id, i) => ({ id, title: titles[i], scope: scopes[i] }));
 }
 
+const GOAL_REASON = " for the active item's goal";
+
+/** `Recalled `, then the count (several) and the goal reason when the notes were searched by the active item's goal, then `: `. */
+function leadOf(count: number, fromGoal: boolean): string {
+	if (fromGoal) return `${PREFIX}${count} ${count === 1 ? "memory" : "memories"}${GOAL_REASON}: `;
+	return count === 1 ? PREFIX : `${PREFIX}${count} memories: `;
+}
+
 /** `Recalled N memories: M1, M2, +K more (/memory last shows them)`, as many ids as fit `width`. */
-function idsNotice(ids: number[], width: number): string {
-	const lead = ids.length === 1 ? PREFIX : `${PREFIX}${ids.length} memories: `;
+function idsNotice(ids: number[], width: number, fromGoal: boolean): string {
+	const lead = leadOf(ids.length, fromGoal);
 	for (let shown = ids.length; shown >= 1; shown--) {
 		const more = ids.length - shown;
 		const text = `${lead}${ids.slice(0, shown).map(memoryLabel).join(", ")}${more > 0 ? `, +${more} more` : ""}${POINTER}`;
 		if (visibleWidth(text) <= width) return text;
 	}
-	return `${PREFIX}${ids.length} memories${POINTER}`;
+	return `${PREFIX}${ids.length} memories${fromGoal ? GOAL_REASON : ""}${POINTER}`;
 }
 
 /**
  * The notice for recalled memories: `Recalled M3 (workspace) · Title` for one, `Recalled 2 memories: M3 (global) · A; M4
  * (workspace) · B` for several, each title redacted and cut so the whole line fits `width` terminal columns (a wide character counts two). When the titles
- * would be cut below `MIN_TITLE` columns, or they are unknown, only the ids are named.
+ * would be cut below `MIN_TITLE` columns, or they are unknown, only the ids are named. With `fromGoal` the notice says the
+ * notes were found by the active item's goal, not by the prompt (`Recalled 2 memories for the active item's goal: …`).
  */
-export function recallNotice(ids: number[], recalled: RecalledMemory[] | undefined, width = DEFAULT_WIDTH): string {
-	if (!recalled) return idsNotice(ids, width);
-	const lead = recalled.length === 1 ? PREFIX : `${PREFIX}${recalled.length} memories: `;
+export function recallNotice(
+	ids: number[],
+	recalled: RecalledMemory[] | undefined,
+	width = DEFAULT_WIDTH,
+	fromGoal = false,
+): string {
+	if (!recalled) return idsNotice(ids, width, fromGoal);
+	const lead = leadOf(recalled.length, fromGoal);
 	const labels = recalled.map((m) => `${memoryLabel(m.id)} (${m.scope}) · `);
 	const clean = recalled.map((m) => redactSecrets(firstLine(m.title)).trim());
 	const room = width - visibleWidth(lead) - (recalled.length - 1) * 2 - labels.reduce((n, l) => n + visibleWidth(l), 0);
 	const each = Math.floor(room / recalled.length);
-	if (each < MIN_TITLE) return idsNotice(ids, width);
+	if (each < MIN_TITLE) return idsNotice(ids, width, fromGoal);
 	// Titles shorter than their share leave room for the longer ones.
 	const spare = clean.reduce((n, t) => n + Math.max(each - visibleWidth(t), 0), 0);
 	const longer = clean.filter((t) => visibleWidth(t) > each).length;

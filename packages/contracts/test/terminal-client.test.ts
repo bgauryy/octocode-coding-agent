@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { Value } from "typebox/value";
 import { ApplicationCommandSchema } from "../src/application.ts";
+import { TerminalExtensionClientFrameSchemas } from "../src/terminal-extension.ts";
 import {
 	describeTerminalClientFrameError,
 	parseTerminalClientFrame,
@@ -237,8 +238,15 @@ describe("terminal host frames", () => {
 	});
 
 	it("names a response data schema for every frame that gets a response", () => {
+		// Extension frames name a panel or a completion request by `id` but are answered by their own frames, never a `response`.
+		const unanswered = new Set<string>(TerminalExtensionClientFrameSchemas.map((frame) => frame.properties.type.const));
 		const withId = TerminalClientFrameSchema.anyOf
-			.filter((member) => "id" in member.properties && member.properties.type.const !== "ui.hold")
+			.filter(
+				(member) =>
+					"id" in member.properties &&
+					member.properties.type.const !== "ui.hold" &&
+					!unanswered.has(member.properties.type.const),
+			)
 			.map((member) => member.properties.type.const);
 		expect(Object.keys(TerminalResponseDataSchemas).sort()).toEqual([...withId].sort());
 		expect(

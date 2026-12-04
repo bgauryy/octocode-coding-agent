@@ -90,7 +90,10 @@ describe("a session tree", () => {
 		// script that ends it, reaches its context: it stays busy however long the sender takes to start.
 		const busy = script([sleep(2)]);
 		const done = script([{ text: "busy child done" }]);
+		// A child that runs in the parent's process starts at once: the sender waits longer than one of the busy child's steps,
+		// so the parent's message is read at a step of its own before the broadcast exists.
 		const sender = script([
+			sleep(3),
 			message("parent", "hello parent from the sender", { wake: true }),
 			message("all", `hello team from the sender ${done}`),
 			message(outsider, "hello other tree"),
@@ -110,7 +113,7 @@ describe("a session tree", () => {
 		prompt(parent.run, "go", steps);
 
 		expect(resultsOf(endpoint, steps)).not.toContain("cannot read messages yet");
-		await reachedStep(endpoint, sender, 3, "the sender's three sends");
+		await reachedStep(endpoint, sender, 4, "the sender's three sends");
 		const sent = resultsOf(endpoint, sender);
 		expect(sent).toMatch(/Sent #\d+ to \S+\./);
 		expect(sent).toContain(`${outsider} is outside your team; ask your coordinator`);

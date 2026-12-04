@@ -56,6 +56,8 @@ export const TerminalHostSettingsSchema = Type.Object(
 		doubleEscapeAction: StringEnum(["fork", "tree", "none"] as const),
 		treeFilterMode: Type.String(),
 		codeBlockIndent: Type.String(),
+		/** `markdown.mermaid`: `final` draws Mermaid fences as diagrams once a reply is final; `off` draws them as code. Absent means `final`. */
+		mermaidRendering: Type.Optional(StringEnum(["off", "final"] as const)),
 		wheelScrollLines: Type.Union([Type.Literal("auto"), u64(1)]),
 		copyOnSelect: Type.Boolean(),
 		emojiMarks: Type.Boolean(),

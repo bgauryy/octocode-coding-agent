@@ -26,7 +26,11 @@ export function maxSubagents(env: NodeJS.ProcessEnv, fallback: number = thisMach
 	return value >= 1 ? value : fallback;
 }
 
-/** How many pooled subagents (the Rust runtime's) may run at once (`1..256`, default `64`). */
+/**
+ * How many hosted subagents (the Rust runtime's) may run at once (`1..256`, default `64`): the one limit of every hosted
+ * run. The slot lane that makes a call wait and the runtime's own concurrency (its start option) both take this number;
+ * `maxSubagents` below is the lane of the runs that still need a process.
+ */
 export function maxPoolSubagents(env: NodeJS.ProcessEnv, fallback: number = DEFAULT_MAX_POOL_SUBAGENTS): number {
 	const clampedFallback = Math.min(MAX_POOL_SUBAGENTS_CAP, Math.max(1, fallback));
 	const value = envInt(env, MAX_POOL_SUBAGENTS_ENV, clampedFallback, { max: MAX_POOL_SUBAGENTS_CAP });
@@ -35,8 +39,8 @@ export function maxPoolSubagents(env: NodeJS.ProcessEnv, fallback: number = DEFA
 
 /**
  * The swarm's limits, built once when a session starts and passed to what needs them, so a test sets them without the
- * environment. `maxSubagents`: how many process children run at once; `maxPoolSubagents`: how many pooled children run
- * at once; `lingerSeconds`: how long a finished background subagent stays reachable (a message resumes its saved conversation), 0 = off.
+ * environment. `maxSubagents`: how many process children run at once; `maxPoolSubagents`: how many hosted children run
+ * at once (the runtime gets the same number); `lingerSeconds`: how long a finished background subagent stays reachable (a message resumes its saved conversation), 0 = off.
  */
 export interface SwarmLimits {
 	readonly maxSubagents: number;

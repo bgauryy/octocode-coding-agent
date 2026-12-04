@@ -1,6 +1,7 @@
 import type { FeatureContext, ToolCallEvent, ToolCallEventResult } from "../../core/features/index.ts";
 import type { AskReason } from "./mode.ts";
 import type { SourceGrant } from "./request.ts";
+import { planModel } from "@octocodeai/octocode-ai";
 
 /**
  * The order in which a tool call is judged: two ordered, named step tables. The first step that decides wins; a step
@@ -27,35 +28,38 @@ export type Gate = (event: ToolCallEvent, ctx: FeatureContext, prior?: GateVerdi
 export type JudgeEntry = "tool" | "hook";
 
 /**
- * Table 1, the `tool_call` pipeline, cheapest and most certain first. The order:
- *
- *  1. loop           the loop guard (`loop-guard.ts`): past its limit, the next identical call is refused and the run
- *                    ends (`terminate`); model calls only (audited)
- *  2. plan-mode      planning blocks what changes anything (audited here)
- *  3. git-state      a subagent in the shared tree leaves git state alone (audited); the main session is asked before it
- *                    discards uncommitted work while a peer session shares the checkout
- *  4. reservation    another agent's reserved paths (audited)
- *  5. metadata       a browser call that opens a cloud metadata address, in every mode and on every entry (audited)
- *  6. pre-tool-use   the user's PreToolUse hooks, which spawn processes, so only calls 1-5 let through; a hook's `ask`
- *                    is handed on as `prior`, and a command it rewrote runs the `invariants` again (audited)
- *  7. plan-recheck   planning again, on the call a hook may have changed (not audited: the next step audits its own)
- *  8. permission     the permission gate (table 2); it audits its own refusals and asks last, so the user is never
- *                    asked about a call a hook would deny
- *
- * `audited` steps record their refusal in `Permission.refused`. The hook entry runs only the steps flagged `hook`.
+ * Table 1, the `tool_call` pipeline: its order is the Rust `gate-steps` decision
+ * (`crates/octocode-core-ai/src/policy/gate_steps.rs`, which explains each step). `audited` steps record their refusal
+ * in `Permission.refused`; the hook entry runs only the steps it lists for `hook`; a call a step rewrote runs the
+ * plan's `recheck` steps again.
  */
-export const GATE_STEPS = [
-	{ name: "loop", entries: ["tool"], audited: true },
-	{ name: "plan-mode", entries: ["tool"], audited: true },
-	{ name: "git-state", entries: ["tool"], audited: true },
-	{ name: "reservation", entries: ["tool"], audited: true },
-	{ name: "metadata", entries: ["tool", "hook"], audited: true },
-	{ name: "pre-tool-use", entries: ["tool"], audited: true },
-	{ name: "plan-recheck", entries: ["tool", "hook"], audited: false },
-	{ name: "permission", entries: ["tool", "hook"], audited: false },
-] as const satisfies readonly { name: string; entries: readonly JudgeEntry[]; audited: boolean }[];
+export type GateStepName =
+	| "loop"
+	| "plan-mode"
+	| "git-state"
+	| "reservation"
+	| "metadata"
+	| "pre-tool-use"
+	| "plan-recheck"
+	| "permission";
 
-export type GateStepName = (typeof GATE_STEPS)[number]["name"];
+export interface GateStep {
+	name: GateStepName;
+	audited: boolean;
+}
+
+const plans = new Map<JudgeEntry, { steps: GateStep[]; recheck: ("invariants" | "loop")[] }>();
+
+/** The steps a call from `entry` runs, in order, and what a rewritten call runs again. */
+export function gateSteps(entry: JudgeEntry): { steps: GateStep[]; recheck: ("invariants" | "loop")[] } {
+	let plan = plans.get(entry);
+	if (!plan) {
+		const decided = planModel("gate-steps", { entry });
+		plan = { steps: decided.steps as GateStep[], recheck: decided.recheck };
+		plans.set(entry, plan);
+	}
+	return plan;
+}
 
 /** A step's body; `git-state` is undefined for an isolated subagent and for a main session that cannot tell about peers, which skip the step. */
 export type GateStepBodies = { [N in GateStepName]: N extends "git-state" ? Gate | undefined : Gate };
@@ -76,18 +80,18 @@ export async function judge(
 	options: JudgeOptions,
 ): Promise<GateVerdict | undefined> {
 	let prior: GateVerdict | undefined;
-	for (const step of GATE_STEPS) {
-		if (!(step.entries as readonly JudgeEntry[]).includes(entry)) continue;
+	const { steps, recheck } = gateSteps(entry);
+	for (const step of steps) {
 		const body = bodies[step.name];
 		if (!body) continue;
 		const verdict = await (step.audited ? options.audited(body) : body)(event, ctx, prior);
 		if (verdict?.block || verdict?.defer) return verdict;
 		if (verdict?.rewritten) {
-			const reserved = await options.audited(options.invariants)(event, ctx);
-			if (reserved?.block || reserved?.defer) return reserved;
-			if (entry === "tool") {
-				const repeated = await options.audited(bodies.loop)(event, ctx);
-				if (repeated?.block || repeated?.defer) return repeated;
+			let reserved: GateVerdict | undefined;
+			for (const again of recheck) {
+				const checked = await options.audited(again === "loop" ? bodies.loop : options.invariants)(event, ctx);
+				if (checked?.block || checked?.defer) return checked;
+				if (again === "invariants") reserved = checked;
 			}
 			const reservedAsk =
 				typeof reserved?.ask === "string" ? reserved.ask : reserved?.ask ? "Confirm git state change" : undefined;

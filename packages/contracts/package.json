@@ -90,6 +90,11 @@
 			"source": "./src/host-ports.ts",
 			"types": "./dist/host-ports.d.ts",
 			"import": "./dist/host-ports.js"
+		},
+		"./gate-question": {
+			"source": "./src/gate-question.ts",
+			"types": "./dist/gate-question.d.ts",
+			"import": "./dist/gate-question.js"
 		}
 	},
 	"files": [

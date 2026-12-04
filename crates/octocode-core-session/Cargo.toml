@@ -16,6 +16,7 @@ doctest = false
 [dependencies]
 octocode-core-contracts = { path = "../octocode-core-contracts" }
 octocode-core-policy = { path = "../octocode-core-policy" }
+fancy-regex = "0.16"
 hex = { workspace = true }
 rusqlite = { workspace = true }
 serde = { workspace = true }

@@ -38,6 +38,14 @@ interface TickerSource {
 	resumed(since: number, now: number): void;
 	/** Whether something follows the database for changes (the lifecycle bus): the ticker then runs even with no watcher. */
 	following?(): boolean;
+	/**
+	 * Whether the session this ticker serves has ended without telling the team (a session disposed directly, with no
+	 * `session_shutdown`). The next tick then calls `abandon` and the ticker stops for good. Absent: the session ends only through
+	 * its shutdown event.
+	 */
+	ended?(): boolean;
+	/** The session ended: release what it held. Called once, after the ticker dropped its watchers and subscriptions. */
+	abandon?(): void;
 	/** The database file changed since the last tick that followed it; called at most once per change. False: the database was busy, so the next tick calls again. */
 	changed?(): boolean | void;
 }
@@ -72,13 +80,20 @@ export class TeamTicker {
 	/** Call `listener` now and on every tick with a fresh `view`, until the returned function is called. */
 	watch(listener: () => void): () => void {
 		this.watchers.add(listener);
-		this.refresh(true);
-		this.sync();
-		listener();
-		return () => {
+		const stop = () => {
 			this.watchers.delete(listener);
 			this.sync();
 		};
+		try {
+			this.refresh(true);
+			this.sync();
+			listener();
+		} catch (error) {
+			// The caller never gets the stop function: a watcher it cannot remove would beat after its session ended.
+			stop();
+			throw error;
+		}
+		return stop;
 	}
 
 	/**
@@ -117,7 +132,21 @@ export class TeamTicker {
 		this.stamp = "";
 	}
 
+	/** The session is gone: no watcher, clock or follower outlives it. */
+	private end(): void {
+		this.watchers.clear();
+		this.stopClock?.();
+		this.stopClock = undefined;
+		this.tickedAt = 0;
+		this.reset();
+		this.source.abandon?.();
+	}
+
 	private tick(): void {
+		if (this.source.ended?.()) {
+			this.end();
+			return;
+		}
 		// Wall time jumped past the 1-second cadence: a timer cannot fire while the machine sleeps, so neither could any peer's.
 		const now = Date.now();
 		if (this.tickedAt > 0 && now - this.tickedAt > SUSPEND_GAP_MS) this.source.resumed(this.tickedAt, now);

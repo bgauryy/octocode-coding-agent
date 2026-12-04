@@ -85,23 +85,70 @@ interface MemoryText {
 	body: string;
 }
 
-/** Distinct prompt words a hit must share with a memory's body, unless one of them is in its title or keywords. */
+/** Distinct content terms a note must share with the prompt, unless the prompt is short and one is in its title or keywords. */
 const MIN_MATCHED_TERMS = 2;
+/** A prompt with at most this many content terms accepts one match in a note's title or keywords. */
+const SHORT_PROMPT_TERMS = 2;
+/** A word in at most this many notes is rare: one title match of it recalls a note, whatever the prompt's length (coverage still applies). */
+const RARE_NOTES = 2;
+/** Content terms a prompt needs before any searched note is recalled. */
+export const MIN_CONTENT_TERMS = 2;
+/** From this many content terms on, a note must match this share of them. */
+const COVERAGE_FROM_TERMS = 3;
+const MIN_COVERAGE = 1 / 3;
+/** A word is common in the notes when more than this many contain it, or more than `COMMON_SHARE` of them (at least `COMMON_FLOOR`). */
+const COMMON_NOTES = 20;
+const COMMON_SHARE = 0.05;
+const COMMON_FLOOR = 5;
+
+/** Words of a prompt that carry no subject: a bare `continue` names nothing to recall. */
+const CHATTER = new Set("continue proceed resume okay thanks thank next sure".split(" "));
 
 /**
- * Whether a memory clears the relevance floor for the prompt stems `words`: it shares `MIN_MATCHED_TERMS` distinct
- * words with the prompt, or one in its title or keywords. One chance body word (`write` in a note about write-ahead
- * logs) is not enough.
+ * The prompt `words` that tell notes apart: not chatter, and not common. `frequency` is how many of the `total` searched
+ * notes contain each word (a word it does not list is rare).
  */
-export function clearsFloor(memory: MemoryText, words: ReadonlySet<string>): boolean {
+export function contentWords(
+	words: readonly string[],
+	frequency: ReadonlyMap<string, number>,
+	total: number,
+): string[] {
+	const limit = Math.min(COMMON_NOTES, Math.max(COMMON_FLOOR, total * COMMON_SHARE));
+	const common = new Set(words.filter((word) => (frequency.get(word) ?? 0) > limit).map(stem));
+	return words.filter((word) => !CHATTER.has(word) && !common.has(stem(word)));
+}
+
+/** The stems of the `words` that at most `RARE_NOTES` notes contain. */
+export function rareStems(words: readonly string[], frequency: ReadonlyMap<string, number>): Set<string> {
+	return new Set(words.filter((word) => (frequency.get(word) ?? 0) <= RARE_NOTES).map(stem));
+}
+
+/**
+ * Whether a memory clears the relevance floor for the content stems `words` of a prompt: it shares at least
+ * `MIN_MATCHED_TERMS` distinct ones, or one in its title or keywords when the prompt has at most `SHORT_PROMPT_TERMS` or the
+ * word is `rare`;
+ * and, for a longer prompt, covers a third of them. One chance body word (`write` in a note about write-ahead logs), or
+ * one title word that is common in the notes, is not enough.
+ */
+export function clearsFloor(
+	memory: MemoryText,
+	words: ReadonlySet<string>,
+	rare: ReadonlySet<string> = new Set(),
+): boolean {
 	const head = new Set(terms(`${memory.title} ${memory.keywords}`).map(stem));
 	const body = new Set(terms(memory.body).map(stem));
 	let matched = 0;
+	let inHead = 0;
+	let rareInHead = 0;
 	for (const word of words) {
-		if (head.has(word)) return true;
-		if (body.has(word)) matched++;
+		if (head.has(word)) {
+			matched++;
+			inHead++;
+			if (rare.has(word)) rareInHead++;
+		} else if (body.has(word)) matched++;
 	}
-	return matched >= MIN_MATCHED_TERMS;
+	if (words.size >= COVERAGE_FROM_TERMS && matched / words.size < MIN_COVERAGE) return false;
+	return matched >= MIN_MATCHED_TERMS || (inHead >= 1 && (words.size <= SHORT_PROMPT_TERMS || rareInHead >= 1));
 }
 
 /** `M7`, `m7` or `7` → 7; anything else → undefined. */

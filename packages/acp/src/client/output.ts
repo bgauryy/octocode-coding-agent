@@ -1,7 +1,7 @@
 import { appendFileSync } from "node:fs";
 import type { PromptResponse, SessionNotification } from "@agentclientprotocol/sdk";
 import { redactData, redactSecrets } from "@octocodeai/octocode-common/sanitize";
-import type { AcpSaveOutput } from "../host.ts";
+import type { AcpSaveOutput } from "../host-types.ts";
 import {
 	ACP_TEXT_BYTES,
 	ACP_TEXT_POINTER,

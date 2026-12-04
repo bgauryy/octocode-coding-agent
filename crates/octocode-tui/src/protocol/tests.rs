@@ -572,7 +572,11 @@ fn decodes_typescript_fixtures() {
             let frame = decode_host_line(line)
                 .unwrap_or_else(|error| panic!("{}:{}: {error}", path.display(), number + 1));
             assert!(
-                !matches!(frame, HostFrame::Unknown { .. }),
+                match &frame {
+                    HostFrame::Unknown { type_name, raw } =>
+                        extension::ExtensionFrame::decode(type_name, raw).is_ok_and(|f| f.is_some()),
+                    _ => true,
+                },
                 "{}:{}: decoded as an unknown frame",
                 path.display(),
                 number + 1

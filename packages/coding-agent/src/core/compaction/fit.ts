@@ -11,7 +11,7 @@ import type { SessionEntry } from "../session-manager.ts";
 import { inlineSummaryTokens, projectAfterCompaction, summaryTargetTokens } from "./checkpoint.ts";
 import type { CutPointResult } from "./cut-point.ts";
 import { type CompactionPreparation, createCompactionPlanner } from "./planner.ts";
-import { inputRoomTokens, replyFloorTokens } from "./settings.ts";
+import { compactionTrigger, inputRoomTokens } from "./settings.ts";
 import { estimateTokens } from "./tokens.ts";
 
 /** The compaction cannot fit the target window whatever it keeps; raised before any model call. */
@@ -36,7 +36,7 @@ function summaryRoomTokens(reserveTokens: number, available: number): number {
 export interface FitTarget {
 	/** Estimated tokens of input waiting for this compaction (a prompt not yet on the branch). */
 	incomingTokens?: number;
-	/** The model the next request goes to: its tokenizer family and output limit (`replyFloorTokens`). */
+	/** The model the next request goes to: its tokenizer family and output limit (the reply's floor, `compactionTrigger`). */
 	model?: TokenModel & { maxTokens?: number };
 	/** Summarize a newest turn that already failed when it alone fills the window; not while that turn is being retried. */
 	summarizeFailedTurn?: boolean;
@@ -114,13 +114,7 @@ export function fitCompactionToWindow(
 	const checkpoint = Math.max(room, summaryTargetTokens(inlineSummaryTokens(settings.reserveTokens)));
 	const besideIncoming =
 		incoming > 0
-			? inputRoomTokens(
-					contextWindow,
-					replyFloorTokens(settings.reserveTokens, target.model?.maxTokens),
-					settings.maxInputTokens,
-				) -
-				incoming -
-				checkpoint
+			? compactionTrigger(0, contextWindow, settings, target.model?.maxTokens).windowLimitTokens - incoming - checkpoint
 			: Number.POSITIVE_INFINITY;
 	let retained = retainedById(preparation.firstKeptEntryId);
 	if (retained < available && retained <= besideIncoming) return preparation;

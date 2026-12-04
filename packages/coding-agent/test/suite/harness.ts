@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentMessage, AgentTool } from "@octocodeai/octocode-agent-core";
-import { Agent } from "@octocodeai/octocode-agent-core";
+import { Agent } from "../helpers/runtime-agent.ts";
 import type {
 	FauxModelDefinition,
 	FauxProviderRegistration,
@@ -106,6 +106,8 @@ export function createTestUiContext(overrides: Partial<SessionUI> = {}): Session
 export interface HarnessOptions {
 	provider?: string;
 	models?: FauxModelDefinition[];
+	/** Streams each reply at this pace (one timer tick per chunk), so a test can act while a message is still streaming. */
+	tokensPerSecond?: number;
 	settings?: Partial<Settings>;
 	compactionPolicy?: Partial<CompactionSettings>;
 	tools?: AgentTool[];
@@ -153,6 +155,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
 	const fauxProvider: FauxProviderRegistration = registerFauxProvider({
 		provider: options.provider,
 		models: options.models,
+		tokensPerSecond: options.tokensPerSecond,
 	});
 	fauxProvider.setResponses([]);
 	const model = fauxProvider.getModel();

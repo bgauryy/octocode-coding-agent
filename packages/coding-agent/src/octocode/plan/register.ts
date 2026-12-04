@@ -5,7 +5,7 @@ import { getApplicationPortForSession } from "../../core/application/index.ts";
 import { type Subcommands, say, wordCompletions } from "../shared/commands.ts";
 import { STATUS } from "../shared/status.ts";
 import { isStaleSessionError } from "../shared/util.ts";
-import { planningRefusal, type ShellReader } from "./gate.ts";
+import { planningRefusal } from "./gate.ts";
 import { getMcpSessionStatus } from "../../../../mcp/src/api.ts";
 import { planStartupRequested } from "./startup.ts";
 import { PLAN_ENTRY, readPlan, bindPlanConstraint, type PlanOptions, type PlanState } from "../../core/plan-state.ts";
@@ -126,8 +126,6 @@ export function registerPlanning(api: FeatureSetup, commands: Subcommands, stopW
 		},
 	});
 	const planning = {
-		/** The host's read-only shell classifier (the permission layer depends on this module, so it cannot import it); unset, plan mode blocks every shell command. */
-		readOnlyShell: undefined as ShellReader | undefined,
 		blocked,
 		control,
 		gate: (event: Parameters<typeof planningRefusal>[0]) => {
@@ -136,7 +134,6 @@ export function registerPlanning(api: FeatureSetup, commands: Subcommands, stopW
 				event,
 				api.tools.getAll().find((tool) => tool.name === event.toolName),
 				getMcpSessionStatus(api.channels),
-				planning.readOnlyShell,
 			);
 			return reason ? { block: true, reason } : undefined;
 		},

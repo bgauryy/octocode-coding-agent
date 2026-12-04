@@ -80,6 +80,44 @@ describe.each(["full", "workspace", "manual"] as const)("isolated subagent in %s
 	});
 });
 
+describe("an isolated child's paths through a symlink", () => {
+	const env = (main: string, scratch: string) => ({
+		[SUBAGENT_ENV]: "1",
+		[TEAM_WORKSPACE_ENV]: main,
+		[AGENT_SCRATCH_ENV]: scratch,
+	});
+
+	it("follows a link before the `..` after it in a shell word, but not in a file tool's path", () => {
+		const main = repo();
+		const worktree = repo();
+		fs.mkdirSync(path.join(main, "src"));
+		fs.symlinkSync(path.join(main, "src"), path.join(worktree, "link"));
+		const own = env(main, path.join(main, ".octocode/agent/temp/agents/impl-1"));
+		// The shell reads `link/../x` as `<main>/x`; the file tool collapses it to `<worktree>/x`.
+		for (const command of ["touch link/../x", "echo x > link/../x", "cd link && touch ../x"])
+			expect(isolatedTreeRefusal({ toolName: "bash", input: { command } }, worktree, own), command).toMatch(/isolated/);
+		expect(isolatedTreeRefusal({ toolName: "file", input: write("link/../x") }, worktree, own)).toBeUndefined();
+		expect(isolatedTreeRefusal({ toolName: "bash", input: { command: "touch ./x" } }, worktree, own)).toBeUndefined();
+	});
+
+	it("places a missing tail under a link, a dangling link and an `@` word where they land", () => {
+		const main = repo();
+		const worktree = repo();
+		fs.symlinkSync(main, path.join(worktree, "up"));
+		fs.symlinkSync(path.join(main, "later.txt"), path.join(worktree, "dangling"));
+		const own = env(main, path.join(main, ".octocode/agent/temp/agents/impl-1"));
+		const refused = (name: string, input: Record<string, unknown>) =>
+			isolatedTreeRefusal({ toolName: name, input }, worktree, own);
+		expect(refused("bash", { command: "touch up/not/yet/x" })).toMatch(/isolated/);
+		expect(refused("bash", { command: "echo x > dangling" })).toMatch(/isolated/);
+		expect(refused("file", write("dangling"))).toMatch(/isolated/);
+		// An `@` prefix is read as the tools read it (refused where the link is), and a name that merely starts with `~` is not home.
+		expect(refused("file", write("@up/x"))).toMatch(/isolated/);
+		expect(refused("bash", { command: "touch '@up/x'" })).toMatch(/isolated/);
+		expect(refused("bash", { command: "touch '~up/x'" })).toBeUndefined();
+	});
+});
+
 describe("isolatedTreeRefusal", () => {
 	it("leaves a main session, a shared-tree subagent and an unrelated path alone", () => {
 		const main = repo();

@@ -7,6 +7,8 @@ const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const aiEntryUrl = new URL("../src/index.ts", import.meta.url).href;
 const compatEntryUrl = new URL("../src/compat.ts", import.meta.url).href;
 const providersAllUrl = new URL("../src/providers/all.ts", import.meta.url).href;
+// The probe is a fresh process: an Anthropic request there needs the model planner the app would have registered.
+const plannerSetupUrl = new URL("./setup/rust-planner.ts", import.meta.url).href;
 
 const SDK_SPECIFIERS = [
 	"@anthropic-ai/sdk",
@@ -95,6 +97,7 @@ describe("lazy provider module loading", () => {
 
 	it("loads only the Anthropic SDK when streaming through the lazy API wrapper", () => {
 		const result = runProbe(`
+			await import(${JSON.stringify(plannerSetupUrl)});
 			const compat = await import(${JSON.stringify(compatEntryUrl)});
 			const model = {
 				id: "claude-sonnet-4-6",
@@ -118,6 +121,7 @@ describe("lazy provider module loading", () => {
 
 	it("loads only the Anthropic SDK when dispatching through streamSimple", () => {
 		const result = runProbe(`
+			await import(${JSON.stringify(plannerSetupUrl)});
 			const compat = await import(${JSON.stringify(compatEntryUrl)});
 			const { getBuiltinModel } = await import(${JSON.stringify(providersAllUrl)});
 			const model = getBuiltinModel("anthropic", "claude-sonnet-4-6");

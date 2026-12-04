@@ -1,2 +1,0 @@
-{"type":"host_reply","callId":"c-5","ok":true,"payload":{"allowed":false,"reason":"denied by the user"}}
-{"type":"host_reply","callId":"c-6","ok":true,"payload":{"allowed":true,"input":{"path":"safe/a.txt","content":"redacted"}}}

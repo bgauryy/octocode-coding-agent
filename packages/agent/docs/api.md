@@ -104,7 +104,9 @@ declare module "@octocodeai/octocode-agent-core" {
 	}
 }
 
-const agent = new Agent({
+// `Agent` is abstract: construct a `RuntimeAgent` (coding-agent) with the runtime that sequences its runs.
+const agent = new RuntimeAgent({
+	runtime,
 	streamFn: models.streamSimple.bind(models),
 	convertToLlm: (messages) => messages.filter((m) => m.role !== "notification"),
 });

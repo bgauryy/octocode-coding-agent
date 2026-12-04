@@ -22,6 +22,7 @@ import type { MessageHook, Resumer } from "./send.ts";
 import { Vouches } from "./vouches.ts";
 import { WaitingApprovals } from "./approvals.ts";
 import { TeamTicker } from "../ticker.ts";
+import { sessionEnded } from "./ended.ts";
 import { WakePace } from "../wake-pace.ts";
 import { AGENT_ID_ENV, PARENT_ID_ENV, PARENT_WAITS_ENV } from "../store/env.ts";
 import type { Member } from "@octocodeai/octocode-contracts/team";
@@ -47,6 +48,8 @@ export abstract class TeamState {
 	protected readonly ticker = new TeamTicker({
 		joined: () => this.me !== undefined,
 		beat: () => this.deliverMail(),
+		ended: () => this.ctx !== undefined && sessionEnded(this.ctx),
+		abandon: () => this.abandon(),
 		dbFile: () => this.database.watchedFile(),
 		revision: () => this.database.revision(),
 		read: () => this.database.read(),
@@ -111,6 +114,8 @@ export abstract class TeamState {
 	}
 	/** Join (or refresh) as this process; the reservation host calls it before the first lock. */
 	abstract join(goal?: string): Member;
+	/** The session ended without its shutdown event: leave the team and release everything, as `stop` does. */
+	protected abstract abandon(): void;
 	/** Hands waiting mail to Octocode; the ticker calls it every second. */
 	abstract deliverMail(stepEnded?: boolean): void;
 	protected readonly env: NodeJS.ProcessEnv;

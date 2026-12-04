@@ -1,5 +1,4 @@
-//! Native Rust streaming LLM provider engine, prompt-cache `PrefixStagger`,
-//! and 429 `ProviderCooldownGate`.
+//! Native Rust streaming LLM provider engine, prompt-cache `PrefixStagger` and model policy.
 
 #![cfg_attr(
     not(test),
@@ -12,6 +11,7 @@
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 
 pub mod cancellation;
+pub mod policy;
 pub mod stagger;
 pub mod stream;
 pub mod transport;
@@ -19,7 +19,7 @@ pub mod transport;
 #[cfg(test)]
 mod tests {
     use crate::cancellation::Cancellation;
-    use crate::stagger::{PrefixStagger, ProviderCooldownGate};
+    use crate::stagger::PrefixStagger;
     use crate::stream::{build_http_client, stream_turn};
     use octocode_core_contracts::messages::{
         AgentMessage, ModelEndpointConfig, ProviderWireApi, ToolDeclaration,
@@ -190,7 +190,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn prefix_stagger_holds_siblings_until_leader_warms_and_cooldown_gates() {
+    async fn prefix_stagger_holds_siblings_until_leader_warms() {
         let stagger = PrefixStagger::new();
         let cancel = Cancellation::new();
         let mut leader = stagger
@@ -220,14 +220,6 @@ mod tests {
             let _ = h.await;
         }
         assert_eq!(released.load(Ordering::SeqCst), 16);
-
-        let gate = ProviderCooldownGate::new();
-        gate.note_rate_limit("anthropic", Duration::from_millis(20));
-        assert!(gate.remaining("anthropic") > Duration::ZERO);
-        gate.wait_ready("anthropic", 5, &cancel)
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(gate.remaining("anthropic"), Duration::ZERO);
     }
 
     #[tokio::test]

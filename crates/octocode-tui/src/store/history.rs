@@ -643,6 +643,7 @@ fn combine(complete: Message, preview: Message) -> Message {
         custom_type: preview.custom_type.or(complete.custom_type),
         display: preview.display.or(complete.display),
         details: preview.details.or(complete.details),
+        rendered: complete.rendered.or(preview.rendered),
     }
 }
 

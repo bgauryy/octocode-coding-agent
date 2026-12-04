@@ -1,15 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { normalizeProviderError } from "../src/utils/error-body.ts";
+import { isOfflineText, isRetryableErrorText, isUsageLimitError } from "../src/utils/retry.ts";
 import {
-	isOfflineText,
-	isRetryableErrorText,
-	isUsageLimitError,
 	mayRetry,
 	OFFLINE_MAX_GAP_MS,
 	OFFLINE_WINDOW_MS,
 	RATE_LIMIT_WINDOW_MS,
 	retryDelayFor,
-} from "../src/utils/retry.ts";
+} from "./retry-decision.ts";
 
 const policy = { baseDelayMs: 2000, maxAgentDelayMs: 60_000, maxRetries: 3 };
 

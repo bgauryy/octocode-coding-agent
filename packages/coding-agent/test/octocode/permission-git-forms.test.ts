@@ -4,12 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { bashSyntax } from "../../src/octocode/permission/bash-syntax.ts";
-import { shellTargetAccess } from "../../src/octocode/permission/file-access.ts";
 import { isolatedTreeRefusal } from "../../src/octocode/permission/isolated-tree.ts";
 import { readOnlyRoleRefusal } from "../../src/octocode/permission/read-only-role.ts";
 import { catastrophicCommand } from "../../src/octocode/permission/shell/destructive.ts";
 import { shellParserReady } from "../../src/octocode/permission/shell/mutation.ts";
-import { commandWriteTargets } from "../../src/octocode/permission/shell/write-targets.ts";
+import { shellMode, shellRefusal } from "../../src/octocode/permission/shell-mode.ts";
 import { AGENT_SCRATCH_ENV, READ_ONLY_ENV, SUBAGENT_ENV, TEAM_WORKSPACE_ENV } from "@octocodeai/octocode-common/env";
 import { worktreesDir } from "../../src/octocode/worktree-paths/own-worktree.ts";
 import { WORKTREE_ROOT_ENV } from "../../src/octocode/worktree-paths/prompt-root.ts";
@@ -399,9 +398,8 @@ describe("the state folder through a shell", () => {
 	function refused(command: string): boolean {
 		vi.stubEnv("OCTOCODE_HOME", "");
 		const cwd = repo();
-		return commandWriteTargets({ toolName: "bash", input: { command } }, cwd).some(
-			(target) => shellTargetAccess(target, cwd).refusal !== undefined,
-		);
+		const answer = shellMode({ toolName: "bash", input: { command } }, cwd, "workspace");
+		return answer !== undefined && shellRefusal(answer) !== undefined;
 	}
 
 	it.each([

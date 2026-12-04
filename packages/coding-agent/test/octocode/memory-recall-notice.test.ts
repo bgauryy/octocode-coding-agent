@@ -86,7 +86,7 @@ describe("recall notice", () => {
 		store.set({ title: "Rewind keeps checkpoints", author: "agent" });
 		store.set({ title: "Rewind drops branches", author: "agent" });
 		process.stdout.columns = 120;
-		const [note] = await recall("rewind");
+		const [note] = await recall("rewind checkpoints");
 		expect(note?.message).toMatch(/^Recalled 2 memories: /);
 		expect(note?.message).toContain("M1 (workspace) · Rewind keeps checkpoints");
 		expect(note?.message).toContain("M2 (workspace) · Rewind drops branches");
@@ -94,7 +94,7 @@ describe("recall notice", () => {
 
 	it("truncates a long title to the terminal width", async () => {
 		memoryStore(cwd).set({ title: `Rewind ${"very long ".repeat(30)}title`, author: "agent" });
-		const [note] = await recall("rewind");
+		const [note] = await recall("rewind checkpoints");
 		expect(note?.message.length).toBeLessThanOrEqual(80);
 		expect(note?.message).toMatch(/^Recalled M1 \(workspace\) · Rewind very long .*…$/);
 	});
@@ -102,7 +102,7 @@ describe("recall notice", () => {
 	it("never shows a secret from a body or a title", async () => {
 		// The store refuses a secret, so a note written by hand before the check is simulated by the injection's details.
 		const secret = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
-		const [note] = await recall("rewind", false, {
+		const [note] = await recall("rewind checkpoints", false, {
 			customType: "octocode-memory",
 			content: "x",
 			display: false,
@@ -115,7 +115,7 @@ describe("recall notice", () => {
 	it.each([5, 10])("never exceeds the width with %i memories", async (count) => {
 		const store = memoryStore(cwd);
 		for (let i = 0; i < count; i++) store.set({ title: WORDS[i], pinned: true, author: "agent" });
-		const [note] = await recall("rewind");
+		const [note] = await recall("rewind checkpoints");
 		expect(note?.message.length).toBeLessThanOrEqual(80);
 		expect(note?.message).toMatch(new RegExp(`^Recalled ${count} memories: M\\d+, `));
 		expect(note?.message).toMatch(/\(\/memory last shows them\)$/);
@@ -123,13 +123,13 @@ describe("recall notice", () => {
 
 	it("names the scope of a global memory", async () => {
 		memoryStore(cwd).set({ title: "Rewind keeps checkpoints", scope: "global", author: "agent" });
-		expect((await recall("rewind"))[0]?.message).toBe("Recalled M1 (global) · Rewind keeps checkpoints");
+		expect((await recall("rewind checkpoints"))[0]?.message).toBe("Recalled M1 (global) · Rewind keeps checkpoints");
 	});
 
 	it("measures the width in terminal columns for wide characters", async () => {
 		const store = memoryStore(cwd);
 		store.set({ title: `Rewind ${"日本語のとても長い題名".repeat(8)}`, author: "agent" });
-		const [single] = await recall("rewind");
+		const [single] = await recall("rewind checkpoints");
 		expect(visibleWidth(single.message)).toBeLessThanOrEqual(80);
 		expect(single?.message).toMatch(/^Recalled M1 \(workspace\) · Rewind 日本語.*…$/);
 	});
@@ -139,7 +139,7 @@ describe("recall notice", () => {
 		store.set({ title: `Rewind 🔥🔥🔥 ${"漢字".repeat(30)}`, author: "agent" });
 		store.set({ title: `Rewind ${"ひらがな".repeat(30)} 🚀`, author: "agent" });
 		process.stdout.columns = 90;
-		const [note] = await recall("rewind");
+		const [note] = await recall("rewind checkpoints");
 		expect(visibleWidth(note.message)).toBeLessThanOrEqual(90);
 	});
 
@@ -156,7 +156,7 @@ describe("recall notice", () => {
 			const web = fakeHost();
 			Object.assign(web.api, { channels: createEventBus() });
 			registerWebNotices(web.api);
-			const [note] = await recall("rewind");
+			const [note] = await recall("rewind checkpoints");
 			await web.emit("ui_notice", { message: note.message, level: note.type }, fakeCtx({ cwd }));
 			const texts = (service.getSnapshot().activities ?? [])
 				.filter((activity) => activity.kind === "notice")

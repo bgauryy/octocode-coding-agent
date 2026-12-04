@@ -9,6 +9,16 @@ import type { Identity } from "./env.ts";
 import { exitReason, LOAD_ERROR, noAnswerError, StartupError, type SubagentOutcome } from "./outcome.ts";
 import type { StderrTail } from "./stderr.ts";
 
+/** What a child that exited says about why: its stderr, as far as the outcome reads it. */
+export type ExitDiagnostics = Pick<StderrTail, "text" | "firstError" | "save">;
+
+/** The diagnostics of a child with no stderr of its own (a session run in this process). */
+export const NO_DIAGNOSTICS: ExitDiagnostics = {
+	text: () => "no output",
+	firstError: () => undefined,
+	save: () => undefined,
+};
+
 export interface Conclusion {
 	report: ReturnType<ReportTracker["result"]>;
 	code: number | null;
@@ -23,7 +33,7 @@ export interface Conclusion {
 	budget: RequestBudget;
 	identity: Identity;
 	state: ChildState;
-	stderr: StderrTail;
+	stderr: ExitDiagnostics;
 }
 
 /** What a child's end comes to once its report is assembled: a failure to throw, or the outcome to return. */

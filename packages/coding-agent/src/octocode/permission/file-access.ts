@@ -126,19 +126,34 @@ function spelledStores(): { paths: string[]; homes: number; always: number } {
 let spelled: { key: string; stores: ReturnType<typeof spelledStores> } | undefined;
 let folded: { from: string[]; homes: string[]; always: string[]; scratch: string[] } | undefined;
 
+/** The canonical list of the stores (`spelledStores`), in the order `stateStores` and `stateStoreFacts` split it. */
+function canonicalStores(): string[] {
+	const key = [process.env.OCTOCODE_HOME, process.env[ENV_AGENT_DIR], os.homedir()].join("\0");
+	if (spelled?.key !== key) spelled = { key, stores: spelledStores() };
+	return canonicalPaths(spelled.stores.paths);
+}
+
+/** The state folders and credential stores of this machine, canonical, as the facts the Rust shell analysis reads. */
+export function stateStoreFacts(): { homes: string[]; always: string[]; scratch: string[] } {
+	const canonical = canonicalStores();
+	const cut = spelled?.stores.homes ?? 0;
+	const end = cut + (spelled?.stores.always ?? 0);
+	return { homes: canonical.slice(0, cut), always: canonical.slice(cut, end), scratch: canonical.slice(end) };
+}
+
 /**
  * `spelledStores`, folded and canonical. A check runs on every file change and shell write target, so the list is
  * built once per set of variables, and canonicalized together and remembered while the folders it resolves through are
  * unchanged (`canonicalPaths`: one `stat` per folder).
  */
 function stateStores(): { homes: string[]; always: string[]; scratch: string[] } {
-	const key = [process.env.OCTOCODE_HOME, process.env[ENV_AGENT_DIR], os.homedir()].join("\0");
-	if (spelled?.key !== key) spelled = { key, stores: spelledStores() };
-	const canonical = canonicalPaths(spelled.stores.paths);
+	const canonical = canonicalStores();
 	if (folded?.from !== canonical) {
+		const listed = spelled?.stores;
+		if (!listed) throw new Error("the state folders were not listed");
 		const all = canonical.map((entry) => foldName(entry));
-		const cut = spelled.stores.homes;
-		const end = cut + spelled.stores.always;
+		const cut = listed.homes;
+		const end = cut + listed.always;
 		folded = { from: canonical, homes: all.slice(0, cut), always: all.slice(cut, end), scratch: all.slice(end) };
 	}
 	return folded;
@@ -207,7 +222,7 @@ export function shellPath(cwd: string, raw: string): string {
 }
 
 /** `BashFileTarget.uncertain` for a target spelled with an expansion (`> $FILE`, `~`). */
-export const DYNAMIC_TARGET = "dynamic file target";
+const DYNAMIC_TARGET = "dynamic file target";
 
 /**
  * A shell word spelled from the home directory (`~`, `~/x`, `$HOME/x`, `"${HOME}/x"`) as a `~` path, which

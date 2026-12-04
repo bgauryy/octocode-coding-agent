@@ -1,6 +1,6 @@
 import { fauxAssistantMessage } from "@octocodeai/octocode-ai";
 import { afterAll, afterEach, expect, it } from "vitest";
-import { LOOP_HALT_AT } from "../../src/octocode/loop-guard.ts";
+import { LOOP_HALT_AT } from "./loop-counts.ts";
 import { nativeCall } from "./e2e-calls.ts";
 import { disposeSessions, headless, restoreEnv, say } from "./e2e-headless.ts";
 

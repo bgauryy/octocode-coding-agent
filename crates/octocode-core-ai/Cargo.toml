@@ -17,6 +17,7 @@ doctest = false
 octocode-core-contracts = { path = "../octocode-core-contracts" }
 futures-util = { workspace = true }
 reqwest = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 tokio-util = { workspace = true, features = ["rt"] }

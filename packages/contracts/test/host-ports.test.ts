@@ -40,48 +40,46 @@ const FIXTURES: Record<string, unknown[]> = {
 		call("c-3", "tool.execute", { toolCallId: "toolu_01", name: "read", input: { path: "src/main.rs" } }),
 		call("c-4", "tool.execute", { toolCallId: "toolu_02", name: "bash", input: { command: "ls" }, early: true }),
 	],
-	"call.gate-ask": [
-		call("c-5", "gate.ask", {
-			toolCallId: "toolu_03",
-			name: "bash",
-			input: { command: "git push --force" },
-			kind: "dialog",
-			reason: "force push needs approval",
-		}),
-		call("c-6", "gate.ask", { toolCallId: "toolu_04", name: "write", input: { path: "a.txt" }, kind: "hook" }),
-	],
-	"call.model-stream": [
-		call("c-7", "model.stream", {
-			model: { provider: "anthropic", id: "claude-sonnet-4-5", api: "anthropic-messages" },
-			systemPrompt: "You are a research agent.",
-			messages: [
-				{ role: "user", content: "Where is the loop?", timestamp: 1764590400000 },
-				{
-					role: "assistant",
-					content: [{ type: "thinking", thinking: "look", thinkingSignature: "sig==" }],
-					provider: "anthropic",
-				},
-			],
-			tools: [
-				{ name: "read", description: "Read a file", parameters: { type: "object" }, readOnlyHint: true },
-				{
-					name: "bash",
-					description: "Run a command",
-					parameters: { type: "object", properties: {} },
-					readOnlyHint: false,
-				},
-			],
-			options: {
-				thinking: "high",
-				maxTokens: 8192,
-				promptCacheKey: "run-7f3a",
-				cacheRetention: "short",
-				toolChoice: "auto",
-			},
+	"call.model-stream": [call("c-7", "model.stream", {})],
+	"call.event": [
+		call("c-10", "event", { event: { type: "turn_start" }, ack: true }),
+		call("c-11", "event", {
+			event: { type: "message_update", message: { role: "assistant", content: [] } },
+			ack: false,
 		}),
 	],
-	"call.session-mirror": [
-		call("c-8", "session.mirror", { sessionFile: "/tmp/scratch/session/2026_researcher-01.jsonl" }),
+	"call.turn-begin": [
+		call("c-12", "turn.begin", {
+			turn: 1,
+			first: true,
+			pendingInput: [{ role: "user", content: "fix the bug", timestamp: 1764590400000 }],
+			kind: "initial",
+		}),
+		call("c-13", "turn.begin", { turn: 2, first: false, pendingInput: [], aborted: true }),
+	],
+	"call.turn-finish": [
+		call("c-14", "turn.finish", {
+			turn: 1,
+			message: { role: "assistant", content: [], stopReason: "toolUse" },
+			toolResults: [{ role: "toolResult", toolCallId: "toolu_a", toolName: "read", content: [], isError: false }],
+		}),
+	],
+	"call.turn-prepare": [
+		call("c-19", "turn.prepare", { turn: 2, pendingInput: [] }),
+		call("c-20", "turn.prepare", {
+			turn: 3,
+			pendingInput: [{ role: "user", content: "boundary note", timestamp: 1764590403000 }],
+			kind: "steer",
+			aborted: true,
+		}),
+	],
+	"call.turn-poll": [
+		call("c-17", "turn.poll", { turn: 1, hasMore: true }),
+		call("c-18", "turn.poll", { turn: 2, hasMore: false }),
+	],
+	"call.tool-prepare": [
+		call("c-15", "tool.prepare", { toolCallId: "toolu_a", name: "read", input: { path: "a.rs" }, early: false }),
+		call("c-16", "tool.prepare", { toolCallId: "toolu_b", name: "read", input: { path: "b.rs" }, early: true }),
 	],
 	cancel: [{ type: "host_cancel", callId: "c-4" }],
 	"chunk.echo": [chunk("c-1", "tick"), chunk("c-1", { n: 2 })],
@@ -113,10 +111,11 @@ const FIXTURES: Record<string, unknown[]> = {
 			usage,
 		}),
 		reply("c-4", { content: [{ type: "text", text: "exit 1" }], isError: true, terminate: true }),
-	],
-	"reply.gate-ask": [
-		reply("c-5", { allowed: false, reason: "denied by the user" }),
-		reply("c-6", { allowed: true, input: { path: "safe/a.txt", content: "redacted" } }),
+		reply("c-4", {
+			content: [{ type: "text", text: "ok" }],
+			isError: false,
+			phases: { prepareMs: 12, finalizeMs: 3 },
+		}),
 	],
 	"reply.model-stream": [
 		reply("c-7", {
@@ -147,13 +146,49 @@ const FIXTURES: Record<string, unknown[]> = {
 				toolCalls: [],
 				stopReason: "error",
 				usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 },
-				errorKind: "rate_limit",
 				errorMessage: "429 Too Many Requests",
-				retryAfterMs: 20000,
 			},
 		}),
 	],
-	"reply.session-mirror": [reply("c-8", {})],
+	"reply.event": [reply("c-10", {}), reply("c-11", {})],
+	"reply.turn-begin": [
+		reply("c-12", {
+			proceed: true,
+			messages: [{ role: "user", content: "fix the bug", timestamp: 1764590400000 }],
+		}),
+		reply("c-13", { proceed: false, stop: { reason: "input refused by a hook" } }),
+	],
+	"reply.turn-finish": [
+		reply("c-14", { continue: true }),
+		reply("c-14", {
+			continue: true,
+			steering: [{ role: "user", content: "also run the tests", timestamp: 1764590401000 }],
+			followUps: [{ role: "user", content: "then summarize", timestamp: 1764590402000 }],
+			messages: [{ role: "user", content: "boundary note", timestamp: 1764590403000 }],
+			explicit: false,
+		}),
+		reply("c-14", { continue: false }),
+	],
+	"reply.turn-prepare": [
+		reply("c-19", {}),
+		reply("c-19", { messages: [{ role: "user", content: "queued while preparing", timestamp: 1764590404000 }] }),
+	],
+	"reply.turn-poll": [
+		reply("c-17", {}),
+		reply("c-17", { steering: [{ role: "user", content: "also run the tests", timestamp: 1764590401000 }] }),
+		reply("c-18", { followUps: [{ role: "user", content: "then summarize", timestamp: 1764590402000 }] }),
+	],
+	"reply.tool-prepare": [
+		reply("c-15", { run: "shared" }),
+		reply("c-16", { run: "shared", mayStartEarly: true, input: { path: "b.rs", limit: 50 } }),
+		reply("c-15", { run: "exclusive", abortGraceMs: 2000 }),
+		reply("c-15", { run: "undeclared" }),
+		reply("c-15", {
+			run: "blocked",
+			result: { content: [{ type: "text", text: "blocked by a hook" }], isError: true, terminate: true },
+			halt: true,
+		}),
+	],
 	"reply.error": [
 		{
 			type: "host_reply",
@@ -219,36 +254,28 @@ describe("host port fixtures", () => {
 });
 
 describe("host port parsers", () => {
-	const gate = call("c-1", "gate.ask", { toolCallId: "t", name: "bash", input: {}, kind: "dialog" });
+	const prepared = call("c-1", "tool.prepare", { toolCallId: "t", name: "bash", input: {}, early: false });
 
 	it("refuse an unknown port, a bad payload and an unknown frame with a readable error", () => {
 		const unknownPort = parseHostRuntimeFrame(call("c-1", "fs.read", {}));
 		expect(errorOf(unknownPort)).toContain("fs.read");
 		const badKind = parseHostRuntimeFrame({
-			...gate,
-			payload: { toolCallId: "t", name: "bash", input: {}, kind: "vote" },
+			...prepared,
+			payload: { toolCallId: "t", name: "bash", input: {}, early: "maybe" },
 		});
-		expect(errorOf(badKind)).toContain("gate.ask");
+		expect(errorOf(badKind)).toContain("tool.prepare");
 		expect(parseHostRuntimeFrame({ type: "nope" }).ok).toBe(false);
 		expect(parseHostRuntimeFrame(null).ok).toBe(false);
 		expect(parseHostReplyFrame({ type: "host_cancel", callId: "c" }).ok).toBe(false);
 	});
 
 	it("keep integers whole and unsigned, and frames and payloads closed", () => {
-		const request = (options: object) => ({
-			model: { provider: "p", id: "m", api: "a" },
-			systemPrompt: "",
-			messages: [],
-			tools: [],
-			options,
-		});
-		for (const maxTokens of [1.5, -1, 0, 2 ** 32])
-			expect(parseHostRuntimeFrame(call("c", "model.stream", request({ maxTokens }))).ok, `${maxTokens}`).toBe(false);
-		expect(parseHostRuntimeFrame({ ...gate, extra: 1 }).ok).toBe(false);
+		expect(parseHostRuntimeFrame(call("c", "model.stream", { systemPrompt: "" })).ok).toBe(false);
+		expect(parseHostRuntimeFrame({ ...prepared, extra: 1 }).ok).toBe(false);
 		expect(parseHostRuntimeFrame(call("", "echo", 1)).ok).toBe(false);
-		const normalized = (retryAfterMs: number) => ({
+		const normalized = (input: number) => ({
 			message: {},
-			normalized: { text: "", toolCalls: [], stopReason: "stop", usage: usage, retryAfterMs },
+			normalized: { text: "", toolCalls: [], stopReason: "stop", usage: { ...usage, input } },
 		});
 		expect(parseHostReplyPayload("model.stream", normalized(20000)).ok).toBe(true);
 		expect(parseHostReplyPayload("model.stream", normalized(1.5)).ok).toBe(false);
@@ -268,9 +295,9 @@ describe("host port parsers", () => {
 		expect(parseHostReplyPayload("tool.execute", { content: [], isError: "no" }).ok).toBe(false);
 		expect(parseHostReplyFrame(reply("c", badResult), "tool.execute").ok).toBe(false);
 		expect(parseHostReplyFrame(reply("c", badResult)).ok).toBe(true);
-		expect(parseHostReplyPayload("gate.ask", { allowed: "yes" }).ok).toBe(false);
-		expect(parseHostChunkPayload("gate.ask", {}).ok).toBe(false);
-		expect(parseHostReplyFrame(chunk("c", {}), "session.mirror").ok).toBe(false);
+		expect(parseHostReplyPayload("tool.prepare", { run: "maybe" }).ok).toBe(false);
+		expect(parseHostChunkPayload("event", {}).ok).toBe(false);
+		expect(parseHostReplyFrame(chunk("c", {}), "event").ok).toBe(false);
 		expect(parseHostChunkPayload("tool.execute", { partial: { content: [], isError: false } }).ok).toBe(true);
 		expect(parseHostChunkPayload("model.stream", { event: null }).ok).toBe(true);
 	});

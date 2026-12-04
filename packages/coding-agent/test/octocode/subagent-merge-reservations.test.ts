@@ -63,7 +63,7 @@ async function merge(cwd: string, reserved: boolean, hasUI: boolean, confirms: b
 		});
 		store.close();
 	}
-	const team = new Team({ sendMessage: () => undefined, appendEntry: () => undefined } as never, env);
+	const team = new Team(fakeHost().api, env);
 	teams.push(team);
 	const ctx = fakeCtx({ cwd, hasUI });
 	ctx.ui.confirms.push(...confirms);
@@ -82,7 +82,7 @@ describe("coordinate merge", () => {
 			store.lock("peer-0002", [{ path: "child.txt", kind: "file", reason: "rewriting it" }]);
 			store.close();
 		}
-		const team = new Team({ sendMessage: () => undefined, appendEntry: () => undefined } as never, env);
+		const team = new Team(fakeHost().api, env);
 		teams.push(team);
 		const ctx = fakeCtx({ cwd, hasUI: mode === "manual" });
 		team.start(ctx);

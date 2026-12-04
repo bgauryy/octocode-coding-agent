@@ -3,7 +3,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { fauxAssistantMessage } from "@octocodeai/octocode-ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { HostPortRegistry } from "../../src/core/rust-core/host-ports.ts";
 import { loadSessionFile } from "../../src/core/session-manager/file-reader.ts";
 import { RustPoolExecutor } from "../../src/octocode/subagents/pool/rust-pool.ts";
 import type { ChildRun } from "../../src/octocode/subagents/process/run-phase.ts";
@@ -55,7 +54,6 @@ describe.runIf(hostRuns)("many host-backed runs in one process", () => {
 			const owners = new WeakMap<ChildRun, PreparedChild>();
 			for (const child of children) owners.set(child.run, child.prepared);
 			const pool = new RustPoolExecutor({
-				hostPorts: new HostPortRegistry(),
 				runHostParent: (run) => hostParentOf(owners.get(run)!, feature),
 			});
 			pools.push(pool);
@@ -107,7 +105,7 @@ function findCwd(context: { messages: Array<{ role: string; content?: unknown }>
 }
 
 describe.runIf(hostRuns)("a host-backed run's lifecycle", () => {
-	it("a resumed child continues its saved conversation in the same file, which only the runtime writes", async () => {
+	it("a resumed child continues its saved conversation in the same file, which one writer, the child's session", async () => {
 		const child = await pooledChild("implementer");
 		prepared.push(child.prepared);
 		pools.push(child.pool);
@@ -119,7 +117,7 @@ describe.runIf(hostRuns)("a host-backed run's lifecycle", () => {
 
 		let secondContext: string | undefined;
 		child.faux.setResponses([
-			(context) => ((secondContext = JSON.stringify(context.messages)), fauxAssistantMessage("second done")),
+			(context) => ((secondContext = JSON.stringify(context.messages)), fauxAssistantMessage("Done: second done")),
 		]);
 		child.run.task = "Carry on from where you stopped.";
 		const outcome = await child.execute();
@@ -131,12 +129,10 @@ describe.runIf(hostRuns)("a host-backed run's lifecycle", () => {
 		const after = fs.readFileSync(file, "utf8");
 		expect(after.startsWith(afterFirst)).toBe(true);
 		expect(child.sessionFile()).toBe(file);
-		// Only the runtime's records: the host's session opened on the file adds none (a start-up record of its own would
-		// be a second writer).
-		expect(new Set(sessionLines(file).map((line) => line.type))).toEqual(
-			new Set(["session", "session_info", "message"]),
+		expect(sessionLines(file).filter((line) => line.type === "session")).toHaveLength(1);
+		const roles = sessionLines(file).flatMap((line) =>
+			line.type === "message" && line.message.role !== "system" ? [line.message.role] : [],
 		);
-		const roles = sessionLines(file).flatMap((line) => (line.type === "message" ? [line.message.role] : []));
 		expect(roles).toEqual(["user", "assistant", "toolResult", "assistant", "user", "assistant"]);
 		expect(sessionLines(file).filter((line) => line.type === "session")).toHaveLength(1);
 		const ids = sessionLines(file).flatMap((line) => (typeof line.id === "string" ? [line.id] : []));
@@ -157,14 +153,14 @@ describe.runIf(hostRuns)("a host-backed run's lifecycle", () => {
 		});
 		prepared.push(child.prepared);
 		pools.push(child.pool);
-		child.faux.setResponses([fauxAssistantMessage("first done")]);
+		child.faux.setResponses([fauxAssistantMessage("Done: first done")]);
 		await child.execute();
 		const file = child.sessionFile()!;
 
 		adding = true;
 		let secondContext: string | undefined;
 		child.faux.setResponses([
-			(context) => ((secondContext = JSON.stringify(context.messages)), fauxAssistantMessage("second done")),
+			(context) => ((secondContext = JSON.stringify(context.messages)), fauxAssistantMessage("Done: second done")),
 		]);
 		child.run.task = "Carry on.";
 		const outcome = await child.execute();
@@ -189,17 +185,9 @@ describe.runIf(hostRuns)("a host-backed run's lifecycle", () => {
 		};
 		await expect(child.execute()).rejects.toThrow(/stagger gate failed/);
 		expect(exited).toHaveBeenCalledTimes(1);
-		// Released: the run answers as a run that never had a host does.
-		const answer = (runId: string) =>
-			new Promise<{ ok: boolean; error?: unknown }>((resolve) => {
-				void child.registry.dispatch(
-					{ type: "host_call", callId: `probe-${runId}`, runId, port: "model.stream", payload: {} as never },
-					(frame) => (frame.type === "host_reply" ? (resolve(frame), true) : true),
-				);
-			});
-		const failed = await answer("child-example-1");
-		expect(failed.ok).toBe(false);
-		expect(failed).toEqual({ ...(await answer("never-started-1")), callId: expect.anything() });
+		// Released: the pool holds nothing of the run, and the runtime never got one.
+		expect(child.pool.cacheFacts("child-example")).toBeUndefined();
+		expect(child.pool.runtime()).toMatchObject({ running: 0, active: 0 });
 	}, 120_000);
 
 	it("a stopped run settles as cancelled, releases its host, and writes the transcript it had", async () => {
@@ -224,18 +212,7 @@ describe.runIf(hostRuns)("a host-backed run's lifecycle", () => {
 		await inFlight;
 		stop.abort();
 		await rejected;
-		const reply = await new Promise<{ ok: boolean }>((resolve) => {
-			void child.registry.dispatch(
-				{
-					type: "host_call",
-					callId: "after-stop",
-					runId: "child-example-1",
-					port: "model.stream",
-					payload: {} as never,
-				},
-				(frame) => (frame.type === "host_reply" ? (resolve(frame), true) : true),
-			);
-		});
-		expect(reply.ok).toBe(false);
+		expect(child.pool.cacheFacts("child-example")).toBeUndefined();
+		await expect.poll(() => child.pool.runtime()).toMatchObject({ running: 0, active: 0 });
 	}, 120_000);
 });

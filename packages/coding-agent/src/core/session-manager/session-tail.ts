@@ -1,6 +1,6 @@
-import { appendFileSync, closeSync, existsSync, fstatSync, openSync, readSync, statSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, openSync, readSync, statSync } from "node:fs";
 import { parseJsonlLine } from "@octocodeai/octocode-common/jsonl";
-import { scheduleSessionSync } from "./deferred-sync.ts";
+import { appendSessionText } from "./session-io.ts";
 import { generateId } from "./entries.ts";
 import { forkHint, mergeForeignEntries } from "./shared-file.ts";
 import { SESSION_RECOVERY_ENTRY, type SealedLine } from "./sealed-line.ts";
@@ -113,15 +113,13 @@ export function endSessionTail(
 	if (tail.size < known) return { end };
 	if (known < tail.offset) mergeForeignEntries(state, file, pending, tail.offset);
 	if (tail.kind === "unterminated") {
-		appendFileSync(file, "\n");
+		appendSessionText(file, "\n", "deferred");
 		// Known to this state already (it read or wrote the record): stay level with the file.
 		if (state.fileSize === tail.size) state.fileSize += 1;
-		scheduleSessionSync(file);
 		return {};
 	}
 	const entry = recoveryEntry(state, tail, pending.length ? pending[0].parentId : state.leafId);
-	appendFileSync(file, `\n${state.codec.line(entry)}\n`);
-	scheduleSessionSync(file);
+	appendSessionText(file, `\n${state.codec.line(entry)}\n`, "deferred");
 	return { recovery: entry.id };
 }
 

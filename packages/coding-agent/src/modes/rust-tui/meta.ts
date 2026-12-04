@@ -105,6 +105,7 @@ export function hostSettings(
 		doubleEscapeAction: settings.getDoubleEscapeAction(),
 		treeFilterMode: settings.getTreeFilterMode(),
 		codeBlockIndent: settings.getCodeBlockIndent(),
+		mermaidRendering: settings.getMermaidRenderingMode() === "off" ? "off" : "final",
 		wheelScrollLines: wheel === "auto" ? "auto" : bounded(wheel, 1, U64_MAX),
 		copyOnSelect: settings.getFullscreenCopyOnSelect(),
 		emojiMarks: settings.getEmojiMarks(),

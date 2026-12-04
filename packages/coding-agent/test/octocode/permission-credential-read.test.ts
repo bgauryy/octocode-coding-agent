@@ -6,7 +6,6 @@ import { Permission } from "../../src/octocode/permission/ask.ts";
 import { permissionGate } from "../../src/octocode/permission/gate.ts";
 import { credentialRead } from "../../src/octocode/permission/credential-store.ts";
 import { stateFolderRefusal } from "../../src/octocode/permission/file-access.ts";
-import { planReadOnly } from "../../src/octocode/permission/shell/plan-reads.ts";
 import { shellParserReady } from "../../src/octocode/permission/shell/mutation.ts";
 import { planningRefusal } from "../../src/octocode/plan/gate.ts";
 import { PERMISSION_ENV } from "@octocodeai/octocode-common/env";
@@ -194,7 +193,7 @@ describe("credential store reads", () => {
 		await shellParserReady();
 		const command = `cat ${store}`;
 		const native = { name: "bash", sourceInfo: { path: "<inline:octocode>", owner: "native" } } as never;
-		expect(planningRefusal({ toolName: "bash", input: { command } }, native, [], planReadOnly)).toBeUndefined();
+		expect(planningRefusal({ toolName: "bash", input: { command } }, native, [])).toBeUndefined();
 		const { gate, ctx, asked } = setup("workspace");
 		await gate(call("bash", { command }), ctx);
 		expect(asked).toHaveLength(1);

@@ -39,15 +39,15 @@ export function resolveRustTuiBinary(env: NodeJS.ProcessEnv = process.env): stri
 export function rustTuiUnavailable(input: {
 	platform: NodeJS.Platform;
 	binary: string | undefined;
-	hasModel: boolean;
 	/** What `OCTOCODE_RUST_TUI_BIN` names (`namedRustTuiBinary`). */
 	named?: string | undefined;
+	/** The `--tui-mode` flag or setting; the Rust client only draws the full screen. */
+	tuiMode?: "fullscreen" | "regular" | undefined;
 }): string | undefined {
 	if (input.platform === "win32") return "The Rust terminal UI needs a Unix system.";
+	if (input.tuiMode === "regular") return "The Rust terminal UI has no regular (inline) mode.";
 	if (!input.binary && input.named) return `${RUST_TUI_BINARY_ENV} names ${input.named}, which does not exist.`;
 	if (!input.binary)
 		return `The Rust terminal UI is not built (cargo build -p octocode-tui, or set ${RUST_TUI_BINARY_ENV}).`;
-	// Choosing a model and signing in are Node screens the client does not draw.
-	if (!input.hasModel) return "No model is available yet; sign in with the Node terminal UI first.";
 	return undefined;
 }

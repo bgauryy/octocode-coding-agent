@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { FeatureContext, ToolCallEvent } from "../../src/core/features/index.ts";
 import {
 	runPermissionSteps,
-	GATE_STEPS,
+	gateSteps,
 	judge,
 	type Gate,
 	type GateStepBodies,
@@ -19,7 +19,7 @@ function recording(verdicts: Partial<Record<GateStepName, Awaited<ReturnType<Gat
 	const ran: string[] = [];
 	const priors: Record<string, unknown> = {};
 	const bodies = Object.fromEntries(
-		GATE_STEPS.map((step) => [
+		gateSteps("tool").steps.map((step) => [
 			step.name,
 			async (_event: ToolCallEvent, _ctx: FeatureContext, prior?: { ask?: string }) => {
 				ran.push(step.name);
@@ -50,7 +50,7 @@ const audit = () => {
 
 describe("permission step tables", () => {
 	it("pins the tool_call pipeline order by step name", () => {
-		expect(GATE_STEPS.map((step) => step.name)).toEqual([
+		expect(gateSteps("tool").steps.map((step) => step.name)).toEqual([
 			"loop",
 			"plan-mode",
 			"git-state",
@@ -63,19 +63,14 @@ describe("permission step tables", () => {
 	});
 
 	it("pins which steps each entry runs and which are audited by the pipeline", () => {
-		expect(GATE_STEPS.filter((step) => step.entries.some((entry) => entry === "hook")).map((s) => s.name)).toEqual([
-			"metadata",
-			"plan-recheck",
-			"permission",
-		]);
-		expect(GATE_STEPS.filter((step) => step.audited).map((step) => step.name)).toEqual([
-			"loop",
-			"plan-mode",
-			"git-state",
-			"reservation",
-			"metadata",
-			"pre-tool-use",
-		]);
+		expect(gateSteps("hook").steps.map((s) => s.name)).toEqual(["metadata", "plan-recheck", "permission"]);
+		expect(gateSteps("hook").recheck).toEqual(["invariants"]);
+		expect(gateSteps("tool").recheck).toEqual(["invariants", "loop"]);
+		expect(
+			gateSteps("tool")
+				.steps.filter((step) => step.audited)
+				.map((step) => step.name),
+		).toEqual(["loop", "plan-mode", "git-state", "reservation", "metadata", "pre-tool-use"]);
 	});
 
 	it("pins the permission gate's step order by name", () => {
@@ -95,7 +90,7 @@ describe("permission step tables", () => {
 	it("runs every tool step in table order when none blocks", async () => {
 		const { ran, bodies } = recording();
 		expect(await judge("tool", bodies, event, ctx, audit().options)).toBeUndefined();
-		expect(ran).toEqual(GATE_STEPS.map((step) => step.name));
+		expect(ran).toEqual(gateSteps("tool").steps.map((step) => step.name));
 	});
 
 	it("stops at the first block, audits it when its step is audited, and runs nothing after", async () => {

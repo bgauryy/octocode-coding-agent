@@ -17,6 +17,7 @@ import type { InteractiveModeOptions } from "../interactive/interactive-mode/typ
 import { formatResumeCommand } from "../interactive/interactive-mode/helpers.ts";
 import { armShutdownDeadline } from "../rpc/shutdown-deadline.ts";
 import { handleTerminationSignals } from "../termination-signals.ts";
+import { openProvidersWithoutModel } from "./accounts.ts";
 import { Bridge } from "./bridge.ts";
 import { captureClientOutput } from "./console.ts";
 import { wantsImages } from "./meta.ts";
@@ -267,6 +268,12 @@ export async function runRustTuiMode(runtime: AgentSessionRuntime, options: Rust
 					startupEnded(live, state);
 				}
 			});
+			// No usable model (a fresh install): the provider page opens by itself, as at the Node UI's start.
+			if (!runtime.session.model)
+				live.run(async () => {
+					await snapshotSent;
+					await openProvidersWithoutModel(live);
+				});
 		} catch (error) {
 			startFailure = `The Rust terminal UI did not start: ${errorMessage(error)}`;
 			client.kill("SIGTERM");

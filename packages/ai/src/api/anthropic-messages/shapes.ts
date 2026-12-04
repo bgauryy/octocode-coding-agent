@@ -1,8 +1,3 @@
-export interface CacheControlEphemeral {
-	type: "ephemeral";
-	ttl?: "5m" | "1h";
-}
-
 export type CacheMissReason =
 	| {
 			type: "model_changed" | "system_changed" | "tools_changed" | "messages_changed";

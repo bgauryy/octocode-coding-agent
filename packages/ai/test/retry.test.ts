@@ -4,16 +4,18 @@ import { clearsWithWaiting, isTerminalProviderLimitError } from "../src/utils/re
 import {
 	isRateLimitedText,
 	isRetryableAssistantError,
-	RATE_LIMIT_MIN_RETRIES,
-	RATE_LIMIT_WINDOW_MS,
-	TIMEOUT_RETRY_WINDOW_MS,
 	describeRetryOutcome,
-	mayRetry,
 	type RetryPolicy,
 	retryAssistantCall,
+} from "../src/utils/retry.ts";
+import {
+	mayRetry,
+	RATE_LIMIT_MIN_RETRIES,
+	RATE_LIMIT_WINDOW_MS,
 	retryBudget,
 	retryDelayMs,
-} from "../src/utils/retry.ts";
+	TIMEOUT_RETRY_WINDOW_MS,
+} from "./retry-decision.ts";
 
 const openAIExplicitRetryMessage =
 	"An error occurred while processing your request. You can retry your request, or contact us through our help center at help.openai.com if the error persists. Please include the request ID req_******** in your message.";

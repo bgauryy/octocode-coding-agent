@@ -1,4 +1,4 @@
-import { globalOnlyRoot } from "../../core/settings-manager/global-only.ts";
+import { RUN_SETTABLE_GLOBAL_ONLY, globalOnlyRoot } from "../../core/settings-manager/global-only.ts";
 import { ignoredSettingsKeys } from "../../core/settings-manager/ignored-keys.ts";
 import { applied, closestIds, kindOf, refused } from "../result.ts";
 import { coerceSettingValue, findLeaf, OWNED_SETTINGS, type SettingLeaf, settingLeaves } from "../settings-leaves.ts";
@@ -40,6 +40,7 @@ function toEntry(leaf: SettingLeaf, ctx: ConfigContext): ConfigEntry {
 /** Why `scope` cannot hold a global-only key, or undefined when it can: its value there would do nothing. */
 function globalOnlyRefusal(key: string, scope: ConfigScope): string | undefined {
 	if (scope === "global" || globalOnlyRoot(key) === undefined) return undefined;
+	if (scope === "run" && RUN_SETTABLE_GLOBAL_ONLY.has(key)) return undefined;
 	const where = scope === "project" ? "a project value" : "a value for this run";
 	return `${key} is read from the global settings only, so ${where} would do nothing. Set it in the global settings instead.`;
 }

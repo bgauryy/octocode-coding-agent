@@ -50,21 +50,11 @@ describe("secrets in session files", () => {
 			message: toolResult(`env dump: API=${KEY} gh=${GITHUB}`),
 		};
 		const before = JSON.stringify(entry);
-		const line = JSON.stringify(new SessionCodec().encode(entry));
+		const line = new SessionCodec().line(entry);
 		expect(line).not.toContain(KEY);
 		expect(line).not.toContain(GITHUB);
 		expect(line).toContain("[redacted]");
 		expect(JSON.stringify(entry)).toBe(before);
-	});
-
-	it("keeps an entry without credentials as the same object", () => {
-		const entry = {
-			type: "message",
-			id: "a1",
-			parentId: null,
-			message: { role: "user", content: "hello", timestamp: 1 },
-		};
-		expect(new SessionCodec().encode(entry)).toBe(entry);
 	});
 
 	it("writes the session file redacted while memory keeps the text; resume and export read the redacted text", async () => {

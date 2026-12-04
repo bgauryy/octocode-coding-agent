@@ -67,33 +67,56 @@ interface Started {
 	warnings: string[];
 }
 
-/** The library is one per process: started once (again after a session stopped it), its ask callback answered by the sandbox constructed last. */
+/**
+ * The library is one per process: started once (again after every sandbox closed), with one ask callback that does not
+ * say which command connects. Each sandbox owns its answers, its session's pins and its live commands; `askHost` asks the
+ * sandboxes that have a command running.
+ */
 let library: Promise<Started> | undefined;
 /** The library once started, for changes made outside an `await` (a new session's pins). */
 let ready: Srt | undefined;
-/** Set when a session ended while sandboxed processes still ran: the last of them to end stops the library. */
+/** Set when the last open sandbox closed while sandboxed processes still ran: the last of them to end stops the library. */
 let closing = false;
 /** The library stopping, which the next start waits for; and why it failed, for the next close or start to report. */
 let stopping: Promise<void> | undefined;
 let stopFailure: unknown;
-let answerer: ((host: string, port: number | undefined) => Promise<HostReply>) | undefined;
 
 interface Live {
 	command: string;
 	hosts: Set<string>;
+	/** The sandbox that started it, which answers for it and holds its pins. */
+	owner: SrtCommandSandbox;
 }
 
 /** Every sandboxed command running in this process, by id, with the hosts allowed for it alone: the library's proxy serves them all. */
 const live = new Map<string, Live>();
-/** The private addresses hosts were allowed to reach, on the library's allow list, and the session whose answers they are. */
-const pins = new PrivatePins();
-let pinsSession: SandboxPrompts | undefined;
+/** The sandboxes that wrapped a command and have not closed, the one that wrapped last at the end. */
+const open = new Set<SrtCommandSandbox>();
 
-/** Puts the pins on the library's allow list, which its proxy reads at each connection. */
+/** The answers' scope: sandboxes built over the same prompts are one session, and share its pins. */
+const NO_PROMPTS = {} as SandboxPrompts;
+const sessionPins = new Map<SandboxPrompts, PrivatePins>();
+
+function pinsOf(prompts: SandboxPrompts | undefined): PrivatePins {
+	const key = prompts ?? NO_PROMPTS;
+	let pins = sessionPins.get(key);
+	if (!pins) sessionPins.set(key, (pins = new PrivatePins()));
+	return pins;
+}
+
+/** Puts every session's pins on the library's allow list, which its proxy reads at each connection. */
 function applyPins(srt: Srt | undefined = ready): void {
 	const config = srt?.SandboxManager.getConfig();
 	if (!srt || !config) return;
-	srt.SandboxManager.updateConfig({ ...config, network: { ...config.network, allowedDomains: pins.entries() } });
+	const entries = new Set([...sessionPins.values()].flatMap((each) => each.entries()));
+	srt.SandboxManager.updateConfig({ ...config, network: { ...config.network, allowedDomains: [...entries] } });
+}
+
+/** Forgets a session's pins once none of its sandboxes is open or runs a command. */
+function pruneSession(prompts: SandboxPrompts | undefined): void {
+	if ([...open].some((each) => each.prompts === prompts)) return;
+	if ([...live.values()].some((each) => each.owner.prompts === prompts)) return;
+	if (sessionPins.delete(prompts ?? NO_PROMPTS)) applyPins();
 }
 
 /**
@@ -128,7 +151,18 @@ function throwStopFailure(): void {
 
 /** The library's ask callback: a stable function, so a later session's `initialize` matches the first. */
 async function askHost({ host, port }: { host: string; port: number | undefined }): Promise<HostReply> {
-	return answerer ? answerer(host, port) : { allow: false, reason: "no session can answer" };
+	// The library does not say which command connects: every sandbox with a command running is asked, and each is asked
+	// about its own commands only. With no command running at all, the sandbox that wrapped last answers.
+	// A closed sandbox's prompts are gone with its session: its commands still running are not asked.
+	const owners = new Set([...live.values()].map((each) => each.owner).filter((each) => open.has(each)));
+	const last = [...open].at(-1);
+	if (owners.size === 0 && live.size === 0 && last) owners.add(last);
+	if (owners.size === 0) return { allow: false, reason: "no session can answer" };
+	for (const owner of owners) {
+		const reply = await owner.answerHost(host, port);
+		if (reply !== true) return reply;
+	}
+	return true;
 }
 
 function startLibrary(): Promise<Started> {
@@ -189,12 +223,15 @@ function launchEnv(env: NodeJS.ProcessEnv): Record<string, string> {
  * sandbox on Linux (its wildcard rules made literal, `literalPolicy`), from the policy `policyFor` derives for the command's folder at that moment (the permission mode can change between
  * commands), with its network through the library's proxy. The library is loaded and started on the first sandboxed
  * command, so a session that never sandboxes pays nothing for it, and stopped by `close` when the session ends.
- * Constructing one makes it the sandbox that answers the proxy's questions.
+ * Each sandbox answers the proxy's questions about its own commands and keeps its own session's pins, so a subagent's
+ * sandbox and its parent's share the library without sharing answers.
  */
 export class SrtCommandSandbox implements CommandSandbox {
 	readonly allowsUnsandboxed: boolean;
 	private readonly policyFor: (cwd: string) => SandboxPolicy | undefined;
-	private readonly prompts: SandboxPrompts | undefined;
+	/** What answers this sandbox's questions; sandboxes sharing it are one session. */
+	readonly prompts: SandboxPrompts | undefined;
+	private readonly pins: PrivatePins;
 	/** The answer to `prompts.unavailable`, asked once. */
 	private escape: Promise<boolean> | undefined;
 	/** The answer to `prompts.weaker`, asked once. */
@@ -213,27 +250,22 @@ export class SrtCommandSandbox implements CommandSandbox {
 		this.policyFor = policyFor;
 		this.prompts = prompts;
 		this.allowsUnsandboxed = allowsUnsandboxed;
-		answerer = (host, port) => this.answerHost(host, port);
-		// Another session answers from now on: what the last one allowed for its session no longer holds.
-		if (prompts !== pinsSession) {
-			pinsSession = prompts;
-			if (pins.clearSession()) applyPins();
-		}
+		this.pins = pinsOf(prompts);
 	}
 
 	/** Answers the proxy for a host no rule allowed; an allow "once" also lets the commands running now reach it again. */
-	private answerHost(host: string, port: number | undefined): Promise<HostReply> {
+	answerHost(host: string, port: number | undefined): Promise<HostReply> {
 		const key = `${host}:${port ?? ""}`;
 		const pending = this.asking.get(key);
 		if (pending) return pending;
 		const answer = (async () => {
 			if (!this.prompts) return { allow: false as const, reason: "host is not on the allow list" };
-			const commands = [...live.values()].map((each) => each.command);
-			const answered = await this.prompts.host({ host, port, commands });
+			const mine = [...live].filter(([, each]) => each.owner === this);
+			const answered = await this.prompts.host({ host, port, commands: mine.map(([, each]) => each.command) });
 			if (!answered.allow) return answered;
 			// Before the proxy connects: it resolves the name again and refuses a private address nothing pinned.
-			const holders = answered.scope === "session" ? "session" : [...live.keys()];
-			if (answered.addresses && pins.add(answered.addresses, port, holders)) applyPins();
+			const holders = answered.scope === "session" ? "session" : mine.map(([id]) => id);
+			if (answered.addresses && this.pins.add(answered.addresses, port, holders)) applyPins();
 			if (answered.scope === "once") await this.allowForRunning(host);
 			return true as const;
 		})().finally(() => this.asking.delete(key));
@@ -244,6 +276,7 @@ export class SrtCommandSandbox implements CommandSandbox {
 	private async allowForRunning(host: string): Promise<void> {
 		const { srt } = await startLibrary();
 		for (const [id, each] of live) {
+			if (each.owner !== this) continue;
 			each.hosts.add(host);
 			try {
 				srt.SandboxManager.registerCommandNetworkLists(id, { allowedDomains: [...each.hosts] });
@@ -287,8 +320,14 @@ export class SrtCommandSandbox implements CommandSandbox {
 			throw new Error(`${refused}: running commands in it was not allowed for this session.`);
 	}
 
-	/** The session ended: the library stops now, or when the last sandboxed process (an opted-in MCP server) ends. */
+	/**
+	 * This sandbox's session ended: its pins go with the session's last sandbox, and the library stops with the last
+	 * sandbox, now or when the last sandboxed process (an opted-in MCP server) ends.
+	 */
 	async close(): Promise<void> {
+		open.delete(this);
+		pruneSession(this.prompts);
+		if (open.size > 0) return;
 		if (live.size > 0) {
 			closing = true;
 			return;
@@ -298,13 +337,15 @@ export class SrtCommandSandbox implements CommandSandbox {
 	}
 
 	async wrap(request: CommandSandboxRequest): Promise<SandboxedLaunch | undefined> {
-		closing = false;
 		const policy = this.policyFor(request.cwd);
 		if (!policy) return undefined;
 		if (request.viaStdin || request.shellArgs.length !== 1 || request.shellArgs[0] !== "-c")
 			throw new Error(
 				`The command sandbox runs a shell as \`${request.shell} -c <command>\` only; this shell takes ${request.viaStdin ? "its command on stdin" : `the arguments ${request.shellArgs.join(" ")}`}. The command was not run.`,
 			);
+		closing = false;
+		open.delete(this);
+		open.add(this);
 		const srt = await this.start();
 		if (!srt) return undefined;
 		// Unguessable (the library's rule for an id an allow list is registered under) and unique, so denials are this command's.
@@ -330,7 +371,7 @@ export class SrtCommandSandbox implements CommandSandbox {
 			unmount();
 			throw new Error("The command sandbox returned no program to run. The command was not run.");
 		}
-		live.set(commandId, { command: request.command, hosts: new Set() });
+		live.set(commandId, { command: request.command, hosts: new Set(), owner: this });
 		manager.registerCommandNetworkLists(commandId, { allowedDomains: [] });
 		let released = false;
 		return {
@@ -342,10 +383,11 @@ export class SrtCommandSandbox implements CommandSandbox {
 				released = true;
 				live.delete(commandId);
 				manager.unregisterCommandNetworkLists(commandId);
-				if (pins.release(commandId)) applyPins(srt);
+				if (this.pins.release(commandId)) applyPins(srt);
+				pruneSession(this.prompts);
 				unmount();
-				// The session ended while this ran; `stopping` holds the stop for the next start to wait for.
-				if (closing && live.size === 0) void stopLibrary();
+				// Every sandbox closed while this ran; `stopping` holds the stop for the next start to wait for.
+				if (closing && live.size === 0 && open.size === 0) void stopLibrary();
 			},
 			denials: (wait) => commandDenials(manager.getSandboxViolationStore(), commandId, { wait, since }),
 		};

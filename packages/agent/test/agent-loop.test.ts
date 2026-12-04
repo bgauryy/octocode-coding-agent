@@ -9,7 +9,8 @@ import {
 } from "@octocodeai/octocode-ai";
 import { Type } from "typebox";
 import { describe, expect, it } from "vitest";
-import { agentLoop, agentLoopContinue, runAgentLoop, runToolCall } from "../src/agent-loop.ts";
+import { runToolCall } from "../src/agent-loop/tool-call.ts";
+import { agentLoop, agentLoopContinue, runAgentLoop } from "./utils/agent-factory.ts";
 import { setDefaultStreamFn } from "../src/index.ts";
 import type {
 	AgentContext,

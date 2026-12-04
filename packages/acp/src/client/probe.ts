@@ -1,5 +1,5 @@
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
-import type { AcpClientHost } from "../host.ts";
+import type { AcpClientHost } from "../host-types.ts";
 import { authRequiredIn } from "./auth.ts";
 import { AcpBackend, type AcpConnectInput } from "./client.ts";
 import type { AcpCapabilities } from "./session-config.ts";

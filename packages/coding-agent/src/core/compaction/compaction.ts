@@ -15,7 +15,7 @@ import { generateTurnPrefixSummary } from "./bounded-summary.ts";
 import { boundSummary } from "./summary-budget.ts";
 import { ledgerDetails, type LiftedBullet } from "./ledger.ts";
 import { type CompactionPreparation, type CompactionSettings, prepareCompaction } from "./planner.ts";
-import { compactionThresholdTokens, DEFAULT_SUMMARY_CHARS, inputRoomTokens, replyFloorTokens } from "./settings.ts";
+import { compactionTrigger, DEFAULT_SUMMARY_CHARS } from "./settings.ts";
 import { generateSummaryWithUsage } from "./summarization.ts";
 import type { SummaryFocus } from "./summary-focus.ts";
 import { withTurnContext } from "./summary-format.ts";
@@ -31,13 +31,12 @@ export { type CompactionPreparation, type CompactionSettings, prepareCompaction 
  * Check if compaction should trigger based on context usage. A window of 0 or less is unknown, so there is no threshold.
  */
 export function shouldCompact(contextTokens: number, contextWindow: number, settings: CompactionSettings): boolean {
-	if (!settings.enabled || !(contextWindow > 0)) return false;
-	return contextTokens > compactionThresholdTokens(contextWindow, settings);
+	return compactionTrigger(contextTokens, contextWindow, settings).compact;
 }
 
 /**
  * Whether a request of `contextTokens` would not fit `contextWindow` at all: it leaves less than the reply's floor
- * (`replyFloorTokens`, with the model's `maxOutputTokens`) free. This is the hard limit, past the threshold. A window of 0
+ * (the answer room, within the reserve and the model's `maxOutputTokens`) free. This is the hard limit, past the threshold. A window of 0
  * or less is unknown, so nothing exceeds it.
  */
 export function exceedsContextWindow(
@@ -46,11 +45,7 @@ export function exceedsContextWindow(
 	settings: CompactionSettings,
 	maxOutputTokens?: number,
 ): boolean {
-	if (!settings.enabled || !(contextWindow > 0)) return false;
-	return (
-		contextTokens >
-		inputRoomTokens(contextWindow, replyFloorTokens(settings.reserveTokens, maxOutputTokens), settings.maxInputTokens)
-	);
+	return compactionTrigger(contextTokens, contextWindow, settings, maxOutputTokens).exceeds;
 }
 
 // Main compaction function

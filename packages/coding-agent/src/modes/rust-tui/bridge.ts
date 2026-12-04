@@ -311,6 +311,7 @@ export class Bridge {
 			pickSession: (options) => this.pickers.pick(options),
 			page: (view, opts) => showPage(this.dialogs, view, opts),
 			setTheme: (name) => this.setTheme(name, false),
+			keybindings: () => this.keybindings,
 		});
 		this.clientUi = ui;
 		await this.session.bindFeatures({

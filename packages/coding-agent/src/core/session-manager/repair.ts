@@ -1,16 +1,7 @@
-import {
-	appendFileSync,
-	closeSync,
-	constants,
-	copyFileSync,
-	existsSync,
-	fstatSync,
-	openSync,
-	readSync,
-	truncateSync,
-} from "node:fs";
+import { closeSync, constants, copyFileSync, existsSync, fstatSync, openSync, readSync, truncateSync } from "node:fs";
 import { parseJsonlLine } from "@octocodeai/octocode-common/jsonl";
 import { resolvePath } from "@octocodeai/octocode-common/paths";
+import { appendSessionText } from "./session-io.ts";
 import { withSessionFileLock } from "./shared-file.ts";
 import { endOfLastRecord } from "./session-tail.ts";
 
@@ -67,7 +58,7 @@ export function repairSessionFile(sessionFile: string): SessionRepair | undefine
 		if (keep === 0) throw new Error(`Session file has no complete record to keep: ${file}`);
 		const backup = backupSessionFile(file);
 		if (whole) {
-			appendFileSync(file, "\n");
+			appendSessionText(file, "\n", "plain");
 			return { file, backup, removedBytes: 0 };
 		}
 		truncateSync(file, keep);

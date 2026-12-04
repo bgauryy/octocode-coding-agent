@@ -1,7 +1,12 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+
 /**
  * One shared interval timer for periodic work. Owners subscribe with the interval they want instead of running their
  * own `setInterval`; the clock runs a single unref'd timer at the fastest cadence any live subscriber needs and stops
  * when the last one leaves, so an idle process wakes nothing.
+ *
+ * Every subscription runs in the async context it subscribed in (a snapshot taken at `subscribe`), and the timer is
+ * created in the context the module was loaded in, so no listener runs in the scope of whichever subscriber came first.
  *
  * Subclasses add policy through the protected hooks (which subscribers are live, how fast each is served, when a due
  * call waits); the scheduling stays here.
@@ -14,6 +19,9 @@ export interface ClockSubscription {
 
 /** A call this close before its due time counts as due: timers and the millisecond clock disagree by a tick or two. */
 const SLACK_MS = 2;
+
+/** The context the timer is created in: the process's, captured when this module loads, before any run scope exists. */
+const inRootContext = AsyncLocalStorage.snapshot();
 
 export interface ClockSubscriber<O extends ClockSubscription> {
 	options: O;
@@ -33,10 +41,11 @@ export class Clock<O extends ClockSubscription = ClockSubscription> {
 		const everyMs = Math.max(1, options.everyMs);
 		// Joining a timer that already ticks at this rate: the first call comes on its next tick, not a full interval later.
 		const joinsRunning = this.timer !== undefined && this.cadence === everyMs;
+		const inOwnContext = AsyncLocalStorage.snapshot();
 		const subscriber: ClockSubscriber<O> = {
 			options,
 			everyMs,
-			listener,
+			listener: (now) => inOwnContext(listener, now),
 			due: Date.now() + (joinsRunning ? 0 : everyMs),
 		};
 		this.subscribers.add(subscriber);
@@ -105,7 +114,7 @@ export class Clock<O extends ClockSubscription = ClockSubscription> {
 		if (cadence === 0) return;
 		this.timerStarted(Date.now());
 		// oxlint-disable-next-line no-restricted-globals -- the one raw interval every shared-clock subscriber rides
-		this.timer = setInterval(() => this.tick(), cadence);
+		this.timer = inRootContext(() => setInterval(() => this.tick(), cadence));
 		this.timer.unref?.();
 	}
 

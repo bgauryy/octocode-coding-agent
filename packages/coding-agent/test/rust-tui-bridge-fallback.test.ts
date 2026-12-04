@@ -39,9 +39,11 @@ describe("the Rust terminal UI fallback", () => {
 		expect(stderr.mock.calls.filter(([text]) => String(text).startsWith("Warning:"))).toEqual([]);
 		expect(env.recorded.lifecycle).toEqual([]);
 		// The other reasons the Node UI starts instead, decided before anything is spawned.
-		expect(rustTuiUnavailable({ platform: "win32", binary: "/bin/x", hasModel: true })).toMatch(/Unix/);
-		expect(rustTuiUnavailable({ platform: "darwin", binary: "/bin/x", hasModel: false })).toMatch(/model/);
-		expect(rustTuiUnavailable({ platform: "linux", binary: "/bin/x", hasModel: true })).toBeUndefined();
+		expect(rustTuiUnavailable({ platform: "win32", binary: "/bin/x" })).toMatch(/Unix/);
+		// No model is no reason: the client opens the provider page.
+		expect(rustTuiUnavailable({ platform: "darwin", binary: "/bin/x" })).toBeUndefined();
+		expect(rustTuiUnavailable({ platform: "linux", binary: "/bin/x" })).toBeUndefined();
+		expect(rustTuiUnavailable({ platform: "linux", binary: "/bin/x", tuiMode: "regular" })).toMatch(/regular/);
 	});
 
 	it("does not fall back to the checkout's build when OCTOCODE_RUST_TUI_BIN names a missing file", async () => {
@@ -49,7 +51,7 @@ describe("the Rust terminal UI fallback", () => {
 		const missing = join(env.dir, "no-such-client");
 		const named = { OCTOCODE_RUST_TUI_BIN: missing };
 		expect(resolveRustTuiBinary(named)).toBeUndefined();
-		const reason = rustTuiUnavailable({ platform: "darwin", binary: undefined, hasModel: true, named: missing });
+		const reason = rustTuiUnavailable({ platform: "darwin", binary: undefined, named: missing });
 		expect(reason).toContain(missing);
 		// A named file that exists is used as it is.
 		const present = join(env.dir, "client");

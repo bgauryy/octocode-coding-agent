@@ -6,7 +6,7 @@ import { createModelRegistry, getModelRuntime } from "./model-runtime-test-utils
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Agent } from "@octocodeai/octocode-agent-core";
+import { Agent } from "./helpers/runtime-agent.ts";
 import {
 	type AssistantMessage,
 	createAssistantMessageEventStream,

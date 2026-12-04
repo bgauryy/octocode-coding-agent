@@ -1,4 +1,5 @@
-import { Agent, type InputBatch } from "@octocodeai/octocode-agent-core";
+import { type InputBatch } from "@octocodeai/octocode-agent-core";
+import { Agent } from "./helpers/runtime-agent.ts";
 import { expect, it, vi } from "vitest";
 import { AgentSession, type AgentSessionConfig } from "../src/core/agent-session.ts";
 

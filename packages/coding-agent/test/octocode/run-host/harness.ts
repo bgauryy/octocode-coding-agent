@@ -10,7 +10,10 @@ import {
 import type { FeatureRegister } from "../../../src/core/features/index.ts";
 import type { ChildRun } from "../../../src/octocode/subagents/process/run-phase.ts";
 import { HEADLESS_PORTS } from "../../../src/main/run-host-ports.ts";
-import { createRunHost, type RunHost, type RunHostParent } from "../../../src/octocode/subagents/run-host/index.ts";
+import type { ChildRunBinding } from "../../../src/core/rust-core/child-run.ts";
+import { SharedRuntime } from "../../../src/core/rust-core/shared-runtime.ts";
+import { createChildHost, type ChildHost } from "../../../src/octocode/subagents/run-host/child.ts";
+import type { RunHostParent } from "../../../src/octocode/subagents/run-host/session.ts";
 import { testFeatures } from "../../helpers/features.ts";
 import { nativeFeatureSet } from "../../helpers/native-features.ts";
 import { setCurrentSession } from "../../../src/storage/runtime-paths.ts";
@@ -62,7 +65,7 @@ export function fauxModel() {
 }
 
 export interface HostedChild {
-	host: RunHost;
+	host: ChildHost;
 	run: ChildRun;
 	parentEnv: NodeJS.ProcessEnv;
 	faux: ReturnType<typeof fauxModel>["faux"];
@@ -113,8 +116,16 @@ export function hostParentOf(
 	};
 }
 
-/** A run host for a prepared child (`prepareChild`): the same pieces a process child is started from, in this process. */
-export async function hostChild(
+/** The binding of a child whose runs are never started: it only has to exist. */
+export function idleBinding(): ChildRunBinding {
+	return {
+		runtime: new SharedRuntime(() => ({ maxConcurrency: 1, shellConcurrency: 1 })),
+		start: () => ({ lane: "subagent" }),
+	};
+}
+
+/** A child session for a prepared child (`prepareChild`): the same pieces a process child is started from, built in this process. */
+export async function childHost(
 	prepared: PreparedChild,
 	options: {
 		relayHost?: RelayHost;
@@ -122,8 +133,6 @@ export async function hostChild(
 		/** Features the child's session loads next to the faux provider. */
 		features?: FeatureRegister[];
 		identity?: Partial<PreparedChild["identity"]>;
-		/** The run id the runtime calls the host by (default: the identity's run id, else its name). */
-		runId?: string;
 	} = {},
 ): Promise<HostedChild> {
 	const { faux, feature } = fauxModel();
@@ -132,6 +141,6 @@ export async function hostChild(
 	const parentEnv = baseEnv(prepared.fx);
 	const run = childRunOf(prepared, options);
 	const parent: RunHostParent = { ...hostParentOf(prepared, feature, options.features), ...options.parent };
-	const host = await createRunHost(run, parent, options.runId);
+	const host = await createChildHost(run, parent, idleBinding());
 	return { host, run, parentEnv, faux };
 }

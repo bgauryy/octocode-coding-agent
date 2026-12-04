@@ -13,6 +13,8 @@ import type { StatusTone } from "../../core/footer-data-provider.ts";
 import { withInputOrigin } from "../../core/input-origin.ts";
 import type { SessionInfo } from "../../core/session-manager.ts";
 import type { SessionPickerOptions } from "../../core/session-picker.ts";
+import type { KeybindingsManager } from "../../core/keybindings.ts";
+import { createExtensionUi, type ExtensionUi } from "./extension-ui.ts";
 import { PendingDialogs } from "./pending-dialogs.ts";
 import { createSessionUI, type PendingUiRequests } from "../rpc/rpc-mode/ui-context.ts";
 
@@ -29,6 +31,8 @@ interface ClientUiPorts {
 	pickSession(options: SessionPickerOptions): Promise<SessionInfo | undefined>;
 	page(view: PageView, opts?: DialogOptions): Promise<{ id: string; key?: string } | undefined>;
 	setTheme(name: string): { success: boolean; error?: string };
+	/** The bridge's current keybindings, for `ui.custom` components. */
+	keybindings(): KeybindingsManager;
 }
 
 export interface ClientUi {
@@ -37,6 +41,8 @@ export interface ClientUi {
 	emit(event: ClientUiEvent): Promise<unknown[]>;
 	/** Removes every widget the features set, before a reload or a session switch (Node's `resetFeatureUI`). */
 	clearWidgets(): void;
+	/** The client frames for panels, raw keys and the prompt editor hooks (`handle`). */
+	extension: ExtensionUi;
 }
 
 /** The dialogs `createSessionUI` sends with a `timeout` it counts down itself. */
@@ -103,6 +109,7 @@ export function createClientUi(ports: ClientUiPorts): ClientUi {
 			ports.send({ type: "ui.dismiss", id: message.id });
 		}
 	};
+	const extension = createExtensionUi({ send: ports.send, keybindings: ports.keybindings });
 	const base = createSessionUI(output, ports.pending, { ask: true, signal: ports.signal });
 	/**
 	 * A dialog with a timeout counts down here instead of inside `createSessionUI`, so `ui.hold` (the person started
@@ -124,6 +131,7 @@ export function createClientUi(ports: ClientUiPorts): ClientUi {
 	const ask = base.ask;
 	const ui: SessionUI = {
 		...base,
+		...extension.members,
 		select: (title, options, opts) => countdown(opts, (own) => base.select(title, options, own)),
 		confirm: (title, message, opts) => countdown(opts, (own) => base.confirm(title, message, own)),
 		input: (title, placeholder, opts) => countdown(opts, (own) => base.input(title, placeholder, own)),
@@ -178,6 +186,7 @@ export function createClientUi(ports: ClientUiPorts): ClientUi {
 		withInputOrigin("terminal", () => Promise.all([...listeners].map((listener) => listener(event))));
 	const clearWidgets = () => {
 		for (const key of widgets) ui.setWidget(key, undefined);
+		extension.reset();
 	};
-	return { ui, emit, clearWidgets };
+	return { ui, emit, clearWidgets, extension };
 }

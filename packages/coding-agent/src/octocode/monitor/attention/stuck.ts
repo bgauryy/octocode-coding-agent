@@ -12,8 +12,9 @@ import { type PressureOutcome, type PressureSession, pressureRule } from "./pres
  *
  * - 4 identical calls with identical results,
  * - 3 identical calls that each failed,
- * - 3 replies that called nothing, or
- * - 6 calls alternating between two (call, result) pairs.
+ * - 3 replies that called nothing,
+ * - 6 calls alternating between two (call, result) pairs, or
+ * - 6 different calls on one file in a row (reading it slice by slice).
  *
  * Polls are not events (a wait, `git status`, a call the loop guard exempts), and an edit that succeeded is progress: it
  * clears the window, so a test rerun after an edit never counts. A streak is told once and ends when the tail stops
@@ -25,11 +26,13 @@ const IDENTICAL = 4;
 const FAILING = 3;
 const MONOLOGUE = 3;
 const ALTERNATING = 6;
+const REREAD = 6;
 
-type StuckKind = "identical" | "failing" | "monologue" | "alternating";
+type StuckKind = "identical" | "failing" | "monologue" | "alternating" | "rereading";
 
 export type StuckEvent =
-	| { type: "action"; tool: string; call: string; result: string; error: boolean }
+	/** `target`: the one file the call names, when it names exactly one. */
+	| { type: "action"; tool: string; call: string; result: string; error: boolean; target?: string }
 	| { type: "monologue" };
 
 export interface StuckHit {
@@ -63,7 +66,21 @@ export function stuckIn(events: readonly StuckEvent[]): StuckHit | undefined {
 		if (a !== b && six.every((event, index) => signature(event) === (index % 2 === 0 ? a : b)))
 			return { kind: "alternating", ...(tool ? { tool } : {}) };
 	}
+	const reads = tail(REREAD);
+	const target = last.type === "action" ? last.target : undefined;
+	if (target && reads?.every((event) => event.type === "action" && event.target === target))
+		return { kind: "rereading", ...(tool ? { tool } : {}) };
 	return undefined;
+}
+
+/** The one file a call's arguments name (`path`, or every query's `path`), if exactly one. */
+export function callTarget(args: unknown): string | undefined {
+	if (!isRecord(args)) return undefined;
+	if (typeof args.path === "string") return args.path;
+	if (!Array.isArray(args.queries) || args.queries.length === 0) return undefined;
+	const paths = new Set(args.queries.map((query) => (isRecord(query) ? query.path : undefined)));
+	const [only] = paths;
+	return paths.size === 1 && typeof only === "string" ? only : undefined;
 }
 
 /** The window of events and the streak state: `record` returns what changed. */
@@ -127,7 +144,7 @@ export interface StuckWatchOptions {
  */
 export function registerStuckWatch(api: FeatureSetup, options: StuckWatchOptions): void {
 	const detector = new StuckDetector();
-	const pending = new Map<string, { tool: string; call: string | undefined }>();
+	const pending = new Map<string, { tool: string; call: string | undefined; target: string | undefined }>();
 	/** A streak whose first reading the database refused: it is judged again with the next event while it lasts. */
 	let unjudged: StuckHit | undefined;
 	const session = {
@@ -210,6 +227,7 @@ export function registerStuckWatch(api: FeatureSetup, options: StuckWatchOptions
 		pending.set(event.toolCallId, {
 			tool: event.toolName,
 			call: polled ? undefined : options.callKey(event.toolName, event.args),
+			target: callTarget(event.args),
 		});
 	});
 	api.bus.on("message_end", async (event, ctx) => {
@@ -236,6 +254,7 @@ export function registerStuckWatch(api: FeatureSetup, options: StuckWatchOptions
 				call: call.call,
 				result: message.isError ? "error" : hash(message.content),
 				error: message.isError,
+				...(call.target ? { target: call.target } : {}),
 			}),
 			ctx,
 		);

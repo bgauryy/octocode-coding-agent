@@ -4,9 +4,8 @@ import path from "node:path";
 import type { Api, Model } from "@octocodeai/octocode-ai";
 import { afterEach, describe, expect, it } from "vitest";
 import { isPoolEligibleRun, SubagentRouter } from "../../src/octocode/subagents/executor.ts";
-import { hostedRunInputs } from "../../src/octocode/subagents/pool/run-limits.ts";
+import { childRunInputs } from "../../src/octocode/subagents/pool/run-limits.ts";
 import type { SubagentExecutor } from "../../src/octocode/subagents/pool/rust-pool-types.ts";
-import { PoolUnsupportedRunError } from "../../src/octocode/subagents/pool/unsupported-run.ts";
 import type { SubagentOutcome } from "../../src/octocode/subagents/process/outcome.ts";
 import type { ChildRun } from "../../src/octocode/subagents/process/run-phase.ts";
 import type { AgentProfile } from "../../src/octocode/subagents/profiles.ts";
@@ -66,18 +65,20 @@ describe("which runs the pool takes", () => {
 		expect(isPoolEligibleRun(run, STANDARD_CLI)).toBe(true);
 	});
 
-	it("still leaves browser and desktop children, and team children that take messages, to a process", () => {
-		expect(isPoolEligibleRun(makeRun({ profile: BROWSER }), STANDARD_CLI)).toBe(false);
-		expect(
-			isPoolEligibleRun(makeRun({ identity: { id: "d", scratch: tmp(), desktopApps: ["Notes"] } }), STANDARD_CLI),
-		).toBe(false);
+	it("takes a team child that takes messages: its run host joins the team and delivers the mail", () => {
 		expect(
 			isPoolEligibleRun(
 				makeRun({ identity: { id: "t", scratch: tmp(), parentId: "lead", parentWaits: false } }),
 				STANDARD_CLI,
 			),
+		).toBe(true);
+	});
+
+	it("still leaves browser and desktop children, and scripted stand-ins, to a process", () => {
+		expect(isPoolEligibleRun(makeRun({ profile: BROWSER }), STANDARD_CLI)).toBe(false);
+		expect(
+			isPoolEligibleRun(makeRun({ identity: { id: "d", scratch: tmp(), desktopApps: ["Notes"] } }), STANDARD_CLI),
 		).toBe(false);
-		// A child its parent waits for is not messaged mid-run.
 		expect(
 			isPoolEligibleRun(
 				makeRun({ identity: { id: "w", scratch: tmp(), parentId: "lead", parentWaits: true } }),
@@ -116,17 +117,6 @@ describe("routing to the pool", () => {
 		});
 		expect(router.select(makeRun(), STANDARD_CLI).kind).toBe("rust-pool");
 		expect(router.willDispatchToPool(IMPLEMENTER, {}, STANDARD_CLI)).toBe(true);
-		expect(router.willDispatchToPool(IMPLEMENTER, { hooks: "all" }, STANDARD_CLI)).toBe(true);
-		expect(
-			router.willDispatchToPool(
-				IMPLEMENTER,
-				{ taskServers: { servers: { echo: { command: "node" } }, only: [], named: [] } },
-				STANDARD_CLI,
-			),
-		).toBe(true);
-		// A messageable team child (a parent, and a parent that does not wait) is a process child's, and so is its slot.
-		expect(router.willDispatchToPool(IMPLEMENTER, { parentId: "main", parentWaits: false }, STANDARD_CLI)).toBe(false);
-		expect(router.willDispatchToPool(IMPLEMENTER, { parentId: "main", parentWaits: true }, STANDARD_CLI)).toBe(true);
 		expect(router.willDispatchToPool(IMPLEMENTER, { relay: true }, STANDARD_CLI)).toBe(true);
 		expect(router.willDispatchToPool(BROWSER, {}, STANDARD_CLI)).toBe(false);
 		expect(router.willDispatchToPool(IMPLEMENTER, { apps: ["Notes"] }, STANDARD_CLI)).toBe(false);
@@ -154,16 +144,40 @@ describe("routing to the pool", () => {
 		expect(router.select(makeRun({ model }), STANDARD_CLI).kind).toBe("rust-pool");
 	});
 
-	it("a run the pool turns away runs as a process", async () => {
+	it("the router and the lane probe agree for every run the predicate can tell apart", () => {
+		const router = new SubagentRouter({
+			mode: "auto",
+			env: {},
+			rustPool: stub("rust-pool"),
+			processExecutor: stub("process"),
+		});
+		const cases: Array<{ profile: AgentProfile; apps?: readonly string[]; relay?: boolean }> = [
+			{ profile: IMPLEMENTER },
+			{ profile: IMPLEMENTER, relay: true },
+			{ profile: IMPLEMENTER, apps: ["Notes"] },
+			{ profile: BROWSER },
+			{ profile: { ...IMPLEMENTER, permissions: ["desktop.control"] } },
+		];
+		for (const { profile, apps, relay } of cases) {
+			const run = makeRun({
+				profile,
+				host: {} as never,
+				identity: { id: "agree", scratch: tmp(), ...(apps ? { desktopApps: apps } : {}), ...(relay ? { relay } : {}) },
+			});
+			const routed = router.select(run, STANDARD_CLI).kind === "rust-pool";
+			expect(router.willDispatchToPool(profile, { apps, relay }, STANDARD_CLI)).toBe(routed);
+		}
+	});
+
+	it("a pool that cannot run a child it was sent fails the call instead of rerunning it as a process", async () => {
 		const rust = stub("rust-pool");
 		rust.execute = async () => {
-			throw new PoolUnsupportedRunError("the command sandbox is on");
+			throw new Error("the run host could not start");
 		};
 		const proc = stub("process");
 		const router = new SubagentRouter({ mode: "auto", env: {}, rustPool: rust, processExecutor: proc });
-		const outcome = await router.execute(makeRun());
-		expect(outcome.text).toBe("handled-by-process");
-		expect(proc.calls).toBe(1);
+		await expect(router.execute(makeRun())).rejects.toThrow("could not start");
+		expect(proc.calls).toBe(0);
 	});
 
 	it("any other failure of the pool reaches the caller instead of running the child twice", async () => {
@@ -175,21 +189,6 @@ describe("routing to the pool", () => {
 		const router = new SubagentRouter({ mode: "auto", env: {}, rustPool: rust, processExecutor: proc });
 		await expect(router.execute(makeRun())).rejects.toThrow("pool crashed");
 		expect(proc.calls).toBe(0);
-	});
-});
-
-describe("a host-backed run's limits", () => {
-	it("compacts at the threshold the session's limits.compaction.trigger gives for the host's model", () => {
-		const model = {
-			id: "m",
-			api: "anthropic-messages",
-			provider: "p",
-			contextWindow: 200_000,
-			maxTokens: 4096,
-		} as unknown as Model<Api>;
-		const withLimit = hostedRunInputs(makeRun(), model, { getCompactionLimits: () => ({ trigger: 60_000 }) });
-		const builtIn = hostedRunInputs(makeRun(), model, undefined);
-		expect(withLimit.autoCompactTokens).toBeLessThan(builtIn.autoCompactTokens!);
 	});
 });
 
@@ -207,24 +206,18 @@ describe("a model the old direct request could not serve is served through the r
 
 	it("a thinking model with max_completion_tokens gets limits and a url-less endpoint that names it, with no credential", () => {
 		const run = makeRun({ model, args: ["--model", "openai/gpt-x:high"] });
-		const inputs = hostedRunInputs(run, model, undefined);
+		const inputs = childRunInputs(run, model);
 		expect(inputs).toMatchObject({ endpoint: { model: "gpt-x", provider: "openai" } });
-		expect(inputs.maxRequests).toBeGreaterThan(0);
 		expect(inputs.endpoint.headers).toBeUndefined();
 	});
 
 	it("a model with an api the endpoint cannot spell is named as a chat endpoint; the host's model ref keeps the real api", () => {
 		const bedrock = { ...model, api: "bedrock-converse-stream", provider: "bedrock" } as unknown as Model<Api>;
-		expect(hostedRunInputs(makeRun(), bedrock, undefined).endpoint).toMatchObject({
+		expect(childRunInputs(makeRun(), bedrock).endpoint).toMatchObject({
 			api: "openai-completions",
 			provider: "bedrock",
 		});
 		const google = { ...model, api: "google-generative-ai", provider: "google" } as unknown as Model<Api>;
-		expect(hostedRunInputs(makeRun(), google, undefined).endpoint.api).toBe("google-gemini");
-	});
-
-	it("a run budget of 0 stays 0: the runtime never stops it", () => {
-		const run = makeRun({ identity: { id: "b", scratch: tmp(), maxRequests: 0 } });
-		expect(hostedRunInputs(run, model, undefined).maxRequests).toBe(0);
+		expect(childRunInputs(makeRun(), google).endpoint.api).toBe("google-gemini");
 	});
 });

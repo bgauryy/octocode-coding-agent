@@ -2,6 +2,7 @@
 
 pub mod fs_index;
 pub mod proc_codec;
+pub mod session_io;
 
 use napi::bindgen_prelude::{Function, Unknown, spawn, within_runtime_if_available};
 use napi::threadsafe_function::ThreadsafeFunctionCallMode;
@@ -319,6 +320,34 @@ async fn recv_event(
     }
 }
 
+/// The prompt-cache state of an agent: the one rule (`cache_state` in the loop crate) applied to saved or live
+/// `CacheFacts` JSON at `now_ms` (epoch milliseconds); returns `CacheState` JSON.
+#[napi]
+pub fn cache_state(facts_json: String, now_ms: i64) -> napi::Result<String> {
+    let facts: octocode_core_contracts::rpc::CacheFacts =
+        serde_json::from_str(&facts_json).map_err(|e| err(format!("invalid cache facts: {e}")))?;
+    let state = octocode_core_loop::cache_ledger::cache_state(&facts, to_u64(now_ms, "nowMs")?);
+    serde_json::to_string(&state).map_err(|e| err(e.to_string()))
+}
+
+/// A model policy decision: the plan of `kind` (`anthropic-cache`, `anthropic-thinking`, `anthropic-request`,
+/// `output-limit`, `responses-request`, `responses-limits`, `completions-marks`, `completions-reasoning`,
+/// `completions-request`, `bedrock-cache`, `bedrock-request`, `bedrock-thinking`, `google-thinking`, `google-request`)
+/// from `facts_json`, returned as JSON. Pure and synchronous; unknown kinds and facts that do not
+/// fit the kind are errors.
+#[napi]
+pub fn model_plan(kind: String, facts_json: String) -> napi::Result<String> {
+    octocode_core_ai::policy::plan(&kind, &facts_json).map_err(err)
+}
+
+/// One permission decision: the question (`GateQuestion` JSON: a family of the `GATE_STEPS` pipeline, the call and the
+/// facts the family reads) answered as `GateAnswer` JSON (a decision, a stable reason code and the parameters the reply
+/// text needs). Pure and synchronous; a question that does not fit its family is an error.
+#[napi]
+pub fn gate_decide(question_json: String) -> napi::Result<String> {
+    octocode_core_policy::gate_question::decide(&question_json).map_err(err)
+}
+
 #[napi]
 impl NapiPoolHandle {
     #[napi(constructor)]
@@ -326,7 +355,7 @@ impl NapiPoolHandle {
         let (tx, rx) = mpsc::unbounded_channel();
         let max = max_concurrency.map_or(8, |v| v as usize);
         let shell = shell_concurrency.map_or(4, |v| v as usize);
-        let pool = AgentPool::new(max, shell, None, tx).map_err(err)?;
+        let pool = AgentPool::new(max, shell, tx).map_err(err)?;
         Ok(Self {
             pool,
             events: Arc::new(tokio::sync::Mutex::new(rx)),
@@ -346,6 +375,18 @@ impl NapiPoolHandle {
         u32::try_from(self.pool.active_runs()).unwrap_or(u32::MAX)
     }
 
+    /// How many shell commands the runtime's own tools may run at once across all runs.
+    #[napi(getter)]
+    pub fn shell_concurrency(&self) -> u32 {
+        u32::try_from(self.pool.shell_concurrency()).unwrap_or(u32::MAX)
+    }
+
+    /// Runs that hold a concurrency permit now (at most `maxConcurrency`); `activeRuns` also counts queued ones.
+    #[napi(getter)]
+    pub fn running_runs(&self) -> u32 {
+        u32::try_from(self.pool.running_runs()).unwrap_or(u32::MAX)
+    }
+
     /// Start a run from a `StartRunRequest` JSON object string.
     #[napi]
     pub fn start_run(&self, run_json: String) -> napi::Result<()> {
@@ -361,6 +402,15 @@ impl NapiPoolHandle {
             run_id,
             user_stop: user_stop.unwrap_or(false),
         });
+    }
+
+    /// The cache ledger entry of a live run as `CacheFacts` JSON; `null` for an unknown or finished run, or one that
+    /// has made no request and continues no earlier one.
+    #[napi]
+    pub fn cache_facts(&self, run_id: String) -> Option<String> {
+        self.pool
+            .cache_facts(&run_id)
+            .and_then(|facts| serde_json::to_string(&facts).ok())
     }
 
     /// Send any `PoolCommand` JSON string (steer, follow-up, host reply or chunk, ping); `false` after shutdown.

@@ -7,13 +7,14 @@ import { loopCallKey } from "../../../src/octocode/loop-guard.ts";
 import { type Attention, monitorLedgerOf } from "../../../src/octocode/monitor/ledger.ts";
 import { type PressureMode, PressureSession } from "../../../src/octocode/monitor/attention/pressure.ts";
 import {
+	callTarget,
 	type StuckEvent,
 	StuckDetector,
 	registerStuckWatch,
 	stuckIn,
 } from "../../../src/octocode/monitor/attention/stuck.ts";
 
-const act = (call: string, result = "r", error = false, tool = "bash"): StuckEvent => ({
+const act = (call: string, result = "r", error = false, tool = "bash"): Extract<StuckEvent, { type: "action" }> => ({
 	type: "action",
 	tool,
 	call,
@@ -23,6 +24,24 @@ const act = (call: string, result = "r", error = false, tool = "bash"): StuckEve
 const talk: StuckEvent = { type: "monologue" };
 
 describe("stuckIn", () => {
+	it("finds 6 different calls on one file in a row", () => {
+		const read = (n: number, target = "a.ts"): StuckEvent => ({
+			...act(`r${n}`, `x${n}`, false, "localFetch"),
+			target,
+		});
+		const five = [1, 2, 3, 4, 5].map((n) => read(n));
+		expect(stuckIn(five)).toBeUndefined();
+		expect(stuckIn([...five, read(6)])).toEqual({ kind: "rereading", tool: "localFetch" });
+		expect(stuckIn([...five, read(6, "b.ts")])).toBeUndefined();
+		expect(stuckIn([...five, act("x"), read(7)])).toBeUndefined();
+	});
+	it("names a call's file only when it names exactly one", () => {
+		expect(callTarget({ path: "a.ts" })).toBe("a.ts");
+		expect(callTarget({ queries: [{ path: "a.ts" }, { path: "a.ts", ranges: [] }] })).toBe("a.ts");
+		expect(callTarget({ queries: [{ path: "a.ts" }, { path: "b.ts" }] })).toBeUndefined();
+		expect(callTarget({ queries: [{ matchString: ["x"] }] })).toBeUndefined();
+		expect(callTarget({ command: "ls" })).toBeUndefined();
+	});
 	it("finds 4 identical calls with identical results", () => {
 		expect(stuckIn([act("a"), act("a"), act("a")])).toBeUndefined();
 		expect(stuckIn([act("a"), act("a"), act("a"), act("a")])).toEqual({ kind: "identical", tool: "bash" });

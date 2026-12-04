@@ -34,7 +34,7 @@ flowchart TD
 1. **Input.** A line starting with `/` that names a feature command runs at once, even mid-run, and sends no prompt. Otherwise `user_input` handlers and `UserPromptSubmit` hooks may block or add context; skill commands (`/skill:name`) and prompt templates expand; image paths in typed text attach as images. If a run (or a manual compaction) is active, the message is queued as steering or a follow-up instead of starting a run.
 2. **Prompt assembly.** Before each prompt, `before_agent_start` handlers fill the system prompt sections; the session sends only what differs from what the transcript already holds ([What the model reads](#what-the-model-reads)).
 3. **Compaction check.** Before every model request of a run, not only the first, an estimated request at the compaction threshold compacts first and rebuilds the request ([Context window and compaction](#context-window-and-compaction)).
-4. **Model request.** The loop (`packages/agent/src/agent-loop.ts`) streams the reply. Provider failures that are safe to repeat are retried ([Failure, recovery and resume](#failure-recovery-and-resume)).
+4. **Model request.** The runtime that sequences the run (the Rust loop; the session serves each step) streams the reply. Provider failures that are safe to repeat are retried ([Failure, recovery and resume](#failure-recovery-and-resume)).
 5. **Tool calls.** For each call in the reply, in order:
 6. Unknown tool or arguments that fail the tool's schema: an error result, no gate runs.
 7. The gates, first block wins ([Permission gates](#permission-gates)). A refusal becomes the tool result with its reason; the model reads it and changes course.

@@ -24,14 +24,6 @@ export interface RustModelEndpointConfig {
 	readonly cacheRetention?: string;
 }
 
-/** A tool as the model sees it; mirrors `ToolDeclaration` in the contracts crate. */
-export interface RustToolDeclaration {
-	readonly name: string;
-	readonly description: string;
-	readonly parameters: Record<string, unknown>;
-	readonly readOnlyHint?: boolean;
-}
-
 /** Token counts the runtime reports; mirrors `TokenUsage` in the contracts crate. */
 export interface RustTokenUsage {
 	readonly input: number;
@@ -100,6 +92,10 @@ interface SqliteMuxHandle {
 export interface NapiPoolHandle {
 	readonly maxConcurrency: number;
 	readonly activeRuns: number;
+	/** Runs holding a concurrency permit now, at most `maxConcurrency`; `activeRuns` also counts runs queued for one. */
+	readonly runningRuns: number;
+	/** The shell commands the runtime's own tools may run at once, across all runs. */
+	readonly shellConcurrency: number;
 	/** `StartRunRequest` as a JSON string. */
 	startRun(runJson: string): void;
 	cancelRun(runId: string, userStop?: boolean | null): void;
@@ -124,6 +120,8 @@ export interface NapiPoolHandle {
 	cancelProbe(runId: string): void;
 	/** Host calls waiting for a reply. */
 	readonly pendingHostCalls: number;
+	/** The cache ledger entry (`CacheFacts` JSON) of a live run; `null` for an unknown or finished run, or one with no reply yet. */
+	cacheFacts(runId: string): string | null;
 }
 
 interface FileEntry {
@@ -148,8 +146,45 @@ export interface ProcessRow {
 	command: string;
 }
 
+/** The codec of one session file: encodes entries as the file stores them, against what it already holds. */
+export interface NapiSessionCodec {
+	/** The line (without its newline) that stores the entry, given as JSON text. Nothing is remembered until `observe`. */
+	line(entry: string): string;
+	/** Remembers the entry the last `line` call encoded, now that its line is written; false when there is none. */
+	observeLast(): boolean;
+	/** Remembers a whole entry (JSON text) the file holds, so later lines can refer to it. */
+	observe(entry: string): void;
+}
+
+/** The outcome of an append (`appendSessionText`): `ok`, else the message, the error code and the file's size afterwards. */
+export interface AppendResult {
+	ok: boolean;
+	error?: string | null;
+	code?: string | null;
+	after?: number | null;
+}
+
+/** How an append is synced: once appends pause (`deferred`), before it returns (`flush`) or left to the system (`plain`). */
+export type AppendMode = "deferred" | "flush" | "plain";
+
+/** What the end of a file holds after a failed append of a line (`ownSessionTail`). */
+export type OwnSessionTail = "foreign" | "fragment" | "landed" | "unterminated";
+
 export interface RustCoreNapiAddon {
 	version(): string;
+	NapiSessionCodec: new () => NapiSessionCodec;
+	/** Replaces the credential values session lines are redacted of. */
+	setSessionSecretValues(values: string[]): void;
+	appendSessionText(path: string, text: string, mode: AppendMode): AppendResult;
+	/** Creates a file that must not exist yet with `text` as its content (owner-readable only), synced. */
+	createSessionFile(path: string, text: string): AppendResult;
+	/** What `[from, after)` of the file holds after a failed append of `line`. */
+	ownSessionTail(path: string, from: number, after: number, line: string): OwnSessionTail;
+	scheduleSessionSync(path: string): void;
+	sessionSyncFailed(path: string): boolean;
+	sessionSyncRecovered(path: string): void;
+	/** Syncs every session file with appends not yet synced, on the calling thread. */
+	syncPendingSessions(): void;
 	FileGuardHandle: new (cwd: string) => FileGuardHandle;
 	SqliteMuxHandle: new (path?: string | null) => SqliteMuxHandle;
 	NapiPoolHandle: new (maxConcurrency?: number | null, shellConcurrency?: number | null) => NapiPoolHandle;
@@ -158,8 +193,38 @@ export interface RustCoreNapiAddon {
 	searchFilesLiteral(root: string, needle: string, maxHits?: number | null): Promise<SearchHit[]>;
 	listProcessDescendants(rootPid: number): Promise<ProcessRow[]>;
 	isProcessAlive(pid: number): boolean;
+	/** The one cache rule: `CacheFacts` JSON and a clock (epoch ms) in, `CacheState` JSON out. */
+	cacheState(factsJson: string, nowMs: number): string;
+	/** One model policy decision: the plan of `kind` as JSON from its facts as JSON. Pure; throws on facts that do not fit. */
+	modelPlan(kind: string, factsJson: string): string;
+	/** One permission decision: a `GateQuestion` as JSON in, a `GateAnswer` as JSON out. Pure; throws on a question that does not fit. */
+	gateDecide(questionJson: string): string;
 	parseSessionJsonl(content: string): string[];
 	countSessionEntries(content: string): number;
+}
+
+/** Why a prefix the provider cached no longer matches the next request; mirrors `PrefixMove` in `rpc.rs`. */
+type RustPrefixMove = "model" | "key" | "compaction";
+
+/**
+ * What the runtime saw of one agent's prompt cache: the last request and what its reply reported. Saved with the
+ * child's record and handed back to the runtime's rule (`cacheState` of the addon); mirrors `CacheFacts` in `rpc.rs`.
+ */
+export interface RustCacheFacts {
+	readonly provider: string;
+	readonly model: string;
+	readonly cacheKey?: string;
+	/** Lifetime of the history entry the last request wrote; absent when the catalog names none. */
+	readonly lifetimeMs?: number;
+	/** When the last request was made (epoch ms); 0 before the first reply. */
+	readonly requestAtMs: number;
+	readonly promptTokens: number;
+	readonly cacheReadTokens: number;
+	readonly cacheWriteTokens: number;
+	/** Replies recorded across every run of the agent. */
+	readonly requests: number;
+	readonly reportedCache: boolean;
+	readonly prefixMoved?: RustPrefixMove;
 }
 
 let cached: { addon: RustCoreNapiAddon | undefined } | undefined;

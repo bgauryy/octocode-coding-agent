@@ -1,4 +1,3 @@
-import { bedrockRequestEffort } from "../../utils/bedrock-models.ts";
 import type { ProviderOptions } from "@ai-sdk/provider-utils";
 import type { ToolChoice, ToolSet } from "ai";
 import type { TranscriptContext } from "../../types.ts";
@@ -6,13 +5,11 @@ import type { ResponsesModel } from "./responses-model.ts";
 import { responsesMessages } from "./responses-messages.ts";
 import { responsesRich } from "./responses-rich.ts";
 import { responsesPayload } from "./responses-payload.ts";
-import { getProviderCapabilities } from "../../utils/provider-capabilities.ts";
-import { resolveOpenAIResponsesCacheFields } from "../openai-prompt-cache.ts";
-import { getCompat, getConfigurationUpdateEffort, isChatGPTSignIn } from "../openai-responses/compat.ts";
+import { planResponsesRequest } from "./responses-plan.ts";
 import type { OpenAIResponsesOptions } from "../openai-responses/types.ts";
 import type { SdkMapping } from "./stream.ts";
 import { applySdkUsage } from "./events.ts";
-import { calculateCost, effortLevel, effortValue } from "../../models/model-helpers.ts";
+import { calculateCost } from "../../models/model-helpers.ts";
 import { parseTextSignature } from "../openai-responses-shared/text-signature.ts";
 import { applyServiceTierPricing } from "../openai-responses-shared/service-tier.ts";
 
@@ -21,42 +18,8 @@ export function responsesMapping(
 	options: OpenAIResponsesOptions = {},
 	context?: TranscriptContext,
 ) {
-	const compat = getCompat(model);
-	const signIn = isChatGPTSignIn(model, options.apiKey);
-	// Azure breakpoints take no `ttl`: its request TTL is their only lifetime.
-	const cache = resolveOpenAIResponsesCacheFields(compat, options, signIn, model.api !== "azure-openai-responses");
-	const requested = options.reasoningEffort ?? (options.reasoningSummary ? "medium" : undefined);
-	const update = getConfigurationUpdateEffort(model, options, compat);
-	const mapped = requested ? (effortValue(model, requested) ?? effortLevel(model, requested)) : undefined;
-	const bedrockEffort = bedrockRequestEffort(model, requested);
-	const reasoning =
-		bedrockEffort !== undefined
-			? { reasoningEffort: bedrockEffort }
-			: model.reasoning
-				? mapped
-					? {
-							reasoningEffort: update === undefined ? mapped : "medium",
-							reasoningSummary: options.reasoningSummary || "auto",
-						}
-					: getProviderCapabilities(model.provider).acceptsReasoningOff && model.thinkingLevelMap?.off !== null
-						? { reasoningEffort: model.thinkingLevelMap?.off ?? "none" }
-						: {}
-				: {};
-	const openai = {
-		store: false,
-		forceReasoning: model.reasoning,
-		systemMessageMode: model.reasoning && compat.supportsDeveloperRole ? "developer" : "system",
-		strictJsonSchema: compat.supportsStrictMode,
-		...reasoning,
-
-		...(cache.prompt_cache_key === undefined ? {} : { promptCacheKey: cache.prompt_cache_key }),
-		...(cache.prompt_cache_retention === undefined ? {} : { promptCacheRetention: cache.prompt_cache_retention }),
-		...(cache.prompt_cache_options === undefined ? {} : { promptCacheOptions: cache.prompt_cache_options }),
-		...(options.serviceTier === undefined ? {} : { serviceTier: options.serviceTier }),
-		...(model.reasoning && (requested || getProviderCapabilities(model.provider).alwaysIncludeEncryptedReasoning)
-			? { include: ["reasoning.encrypted_content"] }
-			: {}),
-	};
+	const plan = planResponsesRequest(model, options, context);
+	const update = plan.effortUpdate;
 	let toolChoice: ToolChoice<ToolSet> | undefined;
 	if (typeof options.toolChoice === "string") toolChoice = options.toolChoice;
 	else if (options.toolChoice?.type === "function") toolChoice = { type: "tool", toolName: options.toolChoice.name };
@@ -171,9 +134,9 @@ export function responsesMapping(
 	return {
 		includeRawChunks: true,
 		onPart,
-		augmentRequest: context ? responsesPayload(model, context, options) : undefined,
-		...(context ? responsesMessages(model, context, options) : {}),
-		providerOptions: { openai } as ProviderOptions,
+		augmentRequest: context ? responsesPayload(model, context, options, plan.body) : undefined,
+		...(context ? responsesMessages(model, context, plan) : {}),
+		providerOptions: { openai: plan.provider } as unknown as ProviderOptions,
 		toolChoice,
 	};
 }

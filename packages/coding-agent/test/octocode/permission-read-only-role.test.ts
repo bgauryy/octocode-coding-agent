@@ -374,3 +374,24 @@ describe.each((["full", "workspace"] as const).map((mode) => [mode]))("read-only
 		}
 	});
 });
+
+describe("a read-only role's `file` writes through a symlink", () => {
+	it("land where the link points: a Markdown doc folder is no way to the repository", async () => {
+		const { attempt, cwd } = child("full");
+		const agent = path.join(cwd, ".octocode/agent");
+		fs.mkdirSync(path.join(agent, "notes"), { recursive: true });
+		fs.mkdirSync(path.join(agent, "tmp"), { recursive: true });
+		fs.symlinkSync(path.join(cwd, "src"), path.join(agent, "tmp/esc"));
+		fs.symlinkSync(path.join(cwd, "src/a.ts"), path.join(agent, "notes/esc.md"));
+		fs.symlinkSync(path.join(agent, "notes"), path.join(cwd, "notes-link"));
+		// A link out of an allowed folder, and a Markdown name that is a link to code, land in the repository.
+		expect(await attempt("file", write(".octocode/agent/tmp/esc/x.ts"))).toMatch(/read-only role/);
+		expect(await attempt("file", write(".octocode/agent/notes/esc.md"))).toMatch(/read-only role/);
+		// `..` after a link follows the link's target: `notes-link/..` is the agent folder, not the repository root.
+		expect(await attempt("file", write("notes-link/../x.ts"))).toMatch(/read-only role/);
+		// The file tool collapses `..` itself, so `notes-link/../notes/x.md` is `<root>/notes/x.md`, which is not a doc folder.
+		expect(await attempt("file", write("notes-link/../notes/x.md"))).toMatch(/read-only role/);
+		expect(await attempt("file", write("notes-link/x.md"))).toBeUndefined();
+		expect(await attempt("file", write(".octocode/agent/tmp/x.log"))).toBeUndefined();
+	});
+});

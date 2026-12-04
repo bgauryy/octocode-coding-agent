@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import { anthropicSdkInput } from "../src/api/ai-sdk/anthropic-input.ts";
 import { bedrockSdkMapping } from "../src/api/ai-sdk/bedrock-map.ts";
 import { mistralSdkModel } from "../src/api/ai-sdk/mistral-provider.ts";
-import { getAnthropicCompat, getLayeredCacheControl } from "../src/api/anthropic-messages/compat.ts";
+import { getAnthropicCompat } from "../src/api/anthropic-messages/compat.ts";
+import { layeredCacheControl } from "./anthropic-layered-control.ts";
 import { getCompat as getCompletionsCompat } from "../src/api/openai-completions/compat.ts";
 import { parseChunkUsage } from "../src/api/openai-completions/usage.ts";
 import { normalizeContext } from "../src/compat.ts";
@@ -102,7 +103,7 @@ describe("provider caching & smart-caching audit fixes (ai)", () => {
 	describe("Vercel AI Gateway & Anthropic cache markers", () => {
 		it("suppresses Anthropic cache_control markers and downgrade diagnostics on non-Anthropic Vercel models", () => {
 			const geminiOnVercel = getBuiltinModel("vercel-ai-gateway", "google/gemini-4-carbon");
-			expect(getLayeredCacheControl(geminiOnVercel, { history: "long", instructions: "long" })).toEqual({});
+			expect(layeredCacheControl(geminiOnVercel, { history: "long", instructions: "long" })).toEqual({});
 
 			const context = normalizeContext({
 				systemPrompt: "Static instructions",

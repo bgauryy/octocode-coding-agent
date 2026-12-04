@@ -48,8 +48,15 @@ const jobMessages = (rig: Rig) =>
 describe("an own background bash job's exit", () => {
 	it("wakes an idle interactive session: one turn that carries the report", async () => {
 		const { rig, jobs } = await bashRig(false);
-		rig.harness.setResponses([bashCall("echo built"), fauxAssistantMessage("started"), rig.reply("woken by the job")]);
+		// The job outlives the run that started it, so its exit finds the session idle whatever the run's timing (a job that
+		// ends inside the run is read at the next step instead, as the boundary test below pins).
+		rig.harness.setResponses([
+			bashCall("sleep 0.5; echo built"),
+			fauxAssistantMessage("started"),
+			rig.reply("woken by the job"),
+		]);
 		await rig.harness.session.prompt("build in the background");
+		expect(rig.requests).toHaveLength(0);
 		await vi.waitFor(() => expect(rig.requests).toHaveLength(1), { timeout: 10_000 });
 		await rig.harness.session.waitForIdle();
 		expect(count(rig.requests[0], "Background bash bash-1")).toBe(1);
@@ -60,8 +67,13 @@ describe("an own background bash job's exit", () => {
 
 	it("wakes for a failing job too, with the same single turn", async () => {
 		const { rig } = await bashRig(false);
-		rig.harness.setResponses([bashCall("exit 3"), fauxAssistantMessage("started"), rig.reply("saw the failure")]);
+		rig.harness.setResponses([
+			bashCall("sleep 0.5; exit 3"),
+			fauxAssistantMessage("started"),
+			rig.reply("saw the failure"),
+		]);
 		await rig.harness.session.prompt("run a failing job");
+		expect(rig.requests).toHaveLength(0);
 		await vi.waitFor(() => expect(rig.requests).toHaveLength(1), { timeout: 10_000 });
 		await rig.harness.session.waitForIdle();
 		// One report, whose status header states the exit code and whose details say the job failed.

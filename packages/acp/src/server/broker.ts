@@ -11,7 +11,7 @@ import {
 	type Stream,
 } from "@agentclientprotocol/sdk";
 import { redactSecrets } from "@octocodeai/octocode-common/sanitize";
-import type { AcpBrokerHost } from "../host.ts";
+import type { AcpBrokerHost } from "../host-types.ts";
 import { AcpSession, type AcpWorker } from "./session.ts";
 import { MODEL_CONFIG_ID } from "./config-options.ts";
 import { canonicalDirectory, findHistory, listHistory, prepareHistoryReplay } from "./history.ts";

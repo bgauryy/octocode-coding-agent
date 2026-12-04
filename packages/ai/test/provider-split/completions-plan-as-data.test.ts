@@ -10,32 +10,19 @@
 import { describe, expect, it } from "vitest";
 import { completionsFetch } from "../../src/api/ai-sdk/completions-fetch.ts";
 import { completionsMapping } from "../../src/api/ai-sdk/completions-map.ts";
+import { planCompletionsRequest, type CompletionsRequestPlan } from "../../src/api/ai-sdk/completions-plan.ts";
+import { applyCompletionsFields, applyCompletionsSampling } from "../../src/api/ai-sdk/completions-request.ts";
 import { streamSdk } from "../../src/api/ai-sdk/stream.ts";
 import { streamSimple } from "../../src/api/openai-completions.ts";
-import { applyAnthropicCacheControl, getCompatCacheControl } from "../../src/api/openai-completions/cache-control.ts";
+import { applyCompletionsMarks } from "../../src/api/openai-completions/cache-control.ts";
+import { completionsWireFacts, type CompletionsWireFacts } from "../../src/api/openai-completions/cache-plan.ts";
 import { getCompat } from "../../src/api/openai-completions/compat.ts";
-import type { OpenAICompatCacheControl, OpenAICompletionsOptions } from "../../src/api/openai-completions/types.ts";
-import { clampOpenAIPromptCacheKey } from "../../src/api/openai-prompt-cache.ts";
-import {
-	buildBaseOptions,
-	clampThinkingBudgetToAnswerRoom,
-	requestedReasoningEffort,
-	resolveSamplingParams,
-	thinkingBudgetForLevel,
-} from "../../src/api/simple-options.ts";
-import { effortLevel, effortValue } from "../../src/models/model-helpers.ts";
+import type { OpenAICompletionsOptions } from "../../src/api/openai-completions/types.ts";
+import { buildBaseOptions, requestedReasoningEffort } from "../../src/api/simple-options.ts";
 import { getBuiltinModel } from "../../src/providers/all.ts";
 import type { Model, SimpleStreamOptions, ThinkingLevel, TranscriptContext } from "../../src/types.ts";
-import { bedrockRequestEffort } from "../../src/utils/bedrock-models.ts";
-import { completionsCacheProfile } from "../../src/utils/cache-profile-resolve.ts";
-import {
-	resolveCacheAffinityId,
-	resolveLayeredCacheRetention,
-	resolvePromptCacheKey,
-} from "../../src/utils/cache-policy.ts";
-import { splitSystemMessageIntoBlocks, type InstructionBlocks } from "../../src/utils/instruction-split.ts";
-import { profileCacheFacts, profileQuirks } from "../../src/utils/provider-profile.ts";
-import { getInitialSystemMessage, resolveTranscript } from "../../src/utils/transcript.ts";
+import { resolveCacheAffinityId } from "../../src/utils/cache-policy.ts";
+import { resolveTranscript } from "../../src/utils/transcript.ts";
 import { canonical, capture, markers } from "./capture.ts";
 import { BOUNDARIES, CACHE_CASES, conversation } from "./fixtures.ts";
 
@@ -43,96 +30,27 @@ interface CompletionsPlan {
 	/** The level the caller chose, clamped to the model: the SDK writes it as `reasoning_effort`. */
 	reasoningEffort?: string;
 	maxTokens: number;
-	/** The body field the limit is sent under (the SDK writes `max_completion_tokens`; some hosts take `max_tokens`). */
-	maxTokensField: "max_tokens" | "max_completion_tokens";
-	cache: {
-		history?: OpenAICompatCacheControl;
-		instructions?: OpenAICompatCacheControl;
-		split?: InstructionBlocks;
-		toolCacheBoundary?: string;
-		promptCacheKey?: string;
-		promptCacheRetention?: string;
-	};
-	/** Body fields the adapter sets or removes for the thinking level. */
-	thinking: { set: Record<string, unknown>; unset: string[] };
-	sampling?: Record<string, unknown>;
+	request: CompletionsRequestPlan;
 	affinityId?: string;
 }
 
 /**
- * NOT a pure function today: every line here is inline in `augmentCompletionsRequest`
- * (api/ai-sdk/completions-map.ts), which mutates the serialized body. The thinking switch has fourteen formats; this
- * rebuild covers the two the proof's models use (`openai`, `openrouter`) and refuses the rest.
+ * The production plan function, run on the options the adapter would build from `user` and on the wire facts of the
+ * request before any marker (the same request with caching off).
  */
 function plan(
 	model: Model<"openai-completions">,
 	context: TranscriptContext,
 	user: SimpleStreamOptions & { apiKey: string },
+	facts: CompletionsWireFacts,
 ): CompletionsPlan {
-	const compat = getCompat(model);
 	const base = buildBaseOptions(model, context, user, user.apiKey);
 	const options: OpenAICompletionsOptions = { ...base, reasoningEffort: requestedReasoningEffort(model, user) };
-	const { history, instructions } = resolveLayeredCacheRetention(options);
-	const profile = completionsCacheProfile(model);
-	const initial = getInitialSystemMessage(context.messages);
-	const key =
-		history !== "none" && (profile.key === "cached" || (profile.key === "long" && history === "long"))
-			? clampOpenAIPromptCacheKey(resolvePromptCacheKey(options))
-			: undefined;
-	const longRetention =
-		history === "long" &&
-		compat.supportsLongCacheRetention &&
-		profile.extendedRetention !== undefined &&
-		!model.compat?.supportsExplicitPromptCacheMode &&
-		(profileCacheFacts(model).keyWhenCached || model.compat?.supportsLongCacheRetention);
-	const enabled = !!options.reasoningEffort;
-	const effort =
-		bedrockRequestEffort(model, options.reasoningEffort) ??
-		(enabled
-			? (effortValue(model, options.reasoningEffort!) ?? effortLevel(model, options.reasoningEffort!))
-			: model.thinkingLevelMap?.off === null
-				? undefined
-				: (model.thinkingLevelMap?.off ?? profileQuirks(model, "host").reasoningOffEffort));
-	const thinking: CompletionsPlan["thinking"] = { set: {}, unset: [] };
-	if (model.reasoning) {
-		if (compat.supportsReasoningEffort && typeof effort === "string") thinking.set.reasoning_effort = effort;
-		else thinking.unset.push("reasoning_effort");
-		if (compat.thinkingFormat === "openrouter") {
-			if (enabled || model.thinkingLevelMap?.off !== null) thinking.set.reasoning = { effort: effort ?? "none" };
-			thinking.set = Object.fromEntries(Object.entries(thinking.set).filter(([name]) => name !== "reasoning_effort"));
-			thinking.unset = ["reasoning_effort"];
-		} else if (compat.thinkingFormat !== "openai")
-			throw new Error(`thinking format ${compat.thinkingFormat} not covered`);
-		const budget = enabled
-			? clampThinkingBudgetToAnswerRoom(
-					thinkingBudgetForLevel(options.reasoningEffort!, options.thinkingBudgets),
-					options.maxTokens ?? model.maxTokens,
-				)
-			: undefined;
-		if (compat.thinkingTokenBudgetField && budget !== undefined && budget > 0)
-			thinking.set[compat.thinkingTokenBudgetField] = budget;
-	}
+	const normalized = resolveTranscript(context, getCompat(model).supportsMidConvoSystemMessages);
 	return {
 		reasoningEffort: options.reasoningEffort,
 		maxTokens: options.maxTokens!,
-		maxTokensField: compat.maxTokensField,
-		cache: {
-			history: getCompatCacheControl(compat, instructions === "short" && history === "long" ? "short" : history),
-			instructions: getCompatCacheControl(compat, instructions),
-			split:
-				initial &&
-				splitSystemMessageIntoBlocks(
-					initial,
-					options.instructionCacheBoundary,
-					options.instructionVolatileBoundary,
-					options.instructionWorkspaceBoundary,
-				),
-			toolCacheBoundary: options.toolCacheBoundary,
-			promptCacheKey: key,
-			promptCacheRetention: longRetention ? profile.extendedRetention : undefined,
-		},
-		thinking,
-		sampling: resolveSamplingParams(model, options.reasoningEffort ?? "off", options.samplingParams),
+		request: planCompletionsRequest(model, options, normalized, facts),
 		affinityId: resolveCacheAffinityId(options),
 	};
 }
@@ -160,14 +78,13 @@ describe.each(MODELS)("openai-completions plan as data: %s", (_label, getModel) 
 
 			const baseline = await capture((fetch) => streamSimple(model, context, { ...user, fetch }));
 
-			const wirePlan = JSON.parse(JSON.stringify(plan(model, context, user))) as CompletionsPlan;
 			const normalized = resolveTranscript(context, getCompat(model).supportsMidConvoSystemMessages);
-			const send = (planned: boolean) =>
+			const send = (wirePlan?: CompletionsPlan) =>
 				capture((fetch) => {
 					const options: OpenAICompletionsOptions = {
 						...common,
 						cacheRetention: "none",
-						maxTokens: wirePlan.maxTokens,
+						maxTokens: wirePlan?.maxTokens ?? 8192,
 						fetch,
 					};
 					const mapping = completionsMapping(model, normalized, options);
@@ -176,41 +93,34 @@ describe.each(MODELS)("openai-completions plan as data: %s", (_label, getModel) 
 						normalized,
 						{
 							fetch,
-							sessionId: wirePlan.affinityId,
-							cacheRetention: wirePlan.affinityId ? "short" : "none",
+							sessionId: wirePlan?.affinityId,
+							cacheRetention: wirePlan?.affinityId ? "short" : "none",
 						},
 						common.apiKey,
 					);
 					const sdkOptions = { ...options, fetch: header };
-					if (!planned) return streamSdk(model, normalized, sdkOptions, mapping);
+					if (!wirePlan) return streamSdk(model, normalized, sdkOptions, mapping);
 					const augment = mapping.augmentRequest;
 					return streamSdk(model, normalized, sdkOptions, {
 						...mapping,
 						providerOptions: { octocode: { reasoningEffort: wirePlan.reasoningEffort } },
 						augmentRequest: (body) => {
 							augment(body);
-							const { cache: planned } = wirePlan;
-							applyAnthropicCacheControl(
-								body.messages as never,
-								body.tools as never,
-								planned.history,
-								planned.instructions,
-								planned.split,
-								planned.toolCacheBoundary,
-							);
-							if (planned.promptCacheKey !== undefined) body.prompt_cache_key = planned.promptCacheKey;
-							if (planned.promptCacheRetention !== undefined)
-								body.prompt_cache_retention = planned.promptCacheRetention;
-							for (const name of wirePlan.thinking.unset) delete body[name];
-							Object.assign(body, wirePlan.thinking.set, wirePlan.sampling);
-							if (wirePlan.maxTokensField === "max_tokens" && body.max_completion_tokens !== undefined) {
-								body.max_tokens = body.max_completion_tokens;
-								delete body.max_completion_tokens;
-							}
+							// Only the plan's apply functions run from here: no plan function is called.
+							applyCompletionsMarks(wirePlan.request.marks, body.messages as never, body.tools as never);
+							applyCompletionsFields(wirePlan.request, body);
+							applyCompletionsSampling(wirePlan.request, body);
 						},
 					});
 				});
-			const applied = await send(true);
+			// The wire facts are measured on the request before any marker: the same call with caching off.
+			const unmarked = await send();
+			const facts = completionsWireFacts(unmarked.body.messages, unmarked.body.tools);
+			const planned = plan(model, context, user, facts);
+			// The plan is data: nothing in it is a function, a class instance or a reference into the request.
+			const wirePlan = JSON.parse(JSON.stringify(planned)) as CompletionsPlan;
+			expect(wirePlan).toEqual(planned);
+			const applied = await send(wirePlan);
 
 			expect(canonical(applied.body)).toBe(canonical(baseline.body));
 			expect(Object.fromEntries(applied.headers)).toEqual(Object.fromEntries(baseline.headers));
@@ -218,7 +128,7 @@ describe.each(MODELS)("openai-completions plan as data: %s", (_label, getModel) 
 			const cacheOn = cache.cacheRetention !== "none";
 			const claude = markers(baseline.body).length > 0;
 			expect(claude).toBe(cacheOn && model.id.includes("claude"));
-			if (claude) expect(canonical((await send(false)).body)).not.toBe(canonical(baseline.body));
+			if (claude) expect(canonical(unmarked.body)).not.toBe(canonical(baseline.body));
 		});
 	});
 });

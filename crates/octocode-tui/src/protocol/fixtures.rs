@@ -101,7 +101,12 @@ fn every_host_fixture_line_decodes_to_a_known_frame() {
         let frame = decode_host_line(line).unwrap_or_else(|error| panic!("{at}: {error}"));
         frames.insert(frame.tag().to_string());
         match &frame {
-            HostFrame::Unknown { type_name, .. } => panic!("{at}: unknown frame `{type_name}`"),
+            // The extension frames (WIRE.md 4.11) arrive as `Unknown` and decode on their own.
+            HostFrame::Unknown { type_name, raw } => {
+                let decoded = extension::ExtensionFrame::decode(type_name, raw)
+                    .unwrap_or_else(|error| panic!("{at}: {error}"));
+                assert!(decoded.is_some(), "{at}: unknown frame `{type_name}`");
+            }
             HostFrame::Event(event) => {
                 assert!(
                     !matches!(event.event, ApplicationEvent::Unknown { .. }),
@@ -144,7 +149,14 @@ fn every_host_fixture_line_decodes_to_a_known_frame() {
             "host.footer",
             "host.meta",
             "host.queue",
+            "editor.completions",
+            "editor.suggestion",
+            "editor.watch",
+            "input.watch",
             "notify",
+            "panel.close",
+            "panel.lines",
+            "panel.open",
             "report",
             "response",
             "resumed",
@@ -187,6 +199,7 @@ fn every_host_fixture_line_decodes_to_a_known_frame() {
             "editor",
             "input",
             "notify",
+            "open_view",
             "page",
             "pickSession",
             "select",
@@ -548,6 +561,11 @@ fn every_client_fixture_line_round_trips_unchanged() {
         "keypress-activity",
         "terminal.appearance",
         "resync",
+        "panel.key",
+        "panel.size",
+        "input.key",
+        "editor.change",
+        "editor.complete",
     ] {
         assert!(types.contains(kind), "no `{kind}` line under client/");
     }
@@ -831,6 +849,27 @@ fn rust_client_frames() -> Vec<ClientFrame> {
         },
         ClientFrame::Resync {
             reason: "delta length mismatch".to_string(),
+        },
+        ClientFrame::PanelKey {
+            id: "panel-1".to_string(),
+            data: "\u{1b}[A".to_string(),
+        },
+        ClientFrame::PanelSize {
+            id: "panel-1".to_string(),
+            width: 100,
+            height: 30,
+        },
+        ClientFrame::InputKey {
+            data: "\u{1b}".to_string(),
+        },
+        ClientFrame::EditorChange {
+            text: "!git st".to_string(),
+            cursor: 7,
+        },
+        ClientFrame::EditorComplete {
+            id: "complete-1".to_string(),
+            text: "!git sta".to_string(),
+            cursor: 8,
         },
     ]);
     frames

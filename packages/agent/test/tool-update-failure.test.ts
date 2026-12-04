@@ -1,7 +1,7 @@
 import type { AssistantMessage } from "@octocodeai/octocode-ai";
 import { Type } from "typebox";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { runToolCall } from "../src/agent-loop.ts";
+import { runToolCall } from "../src/agent-loop/tool-call.ts";
 import type { AgentTool, AgentToolResult } from "../src/types.ts";
 
 const assistantMessage = { role: "assistant", content: [] } as unknown as AssistantMessage;

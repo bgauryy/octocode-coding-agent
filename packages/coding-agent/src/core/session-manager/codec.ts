@@ -1,10 +1,10 @@
 import { isRecord } from "@octocodeai/octocode-contracts/guards";
+import { registeredSecretValues, registeredSecretValuesVersion } from "@octocodeai/octocode-common/sanitize";
 import type { RequestTrace } from "@octocodeai/octocode-ai";
-import { restoreBashResult, storeBashResult } from "../tools/bash/stored-result.ts";
-import { redactEntry } from "./codec-redact.ts";
-import { SnapshotIndex } from "./codec-snapshots.ts";
+import { restoreBashResult } from "../tools/bash/stored-result.ts";
+import { requireRustCoreNapi, type NapiSessionCodec } from "../rust-core/napi-bridge.ts";
+import { holdsSnapshots, SnapshotIndex } from "./codec-snapshots.ts";
 import { isTraceDelta, TraceIndex } from "./codec-trace.ts";
-import { strictJsonLine } from "./json-line.ts";
 
 /**
  * How entries are stored in a session file. In memory an entry is whole; on disk it leaves out what an earlier line of
@@ -12,15 +12,19 @@ import { strictJsonLine } from "./json-line.ts";
  *
  * | Field | Stored as |
  * | --- | --- |
- * | an assistant message's `requestTrace` | the layers after the prefix it shares with an earlier trace (`codec-trace.ts`) |
- * | a system message's prompt text, sections and tool declarations, also inside a compaction | a hash of a part written earlier (`codec-snapshots.ts`) |
- * | a bash result's `details.output` and `structuredContent.output` | a span of its content text, or the path of its saved full output (`stored-result.ts`) |
+ * | an assistant message's `requestTrace` | the layers after the prefix it shares with an earlier trace |
+ * | a system message's prompt text, sections and tool declarations, also inside a compaction | a hash of a part written earlier |
+ * | a bash result's `details.output` and `structuredContent.output` | a span of its content text, or the path of its saved full output (`stored-result.ts` reads it back) |
  *
- * Credentials are removed from an entry's text as it is encoded (`codec-redact.ts`); the entry in memory is unchanged.
+ * Credentials are removed from an entry's text as it is encoded; the entry in memory is unchanged.
+ *
+ * Encoding is the Rust runtime's (`crates/octocode-core-session/src/codec.rs`): `line` gives the line that stores an
+ * entry, and the codec there follows the file in order. Decoding stays here: it gives the whole entries back, sharing
+ * the layers of traces in memory (`trace-chain.ts`).
  *
  * References point only at earlier lines of the same file, so a lone file reads whole: copy, fork, export and archive
  * need nothing else. Files written before this format hold whole entries, which read unchanged. One codec follows one
- * file in order: `encode` an entry, write its line, then `observe` it; `decode` reads a line and observes it.
+ * file in order: `line` an entry, write it, then `observe` it; `decode` reads a line and observes it.
  */
 
 type Record_ = Record<string, unknown>;
@@ -32,28 +36,48 @@ function messageOf(entry: Record_): Record_ | undefined {
 const isBashResult = (message: Record_ | undefined): message is Record_ =>
 	message?.role === "toolResult" && message.toolName === "bash";
 
+/** How many of the newest request traces of a file the Rust codec compares a new one with. */
+const TRACES_KEPT = 8;
+
+/** The credential values the Rust writer redacts, as of this version of the registry. */
+let sentSecrets = -1;
+
+/** Whether `entry` changes what later lines of its file may refer to: a request trace or a system message. */
+function holdsReferences(entry: Record_): boolean {
+	const message = messageOf(entry);
+	return (message?.role === "assistant" && isRecord(message.requestTrace)) || holdsSnapshots(entry);
+}
+
 export class SessionCodec {
 	private readonly traces = new TraceIndex();
 	private readonly snapshots = new SnapshotIndex();
+	private native: NapiSessionCodec | undefined;
+	/** The entry the last `line` call encoded: its `observe` needs no second serialization. */
+	private lined: object | undefined;
+	/**
+	 * Entries this file holds that the Rust codec has not been told of: a reader that never writes pays nothing. Only
+	 * the newest few traces matter to a later line; every system message does.
+	 */
+	private queued: Record_[] = [];
 
-	/** The stored form of `entry` against the lines observed so far. Nothing is remembered until `observe`. */
-	encode<T extends object>(entry: T): T {
-		let stored = redactEntry(entry) as unknown as Record_;
-		const message = messageOf(stored);
-		if (message?.role === "assistant" && isRecord(message.requestTrace)) {
-			const whole = message.requestTrace as unknown as RequestTrace;
-			const trace = this.traces.encode(whole);
-			if (trace !== whole) stored = { ...stored, message: { ...message, requestTrace: trace } };
-		} else if (isBashResult(message)) {
-			const result = storeBashResult(message);
-			if (result !== message) stored = { ...stored, message: result };
+	private writer(): NapiSessionCodec {
+		const addon = requireRustCoreNapi();
+		const version = registeredSecretValuesVersion();
+		if (version !== sentSecrets) {
+			addon.setSessionSecretValues(registeredSecretValues());
+			sentSecrets = version;
 		}
-		return this.snapshots.encode(stored) as T;
+		this.native ??= new addon.NapiSessionCodec();
+		return this.native;
 	}
 
-	/** The line that stores `entry` (`encode`, serialized as strict JSON: `json-line.ts`), without its newline. */
+	/** The line that stores `entry` against the lines observed so far, without its newline. Nothing is remembered until `observe`. */
 	line(entry: object): string {
-		return strictJsonLine(this.encode(entry));
+		const writer = this.writer();
+		for (const held of this.queued) writer.observe(JSON.stringify(held));
+		this.queued = [];
+		this.lined = entry;
+		return writer.line(JSON.stringify(entry));
 	}
 
 	/** Chain `trace` onto the recent observed trace it shares the longest prefix with, without observing it yet. */
@@ -70,6 +94,24 @@ export class SessionCodec {
 			this.traces.add(record.id, trace as unknown as RequestTrace);
 		}
 		this.snapshots.add(record);
+		this.remember(entry);
+	}
+
+	/** Notes a whole entry the file holds, when later lines may refer to it, for the Rust codec. */
+	private remember(entry: object): void {
+		const record = entry as Record_;
+		if (!holdsReferences(record)) return;
+		if (entry === this.lined) {
+			this.lined = undefined;
+			if (this.native?.observeLast()) return;
+		}
+		this.queued.push(record);
+		if (!holdsSnapshots(record) && this.queued.filter((held) => !holdsSnapshots(held)).length > TRACES_KEPT) {
+			this.queued.splice(
+				this.queued.findIndex((held) => !holdsSnapshots(held)),
+				1,
+			);
+		}
 	}
 
 	/** The whole entry a stored line holds, remembered for the lines after it. Anything else passes through. */
@@ -93,6 +135,7 @@ export class SessionCodec {
 		if (typeof entry.id === "string" && isRecord(decoded) && !isTraceDelta(decoded)) {
 			this.traces.add(entry.id, decoded as unknown as RequestTrace);
 		}
+		this.remember(entry);
 		return entry as T;
 	}
 }

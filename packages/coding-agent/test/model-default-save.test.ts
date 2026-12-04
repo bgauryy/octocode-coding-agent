@@ -1,4 +1,4 @@
-import { Agent } from "@octocodeai/octocode-agent-core";
+import { Agent } from "./helpers/runtime-agent.ts";
 import { InMemoryModelsStore } from "@octocodeai/octocode-ai";
 import { streamSimple } from "@octocodeai/octocode-ai/compat";
 import type { TUI } from "@octocodeai/octocode-tui";

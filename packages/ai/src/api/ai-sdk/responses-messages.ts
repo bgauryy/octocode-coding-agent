@@ -10,8 +10,7 @@ import {
 	renderIncrementalToolsNotice,
 	renderToolRemovalNotice,
 } from "../openai-responses-shared/tools.ts";
-import { getCompat, getConfigurationUpdateEffort } from "../openai-responses/compat.ts";
-import type { OpenAIResponsesOptions } from "../openai-responses/types.ts";
+import { getCompat } from "../openai-responses/compat.ts";
 import { transformMessages } from "../transform-messages.ts";
 import { fastHash } from "../../utils/hash.ts";
 import { responsesToolCallIdNormalizer } from "../openai-responses-shared/tool-call-ids.ts";
@@ -136,7 +135,12 @@ import {
 	getJsonSchemaToolParameters,
 } from "../constrained-sampling.ts";
 
-export function responsesMessages(model: ResponsesModel, context: TranscriptContext, options: OpenAIResponsesOptions) {
+/** `plan.effortUpdate` is the effort the request plan sends as a configuration update item, when it sends one. */
+export function responsesMessages(
+	model: ResponsesModel,
+	context: TranscriptContext,
+	{ effortUpdate: update }: { effortUpdate?: string },
+) {
 	const compat = getCompat(model);
 	const support = getResponsesToolSupport(compat);
 	const plan = resolveTranscriptTools(context.messages, support);
@@ -183,7 +187,6 @@ export function responsesMessages(model: ResponsesModel, context: TranscriptCont
 	const unavailable = new Set<string>();
 	let declared = false;
 	let systemIndex = 0;
-	const update = getConfigurationUpdateEffort(model, options, compat);
 	const transformed = responsesReplayMessages(model, context);
 	for (const [index, message] of transformed.entries()) {
 		if (message.role === "system") {

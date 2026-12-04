@@ -159,6 +159,25 @@ pub enum ClientFrame {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         colors: Option<TerminalColorsWire>,
     },
+    /// One key for open panel `id`, as the terminal's byte sequence. No response.
+    #[serde(rename = "panel.key")]
+    PanelKey { id: String, data: String },
+    /// The cells panel `id`'s body has; the host answers with `panel.lines`. No response.
+    #[serde(rename = "panel.size")]
+    PanelSize { id: String, width: u16, height: u16 },
+    /// A key press while `input.watch` is on. No response.
+    #[serde(rename = "input.key")]
+    InputKey { data: String },
+    /// The prompt after a change, while `editor.watch.change` is on; `cursor` is a UTF-16 index. No response.
+    #[serde(rename = "editor.change")]
+    EditorChange { text: String, cursor: u32 },
+    /// Tab in the prompt, while `editor.watch.complete` is on; the host answers with `editor.completions{id}`.
+    #[serde(rename = "editor.complete")]
+    EditorComplete {
+        id: String,
+        text: String,
+        cursor: u32,
+    },
 }
 
 /// `hello.terminal`.
@@ -276,7 +295,12 @@ impl ClientFrame {
             | Self::UiHold { .. }
             | Self::FocusChanged { .. }
             | Self::KeypressActivity
-            | Self::TerminalAppearance { .. } => None,
+            | Self::TerminalAppearance { .. }
+            | Self::PanelKey { .. }
+            | Self::PanelSize { .. }
+            | Self::InputKey { .. }
+            | Self::EditorChange { .. }
+            | Self::EditorComplete { .. } => None,
         }
     }
 }

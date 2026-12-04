@@ -1,7 +1,7 @@
 /**
  * The Node UI's steps the bridge runs with the client's dialogs and notices instead of Node screens: resuming a session
- * and importing one, the notices the Node UI shows as it starts, `/changelog` as a report, and the sign-in, provider
- * and model pages, sharing, bug reports and the debug report saying what to use instead.
+ * and importing one, the notices the Node UI shows as it starts, `/changelog` as a report, and what to use instead for
+ * a form the client does not offer.
  */
 
 import { homeTilde } from "@octocodeai/octocode-common/home-tilde";
@@ -39,16 +39,6 @@ export interface BridgeSurface {
 
 type Outcome = TerminalSubmitOutcome;
 
-/** Why each command the client does not draw is not available, and where it is. */
-const NODE_ONLY: Readonly<Record<string, string>> = {
-	providers: "signing in and the provider pages are drawn by the Node terminal UI only",
-	models: "the model on/off page is drawn by the Node terminal UI only; /model picks a model here",
-	logout: "signing out of a provider is done in the Node terminal UI",
-	share: "sharing uploads through a Node screen",
-	bug: "the bug report is a Node screen",
-	debug: "the debug report reads the Node terminal renderer",
-};
-
 /** The session's answer to "Session cwd not found": the folder the client confirms, or none. */
 const missingCwd = (bridge: BridgeSurface) => async (error: MissingSessionCwdError) =>
 	(await bridge.ui.ui.confirm("Session cwd not found", formatMissingSessionCwdPrompt(error.issue)))
@@ -60,9 +50,8 @@ const missingCwd = (bridge: BridgeSurface) => async (error: MissingSessionCwdErr
  * the editor clears and Enter does not repeat the notice.
  */
 export function excluded(bridge: Pick<BridgeSurface, "notice">, name: string): Outcome {
-	const reason = NODE_ONLY[name.split(" ", 1)[0] ?? name];
 	bridge.notice(
-		`/${name} is not available in the Rust terminal UI${reason ? `: ${reason}` : ""}. Start Octocode without OCTOCODE_TUI=rust to use it.`,
+		`/${name} is not available in the Rust terminal UI. Start Octocode with OCTOCODE_TUI=node to use it.`,
 		"warning",
 	);
 	return { kind: "ran", command: name };

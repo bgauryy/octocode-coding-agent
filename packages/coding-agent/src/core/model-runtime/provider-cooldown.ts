@@ -13,33 +13,10 @@
  * provider only, and no credential-derived data goes into the shared file.
  */
 
-import { type ErrorKind, isRateLimitedText, isUsageLimitError } from "@octocodeai/octocode-ai";
+import { type ErrorKind, isRateLimitedText, isUsageLimitError, planModel } from "@octocodeai/octocode-ai";
 import { createAbortError, sleepUnlessAborted } from "@octocodeai/octocode-ai/utils/abort";
 import { recordProblem } from "../diagnostics-log.ts";
 import { agentDbCooldownStore, type Cooldown, type CooldownStore } from "./cooldown-store.ts";
-
-/**
- * The pause after a rate limit that names no wait: the first session retry's backoff (`retry.baseDelayMs`), enough for a
- * per-second bucket to refill, and cheap when the limit was a one-off of one model.
- */
-export const COOLDOWN_INITIAL_MS = 2_000;
-/**
- * The longest such pause. Per-minute windows refill within 60 s; half of one, beside the session retry's own wait,
- * covers it without holding the provider's other requests for a whole minute.
- */
-export const COOLDOWN_MAX_MS = 30_000;
-/** Requests waiting for the same deadline spread their starts across at most one second. */
-const RELEASE_SPREAD_MS = 1_000;
-/** A rate limit this long after the last cool-down ended starts the doubling over: one calm per-minute window. */
-const COOLDOWN_FORGET_MS = 60_000;
-/**
- * The longest cool-down one rate limit records, also when the provider asked for longer. The record outlives the request
- * and holds every process on the machine, so a long `retry-after` (an hour) would block the provider that long even after
- * the user changed its key. Past this, one request goes out again and the provider's answer sets the next cool-down: at
- * most one extra request per minute, never one before the provider's wait while it is in force. The session retry still
- * ends at once on a wait past `retry.maxAgentDelayMs` (`retryAfterBeyondCap`).
- */
-export const COOLDOWN_RETRY_AFTER_MAX_MS = 60_000;
 
 /** One rate-limited request: when it failed, when it went out (undefined when unknown) and the wait the provider asked for. */
 interface RateLimitFailure {
@@ -51,25 +28,15 @@ interface RateLimitFailure {
 }
 
 /**
- * The cool-down after `failure`, given the one last recorded (ended or not). A provider's wait is kept to the
- * millisecond, up to {@link COOLDOWN_RETRY_AFTER_MAX_MS}. Without one the pause starts at {@link COOLDOWN_INITIAL_MS} and doubles up to the endpoint's cap only
- * for a request that went out after the previous pause ended: the pause was too short. A request already out during it
- * met the same throttle, so siblings failing together never escalate it one after another. An end is never moved earlier.
+ * The cool-down after `failure`, given the one last recorded (ended or not): the Rust `cooldown-record` decision
+ * (`crates/octocode-core-ai/src/policy/cooldown.rs`, which states how the pause starts, doubles and is capped).
  */
 export function nextCooldown(previous: Cooldown | undefined, failure: RateLimitFailure): Cooldown {
-	const recent = previous && failure.now - previous.until <= COOLDOWN_FORGET_MS ? previous : undefined;
-	const floor = recent?.until ?? 0;
-	if (failure.retryAfterMs !== undefined && failure.retryAfterMs > 0) {
-		const askedMs = Math.min(failure.retryAfterMs, COOLDOWN_RETRY_AFTER_MAX_MS);
-		return { until: Math.max(floor, failure.now + askedMs), pauseMs: recent?.pauseMs ?? 0 };
-	}
-	const escalate = recent !== undefined && failure.startedAt !== undefined && failure.startedAt >= recent.until;
-	const pauseMs = !recent?.pauseMs
-		? COOLDOWN_INITIAL_MS
-		: escalate
-			? Math.min(recent.pauseMs * 2, failure.maxBackoffMs ?? COOLDOWN_MAX_MS)
-			: recent.pauseMs;
-	return { until: Math.max(floor, failure.now + pauseMs), pauseMs };
+	const { now, startedAt, retryAfterMs, maxBackoffMs } = failure;
+	return planModel("cooldown-record", {
+		previous: previous && { until: previous.until, pauseMs: previous.pauseMs },
+		failure: { now, startedAt, retryAfterMs, maxBackoffMs },
+	});
 }
 
 /**
@@ -154,18 +121,13 @@ export class ProviderCooldowns {
 				signal?.throwIfAborted();
 				const until = this.current(provider)?.until ?? 0;
 				const remainingMs = until - this.now();
-				if (remainingMs <= 0) return undefined;
-				if (maxWaitMs > 0 && remainingMs > maxWaitMs) return { provider, remainingMs, maxWaitMs };
-				// A shared deadline can swallow the jitter from session retries. Spread each waiting request independently.
-				const spreadMs = Math.min(
-					RELEASE_SPREAD_MS,
-					remainingMs / 2,
-					maxWaitMs > 0 ? maxWaitMs - remainingMs : Infinity,
-				);
-				const jitterMs = Math.round(Math.random() * spreadMs);
-				onWait?.(until + jitterMs);
+				// The Rust `cooldown-wait` decision; each waiting request draws its own spread.
+				const plan = planModel("cooldown-wait", { remainingMs, maxWaitMs, random: Math.random() });
+				if (plan.action === "go") return undefined;
+				if (plan.action === "refuse") return { provider, remainingMs, maxWaitMs };
+				onWait?.(until + plan.jitterMs);
 				waited = true;
-				await sleepUnlessAborted(remainingMs + jitterMs, signal, createAbortError);
+				await sleepUnlessAborted(plan.sleepMs, signal, createAbortError);
 			}
 		} finally {
 			if (waited) onWait?.(undefined);

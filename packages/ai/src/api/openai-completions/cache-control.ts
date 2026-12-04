@@ -8,9 +8,9 @@ import type {
 	ChatCompletionContentPartText,
 } from "../ai-sdk/openai-wire-types.ts";
 import type { CacheRetention, Model } from "../../types.ts";
-import { CACHE_PROFILES, countHistoryTurns, planCacheMarkers } from "../../utils/cache-profiles.ts";
 import type { AssistantMessageDiagnostic } from "../../utils/diagnostics.ts";
-import { instructionBlockTexts, type InstructionBlocks } from "../../utils/instruction-split.ts";
+import type { InstructionBlocks } from "../../utils/instruction-split.ts";
+import { completionsWireFacts, planCompletionsMarks, toolName, type CompletionsMarkPlan } from "./cache-plan.ts";
 import { findPreviousTailIndex } from "../anthropic-messages/cache-breakpoints.ts";
 import type { OpenAICompatCacheControl, ResolvedOpenAICompletionsCompat } from "./types.ts";
 
@@ -55,23 +55,8 @@ export function takeUnmarkedClaudeNotice(
 	};
 }
 
-export function getCompatCacheControl(
-	compat: ResolvedOpenAICompletionsCompat,
-	cacheRetention: CacheRetention,
-): OpenAICompatCacheControl | undefined {
-	if (compat.cacheControlFormat !== "anthropic" || cacheRetention === "none") {
-		return undefined;
-	}
-
-	const ttl =
-		cacheRetention === "long" && compat.supportsLongCacheRetention
-			? CACHE_PROFILES.completionsMarkers.ttl.long
-			: undefined;
-	return { type: "ephemeral", ...(ttl ? { ttl } : {}) };
-}
-
 /**
- * Places markers where `planCacheMarkers` says (the layout the Anthropic adapter uses): marks the leading instructions and last tool with `instructionCacheControl` and the last
+ * Places markers where the marker plan says (the layout the Anthropic adapter uses): marks the leading instructions and last tool with `instructionCacheControl` and the last
  * conversation message with `cacheControl`, and returns whether every marker placed was a 1h marker: the endpoint reports
  * one write count with no split by lifetime, so that is when the write is billed at the 1h rate (`parseChunkUsage`).
  * Either control may be undefined to skip that layer. A second history breakpoint
@@ -95,45 +80,43 @@ export function applyAnthropicCacheControl(
 	splitSystem?: InstructionBlocks,
 	toolCacheBoundary?: string,
 ): boolean {
+	const plan = planCompletionsMarks(
+		completionsWireFacts(messages, tools),
+		{ history: cacheControl, instructions: instructionCacheControl },
+		splitSystem,
+		toolCacheBoundary,
+	);
+	return applyCompletionsMarks(plan, messages, tools);
+}
+
+/**
+ * Puts the markers of `plan` on the wire `messages` and `tools`, in place, and says whether every marker placed was a
+ * 1h marker. Mutation only: which layers carry a marker, the blocks and the tool were decided by the plan. The tail
+ * and previous-tail marks are resolved here because only the wire list says which message can carry text.
+ */
+export function applyCompletionsMarks(
+	plan: CompletionsMarkPlan,
+	messages: ChatCompletionMessageParam[],
+	tools: ChatCompletionTool[] | undefined,
+): boolean {
 	const ttls = new Set<string>();
 	const placed = (control: OpenAICompatCacheControl, marked: boolean) => {
 		if (marked) ttls.add(control.ttl ?? "5m");
 	};
-	const system = messages.find((candidate) => candidate.role === "system" || candidate.role === "developer");
-	const split =
-		splitSystem && system && system.content === instructionBlockTexts(splitSystem).join("") ? splitSystem : undefined;
-	const sharedEnd =
-		instructionCacheControl && toolCacheBoundary
-			? Math.max(
-					0,
-					(tools ?? []).findIndex((tool) => toolName(tool) === toolCacheBoundary),
-				)
-			: 0;
-	const plan = planCacheMarkers(CACHE_PROFILES.completionsMarkers, {
-		instructionBlocks: split ? split.cached.length : system ? 1 : 0,
-		workspaceBlock: split?.workspace === true,
-		instructions: instructionCacheControl !== undefined,
-		history: cacheControl !== undefined,
-		historyTurns: countHistoryTurns(messages),
-		tools: tools?.length ?? 0,
-		toolBoundary: sharedEnd > 0,
-	});
-	if (instructionCacheControl) {
-		if (split) setSplitSystemPrompt(system!, split, instructionCacheControl, plan.blocks);
-		placed(
-			instructionCacheControl,
-			split
-				? plan.blocks.some(Boolean)
-				: plan.blocks[0] && addCacheControlToSystemPrompt(messages, instructionCacheControl),
-		);
+	if (plan.system) {
+		const { control, split, marked } = plan.system;
+		const system = messages.find((candidate) => candidate.role === "system" || candidate.role === "developer");
+		if (split) setSplitSystemPrompt(system!, split, control, marked);
+		placed(control, split ? marked.some(Boolean) : marked[0] && addCacheControlToSystemPrompt(messages, control));
 		if (plan.tool && tools) {
-			const tool = tools[sharedEnd > 0 ? sharedEnd - 1 : tools.length - 1];
-			placed(instructionCacheControl, markTool(tool, instructionCacheControl));
+			const tool = tools.find((candidate) => toolName(candidate) === plan.tool!.name);
+			if (tool) placed(control, markTool(tool, control));
 		}
 	}
-	if (cacheControl && plan.history > 0) {
-		placed(cacheControl, addCacheControlToLastConversationMessage(messages, cacheControl));
-		if (plan.history > 1) placed(cacheControl, addHistoryLookbackBreakpoint(messages, cacheControl));
+	if (plan.history) {
+		const { control, marks } = plan.history;
+		placed(control, addCacheControlToLastConversationMessage(messages, control));
+		if (marks > 1) placed(control, addHistoryLookbackBreakpoint(messages, control));
 	}
 	return ttls.size === 1 && ttls.has("1h");
 }
@@ -156,7 +139,7 @@ function addHistoryLookbackBreakpoint(
 /** Replaces the leading prompt with its cached blocks, each marked where the plan says, then the unmarked volatile block. */
 function setSplitSystemPrompt(
 	message: ChatCompletionInstructionMessageParam,
-	blocks: InstructionBlocks,
+	blocks: { cached: readonly string[]; volatile?: string },
 	cacheControl: OpenAICompatCacheControl,
 	marked: readonly boolean[],
 ): void {
@@ -194,10 +177,6 @@ function addCacheControlToLastConversationMessage(
 function markTool(tool: ChatCompletionTool, cacheControl: OpenAICompatCacheControl): true {
 	(tool as ChatCompletionToolWithCacheControl).cache_control = cacheControl;
 	return true;
-}
-
-function toolName(tool: ChatCompletionTool): string {
-	return tool.type === "function" ? tool.function.name : tool.custom.name;
 }
 
 function addCacheControlToInstructionMessage(

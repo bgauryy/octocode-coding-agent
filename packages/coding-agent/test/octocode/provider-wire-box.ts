@@ -56,7 +56,9 @@ export function wireBox(): WireBox {
 	>;
 	fs.writeFileSync(settingsFile, JSON.stringify(kept));
 	const guard = networkGuard();
-	Object.assign(box.env, guard.env);
+	// The child must not ask the real network whether it is offline: a failed fetch to the fake host is then retried on the
+	// ordinary short schedule and the run ends, instead of waiting a minute at a time for a connection that never returns.
+	Object.assign(box.env, guard.env, { OCTOCODE_NETWORK_PROBE: "online" });
 	const write = (providers: Record<string, unknown>, file?: string) => {
 		const target = file ?? path.join(box.home, ".octocode", "octocodecode", "models.json");
 		fs.mkdirSync(path.dirname(target), { recursive: true });

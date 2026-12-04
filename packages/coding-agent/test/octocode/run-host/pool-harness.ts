@@ -2,7 +2,6 @@ import fs from "node:fs";
 import path from "node:path";
 import type { ThinkingContent, TranscriptContext } from "@octocodeai/octocode-ai";
 import { fauxAssistantMessage, fauxToolCall } from "@octocodeai/octocode-ai";
-import { HostPortRegistry } from "../../../src/core/rust-core/host-ports.ts";
 import { loadRustCoreNapi } from "../../../src/core/rust-core/napi-bridge.ts";
 import { RustPoolExecutor } from "../../../src/octocode/subagents/pool/rust-pool.ts";
 import type { SubagentOutcome } from "../../../src/octocode/subagents/process/outcome.ts";
@@ -22,7 +21,7 @@ export const writeInput = (file: string, content: string) => ({
 	queries: [{ reason: "write", type: "write", path: file, content }],
 });
 
-/** A scripted reply: the tool calls, then (once their results are in) the closing text. Reads its own context, so it serves any run. */
+/** A scripted reply: the tool calls, then (once their results are in) the closing report, which names its outcome as a child's report does. Reads its own context, so it serves any run. */
 export function callThenSay(
 	calls: Array<{ name: string; input: Record<string, unknown> }>,
 	text: string,
@@ -31,8 +30,9 @@ export function callThenSay(
 ) {
 	return (context: TranscriptContext) => {
 		seen?.(context);
-		const last = context.messages[context.messages.length - 1];
-		if (last?.role === "toolResult") return fauxAssistantMessage(text);
+		// A tool change in the middle of the conversation adds a system message after the result: it is not the model's turn.
+		const last = context.messages.findLast((message) => message.role !== "system");
+		if (last?.role === "toolResult") return fauxAssistantMessage(`Done: ${text}`);
 		return fauxAssistantMessage([...before, ...calls.map((call) => fauxToolCall(call.name, call.input as never))], {
 			stopReason: "toolUse",
 		});
@@ -47,7 +47,6 @@ export interface PooledChild {
 	run: ChildRun;
 	faux: ReturnType<typeof fauxModel>["faux"];
 	pool: RustPoolExecutor;
-	registry: HostPortRegistry;
 	/** The saved conversation of the child (the one file the runtime wrote), when there is one. */
 	sessionFile: () => string | undefined;
 	execute: () => Promise<SubagentOutcome>;
@@ -61,9 +60,7 @@ export function poolFor(
 	extraFeatures: FeatureRegister[] = [],
 ): PooledChild {
 	const { faux, feature } = shared ?? fauxModel();
-	const registry = new HostPortRegistry();
 	const pool = new RustPoolExecutor({
-		hostPorts: registry,
 		runHostParent: () => hostParentOf(prepared, feature, extraFeatures),
 	});
 	return {
@@ -71,7 +68,6 @@ export function poolFor(
 		run,
 		faux,
 		pool,
-		registry,
 		sessionFile: () => childSessionFile(childSession(run.identity)),
 		execute: () => {
 			setCurrentSession("parent-session-example", prepared.fx.cwd);

@@ -4,14 +4,10 @@
 //! `PoolCommand::HostChunk` / `HostReply` in.
 
 use octocode_core_ai::cancellation::Cancellation;
-use octocode_core_ai::stream::{CompletedAssistantTurn, ProviderError};
-use octocode_core_ai::transport::{ModelTransport, TransportTurn, TurnFuture, TurnRequest};
 use octocode_core_contracts::events::AssistantDelta;
 use octocode_core_contracts::host::{
-    HostCall, HostCancel, HostChunk, HostError, HostPort, HostReply, ModelRef, ModelStreamOptions,
-    ModelStreamReply, ModelStreamRequest,
+    HostCall, HostCancel, HostChunk, HostError, HostPort, HostReply,
 };
-use octocode_core_contracts::messages::{AgentMessage, TokenUsage, ToolCall};
 use octocode_core_contracts::rpc::PoolEvent;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -54,15 +50,55 @@ impl Shared {
     }
 }
 
-/// Removes a call's entry when its future ends, however it ends; a call dropped before it settled also tells the
-/// host to abort.
-struct CallGuard {
+/// What the host sent for an open call.
+pub enum CallEvent {
+    Chunk(Value),
+    /// The end of the call: the host's reply, or an error of kind `cancelled` when the run ended first.
+    Reply(Result<Value, HostError>),
+}
+
+/// A call in flight. It removes its entry when it is dropped, however it ends; one dropped before it settled also
+/// tells the host to abort.
+pub struct OpenCall {
     shared: Arc<Shared>,
     call_id: String,
+    inbound: mpsc::UnboundedReceiver<Inbound>,
     settled: bool,
 }
 
-impl Drop for CallGuard {
+impl OpenCall {
+    /// The next chunk, or the reply. Cancel-safe: nothing is lost when the future is dropped.
+    pub async fn next(&mut self) -> CallEvent {
+        match self.inbound.recv().await {
+            Some(Inbound::Chunk(payload)) => CallEvent::Chunk(payload),
+            Some(Inbound::Reply(result)) => {
+                self.settled = true;
+                CallEvent::Reply(result)
+            }
+            None => {
+                // `end_run` dropped the entry: the host was told already.
+                self.settled = true;
+                CallEvent::Reply(Err(error(KIND_CANCELLED, "run ended")))
+            }
+        }
+    }
+
+    /// Tells the host to abort the call and keeps the call open: the host may still reply (a tool that stops in its
+    /// grace period reports its own result). The call is not aborted a second time when it is dropped.
+    pub fn abort(&mut self) {
+        if !self.settled {
+            self.settled = true;
+            self.shared.cancel_host(self.call_id.clone());
+        }
+    }
+
+    /// Forgets the call without telling the host: a reply that arrives later is ignored.
+    pub fn detach(mut self) {
+        self.settled = true;
+    }
+}
+
+impl Drop for OpenCall {
     fn drop(&mut self) {
         let removed = self.shared.lock().remove(&self.call_id).is_some();
         if removed && !self.settled {
@@ -88,6 +124,45 @@ impl HostPorts {
         }
     }
 
+    /// Opens a call: sends the `host_call` and returns the handle that reads what the host answers. A call that is
+    /// dropped before its reply is aborted on the host.
+    ///
+    /// # Errors
+    /// An error of kind `closed` when the channel to the host is gone.
+    pub fn open(
+        &self,
+        run_id: &str,
+        port: HostPort,
+        payload: Value,
+    ) -> Result<OpenCall, HostError> {
+        let call_id = Uuid::new_v4().to_string();
+        let (tx, rx) = mpsc::unbounded_channel();
+        self.shared.lock().insert(
+            call_id.clone(),
+            Pending {
+                run_id: run_id.to_owned(),
+                inbound: tx,
+            },
+        );
+        let mut open = OpenCall {
+            shared: Arc::clone(&self.shared),
+            call_id: call_id.clone(),
+            inbound: rx,
+            settled: false,
+        };
+        let sent = self.shared.events_tx.send(PoolEvent::HostCall(HostCall {
+            call_id,
+            run_id: run_id.to_owned(),
+            port,
+            payload,
+        }));
+        if sent.is_err() {
+            open.settled = true;
+            return Err(error(KIND_CLOSED, "host channel closed"));
+        }
+        Ok(open)
+    }
+
     /// Calls `port` for `run_id`. `on_chunk` sees every chunk in order before this returns; a reply ends the call. When
     /// `cancel` fires, the host is told to abort and the call resolves with a `cancelled` error. A call that is
     /// dropped before it settles is aborted on the host the same way.
@@ -102,48 +177,17 @@ impl HostPorts {
         mut on_chunk: impl FnMut(Value) + Send,
         cancel: &Cancellation,
     ) -> Result<Value, HostError> {
-        let call_id = Uuid::new_v4().to_string();
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        self.shared.lock().insert(
-            call_id.clone(),
-            Pending {
-                run_id: run_id.to_owned(),
-                inbound: tx,
-            },
-        );
-        let mut guard = CallGuard {
-            shared: Arc::clone(&self.shared),
-            call_id: call_id.clone(),
-            settled: false,
-        };
-        let sent = self.shared.events_tx.send(PoolEvent::HostCall(HostCall {
-            call_id,
-            run_id: run_id.to_owned(),
-            port,
-            payload,
-        }));
-        if sent.is_err() {
-            guard.settled = true;
-            return Err(error(KIND_CLOSED, "host channel closed"));
-        }
+        let mut open = self.open(run_id, port, payload)?;
         loop {
             tokio::select! {
                 biased;
                 () = cancel.cancelled() => {
-                    // The guard removes the entry and tells the host.
+                    // Dropping the handle removes the entry and tells the host.
                     return Err(error(KIND_CANCELLED, "cancelled"));
                 }
-                inbound = rx.recv() => match inbound {
-                    Some(Inbound::Chunk(payload)) => on_chunk(payload),
-                    Some(Inbound::Reply(result)) => {
-                        guard.settled = true;
-                        return result;
-                    }
-                    None => {
-                        // `end_run` dropped the entry: the host was told already.
-                        guard.settled = true;
-                        return Err(error(KIND_CANCELLED, "run ended"));
-                    }
+                event = open.next() => match event {
+                    CallEvent::Chunk(payload) => on_chunk(payload),
+                    CallEvent::Reply(result) => return result,
                 },
             }
         }
@@ -196,45 +240,6 @@ fn error(kind: &str, message: &str) -> HostError {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// The host model transport
-// ---------------------------------------------------------------------------------------------------------------
-
-/// Streams the model through the `model.stream` port: the host maps the request onto its provider SDK and sends the
-/// events back as chunks. The reply's `message` is kept untouched; the loop decides on `normalized`.
-pub struct HostModelTransport {
-    ports: HostPorts,
-    run_id: String,
-    model: ModelRef,
-    options: ModelStreamOptions,
-}
-
-impl HostModelTransport {
-    #[must_use]
-    pub const fn new(
-        ports: HostPorts,
-        run_id: String,
-        model: ModelRef,
-        options: ModelStreamOptions,
-    ) -> Self {
-        Self {
-            ports,
-            run_id,
-            model,
-            options,
-        }
-    }
-}
-
-fn failure(message: impl Into<String>) -> ProviderError {
-    ProviderError {
-        message: message.into(),
-        status: None,
-        retry_after: None,
-        cancelled: false,
-    }
-}
-
 /// A `model.stream` chunk as the loop event it becomes: text, thinking and tool-call deltas map to their variants, every
 /// other event (block starts and ends, partial messages) travels as `HostEvent`.
 #[must_use]
@@ -271,114 +276,4 @@ pub fn delta_of_chunk(payload: &Value) -> AssistantDelta {
     mapped.unwrap_or_else(|| AssistantDelta::HostEvent {
         event: event.clone(),
     })
-}
-
-/// The turn a `model.stream` reply stands for, or the error it reports. A reply that reports an error kind or stops
-/// with `error` / `aborted` is an error: `rate_limit` is a 429 with the host's retry delay, so the loop's existing rate
-/// limit retry handles it.
-fn turn_of_reply(
-    reply: ModelStreamReply,
-    cancel: &Cancellation,
-) -> Result<TransportTurn, ProviderError> {
-    let normalized = reply.normalized;
-    let failed = normalized.error_kind.is_some()
-        || matches!(normalized.stop_reason.as_str(), "error" | "aborted");
-    if failed {
-        let rate_limited = normalized.error_kind.as_deref() == Some("rate_limit");
-        return Err(ProviderError {
-            message: normalized
-                .error_message
-                .unwrap_or_else(|| format!("model request ended with {}", normalized.stop_reason)),
-            status: rate_limited.then_some(429),
-            retry_after: normalized
-                .retry_after_ms
-                .map(std::time::Duration::from_millis),
-            cancelled: normalized.stop_reason == "aborted" && cancel.is_cancelled(),
-        });
-    }
-    let message: AgentMessage = serde_json::from_value(reply.message).map_err(|err| {
-        failure(format!(
-            "model.stream reply message is not a message: {err}"
-        ))
-    })?;
-    let usage = TokenUsage {
-        input: normalized.usage.input,
-        output: normalized.usage.output,
-        cache_read: normalized.usage.cache_read,
-        cache_write: normalized.usage.cache_write,
-        total_tokens: normalized.usage.total_tokens,
-    };
-    Ok(TransportTurn {
-        turn: CompletedAssistantTurn {
-            text: normalized.text,
-            thinking: message.thinking(),
-            tool_calls: normalized
-                .tool_calls
-                .into_iter()
-                .map(|call| ToolCall {
-                    id: call.id,
-                    name: call.name,
-                    arguments: call.arguments,
-                })
-                .collect(),
-            usage,
-            stop_reason: normalized.stop_reason,
-        },
-        message: Some(message),
-        cost: normalized.usage.cost,
-    })
-}
-
-impl ModelTransport for HostModelTransport {
-    fn stream_turn<'a>(
-        &'a self,
-        request: TurnRequest<'a>,
-        cancel: &'a Cancellation,
-        on_delta: &'a mut (dyn FnMut(AssistantDelta) + Send),
-        _on_early_call: &'a mut (dyn FnMut(ToolCall) + Send),
-    ) -> TurnFuture<'a> {
-        Box::pin(async move {
-            if cancel.is_cancelled() {
-                return Err(ProviderError {
-                    message: "Cancelled".to_owned(),
-                    status: None,
-                    retry_after: None,
-                    cancelled: true,
-                });
-            }
-            let messages = request
-                .messages
-                .iter()
-                .map(serde_json::to_value)
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|err| failure(format!("history is not JSON: {err}")))?;
-            let payload = serde_json::to_value(ModelStreamRequest {
-                model: self.model.clone(),
-                system_prompt: request.system_prompt.to_owned(),
-                messages,
-                tools: request.tools.to_vec(),
-                options: self.options.clone(),
-            })
-            .map_err(|err| failure(format!("model.stream request is not JSON: {err}")))?;
-            let reply = self
-                .ports
-                .call(
-                    &self.run_id,
-                    HostPort::ModelStream,
-                    payload,
-                    |chunk| on_delta(delta_of_chunk(&chunk)),
-                    cancel,
-                )
-                .await
-                .map_err(|err| ProviderError {
-                    cancelled: err.kind.as_deref() == Some(KIND_CANCELLED),
-                    message: err.message,
-                    status: None,
-                    retry_after: None,
-                })?;
-            let reply: ModelStreamReply = serde_json::from_value(reply)
-                .map_err(|err| failure(format!("model.stream reply is malformed: {err}")))?;
-            turn_of_reply(reply, cancel)
-        })
-    }
 }

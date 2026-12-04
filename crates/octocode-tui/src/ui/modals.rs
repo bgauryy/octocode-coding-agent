@@ -12,6 +12,7 @@ pub mod links;
 pub mod list_kit;
 pub mod model;
 pub mod page;
+pub mod panel;
 pub mod picker;
 pub mod session;
 pub mod settings;
@@ -47,6 +48,7 @@ pub fn build(entry: &OverlayEntry, store: &Store) -> Option<Box<dyn Layer>> {
             Box::new(page::PageLayer::new(id, request_id, store)?)
         }
         OverlayKind::Links => Box::new(links::LinksLayer::new(id)),
+        OverlayKind::Panel { panel_id } => Box::new(panel::PanelLayer::new(panel_id)),
         // One layer per `ui.request` id; `session.awaiting` never opens one.
         OverlayKind::UiDialog { request_id } => dialogs::build(id, request_id, store)?,
         OverlayKind::ModelPicker => {

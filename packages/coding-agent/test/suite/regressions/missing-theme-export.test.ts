@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Agent } from "@octocodeai/octocode-agent-core";
+import { Agent } from "../../helpers/runtime-agent.ts";
 import { fauxAssistantMessage, registerFauxProvider, streamSimple } from "@octocodeai/octocode-ai/compat";
 import { afterEach, describe, expect, it } from "vitest";
 import { AgentSession } from "../../../src/core/agent-session.ts";

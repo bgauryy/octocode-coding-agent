@@ -29,7 +29,8 @@ describe.runIf(hostRuns)("a pooled run's steering through the runtime", () => {
 		child.faux.setResponses(
 			turns((context: TranscriptContext) => {
 				contexts.push(context);
-				if (context.messages.some((message) => message.role === "toolResult")) return fauxAssistantMessage("finished");
+				if (context.messages.some((message) => message.role === "toolResult"))
+					return fauxAssistantMessage("Done: finished");
 				return fauxAssistantMessage([fauxToolCall("file", writeInput(target, "x\n"))], {
 					stopReason: "toolUse",
 				});
@@ -39,7 +40,7 @@ describe.runIf(hostRuns)("a pooled run's steering through the runtime", () => {
 		child.run.onProgress = () => {
 			if (sent) return;
 			sent = true;
-			expect(child.pool.steer("no-such-run", "stray steer")).toBe(true);
+			expect(child.pool.steer("no-such-run", "stray steer")).toBe(false);
 			expect(child.pool.steer(runIdOf(child), "take the other path")).toBe(true);
 		};
 		const outcome = await child.execute();
@@ -55,8 +56,8 @@ describe.runIf(hostRuns)("a pooled run's steering through the runtime", () => {
 		const child = await keep(pooledChild("implementer"));
 		const contexts: TranscriptContext[] = [];
 		child.faux.setResponses([
-			(context) => (contexts.push(context), fauxAssistantMessage("first answer")),
-			(context) => (contexts.push(context), fauxAssistantMessage("second answer")),
+			(context) => (contexts.push(context), fauxAssistantMessage("Done: first answer")),
+			(context) => (contexts.push(context), fauxAssistantMessage("Done: second answer")),
 		]);
 		let sent = false;
 		child.run.onProgress = () => {
@@ -76,7 +77,8 @@ describe.runIf(hostRuns)("a pooled run's steering through the runtime", () => {
 		const hard = hardLimit(soft);
 		const child = await keep(pooledChild("implementer", { identity: { maxRequests: soft } }));
 		const contexts: TranscriptContext[] = [];
-		const steer = JSON.stringify(steerMessage(soft, soft, hard, { ask: false })).slice(1, -1);
+		// The child is a background child of a parent that is in the team, so it may ask that parent for more.
+		const steer = JSON.stringify(steerMessage(soft, soft, hard, { ask: true })).slice(1, -1);
 		// Every reply asks for another tool call (each to a file of its own), so only the limits end the run.
 		const endless = (context: TranscriptContext) => {
 			contexts.push(context);
@@ -84,12 +86,17 @@ describe.runIf(hostRuns)("a pooled run's steering through the runtime", () => {
 			return fauxAssistantMessage([fauxToolCall("file", writeInput(name, "x\n"))], { stopReason: "toolUse" });
 		};
 		child.faux.setResponses(Array.from({ length: hard + 2 }, () => endless));
-		await child.execute();
-		expect(contexts).toHaveLength(hard);
+		const outcome = await child.execute();
+		// The request budget (TypeScript's) ends it: the hard limit, one request that was already under way when the final one
+		// was decided, and the final requests without tools (this scripted provider ignores the choice and keeps asking).
+		expect(outcome.budget).toBeDefined();
+		expect(contexts.length).toBeGreaterThanOrEqual(hard);
+		expect(contexts.length).toBeLessThanOrEqual(hard + 3);
 		const firstWithSteer = contexts.findIndex((context) => carried(context).includes(steer));
 		// The steer is sent when the soft-limit reply ends, so no request before the third can carry it.
 		expect(firstWithSteer).toBeGreaterThanOrEqual(soft);
 		// It is sent once.
 		expect(carried(contexts[hard - 1]).split(steer).length).toBe(2);
+		expect(carried(contexts.at(-1)!).split(steer).length).toBe(2);
 	}, 120_000);
 });

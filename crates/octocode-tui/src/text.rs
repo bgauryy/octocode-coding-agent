@@ -1,6 +1,7 @@
 //! Shared text utilities: display width, word wrap, truncation, durations, numbers, fuzzy matching, terminal-text
 //! sanitizing and escape-sequence builders. The lowest layer: it imports no other module of the crate.
 
+pub mod ansi;
 pub mod date;
 pub mod duration;
 pub mod escape;

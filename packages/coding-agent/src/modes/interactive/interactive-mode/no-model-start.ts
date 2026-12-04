@@ -3,7 +3,7 @@ import type { InteractiveModeHost } from "./host.ts";
 import { openProviderManager } from "./provider-manager.ts";
 
 /** The one line above `/providers` when it opens by itself. */
-const NO_MODEL_INTRO = "no usable model yet — add a provider to start";
+export const NO_MODEL_INTRO = "no usable model yet — add a provider to start";
 
 /** What the start with no model needs: whatever `/providers` needs, and the editor a typed command goes to. */
 export type NoModelStartHost = Parameters<typeof openProviderManager>[0] & Pick<InteractiveModeHost, "editor">;
@@ -18,12 +18,17 @@ const isSlash = (data: string): boolean => (decodeKittyPrintable(data) ?? data) 
  * starts a command in the editor, so `/status` typed at start is not lost to the page. Resolves when the page closes.
  */
 export function openProvidersWithoutModel(host: NoModelStartHost): Promise<void> {
-	return openProviderManager(host, "", {
+	return openProviderManager(
+		host,
+		"",
+		noModelPageOptions((data) => host.editor.handleInput(data)),
+	);
+}
+
+/** The page options of the start with no model: the intro line, and `/` closing the page into `onClosed`. */
+export function noModelPageOptions(onClosed: (data: string) => void) {
+	return {
 		intro: NO_MODEL_INTRO,
-		introClosesOn: {
-			test: isSlash,
-			onClosed: (data) => host.editor.handleInput(data),
-			note: "Type / to close this page and run a command.",
-		},
-	});
+		introClosesOn: { test: isSlash, onClosed, note: "Type / to close this page and run a command." },
+	};
 }

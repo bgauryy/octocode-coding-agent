@@ -412,147 +412,145 @@ pub fn execute_file(input: &Value, guard: &mut FileGuard) -> ToolExecutionOutput
                 path,
                 move_to,
                 edits,
-            } => {
-                match guard.inspect_mutation(Path::new(&path), FileMutationMode::Edit, &path) {
-                    Err(refusal) => {
+            } => match guard.inspect_mutation(Path::new(&path), FileMutationMode::Edit, &path) {
+                Err(refusal) => {
+                    any_error = true;
+                    summaries.push(format!("✗ edit {path}: {refusal}"));
+                }
+                Ok(insp) => {
+                    let orig_bytes = insp.current_bytes.unwrap_or_default();
+                    let Ok(orig_str) = std::str::from_utf8(&orig_bytes) else {
                         any_error = true;
-                        summaries.push(format!("✗ edit {path}: {refusal}"));
-                    }
-                    Ok(insp) => {
-                        let orig_bytes = insp.current_bytes.unwrap_or_default();
-                        let Ok(orig_str) = std::str::from_utf8(&orig_bytes) else {
-                            any_error = true;
-                            summaries.push(format!("✗ edit {path}: invalid UTF-8"));
-                            continue;
-                        };
-                        if edits.is_empty() && insp.unread {
-                            any_error = true;
-                            summaries.push(format!(
+                        summaries.push(format!("✗ edit {path}: invalid UTF-8"));
+                        continue;
+                    };
+                    if edits.is_empty() && insp.unread {
+                        any_error = true;
+                        summaries.push(format!(
                                 "✗ edit {path}: {path} already exists and was not read in this session. Read it first with `{}`.",
                                 guard.reader_name()
                             ));
-                            continue;
-                        }
-                        let pairs: Vec<(String, bool)> = edits
-                            .iter()
-                            .map(|e| (e.old_text.clone(), e.replace_all))
-                            .collect();
-                        if let Err(refusal) = validate_edit_anchors(
-                            &path,
-                            &pairs,
-                            orig_str,
-                            guard.reader_name(),
-                            insp.unread,
-                        ) {
-                            any_error = true;
-                            summaries.push(format!("✗ edit {path}: {refusal}"));
-                            continue;
-                        }
+                        continue;
+                    }
+                    let pairs: Vec<(String, bool)> = edits
+                        .iter()
+                        .map(|e| (e.old_text.clone(), e.replace_all))
+                        .collect();
+                    if let Err(refusal) = validate_edit_anchors(
+                        &path,
+                        &pairs,
+                        orig_str,
+                        guard.reader_name(),
+                        insp.unread,
+                    ) {
+                        any_error = true;
+                        summaries.push(format!("✗ edit {path}: {refusal}"));
+                        continue;
+                    }
 
-                        let dest_target = if let Some(ref dest) = move_to {
-                            let dest_canon = canonicalize_tool_path(guard.cwd(), Path::new(dest));
-                            if dest_canon != insp.canonical_path {
-                                match guard.inspect_mutation(
-                                    Path::new(dest),
-                                    FileMutationMode::Write,
-                                    dest,
-                                ) {
-                                    Ok(dest_insp) => Some((dest.clone(), dest_insp.canonical_path)),
-                                    Err(refusal) => {
-                                        any_error = true;
-                                        summaries.push(format!("✗ move {path} -> {dest}: {refusal}"));
-                                        continue;
-                                    }
+                    let dest_target = if let Some(ref dest) = move_to {
+                        let dest_canon = canonicalize_tool_path(guard.cwd(), Path::new(dest));
+                        if dest_canon != insp.canonical_path {
+                            match guard.inspect_mutation(
+                                Path::new(dest),
+                                FileMutationMode::Write,
+                                dest,
+                            ) {
+                                Ok(dest_insp) => Some((dest.clone(), dest_insp.canonical_path)),
+                                Err(refusal) => {
+                                    any_error = true;
+                                    summaries.push(format!("✗ move {path} -> {dest}: {refusal}"));
+                                    continue;
                                 }
-                            } else {
-                                None
                             }
                         } else {
                             None
+                        }
+                    } else {
+                        None
+                    };
+
+                    let uses_crlf = orig_str.contains("\r\n");
+                    let mut updated = orig_str.replace("\r\n", "\n");
+                    for ed in &edits {
+                        let old_lf = ed.old_text.replace("\r\n", "\n");
+                        let new_lf = ed.new_text.replace("\r\n", "\n");
+                        updated = if ed.replace_all {
+                            updated.replace(&old_lf, &new_lf)
+                        } else {
+                            updated.replacen(&old_lf, &new_lf, 1)
                         };
+                    }
+                    if uses_crlf {
+                        updated = updated.replace('\n', "\r\n");
+                    }
+                    let new_bytes = updated.as_bytes();
+                    let old_lines = isize::try_from(line_count(&orig_bytes)).unwrap_or(0);
+                    let new_lines = isize::try_from(line_count(new_bytes)).unwrap_or(0);
+                    let delta = new_lines.saturating_sub(old_lines);
+                    let digest = sha256_hex(new_bytes);
+                    let size = u64::try_from(new_bytes.len()).unwrap_or(u64::MAX);
 
-                        let uses_crlf = orig_str.contains("\r\n");
-                        let mut updated = orig_str.replace("\r\n", "\n");
-                        for ed in &edits {
-                            let old_lf = ed.old_text.replace("\r\n", "\n");
-                            let new_lf = ed.new_text.replace("\r\n", "\n");
-                            updated = if ed.replace_all {
-                                updated.replace(&old_lf, &new_lf)
-                            } else {
-                                updated.replacen(&old_lf, &new_lf, 1)
-                            };
+                    if let Some((dest_display, dest_canon)) = dest_target {
+                        if let Err(err) = atomic_write_bytes(&dest_canon, new_bytes) {
+                            any_error = true;
+                            summaries.push(format!("✗ move {path} -> {dest_display}: {err}"));
+                            continue;
                         }
-                        if uses_crlf {
-                            updated = updated.replace('\n', "\r\n");
-                        }
-                        let new_bytes = updated.as_bytes();
-                        let old_lines = isize::try_from(line_count(&orig_bytes)).unwrap_or(0);
-                        let new_lines = isize::try_from(line_count(new_bytes)).unwrap_or(0);
-                        let delta = new_lines.saturating_sub(old_lines);
-                        let digest = sha256_hex(new_bytes);
-                        let size = u64::try_from(new_bytes.len()).unwrap_or(u64::MAX);
-
-                        if let Some((dest_display, dest_canon)) = dest_target {
-                            if let Err(err) = atomic_write_bytes(&dest_canon, new_bytes) {
-                                any_error = true;
-                                summaries.push(format!("✗ move {path} -> {dest_display}: {err}"));
-                                continue;
-                            }
-                            if let Err(err) = fs::remove_file(&insp.canonical_path) {
-                                any_error = true;
-                                summaries.push(format!(
+                        if let Err(err) = fs::remove_file(&insp.canonical_path) {
+                            any_error = true;
+                            summaries.push(format!(
                                     "✗ move {path} -> {dest_display}: wrote destination but failed removing source: {err}"
                                 ));
-                                continue;
-                            }
-                            guard.record_move(
-                                &insp.canonical_path,
-                                &dest_canon,
-                                Some(KnownContent {
-                                    sha256: digest,
-                                    size,
-                                }),
-                                Some(delta),
-                            );
-                            summaries.push(format!(
-                                "✓ moved {path} -> {dest_display} ({} hunk(s), lineDelta={delta:+})",
-                                edits.len()
-                            ));
-                            outcomes.push(json!({
-                                "type": "move",
-                                "path": path,
-                                "moveTo": dest_display,
-                                "applied": true,
-                                "lineDelta": delta,
-                            }));
-                        } else {
-                            if let Err(err) = atomic_write_bytes(&insp.canonical_path, new_bytes) {
-                                any_error = true;
-                                summaries.push(format!("✗ edit {path}: {err}"));
-                                continue;
-                            }
-                            guard.record_edit(
-                                &insp.canonical_path,
-                                Some(KnownContent {
-                                    sha256: digest,
-                                    size,
-                                }),
-                                Some(delta),
-                            );
-                            summaries.push(format!(
-                                "✓ edited {path} ({} hunk(s), lineDelta={delta:+})",
-                                edits.len()
-                            ));
-                            outcomes.push(json!({
-                                "type": "edit",
-                                "path": path,
-                                "applied": true,
-                                "lineDelta": delta,
-                            }));
+                            continue;
                         }
+                        guard.record_move(
+                            &insp.canonical_path,
+                            &dest_canon,
+                            Some(KnownContent {
+                                sha256: digest,
+                                size,
+                            }),
+                            Some(delta),
+                        );
+                        summaries.push(format!(
+                            "✓ moved {path} -> {dest_display} ({} hunk(s), lineDelta={delta:+})",
+                            edits.len()
+                        ));
+                        outcomes.push(json!({
+                            "type": "move",
+                            "path": path,
+                            "moveTo": dest_display,
+                            "applied": true,
+                            "lineDelta": delta,
+                        }));
+                    } else {
+                        if let Err(err) = atomic_write_bytes(&insp.canonical_path, new_bytes) {
+                            any_error = true;
+                            summaries.push(format!("✗ edit {path}: {err}"));
+                            continue;
+                        }
+                        guard.record_edit(
+                            &insp.canonical_path,
+                            Some(KnownContent {
+                                sha256: digest,
+                                size,
+                            }),
+                            Some(delta),
+                        );
+                        summaries.push(format!(
+                            "✓ edited {path} ({} hunk(s), lineDelta={delta:+})",
+                            edits.len()
+                        ));
+                        outcomes.push(json!({
+                            "type": "edit",
+                            "path": path,
+                            "applied": true,
+                            "lineDelta": delta,
+                        }));
                     }
                 }
-            }
+            },
         }
     }
 

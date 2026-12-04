@@ -8,7 +8,7 @@ license.workspace = true
 repository.workspace = true
 autobins = false
 autotests = false
-description = "Per-agent isolated FileGuard, 8-step GATE_STEPS judge, read-only role guard, provenance, and secret scrubber"
+description = "Per-agent isolated FileGuard, gate questions, read-only role guard, provenance, and secret scrubber"
 
 [lib]
 doctest = false
@@ -16,10 +16,13 @@ doctest = false
 [dependencies]
 octocode-core-contracts = { path = "../octocode-core-contracts" }
 hex = { workspace = true }
+icu_normalizer = { workspace = true }
 regex = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
+tree-sitter = { workspace = true }
+tree-sitter-bash = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

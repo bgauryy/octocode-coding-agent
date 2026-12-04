@@ -7,7 +7,7 @@ import { browserGuard } from "./proxy.ts";
 import { defineBrowserTool } from "./tools.ts";
 
 /**
- * Octocode's built-in browser: the `@octocodeai/octocode-chrome-devtools` MCP server (isolated Chrome, browser plans,
+ * Octocode's built-in browser: the `@octocodeai/octocode-browser-tools` MCP server (isolated Chrome, browser plans,
  * snapshots, extraction, raw CDP and saved evidence). Its data (command, `exposure: "onDemand"`, the
  * `OCTOCODE_MCP_BROWSER` flag, which agents get it) is in `default_mcp_config.json`; this adds the behavior. The main
  * session selects it with every tool on demand: the cached `mcps` block carries one index line per tool, and a tool is

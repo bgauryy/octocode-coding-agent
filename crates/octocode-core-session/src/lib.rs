@@ -11,8 +11,15 @@
 )]
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 
+pub mod append;
+pub mod bash_result;
 pub mod codec;
+#[cfg(test)]
+mod fixture_tests;
+pub mod js_json;
+pub mod redact;
 pub mod sqlite_mux;
+pub mod trace_index;
 pub mod transcript;
 
 #[cfg(test)]
@@ -74,7 +81,7 @@ mod tests {
 
         let disk_raw = fs::read_to_string(writer.file_path()).unwrap();
         assert!(!disk_raw.contains("abcdefghijklmnopqrstuvwx"));
-        assert!(disk_raw.contains("[REDACTED]"));
+        assert!(disk_raw.contains("[redacted]"));
 
         let loaded = load_session_file(writer.file_path()).unwrap();
         assert_eq!(loaded.header.id, "researcher-01");
@@ -174,7 +181,7 @@ mod tests {
             deep = json!({ "nested": deep });
         }
         let mut codec = SessionCodec::new();
-        let (_, encoded_line) = codec
+        let encoded_line = codec
             .encode_record_line(&json!({
                 "type": "custom",
                 "id": "d1",

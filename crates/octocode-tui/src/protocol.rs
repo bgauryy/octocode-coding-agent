@@ -136,6 +136,7 @@ pub mod application;
 pub mod client;
 pub mod codec;
 pub mod display;
+pub mod extension;
 pub mod host;
 pub mod tree;
 

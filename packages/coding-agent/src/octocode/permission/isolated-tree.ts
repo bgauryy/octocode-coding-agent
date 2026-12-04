@@ -1,13 +1,10 @@
+import os from "node:os";
 import { AGENT_SCRATCH_ENV, SUBAGENT_ENV, TEAM_WORKSPACE_ENV, envFlag } from "@octocodeai/octocode-common/env";
+import { gateDecide } from "../../core/rust-core/gate-decide.ts";
 import { toolEffect } from "./tool-effects.ts";
 import { resolveToolPath } from "../shared/home.ts";
-import { optionalString } from "../shared/util.ts";
-import { shellPath } from "./file-access.ts";
-import { bashSyntax } from "./bash-syntax.ts";
 import { SHELL_TOOLS } from "./shell.ts";
-import { shellMutation } from "./shell/mutation.ts";
 import { canonicalPath } from "@octocodeai/octocode-common/canonical-path";
-import { isWithin } from "@octocodeai/octocode-common/paths";
 import { workspaceRoot } from "../../utils/git-repository.ts";
 
 /**
@@ -37,8 +34,22 @@ const refusal = (what: string, main: string): string =>
 	`${what} is refused: this subagent is isolated (isolate: true) and may not change the main tree (${main}). ` +
 	"Change files in your own worktree; the user merges them with `/agents merge`.";
 
-/** The part of a word's source text before anything expands: `../main/$X` names the main tree whatever `$X` holds. */
-const literalStart = (raw: string): string => raw.replace(/^["']/, "").split(/[$`*?[{"']/)[0] ?? "";
+/** The refusal text for what Rust found in a shell command (`kind` and `subject` of its answer). */
+function shellRefusal(params: Record<string, string> | undefined, main: string): string {
+	switch (params?.kind) {
+		case "shell-write":
+			return refusal(`Changing ${params.subject ?? ""} from the shell`, main);
+		case "ref-move":
+			return refusal(`\`${params.subject ?? ""}\` (every worktree of this repository shares its refs)`, main);
+		case "cd":
+			return refusal(
+				"A write to a relative path after a `cd` the guard cannot follow (it follows only `cd /abs/dir`, `cd ~/dir` or `cd ./dir` joined by `&&`: not a bare name, `..`, a variable, `cd -`, `||` or a loop)",
+				main,
+			);
+		default:
+			return refusal("A shell write whose target the guard cannot resolve, in a command naming it,", main);
+	}
+}
 
 /** The refusal for a call that would change the main tree from an isolated child, or undefined when it may (or this is not one). */
 export function isolatedTreeRefusal(
@@ -50,37 +61,43 @@ export function isolatedTreeRefusal(
 	if (!main) return undefined;
 	const input = (typeof event.input === "object" && event.input !== null ? event.input : {}) as Record<string, unknown>;
 	const scratch = env[AGENT_SCRATCH_ENV];
-	const intoMain = (file: string, fromShell = false): boolean => {
-		const target = canonicalPath(fromShell ? shellPath(cwd, file) : resolveToolPath(cwd, file));
-		return isWithin(target, main) && !(scratch && isWithin(target, canonicalPath(scratch)));
-	};
 	const declared = toolEffect(event.toolName);
 	if (declared?.kind === "write") {
-		const found = declared.changes?.(input)?.find((change) => intoMain(change.path));
-		return found === undefined ? undefined : refusal(`Changing ${found.path}`, main);
+		// Rust decides which change lands in the main tree; the host resolves each path as the tool does (`resolveToolPath`,
+		// symlinks followed), since it knows the tool's spelling rules and the disk.
+		const changes = declared.changes?.(input);
+		if (changes === undefined) return undefined;
+		const answer = gateDecide({
+			family: "isolated-tree",
+			tool: event.toolName,
+			facts: {
+				mainTree: main,
+				...(scratch ? { scratch: canonicalPath(scratch) } : {}),
+				changes: changes.map((change) => ({
+					path: change.path,
+					target: canonicalPath(resolveToolPath(cwd, change.path)),
+				})),
+			},
+		});
+		return answer.decision === "allow" ? undefined : refusal(`Changing ${answer.params?.subject ?? ""}`, main);
 	}
 	if (!SHELL_TOOLS.has(event.toolName)) return undefined;
-	const command = optionalString(input.command) ?? "";
-	const effect = shellMutation(command, 0, env);
-	const found = [...effect.writes, ...effect.databases, ...effect.areas, ...effect.unreadAreas].find((file) =>
-		intoMain(file, true),
-	);
-	if (found !== undefined) return refusal(`Changing ${found} from the shell`, main);
-	if (effect.refMoves.length > 0)
-		return refusal(`\`${effect.refMoves[0]}\` (every worktree of this repository shares its refs)`, main);
-	if (effect.afterDirectoryChange)
-		return refusal(
-			"A write to a relative path after a `cd` the guard cannot follow (it follows only `cd /abs/dir`, `cd ~/dir` or `cd ./dir` joined by `&&`: not a bare name, `..`, a variable, `cd -`, `||` or a loop)",
-			main,
-		);
-	// An awk call outside its allowlist (`awkUnread`) or a swapped program (`programSwap`) is uncertain here too: what it
-	// runs may write the main tree.
-	if (!effect.uncertain && effect.awkUnread === undefined && effect.programSwap === undefined) return undefined;
-	const spelled = [main, env[TEAM_WORKSPACE_ENV]?.trim() ?? main];
-	const namesMain =
-		spelled.some((form) => command.includes(form)) ||
-		bashSyntax(command).commands.some((part) => part.tokens.some(({ raw }) => intoMain(literalStart(raw), true)));
-	return namesMain
-		? refusal("A shell write whose target the guard cannot resolve, in a command naming it,", main)
-		: undefined;
+	// Rust reads the command and resolves every path it names as the shell does (`..` after the symlinks before it).
+	const answer = gateDecide({
+		family: "isolated-shell",
+		tool: event.toolName,
+		input,
+		facts: {
+			cwd,
+			home: os.homedir(),
+			mainTree: main,
+			mainSpelled: env[TEAM_WORKSPACE_ENV]?.trim() ?? main,
+			...(scratch ? { scratch: canonicalPath(scratch) } : {}),
+			// The reading of a command depends on the environment it runs in (`CDPATH` moves a bare `cd`; a name that is set
+			// may be one a program reads).
+			envNames: Object.keys(env),
+			cdPath: Boolean(env.CDPATH),
+		},
+	});
+	return answer.decision === "allow" ? undefined : shellRefusal(answer.params, main);
 }

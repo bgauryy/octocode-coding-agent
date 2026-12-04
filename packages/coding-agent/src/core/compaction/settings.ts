@@ -1,4 +1,4 @@
-import type { ModelThinkingLevel, ThinkingBudgets } from "@octocodeai/octocode-ai";
+import { type ModelThinkingLevel, planModel, type ThinkingBudgets } from "@octocodeai/octocode-ai";
 import {
 	CONTEXT_SAFETY_TOKENS as CONTEXT_CLAMP_TOKENS,
 	thinkingBudgetForLevel,
@@ -30,28 +30,58 @@ export const DEFAULT_SUMMARY_CHARS = 20_000;
 /** The share of the window kept as recent messages when `limits.compaction.keepRecent` names none. */
 const KEEP_RECENT_SHARE = 0.1;
 
-/** Prompt room after reserving output in the combined window and applying any independent input ceiling. */
+/**
+ * Prompt room after reserving output in the combined window and applying any independent input ceiling (the Rust
+ * `context-room` decision).
+ */
 export function inputRoomTokens(contextWindow: number, reserveTokens: number, maxInputTokens?: number): number {
-	return Math.max(0, Math.min(contextWindow - reserveTokens, maxInputTokens ?? Infinity));
+	return planModel("context-room", {
+		contextWindow,
+		reserveTokens,
+		...(maxInputTokens === undefined ? {} : { maxInputTokens }),
+	}).tokens;
 }
 
-/** The share of the window at which compaction starts at the latest, so a large reserve-free window still compacts early. */
-const COMPACTION_STOP_AT_WINDOW = 0.9;
+/** The settings the compaction trigger reads. */
+export interface TriggerSettings {
+	enabled?: boolean;
+	reserveTokens: number;
+	maxInputTokens?: number;
+	triggerTokens?: number;
+}
+
+/**
+ * The compaction trigger for a request of `contextTokens` (the Rust `compaction-trigger` decision): where automatic
+ * compaction starts (`thresholdTokens`: 90% of the window, the room the reserve leaves, or `triggerTokens`, whichever
+ * is lowest), the most a request may hold and still leave the reply's floor free (`windowLimitTokens`: the answer room
+ * and output clamp margin, within the reserve and the model's `maxOutputTokens`), and whether `contextTokens` is past
+ * each (`compact`, `exceeds`; never with compaction off or an unknown window of 0 or less).
+ */
+export function compactionTrigger(
+	contextTokens: number,
+	contextWindow: number,
+	settings: TriggerSettings,
+	maxOutputTokens?: number,
+) {
+	return planModel("compaction-trigger", {
+		enabled: settings.enabled ?? true,
+		contextWindow,
+		reserveTokens: settings.reserveTokens,
+		...(settings.maxInputTokens === undefined ? {} : { maxInputTokens: settings.maxInputTokens }),
+		...(settings.triggerTokens === undefined ? {} : { triggerTokens: settings.triggerTokens }),
+		...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
+		replyRoomTokens: REPLY_ROOM_TOKENS,
+		contextTokens,
+	});
+}
 
 /**
  * Context size at which automatic compaction first starts, the one point the loop, footer, `/context`, monitor and
- * tools read: 90% of the window, the room the reserve leaves, or the configured `triggerTokens`, whichever is lowest.
- * The trigger never raises the point: the reserve holds the reply and the summary.
+ * tools read (`compactionTrigger`'s `thresholdTokens`). The trigger never raises the point: the reserve holds the reply
+ * and the summary.
  */
-export function compactionThresholdTokens(
-	contextWindow: number,
-	settings: { reserveTokens: number; maxInputTokens?: number; triggerTokens?: number },
-): number {
-	return Math.min(
-		inputRoomTokens(contextWindow, settings.reserveTokens, settings.maxInputTokens),
-		Math.ceil(COMPACTION_STOP_AT_WINDOW * contextWindow),
-		settings.triggerTokens ?? Infinity,
-	);
+export function compactionThresholdTokens(contextWindow: number, settings: TriggerSettings): number {
+	return compactionTrigger(0, contextWindow, settings).thresholdTokens;
 }
 
 /** The session's thinking setup: the level in force and any custom per-level token budgets. */
@@ -121,17 +151,11 @@ export function builtInCompactionSettings(
 }
 
 /**
- * Tokens a request must leave free in its window to be worth sending: the answer room and the output clamp's margin that
- * the reserve holds, without the thinking budget it also holds. It is never more than the reserve itself (a small
- * window's reserve is already less than that) or the model's own output limit (`maxOutputTokens`, when known). A request
- * past the threshold but within this still gets a reply, with less room to think.
+ * Tokens a request must leave free in its window to be worth sending, before the reserve and output limit bound it: the
+ * answer room and the output clamp's margin that the reserve holds, without the thinking budget it also holds. A request
+ * past the threshold but within the floor still gets a reply, with less room to think.
  */
-export function replyFloorTokens(reserveTokens: number, maxOutputTokens?: number): number {
-	const floor = Math.min(reserveTokens, ANSWER_ROOM_TOKENS + CONTEXT_CLAMP_TOKENS);
-	return maxOutputTokens !== undefined && Number.isFinite(maxOutputTokens) && maxOutputTokens > 0
-		? Math.min(floor, maxOutputTokens)
-		: floor;
-}
+const REPLY_ROOM_TOKENS = ANSWER_ROOM_TOKENS + CONTEXT_CLAMP_TOKENS;
 
 /**
  * The most a standalone summary request (compaction, split-turn prefix, branch summary) may write: twice the reserve the

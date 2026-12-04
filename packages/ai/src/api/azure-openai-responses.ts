@@ -1,3 +1,4 @@
+import { streamWithPlanner } from "./ai-sdk/planner-failure.ts";
 import { streamSdk } from "./ai-sdk/stream.ts";
 import { responsesMapping } from "./ai-sdk/responses-map.ts";
 import type { Model, SimpleStreamOptions, StreamFunction, TranscriptContext } from "../types.ts";
@@ -18,19 +19,21 @@ export const stream: StreamFunction<"azure-openai-responses", AzureOpenAIRespons
 	model: Model<"azure-openai-responses">,
 	context: TranscriptContext,
 	options?: AzureOpenAIResponsesOptions,
-) => {
-	const normalized = resolveTranscript(context, model.compat?.supportsMidConvoSystemMessages);
-	const headers = providerHeadersToRecord(model.headers, options?.headers);
-	const authorization = Object.entries(headers ?? {}).find(([name]) => name.toLowerCase() === "authorization")?.[1];
-	const bearer = /^Bearer\s+(.+)$/i.exec(authorization ?? "")?.[1];
-	const tokenProvider = options?.azureADTokenProvider ?? (!options?.apiKey && bearer ? async () => bearer : undefined);
-	const sdkOptions = {
-		...options,
-		...(tokenProvider ? { headers: { ...options?.headers, "api-key": null } } : {}),
-		azureADTokenProvider: tokenProvider,
-	};
-	return streamSdk(model, normalized, sdkOptions, responsesMapping(model, sdkOptions, normalized));
-};
+) =>
+	streamWithPlanner(model, options?.signal, () => {
+		const normalized = resolveTranscript(context, model.compat?.supportsMidConvoSystemMessages);
+		const headers = providerHeadersToRecord(model.headers, options?.headers);
+		const authorization = Object.entries(headers ?? {}).find(([name]) => name.toLowerCase() === "authorization")?.[1];
+		const bearer = /^Bearer\s+(.+)$/i.exec(authorization ?? "")?.[1];
+		const tokenProvider =
+			options?.azureADTokenProvider ?? (!options?.apiKey && bearer ? async () => bearer : undefined);
+		const sdkOptions = {
+			...options,
+			...(tokenProvider ? { headers: { ...options?.headers, "api-key": null } } : {}),
+			azureADTokenProvider: tokenProvider,
+		};
+		return streamSdk(model, normalized, sdkOptions, responsesMapping(model, sdkOptions, normalized));
+	});
 
 export const streamSimple: StreamFunction<"azure-openai-responses", SimpleStreamOptions> = (
 	model: Model<"azure-openai-responses">,

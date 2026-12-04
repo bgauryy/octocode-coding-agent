@@ -80,3 +80,16 @@ export const agentStateEntry = (entry: string): boolean => {
  * (`permission/memory-files.ts`). Only `temp/` (outside `temp/sessions/`), `tmp/` and topic folders are data.
  */
 export const loadedFromAgentDir = (entry: string): boolean => agentStateEntry(entry) || NOT_DATA.has(foldName(entry));
+
+/** What `loadedFromAgentDir` decides by, as facts for the Rust judge: the folded entry names, and the prefix the event view's lock and temporary files share. */
+export const agentDirStateFacts = (): { names: string[]; prefix: string } => ({
+	names: [...AGENT_STATE_ENTRIES, ...NOT_DATA].sort(),
+	prefix: EVENT_VIEW,
+});
+
+/** The two lists `agentDirStateFacts` merges: Octocode's private state (and the prefix its event view's files share), and the entries that are not data though they are not state (`worktrees/`, `MEMORY.md`). */
+export const agentStateLists = (): { state: string[]; prefix: string; notData: string[] } => ({
+	state: [...AGENT_STATE_ENTRIES].sort(),
+	prefix: EVENT_VIEW,
+	notData: [...NOT_DATA].sort(),
+});

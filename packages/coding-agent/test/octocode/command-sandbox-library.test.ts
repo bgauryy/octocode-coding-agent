@@ -62,8 +62,16 @@ afterAll(() => Object.defineProperty(process, "platform", platform));
 /** Launches a test made, ended after it as their commands would end. */
 const launches: Array<{ release(): void }> = [];
 // Each test starts the library afresh, so it reads that test's warnings.
+const built: SrtCommandSandbox[] = [];
+/** A sandbox that the test ends after it, as its session would. */
+function made(...args: ConstructorParameters<typeof SrtCommandSandbox>): SrtCommandSandbox {
+	const sandbox = new SrtCommandSandbox(...args);
+	built.push(sandbox);
+	return sandbox;
+}
 afterEach(async () => {
 	for (const launch of launches.splice(0)) launch.release();
+	await Promise.all(built.splice(0).map((each) => each.close()));
 	await new SrtCommandSandbox(() => undefined).close();
 	fake.state.warnings = [];
 });
@@ -110,7 +118,7 @@ describe("a sandbox the library warns is weaker than it should be", () => {
 	it("asks once per session, then runs the session's commands in it", async () => {
 		fake.state.warnings = [SECCOMP];
 		const asks = prompts();
-		const sandbox = new SrtCommandSandbox(policy, { prompts: asks });
+		const sandbox = made(policy, { prompts: asks });
 		expect(await wrap(sandbox)).toBeDefined();
 		expect(await wrap(sandbox)).toBeDefined();
 		expect(asks.weakerAsks).toEqual([[SECCOMP]]);
@@ -119,23 +127,23 @@ describe("a sandbox the library warns is weaker than it should be", () => {
 	it("refuses every command after a no, and without asking when sandbox.allowUnsandboxed is false or nothing can ask", async () => {
 		fake.state.warnings = [SECCOMP];
 		const asks = prompts({ weaker: async (warnings) => (asks.weakerAsks.push(warnings), false) });
-		const sandbox = new SrtCommandSandbox(policy, { prompts: asks });
+		const sandbox = made(policy, { prompts: asks });
 		await expect(sandbox.wrap(request())).rejects.toThrow(
 			/weaker than it should be: seccomp not available.*not allowed for this session/,
 		);
 		await expect(sandbox.wrap(request())).rejects.toThrow(/not allowed for this session/);
 		expect(asks.weakerAsks).toHaveLength(1);
 		const strict = prompts();
-		await expect(
-			new SrtCommandSandbox(policy, { prompts: strict, allowsUnsandboxed: false }).wrap(request()),
-		).rejects.toThrow(/seccomp not available.*sandbox.allowUnsandboxed is false/);
+		await expect(made(policy, { prompts: strict, allowsUnsandboxed: false }).wrap(request())).rejects.toThrow(
+			/seccomp not available.*sandbox.allowUnsandboxed is false/,
+		);
 		expect(strict.weakerAsks).toEqual([]);
-		await expect(new SrtCommandSandbox(policy).wrap(request())).rejects.toThrow(/fix what the warning names/);
+		await expect(made(policy).wrap(request())).rejects.toThrow(/fix what the warning names/);
 	});
 
 	it("starts without asking when the library warns of nothing", async () => {
 		const asks = prompts();
-		expect(await wrap(new SrtCommandSandbox(policy, { prompts: asks }))).toBeDefined();
+		expect(await wrap(made(policy, { prompts: asks }))).toBeDefined();
 		expect(asks.weakerAsks).toEqual([]);
 	});
 
@@ -160,7 +168,7 @@ describe("a hostname that resolves into the private network when the proxy conne
 	const ask = (host: string, port: number) => fake.state.starts.at(-1)!.ask({ host, port });
 
 	it("is refused unless it was allowed as private: an answer asked about as public cannot be re-pointed", async () => {
-		await wrap(new SrtCommandSandbox(policy, { prompts: prompts() }));
+		await wrap(made(policy, { prompts: prompts() }));
 		const denied = fake.state.starts.at(-1)!.config.network.deniedResolvedAddresses;
 		expect(denied).toEqual(
 			expect.arrayContaining(["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"]),
@@ -173,19 +181,23 @@ describe("a hostname that resolves into the private network when the proxy conne
 	it("pins a host allowed as private to its private addresses at that port, for the session", async () => {
 		const answer: HostAnswer = { allow: true, scope: "session", addresses: ["10.0.0.5", "93.184.215.14"] };
 		const first = prompts({ host: async () => answer });
-		await wrap(new SrtCommandSandbox(policy, { prompts: first }));
+		const sandbox = made(policy, { prompts: first });
+		await wrap(sandbox);
 		expect(await ask("intranet.test", 8080)).toBe(true);
 		expect(fake.state.config?.network.allowedDomains).toEqual(["10.0.0.5:8080"]);
 		expect(guard("10.0.0.5").permits("intranet.test", "10.0.0.5", 8080)).toBe(true);
 		expect(guard("10.0.0.5").permits("intranet.test", "10.0.0.5", 9090)).toBe(false);
 		expect(guard("10.0.0.6").permits("rebind.example", "10.0.0.6", 8080)).toBe(false);
-		// Another session's sandbox: the last session's pins no longer hold.
-		new SrtCommandSandbox(policy, { prompts: prompts() });
-		expect(fake.state.config?.network.allowedDomains).toEqual([]);
+		// Another session's sandbox starting leaves them; they go when their own session ends.
+		made(policy, { prompts: prompts() });
+		expect(fake.state.config?.network.allowedDomains).toEqual(["10.0.0.5:8080"]);
+		launches.splice(0).forEach((each) => each.release());
+		await sandbox.close();
+		expect(fake.state.config?.network.allowedDomains ?? []).toEqual([]);
 	});
 
 	it("pins a host allowed once only while the commands running then run", async () => {
-		const sandbox = new SrtCommandSandbox(policy, {
+		const sandbox = made(policy, {
 			prompts: prompts({ host: async () => ({ allow: true, scope: "once", addresses: ["fd12::7"] }) }),
 		});
 		const launch = await sandbox.wrap(request());
@@ -216,7 +228,7 @@ describe("a hostname that resolves into the private network when the proxy conne
 
 describe("the library at the end of a session", () => {
 	it("stops at once when nothing sandboxed runs, and starts again for the next command", async () => {
-		const sandbox = new SrtCommandSandbox(policy, { prompts: prompts() });
+		const sandbox = made(policy, { prompts: prompts() });
 		const launch = await sandbox.wrap(request());
 		launch?.release();
 		const { resets } = fake.state;
@@ -228,7 +240,7 @@ describe("the library at the end of a session", () => {
 	});
 
 	it("stops when the last sandboxed process ends, when one still runs at the end of the session", async () => {
-		const sandbox = new SrtCommandSandbox(policy, { prompts: prompts() });
+		const sandbox = made(policy, { prompts: prompts() });
 		const server = await sandbox.wrap(request());
 		const { resets } = fake.state;
 		await sandbox.close();

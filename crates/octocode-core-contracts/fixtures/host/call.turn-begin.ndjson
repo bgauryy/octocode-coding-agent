@@ -1,0 +1,2 @@
+{"type":"host_call","callId":"c-12","runId":"run-7f3a","port":"turn.begin","payload":{"turn":1,"first":true,"pendingInput":[{"role":"user","content":"fix the bug","timestamp":1764590400000}],"kind":"initial"}}
+{"type":"host_call","callId":"c-13","runId":"run-7f3a","port":"turn.begin","payload":{"turn":2,"first":false,"pendingInput":[],"aborted":true}}

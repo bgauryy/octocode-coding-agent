@@ -1,4 +1,5 @@
-import { appendFileSync, closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { appendSessionText, ownSessionTail } from "./session-io.ts";
 import { forkHint, withSessionFileLock } from "./shared-file.ts";
 import type { FailedWrite, SessionState } from "./state.ts";
 
@@ -11,41 +12,26 @@ import type { FailedWrite, SessionState } from "./state.ts";
  * refused.
  */
 
-function readRange(file: string, from: number, to: number): Buffer {
-	const bytes = Buffer.alloc(Math.max(0, to - from));
-	const fd = openSync(file, "r");
-	try {
-		const read = readSync(fd, bytes, 0, bytes.length, from);
-		return bytes.subarray(0, read);
-	} finally {
-		closeSync(fd);
-	}
-}
-
 /** With the session lock held: end what this state's failed append left, when the bytes past `from` are provably that. */
 function sealOwnTail(state: SessionState, file: string, failed: FailedWrite): void {
 	if (failed.line === undefined || failed.from === undefined) return;
-	const size = statSync(file).size;
 	// Still under the lock the failure held: any change since is another writer's, so that tail is not provably ours.
-	if (failed.after === undefined || size !== failed.after) return;
-	const line = Buffer.from(failed.line);
-	const written = readRange(file, failed.from, size);
-	if (written.length === 0 || written.length > line.length) return;
-	if (!written.equals(line.subarray(0, written.length))) return;
-	// Only the newline, or nothing, was missing: the record itself landed, and only its flush failed.
-	const landed = written.length >= line.length - 1;
-	if (!landed) {
+	if (failed.after === undefined) return;
+	const tail = ownSessionTail(file, failed.from, failed.after, failed.line);
+	if (tail === "foreign") return;
+	if (tail === "fragment") {
 		// A fragment: the next write seals it and names it, as it does any writer's (`session-tail.ts`), and its merge
 		// reads from here, stepping over the sealed line. The entry stays held, or rolled back, as the failure left it.
 		state.fileSize = failed.from;
 		return;
 	}
-	const sealed = written.at(-1) !== 10;
-	if (sealed) appendFileSync(file, "\n", { flush: true });
+	// Only the newline, or nothing, was missing: the record itself landed, and only its flush failed.
+	const sealed = tail === "unterminated";
+	if (sealed) appendSessionText(file, "\n", "flush");
 	const held = failed.entry ? state.unwritten.indexOf(failed.entry) : -1;
 	if (held >= 0) state.unwritten.splice(held, 1);
 	// A landed record that was rolled back comes back through the next merge, like any record this state has not seen.
-	state.fileSize = held < 0 ? failed.from : size + (sealed ? 1 : 0);
+	state.fileSize = held < 0 ? failed.from : failed.after + (sealed ? 1 : 0);
 }
 
 /**

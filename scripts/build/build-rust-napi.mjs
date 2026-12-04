@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkGateTables } from "./check-gate-tables.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -19,6 +20,8 @@ export function buildRustNapi({ cargoBuild = true } = {}) {
 	const library = libraryByPlatform[process.platform];
 	if (!library) throw new Error(`build-rust-napi: unsupported platform ${process.platform}`);
 	if (cargoBuild) {
+		// The addon embeds the permission rule tables: never build it over stale ones.
+		checkGateTables();
 		const build = spawnSync("cargo", ["build", "--release", "-p", "octocode-core-napi"], {
 			cwd: repoRoot,
 			stdio: "inherit",

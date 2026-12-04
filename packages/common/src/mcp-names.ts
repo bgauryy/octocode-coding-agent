@@ -17,10 +17,10 @@ export const MCPS_SECTION = "mcps";
 export const MCP_STATUS_SECTION = "mcp_status";
 
 /** The npm package that runs the browser server. */
-export const BROWSER_PACKAGE = "@octocodeai/octocode-chrome-devtools";
+export const BROWSER_PACKAGE = "@octocodeai/octocode-browser-tools";
 
 /** The executable name the package's `bin` declares. */
-export const BROWSER_BIN = "octocode-chrome-devtools";
+export const BROWSER_BIN = "octocode-browser-tools";
 
 const PLUGIN_SERVER_NAME = /^plugin:[A-Za-z0-9_.-]+:[A-Za-z0-9_-]+$/;
 

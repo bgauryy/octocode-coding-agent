@@ -68,7 +68,6 @@ import { computeSessionStats, lastAssistantText, type SessionStats } from "./ses
 import type { BashOperations } from "./tools/bash.ts";
 import { noticeDisabledProvider, watchProviderSettings } from "./provider-sources/index.ts";
 import { disposeApplicationPort, getApplicationPort } from "./application/index.ts";
-import { endHostRun, type HostRunStart, startHostRun } from "./agent-session/host-run.ts";
 
 export { type ParsedSkillBlock, parseSkillBlock } from "./agent-session/prompt-expansion.ts";
 export type {
@@ -155,14 +154,6 @@ export class AgentSession extends AgentSessionControl implements AgentSessionApi
 		return this._c.runLoop.prepareRun(trigger, input);
 	}
 
-	/** Starts a run another loop drives (`agent-session/host-run.ts`): prepared as `prompt` would, nothing sent. */
-	prepareHostRun(task: string): Promise<HostRunStart> {
-		return startHostRun({ session: this, run: this._run }, this._c.runLoop, this._c.tools, task);
-	}
-
-	endHostRun(): void {
-		endHostRun({ run: this._run }, this._c.tools);
-	}
 	private async _getSummarizationRequestAuth(selectedModel: Model<any>, signal?: AbortSignal) {
 		return getSummarizationRequestAuth(this, selectedModel, signal);
 	}

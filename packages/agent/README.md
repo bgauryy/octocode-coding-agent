@@ -1,32 +1,6 @@
 # @octocodeai/octocode-agent-core
 
-The agent loop: a stateful `Agent` that streams a model response, runs tool calls, queues steering input and emits events. It builds on `@octocodeai/octocode-ai` and receives models, tools and policy from its host. The package is private and bundled into `@octocodeai/octocode-agent`; contributors import it as a workspace. Application files and settings: [configuration](../coding-agent/docs/configuration.md).
-
-## Quick start
-
-```typescript
-import { Agent } from "@octocodeai/octocode-agent-core";
-import { createModels } from "@octocodeai/octocode-ai";
-import { anthropicProvider } from "@octocodeai/octocode-ai/providers/anthropic";
-
-const models = createModels();
-models.setProvider(anthropicProvider());
-const model = models.getModel("anthropic", "claude-sonnet-4-6");
-if (!model) throw new Error("Model not found");
-
-const agent = new Agent({
-	initialState: { systemPrompt: "You are a helpful assistant.", model },
-	streamFn: models.streamSimple.bind(models),
-});
-
-agent.subscribe((event) => {
-	if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
-		process.stdout.write(event.assistantMessageEvent.delta);
-	}
-});
-
-await agent.prompt("Hello!");
-```
+The agent state and run lifecycle: an abstract `Agent` that holds the transcript, prepares and executes tool calls, queues steering input and emits events. A subclass supplies the loop that sequences each run; the application's is `RuntimeAgent` (`packages/coding-agent/src/core/runtime-agent/`), which runs the loop in the Rust runtime and serves its steps from the agent. The package builds on `@octocodeai/octocode-ai`, is private and is bundled into `@octocodeai/octocode-agent`; contributors import it as a workspace. Application files and settings: [configuration](../coding-agent/docs/configuration.md).
 
 ## How a run works
 
@@ -52,7 +26,7 @@ flowchart LR
 
 | Export                    | Purpose                                                                                                                         |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `Agent`                   | Stateful wrapper: state, `prompt()`, `continue()`, queues, `subscribe()`, `abort()`                                             |
+| `Agent`                   | Abstract stateful base: state, `prompt()`, `continue()`, queues, `subscribe()`, `abort()`                                       |
 | `runToolCall`             | Run one tool call through the hooks (hosts use it to adapt MCP tools)                                                           |
 | `setDefaultStreamFn`      | Default `streamFn` for agents created without one                                                                               |
 | `createEventBus`          | Channel-keyed event bus; a failing handler goes to `onHandlerError` (default: `process.stderr`, or `console.error` without one) |

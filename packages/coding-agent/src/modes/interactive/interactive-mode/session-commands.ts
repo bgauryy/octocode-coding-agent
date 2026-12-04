@@ -10,7 +10,7 @@ import { getApplicationPort } from "../../../core/application/index.ts";
 import { SessionNameError } from "../../../core/agent-session-runtime.ts";
 import { NothingToCompactError } from "../../../core/agent-session/compaction-control.ts";
 import { copyToClipboard } from "../../../utils/clipboard.ts";
-import { reportBug } from "../bug-report.ts";
+import { nodeBugReportScreen, reportBug } from "../bug-report.ts";
 import { DynamicBorder } from "../../../theme/dynamic-border.ts";
 import { setRegisteredThemes, theme } from "../../../theme/theme.ts";
 import { noticeLine } from "./display.ts";
@@ -143,9 +143,7 @@ export async function handleBugCommand(host: SessionCommandsHost, hint: string |
 	await reportBug(
 		{
 			session: host.session,
-			ui: host.ui,
-			editorSlot: getEditorSlot(host),
-			keybindings: host.keybindings,
+			screen: nodeBugReportScreen(host.ui, getEditorSlot(host), host.keybindings, host.session),
 			showStatus: (message) => host.showStatus(message),
 			showError: (message) => host.showError(message),
 		},

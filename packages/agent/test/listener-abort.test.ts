@@ -1,6 +1,7 @@
 import { type AssistantMessage, createAssistantMessageEventStream } from "@octocodeai/octocode-ai/compat";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { Agent, type AgentEvent, type StreamFn } from "../src/index.ts";
+import { type AgentEvent, type StreamFn } from "../src/index.ts";
+import { makeAgent } from "./utils/agent-factory.ts";
 
 function assistant(text: string, stopReason: AssistantMessage["stopReason"] = "stop"): AssistantMessage {
 	return {
@@ -71,7 +72,7 @@ describe("Agent listeners and abort", () => {
 	});
 
 	it("settles an aborted run whose listener never resolves a streaming delta and ignores the signal", async () => {
-		const agent = new Agent({ streamFn: streamingUntilAbort() });
+		const agent = makeAgent({ streamFn: streamingUntilAbort() });
 		const types: AgentEvent["type"][] = [];
 		let entered!: () => void;
 		const inUpdate = new Promise<void>((resolve) => {
@@ -100,7 +101,7 @@ describe("Agent listeners and abort", () => {
 	});
 
 	it("keeps awaiting every listener in subscription order, one event at a time", async () => {
-		const agent = new Agent({ streamFn: streamingUntilAbort({ finish: true }) });
+		const agent = makeAgent({ streamFn: streamingUntilAbort({ finish: true }) });
 		const log: string[] = [];
 		for (const name of ["a", "b"]) {
 			agent.subscribe(async (event) => {
@@ -118,7 +119,7 @@ describe("Agent listeners and abort", () => {
 	});
 
 	it("still waits for a slow listener of a final event after the abort", async () => {
-		const agent = new Agent({ streamFn: streamingUntilAbort() });
+		const agent = makeAgent({ streamFn: streamingUntilAbort() });
 		let committed = false;
 		agent.subscribe(async (event, signal) => {
 			if (event.type === "message_update") {
@@ -138,14 +139,14 @@ describe("Agent listeners and abort", () => {
 	});
 
 	it("fails the run when a delta listener rejects before the agent stops waiting, as before", async () => {
-		const live = new Agent({ streamFn: streamingUntilAbort({ finish: true }) });
+		const live = makeAgent({ streamFn: streamingUntilAbort({ finish: true }) });
 		live.subscribe(async (event) => {
 			if (event.type === "message_update") throw new Error("listener failed");
 		});
 		await live.prompt("hello");
 		expect(live.state.errorMessage).toBe("listener failed");
 
-		const aborting = new Agent({ streamFn: streamingUntilAbort() });
+		const aborting = makeAgent({ streamFn: streamingUntilAbort() });
 		aborting.subscribe(async (event) => {
 			if (event.type !== "message_update") return;
 			aborting.abort();
@@ -159,7 +160,7 @@ describe("Agent listeners and abort", () => {
 		let runs = 0;
 		const finishing = streamingUntilAbort({ finish: true });
 		const aborting = streamingUntilAbort();
-		const agent = new Agent({ streamFn: (...args) => (++runs === 1 ? aborting : finishing)(...args) });
+		const agent = makeAgent({ streamFn: (...args) => (++runs === 1 ? aborting : finishing)(...args) });
 		let release!: () => void;
 		const gate = new Promise<void>((_resolve, reject) => {
 			release = () => reject(new Error("late failure"));

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { ChildProcess } from "node:child_process";
 
 /** What `spawnShell` asks a sandbox to wrap: one shell invocation. */
@@ -44,15 +45,38 @@ export interface CommandSandbox {
 	close?(): Promise<void>;
 }
 
-let active: CommandSandbox | undefined;
+/** The sandbox a scope (a subagent's run host) holds; `set` tells a scope that chose none from one that chose nothing yet. */
+interface SandboxSlot {
+	set: boolean;
+	sandbox: CommandSandbox | undefined;
+}
 
-/** Sandbox every command `spawnShell` starts from now on, or none with `undefined`. */
+let processSandbox: CommandSandbox | undefined;
+const scoped = new AsyncLocalStorage<SandboxSlot>();
+
+/**
+ * A scope for one more session in this process (a subagent's run host): inside it `setCommandSandbox` sets the scope's
+ * own sandbox, so the session's start does not replace the process's, and the commands the scope starts run under the
+ * sandbox it chose. Until the scope has chosen, it follows the process's (the safe side: a child never runs
+ * unsandboxed because it has not applied its setting yet). Every `run` is the same session.
+ */
+export function createCommandSandboxScope(): { run<T>(fn: () => T): T } {
+	const own: SandboxSlot = { set: false, sandbox: undefined };
+	return { run: (fn) => scoped.run(own, fn) };
+}
+
+/** Sandbox every command `spawnShell` starts from now on (in this scope, inside one), or none with `undefined`. */
 export function setCommandSandbox(sandbox: CommandSandbox | undefined): void {
-	active = sandbox;
+	const own = scoped.getStore();
+	if (own) {
+		own.set = true;
+		own.sandbox = sandbox;
+	} else processSandbox = sandbox;
 }
 
 export function activeCommandSandbox(): CommandSandbox | undefined {
-	return active;
+	const own = scoped.getStore();
+	return own?.set ? own.sandbox : processSandbox;
 }
 
 const launches = new WeakMap<ChildProcess, SandboxedLaunch>();

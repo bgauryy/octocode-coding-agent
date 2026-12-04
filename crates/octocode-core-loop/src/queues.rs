@@ -1,6 +1,7 @@
-//! Thread-safe steering and follow-up message queues (`QueueDrainMode::All` | `QueueDrainMode::One`)
-//! matching `packages/agent/src/agent.ts`.
+//! Thread-safe steering and follow-up message queues; how much one drain takes is the `queue-drain` decision
+//! (`octocode_core_ai::policy::queue_drain`), which the host's queues in `packages/agent` use as well.
 
+use octocode_core_contracts::host::ToolChoice;
 use octocode_core_contracts::messages::QueueDrainMode;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -19,6 +20,8 @@ struct QueueState {
     follow_up: VecDeque<String>,
     steering_mode: QueueDrainMode,
     follow_up_mode: QueueDrainMode,
+    /// Set by a steer that ends the run's tool use (the host's final request): it stays for the rest of the run.
+    tool_choice: Option<ToolChoice>,
 }
 
 impl TurnQueues {
@@ -30,6 +33,7 @@ impl TurnQueues {
                 follow_up: VecDeque::new(),
                 steering_mode,
                 follow_up_mode,
+                tool_choice: None,
             })),
         }
     }
@@ -38,6 +42,22 @@ impl TurnQueues {
         if let Ok(mut guard) = self.inner.lock() {
             guard.steering.push_back(content);
         }
+    }
+
+    /// A steering message that is also the run's last word: this and every later request declares `tool_choice`.
+    pub fn push_steer_with_choice(&self, content: String, tool_choice: Option<ToolChoice>) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.steering.push_back(content);
+            if tool_choice.is_some() {
+                guard.tool_choice = tool_choice;
+            }
+        }
+    }
+
+    /// The tool choice a steer set for the run's requests, if one did.
+    #[must_use]
+    pub fn tool_choice(&self) -> Option<ToolChoice> {
+        self.inner.lock().ok().and_then(|guard| guard.tool_choice)
     }
 
     pub fn push_follow_up(&self, content: String) {
@@ -72,9 +92,8 @@ impl TurnQueues {
     }
 }
 
+/// Takes what the `queue-drain` decision says from the front; nothing here is queued `together`.
 fn drain_by_mode(queue: &mut VecDeque<String>, mode: QueueDrainMode) -> Vec<String> {
-    match mode {
-        QueueDrainMode::All => queue.drain(..).collect(),
-        QueueDrainMode::One => queue.pop_front().into_iter().collect(),
-    }
+    let count = octocode_core_ai::policy::queue_drain::drain_count(mode, &vec![false; queue.len()]);
+    queue.drain(..count).collect()
 }

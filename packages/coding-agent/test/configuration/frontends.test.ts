@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseArgs } from "../../src/cli/args.ts";
 import { runConfigWords, splitConfigWords } from "../../src/configuration/command.ts";
 import { applyRunFlags } from "../../src/configuration/run-flags.ts";
+import { buildAgentArgs } from "../../src/octocode/subagents/process/session.ts";
 import { handleConfigCommand } from "../../src/package-manager-cli/config-command.ts";
 import { type Sandbox, createSandbox } from "../discovery/fixtures.ts";
 import { configuration, context, globalSettingsFile, projectSettingsFile, readJson } from "./helpers.ts";
@@ -184,6 +185,16 @@ describe("--enable, --disable and --set", () => {
 		expect(ctx.settings.getSettings().defaultTools).toEqual(["-backlog"]);
 		expect(readFileSync(globalSettingsFile(sandbox), "utf-8")).toBe(raw);
 		expect(readJson(projectSettingsFile(sandbox))).toBeUndefined();
+	});
+
+	it("applies a child's routed fallback models at run scope and still refuses other global-only keys", async () => {
+		const ctx = context(sandbox);
+		const fallbacks = ["openai/mini:low", "kimi-coding/kimi-k2"];
+		const args = buildAgentArgs(undefined, "anthropic/haiku", { dir: "/tmp/s", id: "c" }, [], undefined, [], fallbacks);
+		expect(await applyRunFlags(parseArgs(args), ctx)).toEqual([]);
+		expect(ctx.settings.getRetryFallbackModels()).toEqual(fallbacks);
+		const refused = await applyRunFlags(parseArgs(["--set", "retry.fallbackChains={}"]), context(sandbox));
+		expect(refused.map((result) => result.id)).toEqual(["retry.fallbackChains"]);
 	});
 
 	it("returns every refusal instead of ignoring a flag", async () => {

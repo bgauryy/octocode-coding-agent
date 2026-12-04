@@ -3,7 +3,6 @@ import type { ResponsesModel } from "../ai-sdk/responses-model.ts";
 import { azureSupportsLongCacheRetention } from "../azure-openai-config.ts";
 import { isChatGPTSignIn } from "../../utils/chatgpt-sign-in.ts";
 import { hasProviderProfile, isOpenRouterModel } from "../../utils/provider-profile.ts";
-import type { OpenAIResponsesOptions } from "./types.ts";
 
 export { isChatGPTSignIn };
 
@@ -46,21 +45,4 @@ export function getCompat(model: ResponsesModel): Required<OpenAIResponsesCompat
 		supportsInstructionBreakpoints: model.compat?.supportsInstructionBreakpoints ?? false,
 		supportsMidConvoEffort: model.compat?.supportsMidConvoEffort ?? false,
 	};
-}
-
-/** Effort to send in configuration_update items, or undefined to send it as reasoning.effort. */
-export function getConfigurationUpdateEffort(
-	model: ResponsesModel,
-	options: OpenAIResponsesOptions | undefined,
-	compat: Required<OpenAIResponsesCompat>,
-): string | undefined {
-	if (
-		!compat.supportsMidConvoEffort ||
-		!options?.reasoningEffort ||
-		// Sign in with ChatGPT rejects configuration_update items.
-		isChatGPTSignIn(model, options.apiKey)
-	) {
-		return undefined;
-	}
-	return model.thinkingLevelMap?.[options.reasoningEffort] ?? options.reasoningEffort;
 }

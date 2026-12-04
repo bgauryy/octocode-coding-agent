@@ -7,7 +7,7 @@ import {
 	scheduleSessionSync,
 	sessionSyncFailed,
 	sessionSyncRecovered,
-} from "../../src/core/session-manager/deferred-sync.ts";
+} from "../../src/core/session-manager/session-io.ts";
 import { branchPath, EntryIndex } from "../../src/core/session-manager/entry-index.ts";
 import type { SessionEntry } from "../../src/core/session-manager/types.ts";
 

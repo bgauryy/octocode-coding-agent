@@ -352,9 +352,13 @@ function registerCoordinateTool(
 				const waiting = queued.length ? `\n\nQueued children:\n${queued.map((row) => `  ${row}`).join("\n")}` : "";
 				const worktrees = await describeWorktrees?.(ctx.cwd, { members: () => members, self: team.id });
 				const others = peers ? `\n\n${await peers.list(ctx.cwd)}` : "";
-				return textResult(`${agents}${waiting}${worktrees ? `\n\n${worktrees}` : ""}${others}`, {
-					summary: members.length ? `${plural(members.length, "agent")} · ${working} working` : "No agents",
-				});
+				const caches = budgets?.cache?.(ctx);
+				return textResult(
+					`${agents}${waiting}${caches ? `\n\n${caches}` : ""}${worktrees ? `\n\n${worktrees}` : ""}${others}`,
+					{
+						summary: members.length ? `${plural(members.length, "agent")} · ${working} working` : "No agents",
+					},
+				);
 			},
 			display(input) {
 				const { args } = input;

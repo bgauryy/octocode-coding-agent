@@ -1,7 +1,8 @@
 import { type AssistantMessage, createAssistantMessageEventStream } from "@octocodeai/octocode-ai/compat";
 import { Type } from "typebox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { Agent, type AgentTool, type StreamFn } from "../src/index.ts";
+import { type AgentTool, type StreamFn } from "../src/index.ts";
+import { makeAgent } from "./utils/agent-factory.ts";
 
 const usage = {
 	input: 0,
@@ -77,7 +78,7 @@ describe("a scheduled tool call that fails while a later call is still pending",
 		const inSecond = new Promise<void>((resolve) => {
 			secondWaiting = resolve;
 		});
-		const agent = new Agent({
+		const agent = makeAgent({
 			streamFn,
 			initialState: { tools: [tool] },
 			toolExecution: "parallel",

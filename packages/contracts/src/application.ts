@@ -151,6 +151,8 @@ const MessageSchema = Type.Object({
 	/** Host policy for context-only custom messages; consumers must not display false. */
 	display: Type.Optional(Type.Boolean()),
 	details: Type.Optional(Type.Unknown()),
+	/** A custom message as its registered renderer drew it, SGR rows; a client draws these in place of its default. */
+	rendered: Type.Optional(Type.Array(Type.String())),
 });
 const toolData = {
 	content: Type.Optional(Type.Array(ApplicationContentBlockSchema)),

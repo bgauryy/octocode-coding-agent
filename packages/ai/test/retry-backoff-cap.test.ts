@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { retryDelayFor } from "../src/utils/retry.ts";
+import { retryDelayFor } from "./retry-decision.ts";
 
 /** Backoff for an ordinary server error: exponential, spread by jitter, never past `maxAgentDelayMs`. */
 describe("retryDelayFor jitter and cap", () => {
@@ -12,7 +12,7 @@ describe("retryDelayFor jitter and cap", () => {
 	});
 
 	it("never exceeds the cap, whatever the attempt or jitter", () => {
-		for (let attempt = 1; attempt <= 40; attempt++)
+		for (let attempt = 1; attempt <= policy.maxRetries; attempt++)
 			for (const random of [0, 0.5, 1])
 				expect(retryDelayFor(policy, attempt, failure, 0, () => random)).toBeLessThanOrEqual(10_000);
 	});

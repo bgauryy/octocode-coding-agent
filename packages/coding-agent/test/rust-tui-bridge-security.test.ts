@@ -152,7 +152,7 @@ describe("the bridge channel", () => {
 		await client.wait((frame) => {
 			const text = frame.type === "event" ? JSON.stringify(frame) : "";
 			return text.includes('"message.completed"') && text.includes("attack.json");
-		});
+		}, 0);
 		expect(existsSync(report)).toBe(true);
 		expect(JSON.parse(readFileSync(report, "utf8"))).toEqual({ sockets: [] });
 		// Nothing reached the bridge from the shell: no response was ever sent for a frame the attack wrote.
@@ -259,6 +259,7 @@ describe("the client-mode dialogs", () => {
 			},
 			pending,
 			signal: new AbortController().signal,
+			keybindings: () => ({}) as never,
 			holds: new Map(),
 			setStatus: () => {},
 			setFooterState: () => {},

@@ -1,5 +1,5 @@
 import type { SessionNotification } from "@agentclientprotocol/sdk";
-import type { AcpWorkerClient } from "../host.ts";
+import type { AcpWorkerClient } from "../host-types.ts";
 
 /**
  * Tells the client which slash commands a prompt can run here (native commands, prompt templates and skills), as

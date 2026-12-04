@@ -5,7 +5,8 @@
 //! parses it (`ast.rs`), and each block renders to rows of styled spans that know their link columns (`inline.rs`).
 //! Links become `Target::Link` regions in cell coordinates; the transcript writes OSC 8 for them when the host says the
 //! terminal supports it, and without OSC 8 a link whose text differs from its target reads `text (href)`.
-//! Mermaid and LaTeX fences draw as code: neither is laid out. `stream.rs` is the streaming split and cache;
+//! Mermaid fences draw as Unicode diagrams (`mermaid/`) when they parse and fit the width, else as code; LaTeX fences
+//! draw as code. `stream.rs` is the streaming split and cache;
 //! `highlight.rs` is syntect.
 
 mod ast;
@@ -25,6 +26,7 @@ use crate::theme::{Theme, Token};
 use crate::ui::cells::{CellLayout, CellRegion};
 use crate::ui::component::Ctx;
 use crate::ui::interact::{HoverStyle, Target};
+use crate::ui::mermaid;
 
 use crate::text::sanitize_terminal_text;
 
@@ -39,6 +41,8 @@ pub struct Options {
     pub cwd: Option<String>,
     /// Code-block indent instead of the host setting `markdown.codeBlockIndent`.
     pub code_indent: Option<String>,
+    /// Draw `mermaid` fences as code: a streaming reply and thinking text show raw source until the reply is final.
+    pub plain_diagrams: bool,
 }
 
 /// What the block renderers read.
@@ -49,6 +53,8 @@ pub(crate) struct Cx<'a> {
     pub hyperlinks: bool,
     pub code_indent: &'a str,
     pub preserve_markers: bool,
+    /// Draw `mermaid` fences as diagrams (the host setting is on and the text is final).
+    pub diagrams: bool,
 }
 
 /// Renders `source` at `width` with `base` as the paragraph style and `indent` cells on the left.
@@ -84,6 +90,7 @@ pub(crate) fn context<'a>(ctx: &'a Ctx<'_>, options: &'a Options) -> Cx<'a> {
             .as_deref()
             .unwrap_or(&session.meta.settings.code_block_indent),
         preserve_markers: options.preserve_markers,
+        diagrams: !options.plain_diagrams && session.meta.settings.mermaid_rendering != "off",
     }
 }
 
@@ -204,7 +211,61 @@ fn language_label(info: &str) -> &str {
         .unwrap_or("")
 }
 
+/// Whether the info string's first whitespace-separated word is `mermaid` (case-insensitive).
+fn is_mermaid(info: Option<&str>) -> bool {
+    info.and_then(|info| info.split_whitespace().next())
+        .is_some_and(|word| word.eq_ignore_ascii_case("mermaid"))
+}
+
 fn code(cx: &Cx<'_>, info: Option<&str>, text: &str, width: u16) -> Vec<Row> {
+    if cx.diagrams
+        && is_mermaid(info)
+        && let Some(art) = mermaid::render(text)
+        && art.width <= usize::from(width)
+    {
+        if art.warnings.is_empty() {
+            return diagram_rows(cx, &art);
+        }
+        let mut rows = code_fence(cx, info, text, width);
+        let more = art.warnings.len() - 1;
+        let suffix = if more > 0 {
+            format!(" (+{more} more)")
+        } else {
+            String::new()
+        };
+        rows.push(Row::plain(
+            format!("Mermaid diagram not rendered: {}{suffix}", art.warnings[0]),
+            cx.theme.style(Token::Warning),
+        ));
+        return rows;
+    }
+    code_fence(cx, info, text, width)
+}
+
+fn diagram_rows(cx: &Cx<'_>, art: &mermaid::Art) -> Vec<Row> {
+    let theme = cx.theme;
+    art.styled
+        .iter()
+        .map(|spans| Row {
+            spans: spans
+                .iter()
+                .map(|span| {
+                    let style = match span.cls {
+                        mermaid::Cls::Border => theme.style(Token::BorderMuted),
+                        mermaid::Cls::Text => theme.style(Token::Text),
+                        mermaid::Cls::Edge => theme.style(Token::Accent),
+                        mermaid::Cls::EdgeLabel => theme.style(Token::Muted),
+                        mermaid::Cls::None => Style::default(),
+                    };
+                    Span::styled(span.text.clone(), style)
+                })
+                .collect(),
+            links: Vec::new(),
+        })
+        .collect()
+}
+
+fn code_fence(cx: &Cx<'_>, info: Option<&str>, text: &str, width: u16) -> Vec<Row> {
     let theme = cx.theme;
     let indent = Span::raw(cx.code_indent.to_string());
     let mut rows = Vec::new();

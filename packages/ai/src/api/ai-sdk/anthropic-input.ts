@@ -4,7 +4,7 @@ import type { AnthropicOptions } from "../anthropic-messages/types.ts";
 import { getAnthropicCompat } from "../anthropic-messages/compat.ts";
 import { getCurrentTools, getInitialSystemMessage } from "../../utils/transcript.ts";
 import { resolveToolLoadingMode } from "../../utils/tool-loading.ts";
-import { nonZeroOr } from "../../utils/non-zero.ts";
+import { applyAnthropicRequestPlan, planAnthropicRequest } from "./anthropic-thinking-plan.ts";
 import { anthropicSdkTools } from "./anthropic-map.ts";
 import { anthropicSdkMessages } from "./anthropic-messages.ts";
 import { anthropicSdkCache } from "./anthropic-cache.ts";
@@ -36,45 +36,19 @@ export function anthropicSdkInput(
 			inputSchema: jsonSchema({ type: "object", properties: {}, required: [] }),
 			providerOptions: { anthropic: { deferLoading: true } },
 		});
-	const messages = anthropicSdkMessages(model, context, options, inline, disablePreferredStrictTools);
+	const plan = planAnthropicRequest(model, options);
+	const messages = anthropicSdkMessages(model, context, options, inline, disablePreferredStrictTools, plan);
 	const diagnostics = requestDiagnostics();
 	const longCache = anthropicSdkCache(model, context, options, messages, tools, diagnostics);
-	const betweenTools =
-		model.reasoning && options.thinkingEnabled === false && model.compat?.offThinkingType === "between_tools";
-	const disabled =
-		model.reasoning && options.thinkingEnabled === false && model.thinkingLevelMap?.off !== null && !betweenTools;
-	const thinks =
-		!betweenTools &&
-		model.reasoning &&
-		(options.thinkingEnabled === true || (options.thinkingEnabled === false && model.thinkingLevelMap?.off === null));
-	const managed = model.compat?.supportsMidConvoEffort === true && !disabled && !betweenTools;
-	const thinking = disabled
-		? { type: "disabled" }
-		: betweenTools
-			? // The SDK's thinking schema predates between_tools; augmentRequest writes the real value.
-				{ type: "adaptive" }
-			: managed || (thinks && model.compat?.forceAdaptiveThinking === true)
-				? {
-						type: "adaptive",
-						display: options.thinkingDisplay ?? "summarized",
-						...(managed ? { blockBinding: { prefixMismatchBehavior: "drop_block" } } : {}),
-					}
-				: thinks
-					? { type: "enabled", budgetTokens: nonZeroOr(1024, options.thinkingBudgetTokens) }
-					: undefined;
 	const choice = options.toolChoice;
-	const defaultManagedEffort = model.defaultEffort ?? "high";
 	const events = anthropicSdkEvents(model, options, longCache);
 	return {
 		messages,
 		tools,
 		providerOptions: {
 			anthropic: {
-				...(thinking ? { thinking } : {}),
-				...(managed ? { effort: defaultManagedEffort } : thinks && options.effort ? { effort: options.effort } : {}),
-				...(betweenTools && options.effort && options.effort !== "xhigh" && options.effort !== "max"
-					? { effort: options.effort }
-					: {}),
+				...(plan.providerThinking ? { thinking: plan.providerThinking } : {}),
+				...(plan.effort ? { effort: plan.effort } : {}),
 				toolStreaming: compat.supportsEagerToolInputStreaming,
 				...(typeof options.metadata?.user_id === "string" ? { metadata: { userId: options.metadata.user_id } } : {}),
 				...(model.compat?.allowedFallbackModels?.length
@@ -109,30 +83,7 @@ export function anthropicSdkInput(
 			if (gateway) body.providerOptions = { ...(body.providerOptions as object | undefined), gateway };
 			const cacheDiagnostics = buildCacheDiagnosticsParam(model, context, options.env);
 			if (cacheDiagnostics) body.diagnostics = cacheDiagnostics;
-			// SDK model catalog defaults must not override explicit compatibility policy.
-			if (thinking) {
-				if (thinking.type === "enabled")
-					body.thinking = {
-						type: "enabled",
-						budget_tokens: options.thinkingBudgetTokens ?? 1024,
-						display: options.thinkingDisplay ?? "summarized",
-					};
-				else if (disabled) body.thinking = { type: "disabled" };
-				else if (betweenTools) body.thinking = { type: "between_tools" };
-			} else delete body.thinking;
-			let version: string | null = "2023-06-01";
-			for (const headers of [model.headers, options.headers])
-				for (const [name, value] of Object.entries(headers ?? {}))
-					if (name.toLowerCase() === "anthropic-version" && value !== undefined) version = value;
-			if (
-				options.temperature !== undefined &&
-				!thinks &&
-				!managed &&
-				compat.supportsTemperature &&
-				(!version || version < "2026-10-21")
-			)
-				body.temperature = options.temperature;
-			else delete body.temperature;
+			applyAnthropicRequestPlan(plan, body);
 		},
 	};
 }

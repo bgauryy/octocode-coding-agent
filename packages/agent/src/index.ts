@@ -5,3 +5,4 @@ export type { ListenerErrorReporter } from "./listener-errors.ts";
 export { setDefaultStreamFn } from "./stream-fn.ts";
 export * from "./types.ts";
 export * from "./tool-error.ts";
+export * from "./loop-steps.ts";

@@ -14,7 +14,7 @@ type PageRequest = Omit<Extract<TerminalUiRequest, { method: "page" }>, "id" | "
 type PageChoice = { id: string; key?: string };
 
 /** The page as the client draws it: plain data in the contract's shape, absent fields left out. */
-function pageRequest(view: PageView): PageRequest {
+function pageRequest(view: PageView, leaveOn: readonly string[]): PageRequest {
 	return {
 		method: "page",
 		title: view.title,
@@ -45,6 +45,7 @@ function pageRequest(view: PageView): PageRequest {
 		...(view.legend?.length ? { legend: [...view.legend] } : {}),
 		...(view.initialId !== undefined ? { initialId: view.initialId } : {}),
 		...(view.keys?.length ? { keys: [...view.keys] } : {}),
+		...(leaveOn.length ? { leaveOn: [...leaveOn] } : {}),
 	};
 }
 
@@ -54,13 +55,27 @@ function offeredKeys(view: PageView, rowId: string): ReadonlySet<string> {
 	return new Set([...Object.keys(row?.keys ?? {}), ...(view.keys ?? [])]);
 }
 
+/** The printable ASCII keys `closesOn` takes: the ones the client closes the page on and types into the prompt. */
+function leaveKeys(closesOn: { test(data: string): boolean } | undefined): string[] {
+	if (!closesOn) return [];
+	const keys: string[] = [];
+	for (let code = 0x21; code < 0x7f; code++)
+		if (closesOn.test(String.fromCharCode(code))) keys.push(String.fromCharCode(code));
+	return keys;
+}
+
 /** Shows `view` and resolves with the row opened (and its key), or undefined on Escape, a dismissal or the client leaving. */
-export function showPage(ports: DialogPorts, view: PageView, opts?: DialogOptions): Promise<PageChoice | undefined> {
+export function showPage(
+	ports: DialogPorts,
+	view: PageView,
+	opts?: DialogOptions,
+	closesOn?: { test(data: string): boolean },
+): Promise<PageChoice | undefined> {
 	const rows = new Set(view.sections.flatMap((section) => section.rows.map((row) => row.id)));
 	const signal = opts?.signal ? AbortSignal.any([ports.signal, opts.signal]) : ports.signal;
 	return askDialog<PageChoice | undefined>(
 		{ ...ports, signal },
-		pageRequest(view),
+		pageRequest(view, leaveKeys(closesOn)),
 		(answer) => {
 			if (!("value" in answer) || !rows.has(answer.value)) return undefined;
 			if (answer.key === undefined) return { id: answer.value };

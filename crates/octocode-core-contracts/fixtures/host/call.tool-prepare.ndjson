@@ -1,0 +1,2 @@
+{"type":"host_call","callId":"c-15","runId":"run-7f3a","port":"tool.prepare","payload":{"toolCallId":"toolu_a","name":"read","input":{"path":"a.rs"},"early":false}}
+{"type":"host_call","callId":"c-16","runId":"run-7f3a","port":"tool.prepare","payload":{"toolCallId":"toolu_b","name":"read","input":{"path":"b.rs"},"early":true}}

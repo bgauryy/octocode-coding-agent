@@ -1,0 +1,5 @@
+{"type":"host_reply","callId":"c-15","ok":true,"payload":{"run":"shared"}}
+{"type":"host_reply","callId":"c-16","ok":true,"payload":{"run":"shared","mayStartEarly":true,"input":{"path":"b.rs","limit":50}}}
+{"type":"host_reply","callId":"c-15","ok":true,"payload":{"run":"exclusive","abortGraceMs":2000}}
+{"type":"host_reply","callId":"c-15","ok":true,"payload":{"run":"undeclared"}}
+{"type":"host_reply","callId":"c-15","ok":true,"payload":{"run":"blocked","result":{"content":[{"type":"text","text":"blocked by a hook"}],"isError":true,"terminate":true},"halt":true}}

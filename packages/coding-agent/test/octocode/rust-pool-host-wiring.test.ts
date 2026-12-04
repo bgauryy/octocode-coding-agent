@@ -1,9 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import type * as HostedRunModule from "../../src/octocode/subagents/pool/hosted-run.ts";
 import { describe, expect, it, vi } from "vitest";
-import { HostPortRegistry } from "../../src/core/rust-core/host-ports.ts";
 
-// A fake addon pool: records the commands the executor sends and lets the test emit events.
+// A fake addon pool: records the commands the runtime sends and lets the test emit events.
 const fake = vi.hoisted(() => {
 	const state = {
 		emit: undefined as ((line: string | null) => void) | undefined,
@@ -32,20 +30,9 @@ vi.mock("../../src/core/rust-core/napi-bridge.ts", () => ({
 	requireRustCoreNapi: () => addon,
 }));
 
-// The run host is its own subject (`run-host/`); here a run only needs a start request to send.
-vi.mock("../../src/octocode/subagents/pool/hosted-run.ts", async (importOriginal) => {
-	const actual = await importOriginal<typeof HostedRunModule>();
-	class FakeHostedRuns {
-		async open(_run: unknown, runId: string) {
-			return { cost: new actual.CostMeter(), request: { runId } };
-		}
-		async close(): Promise<void> {}
-		async dispose(): Promise<void> {}
-	}
-	return { ...actual, HostedRuns: FakeHostedRuns };
-});
-
-const { RustPoolExecutor } = await import("../../src/octocode/subagents/pool/rust-pool.ts");
+const { createRustRuntime } = await import("../../src/core/runtime-agent/rust-runtime.ts");
+const { SharedRuntime } = await import("../../src/core/rust-core/shared-runtime.ts");
+const { withChildRun } = await import("../../src/core/rust-core/child-run.ts");
 
 const settled = (runId: string) => ({
 	type: "run_settled",
@@ -57,95 +44,183 @@ const settled = (runId: string) => ({
 	cancelled: false,
 });
 
-const runOf = (extra: Record<string, unknown> = {}) =>
-	({
-		...extra,
-		task: "t",
-		args: [],
-		cwd: process.cwd(),
-		profile: { name: "r", description: "d", source: "built-in", prompt: "p", readOnly: true, lean: true },
-		identity: { id: "agent", runId: "wire-run", role: "r", goal: "g", scratch: "/tmp/scratch" },
-	}) as never;
+const SPEC = {
+	mode: "prompt" as const,
+	inputKind: "initial" as const,
+	promptCount: 1,
+	toolExecution: "parallel" as const,
+	earlyStart: false,
+	model: { api: "anthropic-messages", provider: "faux", id: "faux-1" },
+	thinkingLevel: "off",
+	input: [],
+	tools: [],
+	cwd: process.cwd(),
+};
 
-const executor = (registry: HostPortRegistry) =>
-	new RustPoolExecutor({ hostPorts: registry, runHostParent: () => ({}) as never });
+/** The handlers of a run's ports; `poll` serves `turn.poll`, the port these tests call. */
+const handlersWith = (poll: (signal: AbortSignal) => Promise<object>) => {
+	const answer = async () => ({});
+	return {
+		"turn.prepare": answer,
+		"turn.begin": answer,
+		"model.stream": answer,
+		"tool.prepare": answer,
+		"tool.execute": answer,
+		"turn.finish": answer,
+		event: answer,
+		"turn.poll": (_request: unknown, context: { signal: AbortSignal }) => poll(context.signal),
+	} as never;
+};
 
-const hostCall = (runId: string, callId: string) =>
-	JSON.stringify({ type: "host_call", callId, runId, port: "echo", payload: null });
+const pollCall = (runId: string, callId: string) =>
+	JSON.stringify({ type: "host_call", callId, runId, port: "turn.poll", payload: { turn: 1, hasMore: false } });
 
-describe("RustPoolExecutor host channel wiring", () => {
-	it("runs a host call in the context active at execute(), replies through the pool, and drops the context at settle", async () => {
+/** Starts a run on a runtime of its own and waits for its `start_run`; the run id is the one the command names. */
+async function startRun(
+	run: (runtime: InstanceType<typeof SharedRuntime>) => Promise<unknown>,
+): Promise<{ runId: string; outcome: Promise<unknown>; runtime: InstanceType<typeof SharedRuntime> }> {
+	fake.state.sent.length = 0;
+	const runtime = new SharedRuntime(() => ({ maxConcurrency: 2, shellConcurrency: 2 }));
+	const started = new Promise<string>((resolve) => {
+		fake.state.onCommand = (cmd) => cmd.type === "start_run" && resolve((cmd.run as { runId: string }).runId);
+	});
+	const outcome = run(runtime);
+	return { runId: await started, outcome, runtime };
+}
+
+describe("the runtime's host channel for one run", () => {
+	it("runs a host call in the context active when the run started, replies through the pool, and drops the context at settle", async () => {
 		const als = new AsyncLocalStorage<string>();
-		const registry = new HostPortRegistry();
-		registry.register("echo", () => als.getStore() ?? "none");
-		fake.state.sent.length = 0;
-		const pool = executor(registry);
 		const replies = (): Array<Record<string, unknown>> => fake.state.sent.filter((c) => c.type === "host_reply");
-
-		const started = new Promise<void>((resolve) => {
-			fake.state.onCommand = (cmd) => cmd.type === "start_run" && resolve();
-		});
-		const outcome = als.run("ctx-at-start", () => pool.execute(runOf()));
-		await started;
-
-		fake.state.emit?.(hostCall("wire-run-1", "c1"));
+		const seen: string[] = [];
+		const { runId, outcome, runtime } = await startRun((rt) =>
+			als.run("ctx-at-start", () =>
+				createRustRuntime({ runtime: rt }).run(
+					SPEC,
+					handlersWith(async () => (seen.push(als.getStore() ?? "none"), {})),
+					new AbortController().signal,
+				),
+			),
+		);
+		fake.state.emit?.(pollCall(runId, "c1"));
 		await expect.poll(replies).toHaveLength(1);
-		expect(replies()[0]).toMatchObject({ callId: "c1", ok: true, payload: "ctx-at-start" });
+		expect(JSON.stringify(replies()[0])).toContain('"ok":true');
+		expect(seen).toEqual(["ctx-at-start"]);
 
-		fake.state.emit?.(JSON.stringify(settled("wire-run-1")));
+		fake.state.emit?.(JSON.stringify(settled(runId)));
 		await outcome;
-		fake.state.emit?.(hostCall("wire-run-1", "c2"));
-		await expect.poll(replies).toHaveLength(2);
-		expect(replies()[1]).toMatchObject({ callId: "c2", ok: true, payload: "none" });
-		await pool.close();
+		// The run is over: a late call of it is not served.
+		fake.state.emit?.(pollCall(runId, "c2"));
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(replies()).toHaveLength(1);
+		runtime.shutdown();
 	});
 
-	it("aborts a call on host_cancel and ends run contexts when the pool shuts down", async () => {
-		const als = new AsyncLocalStorage<string>();
-		const registry = new HostPortRegistry();
+	it("aborts a call on host_cancel, and a pool that shuts down fails the run", async () => {
 		let aborted = false;
-		registry.register("echo", (_p, ctx) => {
-			return new Promise<string>((resolve) =>
-				ctx.signal.addEventListener("abort", () => {
-					aborted = true;
-					resolve("late");
-				}),
-			);
-		});
-		fake.state.sent.length = 0;
-		const pool = executor(registry);
-		const started = new Promise<void>((resolve) => {
-			fake.state.onCommand = (cmd) => cmd.type === "start_run" && resolve();
-		});
-		const outcome = als.run("x", () => pool.execute(runOf()));
+		const { runId, outcome } = await startRun((rt) =>
+			createRustRuntime({ runtime: rt }).run(
+				SPEC,
+				handlersWith(
+					(signal) =>
+						new Promise((resolve) =>
+							signal.addEventListener("abort", () => {
+								aborted = true;
+								resolve({});
+							}),
+						),
+				),
+				new AbortController().signal,
+			),
+		);
 		const rejected = expect(outcome).rejects.toThrow(/shut down/);
-		await started;
-		fake.state.emit?.(hostCall("wire-run-1", "c1"));
-		await expect.poll(() => registry.activeCalls).toBe(1);
+		fake.state.emit?.(pollCall(runId, "c1"));
+		await new Promise((resolve) => setTimeout(resolve, 20));
 		fake.state.emit?.(JSON.stringify({ type: "host_cancel", callId: "c1" }));
 		await expect.poll(() => aborted).toBe(true);
-		// The shutdown signal (null) rejects the active run.
 		fake.state.emit?.(null);
 		await rejected;
-		expect(fake.state.sent.filter((c) => c.type === "host_reply")).toHaveLength(0);
 	});
 
-	it("rejects active runs when a frame handler throws inside the onEvent callback", async () => {
-		const registry = new HostPortRegistry();
-		fake.state.sent.length = 0;
-		const pool = executor(registry);
-		const started = new Promise<void>((resolve) => {
-			fake.state.onCommand = (cmd) => cmd.type === "start_run" && resolve();
+	it("logs a frame it cannot parse instead of dropping it silently", async () => {
+		const error = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+		try {
+			const { outcome } = await startRun((rt) =>
+				createRustRuntime({ runtime: rt }).run(
+					SPEC,
+					handlersWith(async () => ({})),
+					new AbortController().signal,
+				),
+			);
+			fake.state.emit?.("{not json");
+			expect(error).toHaveBeenCalledOnce();
+			fake.state.emit?.(null);
+			await outcome.catch(() => undefined);
+		} finally {
+			error.mockRestore();
+		}
+	});
+
+	it("fails the active runs when a frame handler throws inside the onEvent callback", async () => {
+		const { runId, outcome } = await startRun((rt) =>
+			createRustRuntime({ runtime: rt }).run(
+				SPEC,
+				handlersWith(async () => ({})),
+				new AbortController().signal,
+			),
+		);
+		const rejected = expect(outcome).rejects.toThrow("frame failed");
+		// A frame whose settled report cannot be read throws in the owner's handler.
+		const frame = settled(runId);
+		Object.defineProperty(frame, "text", {
+			enumerable: true,
+			get: () => {
+				throw new Error("frame failed");
+			},
 		});
-		const outcome = pool.execute(runOf());
-		const rejected = expect(outcome).rejects.toThrow("clock failed");
-		await started;
-		// Handling a progress frame throws (it stamps the run's activity time first).
-		const now = vi.spyOn(Date, "now").mockImplementationOnce(() => {
-			throw new Error("clock failed");
-		});
-		fake.state.emit?.(JSON.stringify({ type: "progress", runId: "wire-run-1", phase: "responding" }));
-		now.mockRestore();
+		const parse = vi.spyOn(JSON, "parse").mockImplementationOnce(() => frame);
+		fake.state.emit?.("{}");
+		parse.mockRestore();
 		await rejected;
+	});
+
+	it("starts a child's run in its binding's runtime and lane, with the facts the binding gives, and reports what the runtime settled", async () => {
+		fake.state.sent.length = 0;
+		const runtime = new SharedRuntime(() => ({ maxConcurrency: 2, shellConcurrency: 2 }));
+		const ended: Array<{ runId: string; text?: string }> = [];
+		const binding = {
+			runtime,
+			start: () => ({
+				lane: "subagent" as const,
+				agentId: "child-1",
+				promptCacheKey: "shard-1",
+				cache: { lifetimeMs: 300_000 },
+				prefixStagger: { ttlMs: 300_000, maxWaitMs: 1_000 },
+			}),
+			claimed: vi.fn(),
+			ended: (runId: string, result: { text: string } | undefined) => ended.push({ runId, text: result?.text }),
+		};
+		const started = new Promise<Record<string, any>>((resolve) => {
+			fake.state.onCommand = (cmd) => cmd.type === "start_run" && resolve(cmd.run as Record<string, any>);
+		});
+		// The agent's own runtime is the process's: only the binding sends the run elsewhere.
+		const result = withChildRun(binding, () =>
+			createRustRuntime().run(
+				SPEC,
+				handlersWith(async () => ({})),
+				new AbortController().signal,
+			),
+		);
+		const run = await started;
+		expect(run.lane).toBeUndefined();
+		expect(run.lease.agentId).toBe("child-1");
+		expect(run.endpoint.promptCacheKey).toBe("shard-1");
+		expect(run.cache).toEqual({ lifetimeMs: 300_000 });
+		expect(run.prefixStagger).toEqual({ ttlMs: 300_000, maxWaitMs: 1_000 });
+		expect(binding.claimed).toHaveBeenCalledWith(run.runId);
+		fake.state.emit?.(JSON.stringify({ ...settled(run.runId), text: "Done: x" }));
+		expect(await result).toMatchObject({ text: "Done: x", cancelled: false });
+		expect(ended).toEqual([{ runId: run.runId, text: "Done: x" }]);
+		runtime.shutdown();
 	});
 });

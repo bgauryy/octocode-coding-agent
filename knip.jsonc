@@ -43,7 +43,7 @@
 			// private ACP, MCP, DB and terminal workspaces, whose sources are compiled into this package.
 			"ignoreDependencies": [
 				"octocode-mcp",
-				"@octocodeai/octocode-chrome-devtools",
+				"@octocodeai/octocode-browser-tools",
 				"@octocodeai/octocode-native",
 				"@octocodeai/octocode-acp",
 				"@octocodeai/octocode-db",

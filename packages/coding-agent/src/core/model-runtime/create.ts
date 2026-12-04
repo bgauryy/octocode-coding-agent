@@ -19,6 +19,7 @@ import { withCopilotEnvSource } from "../provider-sources/copilot-env.ts";
 import { FileModelsStore } from "../models-store.ts";
 import { withCatalogUpdates } from "../model-catalog/provider.ts";
 import { withPersonalizedCatalog, withRemoteCatalog } from "../remote-catalog-provider.ts";
+import { registerRustModelPlanner } from "../rust-core/model-planner.ts";
 import { RuntimeCredentials } from "../runtime-credentials.ts";
 import { installSecretRedaction } from "../secret-redaction.ts";
 import type { CreateModelRuntimeOptions } from "./types.ts";
@@ -41,6 +42,8 @@ export interface ModelRuntimeParts {
 export async function loadModelRuntimeParts(options: CreateModelRuntimeOptions): Promise<ModelRuntimeParts> {
 	// Every session of every mode builds its runtime here, before the first provider call can fail with a credential in its text.
 	installSecretRedaction();
+	// Model policy (cache markers, thinking, output limit) is decided by the Rust planner for every request in the process.
+	registerRustModelPlanner();
 	// Every provider request names this version in its User-Agent.
 	setUserAgentVersion(VERSION);
 	const modelsPath =

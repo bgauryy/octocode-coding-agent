@@ -80,7 +80,6 @@ impl LineInput {
     }
 
     /// Draws `*` for every character (a password).
-    #[cfg(test)]
     pub fn secret(mut self, secret: bool) -> Self {
         self.secret = secret;
         self

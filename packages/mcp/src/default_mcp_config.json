@@ -49,7 +49,7 @@
 		"browser": {
 			"enabledEnv": "OCTOCODE_MCP_BROWSER",
 			"description": "Isolated Chrome for pages that need JavaScript, interaction, screenshots or saved evidence.",
-			"command": "octocode-chrome-devtools",
+			"command": "octocode-browser-tools",
 			"inheritEnv": true,
 			"exposure": "onDemand"
 		},

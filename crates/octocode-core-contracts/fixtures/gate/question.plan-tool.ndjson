@@ -1,0 +1,2 @@
+{"family":"plan-tool","tool":"memory","input":{"op":"set"},"facts":{"native":true,"mcpFeature":false,"mcpRead":false}}
+{"family":"plan-tool","tool":"mcp__docs__search","input":{},"facts":{"native":false,"mcpFeature":true,"mcpRead":true}}

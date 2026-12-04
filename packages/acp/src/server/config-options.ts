@@ -1,5 +1,5 @@
 import type { SessionConfigOption } from "@agentclientprotocol/sdk";
-import type { AcpModels } from "../host.ts";
+import type { AcpModels } from "../host-types.ts";
 
 /** The id of the config option that selects the session's model. */
 export const MODEL_CONFIG_ID = "model";

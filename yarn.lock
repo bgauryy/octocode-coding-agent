@@ -1247,7 +1247,7 @@ __metadata:
     "@octocodeai/octocode-acp": "workspace:*"
     "@octocodeai/octocode-agent-core": "npm:1.3.0"
     "@octocodeai/octocode-ai": "npm:1.3.0"
-    "@octocodeai/octocode-chrome-devtools": "link:../../../octocode/packages/octocode-chrome-devtools"
+    "@octocodeai/octocode-browser-tools": "npm:0.1.0"
     "@octocodeai/octocode-common": "npm:1.3.0"
     "@octocodeai/octocode-contracts": "npm:1.3.0"
     "@octocodeai/octocode-db": "workspace:*"
@@ -1358,11 +1358,14 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@octocodeai/octocode-chrome-devtools@link:../../../octocode/packages/octocode-chrome-devtools::locator=%40octocodeai%2Foctocode-agent%40workspace%3Apackages%2Fcoding-agent":
-  version: 0.0.0-use.local
-  resolution: "@octocodeai/octocode-chrome-devtools@link:../../../octocode/packages/octocode-chrome-devtools::locator=%40octocodeai%2Foctocode-agent%40workspace%3Apackages%2Fcoding-agent"
+"@octocodeai/octocode-browser-tools@npm:0.1.0":
+  version: 0.1.0
+  resolution: "@octocodeai/octocode-browser-tools@npm:0.1.0"
+  bin:
+    octocode-browser-tools: bin/octocode-browser-tools.mjs
+  checksum: 10c0/74bc8518c10d3dc8373e5344ae74055bd3562b3a8dad41af2ba30ca070663bc46783f03e0fa5071eb28a240f7d9164a6ca11bc732ba09e96ddb73c9eea76f760
   languageName: node
-  linkType: soft
+  linkType: hard
 
 "@octocodeai/octocode-common@npm:1.3.0, @octocodeai/octocode-common@workspace:packages/common":
   version: 0.0.0-use.local

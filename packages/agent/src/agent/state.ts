@@ -1,6 +1,7 @@
 import {
 	createInitialSystemMessage,
 	getCurrentSystemPrompt,
+	planModel,
 	type Message,
 	type Model,
 	type TextContent,
@@ -111,13 +112,12 @@ export class PendingMessageQueue {
 		return this.messages.length > 0;
 	}
 
+	/** What the next drain takes: the Rust `queue-drain` decision (`crates/octocode-core-ai/src/policy/queue_drain.rs`). */
 	peek(): AgentMessage[] {
-		if (this.mode === "all") return this.messages.slice();
-		const first = this.messages[0];
-		if (!first) return [];
-		if (!this.together.has(first)) return [first];
-		const end = this.messages.findIndex((message) => !this.together.has(message));
-		return end < 0 ? this.messages.slice() : this.messages.slice(0, end);
+		if (this.messages.length === 0) return [];
+		const together = this.messages.map((message) => this.together.has(message));
+		const { count } = planModel("queue-drain", { mode: this.mode, together });
+		return this.messages.slice(0, count);
 	}
 
 	drain(): AgentMessage[] {

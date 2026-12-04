@@ -5,8 +5,13 @@ import { testCompileCacheDir } from "./helpers/compile-cache.ts";
 import { keepWorkerTitle } from "./helpers/worker-title.ts";
 
 import "./helpers/no-request-rate.ts";
+import { registerRustModelPlanner } from "../src/core/rust-core/model-planner.ts";
 
 keepWorkerTitle();
+
+// Tests that call `packages/ai` without building a model runtime still need model policy decided: the app registers the
+// Rust planner when it creates a runtime (`core/model-runtime/create.ts`), so the suite registers the same one.
+registerRustModelPlanner();
 
 // A suite started from inside Octocode (or one of its subagents) inherits that session's OCTOCODE_* identity and
 // settings (OCTOCODE_SUBAGENT, OCTOCODE_CACHE_RETENTION, ...): drop them so results never depend on who ran the tests.

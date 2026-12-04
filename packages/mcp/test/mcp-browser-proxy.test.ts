@@ -242,7 +242,7 @@ describe("browser MCP page-request filter", () => {
 		await guard.call("open", { port: 9333 }, cwd);
 		const file = path.join(
 			cwd,
-			".octocode/octocode-chrome-devtools/tmp/browser-state/cdp-chrome-profile-9333/Default/Preferences",
+			".octocode/octocode-browser-tools/tmp/browser-state/cdp-chrome-profile-9333/Default/Preferences",
 		);
 		expect(JSON.parse(fs.readFileSync(file, "utf8"))).toMatchObject({
 			webrtc: { ip_handling_policy: "disable_non_proxied_udp" },
@@ -257,7 +257,7 @@ describe("browser MCP page-request filter", () => {
 		cleanups.push(() => running.dispose());
 		await running.call("open", { port: 9444 }, real);
 		expect(
-			fs.existsSync(path.join(real, ".octocode/octocode-chrome-devtools/tmp/browser-state/cdp-chrome-profile-9444")),
+			fs.existsSync(path.join(real, ".octocode/octocode-browser-tools/tmp/browser-state/cdp-chrome-profile-9444")),
 		).toBe(false);
 	});
 
@@ -307,7 +307,7 @@ describe("browser MCP page-request filter", () => {
 		await new Promise<void>((resolve) => holder.listen(0, "127.0.0.1", resolve));
 		cleanups.push(() => new Promise<void>((resolve) => holder.close(() => resolve())));
 		const held = (holder.address() as AddressInfo).port;
-		const stateDir = path.join(cwd, ".octocode/octocode-chrome-devtools/tmp/browser-state");
+		const stateDir = path.join(cwd, ".octocode/octocode-browser-tools/tmp/browser-state");
 		fs.mkdirSync(stateDir, { recursive: true });
 		fs.writeFileSync(path.join(stateDir, "octocode-proxy-9666.json"), JSON.stringify({ proxyPort: held }));
 		const guard = guardTo(1, { running: true });
@@ -323,7 +323,7 @@ describe("browser MCP page-request filter", () => {
 		await new Promise<void>((resolve) => free.listen(0, "127.0.0.1", resolve));
 		const freePort = (free.address() as AddressInfo).port;
 		await new Promise<void>((resolve) => free.close(() => resolve()));
-		const stateDir = path.join(cwd, ".octocode/octocode-chrome-devtools/tmp/browser-state");
+		const stateDir = path.join(cwd, ".octocode/octocode-browser-tools/tmp/browser-state");
 		fs.mkdirSync(stateDir, { recursive: true });
 		fs.writeFileSync(path.join(stateDir, "octocode-proxy-9779.json"), JSON.stringify({ proxyPort: freePort }));
 		const { args } = await guard.call(

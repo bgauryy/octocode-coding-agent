@@ -15,6 +15,7 @@ import {
 	TerminalNotifySchema,
 	TerminalReportSchema,
 } from "./terminal-host.ts";
+import { TerminalExtensionHostFrameSchemas } from "./terminal-extension.ts";
 import { TerminalResponseSchema } from "./terminal-responses.ts";
 import { TerminalUiDismissSchema, TerminalUiRequestFrameSchema } from "./terminal-ui-request.ts";
 
@@ -27,6 +28,7 @@ import { TerminalUiDismissSchema, TerminalUiRequestFrameSchema } from "./termina
 
 export * from "./terminal-activity.ts";
 export * from "./terminal-client-frames.ts";
+export * from "./terminal-extension.ts";
 export * from "./terminal-host.ts";
 export * from "./terminal-responses.ts";
 export * from "./terminal-ui-request.ts";
@@ -51,6 +53,7 @@ export const TerminalHostFrameSchema = Type.Union([
 	TerminalNotifySchema,
 	TerminalReportSchema,
 	TerminalResponseSchema,
+	...TerminalExtensionHostFrameSchemas,
 ]);
 export type TerminalHostFrame = Static<typeof TerminalHostFrameSchema>;
 

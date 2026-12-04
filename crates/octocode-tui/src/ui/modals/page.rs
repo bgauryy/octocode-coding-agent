@@ -23,7 +23,7 @@ use ratatui::text::{Line, Span};
 
 use crate::keymap::{KeyContext, KeyPlatform, cmd, format_key_text};
 use crate::protocol::{PageHint, PageRequest, PageRow, UiRequest};
-use crate::store::{Action, OverlayAction, Store};
+use crate::store::{Action, EditorAction, OverlayAction, Store};
 use crate::text::sanitize::{sanitize_terminal_text, sanitized as clean};
 use crate::text::{WrapOptions, pad_end, str_width, truncate_line, wrap_plain};
 use crate::theme::glyphs::GlyphSet;
@@ -764,6 +764,21 @@ impl Layer for PageLayer {
                 _ => {}
             }
         }
+        // A leave key closes the page and is typed into the prompt; the draft already there stays.
+        if let KeyCode::Char(ch) = key.code
+            && !key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER)
+            && request
+                .leave_on
+                .iter()
+                .any(|leave| *leave == ch.to_string())
+        {
+            return KeyOutcome::Consumed(vec![
+                Action::Overlay(OverlayAction::Close(self.id)),
+                Action::Editor(EditorAction::Insert(ch)),
+            ]);
+        }
         // A row key (a single printable key, no modifier but Shift) acts on the selected row.
         if let KeyCode::Char(ch) = key.code
             && !key
@@ -1127,6 +1142,36 @@ mod tests {
         };
         assert_eq!(response.answer, UiAnswer::Cancelled(true));
         assert_eq!(response.key, None);
+    }
+
+    #[test]
+    fn a_leave_key_closes_the_page_and_is_typed_after_the_draft() {
+        let mut page = sample();
+        page.leave_on = vec!["/".into()];
+        let (mut store, mut layer) = opened(page);
+        store.editor.set_text("fix the");
+        let frames = answered(
+            layer.handle_key(&press(KeyCode::Char('/')), &store),
+            &mut store,
+        );
+        let [ClientFrame::UiResponse { response }] = frames.as_slice() else {
+            panic!("{frames:?}");
+        };
+        assert_eq!(response.answer, UiAnswer::Cancelled(true));
+        assert_eq!(store.editor.text(), "fix the/");
+        assert!(store.overlay.top().is_none());
+    }
+
+    #[test]
+    fn a_page_without_leave_keys_leaves_the_draft_alone_on_a_slash() {
+        let (mut store, mut layer) = opened(sample());
+        store.editor.set_text("fix the");
+        answered(
+            layer.handle_key(&press(KeyCode::Char('/')), &store),
+            &mut store,
+        );
+        assert_eq!(store.editor.text(), "fix the");
+        assert!(store.overlay.top().is_some());
     }
 
     #[test]

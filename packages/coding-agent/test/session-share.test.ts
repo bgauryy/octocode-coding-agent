@@ -14,10 +14,21 @@ vi.mock("node:child_process", async (importOriginal) => ({
 	...childProcessMocks,
 }));
 
-import { shareSession } from "../src/modes/interactive/session-share.ts";
+import { nodeShareProgress, shareSession as shareWithProgress } from "../src/modes/interactive/session-share.ts";
 import type { StatusText } from "../src/modes/interactive/interactive-mode/types.ts";
 import { editorSlotFor } from "./interactive-mode-host.ts";
 import { initTheme } from "../src/theme/theme.ts";
+
+/** The Node UI's way to share: the context's `ui` and `editorSlot` carry the progress row. */
+const shareSession = (context: {
+	ui: never;
+	editorSlot: never;
+	showStatus: (message: StatusText) => void;
+}) =>
+	shareWithProgress({
+		...(context as object),
+		beginProgress: nodeShareProgress(context.ui, context.editorSlot, context.showStatus),
+	} as never);
 
 function deferred(): { promise: Promise<void>; resolve: () => void } {
 	let resolve!: () => void;

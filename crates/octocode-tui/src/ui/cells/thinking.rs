@@ -118,12 +118,18 @@ pub fn layout(cell: &Cell, run: &Run<'_>, ctx: &Ctx<'_>, width: u16) -> CellLayo
                 &WrapOptions::indent(spaces(pad)),
             ));
         } else {
-            layout.append(markdown::render(
+            // Thinking text never draws Mermaid diagrams.
+            let options = markdown::Options {
+                plain_diagrams: true,
+                ..markdown::Options::default()
+            };
+            layout.append(markdown::render_with(
                 &sanitize(run.text),
                 ctx,
                 inner,
                 italic,
                 pad,
+                &options,
             ));
         }
     }

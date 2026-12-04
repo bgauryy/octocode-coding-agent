@@ -40,7 +40,7 @@ export const PROMPTS: Record<string, { fire: string; nearMiss: string }> = {
 		fire: "Brainstorm three alternatives to Redis for our cache and compare competitors with sources.",
 		nearMiss: "Which Redis command deletes a key?",
 	},
-	"octocode-chrome-devtools": {
+	"octocode-browser-tools": {
 		fire: "Open my logged-in dashboard in Chrome, click Export and capture the console errors and network requests.",
 		nearMiss: "What does the Chrome DevTools Network tab show?",
 	},

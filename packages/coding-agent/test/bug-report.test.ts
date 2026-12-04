@@ -11,7 +11,7 @@ import { VirtualTerminal } from "../../tui/test/virtual-terminal.ts";
 import type { AgentSession } from "../src/core/agent-session.ts";
 import { type BugReportBundle, bugReportFiles, redactJsonValue, redactUrl } from "../src/core/bug-report.ts";
 import { KeybindingsManager } from "../src/core/keybindings.ts";
-import { reportBug } from "../src/modes/interactive/bug-report.ts";
+import { nodeBugReportScreen, reportBug } from "../src/modes/interactive/bug-report.ts";
 import { DialogEditorComponent } from "../src/modes/interactive/components/dialog-editor.ts";
 import { DialogSelectorComponent } from "../src/modes/interactive/components/dialog-selector.ts";
 import { editorSlotFor } from "./interactive-mode-host.ts";
@@ -36,9 +36,7 @@ describe("bug report prompt", () => {
 
 			const report = reportBug({
 				session,
-				ui,
-				editorSlot: editorSlotFor({ editorContainer, editor, ui }),
-				keybindings,
+				screen: nodeBugReportScreen(ui, editorSlotFor({ editorContainer, editor, ui }), keybindings, session),
 				showStatus,
 				showError: vi.fn(),
 			});

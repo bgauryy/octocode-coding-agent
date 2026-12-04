@@ -668,6 +668,10 @@ function balanced(text: string, from: number): string {
 	return text.slice(from + 1);
 }
 
+/** The string literals a field's declared type lists (`"a" | "b"`); none for any other type. */
+const literalValues = (field: Field | undefined): string[] =>
+	[...(field?.type ?? "").matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+
 /** What a rendered query row offers: the shared fields, and each form's selector values and fields of its own. */
 function rowForms(block: string): {
 	shared: Field[];
@@ -684,7 +688,7 @@ function rowForms(block: string): {
 		const selector = fields.find((field) => field.type.startsWith('"')) ?? fields[0];
 		forms.push({
 			selector: selector?.name ?? "",
-			values: [...(selector?.type ?? "").matchAll(/"([^"]+)"/g)].map((match) => match[1]),
+			values: literalValues(selector),
 			fields,
 		});
 	}
@@ -833,7 +837,10 @@ describe("the Octocode research tools against the real server", () => {
 	 */
 	const usable = (tool: string): Set<string> => {
 		const block = toolBlock(system(), tool);
-		const values = new Set(rowForms(block).forms.flatMap((form) => form.values));
+		const { shared, forms } = rowForms(block);
+		// A tool without forms declares one flat row: its literal-typed fields (e.g. `view`) carry the row's values.
+		const selectors = forms.length > 0 ? forms.map((form) => form.values) : shared.map(literalValues);
+		const values = new Set(selectors.flat());
 		return new Set(
 			Object.entries(LOCAL_ROWS[tool])
 				.filter(
@@ -1291,7 +1298,7 @@ describe.skipIf(process.env.OCTOCODE_E2E_CHROME !== "1")(
 				expect(Number.parseInt(/\n(\d+)/.exec(lastResults(parent)[1] ?? "")?.[1] ?? "0", 10)).toBeGreaterThan(0);
 				// Nothing else would ever end it: the package starts Chrome detached.
 				await until(() => chromeOn(port).length === 0, "the session's shutdown to stop its Chrome", 15_000);
-				const state = path.join(box.project, ".octocode/octocode-chrome-devtools/tmp/browser-state");
+				const state = path.join(box.project, ".octocode/octocode-browser-tools/tmp/browser-state");
 				expect(fs.readdirSync(state).filter((file) => file.includes(String(port)))).toEqual([]);
 				await until(() => box.survivors().length === 0, "every process of the run to stop", 15_000);
 			} finally {

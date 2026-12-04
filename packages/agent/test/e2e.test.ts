@@ -12,8 +12,9 @@ import {
 	type UserMessage,
 } from "@octocodeai/octocode-ai/compat";
 import { afterEach, describe, expect, it } from "vitest";
-import { Agent, type AgentEvent } from "../src/index.ts";
+import { type AgentEvent } from "../src/index.ts";
 import { calculateTool } from "./utils/calculate.ts";
+import { makeAgent } from "./utils/agent-factory.ts";
 
 const registrations: FauxProviderRegistration[] = [];
 
@@ -34,7 +35,7 @@ afterEach(() => {
 });
 
 async function basicPrompt(model: Model<string>) {
-	const agent = new Agent({
+	const agent = makeAgent({
 		streamFn: streamSimple,
 		initialState: {
 			systemPrompt: "You are a helpful assistant. Keep your responses concise.",
@@ -58,7 +59,7 @@ async function basicPrompt(model: Model<string>) {
 }
 
 async function toolExecution(model: Model<string>) {
-	const agent = new Agent({
+	const agent = makeAgent({
 		streamFn: streamSimple,
 		initialState: {
 			systemPrompt: "You are a helpful assistant. Always use the calculator tool for math.",
@@ -98,7 +99,7 @@ async function toolExecution(model: Model<string>) {
 }
 
 async function abortExecution(model: Model<string>) {
-	const agent = new Agent({
+	const agent = makeAgent({
 		streamFn: streamSimple,
 		initialState: {
 			systemPrompt: "You are a helpful assistant.",
@@ -126,7 +127,7 @@ async function abortExecution(model: Model<string>) {
 }
 
 async function stateUpdates(model: Model<string>) {
-	const agent = new Agent({
+	const agent = makeAgent({
 		streamFn: streamSimple,
 		initialState: {
 			systemPrompt: "You are a helpful assistant.",
@@ -159,7 +160,7 @@ async function stateUpdates(model: Model<string>) {
 }
 
 async function multiTurnConversation(model: Model<string>) {
-	const agent = new Agent({
+	const agent = makeAgent({
 		streamFn: streamSimple,
 		initialState: {
 			systemPrompt: "You are a helpful assistant.",
@@ -236,7 +237,7 @@ describe("Agent integration with faux provider", () => {
 		const faux = createFauxRegistration({ models: [{ id: "faux-reasoning", reasoning: true }] });
 		faux.setResponses([fauxAssistantMessage([fauxThinking("step by step"), fauxText("4")])]);
 
-		const agent = new Agent({
+		const agent = makeAgent({
 			streamFn: streamSimple,
 			initialState: {
 				systemPrompt: "You are a helpful assistant.",
@@ -261,7 +262,7 @@ describe("Agent.continue() with faux provider", () => {
 	describe("validation", () => {
 		it("throws when no messages in context", async () => {
 			const faux = createFauxRegistration();
-			const agent = new Agent({
+			const agent = makeAgent({
 				streamFn: streamSimple,
 				initialState: {
 					systemPrompt: "Test",
@@ -275,7 +276,7 @@ describe("Agent.continue() with faux provider", () => {
 		it("throws when last message is assistant", async () => {
 			const faux = createFauxRegistration();
 			const model = faux.getModel();
-			const agent = new Agent({
+			const agent = makeAgent({
 				streamFn: streamSimple,
 				initialState: {
 					systemPrompt: "Test",
@@ -310,7 +311,7 @@ describe("Agent.continue() with faux provider", () => {
 		it("continues and gets a response when last message is user", async () => {
 			const faux = createFauxRegistration();
 			faux.setResponses([fauxAssistantMessage("HELLO WORLD")]);
-			const agent = new Agent({
+			const agent = makeAgent({
 				streamFn: streamSimple,
 				initialState: {
 					systemPrompt: "You are a helpful assistant. Follow instructions exactly.",
@@ -345,7 +346,7 @@ describe("Agent.continue() with faux provider", () => {
 			const faux = createFauxRegistration();
 			const model = faux.getModel();
 			faux.setResponses([fauxAssistantMessage("The answer is 8.")]);
-			const agent = new Agent({
+			const agent = makeAgent({
 				streamFn: streamSimple,
 				initialState: {
 					systemPrompt: "You are a helpful assistant. After getting a calculation result, state the answer clearly.",

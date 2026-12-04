@@ -1,12 +1,9 @@
 import { Type } from "typebox";
-import type { AssistantMessage } from "@octocodeai/octocode-ai";
+import { type AssistantMessage, planModel } from "@octocodeai/octocode-ai";
 import { describe, expect, it, vi } from "vitest";
-import {
-	executePreparedToolCall,
-	type PreparedToolCall,
-	ABANDONED_MESSAGE,
-	runToolCall,
-} from "../src/agent-loop/tool-call.ts";
+import { executePreparedToolCall, type PreparedToolCall, runToolCall } from "../src/agent-loop/tool-call.ts";
+
+const ABANDONED_MESSAGE = planModel("tool-abort", {}).text;
 
 const partial = { content: [], details: undefined };
 const prepared = (execute: PreparedToolCall["tool"]["execute"]): PreparedToolCall => ({

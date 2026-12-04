@@ -1,7 +1,7 @@
 /**
- * `OCTOCODE_TUI=rust`: the Rust client runs when it can, and the Node UI starts instead, with
- * one warning, when the binary is missing, the platform is Windows, no model is available, the spawn or the handshake
- * fails, or the client crashes. The Node UI is never replaced: it stays the default and the fallback.
+ * The Rust client is the default terminal UI (`OCTOCODE_TUI=node` opts out). The Node UI starts instead, with
+ * one warning, when the binary is missing, the platform is Windows, the spawn or the handshake
+ * fails, or the client crashes.
  */
 
 import { resolve } from "node:path";
@@ -33,15 +33,15 @@ export async function runChosenRustTui(
 	runtime: AgentSessionRuntime,
 	binary: string | undefined,
 	inputs: StartupInputs,
-	options: Pick<RustTuiOptions, "createFolderTrustAsker" | "verbose"> = {},
+	options: Pick<RustTuiOptions, "createFolderTrustAsker" | "verbose"> & { tuiMode?: "fullscreen" | "regular" } = {},
 ): Promise<StartupInputs> {
 	if (process.env.OCTOCODE_TUI_INLINE)
 		warn("OCTOCODE_TUI_INLINE is ignored: the Rust terminal UI always uses the full screen.");
 	const unavailable = rustTuiUnavailable({
 		platform: process.platform,
 		binary,
-		hasModel: !!runtime.session.model,
 		named: namedRustTuiBinary(),
+		tuiMode: options.tuiMode ?? runtime.session.settingsManager.getTuiMode(),
 	});
 	if (unavailable !== undefined || binary === undefined)
 		return withFallbackWarning(inputs, unavailable ?? "The Rust terminal UI is not built.");
@@ -52,7 +52,8 @@ export async function runChosenRustTui(
 		binary,
 		...(debugLog ? { debugLog: resolve(debugLog) } : {}),
 		...inputs,
-		...options,
+		createFolderTrustAsker: options.createFolderTrustAsker,
+		verbose: options.verbose,
 	});
 	if (outcome.kind === "exited") process.exit(outcome.code);
 	return withFallbackWarning(outcome.inputs, outcome.reason);

@@ -2,6 +2,7 @@ import { Type, type Static, type TSchema } from "typebox";
 import { QuestionSchema } from "./question.ts";
 import { StringEnum } from "./schema.ts";
 import { u32, u64 } from "./terminal-host.ts";
+import { TERMINAL_OPEN_VIEWS } from "./terminal-responses.ts";
 import { closed, frame, SessionScopeSchema, TerminalStatusLinkSchema } from "./terminal-shared.ts";
 
 /** `ui.request` (a dialog or a fire-and-forget UI call the host's features made) and `ui.dismiss`. */
@@ -116,7 +117,13 @@ export const TerminalUiRequestSchema = Type.Union([
 		ask: Type.Optional(TerminalAskViewSchema),
 	}),
 	uiRequest("confirm", { title: Type.String(), message: Type.String(), timeout }),
-	uiRequest("input", { title: Type.String(), placeholder: Type.Optional(Type.String()), timeout }),
+	uiRequest("input", {
+		title: Type.String(),
+		placeholder: Type.Optional(Type.String()),
+		/** Hides what is typed (an API key or a sign-in code). */
+		secret: Type.Optional(Type.Boolean()),
+		timeout,
+	}),
 	uiRequest("editor", { title: Type.String(), prefill: Type.Optional(Type.String()), timeout }),
 	uiRequest("ask", {
 		questions: Type.Array(QuestionSchema, { minItems: 1 }),
@@ -145,6 +152,8 @@ export const TerminalUiRequestSchema = Type.Union([
 	 * (`prependToEditorDraft`), so what was typed meanwhile stays; without it `text` replaces the draft.
 	 */
 	uiRequest("set_editor_text", { text: Type.String(), prepend: Type.Optional(Type.Literal(true)) }),
+	/** Opens one of the client's own views, as a submit's `open` outcome does (`/model` search seeded by `query`). */
+	uiRequest("open_view", { view: StringEnum(TERMINAL_OPEN_VIEWS), query: Type.Optional(Type.String()) }),
 	/** Absent `message` restores the default working text. */
 	uiRequest("setWorkingMessage", { message: Type.Optional(Type.String()) }),
 	/** No fields restores the default spinner; `frames: []` hides the indicator. */
@@ -210,6 +219,8 @@ export const TerminalUiRequestSchema = Type.Union([
 		legend: Type.Optional(Type.Array(BadgeStateSchema)),
 		initialId: Type.Optional(Type.String()),
 		keys: Type.Optional(Type.Array(Type.String())),
+		/** Keys that close the page and are typed into the prompt editor, whose draft stays. */
+		leaveOn: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 1 }))),
 	}),
 ]);
 export type TerminalUiRequest = Static<typeof TerminalUiRequestSchema>;

@@ -2,6 +2,20 @@ import { Type, type Static, type TSchema } from "typebox";
 import { Value } from "typebox/value";
 import { u32, u64 } from "./integer-bounds.ts";
 import { StringEnum } from "./schema.ts";
+import {
+	EventReply,
+	EventRequest,
+	TurnBeginReply,
+	TurnBeginRequest,
+	TurnFinishReply,
+	TurnPrepareReply,
+	TurnPrepareRequest,
+	TurnFinishRequest,
+	TurnPollReply,
+	TurnPollRequest,
+} from "./host-turn-ports.ts";
+
+export { HostInputKindSchema, HostTurnsSchema, type HostInputKind, type HostTurns } from "./host-turn-ports.ts";
 
 /**
  * The one callback channel from the Rust runtime to the TypeScript host. Rust sends `host_call` (and `host_cancel`);
@@ -52,6 +66,24 @@ export const HostUsageSchema = Type.Object(
 );
 export type HostUsage = Static<typeof HostUsageSchema>;
 
+/**
+ * Where the time of one tool call went, in whole milliseconds (`ToolCallPhases`). The host states what it measured
+ * (`prepareMs` before the call, `finalizeMs` after it); the runtime adds what only it sees (`queuedMs` on the schedule,
+ * `heldMs` until the batch returned, `early` for a call that started while the model streamed) when it records the
+ * result message. Phases under a millisecond are left out.
+ */
+export const HostToolPhasesSchema = Type.Object(
+	{
+		prepareMs: Type.Optional(u32(0)),
+		queuedMs: Type.Optional(u32(0)),
+		finalizeMs: Type.Optional(u32(0)),
+		heldMs: Type.Optional(u32(0)),
+		early: Type.Optional(Type.Boolean()),
+	},
+	closed,
+);
+export type HostToolPhases = Static<typeof HostToolPhasesSchema>;
+
 /** What the agent loop consumes from a tool (`AgentToolResult`), with `isError` always stated. */
 export const HostToolResultSchema = Type.Object(
 	{
@@ -63,22 +95,12 @@ export const HostToolResultSchema = Type.Object(
 		usage: Type.Optional(HostUsageSchema),
 		/** How far a running tool is, set on partial updates (`AgentToolProgress`). */
 		progress: Type.Optional(Json()),
+		/** Timing the host measured; the recorded result message carries it merged with the runtime's. */
+		phases: Type.Optional(HostToolPhasesSchema),
 	},
 	closed,
 );
 export type HostToolResult = Static<typeof HostToolResultSchema>;
-
-export const HostToolDeclarationSchema = Type.Object(
-	{
-		name: id(),
-		description: Type.String(),
-		/** The tool's JSON schema, as the model is shown it. */
-		parameters: Json(),
-		readOnlyHint: Type.Optional(Type.Boolean()),
-	},
-	closed,
-);
-export type HostToolDeclaration = Static<typeof HostToolDeclarationSchema>;
 
 export const HostErrorSchema = Type.Object({ message: Type.String(), kind: Type.Optional(Type.String()) }, closed);
 export type HostError = Static<typeof HostErrorSchema>;
@@ -97,46 +119,8 @@ const ToolExecuteRequest = Type.Object(
 );
 const ToolExecuteChunk = Type.Object({ partial: HostToolResultSchema }, closed);
 
-const GateAskRequest = Type.Object(
-	{
-		toolCallId: id(),
-		name: id(),
-		input: Json(),
-		kind: StringEnum(["dialog", "hook", "judge"] as const),
-		reason: Type.Optional(Type.String()),
-	},
-	closed,
-);
-const GateAskReply = Type.Object(
-	{
-		allowed: Type.Boolean(),
-		reason: Type.Optional(Type.String()),
-		/** The arguments a hook rewrote; absent when they are unchanged. */
-		input: Type.Optional(Json()),
-	},
-	closed,
-);
-
-const ModelStreamRequest = Type.Object(
-	{
-		model: Type.Object({ provider: id(), id: id(), api: id() }, closed),
-		systemPrompt: Type.String(),
-		/** Host messages, opaque to the runtime. */
-		messages: Type.Array(Json()),
-		tools: Type.Array(HostToolDeclarationSchema),
-		options: Type.Object(
-			{
-				thinking: Type.Optional(Type.String()),
-				maxTokens: Type.Optional(u32(1)),
-				promptCacheKey: Type.Optional(Type.String()),
-				cacheRetention: Type.Optional(Type.String()),
-				toolChoice: Type.Optional(StringEnum(["auto", "none"] as const)),
-			},
-			closed,
-		),
-	},
-	closed,
-);
+/** The call carries nothing: the host builds the request from its own context. */
+const ModelStreamRequest = Type.Object({}, closed);
 const ModelStreamChunk = Type.Object({ event: Json() }, closed);
 /** The part of the final assistant message the runtime decides on. */
 export const HostNormalizedMessageSchema = Type.Object(
@@ -155,25 +139,52 @@ export const HostNormalizedMessageSchema = Type.Object(
 			},
 			closed,
 		),
-		errorKind: Type.Optional(Type.String()),
 		errorMessage: Type.Optional(Type.String()),
-		retryAfterMs: Type.Optional(u64()),
 	},
 	closed,
 );
 export type HostNormalizedMessage = Static<typeof HostNormalizedMessageSchema>;
 const ModelStreamReply = Type.Object({ message: Json(), normalized: HostNormalizedMessageSchema }, closed);
 
-const SessionMirrorRequest = Type.Object({ sessionFile: Type.String({ minLength: 1 }) }, closed);
-const SessionMirrorReply = Type.Object({}, closed);
+// ---------------------------------------------------------------------------------------------------------------
+// Host-backed runs: the host keeps the canonical messages, the runtime sequences the run (see host-turn-ports.ts)
+// ---------------------------------------------------------------------------------------------------------------
+
+/**
+ * Called for each tool call of a message, in source order, before it runs. The host validates the call and runs its
+ * before-hooks, then says how it runs: `shared` calls overlap, `exclusive` waits for every earlier call and holds back
+ * every later one, `undeclared` is a tool the host resolves on demand (it runs like `exclusive` and never starts early),
+ * `blocked` records `result` and runs nothing. `input` replaces the arguments (a hook rewrote them) for `tool.execute`.
+ * `halt` ends the batch after this call: the remaining calls are recorded as aborted and the run ends after the turn.
+ * With `early` the call is considered while the model still streams: answer `shared` with `mayStartEarly: true` only
+ * when it may start now; any other answer (including `shared` without it) starts nothing, runs no hook that could ask
+ * a person, and the call is prepared again once the message ended. `abortGraceMs` is how long the tool may keep running
+ * after a cancel before it is abandoned (default 50).
+ */
+const ToolPrepareRequest = Type.Object({ toolCallId: id(), name: id(), input: Json(), early: Type.Boolean() }, closed);
+const ToolPrepareReply = Type.Object(
+	{
+		run: StringEnum(["shared", "exclusive", "blocked", "undeclared"] as const),
+		result: Type.Optional(HostToolResultSchema),
+		mayStartEarly: Type.Optional(Type.Boolean()),
+		input: Type.Optional(Json()),
+		halt: Type.Optional(Type.Boolean()),
+		abortGraceMs: Type.Optional(u64()),
+	},
+	closed,
+);
 
 /** Request, optional chunk and reply schema of every port, keyed by the port's wire name. */
 export const HOST_PORT_SCHEMAS = {
 	echo: { request: EchoRequest, chunk: EchoChunk, reply: EchoReply },
 	"tool.execute": { request: ToolExecuteRequest, chunk: ToolExecuteChunk, reply: HostToolResultSchema },
-	"gate.ask": { request: GateAskRequest, chunk: undefined, reply: GateAskReply },
 	"model.stream": { request: ModelStreamRequest, chunk: ModelStreamChunk, reply: ModelStreamReply },
-	"session.mirror": { request: SessionMirrorRequest, chunk: undefined, reply: SessionMirrorReply },
+	event: { request: EventRequest, chunk: undefined, reply: EventReply },
+	"turn.prepare": { request: TurnPrepareRequest, chunk: undefined, reply: TurnPrepareReply },
+	"turn.begin": { request: TurnBeginRequest, chunk: undefined, reply: TurnBeginReply },
+	"turn.finish": { request: TurnFinishRequest, chunk: undefined, reply: TurnFinishReply },
+	"turn.poll": { request: TurnPollRequest, chunk: undefined, reply: TurnPollReply },
+	"tool.prepare": { request: ToolPrepareRequest, chunk: undefined, reply: ToolPrepareReply },
 } as const satisfies Record<string, { request: TSchema; chunk: TSchema | undefined; reply: TSchema }>;
 
 type PortSchemas = typeof HOST_PORT_SCHEMAS;

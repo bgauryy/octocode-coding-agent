@@ -1,6 +1,6 @@
 import { bedrockErrorHint } from "../bedrock-converse-stream/errors.ts";
 import { isBedrockInferenceHost } from "../../utils/provider-host.ts";
-import { bedrockReplyBudget } from "../../utils/bedrock-models.ts";
+import { planOutputLimit } from "./output-limit-plan.ts";
 import {
 	experimental_streamTextLowMemory as streamText,
 	type ModelMessage,
@@ -136,13 +136,7 @@ export function streamSdk(
 				tools: mapping?.tools ?? sdkTools(context),
 				toolChoice: mapping?.toolChoice,
 				include: { rawChunks: mapping?.includeRawChunks },
-				maxOutputTokens:
-					bedrockReplyBudget(model, options.maxTokens) ??
-					(model.api === "anthropic-messages" || model.api === "bedrock-converse-stream"
-						? (options.maxTokens ?? model.maxTokens)
-						: model.api.endsWith("responses") && options.maxTokens
-							? Math.max(16, options.maxTokens)
-							: options.maxTokens),
+				maxOutputTokens: planOutputLimit(model, options.maxTokens).maxOutputTokens,
 				providerOptions: mapping?.providerOptions ?? (await sdkProviderOptions(model, options)),
 				temperature:
 					model.compat && "supportsTemperature" in model.compat && model.compat.supportsTemperature === false

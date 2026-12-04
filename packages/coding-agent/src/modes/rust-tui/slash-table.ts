@@ -31,6 +31,9 @@ import {
 } from "./slash-host.ts";
 import { btw, context, diff, usage } from "./slash-reports.ts";
 import { changelog, excluded, importSession } from "./surfaces.ts";
+import { bug, debug, share } from "./reports.ts";
+import { STATUS_OWNER } from "./session-ui.ts";
+import { openLogout, openModels, openProviders } from "./accounts.ts";
 
 type Outcome = TerminalSubmitOutcome;
 type Row = (bridge: Bridge, args: string, text: string) => Outcome | Promise<Outcome>;
@@ -65,6 +68,26 @@ const native =
 		bridge.run(() => runNative(bridge, command, args));
 		return { kind: "ran", command: name };
 	};
+
+/** Runs the native command `name` as typed, for the provider pages' catalog rows. */
+async function runNativeByName(bridge: Bridge, name: string, args: string): Promise<boolean> {
+	const command = nativeCommand(bridge, name);
+	if (!command) return false;
+	await runNative(bridge, command, args);
+	return true;
+}
+
+/** `/model --set-default`: the model this chat runs becomes the global default for new chats. */
+async function saveCurrentModelAsDefault(bridge: Bridge): Promise<Outcome> {
+	const { model } = bridge.session;
+	if (!model) return { kind: "refused", message: "No model is selected yet: choose one with /model first." };
+	try {
+		await bridge.port.invoke("setModel", model, { persist: true, scope: "global" });
+	} catch (error) {
+		return { kind: "refused", message: errorMessage(error) };
+	}
+	return { kind: "ran", command: "model", message: `Default model: ${model.id}`, owner: STATUS_OWNER };
+}
 
 /** The session's statistics, as `/status` shows them without the native features (`handleSessionCommand`). */
 function sessionReport(bridge: Bridge): string {
@@ -169,7 +192,7 @@ const TABLE: Record<string, Row> = {
 	model: async (bridge, args) => {
 		const ref = args.trim();
 		if (!ref) return open("model");
-		if (/--(?:set-)?default$/.test(ref)) return excluded(bridge, "model --set-default");
+		if (/^--(?:set-)?default$/.test(ref)) return saveCurrentModelAsDefault(bridge);
 		const opened: OpenedPicker = {};
 		await handleModelCommand(modelControls(bridge, opened), ref);
 		// A term no cached model matched refreshed the catalogs: `/model ` completes from the models listed now.
@@ -209,13 +232,24 @@ const TABLE: Record<string, Row> = {
 	quit: (bridge) => quit(bridge),
 	import: (bridge, _args, text) => importSession(bridge, text),
 	changelog: () => changelog(),
-	// Sign-in, provider and model pages, sharing, bug reports and the debug report are Node screens.
-	...Object.fromEntries(
-		["models", "providers", "logout", "share", "bug", "debug"].map((name) => [
-			name,
-			((bridge) => excluded(bridge, name)) satisfies Row,
-		]),
-	),
+	// The provider and model pages run in the background: their dialogs are the client's, and each answers as it is typed.
+	providers: (bridge, args) => {
+		const command = nativeCommand(bridge, "modelsettings");
+		const options = command ? { runNative: (name: string, rest: string) => runNativeByName(bridge, name, rest) } : {};
+		bridge.run(() => openProviders(bridge, args.trim() || undefined, options));
+		return { kind: "ran", command: "providers" };
+	},
+	models: (bridge) => {
+		bridge.run(() => openModels(bridge));
+		return { kind: "ran", command: "models" };
+	},
+	logout: (bridge, args) => {
+		bridge.run(() => openLogout(bridge, args.trim() || undefined));
+		return { kind: "ran", command: "logout" };
+	},
+	share: (bridge) => share(bridge),
+	bug: (bridge, args) => bug(bridge, args.trim() || undefined),
+	debug: (bridge) => debug(bridge),
 };
 
 /** Every built-in has a row: a new built-in without one fails here, not as a prompt to the model. */

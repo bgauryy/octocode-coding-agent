@@ -1,0 +1,2 @@
+{"family":"git-state","tool":"bash","input":{"command":"git stash"},"facts":{"subagent":true,"isolated":false,"peersKnown":false,"orchestratorKnown":false}}
+{"family":"git-state","tool":"bash","input":{"command":"git worktree add ../x"},"facts":{"subagent":false,"isolated":false,"peersKnown":true,"orchestratorKnown":true}}

@@ -6,7 +6,8 @@ import { removeProviderCredential } from "./provider-actions.ts";
 import { showProviderManager } from "./provider-manager.ts";
 import type { ProviderManagerOptions } from "./provider-options.ts";
 import type { ProviderManagerHost } from "./provider-manager-host.ts";
-import { type AuthSelectorProvider, OAuthSelectorComponent } from "../components/oauth-selector.ts";
+import type { AuthSelectorProvider } from "../components/oauth-selector.ts";
+import { chooseProvider } from "./provider-ui.ts";
 
 export function getLoginProviderOptions(
 	host: ProviderManagerHost,
@@ -86,27 +87,8 @@ export async function showOAuthSelector(host: ProviderManagerHost, mode: "logout
 		return;
 	}
 
-	void host.showSelector((done) => {
-		const selector = new OAuthSelectorComponent(
-			mode,
-			providerOptions,
-			// oxlint-disable-next-line typescript/no-misused-promises -- the selector ignores the callback's result
-			async (providerId: string) => {
-				done();
-
-				const providerOption = providerOptions.find((provider) => provider.id === providerId);
-				if (!providerOption) {
-					return;
-				}
-
-				await removeProviderCredential(host, providerOption.id, providerOption.name);
-			},
-			() => {
-				done();
-				host.ui.requestRender();
-			},
-			query,
-		);
-		return { component: selector, focus: selector };
-	});
+	const providerId = await chooseProvider(host, mode, providerOptions, query);
+	const providerOption = providerOptions.find((provider) => provider.id === providerId);
+	if (providerOption) await removeProviderCredential(host, providerOption.id, providerOption.name);
+	else host.ui.requestRender();
 }

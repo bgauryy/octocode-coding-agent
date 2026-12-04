@@ -1,0 +1,2 @@
+{"type":"host_call","callId":"c-10","runId":"run-7f3a","port":"event","payload":{"event":{"type":"turn_start"},"ack":true}}
+{"type":"host_call","callId":"c-11","runId":"run-7f3a","port":"event","payload":{"event":{"type":"message_update","message":{"role":"assistant","content":[]}},"ack":false}}

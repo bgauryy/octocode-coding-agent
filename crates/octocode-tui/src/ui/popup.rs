@@ -32,7 +32,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::files::{self, IndexStatus};
 use crate::keymap::{KeyContext, cmd};
 use crate::protocol::{CommandEntry, CommandSource};
-use crate::store::{Action, EditorAction, Store, SubmitKind};
+use crate::store::{Action, EditorAction, ExtensionAction, Store, SubmitKind};
 use crate::text::fuzzy::{self, PathMatcher};
 use crate::text::{clip, grapheme_width, str_width, truncate};
 use crate::theme::{Theme, Token, glyphs};
@@ -53,6 +53,9 @@ pub enum PopupKind {
     Argument,
     /// A path (a path argument, or Tab completion).
     Path,
+    /// Rows the host's shell completion made for a `!` line (`editor.completions`): the list closes with the next
+    /// change of the draft.
+    Shell,
 }
 
 /// What a row stands for (how it is drawn).
@@ -517,6 +520,10 @@ pub struct PopupState {
     /// The index is stale (or an `@` query missed): the loop dispatches `Action::RefreshFiles`; the store
     /// decides whether a build starts.
     refresh_wanted: bool,
+    /// The host answer (`store.extension.answer_seq`) this list last followed.
+    shell_seq: u64,
+    /// The editor `(revision, cursor)` a `Shell` list opened at.
+    shell_at: Option<(u64, usize)>,
 }
 
 /// `autocompleteMaxVisible`, clamped to 3..=20 as `Editor` does (the host default is 5).
@@ -587,6 +594,64 @@ impl PopupState {
         self.sync_with(store, status);
     }
 
+    /// Follows the host's completion answer: its rows open the list, an answer without rows falls back to the file
+    /// completion, and the list closes when the draft or the cursor moves. True while this decided the sync.
+    fn sync_shell(&mut self, store: &Store, status: IndexStatus, cursor: usize) -> bool {
+        let ext = &store.extension;
+        if ext.answer_seq != self.shell_seq {
+            self.shell_seq = ext.answer_seq;
+            let Some(list) = ext.list.as_ref() else {
+                return false;
+            };
+            self.dismissed = None;
+            if list.items.is_empty() {
+                let text = store.editor.text();
+                let line_start = text[..cursor].rfind('\n').map_or(0, |at| at + 1);
+                let before = &text[line_start..cursor];
+                match detect(
+                    before,
+                    line_start == 0,
+                    Mode::Force,
+                    &store.session.commands,
+                ) {
+                    Some(context) => self.apply(context, store, status, cursor, true),
+                    None => self.close(),
+                }
+                return true;
+            }
+            self.close();
+            self.kind = Some(PopupKind::Shell);
+            self.prefix.clone_from(&list.prefix);
+            self.trigger = cursor.saturating_sub(list.prefix.len());
+            self.items = list
+                .items
+                .iter()
+                .map(|item| PopupItem {
+                    value: item.insert.clone(),
+                    label: item.label.clone(),
+                    description: item.description.clone().unwrap_or_default(),
+                    kind: match item.kind.as_deref() {
+                        Some("directory") => ItemKind::Directory,
+                        Some("file") => ItemKind::File,
+                        _ => ItemKind::Plain,
+                    },
+                    matches: Vec::new(),
+                })
+                .collect();
+            self.selected = 0;
+            self.shell_at = Some((store.editor.rev, cursor));
+            return true;
+        }
+        if self.kind == Some(PopupKind::Shell) {
+            if self.shell_at == Some((store.editor.rev, cursor)) {
+                return true;
+            }
+            self.close();
+            self.shell_at = None;
+        }
+        false
+    }
+
     fn adopt_index(&mut self, store: &Store) {
         let ptr = Arc::as_ptr(&store.session.files) as usize;
         if ptr != self.store_index_ptr {
@@ -603,6 +668,9 @@ impl PopupState {
         let indexing = self.index.is_empty() && status.first_build;
         let text = store.editor.text();
         let cursor = char_floor(text, store.editor.buffer.cursor());
+        if self.sync_shell(store, status, cursor) {
+            return;
+        }
         let key = SyncKey {
             rev: store.editor.rev,
             cursor,
@@ -1292,6 +1360,12 @@ fn plain_chars(key: &KeyEvent) -> Option<char> {
     }
 }
 
+/// The draft starts with `!` and the cursor is on its first line: the host's shell completion applies.
+fn is_shell_line(store: &Store) -> bool {
+    let (text, cursor) = text_and_cursor(store);
+    text.trim_start().starts_with('!') && !text[..cursor].contains('\n')
+}
+
 /// Tab with no list: a command list inside a slash command, else a forced file list (one match inserts at once).
 fn tab_completion(view: &mut ViewState, store: &Store) -> KeyOutcome {
     let status = store.session.files_status.view(store.now);
@@ -1402,6 +1476,9 @@ pub fn handle_key(view: &mut ViewState, key: &KeyEvent, store: &Store) -> KeyOut
     if !view.popup.is_open() {
         if store.keymap.command(KeyContext::Editor, key) == Some(cmd::TAB) {
             view.popup.armed = false;
+            if store.extension.editor_complete && is_shell_line(store) {
+                return KeyOutcome::action(Action::Extension(ExtensionAction::Complete));
+            }
             return tab_completion(view, store);
         }
         return KeyOutcome::Pass;
@@ -2874,5 +2951,110 @@ mod tests {
             kind: ItemKind::File,
             matches: Vec::new(),
         }
+    }
+
+    fn host_frame(rig: &mut Rig, value: serde_json::Value) {
+        let frame = crate::protocol::decode_host_line(&value.to_string()).expect("decodes");
+        reduce(&mut rig.store, Action::Host(frame));
+        rig.view.popup.sync(&rig.store);
+    }
+
+    fn type_bang(rig: &mut Rig, text: &str) {
+        for ch in text.chars() {
+            rig.press(key(KeyCode::Char(ch)));
+        }
+    }
+
+    fn complete_id(rig: &mut Rig) -> String {
+        let KeyOutcome::Consumed(actions) =
+            handle_key(&mut rig.view, &key(KeyCode::Tab), &rig.store)
+        else {
+            panic!("tab passed");
+        };
+        let mut id = None;
+        for action in actions {
+            for effect in reduce(&mut rig.store, action) {
+                if let crate::store::Effect::Send(crate::protocol::ClientFrame::EditorComplete {
+                    id: sent,
+                    ..
+                }) = effect
+                {
+                    id = Some(sent);
+                }
+            }
+        }
+        id.expect("tab on a `!` line asks the host")
+    }
+
+    #[test]
+    fn tab_on_a_shell_line_asks_the_host_and_shows_its_rows() {
+        let mut rig = Rig::new(&["src/main.rs"]);
+        host_frame(
+            &mut rig,
+            serde_json::json!({ "type": "editor.watch", "change": false, "complete": true }),
+        );
+        type_bang(&mut rig, "!git s");
+        let id = complete_id(&mut rig);
+        assert!(!rig.view.popup.is_open(), "the list waits for the host");
+        host_frame(
+            &mut rig,
+            serde_json::json!({ "type": "editor.completions", "id": id, "prefix": "s",
+            "items": [{ "label": "status", "insert": "status", "description": "git status" },
+                      { "label": "stash", "insert": "stash" }] }),
+        );
+        assert_eq!(rig.view.popup.kind, Some(PopupKind::Shell));
+        assert_eq!(rig.view.popup.items.len(), 2);
+        rig.press(key(KeyCode::Down));
+        rig.press(key(KeyCode::Tab));
+        assert_eq!(rig.store.editor.text(), "!git stash");
+        assert!(!rig.view.popup.is_open());
+    }
+
+    #[test]
+    fn the_shell_list_closes_when_the_draft_changes() {
+        let mut rig = Rig::new(&[]);
+        host_frame(
+            &mut rig,
+            serde_json::json!({ "type": "editor.watch", "change": false, "complete": true }),
+        );
+        type_bang(&mut rig, "!ls ");
+        let id = complete_id(&mut rig);
+        host_frame(
+            &mut rig,
+            serde_json::json!({ "type": "editor.completions", "id": id, "prefix": "",
+            "items": [{ "label": "a", "insert": "a" }, { "label": "b", "insert": "b" }] }),
+        );
+        assert!(rig.view.popup.is_open());
+        rig.press(key(KeyCode::Char('z')));
+        assert!(!rig.view.popup.is_open());
+    }
+
+    #[test]
+    fn an_answer_without_rows_falls_back_to_the_file_list() {
+        let mut rig = Rig::new(&["src/main.rs", "src/lib.rs"]);
+        host_frame(
+            &mut rig,
+            serde_json::json!({ "type": "editor.watch", "change": false, "complete": true }),
+        );
+        type_bang(&mut rig, "!cat src/");
+        let id = complete_id(&mut rig);
+        host_frame(
+            &mut rig,
+            serde_json::json!({ "type": "editor.completions", "id": id, "prefix": "src/", "items": [] }),
+        );
+        assert!(rig.view.popup.is_open());
+        assert_ne!(rig.view.popup.kind, Some(PopupKind::Shell));
+    }
+
+    #[test]
+    fn without_a_host_provider_tab_on_a_shell_line_stays_local() {
+        let mut rig = Rig::new(&[]);
+        type_bang(&mut rig, "!ls ");
+        let KeyOutcome::Consumed(actions) =
+            handle_key(&mut rig.view, &key(KeyCode::Tab), &rig.store)
+        else {
+            panic!("tab passed");
+        };
+        assert!(!actions.iter().any(|a| matches!(a, Action::Extension(_))));
     }
 }

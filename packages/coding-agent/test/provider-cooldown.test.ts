@@ -14,15 +14,17 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { agentDbCooldownStore, type Cooldown, type CooldownStore } from "../src/core/model-runtime/cooldown-store.ts";
 import { cooldownStep } from "../src/core/model-runtime/cooldown-request.ts";
 import {
-	COOLDOWN_INITIAL_MS,
-	COOLDOWN_MAX_MS,
-	COOLDOWN_RETRY_AFTER_MAX_MS,
 	coolsDown,
 	nextCooldown,
 	ProviderCooldowns,
 	providerCooldowns,
 } from "../src/core/model-runtime/provider-cooldown.ts";
 import { type ModelRequestHost, streamSimpleChatModel } from "../src/core/model-runtime/requests.ts";
+
+/** The pauses the Rust `cooldown-record` decision uses: the first one, the cap of a doubling and of a provider's wait. */
+const COOLDOWN_INITIAL_MS = 2_000;
+const COOLDOWN_MAX_MS = 30_000;
+const COOLDOWN_RETRY_AFTER_MAX_MS = 60_000;
 
 afterEach(() => {
 	vi.useRealTimers();

@@ -1,3 +1,4 @@
+import { planModel, type ThinkingLevelFacts, type ThinkingLevelPlan } from "../model-planner.ts";
 import type { Api, Model, ModelThinkingLevel, ThinkingLevel } from "../types.ts";
 import { getCompat as getCompletionsCompat } from "../api/openai-completions/compat.ts";
 import { isAnthropicClaudeModel, supportsAdaptiveThinking } from "../api/bedrock-converse-stream/model-match.ts";
@@ -60,28 +61,34 @@ export function thinkingControl(model: Model<Api>): ThinkingControl {
 	}
 }
 
-const EXTENDED_THINKING_LEVELS: ModelThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
-
-function supportedLevels(model: Model<Api>, control: ThinkingControl): ModelThinkingLevel[] {
-	if (!model.reasoning) return ["off"];
-	if (control === "none" && !Object.keys(model.samplingParamsByThinkingLevel ?? {}).length) return [];
-
-	return EXTENDED_THINKING_LEVELS.filter((level) => {
-		const mapped = model.thinkingLevelMap?.[level];
-		if (mapped === null) return false;
-		if (level === "xhigh" || level === "max") return mapped !== undefined;
-		return true;
-	});
+/** The Rust `thinking-level` decision for a request to think at `level`. */
+function planLevel(model: Model<Api>, level: ThinkingLevel | ModelThinkingLevel): ThinkingLevelPlan {
+	return planModel("thinking-level", thinkingLevelFacts(model, level));
 }
 
 export function resolveModelThinking(model: Model<Api>) {
 	const control = thinkingControl(model);
-	const levels = supportedLevels(model, control);
+	const levels = planLevel(model, "off").supported;
 	return { control: levels.length ? control : ("managed" as const), levels, canDisable: levels.includes("off") };
 }
 
+/** The facts of the `thinking-level` decision (`crates/octocode-core-ai/src/policy/levels.rs`) for `level`. */
+export function thinkingLevelFacts(model: Model<Api>, level: ThinkingLevel | ModelThinkingLevel): ThinkingLevelFacts {
+	const noLevels = thinkingControl(model) === "none" && !Object.keys(model.samplingParamsByThinkingLevel ?? {}).length;
+	return {
+		reasoning: model.reasoning,
+		...(model.thinkingLevelMap ? { thinkingLevelMap: model.thinkingLevelMap } : {}),
+		...(noLevels ? { noLevels: true as const } : {}),
+		level,
+	};
+}
+
+/**
+ * The levels a model can be asked for: only `off` unless it reasons; none when its control takes no level; `xhigh` and
+ * `max` only when its `thinkingLevelMap` names them.
+ */
 export function getSupportedThinkingLevels<TApi extends Api>(model: Model<TApi>): ModelThinkingLevel[] {
-	return supportedLevels(model, thinkingControl(model));
+	return planLevel(model, "off").supported;
 }
 
 /**
@@ -94,17 +101,7 @@ export function clampThinkingLevel<TApi extends Api>(
 	model: Model<TApi>,
 	level: ModelThinkingLevel,
 ): ModelThinkingLevel {
-	const availableLevels = getSupportedThinkingLevels(model);
-	if (availableLevels.includes(level)) return level;
-
-	const requestedIndex = EXTENDED_THINKING_LEVELS.indexOf(level);
-	if (requestedIndex === -1) return availableLevels[0] ?? "off";
-
-	for (let i = requestedIndex - 1; i >= (level === "off" ? 0 : 1); i--) {
-		const candidate = EXTENDED_THINKING_LEVELS[i];
-		if (availableLevels.includes(candidate)) return candidate;
-	}
-	return availableLevels.find((candidate) => candidate !== "off") ?? availableLevels[0] ?? "off";
+	return planLevel(model, level).level;
 }
 
 /**
@@ -114,9 +111,7 @@ export function clampThinkingLevel<TApi extends Api>(
  * (every level `null`) has no effort to send: the result is undefined and the adapter sends no effort field.
  */
 export function effortLevel<TApi extends Api>(model: Model<TApi>, level: ThinkingLevel): ThinkingLevel | undefined {
-	if (model.thinkingLevelMap?.[level] !== null) return level;
-	const clamped = clampThinkingLevel(model, level);
-	return clamped === "off" ? undefined : clamped;
+	return planLevel(model, level).effort as ThinkingLevel | undefined;
 }
 
 /** The provider value the model's `thinkingLevelMap` gives the clamped level; undefined where the map is silent. */

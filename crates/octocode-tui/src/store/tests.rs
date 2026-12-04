@@ -1948,6 +1948,18 @@ fn a_returned_prompt_goes_ahead_of_the_draft() {
     assert_eq!(store.editor.text(), "/compact");
 }
 
+/// The host opens the client's own model picker (after a sign-in), searching for what it names.
+#[test]
+fn the_host_opens_the_model_picker_with_a_search() {
+    let (mut store, _) = store_with(vec![snapshot(json!([]), json!([]))]);
+    reduce(
+        &mut store,
+        ui_request(json!({ "id": "v1", "method": "open_view", "view": "model", "query": "acme/" })),
+    );
+    assert!(store.overlay.is_open(&OverlayKind::ModelPicker));
+    assert_eq!(store.overlay.data.model_query.as_deref(), Some("acme/"));
+}
+
 /// The colours the terminal's probes read go to the host in `hello` and again with each `terminal.appearance`, so the
 /// host's system theme is built from them.
 #[test]
@@ -2424,4 +2436,180 @@ fn a_renamed_session_replaces_its_listed_row() {
             .and_then(|row| row.name.as_deref()),
         Some("release notes")
     );
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Extension frames (WIRE.md §4.11)
+// ---------------------------------------------------------------------------------------------------------------
+
+fn sent_json(effects: &[Effect]) -> Vec<Value> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Send(frame) => Some(serde_json::to_value(frame).unwrap()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn type_text(store: &mut Store, text: &str) {
+    for ch in text.chars() {
+        reduce(store, Action::Editor(EditorAction::Insert(ch)));
+    }
+}
+
+#[test]
+fn a_panel_opens_a_layer_updates_its_rows_and_closes_on_the_host_frame() {
+    let mut store = Store::new();
+    reduce(
+        &mut store,
+        host(json!({ "type": "panel.open", "id": "p1", "title": "Gallery", "lines": ["one"] })),
+    );
+    let kind = OverlayKind::Panel {
+        panel_id: "p1".into(),
+    };
+    assert!(store.overlay.is_open(&kind));
+    reduce(
+        &mut store,
+        host(json!({ "type": "panel.lines", "id": "p1", "lines": ["a", "b"] })),
+    );
+    assert_eq!(store.extension.panel("p1").unwrap().lines, ["a", "b"]);
+    reduce(
+        &mut store,
+        host(json!({ "type": "panel.close", "id": "p1" })),
+    );
+    assert!(!store.overlay.is_open(&kind));
+    assert!(store.extension.panel("p1").is_none());
+}
+
+#[test]
+fn panel_size_is_sent_once_per_change() {
+    let mut store = Store::new();
+    reduce(
+        &mut store,
+        host(json!({ "type": "panel.open", "id": "p1", "lines": [] })),
+    );
+    let size = |width| ExtensionAction::PanelSize {
+        id: "p1".into(),
+        width,
+        height: 10,
+    };
+    let first = reduce(&mut store, Action::Extension(size(80)));
+    assert_eq!(
+        sent_json(&first),
+        [json!({ "type": "panel.size", "id": "p1", "width": 80, "height": 10 })]
+    );
+    assert!(reduce(&mut store, Action::Extension(size(80))).is_empty());
+    assert_eq!(
+        sent_json(&reduce(&mut store, Action::Extension(size(90)))).len(),
+        1
+    );
+}
+
+#[test]
+fn the_host_hears_the_draft_only_while_it_watches() {
+    let mut store = Store::new();
+    let silent = reduce(&mut store, Action::Editor(EditorAction::Insert('a')));
+    assert!(sent_json(&silent).is_empty());
+    reduce(
+        &mut store,
+        host(json!({ "type": "editor.watch", "change": true, "complete": false })),
+    );
+    let effects = reduce(&mut store, Action::Editor(EditorAction::Insert('é')));
+    assert_eq!(
+        sent_json(&effects),
+        [json!({ "type": "editor.change", "text": "aé", "cursor": 2 })]
+    );
+}
+
+fn completing(store: &mut Store, text: &str) -> String {
+    reduce(
+        store,
+        host(json!({ "type": "editor.watch", "change": false, "complete": true })),
+    );
+    type_text(store, text);
+    let effects = reduce(store, Action::Extension(ExtensionAction::Complete));
+    let frames = sent_json(&effects);
+    assert_eq!(frames[0]["type"], "editor.complete");
+    assert_eq!(frames[0]["text"], text);
+    frames[0]["id"].as_str().unwrap().to_string()
+}
+
+#[test]
+fn a_single_completion_inserts_at_once_and_several_wait_for_the_popup() {
+    let mut store = Store::new();
+    let id = completing(&mut store, "!git sta");
+    reduce(
+        &mut store,
+        host(
+            json!({ "type": "editor.completions", "id": id, "prefix": "sta",
+            "items": [{ "label": "status", "insert": "status " }] }),
+        ),
+    );
+    assert_eq!(store.editor.text(), "!git status ");
+    assert!(store.extension.list.is_none());
+
+    let mut store = Store::new();
+    let id = completing(&mut store, "!git s");
+    reduce(
+        &mut store,
+        host(
+            json!({ "type": "editor.completions", "id": id, "prefix": "s",
+            "items": [{ "label": "status", "insert": "status" }, { "label": "stash", "insert": "stash" }] }),
+        ),
+    );
+    assert_eq!(store.editor.text(), "!git s");
+    assert_eq!(store.extension.list.as_ref().unwrap().items.len(), 2);
+}
+
+#[test]
+fn an_answer_for_a_draft_that_changed_is_dropped() {
+    let mut store = Store::new();
+    let id = completing(&mut store, "!ls ");
+    type_text(&mut store, "x");
+    reduce(
+        &mut store,
+        host(
+            json!({ "type": "editor.completions", "id": id, "prefix": "",
+            "items": [{ "label": "a", "insert": "a" }] }),
+        ),
+    );
+    assert_eq!(store.editor.text(), "!ls x");
+    assert!(store.extension.list.is_none());
+}
+
+#[test]
+fn ghost_text_shows_only_the_untyped_rest_at_the_end_of_the_draft() {
+    let mut store = Store::new();
+    reduce(
+        &mut store,
+        host(json!({ "type": "editor.suggestion", "text": "!git status" })),
+    );
+    type_text(&mut store, "!git");
+    let ghost = |store: &Store| {
+        store
+            .extension
+            .ghost(store.editor.text(), store.editor.buffer.cursor())
+            .map(str::to_string)
+    };
+    assert_eq!(ghost(&store).as_deref(), Some(" status"));
+    reduce(&mut store, Action::Editor(EditorAction::Left));
+    assert_eq!(ghost(&store), None);
+    reduce(&mut store, host(json!({ "type": "editor.suggestion" })));
+    assert!(store.extension.suggestion.is_none());
+}
+
+#[test]
+fn next_word_takes_leading_space_and_stops_after_a_separator() {
+    use crate::store::extension::next_word;
+    assert_eq!(next_word(" status -s"), " status ");
+    assert_eq!(next_word("src/main.rs"), "src/");
+    assert_eq!(next_word("last"), "last");
+}
+
+#[test]
+fn a_malformed_extension_frame_is_a_decode_failure_not_a_silent_drop() {
+    let mut store = Store::new();
+    let effects = reduce(&mut store, host(json!({ "type": "panel.open", "id": 7 })));
+    assert!(!effects.is_empty() || !store.transcript.cells().is_empty());
 }

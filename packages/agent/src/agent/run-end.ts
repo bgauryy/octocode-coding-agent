@@ -1,5 +1,5 @@
 import type { Model } from "@octocodeai/octocode-ai";
-import { runFailureMessage } from "../agent-loop.ts";
+import { runFailureMessage } from "./run-failure.ts";
 import type { AgentEvent } from "../types.ts";
 
 /** One run of an `Agent`, from its start to idle. */

@@ -7,7 +7,7 @@ import { say } from "./shared/commands.ts";
 import { withDialog } from "./shared/locks.ts";
 import { limitsFor } from "./compaction/limits.ts";
 import { publishUserNotice } from "./shared/user-notice.ts";
-import { hardLimit } from "./subagents/budget.ts";
+import { planModel } from "@octocodeai/octocode-ai";
 
 /**
  * The main session's bounds on one run (a prompt until the agent stops) and on what the session spends. A run that a wake
@@ -25,12 +25,18 @@ import { hardLimit } from "./subagents/budget.ts";
  * spend limit is set.
  */
 
-/** The soft limit of a run nobody watches, when `limits.run.maxRequests` names none. With a user present: no limit. */
-export const UNATTENDED_MAX_REQUESTS = 300;
-
-/** The soft limit in force for this run; 0 is no limit. */
-export function runRequestLimit(configured: number | undefined, hasUI: boolean): number {
-	return configured ?? (hasUI ? 0 : UNATTENDED_MAX_REQUESTS);
+/**
+ * The run's budget after `requests` replies (the Rust `request-budget` decision): the soft limit in force (150 with a
+ * user present, 300 without, when `limits.run.maxRequests` names none; 0 is no limit), the hard limit, and whether the
+ * note or the stop is due past `granted`.
+ */
+export function runBudget(configured: number | undefined, hasUI: boolean, requests = 0, granted = 0) {
+	return planModel("request-budget", {
+		...(configured === undefined ? {} : { configured }),
+		attended: hasUI,
+		requests,
+		granted,
+	});
 }
 
 const dollars = (amount: number): string => amount.toFixed(2);
@@ -43,8 +49,8 @@ export function registerRunBudget(api: FeatureSetup, isSubagent: boolean): Gate 
 	let spent = 0;
 	let counted = 0;
 	const limits = (ctx: Pick<FeatureContext, "model">) => limitsFor(api, ctx.model);
-	const soft = (ctx: FeatureContext): number =>
-		isSubagent ? 0 : runRequestLimit(limits(ctx).run.maxRequests, ctx.hasUI);
+	const budget = (ctx: FeatureContext) =>
+		runBudget(isSubagent ? 0 : limits(ctx).run.maxRequests, ctx.hasUI, requests, granted);
 	const resetRun = () => {
 		requests = 0;
 		granted = 0;
@@ -89,13 +95,14 @@ export function registerRunBudget(api: FeatureSetup, isSubagent: boolean): Gate 
 				);
 			return undefined;
 		}
-		const limit = soft(ctx);
-		if (message.role !== "toolResult" || noted || limit <= 0 || requests < limit + granted) return undefined;
+		if (message.role !== "toolResult" || noted) return undefined;
+		const plan = budget(ctx);
+		if (!plan.note) return undefined;
 		noted = true;
 		const note = renderPrompt("notices/run-budget/note.md", {
 			requests,
-			soft: limit + granted,
-			hard: hardLimit(limit) + granted,
+			soft: plan.soft + granted,
+			hard: plan.hard + granted,
 		});
 		return { message: { ...message, content: [...message.content, { type: "text" as const, text: note }] } };
 	});
@@ -115,9 +122,10 @@ export function registerRunBudget(api: FeatureSetup, isSubagent: boolean): Gate 
 				reason: renderPrompt("notices/run-budget/spent.md", { spent: dollars(spent), max: dollars(max) }),
 			};
 		}
-		const limit = soft(ctx);
-		const hard = hardLimit(limit) + granted;
-		if (limit <= 0 || requests < hard) return undefined;
+		const plan = budget(ctx);
+		if (!plan.stop) return undefined;
+		const limit = plan.soft;
+		const hard = plan.hard + granted;
 		if (event.early) return { defer: true };
 		// Asked like every other dialog, one at a time; an abort closes it unanswered, which keeps the stop.
 		const signal = ctx.signal;

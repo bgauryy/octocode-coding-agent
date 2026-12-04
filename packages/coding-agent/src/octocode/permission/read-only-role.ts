@@ -1,21 +1,17 @@
+import { gateDecide } from "../../core/rust-core/gate-decide.ts";
+import type { GateAnswer } from "@octocodeai/octocode-contracts/gate-question";
 import { readOnlyRole } from "../shared/read-only-env.ts";
 import { memoryMutation } from "../shared/archive-operation.ts";
 import os from "node:os";
 import path from "node:path";
 import { AGENT_SCRATCH_ENV } from "@octocodeai/octocode-common/env";
 import { toolEffect } from "./tool-effects.ts";
-import { resolveToolPath, workspacePaths } from "../shared/home.ts";
+import { workspacePaths } from "../shared/home.ts";
 import { optionalString } from "../shared/util.ts";
 import { SHELL_TOOLS } from "./shell.ts";
-import { readOnlyCommand } from "./shell/read-only.ts";
 import { joiningCd } from "./bash-cwd.ts";
-import { shellMutation, shellParserReady } from "./shell/mutation.ts";
-import { roleExecChange } from "./shell/role-exec.ts";
-import { canonicalPath } from "@octocodeai/octocode-common/canonical-path";
-import { isWithin } from "@octocodeai/octocode-common/paths";
 import { workspaceRoot } from "../../utils/git-repository.ts";
-import { shellPath } from "./file-access.ts";
-import { loadedFromAgentDir } from "./later-session-loaded.ts";
+import { agentDirStateFacts } from "./later-session-loaded.ts";
 import { AGENT_FOLDERS } from "../../storage/agent-layout.ts";
 import { browserEscalations } from "./browser-escalation.ts";
 import { browserMcpTool } from "@octocodeai/octocode-common/browser-mcp";
@@ -41,47 +37,92 @@ import { mcpCallChange } from "./mcp-reads.ts";
 
 export { readOnlyRole };
 
-/**
- * Whether a read-only child may write `target` (canonical): its scratch folder, `.octocode/agent/temp/`, the workspace's
- * throwaway folder `.octocode/agent/tmp/` (`agentTmpDir`, which retention expires), a topic's `.octocode/agent/<topic>/tmp/`,
- * or a Markdown doc under `.octocode/agent/` outside its state, checkouts and `MEMORY.md`.
- */
-export function mayWrite(target: string, cwd: string, env: NodeJS.ProcessEnv): boolean {
-	const scratch = env[AGENT_SCRATCH_ENV];
-	if (scratch && canonicalPath(scratch) === scratch && isWithin(target, scratch)) return true;
+/** The facts of where a read-only role may write: its scratch folder, the workspace's `.octocode/agent/` folders and the names that are state. */
+function writableFacts(cwd: string, env: NodeJS.ProcessEnv) {
 	const { agent, temp } = workspacePaths(cwd);
-	if (canonicalPath(temp) === temp && isWithin(target, temp))
-		return !isWithin(target.toLowerCase(), path.join(temp, "sessions").toLowerCase());
-	if (canonicalPath(agent) !== agent || !isWithin(target, agent)) return false;
-	const [entry = "", second] = path.relative(canonicalPath(agent), target).split(path.sep);
-	if (loadedFromAgentDir(entry)) return false;
-	// Throwaway files go in `.octocode/agent/tmp/`; a skill keeps its run scratch (ledgers, probes) in `.octocode/agent/<topic>/tmp/`.
-	if (entry.toLowerCase() === AGENT_FOLDERS.tmp || second?.toLowerCase() === AGENT_FOLDERS.tmp) return true;
-	return target.toLowerCase().endsWith(".md");
+	const state = agentDirStateFacts();
+	const scratch = env[AGENT_SCRATCH_ENV];
+	return {
+		cwd,
+		home: os.homedir(),
+		...(scratch ? { scratch } : {}),
+		agentDir: agent,
+		tempDir: temp,
+		tmpFolder: AGENT_FOLDERS.tmp,
+		sessionsFolder: "sessions",
+		agentStateNames: state.names,
+		agentStatePrefix: state.prefix,
+	};
 }
 
 /**
- * Whether a read-only child may create the directory `target` (canonical) with `mkdir`: one it may write, or one it may
- * write a Markdown doc into, which the `file` tool would create anyway. No new authority: the folder's contents stay
- * under `mayWrite`.
+ * Whether a read-only child may write `target` (canonical): its scratch folder, `.octocode/agent/temp/`, the workspace's
+ * throwaway folder `.octocode/agent/tmp/` (`agentTmpDir`, which retention expires), a topic's `.octocode/agent/<topic>/tmp/`,
+ * or a Markdown doc under `.octocode/agent/` outside its state, checkouts and `MEMORY.md`. Rust decides (`role-file-write`):
+ * the desktop server's screenshot check asks it too.
  */
-const mayCreateDirectory = (target: string, cwd: string, env: NodeJS.ProcessEnv): boolean =>
-	mayWrite(target, cwd, env) || mayWrite(path.join(target, "notes.md"), cwd, env);
-
-/**
- * Whether a write lands in the home folder: its dotfiles and tool settings run in later sessions (`~/.zshrc`,
- * `~/.claude/settings.json`), which is the same reach as a hook in the repository. The temporary folder stays writable
- * even where it lives under home (`TMPDIR=~/tmp`).
- */
-const underHome = (target: string): boolean =>
-	isWithin(target, canonicalPath(os.homedir())) && !isWithin(target, canonicalPath(os.tmpdir()));
-
-/** Where a read-only child may write outside the workspace and home: the temporary folders and devices (`/dev/null`). */
-const throwawayOutside = (target: string): boolean =>
-	[os.tmpdir(), "/tmp", "/var/tmp", "/dev"].some((dir) => isWithin(target, canonicalPath(dir)));
+export function mayWrite(target: string, cwd: string, env: NodeJS.ProcessEnv): boolean {
+	const answer = gateDecide({
+		family: "role-file-write",
+		tool: "file",
+		facts: { ...writableFacts(cwd, env), changes: [{ path: target }] },
+	});
+	return answer.decision === "allow";
+}
 
 const refusal = (what: string): string =>
 	`${what} is refused: this is a read-only role. Investigate and report; write only your scratch folder, \`.octocode/agent/temp/\`, \`.octocode/agent/tmp/\`, a topic's \`.octocode/agent/<topic>/tmp/\` or a Markdown doc under \`.octocode/agent/\` (not its state, \`worktrees/\` or \`MEMORY.md\`). The file tool creates missing folders.`;
+
+/** The sentence for a shell command Rust refuses a read-only role (`role.shell`: `kind`, the `subject` it names, and whether a `cd` joined by `;` may have left a write elsewhere). */
+function shellRefusalText(
+	answer: GateAnswer,
+	event: { toolName: string },
+	input: Record<string, unknown>,
+	command: string,
+	cwd: string,
+	env: NodeJS.ProcessEnv,
+): string {
+	const subject = answer.params?.subject ?? "";
+	switch (answer.params?.kind) {
+		case "powershell":
+			return refusal("This PowerShell command (its effects cannot be parsed)");
+		case "exec":
+			return refusal(`\`${subject}\``);
+		case "write": {
+			const joined = answer.params?.unjoined === "true" ? joiningCd(command) : undefined;
+			// Offer the rewrite only when the guard accepts it as written.
+			const accepted =
+				joined !== undefined &&
+				joined !== command &&
+				readOnlyRoleRefusal({ toolName: event.toolName, input: { ...input, command: joined } }, cwd, env) === undefined;
+			const hint =
+				joined === undefined
+					? ""
+					: " (a `cd` joined by `;` or a newline may have failed, leaving it here: join it with `&&`)";
+			return refusal(`Changing ${subject} from the shell${hint}`) + (accepted ? ` Run exactly: ${joined}` : "");
+		}
+		case "opaque":
+			return refusal(
+				`\`${subject}\` (${subject === "octocode" ? "it starts a session of its own, without this role's limits; " : ""}an opaque command: it changes files or repository state without naming a path, so its effect cannot be checked; use the declared read tools, or give your coordinator the exact command and mark what it would settle as unverified)`,
+			);
+		case "git":
+			return refusal(
+				`\`${subject}\` (this role's git is status, log, diff, show, blame, grep, ls-files, ls-tree, rev-parse, rev-list, describe, shortlog, cat-file and show-ref, and branch, tag, remote, stash, worktree and notes when they only list; without \`-c\`, \`--git-dir\` or \`--work-tree\`)`,
+			);
+		case "after-cd":
+			return refusal(
+				"A write to a relative path after a `cd` the guard cannot follow (it follows only `cd /abs/dir` or `cd ./dir` joined by `&&`: not a bare name, `..`, a variable, `cd -`, `||` or a loop); write with absolute paths or use `cd /absolute/dir && …`",
+			);
+		case "swap":
+			return refusal(`A command that may run a program it does not name: ${subject}`);
+		case "uncertain":
+			return refusal(
+				`A shell write whose target the guard cannot resolve${subject ? `: ${subject}` : ""}; spell the path out`,
+			);
+		default:
+			return refusal(`An awk call outside the allowlist this role reads (${subject}); read with \`rg\` or \`jq\``);
+	}
+}
 
 /** The refusal for a call a read-only child must not make, or undefined when it may (or this is not a read-only child). */
 export function readOnlyRoleRefusal(
@@ -111,73 +152,34 @@ export function readOnlyRoleRefusal(
 	if (declared?.kind === "write") {
 		const changes = declared.changes?.(input);
 		if (changes === undefined) return refusal("A change that names no readable path");
-		const outside = changes.find((change) => !mayWrite(canonicalPath(resolveToolPath(cwd, change.path)), cwd, env));
-		return outside === undefined ? undefined : refusal(`Changing ${outside.path}`);
+		// Rust resolves each path as the tool does (`resolveToolPath`, symlinks followed) and decides where the role may write.
+		const answer = gateDecide({
+			family: "role-file-write",
+			tool: event.toolName,
+			facts: { ...writableFacts(cwd, env), changes: changes.map((change) => ({ path: change.path })) },
+		});
+		return answer.decision === "allow" ? undefined : refusal(`Changing ${answer.params?.subject ?? ""}`);
 	}
 	// A tool that runs programs the guard cannot parse, or changes things no argument names, is refused here.
 	if ((declared?.kind === "opaque" || declared?.kind === "exec") && !SHELL_TOOLS.has(event.toolName))
 		return refusal(`${event.toolName} (a tool whose effect cannot be checked)`);
 	if (!SHELL_TOOLS.has(event.toolName)) return undefined;
 	const command = optionalString(input.command) ?? "";
-	if (input.type === "powershell")
-		return readOnlyCommand(command, "powershell")
-			? undefined
-			: refusal("This PowerShell command (its effects cannot be parsed)");
-	const exec = roleExecChange(command);
-	if (exec !== undefined) return refusal(`\`${exec}\``);
-	const effect = shellMutation(command);
-	const root = workspaceRoot(cwd) ?? path.resolve(cwd);
-	const directories = new Set(effect.directories);
-	// A database `sqlite3` opens for writing is a write too.
-	const changed = [...effect.writes, ...effect.databases].find((file) => {
-		const target = canonicalPath(shellPath(cwd, file));
-		// Outside the workspace and home only the temporary folders are throwaway: a sibling repository is someone's work.
-		if (!isWithin(target, canonicalPath(root)) && !underHome(target)) return !throwawayOutside(target);
-		return directories.has(file) ? !mayCreateDirectory(target, cwd, env) : !mayWrite(target, cwd, env);
+	// Rust reads the command: where it writes against where the role may, what its options run, what no path names, which git
+	// call it is, and whether every target can be placed. The sentence is rendered here from the answer.
+	const answer = gateDecide({
+		family: "role-shell",
+		tool: event.toolName,
+		input: { command, ...(input.type === "powershell" ? { type: "powershell" } : {}) },
+		facts: {
+			...writableFacts(cwd, env),
+			root: workspaceRoot(cwd) ?? path.resolve(cwd),
+			osTmp: os.tmpdir(),
+			throwaway: [os.tmpdir(), "/tmp", "/var/tmp", "/dev"],
+			// The shell parse reads the environment the command will run in: this process's.
+			envNames: Object.keys(process.env),
+			cdPath: Boolean(process.env.CDPATH),
+		},
 	});
-	if (changed !== undefined) {
-		const joined = effect.afterUnjoinedCd && !path.isAbsolute(changed) ? joiningCd(command) : undefined;
-		// Offer the rewrite only when the guard accepts it as written.
-		const accepted =
-			joined !== undefined &&
-			joined !== command &&
-			readOnlyRoleRefusal({ toolName: event.toolName, input: { ...input, command: joined } }, cwd, env) === undefined;
-		const hint =
-			joined === undefined
-				? ""
-				: " (a `cd` joined by `;` or a newline may have failed, leaving it here: join it with `&&`)";
-		return refusal(`Changing ${changed} from the shell${hint}`) + (accepted ? ` Run exactly: ${joined}` : "");
-	}
-	if (effect.opaque.length > 0)
-		return refusal(
-			`\`${effect.opaque[0]}\` (${effect.opaque[0] === "octocode" ? "it starts a session of its own, without this role's limits; " : ""}an opaque command: it changes files or repository state without naming a path, so its effect cannot be checked; use the declared read tools, or give your coordinator the exact command and mark what it would settle as unverified)`,
-		);
-	if (effect.unread.length > 0)
-		return refusal(
-			`\`${effect.unread[0]}\` (this role's git is status, log, diff, show, blame, grep, ls-files, ls-tree, rev-parse, rev-list, describe, shortlog, cat-file and show-ref, and branch, tag, remote, stash, worktree and notes when they only list; without \`-c\`, \`--git-dir\` or \`--work-tree\`)`,
-		);
-	if (effect.afterDirectoryChange)
-		return refusal(
-			"A write to a relative path after a `cd` the guard cannot follow (it follows only `cd /abs/dir` or `cd ./dir` joined by `&&`: not a bare name, `..`, a variable, `cd -`, `||` or a loop); write with absolute paths or use `cd /absolute/dir && …`",
-		);
-	if (effect.programSwap) return refusal(`A command that may run a program it does not name: ${effect.programSwap}`);
-	if (effect.uncertain)
-		return refusal(
-			`A shell write whose target the guard cannot resolve${effect.uncertainBecause ? `: ${effect.uncertainBecause}` : ""}; spell the path out`,
-		);
-	if (effect.awkUnread)
-		return refusal(
-			`An awk call outside the allowlist this role reads (${effect.awkUnread}); read with \`rg\` or \`jq\``,
-		);
-	return undefined;
-}
-
-/** Ensures the bash AST parser is initialized for shell calls before checking `readOnlyRoleRefusal`. */
-export async function readOnlyRoleRefusalAsync(
-	event: { toolName: string; input: unknown },
-	cwd: string,
-	env: NodeJS.ProcessEnv = process.env,
-): Promise<string | undefined> {
-	if (readOnlyRole(env) && SHELL_TOOLS.has(event.toolName)) await shellParserReady();
-	return readOnlyRoleRefusal(event, cwd, env);
+	return answer.decision === "allow" ? undefined : shellRefusalText(answer, event, input, command, cwd, env);
 }

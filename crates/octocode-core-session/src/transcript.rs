@@ -499,7 +499,7 @@ impl SessionWriter {
     pub fn append_entry(&mut self, entry: &SessionEntry) -> Result<String, String> {
         let raw_val = serde_json::to_value(entry)
             .map_err(|err| format!("Failed converting entry to JSON: {err}"))?;
-        let (_, line) = self.codec.encode_record_line(&raw_val)?;
+        let line = self.codec.encode_record_line(&raw_val)?;
         let id = entry.id().to_owned();
         if matches!(entry, SessionEntry::Message { .. }) {
             self.message_count = self.message_count.saturating_add(1);

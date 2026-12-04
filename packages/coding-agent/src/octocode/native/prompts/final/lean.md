@@ -91,7 +91,7 @@ Schema: `{"type":"object","properties":{"reason":{"type":"string"},"url":{"type"
 ### coordinate
 
 ```text
-List teammates and reserve files (blocks conflicting edits and parsed bash writes; scripts/editors ignore). All git worktrees share a team (`· worktree <dir>`); locks, `changes`, scratch are per worktree. Also accepted: since, limit; a rejected call returns their schema.
+List teammates and reserve files (blocks conflicting edits and parsed bash writes; while a peer holds a lock, script runs are refused). All git worktrees share a team (`· worktree <dir>`); locks, `changes`, scratch are per worktree. Also accepted: since, limit; a rejected call returns their schema.
 ```
 
 Schema: `{"type":"object","required":["action","reason"],"properties":{"reason":{"type":"string","description":"lock: what you will change"},"action":{"type":"string","enum":["list","lock","unlock","changes"],"description":"list: team/locks; lock: reserve; unlock: release (none: all); changes: recent edits"},"paths":{"type":"array","items":{"type":"string"},"description":"lock/unlock: files or \"dir/\"; changes: only under these"}}}`

@@ -375,7 +375,8 @@ describe("AgentSession retry and event characterization", () => {
 	});
 
 	it("emits agent_end for aborted runs and persists the aborted assistant message", async () => {
-		const harness = await createHarness();
+		// The reply streams at a pace, so the abort lands while it is still arriving (a runtime delivers events across threads).
+		const harness = await createHarness({ tokensPerSecond: 200 });
 		harnesses.push(harness);
 		harness.setResponses([fauxAssistantMessage("x".repeat(20_000))]);
 

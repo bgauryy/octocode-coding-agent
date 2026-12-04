@@ -27,7 +27,7 @@ export interface BrowserMcpScript {
 }
 
 /**
- * What a browser MCP call hands the browser, from every place the package (`@octocodeai/octocode-chrome-devtools`)
+ * What a browser MCP call hands the browser, from every place the package (`@octocodeai/octocode-browser-tools`)
  * reads it: raw CDP commands (the `cdp` tool, plan `cdp` steps), page actions (plan `act` steps), page scripts (plan
  * `evaluate` steps and a flow's `trigger` parameter, which a built-in flow runs as an `evaluate` step) and launch
  * fields (`open`'s `launch`, `attach`). Plans reach the package through `run` and through `flow` (`save` takes one).

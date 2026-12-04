@@ -1,16 +1,12 @@
-import type { Api, Model, Usage } from "@octocodeai/octocode-ai";
-import type { HostCall, HostCancel, HostChunk, HostReply } from "@octocodeai/octocode-contracts/host-ports";
-import type { HostPortRegistry } from "../../../core/rust-core/host-ports.ts";
-import type {
-	RustModelEndpointConfig,
-	RustTokenUsage,
-	RustToolDeclaration,
-} from "../../../core/rust-core/napi-bridge.ts";
-import { emptyUsage } from "../../shared/util.ts";
+import type { Api, Model } from "@octocodeai/octocode-ai";
+import type { HostCall, HostCancel } from "@octocodeai/octocode-contracts/host-ports";
+import type { SharedRuntime } from "../../../core/rust-core/shared-runtime.ts";
+import type { RustCacheFacts, RustModelEndpointConfig, RustTokenUsage } from "../../../core/rust-core/napi-bridge.ts";
 import type { SubagentOutcome } from "../process/outcome.ts";
 import type { RunHostParent } from "../run-host/session.ts";
 import type { ChildRun } from "../process/run-phase.ts";
-import type { RunCapabilityLease } from "./run-lease.ts";
+
+export type { RustCacheFacts };
 
 /** Waits `ms` between two starts; a stop (`signal`) must end the wait at once. */
 export type StartupPause = (ms: number, signal: AbortSignal | undefined) => Promise<void>;
@@ -22,20 +18,10 @@ export interface SubagentExecutor {
 	readonly kind: ConcreteSubagentEngine;
 	available?(): boolean;
 	execute(run: ChildRun, wait?: StartupPause): Promise<SubagentOutcome>;
+	/** The cache ledger entry of agent `agentId`'s live run, when the executor keeps one. */
+	cacheFacts?(agentId: string): RustCacheFacts | undefined;
 	close?(): Promise<void> | void;
 }
-
-/** Commands TS sends the pool; mirror `PoolCommand` in `crates/octocode-core-contracts/src/rpc.rs`. */
-export type PoolCommandFrame =
-	| { readonly type: "start_run"; readonly run: RustStartRunRequest }
-	| { readonly type: "cancel_run"; readonly runId: string; readonly userStop?: boolean }
-	/** Queues a message for the run's next request; ignored for a run that is unknown or settled. */
-	| { readonly type: "steer"; readonly runId: string; readonly content: string }
-	/** Queues a message that starts another turn once the run would otherwise settle. */
-	| { readonly type: "follow_up"; readonly runId: string; readonly content: string }
-	/** The host channel's answers to a `host_call`; shapes come from `packages/contracts/src/host-ports.ts`. */
-	| HostChunk
-	| HostReply;
 
 export type PoolEventFrame =
 	| { readonly type: "pong"; readonly id: string; readonly activeRuns: number }
@@ -60,7 +46,20 @@ export type PoolEventFrame =
 			readonly exposed: boolean;
 			readonly cancelled: boolean;
 			readonly sessionFile?: string;
+			/** The run's cache ledger entry, when it made a request or continued an earlier one. */
+			readonly cache?: RustCacheFacts;
 	  };
+
+/** Mirrors `CacheState` in `rpc.rs`: the runtime's rule applied to `RustCacheFacts` at one time. */
+export interface RustCacheState {
+	readonly state: "warm" | "cold" | "unknown";
+	/** When a warm cache turns cold (epoch ms); only when warm. */
+	readonly warmUntilMs?: number;
+	readonly remainingMs?: number;
+	/** Prompt tokens of the last request: the prefix a follow-up reads warm or rewrites cold. */
+	readonly cachedPrefixTokens: number;
+	readonly coldCause?: "expired" | "no_cache_activity" | "model_changed" | "key_changed" | "compacted";
+}
 
 /** Waits for a leader's cache entry: `ttlMs` is how long the entry it writes lives, `maxWaitMs` how long a follower waits for it. */
 export interface RustPrefixStagger {
@@ -73,91 +72,33 @@ export interface RustPrefixStagger {
  * replaced by the loop with the tool name and the turn's stop reason.
  */
 export interface RustLoopTexts {
-	/** Appended as a user note when two requests remain. */
-	readonly budgetWrapUp?: string;
 	/** The error result of a tool call cut off by the output limit. */
 	readonly truncatedTurn?: string;
 	/** The error result of a call to a tool the run does not have. */
 	readonly unknownTool?: string;
 }
 
-/**
- * A tool declaration of a start request. `runner` says who runs the tool: `"host"` is run by the host through the
- * `tool.execute` port, behind the host's own permission pipeline, so the runtime runs no gate and no native tool of
- * that name for it. `runner` is not part of the declaration a model sees.
- */
-interface RustRunToolDeclaration extends RustToolDeclaration {
-	readonly runner?: "host" | "native";
-}
-
-/** What a hosted run needs besides its run host's prompt and tools: the request limit, compaction point, stagger and texts. */
-export interface HostedRunInputs {
-	/** Names the provider, the model and the cache settings; the run host sends the requests, so its url is never requested. */
+/** What the runtime needs to know about a child's runs besides what its session builds: the endpoint naming its model, the stagger, the cache clock and the loop texts. */
+export interface ChildRunInputs {
+	/** Names the provider, the model and the cache settings; the child's session sends the requests, so its url is never requested. */
 	readonly endpoint: RustModelEndpointConfig;
-	/** The request count at which the run stops; 0 turns the stop off. */
-	readonly maxRequests: number;
-	/** Context size at which the loop compacts; absent: the loop never compacts. */
-	readonly autoCompactTokens?: number;
 	/** Present only for a run that waits for its siblings' cache entry; absent: the loop never waits. */
 	readonly prefixStagger?: RustPrefixStagger;
-	readonly texts?: RustLoopTexts;
-}
-
-/** One message of `initialMessages`: any role, carried by the runtime as written. */
-export interface RustInitialMessage {
-	readonly role: string;
-	readonly [field: string]: unknown;
-}
-
-/** The `start_run` payload: mirrors `StartRunRequest` in `crates/octocode-core-contracts/src/rpc.rs`. */
-export interface RustStartRunRequest {
-	readonly runId: string;
-	readonly lease: RunCapabilityLease;
-	/** The prompt assembled for the child's tool set; the runtime refuses an empty one. */
-	readonly systemPrompt: string;
-	/** The session's earlier messages in the shape the session file holds them, then the new task (a user message) last. */
-	readonly initialMessages: readonly RustInitialMessage[];
-	/** How many leading `initialMessages` the session file already holds; the runtime writes the rest. Absent: all but the last. */
-	readonly historyMessages?: number;
-	/** The child's tools; the runtime refuses a request with none. */
-	readonly tools: readonly RustRunToolDeclaration[];
-	readonly endpoint: RustModelEndpointConfig;
-	/** The host's `model.stream` port sends every model request. */
-	readonly modelTransport: "host";
-	/** The model of a `model.stream` call, as the host's registry names it. */
-	readonly hostModel: { readonly provider: string; readonly id: string; readonly api: string };
-	/** The thinking level of a `model.stream` call; absent: the model's default. */
-	readonly thinking?: string;
-	readonly maxRequests: number;
-	readonly sessionDir?: string;
-	readonly sessionId?: string;
-	readonly goal?: string;
-	readonly autoCompactTokens?: number;
-	readonly prefixStagger?: RustPrefixStagger;
+	/** Lifetime of the history entry the run's requests write (the cache ledger's clock); absent: unknown. */
+	readonly cacheLifetimeMs?: number;
 	readonly texts?: RustLoopTexts;
 }
 
 export interface RustPoolExecutorOptions {
 	readonly env?: NodeJS.ProcessEnv;
-	readonly maxConcurrency?: number;
-	readonly shellConcurrency?: number;
-	/** Resolves a run's limits for the model its run host's session chose; absent: the defaults of `hostedRunInputs`. */
-	readonly runInputs?: (run: ChildRun, model: Model<Api>) => HostedRunInputs;
-	/** The parent session a run host takes its environment and resources from. */
+	/** How many runs may run at once, read when the runtime's pool starts; absent: `DEFAULT_MAX_POOL_SUBAGENTS`. */
+	readonly maxConcurrency?: number | (() => number);
+	/** How many shell commands the runtime's own tools may run at once, read with `maxConcurrency`; absent: the same number. */
+	readonly shellConcurrency?: number | (() => number);
+	/** Resolves a run's limits for the model its child session chose; absent: the defaults of `childRunInputs`. */
+	readonly runInputs?: (run: ChildRun, model: Model<Api>) => ChildRunInputs;
+	/** The parent session a child's session takes its environment and resources from. */
 	readonly runHostParent: (run: ChildRun) => Promise<RunHostParent> | RunHostParent;
-	/** Where `host_call` frames are served; a registry of this pool's own when absent. */
-	readonly hostPorts?: HostPortRegistry;
-}
-
-/** Token counts from the runtime; its cost, when the run is hosted, is what the host's replies billed (the runtime counts tokens only). */
-export function toUsage(raw: RustTokenUsage | undefined, cost?: Usage["cost"]): Usage {
-	if (!raw) return { ...emptyUsage(), ...(cost ? { cost } : {}) };
-	return {
-		input: raw.input,
-		output: raw.output,
-		cacheRead: raw.cacheRead,
-		cacheWrite: raw.cacheWrite,
-		totalTokens: raw.totalTokens,
-		cost: cost ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-	};
+	/** The runtime this pool starts its runs in; absent: one of its own (it shuts down when the pool closes). */
+	readonly runtime?: SharedRuntime;
 }

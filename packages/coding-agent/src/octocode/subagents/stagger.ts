@@ -1,4 +1,10 @@
-import { type Api, type Model, resolveModelCapabilities, type SimpleStreamOptions } from "@octocodeai/octocode-ai";
+import {
+	type Api,
+	type Model,
+	planModel,
+	resolveModelCapabilities,
+	type SimpleStreamOptions,
+} from "@octocodeai/octocode-ai";
 import { resolveCacheRetention } from "@octocodeai/octocode-ai/utils/cache-policy";
 
 /**
@@ -75,22 +81,22 @@ function waitFor(
 }
 
 /**
- * Whether siblings that wait for the first child's cache entry pay less than siblings that each write it: the model's
- * prices make a cache read cheaper than the request that writes the entry (its cache-write price, else its input price),
- * the request may hit a cache (`cacheRetention` is not `none`) and the provider has a cache at all. A model whose cache
- * prices are unknown (absent or both zero) gets no wait: it would cost time and save nothing that can be shown.
+ * Whether siblings that wait for the first child's cache entry pay less than siblings that each write it: the Rust
+ * `stagger-pays` decision (`crates/octocode-core-ai/src/policy/cooldown.rs`) from the model's prices and whether the
+ * request may hit a cache (`cacheRetention` is not `none` and the provider has a cache at all).
  */
 export function staggerPays(model: Model<Api>, options: SimpleStreamOptions | undefined): boolean {
 	// A model entry without prices (a hand-written one) is unknown: no wait.
 	const cost: Partial<Model<Api>["cost"]> | undefined = model.cost;
-	const input = cost?.input ?? 0;
-	const cacheRead = cost?.cacheRead ?? 0;
-	const cacheWrite = cost?.cacheWrite ?? 0;
-	if (!(cacheRead > 0 || cacheWrite > 0)) return false;
-	const writing = cacheWrite > 0 ? cacheWrite : input;
-	if (!(cacheRead < writing)) return false;
-	if (resolveCacheRetention(options?.cacheRetention, options?.env) === "none") return false;
-	return resolveModelCapabilities(model, options?.env).cache.mechanism !== "none";
+	const cacheable =
+		resolveCacheRetention(options?.cacheRetention, options?.env) !== "none" &&
+		resolveModelCapabilities(model, options?.env).cache.mechanism !== "none";
+	return planModel("stagger-pays", {
+		input: cost?.input ?? 0,
+		cacheRead: cost?.cacheRead ?? 0,
+		cacheWrite: cost?.cacheWrite ?? 0,
+		cacheable,
+	}).pays;
 }
 
 export class PrefixStagger {

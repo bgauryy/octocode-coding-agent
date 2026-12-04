@@ -7,12 +7,12 @@
 
 use std::time::Instant;
 
-use ratatui::crossterm::event::KeyEvent;
+use ratatui::crossterm::event::{KeyEvent, KeyEventKind};
 
-use crate::protocol::{InvokeOp, OpenTarget, RpcCommand, UiRequest};
+use crate::protocol::{ClientFrame, InvokeOp, OpenTarget, RpcCommand, UiRequest};
 use crate::store::{
-    Action, EditorAction, Outgoing, OverlayAction, OverlayEntry, OverlayKind, Store, SubmitKind,
-    TranscriptAction,
+    Action, EditorAction, ExtensionAction, Outgoing, OverlayAction, OverlayEntry, OverlayKind,
+    Store, SubmitKind, TranscriptAction,
 };
 
 use super::ViewState;
@@ -92,8 +92,28 @@ fn consumed(outcome: KeyOutcome) -> Option<Vec<Action>> {
     }
 }
 
-/// Routes a key through the stack.
+/// Routes a key through the stack. While the host has a terminal input listener (`input.watch`) it hears every key
+/// press too (`onTerminalInput`); it cannot consume one.
 pub fn route_key(view: &mut ViewState, key: &KeyEvent, store: &Store, now: Instant) -> Vec<Action> {
+    let mut actions = route_key_to_layers(view, key, store, now);
+    if store.extension.input_watch
+        && key.kind != KeyEventKind::Release
+        && let Some(data) = crate::terminal::encode::encode_key(key)
+    {
+        actions.insert(
+            0,
+            Action::Extension(ExtensionAction::Send(ClientFrame::InputKey { data })),
+        );
+    }
+    actions
+}
+
+fn route_key_to_layers(
+    view: &mut ViewState,
+    key: &KeyEvent,
+    store: &Store,
+    now: Instant,
+) -> Vec<Action> {
     // Tool output behind a question or approval can be opened while it waits (`dialog-selector.ts:345`).
     if store.keymap.command(KeyContext::Global, key) == Some(cmd::TOOLS_EXPAND)
         && top_is_choice_dialog(store)

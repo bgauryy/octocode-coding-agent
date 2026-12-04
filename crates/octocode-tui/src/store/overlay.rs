@@ -42,6 +42,8 @@ pub enum OverlayKind {
     Commands { query: Option<String> },
     /// `/links`: the links drawn in the transcript, newest first.
     Links,
+    /// A panel the host renders (`panel.open`), by panel id.
+    Panel { panel_id: String },
 }
 
 /// The editor `$EDITOR` returned for a dialog's `ctrl+g`: the dialog follows `seq` to take each result once.
@@ -263,6 +265,10 @@ pub fn reduce(store: &mut Store, action: OverlayAction) -> Vec<Effect> {
                 }
                 // A message held for editing goes back to the queue when its list closes by any route.
                 Some(OverlayKind::QueueList) => super::status::release_orphaned_hold(store),
+                Some(OverlayKind::Panel { panel_id }) => {
+                    store.extension.panels.retain(|panel| panel.id != panel_id);
+                    Vec::new()
+                }
                 _ => Vec::new(),
             }
         }

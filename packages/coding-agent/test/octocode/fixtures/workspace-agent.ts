@@ -1,6 +1,6 @@
 import { fixtureBacklog } from "../backlog-fixture.ts";
 import path from "node:path";
-import { Agent } from "@octocodeai/octocode-agent-core";
+import { Agent } from "../../helpers/runtime-agent.ts";
 import { createAssistantMessageEventStream, type AssistantMessage } from "@octocodeai/octocode-ai/compat";
 import { getBuiltinModel } from "@octocodeai/octocode-ai/providers/all";
 import { AgentSession, type AgentSessionEvent } from "../../../src/core/agent-session.ts";

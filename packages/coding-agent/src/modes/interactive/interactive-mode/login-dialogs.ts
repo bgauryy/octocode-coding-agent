@@ -155,7 +155,7 @@ async function runLoginDialog(
 ): Promise<void> {
 	showInEditorSlot(host, dialog);
 	try {
-		await loginProvider(host, dialog, providerId, providerName, method);
+		await loginProvider(host, dialogSurface(host, dialog), providerId, providerName, method);
 		showInEditorSlot(host, host.editor);
 		await host.completeProviderAuthentication(providerId, providerName, method);
 	} catch (error: unknown) {
@@ -242,8 +242,8 @@ function notifyAuthDialog(dialog: LoginDialogComponent, event: AuthEvent): void 
 
 /** Throws for a key that is never saved, and asks before saving one whose prefix belongs to another provider. */
 async function confirmPastedKey(
-	host: LoginDialogsHost,
-	dialog: LoginDialogComponent,
+	host: Pick<LoginDialogsHost, "session">,
+	surface: LoginSurface,
 	providerId: string,
 	providerName: string,
 	key: string,
@@ -252,10 +252,10 @@ async function confirmPastedKey(
 	if (check.kind === "refuse") throw new Error(check.message);
 	if (check.kind === "ok") return;
 	const owner = host.session.modelRuntime.getProvider(check.owner)?.name ?? check.owner;
-	const choice = await showAuthPrompt(host, dialog, {
+	const choice = await surface.prompt({
 		type: "select",
 		message: `This looks like a key for ${owner}, not ${providerName}. Save it for ${providerName} anyway?`,
-		signal: dialog.signal,
+		signal: surface.signal,
 		options: [
 			{ id: "save", label: `Save it for ${providerName}` },
 			{ id: "cancel", label: "Cancel" },
@@ -264,9 +264,30 @@ async function confirmPastedKey(
 	if (choice !== "save") throw new Error("Login cancelled");
 }
 
-async function loginProvider(
-	host: LoginDialogsHost,
-	dialog: LoginDialogComponent,
+/** What a provider login needs of the screen it runs in: its prompts, its progress notices and its cancellation. */
+export interface LoginSurface {
+	/** Aborted when the person cancels the login. */
+	signal: AbortSignal;
+	/** Asks one question; rejects with `Login cancelled` when it is dismissed. */
+	prompt(request: AuthPrompt): Promise<string>;
+	notify(event: AuthEvent): void;
+	showInfo(message: string): void;
+}
+
+/** A login inside the Node UI's `dialog`. */
+function dialogSurface(host: LoginDialogsHost, dialog: LoginDialogComponent): LoginSurface {
+	return {
+		signal: dialog.signal,
+		prompt: (request) => showAuthPrompt(host, dialog, request),
+		notify: (event) => notifyAuthDialog(dialog, event),
+		showInfo: (message) => dialog.showInfo(message),
+	};
+}
+
+/** Runs a provider login on `surface`: the keychain choice, the pasted-key checks, then the runtime's login. */
+export async function loginProvider(
+	host: Pick<LoginDialogsHost, "programStatus" | "session" | "settingsManager">,
+	surface: LoginSurface,
 	providerId: string,
 	providerName: string,
 	method: "api_key" | "oauth",
@@ -277,18 +298,18 @@ async function loginProvider(
 		const keychain = detectKeychain(process.platform);
 		// A pasted key is checked before anything is saved: refused, or confirmed when it belongs to another provider.
 		const prompt = async (request: AuthPrompt) => {
-			const answer = await showAuthPrompt(host, dialog, request);
+			const answer = await surface.prompt(request);
 			if (method === "api_key" && request.type === "secret")
-				await confirmPastedKey(host, dialog, providerId, providerName, answer);
+				await confirmPastedKey(host, surface, providerId, providerName, answer);
 			return answer;
 		};
 		const storage = keychain
 			? new KeychainLoginSession(keychain, providerId, async () => {
-					const choice = await showAuthPrompt(host, dialog, {
+					const choice = await surface.prompt({
 						type: "select",
 						message:
 							method === "oauth" ? "Where should this sign-in be stored?" : "Where should this API key be stored?",
-						signal: dialog.signal,
+						signal: surface.signal,
 						options: [
 							{ id: "keychain", label: `${keychain.name} (recommended)` },
 							{ id: "file", label: "Local auth.json file (plaintext; created with owner-only permissions)" },
@@ -297,17 +318,17 @@ async function loginProvider(
 					return choice === "keychain" ? "keychain" : "file";
 				})
 			: undefined;
-		if (!keychain) dialog.showInfo(plaintextStorageNotice(method, path.join(getAgentDir(), "auth.json")));
+		if (!keychain) surface.showInfo(plaintextStorageNotice(method, path.join(getAgentDir(), "auth.json")));
 		if (method === "oauth") await storage?.chooseForSignIn();
 		await host.session.modelRuntime.login(
 			providerId,
 			method,
 			{
-				signal: dialog.signal,
+				signal: surface.signal,
 				prompt: storage
 					? storage.wrapPrompt(prompt)
-					: confirmPlaintextHost(prompt, () => confirmPlaintextHostStorage(host, dialog)),
-				notify: (event) => notifyAuthDialog(dialog, event),
+					: confirmPlaintextHost(prompt, () => confirmPlaintextHostStorage(surface)),
+				notify: (event) => surface.notify(event),
 			},
 			{ getDeviceId: () => host.settingsManager.getOrCreateDeviceId(), agentName: APP_NAME },
 			storage ? { transformCredential: storage.transformCredential } : undefined,
@@ -318,11 +339,11 @@ async function loginProvider(
 }
 
 /** Asks before a custom host is saved in auth.json, because no system keychain can hold it. */
-async function confirmPlaintextHostStorage(host: LoginDialogsHost, dialog: LoginDialogComponent): Promise<boolean> {
-	const choice = await showAuthPrompt(host, dialog, {
+async function confirmPlaintextHostStorage(surface: LoginSurface): Promise<boolean> {
+	const choice = await surface.prompt({
 		type: "select",
 		message: `No system keychain is available. Save the key and host as plain text in ${path.join(getAgentDir(), "auth.json")} (owner-only permissions)?`,
-		signal: dialog.signal,
+		signal: surface.signal,
 		options: [
 			{ id: "save", label: "Save in auth.json" },
 			{ id: "cancel", label: "Cancel" },

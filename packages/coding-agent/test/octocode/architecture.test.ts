@@ -155,8 +155,6 @@ const ALLOWED: Record<string, string[]> = {
 		"graph",
 		// Test all checks the installed external agents with their own status commands (`provider-test.ts`).
 		"external",
-		// Pooled subagents hold an isolated `FileGuard` per active child (`subagents/pool/gate-bridge.ts`).
-		"files",
 	],
 	"native/prompts": ["shared", "history", "worktree-paths"],
 	"native/agents": [],

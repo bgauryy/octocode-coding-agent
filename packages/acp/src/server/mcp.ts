@@ -15,7 +15,7 @@ import {
 } from "@octocodeai/octocode-mcp/acp-session-servers";
 import { loadMcpConfig } from "@octocodeai/octocode-mcp/config";
 import { getDefaultEnvironment } from "@octocodeai/octocode-mcp";
-import type { AcpServerHost } from "../host.ts";
+import type { AcpServerHost } from "../host-types.ts";
 
 export interface AcpMcpServers {
 	/** Environment for the worker: names the manifest its MCP host registers the client's servers from. */

@@ -10,11 +10,10 @@ const success = () =>
 	]);
 
 describe("google request retries", () => {
-	// The request loads the SDK and the thinking helpers on first use, real I/O that fake timers cannot advance: load
-	// them first, so the retry wait is already scheduled when the test moves the clock.
+	// The request loads the SDK on first use, real I/O that fake timers cannot advance: load it first, so the retry
+	// wait is already scheduled when the test moves the clock.
 	beforeAll(async () => {
 		await import("@ai-sdk/google");
-		await import("../src/api/ai-sdk/google-thinking.ts");
 	});
 
 	afterEach(() => {

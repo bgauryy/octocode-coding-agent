@@ -1,4 +1,4 @@
-import { Agent } from "@octocodeai/octocode-agent-core";
+import { Agent } from "./helpers/runtime-agent.ts";
 import {
 	type AssistantMessage,
 	streamSimple,

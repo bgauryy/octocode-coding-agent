@@ -1,0 +1,1 @@
+{"type":"host_call","callId":"c-14","runId":"run-7f3a","port":"turn.finish","payload":{"turn":1,"message":{"role":"assistant","content":[],"stopReason":"toolUse"},"toolResults":[{"role":"toolResult","toolCallId":"toolu_a","toolName":"read","content":[],"isError":false}]}}

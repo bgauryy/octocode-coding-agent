@@ -5,7 +5,16 @@ import { clipText, contentText } from "../shared/util.ts";
 import { type AnchorCheckBudget, extractQueryPathTokens, formatAnchorTags, newAnchorCheckBudget } from "./anchors.ts";
 import { isCandidate } from "./file/candidate-tags.ts";
 import { NOTE_CHARS, pinnedBudget, totalBudget } from "./limits.ts";
-import { clearsFloor, MAX_QUERY_TERMS, memoryLabel, stem, terms } from "./query.ts";
+import {
+	clearsFloor,
+	contentWords,
+	MAX_QUERY_TERMS,
+	memoryLabel,
+	MIN_CONTENT_TERMS,
+	rareStems,
+	stem,
+	terms,
+} from "./query.ts";
 import {
 	type Memory,
 	type MemoryKind,
@@ -54,6 +63,8 @@ export interface Injection {
 	titles: string[];
 	/** Each injected memory's scope, in `ids` order, for the recall notice. */
 	scopes: string[];
+	/** The searched notes came from the active item's goal, because the prompt named nothing. */
+	fromGoal?: true;
 	/** The session notes the message carries (`lead`). */
 	sessionNotes?: Array<{ id: number; version: number }>;
 }
@@ -225,6 +236,8 @@ export function selectInjection(
 		/** Session notes the model cannot see (`session-notes-inject.ts`): their lines come first, outside `TOTAL_BUDGET`, and the message is sent even when no memory qualifies. */
 		lead?: { lines: string[]; notes: Array<{ id: number; version: number }> };
 		now?: number;
+		/** The active item's goal: searched in place of a prompt with no content terms (a bare `continue`), never beside one. */
+		goal?: string;
 		/** The model's context window in tokens: the budgets grow with it (`limits.ts`); the line cut does not. */
 		contextWindow?: number;
 		/** Workspace root for verifying file anchors on injected memories. */
@@ -279,30 +292,51 @@ export function selectInjection(
 	const note =
 		heldBack > 0 ? [renderPrompt("notices/memory-held-back.md", { count: heldBack, several: heldBack !== 1 })] : [];
 	for (const line of note) used += line.length + 1;
-	const words = terms(options.query, MAX_QUERY_TERMS, MIN_TERM_LENGTH);
+	let rare = new Set<string>();
+	const contentOf = (text: string): string[] => {
+		const words = terms(text, MAX_QUERY_TERMS, MIN_TERM_LENGTH);
+		if (words.length === 0 || typeof store.documentFrequencies !== "function") return words;
+		const frequency = store.documentFrequencies(words, options.scope);
+		rare = rareStems(words, frequency);
+		return contentWords(words, frequency, store.count(options.scope));
+	};
+	let content = contentOf(options.query);
+	let fromGoal = false;
+	if (content.length === 0 && options.goal) {
+		content = contentOf(options.goal);
+		fromGoal = content.length > 0;
+	}
+	// A prompt with too few specific words searches no note by its words; a path in it still finds the notes anchored there.
+	const specific = content.length >= MIN_CONTENT_TERMS;
 	const pathTokens = extractQueryPathTokens(options.query);
-	const stems = new Set(words.map(stem));
+	const stems = new Set(content.map(stem));
 	const found =
-		words.length > 0 || pathTokens.length > 0
-			? pathTokens.length > 0
-				? store.search(
-						words.join(" "),
-						options.scope,
-						options.topK * SEARCH_WINDOW,
-						new Set([...options.seen, ...ids]),
-						now,
-						options.query,
-					)
-				: store.search(words.join(" "), options.scope, options.topK * SEARCH_WINDOW, new Set([...options.seen, ...ids]))
+		specific || pathTokens.length > 0
+			? store.search(
+					specific ? content.join(" ") : "",
+					options.scope,
+					options.topK * SEARCH_WINDOW,
+					new Set([...options.seen, ...ids]),
+					now,
+					options.query,
+				)
 			: [];
 	// A queued lesson candidate is checkpoint detail waiting for a pass, not a saved note (`file/candidate-tags.ts`).
-	const hits = found.filter((hit) => !isCandidate(hit) && (hit.anchorMatched || clearsFloor(hit, stems)));
+	const hits = found.filter(
+		(hit) => !isCandidate(hit) && (hit.anchorMatched || (specific && clearsFloor(hit, stems, rare))),
+	);
 	const best = hits[0]?.score ?? 0;
 	let added = 0;
+	// Notes found by the goal's words, not by a path in the prompt.
+	let byWords = 0;
 	for (const hit of hits) {
 		if (added >= options.topK || hit.score < best * RELATIVE_THRESHOLD) break;
-		if (take(hit, false)) added++;
+		if (take(hit, false)) {
+			added++;
+			if (!hit.anchorMatched) byWords++;
+		}
 	}
+	const searchedByGoal = fromGoal && byWords > 0;
 	const lead = options.lead ?? { lines: [], notes: [] };
 	if (ids.length === 0 && lead.lines.length === 0) return undefined;
 	return {
@@ -311,6 +345,7 @@ export function selectInjection(
 		updated,
 		titles,
 		scopes,
+		...(searchedByGoal ? { fromGoal: true as const } : {}),
 		...(options.lead ? { sessionNotes: lead.notes } : {}),
 	};
 }

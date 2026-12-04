@@ -1,7 +1,7 @@
 import type { GoogleWirePayload as GenerateContentParameters } from "./google-fetch-fixture.ts";
 import { describe, expect, it } from "vitest";
 import { streamSimple as streamSimpleGoogle } from "../src/api/google-generative-ai.ts";
-import { resolveGoogleThinkingLevel } from "../src/api/ai-sdk/google-thinking.ts";
+import { resolveGoogleSimpleThinking } from "../src/api/ai-sdk/google-options.ts";
 import { streamSimple as streamSimpleVertex } from "../src/api/google-vertex.ts";
 import type { Model, ThinkingBudgets, ThinkingLevel, ThinkingLevelMap } from "../src/types.ts";
 import { normalizeContext } from "../src/utils/transcript.ts";
@@ -103,6 +103,10 @@ const googleAdapters = [
 	},
 ] as const;
 
+/** The standard Google level a request for `reasoning` resolves to, as the planner decides it. */
+const resolveGoogleThinkingLevel = (model: Model<"google-generative-ai">, reasoning: ThinkingLevel) =>
+	resolveGoogleSimpleThinking(model, { reasoning }).level?.toLowerCase();
+
 describe("Google thinking level maps", () => {
 	it("exhaustively resolves supported logical levels and mapping values", () => {
 		const defaultExpectations = {
@@ -136,8 +140,10 @@ describe("Google thinking level maps", () => {
 		expect(() => resolveGoogleThinkingLevel(invalidModel, "xhigh")).toThrow(
 			"Unsupported Google thinking level mapping for test-google/gemini-3.7-flash: xhigh -> extreme",
 		);
-		expect(() => resolveGoogleThinkingLevel(googleModel("gemini-3.7-flash", {}), "max")).toThrow(
-			"Unsupported Google thinking level mapping for test-google/gemini-3.7-flash: max -> undefined",
+		// A level the map does not name is clamped to a supported one before it is resolved, so it never reaches the mapping.
+		expect(resolveGoogleThinkingLevel(googleModel("gemini-3.7-flash", {}), "max")).toBe("high");
+		expect(() => resolveGoogleThinkingLevel(googleModel("gemini-3.7-flash", { max: "bogus" }), "max")).toThrow(
+			"Unsupported Google thinking level mapping for test-google/gemini-3.7-flash: max -> bogus",
 		);
 	});
 

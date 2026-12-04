@@ -77,6 +77,7 @@ describe("a timer's until-command meets the invariants a bash call meets", () =>
 		const permission = new Permission({ api: f.api, env: { [PERMISSION_ENV]: "full" }, isSubagent: true });
 		permission.start(ctx);
 		registerToolGates(f.api, {
+			loop: async () => undefined,
 			permission,
 			provenance: { check: () => undefined },
 			annotations: () => undefined,
@@ -118,6 +119,7 @@ describe("a timer's until-command meets the invariants a bash call meets", () =>
 			(name) => unprojectedSourcePolicy(policy, name),
 		);
 		registerToolGates(f.api, {
+			loop: async () => undefined,
 			permission,
 			provenance: { check: () => undefined },
 			annotations: () => undefined,

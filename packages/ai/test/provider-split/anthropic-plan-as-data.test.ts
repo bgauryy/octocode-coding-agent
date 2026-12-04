@@ -32,80 +32,36 @@ vi.mock("../../src/api/ai-sdk/anthropic-cache.ts", async (original) => {
 import { anthropicSdkInput } from "../../src/api/ai-sdk/anthropic-input.ts";
 import { stream, streamSimple } from "../../src/api/anthropic-messages.ts";
 import { getAnthropicCompat } from "../../src/api/anthropic-messages/compat.ts";
-import { fitClaudeThinkingBudget } from "../../src/api/anthropic-messages/thinking-budget.ts";
-import type { AnthropicEffort, AnthropicOptions } from "../../src/api/anthropic-messages/types.ts";
 import {
-	adjustMaxTokensForThinking,
-	buildBaseOptions,
-	clampMaxTokensToContext,
-	thinkingBudgetForLevel,
-	thinkingBudgetReduction,
-} from "../../src/api/simple-options.ts";
-import { clampThinkingLevel, effortLevel, effortValue } from "../../src/models/model-helpers.ts";
+	applyAnthropicThinkingPlan,
+	planAnthropicThinking,
+	type AnthropicThinkingPlan,
+} from "../../src/api/anthropic-messages/plan.ts";
+import type { AnthropicOptions } from "../../src/api/anthropic-messages/types.ts";
+import { planAnthropicRequest, type AnthropicRequestPlan } from "../../src/api/ai-sdk/anthropic-thinking-plan.ts";
+import { buildBaseOptions } from "../../src/api/simple-options.ts";
 import { getBuiltinModel } from "../../src/providers/all.ts";
 import type { Model, SimpleStreamOptions, ThinkingLevel, TranscriptContext } from "../../src/types.ts";
 import { resolveTranscript } from "../../src/utils/transcript.ts";
 import { canonical, capture, markers } from "./capture.ts";
 import { BOUNDARIES, CACHE_CASES, conversation } from "./fixtures.ts";
 
-type Thinking = Pick<
-	AnthropicOptions,
-	"thinkingEnabled" | "effort" | "thinkingBudgetTokens" | "thinkingBudgetReduction"
->;
-
 /** Everything a request decides that changes its body, as JSON. */
 interface AnthropicPlan {
-	maxTokens: number;
-	thinking: Thinking;
+	thinking: AnthropicThinkingPlan;
+	request: AnthropicRequestPlan;
 	cache: AnthropicCachePlan;
 }
 
-/**
- * NOT a pure function today: this is `mapThinkingLevelToEffort` and the body of `streamSimple`
- * (api/anthropic-messages.ts), both private to the adapter. Rebuilt here from the exported helpers it calls.
- */
+/** The production thinking plan for a simple call: the same base options `streamSimple` builds, then the plan. */
 function thinkingPlan(
 	model: Model<"anthropic-messages">,
 	context: TranscriptContext,
 	reasoning: ThinkingLevel | undefined,
 	maxTokens?: number,
-): { maxTokens: number; thinking: Thinking } {
+): AnthropicThinkingPlan {
 	const base = buildBaseOptions(model, context, { reasoning, maxTokens });
-	const effort = (level: ThinkingLevel | undefined): AnthropicEffort | undefined => {
-		const effective = level ? effortLevel(model, level) : undefined;
-		if (level && effective === undefined) return undefined;
-		const mapped = level ? effortValue(model, level) : undefined;
-		if (mapped !== undefined) return mapped as AnthropicEffort;
-		return effective === "minimal" || effective === "low" ? "low" : effective === "medium" ? "medium" : "high";
-	};
-	if (!reasoning) {
-		const lowest =
-			model.reasoning && model.thinkingLevelMap?.off === null && model.compat?.offThinkingType !== "between_tools"
-				? clampThinkingLevel(model, "minimal")
-				: "off";
-		const least = lowest === "off" ? undefined : effort(lowest);
-		return { maxTokens: base.maxTokens!, thinking: { thinkingEnabled: false, ...(least ? { effort: least } : {}) } };
-	}
-	if (model.compat?.forceAdaptiveThinking === true)
-		return {
-			maxTokens: base.maxTokens!,
-			thinking: { thinkingEnabled: true, ...(effort(reasoning) ? { effort: effort(reasoning) } : {}) },
-		};
-	const adjusted = adjustMaxTokensForThinking(base.maxTokens, model.maxTokens, reasoning);
-	const limit = clampMaxTokensToContext(model, context, adjusted.maxTokens);
-	const budget = fitClaudeThinkingBudget(adjusted.thinkingBudget, limit);
-	const reduction = thinkingBudgetReduction(
-		fitClaudeThinkingBudget(thinkingBudgetForLevel(reasoning), model.maxTokens),
-		budget,
-	);
-	return {
-		maxTokens: limit,
-		thinking: {
-			thinkingEnabled: budget !== 0,
-			...(budget ? { thinkingBudgetTokens: budget } : {}),
-			thinkingBudgetReduction: reduction,
-		},
-	};
+	return planAnthropicThinking(model, context, { reasoning }, base.maxTokens);
 }
 
 /** The cache half: the existing planner, run on the messages and tools the SDK would receive, with no marker placed. */
@@ -146,27 +102,25 @@ describe.each(MODELS)("anthropic-messages plan as data: %s", (_label, getModel) 
 
 			const baseline = await capture((fetch) => streamSimple(model, context, { ...user, fetch }));
 
-			const planned = thinkingPlan(model, context, reasoning);
+			const thinking = thinkingPlan(model, context, reasoning);
+			const { maxTokens, ...thinkingOptions } = thinking;
+			const adapterOptions: AnthropicOptions = { ...BOUNDARIES, ...cache, ...thinkingOptions };
 			const plan: AnthropicPlan = {
-				...planned,
-				cache: cachePlan(model, context, { ...BOUNDARIES, ...cache, ...planned.thinking }),
+				thinking,
+				request: planAnthropicRequest(model, adapterOptions),
+				cache: cachePlan(model, context, adapterOptions),
 			};
 			// The plan is data: nothing in it is a function, a class instance or a reference into the request.
 			const wirePlan = JSON.parse(JSON.stringify(plan)) as AnthropicPlan;
+			expect(wirePlan).toEqual(plan);
+			const applyOptions = (fetch: typeof globalThis.fetch): AnthropicOptions =>
+				applyAnthropicThinkingPlan({ ...common, cacheRetention: "none", fetch }, wirePlan.thinking);
 
 			hook.mode = "apply";
 			hook.plan = wirePlan.cache;
 			let applied;
 			try {
-				applied = await capture((fetch) =>
-					stream(model, context, {
-						...common,
-						cacheRetention: "none",
-						maxTokens: wirePlan.maxTokens,
-						...wirePlan.thinking,
-						fetch,
-					}),
-				);
+				applied = await capture((fetch) => stream(model, context, applyOptions(fetch)));
 			} finally {
 				hook.mode = "live";
 			}
@@ -178,15 +132,7 @@ describe.each(MODELS)("anthropic-messages plan as data: %s", (_label, getModel) 
 			expect(wirePlan.cache.marks).toHaveLength(markers(baseline.body).length);
 			const expectMarked = cache.cacheRetention !== "none";
 			expect(markers(baseline.body).length > 0).toBe(expectMarked);
-			const unplanned = await capture((fetch) =>
-				stream(model, context, {
-					...common,
-					cacheRetention: "none",
-					maxTokens: wirePlan.maxTokens,
-					...wirePlan.thinking,
-					fetch,
-				}),
-			);
+			const unplanned = await capture((fetch) => stream(model, context, applyOptions(fetch)));
 			expect(markers(unplanned.body)).toEqual([]);
 		});
 	});
@@ -201,18 +147,16 @@ describe("anthropic-messages: what the SDK decides after the plan", () => {
 			streamSimple(model, context, { ...common, cacheRetention: "none", maxTokens: 8000, reasoning: "high", fetch }),
 		);
 		const applied = await capture((fetch) =>
-			stream(model, context, {
-				...common,
-				cacheRetention: "none",
-				maxTokens: planned.maxTokens,
-				...planned.thinking,
-				fetch,
-			}),
+			stream(
+				model,
+				context,
+				applyAnthropicThinkingPlan({ ...common, cacheRetention: "none", fetch }, JSON.parse(JSON.stringify(planned))),
+			),
 		);
 		expect(canonical(applied.body)).toBe(canonical(baseline.body));
 		// The adapter already counted the budget in `planned.maxTokens`; the SDK adds it once more (`@ai-sdk/anthropic`,
 		// `prepareRequest`: max_tokens = maxOutputTokens + budget_tokens) and clamps to its own catalog of model limits.
-		expect(planned.maxTokens).toBe(8000 + planned.thinking.thinkingBudgetTokens!);
-		expect(baseline.body.max_tokens).toBe(planned.maxTokens + planned.thinking.thinkingBudgetTokens!);
+		expect(planned.maxTokens).toBe(8000 + planned.thinkingBudgetTokens!);
+		expect(baseline.body.max_tokens).toBe(planned.maxTokens! + planned.thinkingBudgetTokens!);
 	});
 });

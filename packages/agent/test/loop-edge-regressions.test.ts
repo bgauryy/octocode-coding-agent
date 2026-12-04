@@ -3,13 +3,15 @@ import {
 	createAssistantMessageEventStream,
 	type Message,
 	type Model,
+	planModel,
 	type ToolCall,
 } from "@octocodeai/octocode-ai";
 import { Type } from "typebox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { Agent, type AgentEvent, type AgentMessage, type AgentTool } from "../src/index.ts";
-import { agentLoop, agentLoopContinue, runAgentLoopContinue } from "../src/agent-loop.ts";
-import { ABANDONED_MESSAGE } from "../src/agent-loop/tool-call.ts";
+import { type AgentEvent, type AgentMessage, type AgentTool } from "../src/index.ts";
+import { agentLoop, agentLoopContinue, makeAgent, runAgentLoopContinue } from "./utils/agent-factory.ts";
+
+const ABANDONED_MESSAGE = planModel("tool-abort", {}).text ?? "";
 
 const usage = {
 	input: 0,
@@ -174,7 +176,7 @@ describe("core agent loop edge-case regressions", () => {
 				}),
 		};
 		let turn = 0;
-		const agent = new Agent({
+		const agent = makeAgent({
 			initialState: { model, tools: [slowIgnoredTool] },
 			streamFn: () => {
 				const mock = createAssistantMessageEventStream();
@@ -204,7 +206,7 @@ describe("core agent loop edge-case regressions", () => {
 		const s1: AgentMessage = { role: "user", content: "steer-1", timestamp: 2 };
 		const s2: AgentMessage = { role: "user", content: "steer-2", timestamp: 3 };
 		const f1: AgentMessage = { role: "user", content: "follow-1", timestamp: 4 };
-		const agent = new Agent({
+		const agent = makeAgent({
 			initialState: {
 				model,
 				messages: [
@@ -272,7 +274,7 @@ describe("core agent loop edge-case regressions", () => {
 		};
 		const seenAddedTools: string[][] = [];
 		let turn = 0;
-		const agent = new Agent({
+		const agent = makeAgent({
 			initialState: { model, systemPrompt: "Base", tools: [] },
 			prepareInput: async (batch) => {
 				agent.state.tools = [extraTool];

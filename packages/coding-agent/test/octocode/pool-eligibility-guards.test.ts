@@ -93,11 +93,13 @@ describe("pooled settles report the outcome a process child reports", () => {
 			for (const text of TEXTS) {
 				const child = await pooledChild("implementer");
 				open.push(child);
-				child.faux.setResponses([() => fauxAssistantMessage(text)]);
+				// A report that names no outcome is asked for the word once, as a process child's is; an answer that names none
+				// either is recorded as partial.
+				const expected = reportOutcome(text) ?? { status: "partial", source: "asked" };
+				child.faux.setResponses([() => fauxAssistantMessage(text), () => fauxAssistantMessage(text)]);
 				const outcome = await child.execute();
-				const expected = reportOutcome(text);
-				expect(outcome.outcome).toBe(expected?.status);
-				expect(outcome.outcomeSource).toBe(expected?.source);
+				expect(outcome.outcome).toBe(expected.status);
+				expect(outcome.outcomeSource).toBe(expected.source);
 			}
 		},
 		120_000,

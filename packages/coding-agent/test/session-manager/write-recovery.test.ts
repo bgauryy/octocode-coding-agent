@@ -1,10 +1,15 @@
-import fs, { appendFileSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
-import { syncBuiltinESMExports } from "node:module";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import lockfile from "proper-lockfile";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { hasTornTail, SessionManager } from "../../src/core/session-manager.ts";
+
+import type * as SessionIoModule from "../../src/core/session-manager/session-io.ts";
+import { faults } from "./fault-io.ts";
+vi.mock("../../src/core/session-manager/session-io.ts", async (original) =>
+	(await import("./fault-io.ts")).withFaults(await original<typeof SessionIoModule>()),
+);
 
 /** A failed write must not wedge a session, and nothing may ever be removed from its file. */
 
@@ -25,20 +30,16 @@ describe("after a failed write", () => {
 	});
 	afterEach(() => {
 		vi.restoreAllMocks();
-		syncBuiltinESMExports();
+		faults.next = undefined;
 		rmSync(dir, { recursive: true, force: true });
 	});
 
+	const full = { message: "ENOSPC: no space left on device", code: "ENOSPC" };
+
 	function diskFull(tearAt?: number) {
-		const original = fs.appendFileSync;
-		const spy = vi.spyOn(fs, "appendFileSync").mockImplementation((target, data) => {
-			if (tearAt !== undefined) original(target, String(data).slice(0, tearAt));
-			throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
-		});
-		syncBuiltinESMExports();
+		faults.next = () => ({ keep: tearAt ?? 0, ...full });
 		return () => {
-			spy.mockRestore();
-			syncBuiltinESMExports();
+			faults.next = undefined;
 		};
 	}
 
@@ -57,10 +58,7 @@ describe("after a failed write", () => {
 		expect(torn.length).toBe(bytes.length + 40);
 		expect(hasTornTail(file)).toBe(true);
 		// Still full: the seal itself fails, so the block stays and the file does not change.
-		const stillFull = vi.mocked(fs.appendFileSync);
-		stillFull.mockImplementation(() => {
-			throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
-		});
+		faults.next = () => ({ keep: 0, ...full });
 		expect(() => manager.appendMessage(user("while full"))).toThrow(/persistence failed/);
 		expect(readFileSync(file, "utf8")).toBe(torn);
 		freed();

@@ -1,11 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
-import {
-	DEFAULT_OFFLINE_INTERVAL_MS,
-	isNetworkFailureText,
-	mayRetry,
-	mayRetryOffline,
-	planOfflineRetry,
-} from "../src/utils/retry.ts";
+import { DEFAULT_OFFLINE_INTERVAL_MS, isNetworkFailureText } from "../src/utils/retry.ts";
+import { mayRetry, mayRetryOffline, planOfflineRetry } from "./retry-decision.ts";
 
 const PROBE = "OCTOCODE_NETWORK_PROBE";
 const saved = process.env[PROBE];

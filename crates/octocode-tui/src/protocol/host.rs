@@ -131,6 +131,8 @@ pub struct HostSettings {
     pub double_escape_action: String,
     pub tree_filter_mode: String,
     pub code_block_indent: String,
+    /// `markdown.mermaid`: `final` draws Mermaid fences as diagrams once a reply is final; `off` draws them as code.
+    pub mermaid_rendering: String,
     /// `"auto"` or a line count.
     pub wheel_scroll_lines: Value,
     pub copy_on_select: bool,
@@ -206,6 +208,7 @@ impl Default for HostSettings {
             double_escape_action: "tree".to_string(),
             tree_filter_mode: "default".to_string(),
             code_block_indent: "  ".to_string(),
+            mermaid_rendering: "final".to_string(),
             wheel_scroll_lines: Value::String("auto".to_string()),
             copy_on_select: true,
             emoji_marks: false,
@@ -601,6 +604,9 @@ pub struct InputRequest {
     pub id: String,
     pub title: String,
     pub placeholder: Option<String>,
+    /// Hide what is typed.
+    #[serde(default)]
+    pub secret: bool,
     pub timeout: Option<u64>,
 }
 
@@ -668,6 +674,14 @@ pub struct SetEditorTextRequest {
     /// `text` goes ahead of the draft (`prependToEditorDraft`) instead of replacing it.
     #[serde(default)]
     pub prepend: bool,
+}
+
+/// `open_view`: opens one of the client's own views (`SlashOpen`), as a submit's `open` outcome does.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct OpenViewRequest {
+    pub id: String,
+    pub view: String,
+    pub query: Option<String>,
 }
 
 /// `setWorkingMessage`: absent `message` restores the default working text.
@@ -781,6 +795,9 @@ pub struct PageRequest {
     pub initial_id: Option<String>,
     #[serde(default)]
     pub keys: Vec<String>,
+    /// Keys that close the page and are typed into the prompt editor instead (the no-model page leaves on `/`).
+    #[serde(default)]
+    pub leave_on: Vec<String>,
 }
 
 tagged_union! {
@@ -796,6 +813,7 @@ tagged_union! {
         "setWidget" => SetWidget(SetWidgetRequest),
         "setTitle" => SetTitle(SetTitleRequest),
         "set_editor_text" => SetEditorText(SetEditorTextRequest),
+        "open_view" => OpenView(OpenViewRequest),
         "setWorkingMessage" => SetWorkingMessage(SetWorkingMessageRequest),
         "setWorkingIndicator" => SetWorkingIndicator(SetWorkingIndicatorRequest),
         "trust" => Trust(Box<TrustRequest>),
@@ -817,6 +835,7 @@ impl UiRequest {
             Self::SetWidget(r) => &r.id,
             Self::SetTitle(r) => &r.id,
             Self::SetEditorText(r) => &r.id,
+            Self::OpenView(r) => &r.id,
             Self::SetWorkingMessage(r) => &r.id,
             Self::SetWorkingIndicator(r) => &r.id,
             Self::Trust(r) => &r.id,

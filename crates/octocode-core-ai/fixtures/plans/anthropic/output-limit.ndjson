@@ -1,0 +1,210 @@
+{"case":"anthropic-messages | plain | max 4096 | requested undefined","input":{"api":"anthropic-messages","maxTokens":4096,"bedrockKimi31":false},"plan":{"maxOutputTokens":4096}}
+{"case":"anthropic-messages | plain | max 4096 | requested 0","input":{"api":"anthropic-messages","maxTokens":4096,"requested":0,"bedrockKimi31":false},"plan":{"maxOutputTokens":0}}
+{"case":"anthropic-messages | plain | max 4096 | requested 8","input":{"api":"anthropic-messages","maxTokens":4096,"requested":8,"bedrockKimi31":false},"plan":{"maxOutputTokens":8}}
+{"case":"anthropic-messages | plain | max 4096 | requested 1000","input":{"api":"anthropic-messages","maxTokens":4096,"requested":1000,"bedrockKimi31":false},"plan":{"maxOutputTokens":1000}}
+{"case":"anthropic-messages | plain | max 4096 | requested 150000","input":{"api":"anthropic-messages","maxTokens":4096,"requested":150000,"bedrockKimi31":false},"plan":{"maxOutputTokens":150000}}
+{"case":"anthropic-messages | plain | max 200000 | requested undefined","input":{"api":"anthropic-messages","maxTokens":200000,"bedrockKimi31":false},"plan":{"maxOutputTokens":200000}}
+{"case":"anthropic-messages | plain | max 200000 | requested 0","input":{"api":"anthropic-messages","maxTokens":200000,"requested":0,"bedrockKimi31":false},"plan":{"maxOutputTokens":0}}
+{"case":"anthropic-messages | plain | max 200000 | requested 8","input":{"api":"anthropic-messages","maxTokens":200000,"requested":8,"bedrockKimi31":false},"plan":{"maxOutputTokens":8}}
+{"case":"anthropic-messages | plain | max 200000 | requested 1000","input":{"api":"anthropic-messages","maxTokens":200000,"requested":1000,"bedrockKimi31":false},"plan":{"maxOutputTokens":1000}}
+{"case":"anthropic-messages | plain | max 200000 | requested 150000","input":{"api":"anthropic-messages","maxTokens":200000,"requested":150000,"bedrockKimi31":false},"plan":{"maxOutputTokens":150000}}
+{"case":"anthropic-messages | kimi on bedrock | max 4096 | requested undefined","input":{"api":"anthropic-messages","maxTokens":4096,"bedrockKimi31":true},"plan":{"maxOutputTokens":4096}}
+{"case":"anthropic-messages | kimi on bedrock | max 4096 | requested 0","input":{"api":"anthropic-messages","maxTokens":4096,"requested":0,"bedrockKimi31":true},"plan":{"maxOutputTokens":0}}
+{"case":"anthropic-messages | kimi on bedrock | max 4096 | requested 8","input":{"api":"anthropic-messages","maxTokens":4096,"requested":8,"bedrockKimi31":true},"plan":{"maxOutputTokens":8}}
+{"case":"anthropic-messages | kimi on bedrock | max 4096 | requested 1000","input":{"api":"anthropic-messages","maxTokens":4096,"requested":1000,"bedrockKimi31":true},"plan":{"maxOutputTokens":1000}}
+{"case":"anthropic-messages | kimi on bedrock | max 4096 | requested 150000","input":{"api":"anthropic-messages","maxTokens":4096,"requested":150000,"bedrockKimi31":true},"plan":{"maxOutputTokens":4096}}
+{"case":"anthropic-messages | kimi on bedrock | max 200000 | requested undefined","input":{"api":"anthropic-messages","maxTokens":200000,"bedrockKimi31":true},"plan":{"maxOutputTokens":8192}}
+{"case":"anthropic-messages | kimi on bedrock | max 200000 | requested 0","input":{"api":"anthropic-messages","maxTokens":200000,"requested":0,"bedrockKimi31":true},"plan":{"maxOutputTokens":0}}
+{"case":"anthropic-messages | kimi on bedrock | max 200000 | requested 8","input":{"api":"anthropic-messages","maxTokens":200000,"requested":8,"bedrockKimi31":true},"plan":{"maxOutputTokens":8}}
+{"case":"anthropic-messages | kimi on bedrock | max 200000 | requested 1000","input":{"api":"anthropic-messages","maxTokens":200000,"requested":1000,"bedrockKimi31":true},"plan":{"maxOutputTokens":1000}}
+{"case":"anthropic-messages | kimi on bedrock | max 200000 | requested 150000","input":{"api":"anthropic-messages","maxTokens":200000,"requested":150000,"bedrockKimi31":true},"plan":{"maxOutputTokens":131072}}
+{"case":"anthropic-messages | kimi elsewhere | max 4096 | requested undefined","input":{"api":"anthropic-messages","maxTokens":4096,"bedrockKimi31":false},"plan":{"maxOutputTokens":4096}}
+{"case":"anthropic-messages | kimi elsewhere | max 4096 | requested 0","input":{"api":"anthropic-messages","maxTokens":4096,"requested":0,"bedrockKimi31":false},"plan":{"maxOutputTokens":0}}
+{"case":"anthropic-messages | kimi elsewhere | max 4096 | requested 8","input":{"api":"anthropic-messages","maxTokens":4096,"requested":8,"bedrockKimi31":false},"plan":{"maxOutputTokens":8}}
+{"case":"anthropic-messages | kimi elsewhere | max 4096 | requested 1000","input":{"api":"anthropic-messages","maxTokens":4096,"requested":1000,"bedrockKimi31":false},"plan":{"maxOutputTokens":1000}}
+{"case":"anthropic-messages | kimi elsewhere | max 4096 | requested 150000","input":{"api":"anthropic-messages","maxTokens":4096,"requested":150000,"bedrockKimi31":false},"plan":{"maxOutputTokens":150000}}
+{"case":"anthropic-messages | kimi elsewhere | max 200000 | requested undefined","input":{"api":"anthropic-messages","maxTokens":200000,"bedrockKimi31":false},"plan":{"maxOutputTokens":200000}}
+{"case":"anthropic-messages | kimi elsewhere | max 200000 | requested 0","input":{"api":"anthropic-messages","maxTokens":200000,"requested":0,"bedrockKimi31":false},"plan":{"maxOutputTokens":0}}
+{"case":"anthropic-messages | kimi elsewhere | max 200000 | requested 8","input":{"api":"anthropic-messages","maxTokens":200000,"requested":8,"bedrockKimi31":false},"plan":{"maxOutputTokens":8}}
+{"case":"anthropic-messages | kimi elsewhere | max 200000 | requested 1000","input":{"api":"anthropic-messages","maxTokens":200000,"requested":1000,"bedrockKimi31":false},"plan":{"maxOutputTokens":1000}}
+{"case":"anthropic-messages | kimi elsewhere | max 200000 | requested 150000","input":{"api":"anthropic-messages","maxTokens":200000,"requested":150000,"bedrockKimi31":false},"plan":{"maxOutputTokens":150000}}
+{"case":"bedrock-converse-stream | plain | max 4096 | requested undefined","input":{"api":"bedrock-converse-stream","maxTokens":4096,"bedrockKimi31":false},"plan":{"maxOutputTokens":4096}}
+{"case":"bedrock-converse-stream | plain | max 4096 | requested 0","input":{"api":"bedrock-converse-stream","maxTokens":4096,"requested":0,"bedrockKimi31":false},"plan":{"maxOutputTokens":0}}
+{"case":"bedrock-converse-stream | plain | max 4096 | requested 8","input":{"api":"bedrock-converse-stream","maxTokens":4096,"requested":8,"bedrockKimi31":false},"plan":{"maxOutputTokens":8}}
+{"case":"bedrock-converse-stream | plain | max 4096 | requested 1000","input":{"api":"bedrock-converse-stream","maxTokens":4096,"requested":1000,"bedrockKimi31":false},"plan":{"maxOutputTokens":1000}}
+{"case":"bedrock-converse-stream | plain | max 4096 | requested 150000","input":{"api":"bedrock-converse-stream","maxTokens":4096,"requested":150000,"bedrockKimi31":false},"plan":{"maxOutputTokens":150000}}
+{"case":"bedrock-converse-stream | plain | max 200000 | requested undefined","input":{"api":"bedrock-converse-stream","maxTokens":200000,"bedrockKimi31":false},"plan":{"maxOutputTokens":200000}}
+{"case":"bedrock-converse-stream | plain | max 200000 | requested 0","input":{"api":"bedrock-converse-stream","maxTokens":200000,"requested":0,"bedrockKimi31":false},"plan":{"maxOutputTokens":0}}
+{"case":"bedrock-converse-stream | plain | max 200000 | requested 8","input":{"api":"bedrock-converse-stream","maxTokens":200000,"requested":8,"bedrockKimi31":false},"plan":{"maxOutputTokens":8}}
+{"case":"bedrock-converse-stream | plain | max 200000 | requested 1000","input":{"api":"bedrock-converse-stream","maxTokens":200000,"requested":1000,"bedrockKimi31":false},"plan":{"maxOutputTokens":1000}}
+{"case":"bedrock-converse-stream | plain | max 200000 | requested 150000","input":{"api":"bedrock-converse-stream","maxTokens":200000,"requested":150000,"bedrockKimi31":false},"plan":{"maxOutputTokens":150000}}
+{"case":"bedrock-converse-stream | kimi on bedrock | max 4096 | requested undefined","input":{"api":"bedrock-converse-stream","maxTokens":4096,"bedrockKimi31":true},"plan":{"maxOutputTokens":4096}}
+{"case":"bedrock-converse-stream | kimi on bedrock | max 4096 | requested 0","input":{"api":"bedrock-converse-stream","maxTokens":4096,"requested":0,"bedrockKimi31":true},"plan":{"maxOutputTokens":0}}
+{"case":"bedrock-converse-stream | kimi on bedrock | max 4096 | requested 8","input":{"api":"bedrock-converse-stream","maxTokens":4096,"requested":8,"bedrockKimi31":true},"plan":{"maxOutputTokens":8}}
+{"case":"bedrock-converse-stream | kimi on bedrock | max 4096 | requested 1000","input":{"api":"bedrock-converse-stream","maxTokens":4096,"requested":1000,"bedrockKimi31":true},"plan":{"maxOutputTokens":1000}}
+{"case":"bedrock-converse-stream | kimi on bedrock | max 4096 | requested 150000","input":{"api":"bedrock-converse-stream","maxTokens":4096,"requested":150000,"bedrockKimi31":true},"plan":{"maxOutputTokens":4096}}
+{"case":"bedrock-converse-stream | kimi on bedrock | max 200000 | requested undefined","input":{"api":"bedrock-converse-stream","maxTokens":200000,"bedrockKimi31":true},"plan":{"maxOutputTokens":8192}}
+{"case":"bedrock-converse-stream | kimi on bedrock | max 200000 | requested 0","input":{"api":"bedrock-converse-stream","maxTokens":200000,"requested":0,"bedrockKimi31":true},"plan":{"maxOutputTokens":0}}
+{"case":"bedrock-converse-stream | kimi on bedrock | max 200000 | requested 8","input":{"api":"bedrock-converse-stream","maxTokens":200000,"requested":8,"bedrockKimi31":true},"plan":{"maxOutputTokens":8}}
+{"case":"bedrock-converse-stream | kimi on bedrock | max 200000 | requested 1000","input":{"api":"bedrock-converse-stream","maxTokens":200000,"requested":1000,"bedrockKimi31":true},"plan":{"maxOutputTokens":1000}}
+{"case":"bedrock-converse-stream | kimi on bedrock | max 200000 | requested 150000","input":{"api":"bedrock-converse-stream","maxTokens":200000,"requested":150000,"bedrockKimi31":true},"plan":{"maxOutputTokens":131072}}
+{"case":"bedrock-converse-stream | kimi elsewhere | max 4096 | requested undefined","input":{"api":"bedrock-converse-stream","maxTokens":4096,"bedrockKimi31":true},"plan":{"maxOutputTokens":4096}}
+{"case":"bedrock-converse-stream | kimi elsewhere | max 4096 | requested 0","input":{"api":"bedrock-converse-stream","maxTokens":4096,"requested":0,"bedrockKimi31":true},"plan":{"maxOutputTokens":0}}
+{"case":"bedrock-converse-stream | kimi elsewhere | max 4096 | requested 8","input":{"api":"bedrock-converse-stream","maxTokens":4096,"requested":8,"bedrockKimi31":true},"plan":{"maxOutputTokens":8}}
+{"case":"bedrock-converse-stream | kimi elsewhere | max 4096 | requested 1000","input":{"api":"bedrock-converse-stream","maxTokens":4096,"requested":1000,"bedrockKimi31":true},"plan":{"maxOutputTokens":1000}}
+{"case":"bedrock-converse-stream | kimi elsewhere | max 4096 | requested 150000","input":{"api":"bedrock-converse-stream","maxTokens":4096,"requested":150000,"bedrockKimi31":true},"plan":{"maxOutputTokens":4096}}
+{"case":"bedrock-converse-stream | kimi elsewhere | max 200000 | requested undefined","input":{"api":"bedrock-converse-stream","maxTokens":200000,"bedrockKimi31":true},"plan":{"maxOutputTokens":8192}}
+{"case":"bedrock-converse-stream | kimi elsewhere | max 200000 | requested 0","input":{"api":"bedrock-converse-stream","maxTokens":200000,"requested":0,"bedrockKimi31":true},"plan":{"maxOutputTokens":0}}
+{"case":"bedrock-converse-stream | kimi elsewhere | max 200000 | requested 8","input":{"api":"bedrock-converse-stream","maxTokens":200000,"requested":8,"bedrockKimi31":true},"plan":{"maxOutputTokens":8}}
+{"case":"bedrock-converse-stream | kimi elsewhere | max 200000 | requested 1000","input":{"api":"bedrock-converse-stream","maxTokens":200000,"requested":1000,"bedrockKimi31":true},"plan":{"maxOutputTokens":1000}}
+{"case":"bedrock-converse-stream | kimi elsewhere | max 200000 | requested 150000","input":{"api":"bedrock-converse-stream","maxTokens":200000,"requested":150000,"bedrockKimi31":true},"plan":{"maxOutputTokens":131072}}
+{"case":"openai-responses | plain | max 4096 | requested undefined","input":{"api":"openai-responses","maxTokens":4096,"bedrockKimi31":false},"plan":{}}
+{"case":"openai-responses | plain | max 4096 | requested 0","input":{"api":"openai-responses","maxTokens":4096,"requested":0,"bedrockKimi31":false},"plan":{"maxOutputTokens":0}}
+{"case":"openai-responses | plain | max 4096 | requested 8","input":{"api":"openai-responses","maxTokens":4096,"requested":8,"bedrockKimi31":false},"plan":{"maxOutputTokens":16}}
+{"case":"openai-responses | plain | max 4096 | requested 1000","input":{"api":"openai-responses","maxTokens":4096,"requested":1000,"bedrockKimi31":false},"plan":{"maxOutputTokens":1000}}
+{"case":"openai-responses | plain | max 4096 | requested 150000","input":{"api":"openai-responses","maxTokens":4096,"requested":150000,"bedrockKimi31":false},"plan":{"maxOutputTokens":150000}}
+{"case":"openai-responses | plain | max 200000 | requested undefined","input":{"api":"openai-responses","maxTokens":200000,"bedrockKimi31":false},"plan":{}}
+{"case":"openai-responses | plain | max 200000 | requested 0","input":{"api":"openai-responses","maxTokens":200000,"requested":0,"bedrockKimi31":false},"plan":{"maxOutputTokens":0}}
+{"case":"openai-responses | plain | max 200000 | requested 8","input":{"api":"openai-responses","maxTokens":200000,"requested":8,"bedrockKimi31":false},"plan":{"maxOutputTokens":16}}
+{"case":"openai-responses | plain | max 200000 | requested 1000","input":{"api":"openai-responses","maxTokens":200000,"requested":1000,"bedrockKimi31":false},"plan":{"maxOutputTokens":1000}}
+{"case":"openai-responses | plain | max 200000 | requested 150000","input":{"api":"openai-responses","maxTokens":200000,"requested":150000,"bedrockKimi31":false},"plan":{"maxOutputTokens":150000}}
+{"case":"openai-responses | kimi on bedrock | max 4096 | requested undefined","input":{"api":"openai-responses","maxTokens":4096,"bedrockKimi31":true},"plan":{"maxOutputTokens":4096}}
+{"case":"openai-responses | kimi on bedrock | max 4096 | requested 0","input":{"api":"openai-responses","maxTokens":4096,"requested":0,"bedrockKimi31":true},"plan":{"maxOutputTokens":0}}
+{"case":"openai-responses | kimi on bedrock | max 4096 | requested 8","input":{"api":"openai-responses","maxTokens":4096,"requested":8,"bedrockKimi31":true},"plan":{"maxOutputTokens":8}}
+{"case":"openai-responses | kimi on bedrock | max 4096 | requested 1000","input":{"api":"openai-responses","maxTokens":4096,"requested":1000,"bedrockKimi31":true},"plan":{"maxOutputTokens":1000}}
+{"case":"openai-responses | kimi on bedrock | max 4096 | requested 150000","input":{"api":"openai-responses","maxTokens":4096,"requested":150000,"bedrockKimi31":true},"plan":{"maxOutputTokens":4096}}
+{"case":"openai-responses | kimi on bedrock | max 200000 | requested undefined","input":{"api":"openai-responses","maxTokens":200000,"bedrockKimi31":true},"plan":{"maxOutputTokens":8192}}
+{"case":"openai-responses | kimi on bedrock | max 200000 | requested 0","input":{"api":"openai-responses","maxTokens":200000,"requested":0,"bedrockKimi31":true},"plan":{"maxOutputTokens":0}}
+{"case":"openai-responses | kimi on bedrock | max 200000 | requested 8","input":{"api":"openai-responses","maxTokens":200000,"requested":8,"bedrockKimi31":true},"plan":{"maxOutputTokens":8}}
+{"case":"openai-responses | kimi on bedrock | max 200000 | requested 1000","input":{"api":"openai-responses","maxTokens":200000,"requested":1000,"bedrockKimi31":true},"plan":{"maxOutputTokens":1000}}
+{"case":"openai-responses | kimi on bedrock | max 200000 | requested 150000","input":{"api":"openai-responses","maxTokens":200000,"requested":150000,"bedrockKimi31":true},"plan":{"maxOutputTokens":131072}}
+{"case":"openai-responses | kimi elsewhere | max 4096 | requested undefined","input":{"api":"openai-responses","maxTokens":4096,"bedrockKimi31":false},"plan":{}}
+{"case":"openai-responses | kimi elsewhere | max 4096 | requested 0","input":{"api":"openai-responses","maxTokens":4096,"requested":0,"bedrockKimi31":false},"plan":{"maxOutputTokens":0}}
+{"case":"openai-responses | kimi elsewhere | max 4096 | requested 8","input":{"api":"openai-responses","maxTokens":4096,"requested":8,"bedrockKimi31":false},"plan":{"maxOutputTokens":16}}
+{"case":"openai-responses | kimi elsewhere | max 4096 | requested 1000","input":{"api":"openai-responses","maxTokens":4096,"requested":1000,"bedrockKimi31":false},"plan":{"maxOutputTokens":1000}}
+{"case":"openai-responses | kimi elsewhere | max 4096 | requested 150000","input":{"api":"openai-responses","maxTokens":4096,"requested":150000,"bedrockKimi31":false},"plan":{"maxOutputTokens":150000}}
+{"case":"openai-responses | kimi elsewhere | max 200000 | requested undefined","input":{"api":"openai-responses","maxTokens":200000,"bedrockKimi31":false},"plan":{}}
+{"case":"openai-responses | kimi elsewhere | max 200000 | requested 0","input":{"api":"openai-responses","maxTokens":200000,"requested":0,"bedrockKimi31":false},"plan":{"maxOutputTokens":0}}
+{"case":"openai-responses | kimi elsewhere | max 200000 | requested 8","input":{"api":"openai-responses","maxTokens":200000,"requested":8,"bedrockKimi31":false},"plan":{"maxOutputTokens":16}}
+{"case":"openai-responses | kimi elsewhere | max 200000 | requested 1000","input":{"api":"openai-responses","maxTokens":200000,"requested":1000,"bedrockKimi31":false},"plan":{"maxOutputTokens":1000}}
+{"case":"openai-responses | kimi elsewhere | max 200000 | requested 150000","input":{"api":"openai-responses","maxTokens":200000,"requested":150000,"bedrockKimi31":false},"plan":{"maxOutputTokens":150000}}
+{"case":"azure-openai-responses | plain | max 4096 | requested undefined","input":{"api":"azure-openai-responses","maxTokens":4096,"bedrockKimi31":false},"plan":{}}
+{"case":"azure-openai-responses | plain | max 4096 | requested 0","input":{"api":"azure-openai-responses","maxTokens":4096,"requested":0,"bedrockKimi31":false},"plan":{"maxOutputTokens":0}}
+{"case":"azure-openai-responses | plain | max 4096 | requested 8","input":{"api":"azure-openai-responses","maxTokens":4096,"requested":8,"bedrockKimi31":false},"plan":{"maxOutputTokens":16}}
+{"case":"azure-openai-responses | plain | max 4096 | requested 1000","input":{"api":"azure-openai-responses","maxTokens":4096,"requested":1000,"bedrockKimi31":false},"plan":{"maxOutputTokens":1000}}
+{"case":"azure-openai-responses | plain | max 4096 | requested 150000","input":{"api":"azure-openai-responses","maxTokens":4096,"requested":150000,"bedrockKimi31":false},"plan":{"maxOutputTokens":150000}}
+{"case":"azure-openai-responses | plain | max 200000 | requested undefined","input":{"api":"azure-openai-responses","maxTokens":200000,"bedrockKimi31":false},"plan":{}}
+{"case":"azure-openai-responses | plain | max 200000 | requested 0","input":{"api":"azure-openai-responses","maxTokens":200000,"requested":0,"bedrockKimi31":false},"plan":{"maxOutputTokens":0}}
+{"case":"azure-openai-responses | plain | max 200000 | requested 8","input":{"api":"azure-openai-responses","maxTokens":200000,"requested":8,"bedrockKimi31":false},"plan":{"maxOutputTokens":16}}
+{"case":"azure-openai-responses | plain | max 200000 | requested 1000","input":{"api":"azure-openai-responses","maxTokens":200000,"requested":1000,"bedrockKimi31":false},"plan":{"maxOutputTokens":1000}}
+{"case":"azure-openai-responses | plain | max 200000 | requested 150000","input":{"api":"azure-openai-responses","maxTokens":200000,"requested":150000,"bedrockKimi31":false},"plan":{"maxOutputTokens":150000}}
+{"case":"azure-openai-responses | kimi on bedrock | max 4096 | requested undefined","input":{"api":"azure-openai-responses","maxTokens":4096,"bedrockKimi31":true},"plan":{"maxOutputTokens":4096}}
+{"case":"azure-openai-responses | kimi on bedrock | max 4096 | requested 0","input":{"api":"azure-openai-responses","maxTokens":4096,"requested":0,"bedrockKimi31":true},"plan":{"maxOutputTokens":0}}
+{"case":"azure-openai-responses | kimi on bedrock | max 4096 | requested 8","input":{"api":"azure-openai-responses","maxTokens":4096,"requested":8,"bedrockKimi31":true},"plan":{"maxOutputTokens":8}}
+{"case":"azure-openai-responses | kimi on bedrock | max 4096 | requested 1000","input":{"api":"azure-openai-responses","maxTokens":4096,"requested":1000,"bedrockKimi31":true},"plan":{"maxOutputTokens":1000}}
+{"case":"azure-openai-responses | kimi on bedrock | max 4096 | requested 150000","input":{"api":"azure-openai-responses","maxTokens":4096,"requested":150000,"bedrockKimi31":true},"plan":{"maxOutputTokens":4096}}
+{"case":"azure-openai-responses | kimi on bedrock | max 200000 | requested undefined","input":{"api":"azure-openai-responses","maxTokens":200000,"bedrockKimi31":true},"plan":{"maxOutputTokens":8192}}
+{"case":"azure-openai-responses | kimi on bedrock | max 200000 | requested 0","input":{"api":"azure-openai-responses","maxTokens":200000,"requested":0,"bedrockKimi31":true},"plan":{"maxOutputTokens":0}}
+{"case":"azure-openai-responses | kimi on bedrock | max 200000 | requested 8","input":{"api":"azure-openai-responses","maxTokens":200000,"requested":8,"bedrockKimi31":true},"plan":{"maxOutputTokens":8}}
+{"case":"azure-openai-responses | kimi on bedrock | max 200000 | requested 1000","input":{"api":"azure-openai-responses","maxTokens":200000,"requested":1000,"bedrockKimi31":true},"plan":{"maxOutputTokens":1000}}
+{"case":"azure-openai-responses | kimi on bedrock | max 200000 | requested 150000","input":{"api":"azure-openai-responses","maxTokens":200000,"requested":150000,"bedrockKimi31":true},"plan":{"maxOutputTokens":131072}}
+{"case":"azure-openai-responses | kimi elsewhere | max 4096 | requested undefined","input":{"api":"azure-openai-responses","maxTokens":4096,"bedrockKimi31":false},"plan":{}}
+{"case":"azure-openai-responses | kimi elsewhere | max 4096 | requested 0","input":{"api":"azure-openai-responses","maxTokens":4096,"requested":0,"bedrockKimi31":false},"plan":{"maxOutputTokens":0}}
+{"case":"azure-openai-responses | kimi elsewhere | max 4096 | requested 8","input":{"api":"azure-openai-responses","maxTokens":4096,"requested":8,"bedrockKimi31":false},"plan":{"maxOutputTokens":16}}
+{"case":"azure-openai-responses | kimi elsewhere | max 4096 | requested 1000","input":{"api":"azure-openai-responses","maxTokens":4096,"requested":1000,"bedrockKimi31":false},"plan":{"maxOutputTokens":1000}}
+{"case":"azure-openai-responses | kimi elsewhere | max 4096 | requested 150000","input":{"api":"azure-openai-responses","maxTokens":4096,"requested":150000,"bedrockKimi31":false},"plan":{"maxOutputTokens":150000}}
+{"case":"azure-openai-responses | kimi elsewhere | max 200000 | requested undefined","input":{"api":"azure-openai-responses","maxTokens":200000,"bedrockKimi31":false},"plan":{}}
+{"case":"azure-openai-responses | kimi elsewhere | max 200000 | requested 0","input":{"api":"azure-openai-responses","maxTokens":200000,"requested":0,"bedrockKimi31":false},"plan":{"maxOutputTokens":0}}
+{"case":"azure-openai-responses | kimi elsewhere | max 200000 | requested 8","input":{"api":"azure-openai-responses","maxTokens":200000,"requested":8,"bedrockKimi31":false},"plan":{"maxOutputTokens":16}}
+{"case":"azure-openai-responses | kimi elsewhere | max 200000 | requested 1000","input":{"api":"azure-openai-responses","maxTokens":200000,"requested":1000,"bedrockKimi31":false},"plan":{"maxOutputTokens":1000}}
+{"case":"azure-openai-responses | kimi elsewhere | max 200000 | requested 150000","input":{"api":"azure-openai-responses","maxTokens":200000,"requested":150000,"bedrockKimi31":false},"plan":{"maxOutputTokens":150000}}
+{"case":"openresponses | plain | max 4096 | requested undefined","input":{"api":"openresponses","maxTokens":4096,"bedrockKimi31":false},"plan":{}}
+{"case":"openresponses | plain | max 4096 | requested 0","input":{"api":"openresponses","maxTokens":4096,"requested":0,"bedrockKimi31":false},"plan":{"maxOutputTokens":0}}
+{"case":"openresponses | plain | max 4096 | requested 8","input":{"api":"openresponses","maxTokens":4096,"requested":8,"bedrockKimi31":false},"plan":{"maxOutputTokens":16}}
+{"case":"openresponses | plain | max 4096 | requested 1000","input":{"api":"openresponses","maxTokens":4096,"requested":1000,"bedrockKimi31":false},"plan":{"maxOutputTokens":1000}}
+{"case":"openresponses | plain | max 4096 | requested 150000","input":{"api":"openresponses","maxTokens":4096,"requested":150000,"bedrockKimi31":false},"plan":{"maxOutputTokens":150000}}
+{"case":"openresponses | plain | max 200000 | requested undefined","input":{"api":"openresponses","maxTokens":200000,"bedrockKimi31":false},"plan":{}}
+{"case":"openresponses | plain | max 200000 | requested 0","input":{"api":"openresponses","maxTokens":200000,"requested":0,"bedrockKimi31":false},"plan":{"maxOutputTokens":0}}
+{"case":"openresponses | plain | max 200000 | requested 8","input":{"api":"openresponses","maxTokens":200000,"requested":8,"bedrockKimi31":false},"plan":{"maxOutputTokens":16}}
+{"case":"openresponses | plain | max 200000 | requested 1000","input":{"api":"openresponses","maxTokens":200000,"requested":1000,"bedrockKimi31":false},"plan":{"maxOutputTokens":1000}}
+{"case":"openresponses | plain | max 200000 | requested 150000","input":{"api":"openresponses","maxTokens":200000,"requested":150000,"bedrockKimi31":false},"plan":{"maxOutputTokens":150000}}
+{"case":"openresponses | kimi on bedrock | max 4096 | requested undefined","input":{"api":"openresponses","maxTokens":4096,"bedrockKimi31":true},"plan":{"maxOutputTokens":4096}}
+{"case":"openresponses | kimi on bedrock | max 4096 | requested 0","input":{"api":"openresponses","maxTokens":4096,"requested":0,"bedrockKimi31":true},"plan":{"maxOutputTokens":0}}
+{"case":"openresponses | kimi on bedrock | max 4096 | requested 8","input":{"api":"openresponses","maxTokens":4096,"requested":8,"bedrockKimi31":true},"plan":{"maxOutputTokens":8}}
+{"case":"openresponses | kimi on bedrock | max 4096 | requested 1000","input":{"api":"openresponses","maxTokens":4096,"requested":1000,"bedrockKimi31":true},"plan":{"maxOutputTokens":1000}}
+{"case":"openresponses | kimi on bedrock | max 4096 | requested 150000","input":{"api":"openresponses","maxTokens":4096,"requested":150000,"bedrockKimi31":true},"plan":{"maxOutputTokens":4096}}
+{"case":"openresponses | kimi on bedrock | max 200000 | requested undefined","input":{"api":"openresponses","maxTokens":200000,"bedrockKimi31":true},"plan":{"maxOutputTokens":8192}}
+{"case":"openresponses | kimi on bedrock | max 200000 | requested 0","input":{"api":"openresponses","maxTokens":200000,"requested":0,"bedrockKimi31":true},"plan":{"maxOutputTokens":0}}
+{"case":"openresponses | kimi on bedrock | max 200000 | requested 8","input":{"api":"openresponses","maxTokens":200000,"requested":8,"bedrockKimi31":true},"plan":{"maxOutputTokens":8}}
+{"case":"openresponses | kimi on bedrock | max 200000 | requested 1000","input":{"api":"openresponses","maxTokens":200000,"requested":1000,"bedrockKimi31":true},"plan":{"maxOutputTokens":1000}}
+{"case":"openresponses | kimi on bedrock | max 200000 | requested 150000","input":{"api":"openresponses","maxTokens":200000,"requested":150000,"bedrockKimi31":true},"plan":{"maxOutputTokens":131072}}
+{"case":"openresponses | kimi elsewhere | max 4096 | requested undefined","input":{"api":"openresponses","maxTokens":4096,"bedrockKimi31":false},"plan":{}}
+{"case":"openresponses | kimi elsewhere | max 4096 | requested 0","input":{"api":"openresponses","maxTokens":4096,"requested":0,"bedrockKimi31":false},"plan":{"maxOutputTokens":0}}
+{"case":"openresponses | kimi elsewhere | max 4096 | requested 8","input":{"api":"openresponses","maxTokens":4096,"requested":8,"bedrockKimi31":false},"plan":{"maxOutputTokens":16}}
+{"case":"openresponses | kimi elsewhere | max 4096 | requested 1000","input":{"api":"openresponses","maxTokens":4096,"requested":1000,"bedrockKimi31":false},"plan":{"maxOutputTokens":1000}}
+{"case":"openresponses | kimi elsewhere | max 4096 | requested 150000","input":{"api":"openresponses","maxTokens":4096,"requested":150000,"bedrockKimi31":false},"plan":{"maxOutputTokens":150000}}
+{"case":"openresponses | kimi elsewhere | max 200000 | requested undefined","input":{"api":"openresponses","maxTokens":200000,"bedrockKimi31":false},"plan":{}}
+{"case":"openresponses | kimi elsewhere | max 200000 | requested 0","input":{"api":"openresponses","maxTokens":200000,"requested":0,"bedrockKimi31":false},"plan":{"maxOutputTokens":0}}
+{"case":"openresponses | kimi elsewhere | max 200000 | requested 8","input":{"api":"openresponses","maxTokens":200000,"requested":8,"bedrockKimi31":false},"plan":{"maxOutputTokens":16}}
+{"case":"openresponses | kimi elsewhere | max 200000 | requested 1000","input":{"api":"openresponses","maxTokens":200000,"requested":1000,"bedrockKimi31":false},"plan":{"maxOutputTokens":1000}}
+{"case":"openresponses | kimi elsewhere | max 200000 | requested 150000","input":{"api":"openresponses","maxTokens":200000,"requested":150000,"bedrockKimi31":false},"plan":{"maxOutputTokens":150000}}
+{"case":"openai-completions | plain | max 4096 | requested undefined","input":{"api":"openai-completions","maxTokens":4096,"bedrockKimi31":false},"plan":{}}
+{"case":"openai-completions | plain | max 4096 | requested 0","input":{"api":"openai-completions","maxTokens":4096,"requested":0,"bedrockKimi31":false},"plan":{"maxOutputTokens":0}}
+{"case":"openai-completions | plain | max 4096 | requested 8","input":{"api":"openai-completions","maxTokens":4096,"requested":8,"bedrockKimi31":false},"plan":{"maxOutputTokens":8}}
+{"case":"openai-completions | plain | max 4096 | requested 1000","input":{"api":"openai-completions","maxTokens":4096,"requested":1000,"bedrockKimi31":false},"plan":{"maxOutputTokens":1000}}
+{"case":"openai-completions | plain | max 4096 | requested 150000","input":{"api":"openai-completions","maxTokens":4096,"requested":150000,"bedrockKimi31":false},"plan":{"maxOutputTokens":150000}}
+{"case":"openai-completions | plain | max 200000 | requested undefined","input":{"api":"openai-completions","maxTokens":200000,"bedrockKimi31":false},"plan":{}}
+{"case":"openai-completions | plain | max 200000 | requested 0","input":{"api":"openai-completions","maxTokens":200000,"requested":0,"bedrockKimi31":false},"plan":{"maxOutputTokens":0}}
+{"case":"openai-completions | plain | max 200000 | requested 8","input":{"api":"openai-completions","maxTokens":200000,"requested":8,"bedrockKimi31":false},"plan":{"maxOutputTokens":8}}
+{"case":"openai-completions | plain | max 200000 | requested 1000","input":{"api":"openai-completions","maxTokens":200000,"requested":1000,"bedrockKimi31":false},"plan":{"maxOutputTokens":1000}}
+{"case":"openai-completions | plain | max 200000 | requested 150000","input":{"api":"openai-completions","maxTokens":200000,"requested":150000,"bedrockKimi31":false},"plan":{"maxOutputTokens":150000}}
+{"case":"openai-completions | kimi on bedrock | max 4096 | requested undefined","input":{"api":"openai-completions","maxTokens":4096,"bedrockKimi31":true},"plan":{"maxOutputTokens":4096}}
+{"case":"openai-completions | kimi on bedrock | max 4096 | requested 0","input":{"api":"openai-completions","maxTokens":4096,"requested":0,"bedrockKimi31":true},"plan":{"maxOutputTokens":0}}
+{"case":"openai-completions | kimi on bedrock | max 4096 | requested 8","input":{"api":"openai-completions","maxTokens":4096,"requested":8,"bedrockKimi31":true},"plan":{"maxOutputTokens":8}}
+{"case":"openai-completions | kimi on bedrock | max 4096 | requested 1000","input":{"api":"openai-completions","maxTokens":4096,"requested":1000,"bedrockKimi31":true},"plan":{"maxOutputTokens":1000}}
+{"case":"openai-completions | kimi on bedrock | max 4096 | requested 150000","input":{"api":"openai-completions","maxTokens":4096,"requested":150000,"bedrockKimi31":true},"plan":{"maxOutputTokens":4096}}
+{"case":"openai-completions | kimi on bedrock | max 200000 | requested undefined","input":{"api":"openai-completions","maxTokens":200000,"bedrockKimi31":true},"plan":{"maxOutputTokens":8192}}
+{"case":"openai-completions | kimi on bedrock | max 200000 | requested 0","input":{"api":"openai-completions","maxTokens":200000,"requested":0,"bedrockKimi31":true},"plan":{"maxOutputTokens":0}}
+{"case":"openai-completions | kimi on bedrock | max 200000 | requested 8","input":{"api":"openai-completions","maxTokens":200000,"requested":8,"bedrockKimi31":true},"plan":{"maxOutputTokens":8}}
+{"case":"openai-completions | kimi on bedrock | max 200000 | requested 1000","input":{"api":"openai-completions","maxTokens":200000,"requested":1000,"bedrockKimi31":true},"plan":{"maxOutputTokens":1000}}
+{"case":"openai-completions | kimi on bedrock | max 200000 | requested 150000","input":{"api":"openai-completions","maxTokens":200000,"requested":150000,"bedrockKimi31":true},"plan":{"maxOutputTokens":131072}}
+{"case":"openai-completions | kimi elsewhere | max 4096 | requested undefined","input":{"api":"openai-completions","maxTokens":4096,"bedrockKimi31":false},"plan":{}}
+{"case":"openai-completions | kimi elsewhere | max 4096 | requested 0","input":{"api":"openai-completions","maxTokens":4096,"requested":0,"bedrockKimi31":false},"plan":{"maxOutputTokens":0}}
+{"case":"openai-completions | kimi elsewhere | max 4096 | requested 8","input":{"api":"openai-completions","maxTokens":4096,"requested":8,"bedrockKimi31":false},"plan":{"maxOutputTokens":8}}
+{"case":"openai-completions | kimi elsewhere | max 4096 | requested 1000","input":{"api":"openai-completions","maxTokens":4096,"requested":1000,"bedrockKimi31":false},"plan":{"maxOutputTokens":1000}}
+{"case":"openai-completions | kimi elsewhere | max 4096 | requested 150000","input":{"api":"openai-completions","maxTokens":4096,"requested":150000,"bedrockKimi31":false},"plan":{"maxOutputTokens":150000}}
+{"case":"openai-completions | kimi elsewhere | max 200000 | requested undefined","input":{"api":"openai-completions","maxTokens":200000,"bedrockKimi31":false},"plan":{}}
+{"case":"openai-completions | kimi elsewhere | max 200000 | requested 0","input":{"api":"openai-completions","maxTokens":200000,"requested":0,"bedrockKimi31":false},"plan":{"maxOutputTokens":0}}
+{"case":"openai-completions | kimi elsewhere | max 200000 | requested 8","input":{"api":"openai-completions","maxTokens":200000,"requested":8,"bedrockKimi31":false},"plan":{"maxOutputTokens":8}}
+{"case":"openai-completions | kimi elsewhere | max 200000 | requested 1000","input":{"api":"openai-completions","maxTokens":200000,"requested":1000,"bedrockKimi31":false},"plan":{"maxOutputTokens":1000}}
+{"case":"openai-completions | kimi elsewhere | max 200000 | requested 150000","input":{"api":"openai-completions","maxTokens":200000,"requested":150000,"bedrockKimi31":false},"plan":{"maxOutputTokens":150000}}
+{"case":"google-generative-ai | plain | max 4096 | requested undefined","input":{"api":"google-generative-ai","maxTokens":4096,"bedrockKimi31":false},"plan":{}}
+{"case":"google-generative-ai | plain | max 4096 | requested 0","input":{"api":"google-generative-ai","maxTokens":4096,"requested":0,"bedrockKimi31":false},"plan":{"maxOutputTokens":0}}
+{"case":"google-generative-ai | plain | max 4096 | requested 8","input":{"api":"google-generative-ai","maxTokens":4096,"requested":8,"bedrockKimi31":false},"plan":{"maxOutputTokens":8}}
+{"case":"google-generative-ai | plain | max 4096 | requested 1000","input":{"api":"google-generative-ai","maxTokens":4096,"requested":1000,"bedrockKimi31":false},"plan":{"maxOutputTokens":1000}}
+{"case":"google-generative-ai | plain | max 4096 | requested 150000","input":{"api":"google-generative-ai","maxTokens":4096,"requested":150000,"bedrockKimi31":false},"plan":{"maxOutputTokens":150000}}
+{"case":"google-generative-ai | plain | max 200000 | requested undefined","input":{"api":"google-generative-ai","maxTokens":200000,"bedrockKimi31":false},"plan":{}}
+{"case":"google-generative-ai | plain | max 200000 | requested 0","input":{"api":"google-generative-ai","maxTokens":200000,"requested":0,"bedrockKimi31":false},"plan":{"maxOutputTokens":0}}
+{"case":"google-generative-ai | plain | max 200000 | requested 8","input":{"api":"google-generative-ai","maxTokens":200000,"requested":8,"bedrockKimi31":false},"plan":{"maxOutputTokens":8}}
+{"case":"google-generative-ai | plain | max 200000 | requested 1000","input":{"api":"google-generative-ai","maxTokens":200000,"requested":1000,"bedrockKimi31":false},"plan":{"maxOutputTokens":1000}}
+{"case":"google-generative-ai | plain | max 200000 | requested 150000","input":{"api":"google-generative-ai","maxTokens":200000,"requested":150000,"bedrockKimi31":false},"plan":{"maxOutputTokens":150000}}
+{"case":"google-generative-ai | kimi on bedrock | max 4096 | requested undefined","input":{"api":"google-generative-ai","maxTokens":4096,"bedrockKimi31":true},"plan":{"maxOutputTokens":4096}}
+{"case":"google-generative-ai | kimi on bedrock | max 4096 | requested 0","input":{"api":"google-generative-ai","maxTokens":4096,"requested":0,"bedrockKimi31":true},"plan":{"maxOutputTokens":0}}
+{"case":"google-generative-ai | kimi on bedrock | max 4096 | requested 8","input":{"api":"google-generative-ai","maxTokens":4096,"requested":8,"bedrockKimi31":true},"plan":{"maxOutputTokens":8}}
+{"case":"google-generative-ai | kimi on bedrock | max 4096 | requested 1000","input":{"api":"google-generative-ai","maxTokens":4096,"requested":1000,"bedrockKimi31":true},"plan":{"maxOutputTokens":1000}}
+{"case":"google-generative-ai | kimi on bedrock | max 4096 | requested 150000","input":{"api":"google-generative-ai","maxTokens":4096,"requested":150000,"bedrockKimi31":true},"plan":{"maxOutputTokens":4096}}
+{"case":"google-generative-ai | kimi on bedrock | max 200000 | requested undefined","input":{"api":"google-generative-ai","maxTokens":200000,"bedrockKimi31":true},"plan":{"maxOutputTokens":8192}}
+{"case":"google-generative-ai | kimi on bedrock | max 200000 | requested 0","input":{"api":"google-generative-ai","maxTokens":200000,"requested":0,"bedrockKimi31":true},"plan":{"maxOutputTokens":0}}
+{"case":"google-generative-ai | kimi on bedrock | max 200000 | requested 8","input":{"api":"google-generative-ai","maxTokens":200000,"requested":8,"bedrockKimi31":true},"plan":{"maxOutputTokens":8}}
+{"case":"google-generative-ai | kimi on bedrock | max 200000 | requested 1000","input":{"api":"google-generative-ai","maxTokens":200000,"requested":1000,"bedrockKimi31":true},"plan":{"maxOutputTokens":1000}}
+{"case":"google-generative-ai | kimi on bedrock | max 200000 | requested 150000","input":{"api":"google-generative-ai","maxTokens":200000,"requested":150000,"bedrockKimi31":true},"plan":{"maxOutputTokens":131072}}
+{"case":"google-generative-ai | kimi elsewhere | max 4096 | requested undefined","input":{"api":"google-generative-ai","maxTokens":4096,"bedrockKimi31":false},"plan":{}}
+{"case":"google-generative-ai | kimi elsewhere | max 4096 | requested 0","input":{"api":"google-generative-ai","maxTokens":4096,"requested":0,"bedrockKimi31":false},"plan":{"maxOutputTokens":0}}
+{"case":"google-generative-ai | kimi elsewhere | max 4096 | requested 8","input":{"api":"google-generative-ai","maxTokens":4096,"requested":8,"bedrockKimi31":false},"plan":{"maxOutputTokens":8}}
+{"case":"google-generative-ai | kimi elsewhere | max 4096 | requested 1000","input":{"api":"google-generative-ai","maxTokens":4096,"requested":1000,"bedrockKimi31":false},"plan":{"maxOutputTokens":1000}}
+{"case":"google-generative-ai | kimi elsewhere | max 4096 | requested 150000","input":{"api":"google-generative-ai","maxTokens":4096,"requested":150000,"bedrockKimi31":false},"plan":{"maxOutputTokens":150000}}
+{"case":"google-generative-ai | kimi elsewhere | max 200000 | requested undefined","input":{"api":"google-generative-ai","maxTokens":200000,"bedrockKimi31":false},"plan":{}}
+{"case":"google-generative-ai | kimi elsewhere | max 200000 | requested 0","input":{"api":"google-generative-ai","maxTokens":200000,"requested":0,"bedrockKimi31":false},"plan":{"maxOutputTokens":0}}
+{"case":"google-generative-ai | kimi elsewhere | max 200000 | requested 8","input":{"api":"google-generative-ai","maxTokens":200000,"requested":8,"bedrockKimi31":false},"plan":{"maxOutputTokens":8}}
+{"case":"google-generative-ai | kimi elsewhere | max 200000 | requested 1000","input":{"api":"google-generative-ai","maxTokens":200000,"requested":1000,"bedrockKimi31":false},"plan":{"maxOutputTokens":1000}}
+{"case":"google-generative-ai | kimi elsewhere | max 200000 | requested 150000","input":{"api":"google-generative-ai","maxTokens":200000,"requested":150000,"bedrockKimi31":false},"plan":{"maxOutputTokens":150000}}

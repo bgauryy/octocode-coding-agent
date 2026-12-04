@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { Agent, type AgentTool, setDefaultStreamFn, type ThinkingLevel } from "@octocodeai/octocode-agent-core";
+import { type AgentTool, setDefaultStreamFn, type ThinkingLevel } from "@octocodeai/octocode-agent-core";
 import type { Context, ModelsSimpleStreamOptions } from "@octocodeai/octocode-ai";
 import { clampThinkingLevel, type Model, streamSimple } from "@octocodeai/octocode-ai/compat";
 import { envFlag, SUBAGENT_ENV } from "@octocodeai/octocode-common/env";
@@ -21,6 +21,7 @@ import type { SessionManager } from "../session-manager.ts";
 import { applyToolModifiers, getToolListError, isToolModifier } from "../settings-manager.ts";
 import { getBranchSelection, isVirtualModel } from "../virtual-models.ts";
 import { createConvertToLlmWithBlockImages } from "./block-images.ts";
+import { createSessionAgent } from "./session-agent.ts";
 import { branchTraceSource, withRequestTrace } from "./request-trace.ts";
 import type { AgentSessionConfig } from "./types.ts";
 import { listenerErrorReporter } from "../listener-diagnostics.ts";
@@ -293,7 +294,7 @@ export async function createSessionFromServices(
 			);
 		};
 	};
-	const agent = new Agent({
+	const agent = createSessionAgent({
 		initialState: {
 			systemPrompt: "",
 			model,

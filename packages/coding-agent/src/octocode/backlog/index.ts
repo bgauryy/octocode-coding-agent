@@ -2,6 +2,7 @@ import type { FeatureSetup, FeatureContext } from "../../core/features/index.ts"
 import type { Subcommands } from "../shared/commands.ts";
 import { webLauncher } from "../browser/launcher.ts";
 import { STATUS } from "../shared/status.ts";
+import { sessionEnded } from "../shared/session-ended.ts";
 import { DatabaseFollower } from "../shared/database-follower.ts";
 import { type AgentDb, backlog as backlogQueries, dbStamp, isBusy } from "../../../../db/src/api.ts";
 import { sharedAgentDb } from "../../storage/database.ts";
@@ -65,13 +66,17 @@ export function registerBacklog(api: FeatureSetup, options: RegisterBacklogOptio
 	/** The file holding the session's board, known from its start; the machine file before that. */
 	let board: AgentDb | undefined;
 	const database = () => board ?? sharedAgentDb(backlogOptions.env ?? process.env);
-	const follower = new DatabaseFollower(() => {
-		try {
-			return dbStamp(database().file);
-		} catch {
-			return "unreadable";
-		}
-	}, isBusy);
+	const follower = new DatabaseFollower(
+		() => {
+			try {
+				return dbStamp(database().file);
+			} catch {
+				return "unreadable";
+			}
+		},
+		isBusy,
+		() => currentContext !== undefined && sessionEnded(currentContext),
+	);
 	const refresh = (ctx: FeatureContext, changedOnly = false) => {
 		currentContext = ctx;
 		if (!ctx.hasUI || options.isSubagent) return;

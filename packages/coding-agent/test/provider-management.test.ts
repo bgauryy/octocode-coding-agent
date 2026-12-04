@@ -667,12 +667,14 @@ describe("provider setup flow", () => {
 
 	it("/logout [provider] opens the saved-credential picker filtered by the provider and labels rows as saved", async () => {
 		const { host, value } = manager();
-		await showOAuthSelector(host, "logout", "open");
+		const run = showOAuthSelector(host, "logout", "open");
 		const picker = await pageAt(value, 0);
 		expect(textOf(picker)).toContain(" ⌕ open");
 		expect(textOf(picker)).toMatch(/OpenAI · saved API key/);
 		expect(textOf(picker)).not.toContain("configured");
+		picker.handleInput(ESC); // the first Esc clears the prefilled search
 		picker.handleInput(ESC);
+		await run;
 	});
 
 	it("filters model selection to the chosen provider", async () => {

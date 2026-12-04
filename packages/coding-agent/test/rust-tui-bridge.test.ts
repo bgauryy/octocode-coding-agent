@@ -179,13 +179,13 @@ describe("the Rust terminal UI bridge", () => {
 		expect(await client.request({ type: "submit", text: "/model", intent: "send" })).toMatchObject({
 			data: { kind: "open", view: "model" },
 		});
-		// A command the client does not draw says why in a warning and is done: the editor clears.
+		// A form the client does not draw says so in a warning and is done: the editor clears (`/diff --editor`).
 		const excludedFrom = client.frames.length;
-		expect(await client.request({ type: "submit", text: "/providers", intent: "send" })).toMatchObject({
+		expect(await client.request({ type: "submit", text: "/diff --editor", intent: "send" })).toMatchObject({
 			ok: true,
-			data: { kind: "ran", command: "providers" },
+			data: { kind: "ran", command: "diff --editor" },
 		});
-		expect(await noticeWith(client, "/providers", excludedFrom)).toMatchObject({ notifyType: "warning" });
+		expect(await noticeWith(client, "/diff --editor", excludedFrom)).toMatchObject({ notifyType: "warning" });
 		expect(await client.request({ type: "submit", text: "/frobnicate", intent: "send" })).toMatchObject({
 			data: { kind: "refused", message: expect.stringContaining("Unknown command /frobnicate") },
 		});

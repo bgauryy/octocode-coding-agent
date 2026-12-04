@@ -70,6 +70,8 @@ export function agentsCommand(
 	foreground: Background = new Map(),
 	questions = new UserQuestions(),
 	standing?: (id: string) => BudgetStanding | undefined,
+	/** The agents this session started with their lifecycle and prompt cache state; empty when none. */
+	caches?: (ctx: CommandContext) => string,
 ): Subcommand {
 	/** Each listed subagent's questions to its parent since it joined, with their answers. */
 	const asksOf = (members: readonly Member[]): Map<string, Ask[]> =>
@@ -268,7 +270,9 @@ export function agentsCommand(
 				const member = members.find((candidate) => candidate.id === run.agentId);
 				return member && activityBadge(memberTone(member)).word;
 			});
-			say(ctx, error ? `${error}\n${listing}` : `${listing}${recent}`, error ? "warning" : "info");
+			const cached = caches?.(ctx);
+			const cache = cached ? `\n\n${cached}` : "";
+			say(ctx, error ? `${error}\n${listing}` : `${listing}${cache}${recent}`, error ? "warning" : "info");
 		},
 	};
 }

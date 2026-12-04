@@ -13,6 +13,15 @@
 {"type":"notify","sequence":"\u001b]99;i=octocode:d=0;Octocode\u001b\\\u001b]99;i=octocode:p=body;answer ready: done\u001b\\"}
 {"type":"notify","sequence":"\u0007"}
 {"type":"ui.dismiss","id":"u1"}
+{"type":"panel.open","id":"panel-1","title":"Design","lines":["\u001b[1mButtons\u001b[0m","  primary"]}
+{"type":"panel.lines","id":"panel-1","lines":["\u001b[1mButtons\u001b[0m","> primary"]}
+{"type":"panel.close","id":"panel-1"}
+{"type":"input.watch","on":true}
+{"type":"editor.watch","change":true,"complete":true}
+{"type":"editor.suggestion","text":"!git status"}
+{"type":"editor.suggestion"}
+{"type":"editor.completions","id":"complete-1","prefix":"sta","items":[{"label":"status","insert":"status ","description":"Show the working tree","kind":"subcommand"},{"label":"stash","insert":"stash "}]}
+{"type":"editor.completions","id":"complete-2","prefix":"","items":[]}
 {"type":"response","id":"submit#1","ok":true,"data":{"kind":"sent"}}
 {"type":"response","id":"submit#2","ok":true,"data":{"kind":"queued","mode":"steer"}}
 {"type":"response","id":"submit#3","ok":true,"data":{"kind":"queued","mode":"followUp"}}

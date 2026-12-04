@@ -1,3 +1,4 @@
+import { bindToCurrentContext } from "@octocodeai/octocode-common/async-context";
 import { AsyncLocalStorage } from "node:async_hooks";
 
 /**
@@ -124,8 +125,10 @@ export function dialogsWaiting(ui?: object): number {
 
 /** Called when `dialogsWaiting` may have changed; returns the unsubscribe. */
 export function onDialogsChange(listener: () => void): () => void {
-	dialogListeners.add(listener);
-	return () => dialogListeners.delete(listener);
+	// Any session's queue calls it: the listener runs in its own session's scope, not the one that changed a queue.
+	const bound = bindToCurrentContext(listener);
+	dialogListeners.add(bound);
+	return () => dialogListeners.delete(bound);
 }
 
 /** Pre-run time of one tool call: its `tool_call` checks, and when they ended. */

@@ -13,7 +13,7 @@ export const SubagentSettingsSchema = Type.Object(
 		engine: Type.Optional(
 			StringEnum(SUBAGENT_ENGINES, {
 				description:
-					"Where subagents run: `auto` runs each child's real session (any profile, hooks, permission mode, MCP servers and model) in the Rust runtime, and runs browser, desktop and scripted-CLI children, and team children that can receive messages, in their own RPC processes; a missing Rust build (`yarn build:rust`) is an error for the children the runtime would run. `process` runs every child in its own RPC process. Overridden by `OCTOCODE_SUBAGENT_ENGINE`.",
+					"Where subagents run: `auto` runs each child's real session (any profile, hooks, permission mode, MCP servers and model) in the Rust runtime, and runs browser, desktop and scripted-CLI children in their own RPC processes; a missing Rust build (`yarn build:rust`) is an error for the children the runtime would run. `process` runs every child in its own RPC process. Overridden by `OCTOCODE_SUBAGENT_ENGINE`.",
 				default: SETTINGS_DEFAULTS.subagents.engine,
 			}),
 		),
@@ -22,7 +22,7 @@ export const SubagentSettingsSchema = Type.Object(
 				minimum: 1,
 				maximum: 256,
 				description:
-					"Maximum subagents run by the Rust runtime that may run concurrently in one session; calls past it wait for a pool slot. Overridden by `OCTOCODE_MAX_POOL_SUBAGENTS`.",
+					"The one limit of subagents run by the Rust runtime: how many may run concurrently in one session (the runtime is started with this number); calls past it wait for a slot. Overridden by `OCTOCODE_MAX_POOL_SUBAGENTS`.",
 				default: SETTINGS_DEFAULTS.subagents.maxPool,
 			}),
 		),

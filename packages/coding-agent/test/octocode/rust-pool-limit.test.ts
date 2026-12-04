@@ -1,0 +1,99 @@
+import path from "node:path";
+import { fauxAssistantMessage } from "@octocodeai/octocode-ai";
+import { afterEach, describe, expect, it } from "vitest";
+import { loadRustCoreNapi } from "../../src/core/rust-core/napi-bridge.ts";
+import { maxPoolSubagents } from "../../src/octocode/subagents/concurrency.ts";
+import { SubagentRouter } from "../../src/octocode/subagents/executor.ts";
+import { RustPoolExecutor } from "../../src/octocode/subagents/pool/rust-pool.ts";
+import type { ChildRun } from "../../src/octocode/subagents/process/run-phase.ts";
+import { setCurrentSession } from "../../src/storage/runtime-paths.ts";
+import { prepareChild, type PreparedChild } from "./agent-context/capture.ts";
+import { childRunOf, fauxModel, hostParentOf } from "./run-host/harness.ts";
+import { hostRuns } from "./run-host/pool-harness.ts";
+
+const STANDARD_CLI = { command: process.execPath, prefix: [path.resolve(process.cwd(), "src/cli.ts")] };
+const prepared: PreparedChild[] = [];
+const pools: RustPoolExecutor[] = [];
+afterEach(async () => {
+	for (const pool of pools.splice(0)) await pool.close();
+	for (const each of prepared.splice(0)) each.cleanup();
+});
+
+describe.runIf(hostRuns)("the one limit of hosted runs", () => {
+	it("30 children started at once with the limit at 10 never have more than 10 running, and all 30 finish", async () => {
+		const { faux, feature } = fauxModel();
+		const children: Array<{ prepared: PreparedChild; run: ChildRun }> = [];
+		for (let n = 0; n < 30; n++) {
+			const one = await prepareChild("lean", "lean");
+			prepared.push(one);
+			children.push({ prepared: one, run: childRunOf(one) });
+		}
+		const owners = new WeakMap<ChildRun, PreparedChild>();
+		for (const child of children) owners.set(child.run, child.prepared);
+		const pool = new RustPoolExecutor({
+			maxConcurrency: 10,
+			runHostParent: (run) => hostParentOf(owners.get(run)!, feature),
+		});
+		pools.push(pool);
+		setCurrentSession("parent-session-example", children[0].prepared.fx.cwd);
+		// Each model request holds its run for a moment, so runs overlap, and reads the runtime's own count.
+		let highest = 0;
+		let queuedSeen = 0;
+		faux.setResponses(
+			Array.from({ length: 30 }, () => async () => {
+				const counts = pool.runtime();
+				highest = Math.max(highest, counts?.running ?? 0);
+				queuedSeen = Math.max(queuedSeen, (counts?.active ?? 0) - (counts?.running ?? 0));
+				await new Promise((resolve) => setTimeout(resolve, 40));
+				return fauxAssistantMessage("Done: finished");
+			}),
+		);
+		const outcomes = await Promise.all(children.map((child) => pool.execute(child.run)));
+		expect(outcomes).toHaveLength(30);
+		expect(outcomes.every((outcome) => outcome.error === undefined && outcome.text.includes("finished"))).toBe(true);
+		// The runtime started with the limit, and never ran more at once; the rest waited in it.
+		expect(pool.runtime()?.maxConcurrency).toBe(10);
+		expect(highest).toBeGreaterThan(1);
+		expect(highest).toBeLessThanOrEqual(10);
+		expect(queuedSeen).toBeGreaterThan(0);
+		expect(pool.runtime()).toMatchObject({ running: 0, active: 0 });
+	}, 300_000);
+
+	it("the runtime's shell limit is its concurrency unless one is set on its own", () => {
+		const parent = () => ({}) as never;
+		expect(new RustPoolExecutor({ runHostParent: parent, maxConcurrency: 12 }).limits()).toEqual({
+			maxConcurrency: 12,
+			shellConcurrency: 12,
+		});
+		expect(
+			new RustPoolExecutor({
+				runHostParent: parent,
+				maxConcurrency: () => 9,
+				shellConcurrency: 3,
+			}).limits(),
+		).toEqual({ maxConcurrency: 9, shellConcurrency: 3 });
+	});
+
+	it.runIf(Boolean(loadRustCoreNapi()))(
+		"the product router starts its runtime with the number the slot lane waits on",
+		async () => {
+			const router = new SubagentRouter({ env: {} });
+			let limit = 7;
+			router.configureSession(undefined, () => limit);
+			const probe = await prepareChild("lean", "lean");
+			prepared.push(probe);
+			const pool = router.select(childRunOf(probe), STANDARD_CLI);
+			expect(pool).toBeInstanceOf(RustPoolExecutor);
+			// Read when the runtime starts: the lane's live number, not a copy taken earlier.
+			limit = 11;
+			expect((pool as RustPoolExecutor).limits().maxConcurrency).toBe(11);
+			expect((pool as RustPoolExecutor).limits().shellConcurrency).toBe(11);
+			await router.close();
+		},
+	);
+
+	it("is the subagents.maxPool setting, and the environment overrides it", () => {
+		expect(maxPoolSubagents({}, 10)).toBe(10);
+		expect(maxPoolSubagents({ OCTOCODE_MAX_POOL_SUBAGENTS: "3" }, 10)).toBe(3);
+	});
+});

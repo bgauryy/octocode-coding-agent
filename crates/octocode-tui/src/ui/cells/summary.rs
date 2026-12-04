@@ -515,6 +515,25 @@ fn context_row(label: &str, body: &str, cell: &Cell, ctx: &Ctx<'_>, width: u16) 
     )
 }
 
+/// `CustomMessageComponent` with a registered renderer: `Spacer(1)`, then the rows the host's renderer drew (SGR text
+/// that carries its own padding and styling; only styling survives), wrapped to the width and folded like a long
+/// response.
+fn rendered_layout(rows: &[String], cell: &Cell, ctx: &Ctx<'_>, width: u16) -> CellLayout {
+    let open = expanded(cell, ctx);
+    let mut body = CellLayout::default();
+    for row in rows {
+        body.lines.extend(wrap_line(
+            &crate::text::ansi::parse_line(row),
+            width.max(1),
+            &WrapOptions::default(),
+        ));
+    }
+    after_blanks(
+        1,
+        fold(body, &cell.id, ctx, open, RESPONSE_FOLD_ROWS, width),
+    )
+}
+
 /// `CustomMessageComponent` default path: `Spacer(1)`, then `[label] body` (one line) or the label row and a Markdown
 /// block, in the custom box, folded like a long response.
 fn custom_layout(cell: &Cell, message: &Message, ctx: &Ctx<'_>, width: u16) -> CellLayout {
@@ -522,6 +541,9 @@ fn custom_layout(cell: &Cell, message: &Message, ctx: &Ctx<'_>, width: u16) -> C
     let pad = pad_of(ctx);
     let inner_width = width.saturating_sub(pad.saturating_mul(2)).max(1);
     let open = expanded(cell, ctx);
+    if let Some(rows) = message.rendered.as_ref().filter(|rows| !rows.is_empty()) {
+        return rendered_layout(rows, cell, ctx, width);
+    }
     let custom_type = message.custom_type.as_deref().unwrap_or("custom");
     let body = custom_body(message);
     if let Some((_, label)) = CONTEXT_ROWS.iter().find(|(kind, _)| *kind == custom_type) {
@@ -758,6 +780,44 @@ mod tests {
                 .iter()
                 .all(|row| !row.contains("References are relative"))
         );
+    }
+
+    #[test]
+    fn a_rendered_custom_message_draws_the_host_rows_instead_of_the_label_box() {
+        let store = Store::new();
+        let cell = message_cell(json!({
+            "id": "m1", "role": "custom", "customType": "octocode-external", "complete": true,
+            "text": "hello", "rendered": [
+                " \u{1b}[33m✉ external\u{1b}[0m says it is cli · another process, not you",
+                " hello\u{1b}]0;title\u{7}\u{1b}[2J"
+            ]
+        }));
+        let layout = lay(&cell, &store, 80);
+        let rows = rows(&layout);
+        assert_eq!(rows[0], "");
+        assert_eq!(
+            rows[1],
+            " ✉ external says it is cli · another process, not you"
+        );
+        assert_eq!(rows[2], " hello", "controls other than colour are dropped");
+        assert!(rows.iter().all(|row| !row.contains("[external]")));
+        // A coloured span keeps its colour.
+        assert!(
+            layout.lines[1]
+                .spans
+                .iter()
+                .any(|span| span.content.contains("✉ external") && span.style.fg.is_some())
+        );
+    }
+
+    #[test]
+    fn a_custom_message_with_empty_rendered_rows_keeps_the_default_drawing() {
+        let store = Store::new();
+        let cell = message_cell(json!({
+            "id": "m1", "role": "custom", "customType": "notes", "complete": true,
+            "text": "plain", "rendered": []
+        }));
+        assert_eq!(rows(&lay(&cell, &store, 60)), vec!["", " [notes] plain"]);
     }
 
     #[test]

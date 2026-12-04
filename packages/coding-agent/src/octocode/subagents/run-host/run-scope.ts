@@ -1,6 +1,8 @@
 import { createMcpSessionScope } from "../../../../../mcp/src/api.ts";
+import { type ChildRunBinding, withChildRun } from "../../../core/rust-core/child-run.ts";
 import { withInputOrigin } from "../../../core/input-origin.ts";
 import { withBackgroundSession } from "../../../storage/runtime-paths.ts";
+import { createCommandSandboxScope } from "../../../utils/command-sandbox.ts";
 import { createOptInSandboxScope } from "../../permission/sandbox/opt-in.ts";
 import { createEnvScope, type EnvScope } from "./scoped-env.ts";
 
@@ -12,16 +14,27 @@ import { createEnvScope, type EnvScope } from "./scoped-env.ts";
  *   authority, so the child's model-issued actions confirm in the parent and are not taken as typed by the user.
  * - the opt-in sandbox (hooks and MCP servers with `sandbox: true`): its policy source and prompts are the child's,
  *   and the process's stay the parent's;
+ * - the shell-command sandbox (`sandbox.mode`): the one the child's session applies at start is the one its commands
+ *   run under, and the parent's stays the parent's;
  * - the foreground session (`setCurrentSession`): the parent's output folder and session id stay the parent's while the
  *   child's session starts and runs.
+ * - the child's runs in the runtime: with a `binding`, the agent of a session built inside `run` starts its runs in the
+ *   binding's runtime, with the facts the binding gives (`core/rust-core/child-run.ts`).
  * All code of a run (creating its session, each port call) runs inside `run`.
  */
-export function createRunScope(env: NodeJS.ProcessEnv): EnvScope {
+export function createRunScope(env: NodeJS.ProcessEnv, binding?: ChildRunBinding): EnvScope {
 	const own = createEnvScope(env);
 	const mcp = createMcpSessionScope();
 	const optIn = createOptInSandboxScope();
+	const commands = createCommandSandboxScope();
+	const bound = <T>(fn: () => T): T => (binding ? withChildRun(binding, fn) : fn());
 	return {
 		env: own.env,
-		run: (fn) => own.run(() => mcp.run(() => optIn.run(() => withInputOrigin("rpc", () => withBackgroundSession(fn))))),
+		run: (fn) =>
+			own.run(() =>
+				mcp.run(() =>
+					optIn.run(() => commands.run(() => withInputOrigin("rpc", () => withBackgroundSession(() => bound(fn))))),
+				),
+			),
 	};
 }

@@ -152,7 +152,7 @@ describe("Gemini & smart-caching audit fixes (coding-agent)", () => {
 	describe("Profiler Google wire role matching, codec trace entryKey & Vercel cacheLifetimeMs", () => {
 		it("preserves entryKey differences in SessionCodec trace deduplication", () => {
 			const encodeCodec = new SessionCodec();
-			const first = encodeCodec.encode({
+			const first = encodeCodec.line({
 				type: "message",
 				id: "m1",
 				parentId: null,
@@ -165,7 +165,8 @@ describe("Gemini & smart-caching audit fixes (coding-agent)", () => {
 					},
 				},
 			} as never);
-			const second = encodeCodec.encode({
+			encodeCodec.observe(JSON.parse(first));
+			const second = encodeCodec.line({
 				type: "message",
 				id: "m2",
 				parentId: "m1",
@@ -179,8 +180,8 @@ describe("Gemini & smart-caching audit fixes (coding-agent)", () => {
 				},
 			} as never);
 			const decodeCodec = new SessionCodec();
-			decodeCodec.decode(JSON.parse(JSON.stringify(first)));
-			const decodedSecond = decodeCodec.decode(JSON.parse(JSON.stringify(second)));
+			decodeCodec.decode(JSON.parse(first));
+			const decodedSecond = decodeCodec.decode(JSON.parse(second));
 			const trace = ((decodedSecond as Record<string, unknown>).message as Record<string, unknown>).requestTrace as {
 				layers: Array<{ entryKey?: string }>;
 			};

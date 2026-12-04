@@ -6,9 +6,10 @@
  * Google's adapter refuses a custom `fetch`, so the request is captured from its payload hook, before encoding.
  */
 import { describe, expect, it } from "vitest";
-import { googleSdkMapping } from "../../src/api/ai-sdk/google-map.ts";
 import { resolveGoogleSimpleThinking } from "../../src/api/ai-sdk/google-options.ts";
-import { sdkProviderOptions } from "../../src/api/ai-sdk/options.ts";
+import { googleSdkMapping } from "../../src/api/ai-sdk/google-map.ts";
+import { googleProviderOptions, planGoogleRequest, type GoogleRequestPlan } from "../../src/api/ai-sdk/google-plan.ts";
+import { planOutputLimit } from "../../src/api/ai-sdk/output-limit-plan.ts";
 import { streamSdk } from "../../src/api/ai-sdk/stream.ts";
 import { streamSimple } from "../../src/api/google-generative-ai.ts";
 import { buildBaseOptions } from "../../src/api/simple-options.ts";
@@ -44,23 +45,19 @@ describe.each(MODELS)("google-generative-ai plan as data: %s", (_label, getModel
 				streamSimple(model, context, { ...common, cacheRetention: "long", reasoning, onPayload }),
 			);
 
-			// Pure today: the thinking choice, the output limit and the SDK provider options built from it.
-			const thinking = resolveGoogleSimpleThinking(model, { reasoning });
-			const plan = JSON.parse(
-				JSON.stringify({
-					maxTokens: buildBaseOptions(model, context, { reasoning }, common.apiKey).maxTokens,
-					thinking,
-					providerOptions: await sdkProviderOptions(model, { thinking }),
-				}),
-			);
+			// The production plan: thinking choice, `thinkingConfig` and output limit, as one JSON document.
+			const simple = { reasoning, maxTokens: buildBaseOptions(model, context, { reasoning }, common.apiKey).maxTokens };
+			const planned = planGoogleRequest(model, resolveGoogleSimpleThinking(model, simple));
+			const plan = JSON.parse(JSON.stringify(planned)) as GoogleRequestPlan;
+			expect(plan).toEqual(planned);
 
-			const options: StreamOptions = { ...common, maxTokens: plan.maxTokens };
+			const options: StreamOptions = { ...common, maxTokens: planOutputLimit(model, simple.maxTokens).maxOutputTokens };
 			const applied = await payloadOf((onPayload) =>
 				streamSdk(
 					model,
 					context,
 					{ ...options, onPayload },
-					{ ...googleSdkMapping(model, context, options), providerOptions: plan.providerOptions },
+					{ ...googleSdkMapping(model, context, options), providerOptions: googleProviderOptions(plan) },
 				),
 			);
 			expect(canonical(applied)).toBe(canonical(baseline));

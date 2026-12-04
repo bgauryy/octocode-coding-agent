@@ -1,4 +1,4 @@
-//! Policy, `FileGuard`, 8-step `GateJudge`, `ProvenanceTracker`, and `SecretScrubber`
+//! Policy, `FileGuard`, the gate question API, `ProvenanceTracker`, and `SecretScrubber`
 //! for `octocode-core`.
 
 #![cfg_attr(
@@ -12,17 +12,21 @@
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 
 pub mod file_guard;
-pub mod gate;
+mod fold_name;
+pub mod gate_question;
+pub mod paths;
 pub mod provenance;
 pub mod read_only;
 pub mod scrubber;
+mod shell;
+
+#[cfg(test)]
+mod decision_corpus;
 
 #[cfg(test)]
 mod tests {
     use crate::file_guard::{FileGuard, FileMutationMode, KnownContent, LineRange, sha256_hex};
-    use crate::gate::{GateDecision, GateJudge, GateStep};
     use crate::scrubber::scrub_secrets;
-    use octocode_core_contracts::rpc::RunCapabilityLease;
     use serde_json::json;
     use std::fs;
     use tempfile::tempdir;
@@ -74,88 +78,6 @@ mod tests {
     }
 
     #[test]
-    fn gate_judge_enforces_metadata_ssrf_read_only_and_loop_guard() {
-        let dir = tempdir().unwrap();
-        let scratch = dir.path().join("scratch");
-        fs::create_dir_all(&scratch).unwrap();
-
-        let lease = RunCapabilityLease {
-            run_id: "r-1".to_owned(),
-            agent_id: "researcher-1".to_owned(),
-            cwd: dir.path().to_string_lossy().into_owned(),
-            read_only: true,
-            lean: false,
-            hooks: "off".to_owned(),
-            permission_mode: "full".to_owned(),
-            permission_grants: vec![],
-            local_research_preauthorized: true,
-            allowed_scratch_roots: vec![scratch.to_string_lossy().into_owned()],
-            allowed_write_roots: vec![],
-        };
-        let mut judge = GateJudge::new(lease, false);
-        judge.set_max_identical_calls(2);
-
-        // 1. Metadata SSRF blocked immediately
-        let meta = judge.evaluate(
-            "bash",
-            &json!({ "command": "curl http://169.254.169.254/latest/meta-data" }),
-            |_| None,
-        );
-        assert!(matches!(
-            meta,
-            GateDecision::Deny {
-                step: GateStep::Metadata,
-                ..
-            }
-        ));
-
-        // 2. Read-only blocks repo source write, allows scratch write & `.octocode/agent/<topic>/report.md`
-        let repo_write = judge.evaluate(
-            "file",
-            &json!({ "queries": [{ "type": "write", "path": "src/main.rs", "content": "x" }] }),
-            |_| None,
-        );
-        assert!(matches!(
-            repo_write,
-            GateDecision::Deny {
-                step: GateStep::Permission,
-                ..
-            }
-        ));
-
-        let scratch_write = judge.evaluate(
-            "file",
-            &json!({ "queries": [{ "type": "write", "path": scratch.join("out.md").to_string_lossy(), "content": "ok" }] }),
-            |_| None,
-        );
-        assert_eq!(scratch_write, GateDecision::Allow);
-
-        let doc_write = judge.evaluate(
-            "file",
-            &json!({ "queries": [{ "type": "write", "path": ".octocode/agent/audit/findings.md", "content": "ok" }] }),
-            |_| None,
-        );
-        assert_eq!(doc_write, GateDecision::Allow);
-
-        // 3. Loop guard triggers on 3rd identical call
-        assert_eq!(
-            judge.evaluate("read", &json!({ "path": "README.md" }), |_| None),
-            GateDecision::Allow
-        );
-        assert_eq!(
-            judge.evaluate("read", &json!({ "path": "README.md" }), |_| None),
-            GateDecision::Allow
-        );
-        assert!(matches!(
-            judge.evaluate("read", &json!({ "path": "README.md" }), |_| None),
-            GateDecision::Deny {
-                step: GateStep::Loop,
-                ..
-            }
-        ));
-    }
-
-    #[test]
     fn file_guard_enforces_allowed_write_roots_including_symlinks_and_parent_traversal() {
         let base = tempdir().unwrap();
         let wt = base.path().join("wt");
@@ -183,11 +105,7 @@ mod tests {
         );
         assert!(
             guard
-                .inspect_mutation(
-                    &scratch.join("note.md"),
-                    FileMutationMode::Write,
-                    "note.md"
-                )
+                .inspect_mutation(&scratch.join("note.md"), FileMutationMode::Write, "note.md")
                 .is_ok()
         );
 
@@ -232,198 +150,12 @@ mod tests {
     }
 
     #[test]
-    fn gate_judge_asks_host_for_non_isolated_pooled_writers_only() {
-        let dir = tempdir().unwrap();
-        let shared_writer_lease = RunCapabilityLease {
-            run_id: "r-shared".to_owned(),
-            agent_id: "imp-shared".to_owned(),
-            cwd: dir.path().to_string_lossy().into_owned(),
-            read_only: false,
-            lean: false,
-            hooks: "off".to_owned(),
-            permission_mode: "full".to_owned(),
-            permission_grants: vec![],
-            local_research_preauthorized: true,
-            allowed_scratch_roots: vec![],
-            allowed_write_roots: vec![],
-        };
-        let mut shared_judge = GateJudge::new(shared_writer_lease, false);
-        assert_eq!(
-            shared_judge.evaluate("read", &json!({ "path": "a.rs" }), |_| None),
-            GateDecision::Allow
-        );
-        assert!(matches!(
-            shared_judge.evaluate(
-                "file",
-                &json!({ "queries": [{ "type": "write", "path": "a.rs", "content": "x" }] }),
-                |_| None
-            ),
-            GateDecision::AskHost {
-                execute_on_host: false,
-                ..
-            }
-        ));
-        assert!(matches!(
-            shared_judge.evaluate("bash", &json!({ "command": "echo hi" }), |_| None),
-            GateDecision::AskHost {
-                execute_on_host: false,
-                ..
-            }
-        ));
-
-        let isolated_writer_lease = RunCapabilityLease {
-            run_id: "r-iso".to_owned(),
-            agent_id: "imp-iso".to_owned(),
-            cwd: dir.path().to_string_lossy().into_owned(),
-            read_only: false,
-            lean: false,
-            hooks: "off".to_owned(),
-            permission_mode: "full".to_owned(),
-            permission_grants: vec![],
-            local_research_preauthorized: true,
-            allowed_scratch_roots: vec![],
-            allowed_write_roots: vec![dir.path().to_string_lossy().into_owned()],
-        };
-        let mut iso_judge = GateJudge::new(isolated_writer_lease, false);
-        assert_eq!(
-            iso_judge.evaluate(
-                "file",
-                &json!({ "queries": [{ "type": "write", "path": "a.rs", "content": "x" }] }),
-                |_| None
-            ),
-            GateDecision::Allow
-        );
-        assert_eq!(
-            iso_judge.evaluate("bash", &json!({ "command": "echo hi" }), |_| None),
-            GateDecision::Allow
-        );
-    }
-
-    #[test]
     fn scrubs_api_keys_and_bearer_headers() {
         let raw = "Key=sk-ant-api03-abcdefghijklmnopqrstuvwx and Authorization: Bearer supersecrettoken1234567890";
         let scrubbed = scrub_secrets(raw);
         assert!(!scrubbed.contains("abcdefghijklmnopqrstuvwx"));
         assert!(!scrubbed.contains("supersecrettoken1234567890"));
         assert!(scrubbed.contains("[REDACTED]"));
-    }
-
-    #[test]
-    fn host_gate_credential_early_start_and_git_state_parity() {
-        let base = tempdir().unwrap();
-        let ws = base.path().join("ws");
-        let outside = base.path().join("outside");
-        fs::create_dir_all(&ws).unwrap();
-        fs::create_dir_all(&outside).unwrap();
-
-        let bypass_lease = RunCapabilityLease {
-            run_id: "r-host".to_owned(),
-            agent_id: "child-1".to_owned(),
-            cwd: ws.to_string_lossy().into_owned(),
-            read_only: false,
-            lean: false,
-            hooks: "off".to_owned(),
-            permission_mode: "full".to_owned(),
-            permission_grants: vec![],
-            local_research_preauthorized: true,
-            allowed_scratch_roots: vec![],
-            allowed_write_roots: vec![ws.to_string_lossy().into_owned()],
-        };
-
-        // 1. With host gate: bash, outside-workspace read/search, and credential paths -> AskHost
-        let mut hosted = GateJudge::new(bypass_lease.clone(), false).with_host_gate(true);
-        assert_eq!(
-            hosted.evaluate("read", &json!({ "path": "src/lib.rs" }), |_| None),
-            GateDecision::Allow
-        );
-        assert!(matches!(
-            hosted.evaluate("bash", &json!({ "command": "git status" }), |_| None),
-            GateDecision::AskHost { .. }
-        ));
-        assert!(matches!(
-            hosted.evaluate(
-                "read",
-                &json!({ "path": outside.join("notes.txt").to_string_lossy() }),
-                |_| None
-            ),
-            GateDecision::AskHost { .. }
-        ));
-        for cred in [
-            "auth.json",
-            "mcp-auth.json",
-            "models.json",
-            ".aws/credentials",
-            "~/.ssh/id_rsa",
-            ".netrc",
-            "~/.claude/.credentials.json",
-            "~/.codex/auth.json",
-        ] {
-            assert!(
-                matches!(
-                    hosted.evaluate("read", &json!({ "path": cred }), |_| None),
-                    GateDecision::AskHost { .. }
-                ),
-                "expected AskHost for {cred}"
-            );
-        }
-
-        // 2. can_early_start: true only for in-workspace non-credential literal paths
-        assert!(hosted.can_early_start("read", &json!({ "path": "src/lib.rs" }), true));
-        assert!(!hosted.can_early_start("read", &json!({ "path": "/etc/passwd" }), true));
-        assert!(!hosted.can_early_start("read", &json!({ "path": "~/.ssh/id_rsa" }), true));
-        assert!(!hosted.can_early_start("read", &json!({ "path": "~" }), true));
-        assert!(!hosted.can_early_start("read", &json!({ "path": "$HOME/file.txt" }), true));
-        assert!(!hosted.can_early_start("read", &json!({ "path": "auth.json" }), true));
-
-        // 3. Without host gate: credential paths NEVER allowed; outside-workspace blocked unless local_research_preauthorized
-        let mut standalone_no_preauth = GateJudge::new(
-            RunCapabilityLease {
-                local_research_preauthorized: false,
-                ..bypass_lease.clone()
-            },
-            false,
-        );
-        assert!(matches!(
-            standalone_no_preauth.evaluate("read", &json!({ "path": "~/.ssh/id_rsa" }), |_| None),
-            GateDecision::Deny { .. }
-        ));
-        assert!(matches!(
-            standalone_no_preauth.evaluate(
-                "read",
-                &json!({ "path": outside.join("notes.txt").to_string_lossy() }),
-                |_| None
-            ),
-            GateDecision::Deny { .. }
-        ));
-
-        // 4. Isolated writer allows local git ops past GitState, whereas shared-tree writer denies git mutations
-        let mut iso_standalone = GateJudge::new(bypass_lease.clone(), false);
-        assert_eq!(
-            iso_standalone.evaluate(
-                "bash",
-                &json!({ "command": "git add . && git commit -m 'wip'" }),
-                |_| None
-            ),
-            GateDecision::Allow
-        );
-        let mut shared_standalone = GateJudge::new(
-            RunCapabilityLease {
-                allowed_write_roots: vec![],
-                ..bypass_lease
-            },
-            false,
-        );
-        assert!(matches!(
-            shared_standalone.evaluate(
-                "bash",
-                &json!({ "command": "git add . && git commit -m 'wip'" }),
-                |_| None
-            ),
-            GateDecision::Deny {
-                step: GateStep::GitState,
-                ..
-            }
-        ));
     }
 
     #[test]
@@ -437,8 +169,6 @@ mod tests {
             "./rm foo.txt",
             "\\rm foo.txt",
             "command rm foo.txt",
-            "env FOO=1 python3 -c 'open(\"a\",\"w\")'",
-            "nice -n 5 node -e 'fs.writeFileSync(\"a\",\"b\")'",
             "nohup bash -c 'touch pwn'",
             "echo a | xargs rm",
             "gawk -i inplace '{print}' a.txt",
@@ -469,12 +199,17 @@ mod tests {
             "echo bad > ~/.zshrc",
             "echo bad > $HOME/.bashrc",
         ];
-        for cmd in blocked {
-            assert!(
-                check_read_only_call("bash", &json!({ "command": cmd }), dir.path(), &[]).is_some(),
-                "expected read-only shell refusal for: {cmd}"
-            );
-        }
+        let wrongly_allowed: Vec<&str> = blocked
+            .iter()
+            .copied()
+            .filter(|cmd| {
+                check_read_only_call("bash", &json!({ "command": cmd }), dir.path(), &[]).is_none()
+            })
+            .collect();
+        assert!(
+            wrongly_allowed.is_empty(),
+            "expected read-only shell refusal for: {wrongly_allowed:?}"
+        );
 
         let allowed = [
             "ls -la 2>/dev/null",
@@ -485,6 +220,9 @@ mod tests {
             "tar -tf archive.tar",
             "gh pr view 12",
             "gh api repos/o/r/pulls",
+            // The TypeScript role allows code given inline (it is not a sandbox: `node script.js` is not seen either).
+            "env FOO=1 python3 -c 'open(\"a\",\"w\")'",
+            "nice -n 5 node -e 'fs.writeFileSync(\"a\",\"b\")'",
         ];
         for cmd in allowed {
             assert_eq!(
@@ -524,7 +262,10 @@ mod tests {
         assert_eq!(scrubbed["systemMessage"]["text"], secret);
         assert_eq!(scrubbed["requestTrace"]["header"], secret);
         assert_eq!(scrubbed["message"]["thinkingSignature"], secret);
-        assert_eq!(scrubbed["message"]["content"][0]["thoughtSignature"], secret);
+        assert_eq!(
+            scrubbed["message"]["content"][0]["thoughtSignature"],
+            secret
+        );
         assert_eq!(scrubbed["message"]["content"][1]["data"], secret);
         assert_eq!(scrubbed["message"]["content"][2]["$ref"], secret);
         assert_eq!(scrubbed["sysObj"]["content"], secret);

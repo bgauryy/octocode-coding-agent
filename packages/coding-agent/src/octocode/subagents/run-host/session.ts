@@ -10,12 +10,9 @@ import type { ModelRuntime } from "../../../core/model-runtime.ts";
 import type { DefaultResourceLoaderOptions } from "../../../core/resource-loader.ts";
 import type { NativeFeatureSet } from "../../../core/resource-loader/types.ts";
 import { SessionManager } from "../../../core/session-manager.ts";
-import { loadSessionFileAsync } from "../../../core/session-manager/file-reader.ts";
 import { readSkillResourceSnapshot, withoutCoordinatorSkills } from "../../../core/skill-resource-snapshot.ts";
 import { createCliRuntimeFactory } from "../../../main/runtime-factory.ts";
 import { folderTrustResolver } from "../../trust/port.ts";
-import { processWideSandboxRefusal } from "./support.ts";
-import { RunHostUnsupported } from "./unsupported.ts";
 
 /** The answer a parent gives to a child's dialog request: it carries the request's `id`. */
 export interface UiResponse {
@@ -65,13 +62,15 @@ export interface ChildSessionHandle {
  * Builds the session a process child builds in its own process (`main/run-session.ts`, `main/runtime-factory.ts`): the
  * run's command-line arguments choose its tools, model, skills and session file, and the environment that
  * `subagentProcessEnv` composed is the `process.env` of the calling scope (`scoped-env.ts`). Call it inside that scope.
- * The loop is not run: the caller drives the session through `prepareHostRun`.
+ * The session's own manager writes its conversation, as a process child's does, and its agent runs the child's task.
  */
 export async function createChildSession(
 	args: readonly string[],
 	cwd: string,
 	parent: RunHostParent,
 	ui: SessionUI,
+	/** What the child is for: it names a new child's conversation. */
+	goal?: string,
 ): Promise<ChildSessionHandle> {
 	const parsed = parseArgs([...args]);
 	const failed = parsed.diagnostics.find((diagnostic) => diagnostic.type === "error");
@@ -83,7 +82,7 @@ export async function createChildSession(
 			? withoutCoordinatorSkills(readSkillResourceSnapshot(snapshotFile))
 			: undefined;
 	const sessionDir = parsed.sessionDir;
-	const sessionManager = await openSessionManager(cwd, sessionDir, parsed.sessionId);
+	const sessionManager = await openSessionManager(cwd, sessionDir, parsed.sessionId, goal);
 	const createRuntime = createCliRuntimeFactory({
 		parsed,
 		cwd,
@@ -123,25 +122,20 @@ const noSwitch = async (): Promise<never> => {
 const noSessionSwitches = { newSession: noSwitch, fork: noSwitch, switchSession: noSwitch };
 
 /**
- * `--session-id` of a child, as its host session holds it. The conversation file has one writer, the runtime that runs
- * the child's loop; this session never writes it. A new child's manager keeps its records in memory: a file is written
- * only once an assistant message exists, and the host's session never gets one. A resumed child's file already holds
- * messages, so a manager on it would append its own start-up records beside the runtime's: it reads the file into an
- * in-memory manager instead.
+ * `--session-id` of a child that runs its own loop, as a process child opens it: a saved conversation of that id is
+ * opened and continued, a new id starts a conversation under the session folder. The child's session manager is the one
+ * writer of the file. A new conversation is named after the child's goal.
  */
 async function openSessionManager(
 	cwd: string,
 	sessionDir: string | undefined,
 	sessionId: string | undefined,
+	goal: string | undefined,
 ): Promise<SessionManager> {
 	const existing = sessionId ? SessionManager.findById(cwd, sessionId, sessionDir) : undefined;
-	if (!existing) return SessionManager.create(cwd, sessionDir, { id: sessionId });
-	const { entries } = await loadSessionFileAsync(existing);
-	return SessionManager.inMemory(cwd, { id: sessionId }, entries);
-}
-
-/** Throws `RunHostUnsupported` while the command sandbox is on (see `processWideSandboxRefusal`). */
-export function assertNoProcessWideSandbox(): void {
-	const refusal = processWideSandboxRefusal();
-	if (refusal) throw new RunHostUnsupported(refusal);
+	if (existing) return SessionManager.openAsync(existing, sessionDir);
+	const sessionManager = SessionManager.create(cwd, sessionDir, { id: sessionId });
+	const name = goal?.replace(/[\r\n]+/g, " ").trim();
+	if (name) sessionManager.appendSessionInfo(name, "goal");
+	return sessionManager;
 }

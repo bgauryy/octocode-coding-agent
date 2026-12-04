@@ -8,6 +8,7 @@
 import type { ApplicationConnection, ApplicationFrame } from "@octocodeai/octocode-contracts";
 import type { AgentSession } from "../../core/agent-session.ts";
 import { getApplicationPort } from "../../core/application/index.ts";
+import { renderFrameMessages } from "./message-render.ts";
 
 interface StreamPorts {
 	/** Writes one frame to the client and resolves once the client has room for the next; throws once it has gone. */
@@ -47,7 +48,7 @@ export class ClientStream {
 			try {
 				for await (const frame of connection) {
 					if (generation !== this.generation || this.ports.closed()) break;
-					await this.ports.write(frame);
+					await this.ports.write(renderFrameMessages(frame, (type) => session.featureHost.getMessageRenderer(type)));
 					opened.resolve();
 					if (frame.type === "resync") {
 						if (generation === this.generation) this.resync();

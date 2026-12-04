@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { fauxAssistantMessage } from "../src/providers/faux.ts";
-import { RATE_LIMIT_WINDOW_MS, retryAfterBeyondCap, retryAssistantCall, retryDelayFor } from "../src/utils/retry.ts";
+import { retryAssistantCall } from "../src/utils/retry.ts";
+import { RATE_LIMIT_WINDOW_MS, retryAfterBeyondCap, retryDelayFor } from "./retry-decision.ts";
 
 const policy = { baseDelayMs: 2_000, maxAgentDelayMs: 60_000, maxRetries: 3 };
 const rateLimited = (retryAfterMs?: number) => ({ errorMessage: "429 rate_limit_error", retryAfterMs });
@@ -11,7 +12,10 @@ describe("a provider's retry-after", () => {
 		// The spread over the provider's wait stays under the cap; the provider's own wait never shrinks to it.
 		expect(retryDelayFor(policy, 1, rateLimited(59_500), 0, () => 1)).toBe(60_000);
 		expect(retryDelayFor({ baseDelayMs: 2_000, maxRetries: 3 }, 1, rateLimited(59_500), 0, () => 1)).toBe(60_000);
-		expect(retryDelayFor({ ...policy, maxAgentDelayMs: 40 }, 1, rateLimited(5_000), 0, () => 0)).toBe(5_000);
+		// A provider's wait past the cap is no retry at all, so it has no delay.
+		expect(() => retryDelayFor({ ...policy, maxAgentDelayMs: 40 }, 1, rateLimited(5_000), 0, () => 0)).toThrow(
+			"beyond-cap",
+		);
 		// Without one, the backoff applies as before.
 		expect(retryDelayFor(policy, 1, rateLimited(), 0, () => 0)).toBe(2_000);
 	});

@@ -4,7 +4,6 @@
 //! number of [`HostChunk`] and exactly one [`HostReply`]. A port's request says what to do and its reply says what
 //! happened. Parts the runtime does not decide on are `serde_json::Value` and travel untouched.
 
-use crate::messages::ToolDeclaration;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
@@ -16,21 +15,33 @@ pub enum HostPort {
     Echo,
     #[serde(rename = "tool.execute")]
     ToolExecute,
-    #[serde(rename = "gate.ask")]
-    GateAsk,
     #[serde(rename = "model.stream")]
     ModelStream,
-    #[serde(rename = "session.mirror")]
-    SessionMirror,
+    #[serde(rename = "event")]
+    Event,
+    #[serde(rename = "turn.prepare")]
+    TurnPrepare,
+    #[serde(rename = "turn.begin")]
+    TurnBegin,
+    #[serde(rename = "turn.finish")]
+    TurnFinish,
+    #[serde(rename = "turn.poll")]
+    TurnPoll,
+    #[serde(rename = "tool.prepare")]
+    ToolPrepare,
 }
 
 impl HostPort {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 9] = [
         Self::Echo,
         Self::ToolExecute,
-        Self::GateAsk,
         Self::ModelStream,
-        Self::SessionMirror,
+        Self::Event,
+        Self::TurnPrepare,
+        Self::TurnBegin,
+        Self::TurnFinish,
+        Self::TurnPoll,
+        Self::ToolPrepare,
     ];
 
     #[must_use]
@@ -38,9 +49,13 @@ impl HostPort {
         match self {
             Self::Echo => "echo",
             Self::ToolExecute => "tool.execute",
-            Self::GateAsk => "gate.ask",
             Self::ModelStream => "model.stream",
-            Self::SessionMirror => "session.mirror",
+            Self::Event => "event",
+            Self::TurnPrepare => "turn.prepare",
+            Self::TurnBegin => "turn.begin",
+            Self::TurnFinish => "turn.finish",
+            Self::TurnPoll => "turn.poll",
+            Self::ToolPrepare => "tool.prepare",
         }
     }
 
@@ -275,6 +290,25 @@ pub struct HostToolResult {
     pub usage: Option<HostUsage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<Value>,
+    /// Timing the host measured (preparation, finalization); the recorded result message merges the runtime's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phases: Option<ToolPhases>,
+}
+
+/// Where the time of one tool call went, in whole milliseconds (`ToolCallPhases`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolPhases {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prepare_ms: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queued_ms: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finalize_ms: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_ms: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub early: Option<bool>,
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -296,35 +330,6 @@ pub struct ToolExecuteChunk {
     pub partial: HostToolResult,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum GateKind {
-    Dialog,
-    Hook,
-    Judge,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GateAskRequest {
-    pub tool_call_id: String,
-    pub name: String,
-    pub input: Value,
-    pub kind: GateKind,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct GateAskReply {
-    pub allowed: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
-    /// The arguments a hook rewrote; `None` when unchanged.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub input: Option<Value>,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelRef {
     pub provider: String,
@@ -339,31 +344,10 @@ pub enum ToolChoice {
     None,
 }
 
+/// The `model.stream` call carries nothing: the host builds the request from its own context.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ModelStreamOptions {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub thinking: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_tokens: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub prompt_cache_key: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cache_retention: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tool_choice: Option<ToolChoice>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ModelStreamRequest {
-    pub model: ModelRef,
-    pub system_prompt: String,
-    /// Host messages, opaque to the runtime.
-    pub messages: Vec<Value>,
-    pub tools: Vec<ToolDeclaration>,
-    pub options: ModelStreamOptions,
-}
+#[serde(deny_unknown_fields)]
+pub struct ModelStreamRequest {}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ModelStreamChunk {
@@ -399,11 +383,7 @@ pub struct NormalizedMessage {
     pub stop_reason: String,
     pub usage: NormalizedUsage,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error_kind: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error_message: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub retry_after_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -413,14 +393,191 @@ pub struct ModelStreamReply {
     pub normalized: NormalizedMessage,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+// ---------------------------------------------------------------------------------------------------------------
+// Host-backed runs: the host keeps the canonical messages, the runtime sequences the run
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Which queue a batch of input came from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum InputKind {
+    #[default]
+    #[serde(rename = "initial")]
+    Initial,
+    #[serde(rename = "steer")]
+    Steer,
+    #[serde(rename = "followUp")]
+    FollowUp,
+}
+
+/// How the calls of one assistant message run.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ToolExecutionMode {
+    #[default]
+    Parallel,
+    Sequential,
+}
+
+/// How a host-backed run is driven (`StartRunRequest.host_turns`). Mirrors `HostTurnsSchema`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SessionMirrorRequest {
-    pub session_file: String,
+pub struct HostTurns {
+    /// The prompt messages the run starts with (host-shaped); empty when the run continues its context.
+    pub input: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_kind: Option<InputKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continue_from_context: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_execution: Option<ToolExecutionMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub early_start: Option<bool>,
+}
+
+/// An agent event, host-shaped. With `ack` the runtime waits for the reply before it goes on.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EventRequest {
+    pub event: Value,
+    pub ack: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SessionMirrorReply {}
+pub struct EventReply {}
+
+/// Before a later turn's `turn_start`: the host prepares the next turn and picks up steering queued meanwhile.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnPrepareRequest {
+    pub turn: u32,
+    /// What the runtime already holds for the turn: boundary messages, then the input it drained.
+    pub pending_input: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<InputKind>,
+    /// The run was cancelled: no next turn is prepared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aborted: Option<bool>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TurnPrepareReply {
+    /// Steering the host picked up while it prepared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub messages: Option<Vec<Value>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnBeginRequest {
+    pub turn: u32,
+    pub first: bool,
+    pub pending_input: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<InputKind>,
+    /// On the first turn: how many leading `pending_input` messages are the run's prompt; the rest is steering polled
+    /// at the start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_count: Option<u32>,
+    /// The run was cancelled: the host does not prepare a next turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aborted: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnStop {
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TurnBeginReply {
+    pub proceed: bool,
+    /// The batch to commit, replacing `pending_input`; absent keeps it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub messages: Option<Vec<Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop: Option<TurnStop>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnFinishRequest {
+    pub turn: u32,
+    pub message: Value,
+    pub tool_results: Vec<Value>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnFinishReply {
+    #[serde(rename = "continue")]
+    pub proceed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steering: Option<Vec<Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow_ups: Option<Vec<Value>>,
+    /// Messages a turn boundary adds to the next request's input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub messages: Option<Vec<Value>>,
+    /// One context-only turn once nothing else is queued.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub explicit: Option<bool>,
+}
+
+/// The queue polls of a host that owns the queues, after `turn_end` was acknowledged.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnPollRequest {
+    pub turn: u32,
+    /// The run goes on anyway: only steering is read.
+    pub has_more: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnPollReply {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steering: Option<Vec<Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow_ups: Option<Vec<Value>>,
+}
+
+/// How a prepared call runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ToolRun {
+    Shared,
+    Exclusive,
+    Blocked,
+    Undeclared,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolPrepareRequest {
+    pub tool_call_id: String,
+    pub name: String,
+    pub input: Value,
+    pub early: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolPrepareReply {
+    pub run: ToolRun,
+    /// The result to record when the call is blocked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<HostToolResult>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub may_start_early: Option<bool>,
+    /// The arguments a hook rewrote; absent when unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<Value>,
+    /// Ends the batch after this call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub halt: Option<bool>,
+    /// How long the tool may run on after a cancel before it is abandoned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub abort_grace_ms: Option<u64>,
+}
 
 // ---------------------------------------------------------------------------------------------------------------
 // Typed payloads by port
@@ -431,9 +588,13 @@ pub struct SessionMirrorReply {}
 pub enum HostRequest {
     Echo(Value),
     ToolExecute(ToolExecuteRequest),
-    GateAsk(GateAskRequest),
     ModelStream(Box<ModelStreamRequest>),
-    SessionMirror(SessionMirrorRequest),
+    Event(EventRequest),
+    TurnPrepare(TurnPrepareRequest),
+    TurnBegin(TurnBeginRequest),
+    TurnFinish(TurnFinishRequest),
+    TurnPoll(TurnPollRequest),
+    ToolPrepare(ToolPrepareRequest),
 }
 
 /// A chunk's payload decoded for its port.
@@ -449,9 +610,13 @@ pub enum HostChunkBody {
 pub enum HostReplyBody {
     Echo(Value),
     ToolExecute(Box<HostToolResult>),
-    GateAsk(GateAskReply),
     ModelStream(Box<ModelStreamReply>),
-    SessionMirror(SessionMirrorReply),
+    Event(EventReply),
+    TurnPrepare(TurnPrepareReply),
+    TurnBegin(TurnBeginReply),
+    TurnFinish(TurnFinishReply),
+    TurnPoll(TurnPollReply),
+    ToolPrepare(Box<ToolPrepareReply>),
 }
 
 fn to_value<T: Serialize>(value: &T) -> Result<Value, serde_json::Error> {
@@ -463,9 +628,13 @@ impl HostRequest {
         Ok(match port {
             HostPort::Echo => Self::Echo(payload),
             HostPort::ToolExecute => Self::ToolExecute(serde_json::from_value(payload)?),
-            HostPort::GateAsk => Self::GateAsk(serde_json::from_value(payload)?),
             HostPort::ModelStream => Self::ModelStream(Box::new(serde_json::from_value(payload)?)),
-            HostPort::SessionMirror => Self::SessionMirror(serde_json::from_value(payload)?),
+            HostPort::Event => Self::Event(serde_json::from_value(payload)?),
+            HostPort::TurnPrepare => Self::TurnPrepare(serde_json::from_value(payload)?),
+            HostPort::TurnBegin => Self::TurnBegin(serde_json::from_value(payload)?),
+            HostPort::TurnFinish => Self::TurnFinish(serde_json::from_value(payload)?),
+            HostPort::TurnPoll => Self::TurnPoll(serde_json::from_value(payload)?),
+            HostPort::ToolPrepare => Self::ToolPrepare(serde_json::from_value(payload)?),
         })
     }
 
@@ -473,9 +642,13 @@ impl HostRequest {
         match self {
             Self::Echo(value) => Ok(value.clone()),
             Self::ToolExecute(request) => to_value(request),
-            Self::GateAsk(request) => to_value(request),
             Self::ModelStream(request) => to_value(request),
-            Self::SessionMirror(request) => to_value(request),
+            Self::Event(request) => to_value(request),
+            Self::TurnPrepare(request) => to_value(request),
+            Self::TurnBegin(request) => to_value(request),
+            Self::TurnFinish(request) => to_value(request),
+            Self::TurnPoll(request) => to_value(request),
+            Self::ToolPrepare(request) => to_value(request),
         }
     }
 }
@@ -489,7 +662,12 @@ impl HostChunkBody {
                 payload,
             )?))),
             HostPort::ModelStream => Ok(Self::ModelStream(serde_json::from_value(payload)?)),
-            HostPort::GateAsk | HostPort::SessionMirror => Err(serde_json::Error::custom(format!(
+            HostPort::Event
+            | HostPort::TurnPrepare
+            | HostPort::TurnBegin
+            | HostPort::TurnFinish
+            | HostPort::TurnPoll
+            | HostPort::ToolPrepare => Err(serde_json::Error::custom(format!(
                 "{} streams no chunks",
                 port.wire_name()
             ))),
@@ -510,9 +688,13 @@ impl HostReplyBody {
         Ok(match port {
             HostPort::Echo => Self::Echo(payload),
             HostPort::ToolExecute => Self::ToolExecute(Box::new(serde_json::from_value(payload)?)),
-            HostPort::GateAsk => Self::GateAsk(serde_json::from_value(payload)?),
             HostPort::ModelStream => Self::ModelStream(Box::new(serde_json::from_value(payload)?)),
-            HostPort::SessionMirror => Self::SessionMirror(serde_json::from_value(payload)?),
+            HostPort::Event => Self::Event(serde_json::from_value(payload)?),
+            HostPort::TurnPrepare => Self::TurnPrepare(serde_json::from_value(payload)?),
+            HostPort::TurnBegin => Self::TurnBegin(serde_json::from_value(payload)?),
+            HostPort::TurnFinish => Self::TurnFinish(serde_json::from_value(payload)?),
+            HostPort::TurnPoll => Self::TurnPoll(serde_json::from_value(payload)?),
+            HostPort::ToolPrepare => Self::ToolPrepare(Box::new(serde_json::from_value(payload)?)),
         })
     }
 
@@ -520,9 +702,13 @@ impl HostReplyBody {
         match self {
             Self::Echo(value) => Ok(value.clone()),
             Self::ToolExecute(reply) => to_value(reply),
-            Self::GateAsk(reply) => to_value(reply),
             Self::ModelStream(reply) => to_value(reply),
-            Self::SessionMirror(reply) => to_value(reply),
+            Self::Event(reply) => to_value(reply),
+            Self::TurnPrepare(reply) => to_value(reply),
+            Self::TurnBegin(reply) => to_value(reply),
+            Self::TurnFinish(reply) => to_value(reply),
+            Self::TurnPoll(reply) => to_value(reply),
+            Self::ToolPrepare(reply) => to_value(reply),
         }
     }
 }

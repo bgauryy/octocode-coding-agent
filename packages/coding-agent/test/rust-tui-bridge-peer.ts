@@ -144,7 +144,8 @@ export class PeerClient {
 	}
 
 	send(frame: TerminalClientFrame): void {
-		if ("id" in frame && frame.type !== "ui.hold") this.requests.set(frame.id, frame.type);
+		if ("id" in frame && frame.type in TerminalResponseDataSchemas)
+			this.requests.set(frame.id, frame.type as TerminalRequestType);
 		this.socket?.write(`${JSON.stringify(frame)}\n`);
 	}
 

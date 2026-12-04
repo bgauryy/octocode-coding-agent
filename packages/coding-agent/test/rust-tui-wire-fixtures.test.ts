@@ -479,6 +479,7 @@ async function uiRequestFrames(): Promise<TerminalHostFrame[]> {
 			text: "fix the login page",
 			prepend: true,
 		},
+		{ type: "extension_ui_request", id: "v1", method: "open_view", view: "model", query: "acme/" },
 		{
 			type: "extension_ui_request",
 			id: "g1",
@@ -514,7 +515,7 @@ async function uiRequestFrames(): Promise<TerminalHostFrame[]> {
 			initialId: "r2",
 			keys: ["d"],
 		},
-		{ type: "extension_ui_request", id: "g2", method: "page", title: "Backlog", sections: [] },
+		{ type: "extension_ui_request", id: "g2", method: "page", title: "Backlog", sections: [], leaveOn: ["/"] },
 	];
 	const real = stableIds(out, UUID, "u").map((obj) => {
 		const record = obj as { type: string; id: string };
@@ -768,6 +769,23 @@ function hostFrames(application: { history: unknown; asset: unknown; payload: un
 				({ type: "notify", sequence: notificationSequence(method, "Octocode", "answer ready: done", {}) }) as const,
 		),
 		{ type: "ui.dismiss", id: "u1" },
+		{ type: "panel.open", id: "panel-1", title: "Design", lines: ["\u001b[1mButtons\u001b[0m", "  primary"] },
+		{ type: "panel.lines", id: "panel-1", lines: ["\u001b[1mButtons\u001b[0m", "> primary"] },
+		{ type: "panel.close", id: "panel-1" },
+		{ type: "input.watch", on: true },
+		{ type: "editor.watch", change: true, complete: true },
+		{ type: "editor.suggestion", text: "!git status" },
+		{ type: "editor.suggestion" },
+		{
+			type: "editor.completions",
+			id: "complete-1",
+			prefix: "sta",
+			items: [
+				{ label: "status", insert: "status ", description: "Show the working tree", kind: "subcommand" },
+				{ label: "stash", insert: "stash " },
+			],
+		},
+		{ type: "editor.completions", id: "complete-2", prefix: "", items: [] },
 	];
 	// One response per request type; the id names the type, so the Rust test knows which data shape to read.
 	const data: [TerminalRequestType, unknown][] = [
@@ -1074,6 +1092,12 @@ const CLIENT_FRAMES: TerminalClientFrame[] = [
 	{ type: "terminal.appearance", appearance: "light" },
 	{ type: "terminal.appearance", appearance: "light", colors: { background: "#fafafa" } },
 	{ type: "resync", reason: "delta length mismatch for m4" },
+	{ type: "panel.key", id: "panel-1", data: "\u001b" },
+	{ type: "panel.key", id: "panel-1", data: "\u001b[A" },
+	{ type: "panel.size", id: "panel-1", width: 100, height: 30 },
+	{ type: "input.key", data: "\u001b" },
+	{ type: "editor.change", text: "!git st", cursor: 7 },
+	{ type: "editor.complete", id: "complete-1", text: "!git sta", cursor: 8 },
 ];
 
 // ---------------------------------------------------------------------------------------------------------------

@@ -43,6 +43,7 @@ out.html
 packages/coding-agent/binaries/
 todo.md
 plans/
+!crates/octocode-core-ai/fixtures/plans/
 collect.sh
 # Yarn
 .yarn/*

@@ -169,6 +169,13 @@ const MAX_SECRET_VALUES = 256;
 /** Credential values this process resolved (API keys, OAuth tokens), in registration order; the oldest go first past the cap. */
 const secretValues = new Set<string>();
 let secretValuePattern: RegExp | undefined;
+let secretValuesVersion = 0;
+
+/** Changes whenever the registered credential values change, so a copy of them elsewhere knows it is stale. */
+export const registeredSecretValuesVersion = (): number => secretValuesVersion;
+
+/** The registered credential values in registration order, for a writer that redacts them itself. */
+export const registeredSecretValues = (): string[] => [...secretValues];
 
 /**
  * Remembers a resolved credential so `redactSecrets` removes it wherever it appears, in text no pattern recognizes (a 32-character
@@ -182,6 +189,7 @@ export function registerSecretValue(value: string | undefined): boolean {
 	secretValues.add(trimmed);
 	if (secretValues.size > MAX_SECRET_VALUES) secretValues.delete(secretValues.values().next().value as string);
 	secretValuePattern = undefined;
+	secretValuesVersion++;
 	return true;
 }
 
@@ -189,6 +197,7 @@ export function registerSecretValue(value: string | undefined): boolean {
 export function clearSecretValues(): void {
 	secretValues.clear();
 	secretValuePattern = undefined;
+	secretValuesVersion++;
 }
 
 /** One alternation of the registered values, each as written and as a JSON string would hold it, longest first so a value holding another wins. */

@@ -102,13 +102,9 @@ export function supportsPromptCaching(model: Model<"bedrock-converse-stream">, e
 /** An application inference profile's ARN, which names no model: only the profile's `name` can. */
 const APPLICATION_PROFILE_ARN = /:application-inference-profile\//;
 
-/**
- * Whether `model` is an application inference profile that gets no cache points because neither its ARN nor its name
- * names a model that takes them: the one case where caching is off for a reason the user's models.json can fix (a
- * `name` such as "Claude Sonnet 4.5", see {@link supportsPromptCaching}).
- */
-export function isUnrecognizedCacheProfile(model: Model<"bedrock-converse-stream">, env?: ProviderEnv): boolean {
-	return APPLICATION_PROFILE_ARN.test(model.id) && !supportsPromptCaching(model, env);
+/** Whether the model id is an application inference profile's ARN. */
+export function isApplicationInferenceProfile(model: Pick<Model<"bedrock-converse-stream">, "id">): boolean {
+	return APPLICATION_PROFILE_ARN.test(model.id);
 }
 
 /**

@@ -1,0 +1,3 @@
+{"type":"host_reply","callId":"c-17","ok":true,"payload":{}}
+{"type":"host_reply","callId":"c-17","ok":true,"payload":{"steering":[{"role":"user","content":"also run the tests","timestamp":1764590401000}]}}
+{"type":"host_reply","callId":"c-18","ok":true,"payload":{"followUps":[{"role":"user","content":"then summarize","timestamp":1764590402000}]}}

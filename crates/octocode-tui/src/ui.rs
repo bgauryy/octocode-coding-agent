@@ -21,6 +21,7 @@ pub mod footer;
 pub mod interact;
 pub mod layers;
 pub mod markdown;
+pub mod mermaid;
 pub mod modals;
 pub mod pointer;
 pub mod popup;
