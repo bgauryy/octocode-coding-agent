@@ -1,6 +1,6 @@
 import { fauxAssistantMessage } from "@octocodeai/octocode-ai";
 import { expect, it, vi } from "vitest";
-import { ThrashBreaker } from "../../../src/octocode/compaction/pacing.ts";
+import { CompactionPacing } from "../../../src/octocode/compaction/pacing-state.ts";
 import {
 	COMPACT_RESUME_TYPE,
 	COMPACT_RESUME_TEXT,
@@ -18,7 +18,7 @@ it.each([
 ])(
 	"sends the compact outcome and $jobs waiting jobs in one request (summary failed: $failure)",
 	async ({ jobs, failure }) => {
-		const compact = new CompactRequests(new ThrashBreaker());
+		const compact = new CompactRequests(new CompactionPacing());
 		const rig = await createRig({
 			models: [{ id: "faux-1", contextWindow: 8000, maxTokens: 100 }],
 			compactionPolicy: { enabled: true, reserveTokens: 400, keepRecentTokens: 1 },

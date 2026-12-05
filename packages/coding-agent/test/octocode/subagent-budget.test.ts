@@ -355,6 +355,10 @@ describe("budgetOutcome", () => {
 		expect(withFacts.text).toContain("Changed files: none recorded");
 		const plain = { text: "t", usage: emptyUsage() };
 		expect(withStopFacts(plain, details, { editLog: () => undefined })).toBe(plain);
+		// A child that ended on a provider failure lists the files it changed too.
+		const failed = { text: "Stream idle timeout", error: "Stream idle timeout", usage: emptyUsage() };
+		const edits = { editLog: () => ({ changes: () => [{ path: "crates/a.rs" }] }) } as never;
+		expect(withStopFacts(failed, details, edits).text).toContain("Changed files (1): crates/a.rs");
 	});
 
 	it("names the limits a grant raised, and tells an isolated child's parent the resume needs its saved ref", () => {

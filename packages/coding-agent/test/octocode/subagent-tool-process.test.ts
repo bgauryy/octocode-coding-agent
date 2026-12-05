@@ -190,8 +190,6 @@ describe("runSubagent", () => {
 			{ thinking: "" },
 			{ activity: "→ read src/auth.ts" },
 			{ thinking: "" },
-			// The answer to the one question about the outcome word its report lacks.
-			{ thinking: "" },
 		]);
 	});
 

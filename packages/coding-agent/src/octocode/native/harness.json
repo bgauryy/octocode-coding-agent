@@ -1,7 +1,7 @@
 {
 	"version": 1,
 	"toolSets": {
-		"core": ["file", "agent", "coordinate", "sendMessage", "notify", "archive", "memory"],
+		"core": ["file", "edit", "agent", "coordinate", "sendMessage", "notify", "archive", "memory"],
 		"shell": ["bash"],
 		"leanFloor": ["bash", "coordinate", "sendMessage"],
 		"defaultChild": ["skill"],
@@ -69,7 +69,7 @@
 			}
 		},
 		"lean": {
-			"tools": ["bash", "file", "web", "coordinate", "sendMessage"],
+			"tools": ["bash", "file", "edit", "web", "coordinate", "sendMessage"],
 			"model": "small",
 			"thinking": "low",
 			"mcp": {

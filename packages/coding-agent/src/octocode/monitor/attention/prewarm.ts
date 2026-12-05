@@ -24,6 +24,9 @@ const PREWARM_OUTCOMES = {
 
 export type PrewarmOutcome = keyof typeof PREWARM_OUTCOMES;
 
+/** Outcomes only the ledger records: the user can do nothing about them, so the transcript stays quiet. */
+const LEDGER_ONLY: ReadonlySet<PrewarmOutcome> = new Set(["no prewarm"]);
+
 /** Where the user sees the alert once; a closed UI is not told. */
 type Notify = (text: string) => void;
 
@@ -71,9 +74,9 @@ export class PrewarmWatch {
 		if (waitedMs >= LONG_PREWARM_WAIT_MS) this.alert("long wait", waitedMs);
 	}
 
-	/** The early summary was billed for nothing. */
-	wasted(outcome: "failed" | "discarded" | "replaced"): void {
-		this.alert(outcome);
+	/** The early summary was billed for nothing; `evidence`: what its request reported (a provider error, an unusable reply). */
+	wasted(outcome: "failed" | "discarded" | "replaced", evidence?: string): void {
+		this.alert(outcome, 0, evidence);
 	}
 
 	/** A compaction succeeded: the next cycle may alert again. */
@@ -82,7 +85,7 @@ export class PrewarmWatch {
 		this.alerted = false;
 	}
 
-	private alert(outcome: PrewarmOutcome, waitedMs = 0): void {
+	private alert(outcome: PrewarmOutcome, waitedMs = 0, evidence?: string): void {
 		if (this.alerted) return;
 		this.alerted = true;
 		const seconds = Math.round(waitedMs / 1000);
@@ -93,10 +96,12 @@ export class PrewarmWatch {
 				value: outcome === "long wait" ? seconds : PREWARM_OUTCOMES[outcome],
 				threshold: outcome === "long wait" ? LONG_PREWARM_WAIT_MS / 1000 : 0,
 				subject: outcome,
+				...(evidence ? { evidence } : {}),
 			},
 			undefined,
 			{ how: "ledger" },
 		);
+		if (LEDGER_ONLY.has(outcome)) return;
 		try {
 			this.notify?.(TEXT[outcome](seconds));
 		} catch (error) {

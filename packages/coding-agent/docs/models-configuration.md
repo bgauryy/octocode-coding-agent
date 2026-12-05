@@ -76,7 +76,10 @@ Each `models` entry adds a model to the provider. An entry whose `id` names a kn
 | `cost.after.tiers[].output` | number |  | Required. Output cost in USD per million tokens. |
 | `cost.after.tiers[].cacheRead` | number |  | Required. Cache-read cost in USD per million tokens. |
 | `cost.after.tiers[].cacheWrite` | number |  | Required. Cache-write cost in USD per million tokens. |
-| `promptCache` | object |  | Best-effort prompt cache lifetime in seconds for the short and long retention tiers. Octocode warms only tiers with a known lifetime. |
+| `promptCache` | object |  | Best-effort prompt cache lifetime in seconds for the short and long retention tiers, and the provider's minimum cacheable prompt size. Octocode warms only tiers with a known lifetime. |
+| `promptCache.short` | number |  | Cache lifetime in seconds of the short retention tier. |
+| `promptCache.long` | number |  | Cache lifetime in seconds of the long retention tier. |
+| `promptCache.minTokens` | integer |  | The provider's minimum prompt size, in tokens, for a request to be cached; shorter prompts are never cached. Unset: the provider documents none. |
 | `contextWindow` | number | `128000` | Context window in tokens. |
 | `maxTokens` | number | `16384` | Maximum output tokens. |
 | `samplingParams` | object |  | Fields merged into every request body. Applies only to OpenAI-compatible APIs. |
@@ -125,7 +128,10 @@ Each `modelOverrides` key is the ID of a built-in model. Unknown IDs are ignored
 | `cost.after.tiers[].output` | number |  | Required. Output cost in USD per million tokens. |
 | `cost.after.tiers[].cacheRead` | number |  | Required. Cache-read cost in USD per million tokens. |
 | `cost.after.tiers[].cacheWrite` | number |  | Required. Cache-write cost in USD per million tokens. |
-| `promptCache` | object |  | Best-effort prompt cache lifetime in seconds for the short and long retention tiers. Octocode warms only tiers with a known lifetime. |
+| `promptCache` | object |  | Best-effort prompt cache lifetime in seconds for the short and long retention tiers, and the provider's minimum cacheable prompt size. Octocode warms only tiers with a known lifetime. |
+| `promptCache.short` | number |  | Cache lifetime in seconds of the short retention tier. |
+| `promptCache.long` | number |  | Cache lifetime in seconds of the long retention tier. |
+| `promptCache.minTokens` | integer |  | The provider's minimum prompt size, in tokens, for a request to be cached; shorter prompts are never cached. Unset: the provider documents none. |
 | `contextWindow` | number |  | Context window in tokens. |
 | `maxTokens` | number |  | Maximum output tokens. |
 | `samplingParams` | object |  | Fields merged into every request body. Applies only to OpenAI-compatible APIs. |
@@ -178,7 +184,10 @@ When an endpoint answers 400 that it does not accept `cache_control` markers, st
 | `cost.after.tiers[].output` | number |  | Required. Output cost in USD per million tokens. |
 | `cost.after.tiers[].cacheRead` | number |  | Required. Cache-read cost in USD per million tokens. |
 | `cost.after.tiers[].cacheWrite` | number |  | Required. Cache-write cost in USD per million tokens. |
-| `promptCache` | object |  | Best-effort prompt cache lifetime in seconds for the short and long retention tiers. Octocode warms only tiers with a known lifetime. |
+| `promptCache` | object |  | Best-effort prompt cache lifetime in seconds for the short and long retention tiers, and the provider's minimum cacheable prompt size. Octocode warms only tiers with a known lifetime. |
+| `promptCache.short` | number |  | Cache lifetime in seconds of the short retention tier. |
+| `promptCache.long` | number |  | Cache lifetime in seconds of the long retention tier. |
+| `promptCache.minTokens` | integer |  | The provider's minimum prompt size, in tokens, for a request to be cached; shorter prompts are never cached. Unset: the provider documents none. |
 | `contextWindow` | number |  | Context window in tokens. |
 | `maxTokens` | number |  | Maximum output tokens. |
 | `samplingParams` | object |  | Fields merged into every request body. Applies only to OpenAI-compatible APIs. |

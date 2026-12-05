@@ -2,44 +2,15 @@
  * The component contract and the mouse-event protocol components speak.
  */
 
-export type TuiMouseEventType = "press" | "release" | "move" | "drag" | "click" | "wheel";
-export type TuiMouseButton = "left" | "middle" | "right" | "none";
+import type {
+	Component,
+	TuiMouseButton,
+	TuiMouseEvent,
+	TuiMouseEventResult,
+	TuiMouseEventType,
+} from "@octocodeai/octocode-common/terminal-types";
 
-/** Normalized cell-based mouse event. Coordinates are zero-based. */
-export interface TuiMouseEvent {
-	type: TuiMouseEventType;
-	button: TuiMouseButton;
-	/** Coordinates local to the receiving component. */
-	x: number;
-	y: number;
-	/** Absolute terminal coordinates. */
-	screenX: number;
-	screenY: number;
-	/** Current component bounds. */
-	width: number;
-	height: number;
-	shift: boolean;
-	alt: boolean;
-	ctrl: boolean;
-	/** Logical lines. Negative values scroll up. */
-	wheelDelta?: number;
-	/** Consecutive click count when type is click. */
-	clickCount?: number;
-}
-
-export interface TuiMouseEventResult {
-	/** Stop propagation and suppress renderer-level fallback behavior. */
-	handled?: boolean;
-	/** Route subsequent drag/release events to this component. Implies handled. */
-	capture?: boolean;
-	/** Give keyboard focus to this component. Implies handled. */
-	focus?: boolean;
-	/**
-	 * Explicitly request or suppress a render. Move and release default to false;
-	 * press, click, drag, and wheel default to true.
-	 */
-	render?: boolean;
-}
+export type { Component, TuiMouseButton, TuiMouseEvent, TuiMouseEventResult, TuiMouseEventType };
 
 /** Internal target metadata used by containers and alternate-screen dispatch. */
 export interface TuiMouseDispatchTarget {
@@ -104,45 +75,6 @@ export function retargetMouseEvent(event: TuiMouseEvent, target: TuiMouseDispatc
 		width: target.width,
 		height: target.height,
 	};
-}
-
-/**
- * Component interface - all components must implement this
- */
-export interface Component {
-	/**
-	 * Render the component to lines for the given viewport width
-	 * @param width - Current viewport width
-	 * @returns Array of strings, each representing a line
-	 */
-	render(width: number): string[];
-
-	/** Optional handler for keyboard input when component has focus. */
-	handleInput?(data: string): void;
-
-	/**
-	 * Optional: printable characters typed together (one terminal read, such as a paste without bracketed paste mode),
-	 * delivered in one call instead of one `handleInput` per character. It must leave the same result as those calls.
-	 * Returns how much of `text` it handled (UTF-16 length, at a character boundary): it stops after any key that does
-	 * more than insert text, since that key may move focus (open a selector or overlay); the TUI hands the rest to the
-	 * component focused then. Input listeners have already seen every character of `text`.
-	 */
-	handleTextRun?(text: string): number;
-
-	/** Optional normalized mouse handler. */
-	handleMouse?(event: TuiMouseEvent): TuiMouseEventResult | undefined;
-
-	/**
-	 * If true, component receives key release events (Kitty protocol).
-	 * Default is false - release events are filtered out.
-	 */
-	wantsKeyRelease?: boolean;
-
-	/**
-	 * Invalidate any cached rendering state.
-	 * Called when theme changes or when component needs to re-render from scratch.
-	 */
-	invalidate(): void;
 }
 
 /**

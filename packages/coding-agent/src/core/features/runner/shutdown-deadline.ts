@@ -1,6 +1,7 @@
 /** The deadline one feature's `session_shutdown` handler gets before the features after it run. */
 
 import type { FeatureError } from "../types.ts";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 /**
  * Longest one feature's `session_shutdown` handler holds the features after it and the session switch or quit it is part
@@ -39,7 +40,7 @@ export async function withinShutdownDeadline<T>(
 			emitError({
 				source,
 				event: "session_shutdown",
-				error: err instanceof Error ? err.message : String(err),
+				error: errorMessage(err),
 				stack: err instanceof Error ? err.stack : undefined,
 			}),
 		);

@@ -117,10 +117,12 @@ function shellRefusalText(
 			return refusal(`A command that may run a program it does not name: ${subject}`);
 		case "uncertain":
 			return refusal(
-				`A shell write whose target the guard cannot resolve${subject ? `: ${subject}` : ""}; spell the path out`,
+				`A shell command the guard cannot prove writes only places it can name${subject ? `: ${subject}` : ""}; spell the path or script out as a literal (a number of your own in \`sed -n '12p'\`, a plain path)`,
 			);
 		default:
-			return refusal(`An awk call outside the allowlist this role reads (${subject}); read with \`rg\` or \`jq\``);
+			return refusal(
+				`An awk call the guard cannot prove read-only (${subject}); drop that token from the program, or read with \`rg\` or \`jq\``,
+			);
 	}
 }
 

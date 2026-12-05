@@ -73,7 +73,7 @@ describe("native on-demand tools under mcpExposure usage, at session start", () 
 	});
 	/** A session that registers `names` with `active` selected, and settles their declarations. */
 	function start(names: string[], active: string[]) {
-		const registered = new Map<string, { onDemand?: boolean; parameters: { additionalProperties?: unknown } }>();
+		const registered = new Map<string, { onDemand?: boolean; validationParameters?: unknown }>();
 		let on = [...active];
 		const api = {
 			settings: { get: () => ({ mcpExposure: "usage" }) },
@@ -101,12 +101,13 @@ describe("native on-demand tools under mcpExposure usage, at session start", () 
 		vi.stubEnv("OCTOCODE_CODING_AGENT_DIR", dir);
 		seed(dir, "archive", 20, 3);
 		const s = start(["archive", "models", "backlogPlan", "notify"], ["mcp", "archive", "models", "backlogPlan"]);
-		expect(s.registered.get("archive")).toMatchObject({ parameters: { additionalProperties: true } });
+		// A thin declaration keeps the full schema for validation.
+		expect(s.registered.get("archive")?.validationParameters).toBeDefined();
 		expect(s.registered.get("archive")?.onDemand).toBeUndefined();
 		expect(s.active()).toContain("archive");
 		expect(s.registered.get("models")?.onDemand).toBe(true);
 		expect(s.active()).not.toContain("models");
-		expect(s.registered.get("backlogPlan")).toMatchObject({ parameters: { additionalProperties: true } });
+		expect(s.registered.get("backlogPlan")?.validationParameters).toBeDefined();
 		// notify is outside this session's selection: neither declared nor listed, so it is not counted.
 		const counts = usageCounts(path.join(dir, USAGE_FILE_NAME), "main");
 		expect(counts["native/archive"]?.declared).toBe(21);

@@ -1,4 +1,5 @@
 import type { HeadlessPorts } from "../octocode/subagents/run-host/session.ts";
+import { createCliRuntimeFactory } from "./runtime-factory.ts";
 import { headlessCommandActions } from "../modes/headless-actions.ts";
 import { createSessionUI } from "../modes/rpc/rpc-mode/ui-context.ts";
 
@@ -6,4 +7,5 @@ import { createSessionUI } from "../modes/rpc/rpc-mode/ui-context.ts";
 export const HEADLESS_PORTS: HeadlessPorts = {
 	createUi: (output, pending) => createSessionUI(output, pending, { ask: true }),
 	commandActions: headlessCommandActions,
+	createRuntime: createCliRuntimeFactory,
 };

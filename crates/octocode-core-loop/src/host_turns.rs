@@ -22,6 +22,7 @@ use octocode_core_ai::stagger::PrefixStagger;
 use octocode_core_contracts::events::AgentLoopEvent;
 use octocode_core_contracts::host::{HostTurns, InputKind, ModelRef, ToolExecutionMode};
 use octocode_core_contracts::rpc::LoopTexts;
+use octocode_core_tools::bash_tool::ShellSemaphore;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -53,6 +54,8 @@ pub(crate) struct Ctx<'c> {
     pub sequential: bool,
     pub early_start: bool,
     pub stagger: Option<Stagger>,
+    /// The shell limit process-launching calls take a permit of; `None`: they never wait (the main session).
+    pub processes: Option<ShellSemaphore>,
 }
 
 /// What `AgentSessionLoop` hands over to run a host-backed run.
@@ -67,6 +70,7 @@ pub(crate) struct HostTurnsInput {
     pub queues: TurnQueues,
     pub ledger: Option<Arc<Mutex<CacheLedger>>>,
     pub stagger: Option<Stagger>,
+    pub processes: Option<ShellSemaphore>,
 }
 
 pub(crate) async fn run<F>(
@@ -88,6 +92,7 @@ where
         queues,
         ledger,
         stagger,
+        processes,
     } = input;
     let sequential = turns.tool_execution == Some(ToolExecutionMode::Sequential);
     let events = Events::new(ports.clone(), run_id.clone(), cancel, &mut on_event);
@@ -102,6 +107,7 @@ where
         sequential,
         early_start: turns.early_start.unwrap_or(false),
         stagger,
+        processes,
     };
     let mut run = turn::Run::new(&ctx, queues, ledger);
     let kind = turns.input_kind.unwrap_or(InputKind::Initial);
@@ -120,7 +126,6 @@ where
         error: failure.as_ref().map(|failure| failure.0.clone()),
     });
     SessionLoopSummary {
-        outcome: crate::session_loop::parse_leading_outcome(&totals.last_text),
         text: totals.last_text,
         usage: totals.usage,
         requests: totals.requests,

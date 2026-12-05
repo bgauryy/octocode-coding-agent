@@ -219,7 +219,8 @@ export class DialogSelectorComponent extends Container {
 		if (this.writing !== undefined) {
 			const typed = this.typedText(keyData);
 			if (typed !== undefined) this.writing += typed;
-			else if (keyData === "\x7f") this.writing = Array.from(this.writing).slice(0, -1).join("");
+			else if (kb.matches(keyData, "tui.editor.deleteCharBackward"))
+				this.writing = Array.from(this.writing).slice(0, -1).join("");
 			else if (kb.matches(keyData, "tui.select.cancel")) this.writing = undefined;
 			else if (kb.matches(keyData, "tui.select.confirm") || keyData === "\n") {
 				const label = this.options[this.selectedIndex];
@@ -318,7 +319,7 @@ export class DialogSelectorComponent extends Container {
 		const typed = this.typedText(keyData);
 		if (typed !== undefined) {
 			this.draft += typed;
-		} else if (this.draft && keyData === "\x7f") {
+		} else if (this.draft && kb.matches(keyData, "tui.editor.deleteCharBackward")) {
 			this.draft = Array.from(this.draft).slice(0, -1).join("");
 		} else if (
 			this.draft &&

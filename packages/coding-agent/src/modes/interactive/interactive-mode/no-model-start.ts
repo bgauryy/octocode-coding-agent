@@ -3,7 +3,7 @@ import type { InteractiveModeHost } from "./host.ts";
 import { openProviderManager } from "./provider-manager.ts";
 
 /** The one line above `/providers` when it opens by itself. */
-export const NO_MODEL_INTRO = "no usable model yet — add a provider to start";
+const NO_MODEL_INTRO = "no usable model yet — add a provider to start";
 
 /** What the start with no model needs: whatever `/providers` needs, and the editor a typed command goes to. */
 export type NoModelStartHost = Parameters<typeof openProviderManager>[0] & Pick<InteractiveModeHost, "editor">;

@@ -150,7 +150,7 @@ No browser is needed to diagnose a run. Use `octocode profile --insights` or `oc
 
 ## Backlog board
 
-Columns: Backlog, To do, In progress, QA, Done, each with a count. QA holds in-progress items while their review runs and shows the round (`QA round 2/3`) and the last verdict. A card shows the title, a priority dot, tag chips, a task tally (`3/5`) with a bar, time in its state, tokens and cost (`12.3k tok · $0.42`), a `quick` badge for small items, dependency warnings and the assignee. The item detail adds time per state, spend per task and session, spend shared with other items as an upper bound (`+ up to $0.40 shared`), and its agent runs with duration and cost. Item rules and commands: [commands](commands.md) (`/backlog`) and the [entity model](https://github.com/bgauryy/octocodecode/blob/main/docs/ENTITIES.md).
+Columns: Backlog, To do, In progress, QA, Done, each with a count. QA holds in-progress items while their review runs and shows the round (`QA round 1/2`) and the last verdict. A card shows the title, a priority dot, tag chips, a task tally (`3/5`) with a bar, time in its state, tokens and cost (`12.3k tok · $0.42`), a `quick` badge for small items, dependency warnings and the assignee. The item detail adds time per state, spend per task and session, spend shared with other items as an upper bound (`+ up to $0.40 shared`), and its agent runs with duration and cost. Item rules and commands: [commands](commands.md) (`/backlog`) and the [entity model](https://github.com/bgauryy/octocodecode/blob/main/docs/ENTITIES.md).
 
 An item's **Work flow** shows its current stage, owner and blocking dependencies. Research and root-cause notes should name the trigger, mechanism, evidence and verification; unverified causes stay labelled hypotheses. Use evidence links for saved research and RFCs so the item opens the supporting document in [Docs](#docs-tab). Closing an unneeded item is distinct from completing it with verification.
 
@@ -163,6 +163,10 @@ An item's **Work flow** shows its current stage, owner and blocking dependencies
 | Find work               | Search task fields, comments, notes and completions; filter by priority, type, assignee, tag, readiness or **Needs attention**; sort by priority or recent updates           |
 | Other views             | **Backlog** (queue rows), **Table**, **Tree** (epic → item → task). Closed items stay hidden until **Show closed** is on.                                                    |
 | Inspect an item         | Select it for details and history. **Actions** holds Edit, Correct result, Close…, Add task and Add comment. `Escape` returns to the previous view and filters.              |
+
+Search matches all entered words across the item’s fields, regardless of word order; a file or folder path also finds related paths. **Ready to start** excludes epics, whose child items are the executable work.
+
+Board statistics count **Closed** separately from **Done**. Closed items do not contribute to completion cycle time; in Table view, enable **Show closed** to filter them by state.
 
 **Needs attention** shows stale claims (in progress, but the assignee is not a running session) and open items with no change or note for the workspace's idle period. The counts above the board (ready to start, blocked, in QA, need attention) follow the other filters, and each one toggles its filter. An old `#attention` link opens the board with **Needs attention** on.
 

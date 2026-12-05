@@ -1,8 +1,9 @@
-//! A shell command under a permission mode: its action class, the places it writes and what each mode does about them.
-//! Ports `permission/shell/write-targets.ts` (`commandWriteTargets`), `permission/file-access.ts` (`shellTargetAccess`),
-//! the shell branch of `permission/gate/classify.ts` and the rule application of `permission/ask/check.ts`: a write to
-//! Octocode's state or a curated memory file is refused in every mode; a write outside the workspace, or to a file that
-//! runs in a later session, adds `file.outside`; a write the parse cannot place adds the `shell.target` reason.
+//! A shell command under a permission mode: its action class, the places it reads and writes and what each mode does
+//! about them. The places are the ones the source policy reports (with its verdicts and its broad Bash allowance) and the
+//! ones the command's parse finds: a write to Octocode's state or a curated memory file is refused in every mode; a write
+//! outside the workspace, or to a file that runs in a later session, adds `file.outside`; a read the source policy reports
+//! outside the workspace adds `read.outside`; a target no check can place adds the `shell.target` reason. Of the classes
+//! found, the ones that ask in the mode join the dialog.
 
 use super::classify::{Rule, mode_rule};
 use super::destructive::catastrophic;
@@ -12,7 +13,9 @@ use super::stores::{
     changes_only_workspace, memory_file_refusal, runs_later, state_folder_refusal,
 };
 use crate::paths::{canonical_path, is_within, shell_path};
-use octocode_core_contracts::gate::{ShellDetail, ShellModeFacts};
+use octocode_core_contracts::gate::{
+    ShellDetail, ShellModeFacts, ShellPlace, ShellPlaceKind, ShellSourceTarget,
+};
 use regex::Regex;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -195,21 +198,93 @@ fn access(target: &Target, facts: &ShellModeFacts, home: &Path) -> Access {
     }
 }
 
-/// Every place the command writes by its parse, minus the ones the source policy already reports.
+/// The path a place the source policy reports names, for a containment check: a write's home spelling (`~/x`,
+/// `$HOME/x`, also when it is spelled with an expansion), else its literal path; none when no check can place it.
+fn source_spelling(target: &ShellSourceTarget) -> Option<String> {
+    if target.kind == ShellPlaceKind::Write
+        && target
+            .uncertain
+            .as_deref()
+            .is_none_or(|why| why == DYNAMIC_TARGET)
+        && let Some(home) = home_spelling(&target.raw)
+    {
+        return Some(home);
+    }
+    if target.uncertain.is_some() {
+        None
+    } else {
+        target.path.clone()
+    }
+}
+
+/// How a place the source policy reports is treated: a write is refused as a command's write is (`access`); a read lies
+/// outside unless it is in the workspace.
+fn source_access(target: &ShellSourceTarget, facts: &ShellModeFacts, home: &Path) -> Access {
+    let Some(spelled) = source_spelling(target) else {
+        return Access::Uncertain;
+    };
+    if target.kind == ShellPlaceKind::Write {
+        return access(
+            &Target {
+                raw: spelled,
+                uncertain: None,
+            },
+            facts,
+            home,
+        )
+        .shown_as(&target.raw);
+    }
+    let file = canonical_path(&shell_path(&facts.cwd, &spelled, home));
+    let inside = facts
+        .workspace
+        .as_deref()
+        .is_some_and(|root| is_within(&file, Path::new(root)));
+    Access::Placed {
+        outside: !inside,
+        protected: false,
+    }
+}
+
+impl Access {
+    /// The same treatment, with a refusal naming the place as `raw` spells it.
+    fn shown_as(self, raw: &str) -> Self {
+        match self {
+            Self::Refused(Refusal::StateFolder { real, .. }) => {
+                Self::Refused(Refusal::StateFolder {
+                    shown: raw.to_owned(),
+                    real,
+                })
+            }
+            Self::Refused(Refusal::MemoryFile { .. }) => Self::Refused(Refusal::MemoryFile {
+                shown: raw.to_owned(),
+            }),
+            other => other,
+        }
+    }
+}
+
+/// Every place the command writes by its parse, minus the writes the source policy already reports.
 fn command_targets(command: &str, facts: &ShellModeFacts, home: &Path) -> Vec<Target> {
     let effect = with_environment(&facts.env_names, facts.cd_path, || {
         shell_mutation(command, 0)
     });
     let key = |file: &str| canonical_path(&shell_path(&facts.cwd, file, home));
-    let mut seen: Vec<PathBuf> = facts.known.iter().flatten().map(|file| key(file)).collect();
+    let known: Vec<Option<String>> = facts
+        .source_targets
+        .iter()
+        .filter(|target| target.kind == ShellPlaceKind::Write)
+        .map(source_spelling)
+        .collect();
+    let mut seen: Vec<PathBuf> = known.iter().flatten().map(|file| key(file)).collect();
     let databases: Vec<String> = effect
         .databases
         .iter()
         .filter(|file| state_folder_refusal(facts, &key(file)).is_some())
         .cloned()
         .collect();
+    // A reader's unread script (`sed -n "$l,+3p" $A/x`) spells no write target: a state-folder word it reads stays a read.
     let named = effect
-        .uncertain
+        .uncertain_target
         .then(|| state_folder_word(command, facts, home))
         .flatten();
     let mut targets = Vec::new();
@@ -230,7 +305,7 @@ fn command_targets(command: &str, facts: &ShellModeFacts, home: &Path) -> Vec<Ta
             uncertain: None,
         });
     }
-    if effect.uncertain && !facts.known.iter().any(Option::is_none) {
+    if effect.uncertain && !known.iter().any(Option::is_none) {
         let because = effect.uncertain_because.clone();
         targets.push(Target {
             uncertain: Some(if because.is_none() && effect.after_directory_change {
@@ -251,8 +326,8 @@ static POWERSHELL_FLAG: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r#"(?i)(?:^|\s)-(e[a-z]*)(?:[\s:'"]|$)"#).ok());
 
 /// A PowerShell host run with an encoded script (`-EncodedCommand`, `-enc`, `-e`: any prefix of the name from `-e`). The
-/// script is opaque and may print a stored secret: TypeScript's credential check asks about it (`credential.read`), and
-/// this reading keeps that ask while the credential family is still TypeScript's.
+/// script is opaque and may print a stored secret: the credential family asks about it (`credential.read`,
+/// `credential.rs`).
 pub(crate) fn encoded_powershell(command: &str) -> bool {
     let (Some(host), Some(flag)) = (POWERSHELL_HOST.as_ref(), POWERSHELL_FLAG.as_ref()) else {
         return false;
@@ -268,6 +343,93 @@ pub(crate) fn encoded_powershell(command: &str) -> bool {
 
 fn covered(facts: &ShellModeFacts, class: &str) -> bool {
     mode_rule(&facts.mode, class) == Rule::Allow || facts.grants.iter().any(|grant| grant == class)
+}
+
+/// What the places of a shell call add, before the mode is applied.
+struct Found {
+    refusal: Option<Refusal>,
+    /// The classes the places add, in the order they are found (repeats possible).
+    classes: Vec<&'static str>,
+    /// A place no check can place forces the `shell.target` reason.
+    unplaced: bool,
+    places: Vec<ShellPlace>,
+}
+
+/// The places the source policy reports, then the ones the command writes, and what each adds. The source policy's broad
+/// Bash allowance covers a place it allows unless a later session loads it, and a target spelled with an expansion.
+fn targets_found(
+    tool: &str,
+    input: &Value,
+    command: &str,
+    facts: &ShellModeFacts,
+    home: &Path,
+) -> Found {
+    let broad = facts.broad_allowance;
+    let mut found = Found {
+        refusal: None,
+        classes: Vec::new(),
+        unplaced: false,
+        places: Vec::new(),
+    };
+    for target in &facts.source_targets {
+        found.places.push(ShellPlace {
+            kind: target.kind,
+            raw: target.raw.clone(),
+        });
+        match source_access(target, facts, home) {
+            Access::Refused(refused) => {
+                found.refusal = Some(refused);
+                return found;
+            }
+            Access::Uncertain => {
+                if !(broad && target.uncertain.as_deref() == Some(DYNAMIC_TARGET)) {
+                    found.unplaced = true;
+                }
+            }
+            Access::Placed { outside, protected } => {
+                if outside && (!target.allowed || protected) && !(broad && !protected) {
+                    found.classes.push(match target.kind {
+                        ShellPlaceKind::Read => "read.outside",
+                        ShellPlaceKind::Write => "file.outside",
+                    });
+                }
+            }
+        }
+    }
+    // Only a `bash` call is read for its write targets (a PowerShell line is not parsed as bash).
+    let writes = tool == "bash" && input.get("type").and_then(Value::as_str) != Some("powershell");
+    if !writes {
+        return found;
+    }
+    let (mut unplaced, mut dynamic, mut outside, mut protected) = (false, false, false, false);
+    for target in command_targets(command, facts, home) {
+        match access(&target, facts, home) {
+            Access::Refused(refused) => {
+                found.refusal = Some(refused);
+                return found;
+            }
+            Access::Uncertain => {
+                unplaced = true;
+                dynamic = target.uncertain == Some(DYNAMIC_TARGET);
+            }
+            Access::Placed {
+                outside: out,
+                protected: loaded,
+            } => {
+                outside |= out;
+                protected |= loaded;
+            }
+        }
+        found.places.push(ShellPlace {
+            kind: ShellPlaceKind::Write,
+            raw: target.raw,
+        });
+    }
+    found.unplaced |= unplaced && !(broad && dynamic);
+    if outside && !(broad && !protected) {
+        found.classes.push("file.outside");
+    }
+    found
 }
 
 /// What the call is, where it writes and what the mode does about it. `input` is the tool input (`{ command }`).
@@ -293,35 +455,24 @@ pub(crate) fn shell_mode(tool: &str, input: &Value, facts: &ShellModeFacts) -> S
         destructive,
         ..ShellDetail::default()
     };
-    let mut refusal = None;
-    // Only a `bash` call is read for its write targets (a PowerShell line is not parsed as bash).
-    let writes = tool == "bash" && input.get("type").and_then(Value::as_str) != Some("powershell");
-    let targets = if writes {
-        command_targets(command, facts, home)
-    } else {
-        Vec::new()
-    };
-    for target in targets {
-        match access(&target, facts, home) {
-            Access::Refused(found) => {
-                refusal = Some(found);
-                break;
-            }
-            Access::Uncertain => {
-                detail.dynamic = target.uncertain == Some(DYNAMIC_TARGET);
-                if !detail.reasons.iter().any(|reason| reason == "shell.target") {
-                    detail.reasons.push("shell.target".to_owned());
-                }
-            }
-            Access::Placed { outside, protected } => {
-                detail.protected |= protected;
-                if outside && !detail.classes.iter().any(|class| class == "file.outside") {
-                    detail.classes.push("file.outside".to_owned());
-                }
-            }
+    let found = targets_found(tool, input, command, facts, home);
+    let refusal = found.refusal;
+    for class in found.classes {
+        if !detail.classes.iter().any(|each| each == class) {
+            detail.classes.push(class.to_owned());
         }
-        detail.targets.push(target.raw);
     }
+    if found.unplaced {
+        detail.reasons.push("shell.target".to_owned());
+    }
+    detail.places = found.places;
+    // Only a class that asks in this mode joins the dialog: one that is allowed anyway must not take its session answer away.
+    detail.asks = detail
+        .classes
+        .iter()
+        .filter(|class| mode_rule(&facts.mode, class) == Rule::Ask)
+        .cloned()
+        .collect();
     let mut classes = vec![action];
     if unsandboxed && destructive {
         classes.push("shell.destructive");
@@ -370,7 +521,8 @@ mod tests {
                 workspace_root: text(repo),
                 subagent: false,
             },
-            known: Vec::new(),
+            source_targets: Vec::new(),
+            broad_allowance: false,
             env_names: vec!["HOME".to_owned(), "PATH".to_owned()],
             cd_path: false,
         }
@@ -458,6 +610,86 @@ mod tests {
     }
 
     #[test]
+    fn a_relative_write_after_a_cd_resolves_from_the_folder_it_moved_to() {
+        let (_dir, root) = layout();
+        // The checkout sits two levels under the home folder, whose `.octocode/agent` is state.
+        let repo = root.join("home/work/repo");
+        std::fs::create_dir_all(repo.join("pkg")).expect("a package folder");
+        let mut at = facts(&root, "workspace");
+        at.cwd = repo.to_string_lossy().into_owned();
+        at.workspace = Some(at.cwd.clone());
+        let judge = |command: &str| shell_mode("bash", &json!({ "command": command }), &at);
+        // `pkg/../..` is `home/work`: its `.octocode/agent` is the checkout's parent's, not the home's.
+        for command in [
+            "cd pkg && echo x > ../../.octocode/agent/w/a.md",
+            "cd pkg && cat >> ../../.octocode/agent/w/a.md <<'EOF'\nbody\nEOF",
+            "cd pkg && cp a.md ../../.octocode/agent/w/a.md",
+            "cd pkg && mkdir -p ../../.octocode/agent/w && echo x > ../../.octocode/agent/w/a.md",
+            "cd pkg && rg x ../../.octocode/agent/w/a.md | tee ../../.octocode/agent/w/b.md",
+            "cd ./pkg && echo x >> ../../.octocode/agent/w/a.md",
+            "cd pkg && sed -n 1,3p ../../.octocode/agent/w/a.md > ../../.octocode/agent/w/o.md",
+            "cd pkg && python3 -c 1 ../../.octocode/agent/w/a.md",
+            "cd pkg && for f in a b; do echo x >> ../../.octocode/agent/w/$f.md; done",
+        ] {
+            let found = judge(command);
+            assert!(
+                !matches!(found.refusal, Some(Refusal::StateFolder { .. })),
+                "{command}: {found:?}"
+            );
+        }
+        let moved = judge("cd pkg && echo x > ../../.octocode/agent/w/a.md");
+        assert!(
+            !matches!(moved.refusal, Some(Refusal::StateFolder { .. })),
+            "{moved:?}"
+        );
+        // A `cd` joined by `;` may have failed, leaving the write where the home folder's state is: refused.
+        let unjoined = judge("cd pkg; echo x > ../../.octocode/agent/w/a.md");
+        assert!(
+            matches!(unjoined.refusal, Some(Refusal::StateFolder { .. })),
+            "{unjoined:?}"
+        );
+        // Without the cd the same spelling reaches the home folder's state: still refused.
+        let direct = judge("echo x > ../../.octocode/agent/w/a.md");
+        assert!(
+            matches!(direct.refusal, Some(Refusal::StateFolder { .. })),
+            "{direct:?}"
+        );
+    }
+
+    #[test]
+    fn reading_the_state_folder_through_a_variable_runs_and_writing_it_stays_refused() {
+        let (_dir, root) = layout();
+        let archive = format!(
+            "{}/home/.octocode/agent/sessions/s1/archive",
+            root.display()
+        );
+        for read in [
+            format!(
+                "A={archive}; for l in 9 14; do sed -n \"$l,$((l+3))p\" $A/2-e.md | cut -c1-2500; done; rg -n 'stormy' $A/2-e.md | cut -c1-200 | tail -15"
+            ),
+            format!(
+                "A={archive}; sed -n 45,70p $A/SESSION.md | cut -c1-400; rg -n -o '.{{0,120}}RFC.{{0,120}}' $A | head"
+            ),
+        ] {
+            let found = judged(&root, "workspace", &read);
+            assert!(found.refusal.is_none(), "{read} {found:?}");
+        }
+        for write in [
+            format!("A={archive}; sed -n 1p $A/2-e.md > $A/out.md"),
+            format!("A={archive}; cp notes.md $A/x.md"),
+            format!(
+                "A={archive}; for l in 9; do sed -n \"$l,$((l+3))p\" $A/2-e.md; done > $A/out.md"
+            ),
+        ] {
+            let found = judged(&root, "workspace", &write);
+            assert!(
+                matches!(found.refusal, Some(Refusal::StateFolder { .. })),
+                "{write} {found:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_target_the_check_cannot_place_asks_in_workspace_and_not_in_full() {
         let (_dir, root) = layout();
         let found = judged(&root, "workspace", "echo x > $UNKNOWN/y");
@@ -476,5 +708,108 @@ mod tests {
             judged(&root, "workspace", "git reset --hard").detail.action,
             "shell.destructive"
         );
+    }
+
+    /// One call the TypeScript check answered before the decision moved (`fixtures/shell-targets.json`): the question the
+    /// host sends now, and the refusal sentence or the reasons, extra classes and dialog lines the call gained then.
+    #[derive(serde::Deserialize)]
+    struct Recorded {
+        question: Value,
+        recorded: Value,
+    }
+
+    /// The folders the answers were recorded in: a workspace with a hard link out of it and a link to its parent.
+    fn recorded_layout() -> Result<(tempfile::TempDir, String), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let root = std::fs::canonicalize(dir.path())?;
+        for sub in [
+            "home/.octocode/octocodecode",
+            "work/.git/hooks",
+            "work/sub",
+            "work/.octocode/agent",
+            "nows",
+        ] {
+            std::fs::create_dir_all(root.join(sub))?;
+        }
+        std::fs::write(root.join("work/sub/in.txt"), "x")?;
+        std::fs::write(root.join("out.txt"), "x")?;
+        std::fs::hard_link(root.join("out.txt"), root.join("work/hl"))?;
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&root, root.join("work/up"))?;
+        let text = root.to_string_lossy().into_owned();
+        Ok((dir, text))
+    }
+
+    /// What the answer adds to the call, in the recording's terms: the reasons, the classes, the classes that join the
+    /// dialog and the dialog's place lines (both only when a class is added). The TypeScript test checks the wording.
+    fn added(shell: &Value) -> Value {
+        let classes = shell["classes"].clone();
+        let some = classes.as_array().is_some_and(|all| !all.is_empty());
+        let places: Vec<Value> = shell["places"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|place| {
+                Value::String(format!(
+                    "{} {}",
+                    place["kind"].as_str().unwrap_or(""),
+                    place["raw"].as_str().unwrap_or("")
+                ))
+            })
+            .collect();
+        json!({
+            "reasons": shell["reasons"],
+            "classes": classes,
+            "also": if some { shell["asks"].clone() } else { json!([]) },
+            "what": if some { json!(places) } else { json!([]) },
+        })
+    }
+
+    /// The rule the TypeScript check applied before it moved, replayed: every recorded call must come out the same.
+    #[test]
+    fn the_shell_targets_answer_as_the_typescript_check_recorded()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/shell-targets.json");
+        let cases: Vec<Recorded> = serde_json::from_str(&std::fs::read_to_string(path)?)?;
+        let (_dir, root) = recorded_layout()?;
+        let mut differ = Vec::new();
+        for case in &cases {
+            let question = case.question.to_string().replace("{ROOT}", &root);
+            let answer: Value = serde_json::from_str(&crate::gate_question::decide(&question)?)?;
+            let old: Value =
+                serde_json::from_str(&case.recorded.to_string().replace("{ROOT}", &root))?;
+            let same = match old["refusal"].as_str() {
+                Some(sentence) => {
+                    let params = &answer["params"];
+                    answer["decision"] == "refuse"
+                        && sentence.starts_with(params["shown"].as_str().unwrap_or("\0"))
+                        && params["real"]
+                            .as_str()
+                            .is_none_or(|real| sentence.contains(real))
+                }
+                None => {
+                    let mut expected = old.clone();
+                    if let Some(fields) = expected.as_object_mut() {
+                        fields.remove("reason");
+                    }
+                    answer["decision"] != "refuse" && added(&answer["shell"]) == expected
+                }
+            };
+            if !same {
+                differ.push(format!(
+                    "{}: got {answer}, recorded {old}",
+                    case.question["facts"]["sourceTargets"]
+                ));
+            }
+        }
+        assert!(cases.len() > 700, "too few recorded cases");
+        assert!(
+            differ.is_empty(),
+            "{} of {} differ:\n{}",
+            differ.len(),
+            cases.len(),
+            differ[..differ.len().min(5)].join("\n")
+        );
+        Ok(())
     }
 }

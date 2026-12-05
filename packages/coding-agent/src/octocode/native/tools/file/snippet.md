@@ -1,1 +1,1 @@
-Create, edit, delete or patch files
+Write, delete or patch files

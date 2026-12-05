@@ -19,6 +19,7 @@ import { registerRepeatedWork } from "./attention/repeated-work.ts";
 import { machineRuleId } from "./attention/rules.ts";
 import { type Attention, monitorLedgerOf } from "./ledger.ts";
 import { type MachineAlert, MachineRules, type MachineRule, type Reading } from "./rules.ts";
+import { jobsCarry } from "./ownership.ts";
 import { type MachineSampler, startMachineSampler } from "./sampler.ts";
 import { type StuckJob, StuckJobWatch, type WatchedJob } from "./stuck-jobs.ts";
 
@@ -48,6 +49,8 @@ export interface MonitorOptions {
 	start?: typeof startMachineSampler;
 	watch?: StuckJobWatch;
 	title?: () => string;
+	/** Whether this session's jobs carry one of the culprits; replaced in tests. */
+	carries?: typeof jobsCarry;
 	now?: () => number;
 }
 
@@ -111,6 +114,7 @@ export function registerMonitor(api: FeatureSetup, options: MonitorOptions): voi
 	const start = options.start ?? startMachineSampler;
 	const watch = options.watch ?? new StuckJobWatch();
 	const title = options.title ?? (() => process.title);
+	const carries = options.carries ?? jobsCarry;
 	const now = options.now ?? Date.now;
 	let sampler: MachineSampler | undefined;
 	let generation = 0;
@@ -132,13 +136,22 @@ export function registerMonitor(api: FeatureSetup, options: MonitorOptions): voi
 		let warned = false;
 		const onError = (error: unknown) => {
 			if (current !== generation || isStaleSessionError(error)) return;
-			// One notice per session: a broken reader would otherwise repeat it every sample.
+			// One notice per failure episode: a broken reader would otherwise repeat it every sample (`onRecover` ends it).
 			if (warned) return;
 			warned = true;
 			try {
-				ctx.ui.notify(`The machine monitor stopped reporting: ${errorMessage(error)}`, "warning");
+				ctx.ui.notify(`The machine monitor could not take a sample: ${errorMessage(error)}`, "warning");
 			} catch (notifyError) {
 				// The session was replaced before its shutdown reached this monitor: there is no screen left to tell.
+				if (!isStaleSessionError(notifyError)) throw notifyError;
+			}
+		};
+		const onRecover = () => {
+			if (current !== generation || !warned) return;
+			warned = false;
+			try {
+				ctx.ui.notify("The machine monitor is sampling again.", "info");
+			} catch (notifyError) {
 				if (!isStaleSessionError(notifyError)) throw notifyError;
 			}
 		};
@@ -188,12 +201,23 @@ export function registerMonitor(api: FeatureSetup, options: MonitorOptions): voi
 		const deliver = (rows: readonly MachineAlertRow[]) => {
 			for (const row of rows) {
 				cursor = row.seq;
-				const own = row.owner === title();
-				if (!own && options.isSubagent) continue;
+				const titled = row.owner === title();
+				if (!titled && options.isSubagent) continue;
 				const rule = row.rule as MachineRule;
 				const attention = { rule: machineRuleId(rule), value: row.value, threshold: row.threshold, at: row.at };
-				if (own) send(alertText(row, own), attention);
-				else ledger.record(attention, true);
+				if (!options.isSubagent) {
+					if (titled) send(alertText(row, titled), attention);
+					else ledger.record(attention, true);
+					continue;
+				}
+				// A subagent may share its host's title with pooled siblings: only its own jobs make a load its own.
+				const culprits = row.culprits.filter((process) => process.owner === row.owner);
+				carries(
+					options.jobs().map((job) => job.pid),
+					culprits,
+				).then((own) => {
+					if (current === generation && own) send(alertText(row, true), attention);
+				}, onError);
 			}
 		};
 		const onSample = (sample: MachineSample, holds: boolean) => {
@@ -232,6 +256,7 @@ export function registerMonitor(api: FeatureSetup, options: MonitorOptions): voi
 				takesSamples: !options.isSubagent,
 				onSample,
 				onError,
+				onRecover,
 			});
 		} catch (error) {
 			onError(error);

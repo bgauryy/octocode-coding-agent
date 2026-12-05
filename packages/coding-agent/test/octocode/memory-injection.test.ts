@@ -82,9 +82,9 @@ describe("relevance filtering of injected hits", () => {
 			const store = new MemoryStore(db, "repo-a");
 			// One matched body word is not relevant; a title word is. The two body-only memories rank above the title match.
 			const noise = ["alpha", "bravo"].map(
-				(word) => store.set({ title: `Note ${word}`, body: "rewind", author: "test" }).memory,
+				(word) => store.set({ title: `Note ${word}`, body: "rewind", keywords: word, author: "test" }).memory,
 			);
-			const wanted = store.set({ title: "Rewind rule", author: "test" }).memory;
+			const wanted = store.set({ title: "Rewind rule", keywords: "misc", author: "test" }).memory;
 			const ranked = [...noise, wanted].map((memory, index) => ({ ...memory, score: 3 - index }));
 			vi.spyOn(store, "search").mockImplementation((_query, _scope, limit = 10) => ranked.slice(0, limit));
 			const injection = selectInjection(store, { query: "rewind checkpoints", scope: "all", seen: new Set(), topK: 1 });

@@ -382,6 +382,46 @@ describe("/memory review", () => {
 		expect(ctx.ui.notes.at(-1)).toEqual({ message: "Usage: /memory review [days|dismiss]", type: "warning" });
 	});
 
+	it("--dry-run lists what consolidation would archive and changes nothing", async () => {
+		const command = setup().command!;
+		const store = memoryStore(cwd);
+		const now = Date.now();
+		const stale = store.set({ title: "Zebra paint", author: "agent" }, now - 70 * DAY_MS).memory;
+		const mine = store.set({ title: "My own old note", author: "user" }, now - 70 * DAY_MS).memory;
+		const ctx = ctxFor({ hasUI: false });
+		await command.handler("review --dry-run", ctx);
+		const message = ctx.ui.notes.at(-1)!.message;
+		expect(message).toContain("Dry run");
+		expect(message).toContain(`M${stale.id}`);
+		// A user's note is never archived on its own; it is only listed for review.
+		expect(message.split("Never injected")[0]).not.toContain(`M${mine.id}`);
+		expect(store.list("all", 10).map((memory) => memory.id)).toEqual(expect.arrayContaining([stale.id, mine.id]));
+		expect(store.get(stale.id)!.keywords).not.toContain("memory-retired");
+		await command.handler("review --dry-run", ctx);
+		expect(ctx.ui.notes.at(-1)!.message).toBe(message);
+	});
+
+	it("--dry-run also lists unpinned workspace notes never injected after 14 days, never pinned or global ones", async () => {
+		const command = setup().command!;
+		const store = memoryStore(cwd);
+		const now = Date.now();
+		const old = (title: string, extra: Record<string, unknown> = {}) =>
+			store.set({ title, author: "user", ...extra }, now - 20 * DAY_MS).memory;
+		const never = old("Zebra paint colours");
+		const pinned = old("Deploy window tuesdays", { pinned: true });
+		const global = old("Prefer yarn workspaces", { scope: "global" });
+		const used = old("Giraffe feeding times");
+		const young = store.set({ title: "Octopus tank temperature", author: "user" }, now - 3 * DAY_MS).memory;
+		await store.markUsed([used.id]);
+		const ctx = ctxFor({ hasUI: false });
+		await command.handler("review --dry-run", ctx);
+		const message = ctx.ui.notes.at(-1)!.message;
+		expect(message).toContain("Never injected after 14 days");
+		expect(message).toContain(`M${never.id}`);
+		for (const other of [pinned, global, used, young]) expect(message).not.toContain(`M${other.id}`);
+		expect(store.get(never.id)!.keywords).not.toContain("memory-retired");
+	});
+
 	it("opens the due memories in the picker, whose actions edit or delete them", async () => {
 		const command = setup().command!;
 		memoryStore(cwd).set({ title: "Unused note", author: "agent" });
@@ -435,7 +475,7 @@ describe("reference kind", () => {
 		const store = memoryStore(cwd);
 		const old = Date.now() - 100 * DAY_MS;
 		const add = (title: string, body: string, pinned = false) =>
-			store.set({ title, body: `parser ${body}`, author: "agent", pinned }, old).memory;
+			store.set({ title, body: `parser ${body}`, keywords: "misc", author: "agent", pinned }, old).memory;
 		const unused = add("first entry", "tokens split on commas before lookup");
 		const used = add("second thing", "errors recover at statement ends always");
 		const pinned = add("third item", "grammar tables generated during builds nightly", true);

@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { colorToHex, indexedColor, parseColor } from "@octocodeai/octocode-common/terminal-colors";
 import { getCustomThemesDir } from "../config.ts";
-import { closeWatcher, watchWithErrorHandler } from "../utils/fs-watch.ts";
+import { closeWatcher, type StopWatching, watchWithErrorHandler } from "../utils/fs-watch.ts";
 import { SYSTEM_THEME_NAME } from "./system-theme.ts";
 import { resolveVarRefs, type Theme } from "./theme-class.ts";
 import { setGlobalTheme } from "./theme-global.ts";
@@ -44,7 +44,7 @@ export {
 // Global Theme Instance
 
 let currentThemeName: string | undefined;
-let themeWatcher: fs.FSWatcher | undefined;
+let themeWatcher: StopWatching | undefined;
 let themeReloadTimer: NodeJS.Timeout | undefined;
 let onThemeChangeCallback: (() => void) | undefined;
 

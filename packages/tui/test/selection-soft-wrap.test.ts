@@ -4,8 +4,7 @@ import { Markdown } from "../src/components/markdown.ts";
 import { Text } from "../src/components/text.ts";
 import { TuiAltScreen } from "../src/tui-alt-screen.ts";
 import { getSelectionText } from "../src/tui-alt-screen/selection.ts";
-import { WRAP_SPACE_MARK, withSoftWrapMarks } from "../src/utils/row-marks.ts";
-import { wrapTextWithAnsi } from "../src/utils/wrap.ts";
+import { WRAP_SPACE_MARK, withSoftWrapMarks, wrapTextWithAnsi } from "@octocodeai/octocode-common/terminal-width";
 import { defaultMarkdownTheme } from "./test-themes.ts";
 import { VirtualTerminal } from "./virtual-terminal.ts";
 

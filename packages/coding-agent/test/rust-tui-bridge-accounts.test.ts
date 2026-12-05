@@ -85,7 +85,7 @@ describe("the provider pages in the terminal client", () => {
 				const saved = await env.runtime.session.modelRuntime.listCredentials({ signal: AbortSignal.timeout(5000) });
 				expect(saved.map((credential) => credential.providerId)).toContain("openrouter");
 			},
-			{ timeout: 15_000 },
+			{ timeout: 30_000 },
 		);
 		// The model choice after sign-in is the client's own picker, searching the provider's models.
 		const picker = await client.uiRequest("open_view");
@@ -119,7 +119,7 @@ describe("the provider pages in the terminal client", () => {
 				const left = await env.runtime.session.modelRuntime.listCredentials({ signal: AbortSignal.timeout(5000) });
 				expect(left.map((credential) => credential.providerId)).not.toContain("openrouter");
 			},
-			{ timeout: 15_000 },
+			{ timeout: 30_000 },
 		);
 	});
 

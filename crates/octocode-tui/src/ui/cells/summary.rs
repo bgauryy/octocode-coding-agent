@@ -25,36 +25,8 @@ use crate::ui::component::Ctx;
 use crate::ui::interact::Target;
 use crate::ui::markdown;
 
-/// Custom message types that carry injected context and draw as one dim row (`octocode/ui/context-row.ts`).
-const CONTEXT_ROWS: [(&str, &str); 5] = [
-    ("octocode-routing", "routing"),
-    ("octocode-weak-tier", "routing"),
-    ("backlog-digest", "backlog"),
-    ("backlog-events", "backlog"),
-    ("octocode-plan-reminder", "plan"),
-];
 /// `PREVIEW`: characters of a collapsed context row.
 const CONTEXT_PREVIEW: usize = 100;
-
-/// `customTypeLabel`: the type without `octocode-`, separators as spaces.
-pub fn custom_type_label(custom_type: &str) -> String {
-    let text = sanitize(custom_type);
-    let text = text.strip_prefix("octocode-").unwrap_or(&text);
-    let mut out = String::with_capacity(text.len());
-    let mut previous_separator = false;
-    for ch in text.chars() {
-        if ch == '-' || ch == '_' {
-            if !previous_separator {
-                out.push(' ');
-            }
-            previous_separator = true;
-        } else {
-            out.push(ch);
-            previous_separator = false;
-        }
-    }
-    out
-}
 
 /// `shortPath`: relative to the working directory when inside it, else `~`-relative to home.
 pub fn short_path(path: &str, cwd: &str, home: Option<&str>) -> String {
@@ -486,9 +458,16 @@ fn custom_body(message: &Message) -> String {
 }
 
 /// `contextRow` through the message renderer path: `Spacer(1)`, then `· <label>: <preview>` in dim inside the output
-/// pad, wrapped. Collapsed, the preview is the first line that is neither blank nor a `[src ` header, clipped to 100
+/// pad, wrapped. Collapsed, the preview is the first line that is not blank, clipped to 100
 /// characters; expanded (Ctrl+O), the whole text. The row folds like a long response; a short one does not toggle.
-fn context_row(label: &str, body: &str, cell: &Cell, ctx: &Ctx<'_>, width: u16) -> CellLayout {
+fn context_row(
+    label: &str,
+    body: &str,
+    cell: &Cell,
+    ctx: &Ctx<'_>,
+    width: u16,
+    one_row: bool,
+) -> CellLayout {
     let pad = pad_of(ctx);
     let inner = width.saturating_sub(pad.saturating_mul(2)).max(1);
     let dim = ctx.theme.style(Token::Dim);
@@ -498,9 +477,18 @@ fn context_row(label: &str, body: &str, cell: &Cell, ctx: &Ctx<'_>, width: u16) 
     } else {
         let preview = body
             .split('\n')
-            .find(|line| !line.trim().is_empty() && !line.starts_with("[src "))
+            .find(|line| !line.trim().is_empty())
             .unwrap_or("");
-        clip_chars(preview.replace('\t', " ").trim(), CONTEXT_PREVIEW)
+        // A notice keeps to one row (the preview ends in `…` where the row does); a context row wraps its preview.
+        let room = usize::from(inner)
+            .saturating_sub(str_width(&format!("· {label}: ")))
+            .max(8);
+        let limit = if one_row {
+            CONTEXT_PREVIEW.min(room)
+        } else {
+            CONTEXT_PREVIEW
+        };
+        clip_chars(preview.replace('\t', " ").trim(), limit)
     };
     let rows = wrap_plain(
         &format!("· {label}: {shown}"),
@@ -534,6 +522,48 @@ fn rendered_layout(rows: &[String], cell: &Cell, ctx: &Ctx<'_>, width: u16) -> C
     )
 }
 
+/// A run of host notices as one dim row: `· 3 notices: monitor, team, job (ctrl+o to expand)`; expanded, each notice's
+/// own row under it. The group opens and closes like any collapsible row.
+fn notice_group_layout(names: &[String], cell: &Cell, ctx: &Ctx<'_>, width: u16) -> CellLayout {
+    let pad = pad_of(ctx);
+    let inner = width.saturating_sub(pad.saturating_mul(2)).max(1);
+    let dim = ctx.theme.style(Token::Dim);
+    let cells = ctx.store.transcript.group_cells(&cell.id);
+    let open = expanded(cell, ctx);
+    let hint = if open {
+        String::new()
+    } else {
+        format!(" {}", tools_expand_hint(ctx))
+    };
+    let head = format!("· {} notices: {}{hint}", cells.len(), names.join(", "));
+    let mut rows = wrap_plain(&head, dim, inner, &WrapOptions::default());
+    if open {
+        for member in &cells {
+            let Some(message) = member.message() else {
+                continue;
+            };
+            let label = message
+                .label
+                .clone()
+                .unwrap_or_else(|| sanitize(message.custom_type.as_deref().unwrap_or("custom")));
+            let body = custom_body(message).trim().to_string();
+            rows.extend(wrap_plain(
+                &format!("  · {label}: {body}"),
+                dim,
+                inner,
+                &WrapOptions::default(),
+            ));
+        }
+    }
+    let mut layout = CellLayout::from_lines(with_pad(rows, pad));
+    for row in 0..layout.lines.len() {
+        layout
+            .regions
+            .push(CellRegion::row(row, Target::ToggleCell(cell.id.clone())));
+    }
+    after_blanks(1, layout)
+}
+
 /// `CustomMessageComponent` default path: `Spacer(1)`, then `[label] body` (one line) or the label row and a Markdown
 /// block, in the custom box, folded like a long response.
 fn custom_layout(cell: &Cell, message: &Message, ctx: &Ctx<'_>, width: u16) -> CellLayout {
@@ -544,15 +574,22 @@ fn custom_layout(cell: &Cell, message: &Message, ctx: &Ctx<'_>, width: u16) -> C
     if let Some(rows) = message.rendered.as_ref().filter(|rows| !rows.is_empty()) {
         return rendered_layout(rows, cell, ctx, width);
     }
-    let custom_type = message.custom_type.as_deref().unwrap_or("custom");
-    let body = custom_body(message);
-    if let Some((_, label)) = CONTEXT_ROWS.iter().find(|(kind, _)| *kind == custom_type) {
+    let group = ctx.store.transcript.notice_group(&cell.id);
+    if !group.is_empty() {
+        return notice_group_layout(&group, cell, ctx, width);
+    }
+    let body = custom_body(message).trim().to_string();
+    // The host names the message and says whether it is context (`label`, `collapse`); the type is the fallback name.
+    let label = message
+        .label
+        .clone()
+        .unwrap_or_else(|| sanitize(message.custom_type.as_deref().unwrap_or("custom")));
+    if let Some(collapse) = message.collapse.as_deref() {
         if body.is_empty() {
             return CellLayout::default();
         }
-        return context_row(label, &body, cell, ctx, width);
+        return context_row(&label, &body, cell, ctx, width, collapse == "notice");
     }
-    let label = custom_type_label(custom_type);
     let text_style = theme.style(Token::CustomMessageText);
     let mut inner = CellLayout::default();
     if body.is_empty() {
@@ -824,7 +861,7 @@ mod tests {
     fn custom_messages_draw_a_label_and_body() {
         let store = Store::new();
         let one = message_cell(json!({
-            "id": "m1", "role": "custom", "customType": "octocode-timer-wake", "complete": true,
+            "id": "m1", "role": "custom", "customType": "octocode-timer-wake", "label": "timer wake", "complete": true,
             "text": "check **now**"
         }));
         let rows_one = rows(&lay(&one, &store, 60));
@@ -869,8 +906,8 @@ mod tests {
     fn context_rows_are_one_dim_line_after_a_spacer() {
         let store = Store::new();
         let cell = message_cell(json!({
-            "id": "m4", "role": "custom", "customType": "backlog-digest", "complete": true,
-            "text": "[src backlog] t1\n\nB12 is blocked\nB13 is ready"
+            "id": "m4", "role": "custom", "customType": "backlog-digest", "label": "backlog", "collapse": "context", "complete": true,
+            "text": "\nB12 is blocked\nB13 is ready"
         }));
         let layout = lay(&cell, &store, 60);
         assert_eq!(
@@ -893,7 +930,7 @@ mod tests {
         let store = Store::new();
         let long = "x".repeat(150);
         let cell = message_cell(json!({
-            "id": "m6", "role": "custom", "customType": "octocode-routing", "complete": true,
+            "id": "m6", "role": "custom", "customType": "octocode-routing", "label": "routing", "collapse": "context", "complete": true,
             "text": long
         }));
         let rows = rows(&lay(&cell, &store, 60));
@@ -915,8 +952,7 @@ mod tests {
     }
 
     #[test]
-    fn labels_and_paths() {
-        assert_eq!(custom_type_label("octocode-timer_wake-up"), "timer wake up");
+    fn short_paths() {
         assert_eq!(
             short_path("/work/proj/a/b", "/work/proj", Some("/home/u")),
             "a/b"

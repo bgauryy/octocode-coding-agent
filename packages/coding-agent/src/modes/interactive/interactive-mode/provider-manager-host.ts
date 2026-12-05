@@ -7,7 +7,7 @@ import type { InteractiveModeHost } from "./host.ts";
  * Screens a host that does not draw Node components serves itself: the terminal client shows a page and a provider
  * chooser as its own dialogs. Absent, the Node selectors are used.
  */
-export interface ProviderScreens {
+interface ProviderScreens {
 	/** `closesOn`: keys that close the page and go to the prompt, as `showPage` documents. */
 	showManagePage?(view: PageView, closesOn?: { test(data: string): boolean }): Promise<PageChoice | undefined>;
 	chooseProvider?(

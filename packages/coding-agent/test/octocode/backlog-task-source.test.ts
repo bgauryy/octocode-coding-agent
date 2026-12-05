@@ -61,9 +61,9 @@ function setup() {
 }
 
 describe("backlog version", () => {
-	it("is accepted on backlog, declared on a backlogPlan entry, and a stale one is refused", async () => {
+	it("is declared on both work and planning tools, and a stale one is refused", async () => {
 		const t = setup();
-		expect(t.fake.tools.get("backlog").parameters.properties).not.toHaveProperty("version");
+		expect(t.fake.tools.get("backlog").parameters.properties.version).toMatchObject({ type: "integer" });
 		expect(planEntryFields(t.fake.tools.get("backlogPlan")).version).toMatchObject({ type: "integer" });
 		await t.call({ op: "add", items: [{ ...READY, title: "Mine", state: "todo" }] });
 		await t.call({ op: "claim", id: "B1", version: 1 });

@@ -169,13 +169,14 @@ export class ApplicationStream {
 				};
 				break;
 			case "session.status": {
-				// The detail and the deadline belong to this status: an event without them clears the earlier ones.
-				const { statusDetail: _detail, statusUntil: _until, ...rest } = next;
+				// Details, deadlines and compaction progress belong only to the status that supplied them.
+				const { statusDetail: _detail, statusUntil: _until, statusCompaction: _compaction, ...rest } = next;
 				next = {
 					...rest,
 					status: event.status,
 					...(event.detail ? { statusDetail: event.detail } : {}),
 					...(event.until === undefined ? {} : { statusUntil: event.until }),
+					...(event.compaction ? { statusCompaction: event.compaction } : {}),
 				};
 				break;
 			}

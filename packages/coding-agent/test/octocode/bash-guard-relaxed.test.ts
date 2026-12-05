@@ -9,7 +9,7 @@ import { shellMutation, shellParserReady } from "../../src/octocode/permission/s
 import { shellDetail, shellMode, shellRefusal } from "../../src/octocode/permission/shell-mode.ts";
 import { getOctocodeHome } from "../../src/config.ts";
 import { fakePermission, asSetup } from "./fake-host.ts";
-import { tmp } from "./helpers.ts";
+import { captureChangeTool, tmp } from "./helpers.ts";
 
 beforeAll(async () => {
 	await shellParserReady();
@@ -97,7 +97,7 @@ describe("file edits of an unread file", () => {
 		registerFileTool(
 			asSetup({
 				registerTool: (t: typeof tool) => {
-					tool = t;
+					tool = captureChangeTool(tool, t);
 					return tool;
 				},
 				on: () => undefined,

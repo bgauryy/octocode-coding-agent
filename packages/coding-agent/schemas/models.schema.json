@@ -202,7 +202,7 @@
                 },
                 "promptCache": {
                   "$ref": "#/$defs/ModelPromptCache",
-                  "description": "Best-effort prompt cache lifetime in seconds for the short and long retention tiers. Octocode warms only tiers with a known lifetime."
+                  "description": "Best-effort prompt cache lifetime in seconds for the short and long retention tiers, and the provider's minimum cacheable prompt size. Octocode warms only tiers with a known lifetime."
                 },
                 "contextWindow": {
                   "type": "number",
@@ -377,7 +377,7 @@
                   },
                   "promptCache": {
                     "$ref": "#/$defs/ModelPromptCache",
-                    "description": "Best-effort prompt cache lifetime in seconds for the short and long retention tiers. Octocode warms only tiers with a known lifetime."
+                    "description": "Best-effort prompt cache lifetime in seconds for the short and long retention tiers, and the provider's minimum cacheable prompt size. Octocode warms only tiers with a known lifetime."
                   },
                   "contextWindow": {
                     "type": "number",
@@ -680,7 +680,7 @@
                     },
                     "promptCache": {
                       "$ref": "#/$defs/ModelPromptCache",
-                      "description": "Best-effort prompt cache lifetime in seconds for the short and long retention tiers. Octocode warms only tiers with a known lifetime."
+                      "description": "Best-effort prompt cache lifetime in seconds for the short and long retention tiers, and the provider's minimum cacheable prompt size. Octocode warms only tiers with a known lifetime."
                     },
                     "contextWindow": {
                       "type": "number",
@@ -981,11 +981,18 @@
       "properties": {
         "short": {
           "type": "number",
-          "exclusiveMinimum": 0
+          "exclusiveMinimum": 0,
+          "description": "Cache lifetime in seconds of the short retention tier."
         },
         "long": {
           "type": "number",
-          "exclusiveMinimum": 0
+          "exclusiveMinimum": 0,
+          "description": "Cache lifetime in seconds of the long retention tier."
+        },
+        "minTokens": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "description": "The provider's minimum prompt size, in tokens, for a request to be cached; shorter prompts are never cached. Unset: the provider documents none."
         }
       }
     },

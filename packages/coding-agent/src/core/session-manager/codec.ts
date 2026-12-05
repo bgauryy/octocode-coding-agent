@@ -48,6 +48,25 @@ function holdsReferences(entry: Record_): boolean {
 	return (message?.role === "assistant" && isRecord(message.requestTrace)) || holdsSnapshots(entry);
 }
 
+/** The addon, told the credential values registered so far. */
+function secretAwareAddon() {
+	const addon = requireRustCoreNapi();
+	const version = registeredSecretValuesVersion();
+	if (version !== sentSecrets) {
+		addon.setSessionSecretValues(registeredSecretValues());
+		sentSecrets = version;
+	}
+	return addon;
+}
+
+/**
+ * `entry` with credentials removed from its text by the rules the session writer applies (the Rust redaction): for an
+ * entry shown from memory, such as an export. System messages, request traces, signatures and images stay as written.
+ */
+export function redactSessionEntry<T extends object>(entry: T): T {
+	return JSON.parse(secretAwareAddon().redactSessionEntry(JSON.stringify(entry))) as T;
+}
+
 export class SessionCodec {
 	private readonly traces = new TraceIndex();
 	private readonly snapshots = new SnapshotIndex();
@@ -61,12 +80,7 @@ export class SessionCodec {
 	private queued: Record_[] = [];
 
 	private writer(): NapiSessionCodec {
-		const addon = requireRustCoreNapi();
-		const version = registeredSecretValuesVersion();
-		if (version !== sentSecrets) {
-			addon.setSessionSecretValues(registeredSecretValues());
-			sentSecrets = version;
-		}
+		const addon = secretAwareAddon();
 		this.native ??= new addon.NapiSessionCodec();
 		return this.native;
 	}

@@ -5,7 +5,7 @@ import { Markdown } from "../src/components/markdown.ts";
 import { Text } from "../src/components/text.ts";
 import type { Component, TuiMouseEvent } from "../src/tui.ts";
 import { stripTerminalSequences } from "../src/utils.ts";
-import { visibleWidth } from "../src/utils/width.ts";
+import { visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 import { defaultMarkdownTheme } from "./test-themes.ts";
 
 const click: TuiMouseEvent = {

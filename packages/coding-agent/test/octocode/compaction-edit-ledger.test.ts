@@ -45,7 +45,7 @@ describe("the compaction's modified-file ledger", () => {
 		const lines = await addLedgerEdits(preparation, "/repo", () => []);
 		expect([...preparation.fileOps.edited].sort()).toEqual(["/repo/notes.txt", "/repo/out/b.ts"]);
 		expect(lines).toEqual([
-			"Your own changes, with `file` or `bash`, are in `<modified-files>`: not another process's.",
+			"Your own changes, with `edit`, `file` or `bash`, are in `<modified-files>`: not another process's.",
 		]);
 	});
 
@@ -89,7 +89,7 @@ describe("the compaction's modified-file ledger", () => {
 		expect([...preparation.fileOps.edited].sort()).toEqual(["/elsewhere/x.md", "/repo/src/child.ts", "src/own.ts"]);
 		// The line counts the subagents and their files and names the file that lists them by subagent.
 		expect(lines).toEqual([
-			"Your own changes, with `file`, `bash` or 2 subagents (3 files; by subagent: /out/subagent-edits.md), are in `<modified-files>`: not another process's.",
+			"Your own changes, with `edit`, `file`, `bash` or 2 subagents (3 files; by subagent: /out/subagent-edits.md), are in `<modified-files>`: not another process's.",
 		]);
 		expect(saved).toHaveLength(1);
 		expect(saved[0]).toContain("## worker-1 (2)\n- src/own.ts\n- src/child.ts");
@@ -107,7 +107,7 @@ describe("the compaction's modified-file ledger", () => {
 		const lines = await addLedgerEdits(preparation, "/repo", many, () => undefined);
 		expect(preparation.fileOps.edited.size).toBe(480);
 		expect(lines).toEqual([
-			"Your own changes, with `file`, `bash` or 12 subagents (480 files), are in `<modified-files>`: not another process's.",
+			"Your own changes, with `edit`, `file`, `bash` or 12 subagents (480 files), are in `<modified-files>`: not another process's.",
 		]);
 	});
 

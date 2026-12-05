@@ -65,18 +65,24 @@ describe("reservation gate: hidden arithmetic", () => {
 		return { team, lock, gate };
 	}
 
-	it("refuses hidden arithmetic in the reservation gate as the permission policy does", async () => {
+	// The permission policy owns hidden arithmetic (never read-only); the reservation gate judges it by the paths the line names.
+	it("judges hidden arithmetic in the reservation gate by the paths the line names", async () => {
 		const db = path.join(tmp(), "team.sqlite");
 		const cwd = tmp();
 		const owner = await member(db, cwd);
 		const peer = await member(db, cwd);
 		await owner.lock(["src/a.ts"]);
 		for (const command of ['x="$1"; echo $((x))', "echo ${a[n]}"]) {
-			expect(await peer.gate(command), command).toMatchObject({ block: true });
+			expect(await peer.gate(command), command).toBeUndefined();
+			expect(await peer.gate(`${command}; wc -l src/a.ts`), command).toMatchObject({
+				block: true,
+				reason: expect.stringContaining(`reserved by ${owner.team.id}`),
+			});
 			expect(readOnlyCommand(command), command).toBe(false);
 		}
-		// A stage that is no reader (`read` assigns) is named before the arithmetic.
-		expect(await peer.gate("read n; echo ${a[n]}")).toMatchObject({
+		// A stage that is no reader (`read` assigns) is judged the same way.
+		expect(await peer.gate("read n; echo ${a[n]}")).toBeUndefined();
+		expect(await peer.gate("read n; echo ${a[n]}; wc -l src/a.ts")).toMatchObject({
 			block: true,
 			reason: expect.stringContaining(`reserved by ${owner.team.id}`),
 		});

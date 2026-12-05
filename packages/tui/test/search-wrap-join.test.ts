@@ -3,8 +3,7 @@ import { test } from "node:test";
 import { Text } from "../src/components/text.ts";
 import { findAltScreenSearchMatches } from "../src/tui-alt-screen/search-index.ts";
 import { resolveFakeCursors } from "../src/tui/cursor.ts";
-import { visibleWidth } from "../src/utils/width.ts";
-import { wrapTextWithAnsi } from "../src/utils/wrap.ts";
+import { visibleWidth, wrapTextWithAnsi } from "@octocodeai/octocode-common/terminal-width";
 
 function rows(match: { segments: { row: number; startCol: number; endCol: number }[] }) {
 	return match.segments.map(({ row, startCol, endCol }) => [row, startCol, endCol]);

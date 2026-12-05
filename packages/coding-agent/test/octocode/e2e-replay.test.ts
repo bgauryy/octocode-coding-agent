@@ -10,6 +10,8 @@ import { replay, type ReplayResult } from "./replay/run.ts";
  * (`replay/`). The window is small enough that the recording compacts several times. The run happens once; each `it`
  * judges one property. Model behavior is fixed by the recording, so this tests the session around the model: requests,
  * compaction, persistence, the database mirror and the profiler, not the quality of the replies.
+ * Tool names are aliased to stand-ins; recorded IDs, arguments and results stay intact. Current native-tool behavior
+ * is checked by the tool E2E suites, separately from this historical replay.
  */
 
 const FIXTURE = path.join(PACKAGE_DIR, "test", "fixtures", "large-session.jsonl");

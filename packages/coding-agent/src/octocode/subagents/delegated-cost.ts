@@ -32,11 +32,14 @@ export function sessionSpend(
 	return { own, delegated, ownPlan };
 }
 
-/** The highest multiple each session's coordinator was told about, by its runs: a multiple is named once. */
+/** The power-of-two band of a multiple: 0 below 1x, 1 for 1x, 2 for 2-3x, 3 for 4-7x. The notice returns on a new band. */
+const level = (multiple: number): number => (multiple < 1 ? 0 : Math.floor(Math.log2(multiple)) + 1);
+
+/** The highest band each session's coordinator was told about, by its runs: a band is named once. */
 const told = new WeakMap<object, number>();
 
 /**
- * The line a child's report ends with when its run took delegated cost past a new whole multiple of the session's own
+ * The line a child's report ends with when its run took delegated cost past a new power-of-two multiple (1x, 2x, 4x, 8x) of the session's own
  * cost, else "". The session's entries do not hold this run yet, so `cost` is added to them. Delegated cost is money only:
  * a run (`details`, its `RunDetails`) a plan paid for adds nothing. The session's own cost is its money, or, when a plan
  * paid for all of its own spend (a coordinator on a subscription), the plan's estimate of it at list price: the notice
@@ -55,11 +58,11 @@ export function delegatedCostNote(
 	const { own, delegated, ownPlan } = sessionSpend(ctx.sessionManager.getEntries(), facts);
 	const basis = own > 0 ? own : ownPlan;
 	if (!(basis > 0)) return "";
-	// Multiples the recorded runs already passed were told when they ended, in this process or an earlier one.
-	const passed = Math.max(Math.floor(delegated / basis), told.get(scope) ?? 0);
+	// Levels the recorded runs already passed were told when they ended, in this process or an earlier one.
+	const passed = Math.max(level(Math.floor(delegated / basis)), told.get(scope) ?? 0);
 	const multiple = Math.floor((delegated + runCost) / basis);
-	if (multiple <= passed) return "";
-	told.set(scope, multiple);
+	if (level(multiple) <= passed) return "";
+	told.set(scope, level(multiple));
 	const shown = formatCost({ cost: basis, unpriced: false });
 	const note = renderPrompt("notices/subagents/cost.md", {
 		once: multiple === 1,

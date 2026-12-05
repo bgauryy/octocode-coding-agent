@@ -6,7 +6,7 @@ import { replyObject } from "../file/passes.ts";
 
 /**
  * The only changes a database consolidation pass may make, as a model proposes them (mem0's ADD / UPDATE / DELETE /
- * NONE, with delete as an archive and a supersede that links): validated against the notes the model was shown before
+ * NONE, with a supersede that links and a split of a note that covers several topics): validated against the notes the model was shown before
  * anything is applied, so one bad op refuses the whole reply.
  */
 
@@ -50,7 +50,20 @@ const DbOpSchema = Type.Union([
 		{ op: Type.Literal("promote"), id: Id, evidence: Type.String({ minLength: 8, maxLength: 300 }) },
 		{ additionalProperties: false },
 	),
-	Type.Object({ op: Type.Literal("decay"), id: Id }, { additionalProperties: false }),
+	Type.Object(
+		{
+			op: Type.Literal("split"),
+			id: Id,
+			parts: Type.Array(
+				Type.Object(
+					{ title: Title, body: Body, keywords: Type.Optional(Keywords), kind: Type.Optional(kinds) },
+					{ additionalProperties: false },
+				),
+				{ minItems: 2, maxItems: 4 },
+			),
+		},
+		{ additionalProperties: false },
+	),
 	Type.Object({ op: Type.Literal("noop") }, { additionalProperties: false }),
 ]);
 const ReplySchema = Type.Object({ ops: Type.Array(DbOpSchema, { maxItems: 40 }) }, { additionalProperties: false });
@@ -63,8 +76,8 @@ export interface ShownNotes {
 	notes: ReadonlySet<number>;
 	/** Pending candidates: what `promote` may name. */
 	candidates: ReadonlySet<number>;
-	/** Notes listed as unused: what `decay` may name. */
-	unused: ReadonlySet<number>;
+	/** Long notes that may cover several topics: what `split` may name. */
+	long: ReadonlySet<number>;
 }
 
 function checkOp(op: DbOp, shown: ShownNotes): string | undefined {
@@ -83,8 +96,8 @@ function checkOp(op: DbOp, shown: ShownNotes): string | undefined {
 				: known([op.old, op.by], shown.notes, "a note in a cluster");
 		case "promote":
 			return known([op.id], shown.candidates, "a candidate");
-		case "decay":
-			return known([op.id], shown.unused, "an unused note");
+		case "split":
+			return known([op.id], shown.long, "a long note");
 		default:
 			return undefined;
 	}

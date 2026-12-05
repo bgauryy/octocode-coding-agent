@@ -17,6 +17,8 @@ export interface Attention {
 	mode?: "shadow" | "on";
 	/** What a pressure rule recorded about the reading, secrets redacted. */
 	sample?: string;
+	/** What the rule saw behind the alert (a provider error, an unusable reply), for the debug log. */
+	evidence?: string;
 }
 
 export interface RuleState {

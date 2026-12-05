@@ -3,6 +3,7 @@
  * area, restoring queued text to the editor, and flushing the compaction queue.
  */
 
+import { SUBMIT } from "../../../core/session-ops/outcomes.ts";
 import { getApplicationPort } from "../../../core/application/index.ts";
 import { withInputOrigin } from "../../../core/input-origin.ts";
 import { getBuiltinCommand, parseSlashCommand } from "../../../core/slash-commands.ts";
@@ -203,7 +204,7 @@ export function flushCompactionQueue(host: MessageQueueHost, options?: { willRet
 export async function sendCarriedMessages(host: MessageQueueHost): Promise<void> {
 	if (host.uiStore.getState().queue.compaction.every((message) => !message.carried)) return;
 	if (host.session.isCompacting) {
-		host.showStatus("Compaction is running; press Enter again when it ends to send the queued messages");
+		host.showStatus(SUBMIT.compactionQueued);
 		return;
 	}
 	await deliverHeldMessages(host, host.uiStore.getState().takeHeldMessages(true), false);

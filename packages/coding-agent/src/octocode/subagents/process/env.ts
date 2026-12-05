@@ -47,6 +47,7 @@ import {
 	PARENT_ID_ENV,
 	PARENT_PID_ENV,
 	PARENT_HOLDS_LEASES_ENV,
+	RESERVED_PATHS_ENV,
 	PARENT_WAITS_ENV,
 } from "../../team/store/env.ts";
 import type { AgentProfile } from "../profiles.ts";
@@ -235,7 +236,9 @@ export function subagentProcessEnv(
 		...(identity?.parentId ? { [PARENT_ID_ENV]: identity.parentId } : {}),
 		...(identity?.parentWaits ? { [PARENT_WAITS_ENV]: "1" } : {}),
 		...(identity?.parentBlocked ? { [PARENT_BLOCKED_ENV]: "1" } : {}),
-		...(identity?.reservedPaths?.length ? { [PARENT_HOLDS_LEASES_ENV]: "1" } : {}),
+		...(identity?.reservedPaths?.length
+			? { [PARENT_HOLDS_LEASES_ENV]: "1", [RESERVED_PATHS_ENV]: JSON.stringify(identity.reservedPaths) }
+			: {}),
 		...(identity?.role ? { [AGENT_ROLE_ENV]: identity.role } : {}),
 		...(identity?.goal ? { [AGENT_GOAL_ENV]: identity.goal } : {}),
 		...(identity?.isolation

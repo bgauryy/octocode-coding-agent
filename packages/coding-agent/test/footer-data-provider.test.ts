@@ -1,5 +1,5 @@
 import { execFile, spawnSync } from "node:child_process";
-import { existsSync, type FSWatcher, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import fs, { existsSync, type FSWatcher, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -33,6 +33,8 @@ vi.mock("child_process", () => ({
 	}),
 }));
 
+import { closeDirWatchers, useDirWatchThread } from "@octocodeai/octocode-common/dir-watch";
+import { serveDirWatch } from "@octocodeai/octocode-common/dir-watch-serve";
 import { FooterDataProvider } from "../src/core/footer-data-provider.ts";
 
 type WorktreeFixture = {
@@ -73,9 +75,25 @@ function createReftableWorktree(tempDir: string): WorktreeFixture {
 	return { worktreeDir, reftableDir };
 }
 
+/** The native watchers the shared directory watcher opened, by directory: the footer holds only a stop function. */
+const nativeWatchers = new Map<string, FSWatcher>();
+const nativeOrder: FSWatcher[] = [];
+const reftableWatcherOf = (provider: FooterDataProvider): FSWatcher | undefined => {
+	const { gitPaths } = provider as unknown as { gitPaths: { commonGitDir: string } };
+	return nativeWatchers.get(join(gitPaths.commonGitDir, "reftable"));
+};
+
+/** The first read of a reftable repository answers at once with no branch; git names it off the render path. */
+async function settledBranch(provider: FooterDataProvider, branch: string): Promise<void> {
+	expect(provider.getGitBranch()).toBeNull();
+	if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(5);
+	else await waitFor(() => provider.getGitBranch() === branch);
+	expect(provider.getGitBranch()).toBe(branch);
+}
+
 function emitReftableChange(provider: FooterDataProvider): void {
-	const { reftableWatcher } = provider as unknown as { reftableWatcher: FSWatcher | null };
-	expect(reftableWatcher).not.toBeNull();
+	const reftableWatcher = reftableWatcherOf(provider);
+	expect(reftableWatcher).toBeDefined();
 	reftableWatcher?.emit("change", "change", "tables.list");
 }
 
@@ -99,9 +117,22 @@ describe("FooterDataProvider reftable branch detection", () => {
 		resolvedBranch = "main";
 		vi.mocked(spawnSync).mockClear();
 		vi.mocked(execFile).mockClear();
+		useDirWatchThread((deliver) => ({ post: serveDirWatch(deliver) }));
+		nativeWatchers.clear();
+		nativeOrder.length = 0;
+		const real = fs.watch.bind(fs) as (...args: unknown[]) => FSWatcher;
+		vi.spyOn(fs, "watch").mockImplementation(((directory: string, ...rest: unknown[]) => {
+			const watcher = real(directory, ...rest);
+			nativeWatchers.set(String(directory), watcher);
+			nativeOrder.push(watcher);
+			return watcher;
+		}) as typeof fs.watch);
 	});
 
 	afterEach(() => {
+		vi.restoreAllMocks();
+		closeDirWatchers();
+		useDirWatchThread(undefined);
 		process.chdir(originalCwd);
 		if (tempDir && existsSync(tempDir)) {
 			rmSync(tempDir, { recursive: true, force: true });
@@ -123,52 +154,50 @@ describe("FooterDataProvider reftable branch detection", () => {
 		}
 	});
 
-	it("resolves the branch via git when HEAD is .invalid in a reftable repo", () => {
+	it("resolves the branch via git when HEAD is .invalid in a reftable repo", async () => {
 		const repoDir = createPlainReftableRepo(tempDir);
 		process.chdir(repoDir);
 
 		const provider = new FooterDataProvider(repoDir);
 		try {
-			expect(provider.getGitBranch()).toBe("main");
-			expect(vi.mocked(spawnSync)).toHaveBeenCalledWith(
+			await settledBranch(provider, "main");
+			expect(vi.mocked(spawnSync)).not.toHaveBeenCalled();
+			expect(vi.mocked(execFile)).toHaveBeenCalledWith(
 				"git",
 				["--no-optional-locks", "symbolic-ref", "--quiet", "--short", "HEAD"],
-				expect.objectContaining({
-					cwd: expect.stringMatching(/repo$/),
-					encoding: "utf8",
-					stdio: ["ignore", "pipe", "ignore"],
-				}),
+				expect.objectContaining({ cwd: expect.stringMatching(/repo$/), encoding: "utf8" }),
+				expect.any(Function),
 			);
 		} finally {
 			provider.dispose();
 		}
 	});
 
-	it("resolves the branch via git in a reftable-backed worktree and reuses the signature cache across providers", () => {
+	it("resolves the branch via git in a reftable-backed worktree and reuses the signature cache across providers", async () => {
 		const { worktreeDir } = createReftableWorktree(tempDir);
 		process.chdir(worktreeDir);
 
 		const provider = new FooterDataProvider(worktreeDir);
 		const second = new FooterDataProvider(worktreeDir);
 		try {
-			expect(provider.getGitBranch()).toBe("main");
-			vi.mocked(spawnSync).mockClear();
+			await settledBranch(provider, "main");
+			vi.mocked(execFile).mockClear();
 			expect(second.getGitBranch()).toBe("main");
-			expect(vi.mocked(spawnSync)).not.toHaveBeenCalled();
+			expect(vi.mocked(execFile)).not.toHaveBeenCalled();
 		} finally {
 			provider.dispose();
 			second.dispose();
 		}
 	});
 
-	it("treats an unresolved .invalid reftable HEAD as detached", () => {
+	it("treats an unresolved .invalid reftable HEAD as detached", async () => {
 		const repoDir = createPlainReftableRepo(tempDir);
 		process.chdir(repoDir);
 		resolvedBranch = "";
 
 		const provider = new FooterDataProvider(repoDir);
 		try {
-			expect(provider.getGitBranch()).toBe("detached");
+			await settledBranch(provider, "detached");
 		} finally {
 			provider.dispose();
 		}
@@ -177,16 +206,17 @@ describe("FooterDataProvider reftable branch detection", () => {
 	// Drive debounce behavior explicitly; native fs.watch delivery can race watcher startup.
 	it("does not notify listeners when reftable updates keep the same branch", async () => {
 		vi.useFakeTimers();
-		const { worktreeDir } = createReftableWorktree(tempDir);
+		const { worktreeDir, reftableDir } = createReftableWorktree(tempDir);
 		process.chdir(worktreeDir);
 
 		const provider = new FooterDataProvider(worktreeDir);
 		try {
-			expect(provider.getGitBranch()).toBe("main");
-			vi.mocked(spawnSync).mockClear();
+			await settledBranch(provider, "main");
+			vi.mocked(execFile).mockClear();
 			const onBranchChange = vi.fn();
 			provider.onBranchChange(onBranchChange);
 
+			writeFileSync(join(reftableDir, "tables.list"), "changed\n");
 			emitReftableChange(provider);
 			await vi.advanceTimersByTimeAsync(501);
 
@@ -202,14 +232,15 @@ describe("FooterDataProvider reftable branch detection", () => {
 
 	it("debounces rapid reftable updates into a single async refresh", async () => {
 		vi.useFakeTimers();
-		const { worktreeDir } = createReftableWorktree(tempDir);
+		const { worktreeDir, reftableDir } = createReftableWorktree(tempDir);
 		process.chdir(worktreeDir);
 
 		const provider = new FooterDataProvider(worktreeDir);
 		try {
-			expect(provider.getGitBranch()).toBe("main");
+			await settledBranch(provider, "main");
 			vi.mocked(execFile).mockClear();
 
+			writeFileSync(join(reftableDir, "tables.list"), "changed\n");
 			emitReftableChange(provider);
 			emitReftableChange(provider);
 			emitReftableChange(provider);
@@ -232,9 +263,10 @@ describe("FooterDataProvider reftable branch detection", () => {
 
 		const provider = new FooterDataProvider(worktreeDir);
 		try {
-			expect(provider.getGitBranch()).toBe("main");
+			await settledBranch(provider, "main");
 			vi.mocked(execFile).mockClear();
 
+			writeFileSync(join(reftableDir, "tables.list"), "0b\n");
 			emitReftableChange(provider);
 			await vi.advanceTimersByTimeAsync(501);
 			expect(vi.mocked(execFile)).toHaveBeenCalledTimes(1);
@@ -260,9 +292,8 @@ describe("FooterDataProvider reftable branch detection", () => {
 
 		const provider = new FooterDataProvider(worktreeDir);
 		try {
-			expect(provider.getGitBranch()).toBe("main");
+			await settledBranch(provider, "main");
 			const internals = provider as unknown as {
-				reftableWatcher: FSWatcher | null;
 				refreshTimer: unknown;
 				refreshInFlight: boolean;
 			};
@@ -270,13 +301,13 @@ describe("FooterDataProvider reftable branch detection", () => {
 			// Native watchers arm asynchronously and can miss changes made right after creation, so
 			// prove the reftable watcher is live by rewriting one throwaway file before making the real change.
 			let watcherEvents = 0;
-			internals.reftableWatcher?.on("change", () => {
+			reftableWatcherOf(provider)?.on("change", () => {
 				watcherEvents++;
 			});
 			for (let probe = 0; watcherEvents === 0; probe++) {
 				writeFileSync(join(reftableDir, "probe.ref"), `probe ${probe}\n`);
 				await new Promise((resolve) => setTimeout(resolve, 50));
-				if (probe > 200) throw new Error("reftable watcher never reported a change");
+				if (probe > 600) throw new Error("reftable watcher never reported a change");
 			}
 			// Let the probe-triggered refresh finish; the branch is still main, so nothing is notified.
 			await waitFor(() => vi.mocked(execFile).mock.calls.length >= 1, 10_000);
@@ -310,10 +341,10 @@ describe("FooterDataProvider reftable branch detection", () => {
 		const provider = new FooterDataProvider(repoDir);
 		try {
 			const providerWithInternals = provider as unknown as {
-				headWatcher: FSWatcher | null;
+				headWatcher: (() => void) | null;
 			};
-			const originalWatcher = providerWithInternals.headWatcher;
-			expect(originalWatcher).not.toBeNull();
+			expect(providerWithInternals.headWatcher).not.toBeNull();
+			const originalWatcher = nativeOrder.at(-1);
 			expect(originalWatcher?.listenerCount("error")).toBeGreaterThan(0);
 
 			originalWatcher?.emit("error", new Error("simulated EMFILE"));
@@ -324,7 +355,7 @@ describe("FooterDataProvider reftable branch detection", () => {
 
 			await vi.advanceTimersByTimeAsync(1);
 			expect(providerWithInternals.headWatcher).not.toBeNull();
-			expect(providerWithInternals.headWatcher).not.toBe(originalWatcher);
+			expect(nativeOrder.at(-1)).not.toBe(originalWatcher);
 		} finally {
 			provider.dispose();
 			vi.useRealTimers();

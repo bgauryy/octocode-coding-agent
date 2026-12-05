@@ -129,7 +129,10 @@ export function getMarkdownTransformers(host: DisplayHost): MarkdownTransformer[
 	return [itemTitleTransformer, host.mermaidMarkdownTransformer];
 }
 
+/** Empties the prompt; a non-empty draft is kept in prompt history first, so Up brings it back. */
 export function clearEditor(host: DisplayHost): void {
+	const draft = host.editor.getExpandedText?.() ?? host.editor.getText();
+	if (draft.trim()) host.editor.addToHistory?.(draft);
 	host.editor.setText("");
 	host.ui.requestRender();
 }

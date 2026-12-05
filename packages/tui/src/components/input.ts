@@ -3,8 +3,13 @@ import { decodeKittyPrintable } from "../keys/parse.ts";
 import { KillRing } from "../kill-ring.ts";
 import type { Component, Focusable, TuiMouseEvent, TuiMouseEventResult } from "../tui.ts";
 import { UndoStack } from "../undo-stack.ts";
-import { hasControlCharacter, isWhitespaceChar, stripControlCharacters } from "../utils/chars.ts";
-import { getGraphemeSegmenter, visibleWidth } from "../utils/width.ts";
+import {
+	hasControlCharacter,
+	isWhitespaceChar,
+	stripControlCharacters,
+	getGraphemeSegmenter,
+	visibleWidth,
+} from "@octocodeai/octocode-common/terminal-width";
 import { findWordBackward, findWordForward } from "../word-navigation.ts";
 import { BracketedPasteBuffer, singleLinePaste } from "./input/paste.ts";
 import { cursorAtColumn, renderInputLine } from "./input/render.ts";

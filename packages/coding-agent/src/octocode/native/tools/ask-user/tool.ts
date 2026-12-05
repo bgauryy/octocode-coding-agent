@@ -56,14 +56,18 @@ export function registerAskUser(api: FeatureSetup, storedQuestion?: StoredQuesti
 			roleVariant: true,
 			label: "Ask user",
 			promptSnippet: renderPrompt("tools/ask-user/snippet.md"),
-			description: `Ask for decisions, approvals or facts here to get answers this turn. Group up to ${MAX_QUESTIONS} questions. For decisions give 2-${MAX_OPTIONS} options with trade-offs, first labelled ' (Recommended)'. The UI adds write-in. Only routine questions may time out to the recommendation.`,
+			description: `Ask for decisions, approvals or facts; answers arrive this turn. Group up to ${MAX_QUESTIONS} questions. Decisions: 2-${MAX_OPTIONS} options with trade-offs, first ' (Recommended)'. The UI adds write-in. Only routine questions may time out to the recommendation.`,
 			parameters: Type.Object({
 				forward: Type.Optional(
 					Type.Number({
-						description: "A child's message number: its question leads yours",
+						description: "Child message #: its question leads yours",
 					}),
 				),
-				timeout: Type.Optional(Type.Integer({ description: "Seconds" })),
+				timeout: Type.Optional(
+					Type.Integer({
+						description: `Routine only, each recommends an option: 1–${MAX_TIMEOUT} s; omit to wait`,
+					}),
+				),
 				questions: Type.Array(
 					Type.Object({
 						question: Type.String({ description: "One sentence" }),
@@ -84,7 +88,7 @@ export function registerAskUser(api: FeatureSetup, storedQuestion?: StoredQuesti
 						),
 						type: Type.Optional(
 							StringEnum(QUESTION_TYPES, {
-								description: "multi: pick several",
+								description: "text: free; choice: one option; multi: several. Omit: from options",
 							}),
 						),
 					}),

@@ -215,7 +215,7 @@ describe("install.hostDependency", () => {
 			{ agentDir, packageDir, runNpm: async () => expect.unreachable("npm must not run") },
 		);
 		const [bin] = launchArgs(launched);
-		expect(bin).toMatch(/octocode-mcp[\\/]dist[\\/]index\.js$/);
+		expect(bin).toMatch(/octocode-mcp[\\/]out[\\/]octocode-mcp$/);
 		expect(fs.existsSync(bin)).toBe(true);
 	});
 });

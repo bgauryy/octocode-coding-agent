@@ -716,7 +716,7 @@ pub trait PickSource {
 /// shows before the caret.
 pub fn field(text: &str) -> String {
     let mut shown = crate::text::sanitize::sanitize_terminal_text(text).replace(['\n', '\t'], " ");
-    shown.push('▏');
+    shown.push_str(crate::theme::glyphs::set().caret);
     shown
 }
 
@@ -855,6 +855,8 @@ pub struct PickerLayer<S> {
     /// Bumped whenever the source may have changed (any call that takes it mutably).
     epoch: u64,
     built: RefCell<Option<Built>>,
+    /// The last draw left no row for the body: a dialog the user cannot see takes no key but the cancel key.
+    body_hidden: Cell<bool>,
 }
 
 impl<S: PickSource> PickerLayer<S> {
@@ -868,6 +870,7 @@ impl<S: PickSource> PickerLayer<S> {
             window: Window::default(),
             epoch: 0,
             built: RefCell::new(None),
+            body_hidden: Cell::new(false),
         }
     }
 
@@ -1046,6 +1049,7 @@ impl<S: PickSource> Component for PickerLayer<S> {
                 content_rows: content.clamp(1, 14),
             };
             let areas = open(ctx, area, &spec, buf);
+            self.body_hidden.set(areas.body.height == 0);
             draw_lines(areas.header, &header, buf);
             draw_lines(areas.footer, &detail, buf);
             if let Some(placeholder) = placeholder {
@@ -1096,6 +1100,13 @@ impl<S: PickSource> Layer for PickerLayer<S> {
     fn handle_key(&mut self, key: &KeyEvent, store: &Store) -> KeyOutcome {
         if key.kind == KeyEventKind::Release {
             return KeyOutcome::consumed();
+        }
+        if self.body_hidden.get() {
+            return if is_cancel(store, key) {
+                self.cancel(store)
+            } else {
+                KeyOutcome::consumed()
+            };
         }
         let count = self.count(store);
         self.selected = self.selected.min(count.saturating_sub(1));
@@ -1348,6 +1359,32 @@ mod tests {
             layer.handle_key(&ctrl_c, &store),
             KeyOutcome::Consumed(vec![Action::Overlay(OverlayAction::Close(1))])
         );
+    }
+
+    #[test]
+    fn a_picker_with_no_visible_rows_takes_no_key_but_cancel() {
+        let store = Store::new();
+        let mut layer = words(false);
+        // Too short for a body: the frame, search line and hint bar take every row.
+        let (rows, _) = draw(&layer, &store, 40, 5);
+        assert!(!screen(&rows).contains("alpha"), "{}", screen(&rows));
+        super::testing::typed(&mut layer, &store, "al");
+        assert!(layer.query.is_empty(), "typing edits nothing the user sees");
+        let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(layer.handle_key(&enter, &store), KeyOutcome::consumed());
+        assert!(
+            layer.source.confirmed.is_empty(),
+            "no row is confirmed unseen"
+        );
+        let esc = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
+        assert_eq!(
+            layer.handle_key(&esc, &store),
+            KeyOutcome::Consumed(vec![Action::Overlay(OverlayAction::Close(1))])
+        );
+        // Room again: keys work.
+        draw(&layer, &store, 40, 12);
+        super::testing::typed(&mut layer, &store, "al");
+        assert_eq!(layer.query, "al");
     }
 
     #[test]

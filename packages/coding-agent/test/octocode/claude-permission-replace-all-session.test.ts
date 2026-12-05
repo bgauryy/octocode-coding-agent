@@ -34,7 +34,7 @@ it("source Edit replace_all updates both original occurrences after a real read"
 			new_string: "AFTER",
 			replace_all: true,
 		});
-		await f.run("file", {
+		await f.run("edit", {
 			queries: [edit(target, "BEFORE BEFORE", "ORIGINAL")],
 		});
 		expect(fs.readFileSync(target, "utf8")).toBe("AFTER AFTER");
@@ -64,7 +64,7 @@ for (const [name, before, oldText, newText, after] of [
 				new_string: newText,
 				replace_all: true,
 			});
-			await f.run("file", { queries: [edit(target, before, "ORIGINAL")] });
+			await f.run("edit", { queries: [edit(target, before, "ORIGINAL")] });
 			expect(fs.readFileSync(target)).toEqual(Buffer.from(after));
 			expect(f.session.messages.findLast((m) => m.role === "toolResult")).toMatchObject({ isError: false });
 		} finally {
@@ -86,7 +86,7 @@ it("partial read permits all occurrences but does not grant whole-file write cov
 			new_string: "AFTER",
 			replace_all: true,
 		});
-		await f.run("file", { queries: [edit(target, before, "ORIGINAL")] });
+		await f.run("edit", { queries: [edit(target, before, "ORIGINAL")] });
 		expect(fs.readFileSync(target, "utf8")).toBe(after);
 		expect(f.inputs()).toHaveLength(1);
 		await f.run("file", {
@@ -120,7 +120,7 @@ it("stale source prefix and an extra exact occurrence are preserved and replaced
 			new_string: "AFTER",
 			replace_all: true,
 		});
-		await f.run("file", { queries: [edit(target, before, "ORIGINAL")] });
+		await f.run("edit", { queries: [edit(target, before, "ORIGINAL")] });
 		expect(fs.readFileSync(target, "utf8")).toBe("PREFIX AFTER|AFTER;AFTER");
 		expect(f.session.messages.findLast((m) => m.role === "toolResult")).toMatchObject({ isError: false });
 	} finally {
@@ -158,7 +158,7 @@ it("native replaceAll projects source replace_all consistently before and after 
 		await f.session.reload();
 		fs.writeFileSync(target, "BEFORE BEFORE");
 		await f.run("read", { path: target });
-		await f.run("file", {
+		await f.run("edit", {
 			queries: [
 				{
 					type: "edit",
@@ -203,7 +203,7 @@ for (const overlap of [false, true]) {
 				body = "aa b aa";
 			fs.writeFileSync(target, body);
 			await f.run("read", { path: target });
-			await f.run("file", {
+			await f.run("edit", {
 				queries: [
 					{
 						type: "edit",
@@ -240,7 +240,7 @@ for (const [name, before, anchor] of [
 				new_string: "AFTER",
 				replace_all: true,
 			});
-			await f.run("file", { queries: [edit(target, before, "ORIGINAL")] });
+			await f.run("edit", { queries: [edit(target, before, "ORIGINAL")] });
 			expect(fs.readFileSync(target, "utf8")).toBe(before);
 			expect(f.inputs()).toHaveLength(1);
 			expect(f.session.messages.findLast((m) => m.role === "toolResult")).toMatchObject({ isError: true });
@@ -262,7 +262,7 @@ for (const mixed of [false, true]) {
 				body = "aa\nb   \naa";
 			fs.writeFileSync(target, body);
 			await f.run("read", { path: target });
-			await f.run("file", {
+			await f.run("edit", {
 				queries: [
 					{
 						type: "edit",

@@ -16,6 +16,7 @@ export const PACKAGE_POLICY = {
 	ai: ["common", "contracts", "telemetry"],
 	"coding-agent": ["agent", "ai", "common", "contracts", "projections", "tui", "webview"],
 	contracts: [],
+	"octocode-agentic-simulator": [],
 	"octocode-agentic-testkit": [],
 	projections: ["contracts"],
 	telemetry: [],

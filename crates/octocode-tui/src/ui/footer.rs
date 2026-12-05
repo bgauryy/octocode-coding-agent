@@ -48,17 +48,7 @@ impl Component for Footer {
         if ctx.reduced_motion {
             return None;
         }
-        let footer = &ctx.store.session.footer.state;
-        if let Some(activity) = &footer.activity
-            && let Some(settle) =
-                parts::settle_frame_in(activity, footer.activity_since, ctx.wall_ms, ctx.focused)
-        {
-            return Some(settle.max(Duration::from_millis(1)));
-        }
-        let running = match &footer.activity {
-            Some(activity) => activity.state == "running",
-            None => rows::derive_activity(ctx).state == "running",
-        };
+        let running = ctx.store.session.light().state == "running";
         if !running {
             return None;
         }
@@ -132,12 +122,8 @@ mod tests {
             Footer.next_frame_in(&away, &view),
             Some(Duration::from_millis(350))
         );
-        // The host's light decides once it sends one.
-        store.session.footer.state.activity = Some(crate::protocol::ActivityLight {
-            tone: "idle".to_string(),
-            state: "pending".to_string(),
-            label: "idle".to_string(),
-        });
+        // The light follows the session's facts: once the run ends it asks for nothing.
+        store.session.streaming = false;
         let ctx = Ctx::new(&store, &theme, Instant::now(), 150.0);
         assert_eq!(Footer.next_frame_in(&ctx, &view), None);
     }
@@ -160,52 +146,5 @@ mod tests {
         // Steps of the green ramp differ (unfocused too); reduced motion holds one colour.
         assert_ne!(style_at(0.0, false, false), style_at(600.0, false, false));
         assert_eq!(style_at(0.0, true, true), style_at(600.0, true, true));
-    }
-
-    #[test]
-    fn a_fresh_done_light_settles_from_the_host_time_then_holds_still() {
-        let theme = Theme::octocode_dark(ColorMode::TrueColor);
-        let mut store = Store::new();
-        store.session.footer.state.activity = Some(crate::protocol::ActivityLight {
-            tone: "idle".to_string(),
-            state: "done".to_string(),
-            label: "done".to_string(),
-        });
-        store.session.footer.state.activity_since = Some(10_000.0);
-        let view = ViewState::new();
-        let at = |wall_ms: f64| Ctx::new(&store, &theme, Instant::now(), wall_ms);
-        // Mid-settle it asks for the next step; once the 450 ms are over it asks for nothing.
-        assert_eq!(
-            Footer.next_frame_in(&at(10_100.0), &view),
-            Some(Duration::from_millis(200))
-        );
-        assert_eq!(Footer.next_frame_in(&at(10_450.0), &view), None);
-        let mut still = at(10_100.0);
-        still.reduced_motion = true;
-        assert_eq!(Footer.next_frame_in(&still, &view), None);
-        // The light is brighter just after the change than once it settled.
-        let light_fg = |wall_ms: f64| {
-            let ctx = at(wall_ms);
-            let area = Rect::new(0, 0, 80, Footer.desired_height(&ctx, 80));
-            let mut buf = Buffer::empty(area);
-            Footer.render(&ctx, area, &mut buf, &mut ViewState::new());
-            buf[(0, 1)].fg
-        };
-        assert_ne!(light_fg(10_000.0), light_fg(11_000.0));
-        // Without focus it still lands on its resting colour: one frame when the settle ends, none after.
-        let mut away = at(10_100.0);
-        away.focused = false;
-        assert_eq!(
-            Footer.next_frame_in(&away, &view),
-            Some(Duration::from_millis(350))
-        );
-        let mut away = at(10_450.0);
-        away.focused = false;
-        assert_eq!(Footer.next_frame_in(&away, &view), None);
-        // With no time from the host nothing settles.
-        let mut untimed = Store::new();
-        untimed.session.footer.state.activity = store.session.footer.state.activity.clone();
-        let ctx = Ctx::new(&untimed, &theme, Instant::now(), 10_100.0);
-        assert_eq!(Footer.next_frame_in(&ctx, &view), None);
     }
 }

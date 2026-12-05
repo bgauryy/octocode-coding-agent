@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
+import * as senders from "../../src/octocode/wake/senders.ts";
 import * as hookRunner from "../../src/octocode/hooks/runner.ts";
 import { registerHooks } from "../../src/octocode/hooks/register.ts";
 import { parseHooks } from "../../src/octocode/hooks/config/parse.ts";
@@ -362,6 +363,37 @@ it("retains completed context when the next prompt has already been cancelled", 
 			JSON.stringify(await f.emit("before_agent_start", {}, { ...f.ctx, signal: AbortSignal.abort() })),
 		).not.toContain("keep this context");
 		expect(JSON.stringify(await f.emit("before_agent_start", {}, f.ctx))).toContain("keep this context");
+	} finally {
+		await f.fire("session_shutdown", {}, f.ctx);
+	}
+});
+
+it("says so when the wake of an asyncRewake hook cannot be delivered", async () => {
+	const f = await fixture();
+	fs.writeFileSync(
+		path.join(path.dirname(f.script), ".claude/settings.json"),
+		JSON.stringify({
+			hooks: {
+				PreToolUse: [{ hooks: [{ type: "command", command: process.execPath, args: [f.script], asyncRewake: true }] }],
+			},
+		}),
+	);
+	fs.writeFileSync(f.script, "process.stderr.write('background check failed');process.exitCode=2;");
+	approveFixtureHooks(f.ctx.cwd, path.dirname(f.script));
+	vi.spyOn(senders, "sendHookFeedback").mockRejectedValue(new Error("session closed"));
+	await f.fire("session_start", { reason: "new" }, f.ctx);
+	try {
+		await f.hooks.preToolUse(
+			{ toolName: "bash", toolCallId: "rewake-fail", input: { command: "true" } } as never,
+			f.ctx,
+		);
+		await vi.waitFor(
+			() =>
+				expect(JSON.stringify(f.ctx.ui.notes ?? f.ctx.ui)).toContain(
+					"Background hook feedback was not delivered: session closed",
+				),
+			{ timeout: 1000 },
+		);
 	} finally {
 		await f.fire("session_shutdown", {}, f.ctx);
 	}

@@ -18,6 +18,8 @@ const walk = (dir: string): string[] =>
 					: [],
 		);
 const files = walk(sourceRoot).sort();
+/** Every source file of the package: a cycle through `main/`, `core/` or `modes/` is a cycle too. */
+const packageFiles = walk(path.join(packageRoot, "src")).sort();
 /** The native harness folder: each of its folders is a domain of its own, and so is each tool under `native/tools/`. */
 const NATIVE = "native";
 const NATIVE_TOOLS = "tools";
@@ -32,13 +34,13 @@ const domainOf = (file: string): string => {
 		: `${NATIVE}/${second}`;
 };
 
-function importsOf(file: string): string[] {
+function importsOf(file: string, universe: readonly string[] = files): string[] {
 	const text = fs.readFileSync(file, "utf8");
 	// `from '…'`, dynamic `import('…')`, side-effect `import '…'` and `require('…')` all create a dependency.
 	return [...text.matchAll(/(?:from\s+|import\s*\(\s*|import\s+|require\(\s*)(['"])(\.{1,2}\/[^'"]+)\1/g)].flatMap(
 		(match) => {
 			const target = path.resolve(path.dirname(file), match[2].replace(/\.js$/, ".ts"));
-			return files.includes(target) ? [target] : [];
+			return universe.includes(target) ? [target] : [];
 		},
 	);
 }
@@ -55,6 +57,8 @@ const ALLOWED: Record<string, string[]> = {
 	render: ["shared"],
 	// Session transcripts on disk: archive segments and LIBRARY, session records, history listing, search, ranking, errors.
 	history: ["shared"],
+	// Debug mode logs the session's monitor findings (`monitor/ledger.ts`).
+	debug: ["shared", "monitor"],
 	// Tool-call input formats: the file tool's input and patch grammar (Codex apply-patch), Claude Code's tool names and input shapes.
 	"tool-input": ["shared"],
 	// Opening local pages: the browser app window, where a page can open, the OS opener, the launcher, and routes every page serves.
@@ -328,20 +332,20 @@ describe("source layout", () => {
 		).toEqual([]);
 	});
 
-	it("has no import cycles between files", () => {
-		const graph = new Map(files.map((file) => [file, importsOf(file)]));
+	it("has no import cycles between files of the package", () => {
+		const graph = new Map(packageFiles.map((file) => [file, importsOf(file, packageFiles)]));
 		const cycles: string[] = [];
 		const done = new Set<string>();
 		const visit = (file: string, trail: string[]): void => {
 			if (trail.includes(file))
 				return void cycles.push(
-					[...trail.slice(trail.indexOf(file)), file].map((f) => path.relative(sourceRoot, f)).join(" -> "),
+					[...trail.slice(trail.indexOf(file)), file].map((f) => path.relative(packageRoot, f)).join(" -> "),
 				);
 			if (done.has(file)) return;
 			for (const next of graph.get(file) ?? []) visit(next, [...trail, file]);
 			done.add(file);
 		};
-		for (const file of files) visit(file, []);
+		for (const file of packageFiles) visit(file, []);
 		expect(cycles).toEqual([]);
 	});
 

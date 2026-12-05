@@ -42,10 +42,9 @@ function leadsOutcome(status: ReportStatus, token: string, rest: string): boolea
 }
 
 /**
- * Where a report named its outcome: its first word (the preferred form) or a labelled last line; `asked`: it named none,
- * so the outcome is the child's answer to the one question about it, or `partial` when that named none either.
+ * Where a report named its outcome: its first word (the preferred form) or a labelled last line.
  */
-export type OutcomeSource = "first" | "last" | "asked";
+export type OutcomeSource = "first" | "last";
 
 /**
  * A report's outcome and where it stands, or undefined when it names none (an unknown outcome, never a failure). The

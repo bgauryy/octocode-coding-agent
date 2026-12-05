@@ -39,12 +39,13 @@ export type PoolEventFrame =
 			readonly type: "run_settled";
 			readonly runId: string;
 			readonly text: string;
-			readonly outcome?: string;
 			readonly usage: RustTokenUsage;
 			readonly error?: string;
 			readonly requests: number;
 			readonly exposed: boolean;
 			readonly cancelled: boolean;
+			/** The pool was full (running and pending children at their limits): the run was refused before it started. */
+			readonly overloaded?: boolean;
 			readonly sessionFile?: string;
 			/** The run's cache ledger entry, when it made a request or continued an earlier one. */
 			readonly cache?: RustCacheFacts;

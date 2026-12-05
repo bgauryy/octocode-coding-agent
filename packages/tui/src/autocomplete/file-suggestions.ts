@@ -1,7 +1,7 @@
 import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
-import { hasControlCharacter } from "../utils/chars.ts";
+import { hasControlCharacter } from "@octocodeai/octocode-common/terminal-width";
 import { walkDirectoryWithFd } from "./fd.ts";
 import { getFileIndex, type IndexedPath, walkBoundedDirectory } from "./file-index.ts";
 import { buildCompletionValue, parsePathPrefix, toDisplayPath } from "./path-prefix.ts";

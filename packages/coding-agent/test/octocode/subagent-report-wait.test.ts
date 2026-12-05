@@ -37,7 +37,6 @@ describe("the final text of a child that waits on its own work", () => {
 			const { report, state } = run([userTurn, job, reply(phrase)]);
 			expect(state.waits).toBe(1);
 			expect(report.holdsWait).toBe(true);
-			expect(report.lacksOutcome).toBe(false);
 			report.incoming("custom", JOB, true);
 			expect(report.holdsWait).toBe(true);
 			report.incoming("custom", JOB);

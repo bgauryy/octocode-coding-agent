@@ -5,11 +5,12 @@
  * UI shows as a status (`showStatus`) carries the status owner, so the next status replaces it.
  */
 
+import { EXPORT, NEW_SESSION, QUIT, RELOAD, RENAME } from "../../core/session-ops/outcomes.ts";
 import type { TerminalSubmitOutcome } from "@octocodeai/octocode-contracts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { SessionNameError } from "../../core/agent-session-runtime.ts";
 import { theme } from "../../theme/theme.ts";
-import { findExactModelMatch, type handleModelCommand } from "../interactive/interactive-mode/model-controls.ts";
+import { findExactModelMatch, type ModelControlsPort } from "../interactive/interactive-mode/model-controls.ts";
 import { getPathCommandArgument, unsaved } from "../interactive/interactive-mode/session-file-commands.ts";
 import type { Bridge } from "./bridge.ts";
 import { STATUS_OWNER } from "./session-ui.ts";
@@ -41,8 +42,8 @@ export interface OpenedPicker {
  * statuses, warnings and confirmations go to the client, and a picker they open is recorded in `opened` for the
  * submit's `open` outcome.
  */
-export function modelControls(bridge: Bridge, opened: OpenedPicker = {}): Parameters<typeof handleModelCommand>[0] {
-	const host = {
+export function modelControls(bridge: Bridge, opened: OpenedPicker = {}): ModelControlsPort {
+	const host: ModelControlsPort = {
 		get session() {
 			return bridge.session;
 		},
@@ -64,9 +65,8 @@ export function modelControls(bridge: Bridge, opened: OpenedPicker = {}): Parame
 			opened.view = "thinking";
 		},
 		updateAvailableProviderCount: () => bridge.footer.countProviders(bridge.session),
-		updateEditorBorderColor: () => {},
 		ui: { requestRender: () => {} },
-	} as unknown as Parameters<typeof handleModelCommand>[0];
+	};
 	return host;
 }
 
@@ -75,15 +75,13 @@ export function rename(bridge: Bridge, args: string): Outcome {
 	const manager = bridge.session.sessionManager;
 	if (!name) {
 		const current = manager.getSessionName();
-		return current ? ran("rename", `Session name: ${current}`) : refused("Usage: /rename <name>");
+		return current ? ran("rename", RENAME.shown(current)) : refused(RENAME.usage);
 	}
 	bridge.port.invoke("setSessionName", name);
 	const saved = manager.getSessionName();
-	if (saved !== name)
-		bridge.notice(`Session name was normalized from ${JSON.stringify(name)} to ${JSON.stringify(saved)}`, "warning");
+	if (saved !== name) bridge.notice(RENAME.normalized(name, saved), "warning");
 	bridge.sendMeta();
-	const kept = unsaved(manager) ? " · kept once the session has a message" : "";
-	return ran("rename", `Session name set: ${saved ?? name}${kept}`);
+	return ran("rename", RENAME.set(saved ?? name, unsaved(manager)));
 }
 
 /**
@@ -98,16 +96,10 @@ export async function newSession(bridge: Bridge, args: string): Promise<Outcome>
 		const result = await bridge.expect("new", () =>
 			bridge.runtime.newSession(previousName ? { previousName } : undefined),
 		);
-		if (result.cancelled) return ranStatus("new", "New session cancelled.");
-		return ran(
-			"new",
-			dropped
-				? `New session started · the previous one had no messages, so "${dropped}" was not saved`
-				: "New session started",
-		);
+		if (result.cancelled) return ranStatus("new", NEW_SESSION.cancelled);
+		return ran("new", NEW_SESSION.started(dropped));
 	} catch (error) {
-		if (error instanceof SessionNameError)
-			return refused(`${error.message} Usage: /new [name-for-the-current-session]`);
+		if (error instanceof SessionNameError) return refused(NEW_SESSION.nameUsage(error.message));
 		return refused(`Failed to create session: ${errorMessage(error)}`);
 	}
 }
@@ -149,25 +141,25 @@ export async function exportSession(bridge: Bridge, text: string): Promise<Outco
 			: await bridge.port.invoke("exportToHtml", outputPath, { themeName: theme.name });
 		return ranStatus("export", `Session exported to: ${path}`);
 	} catch (error) {
-		return refused(`Failed to export session: ${errorMessage(error)}`);
+		return refused(EXPORT.failed(error));
 	}
 }
 
 /** `/reload`: refused while a reply streams or compaction runs, as in the Node UI; then every host frame again. */
 export async function reload(bridge: Bridge): Promise<Outcome> {
 	const session = bridge.session;
-	if (session.isStreaming) return refused("Wait for the current response to finish before reloading.");
-	if (session.isCompacting) return refused("Wait for compaction to finish before reloading.");
+	if (session.isStreaming) return refused(RELOAD.streaming);
+	if (session.isCompacting) return refused(RELOAD.compacting);
 	bridge.resetFeatureUi();
 	try {
 		await bridge.port.invoke("reload");
 	} catch (error) {
-		return refused(`Reload failed: ${errorMessage(error)}`);
+		return refused(RELOAD.failed(error));
 	}
 	bridge.afterReload();
 	const modelsJsonError = session.modelRuntime.getError();
 	if (modelsJsonError) bridge.notice(`models.json error: ${modelsJsonError}`, "error");
-	return ranStatus("reload", "Reloaded keybindings, features, skills, prompts, themes, and context files");
+	return ranStatus("reload", RELOAD.done);
 }
 
 /** `/quit`: the native check asks first; without one, a running reply is confirmed before it is stopped. */
@@ -175,8 +167,7 @@ export async function quit(bridge: Bridge): Promise<Outcome> {
 	const session = bridge.session;
 	const runner = session.featureHost;
 	const guarded = runner.hasHandlers("session_before_quit");
-	if (guarded && (await runner.emit({ type: "session_before_quit" }))?.cancel)
-		return ranStatus("quit", "Still running: quit cancelled.");
+	if (guarded && (await runner.emit({ type: "session_before_quit" }))?.cancel) return ranStatus("quit", QUIT.vetoed);
 	if (!guarded && session.isStreaming && !(await bridge.ui.ui.confirm("Quit", "Stop the running reply and quit?")))
 		return ranStatus("quit", "Quit cancelled.");
 	return { kind: "exit" };

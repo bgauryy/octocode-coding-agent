@@ -150,7 +150,7 @@ it("runs matching Codex PreToolUse and PostToolUse hooks for edit queries with o
 	const ctx = fakeCtx({ cwd, hasUI: false });
 	await fake.fire("session_start", { reason: "startup" }, ctx);
 	const edits = [{ oldText: "e", newText: "E" }];
-	const event = { toolName: "file", toolCallId: "edit-id", input: edit(edits) };
+	const event = { toolName: "edit", toolCallId: "edit-id", input: edit(edits) };
 	expect(await view.preToolUse(event as never, ctx)).toBeUndefined();
 	const command = projectCodexPatch(edit(edits), snapshots);
 	expect(command).toContain("*** Update File: f.txt\n@@\n b\n c\n d\n-e\n+E\n f\n g\n h\n");
@@ -171,7 +171,7 @@ it("runs matching Codex PreToolUse and PostToolUse hooks for edit queries with o
 	]);
 
 	// An edit the hook cannot see losslessly runs without it (hooks fail open) and the skip is reported.
-	const unread = { toolName: "file", toolCallId: "unread", input: edit(edits, "missing.txt") };
+	const unread = { toolName: "edit", toolCallId: "unread", input: edit(edits, "missing.txt") };
 	expect(await view.preToolUse(unread as never, ctx)).toBeUndefined();
 	expect(fs.readFileSync(capture, "utf8").trim().split("\n")).toHaveLength(2);
 });

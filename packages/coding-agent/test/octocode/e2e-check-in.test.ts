@@ -122,12 +122,15 @@ describe("the subagent check-in", () => {
 		expect(requestsOf(child).at(-1)!.toolResults.at(-1)).toContain(
 			"it cannot answer during this run; if you need its decision or it should know now, finish with a `blocked` report",
 		);
-		expect(requestsOf(parent)).toHaveLength(2);
-		expect(
-			requestsOf(parent)
-				.at(-1)!
-				.messages.some((message) => message.text.includes(note)),
-		).toBe(true);
+		const parentRequests = requestsOf(parent);
+		const handedOver = parentRequests.some((request) =>
+			request.toolResults[0]?.includes("so it continues in the background; its report arrives as a message"),
+		);
+		// A foreground budget handoff adds one answer before the eventual report; the check-in itself adds none.
+		expect(parentRequests).toHaveLength(handedOver ? 3 : 2);
+		expect(parentRequests.some(pinged), "check-ins stay in the child").toBe(false);
+		expect(parentRequests.at(-1)!.messages.some((message) => message.text.includes(note))).toBe(true);
+		expect(parentRequests.at(-1)!.messages.some((message) => message.text.includes("reported done"))).toBe(true);
 	});
 
 	it("sends nothing when the setting is 0", async () => {

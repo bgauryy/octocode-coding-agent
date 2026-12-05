@@ -1,4 +1,4 @@
-import { Container, type SettingItem, Text } from "@octocodeai/octocode-tui";
+import { Container, getKeybindings, type SettingItem, Text } from "@octocodeai/octocode-tui";
 import { SettingsListView } from "./settings-list-view.ts";
 import { appliesText, formatResult } from "../../../configuration/command.ts";
 import type { ConfigEntry, ConfigOp, ConfigResult, ConfigScope } from "../../../configuration/index.ts";
@@ -161,7 +161,7 @@ export class ConfigurationSelectorComponent extends Container {
 
 	/** Tab switches the scope the next change writes to; everything else is the list's. */
 	handleInput(data: string): void {
-		if (data === "\t") {
+		if (getKeybindings().matches(data, "tui.input.tab")) {
 			if (!this.options.projectAvailable) return;
 			const query = this.list.getSearchQuery();
 			const selectedId = this.list.getSelectedId();

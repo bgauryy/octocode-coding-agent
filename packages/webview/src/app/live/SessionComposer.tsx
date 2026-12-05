@@ -227,17 +227,19 @@ function SessionComposerForSession() {
 		}
 	}
 
+	const stopAccepted = stopState?.status === "accepted" || stopState?.status === "completed";
+	const stopSending = stopState?.status === "sending";
 	const stopButton =
 		session.streaming && session.runId && session.capabilities.includes("abort") ? (
 			<Button
 				variant="danger"
 				icon={<StopIcon />}
-				loading={stopState?.status === "sending"}
-				disabled={!connected || stopState?.status === "accepted" || stopState?.status === "completed"}
+				loading={stopSending && connected}
+				disabled={!connected || stopAccepted || stopSending}
 				onClick={stop}
 				title="Stopping keeps changes already made."
 			>
-				Stop current run
+				{stopAccepted ? "Stop requested" : stopSending ? "Requesting stop…" : "Stop current run"}
 			</Button>
 		) : null;
 	return (
@@ -247,7 +249,11 @@ function SessionComposerForSession() {
 				<h3>Message the current agent</h3>
 				<Badge
 					tone={badge ? ACTIVITY_BADGE_TONE[badge.tone] : "neutral"}
-					icon={badge && <StateMark state={badge.state} size={12} />}
+					icon={
+						badge && (
+							<StateMark state={tone !== "live" && badge.state === "running" ? "pending" : badge.state} size={12} />
+						)
+					}
 				>
 					{badge ? badge.label : "Idle"}
 					{badge && tone !== "live" ? " · last known" : ""}

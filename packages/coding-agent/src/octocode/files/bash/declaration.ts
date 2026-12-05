@@ -2,6 +2,7 @@
 import { StringEnum } from "@octocodeai/octocode-contracts/schema";
 import { Type, type TSchema } from "typebox";
 import { SETTINGS_DEFAULTS } from "../../../core/settings-defaults.ts";
+import { bashTimeoutDescription } from "../../../core/tools/bash/schema.ts";
 import { maxOutputTokensParameter } from "../../../core/tools/bash.ts";
 import { reasonSchema } from "../../shared/reason.ts";
 import { probeCliHost, renderCliGuide } from "./cli-guide.ts";
@@ -22,7 +23,7 @@ const BACKGROUND_OUTPUT = Type.Object({
  * `bashBackgroundAfterSeconds` and `bash.longCommandAfterSeconds` are read per call (`settingsFor`).
  */
 export function bashDescription(): string {
-	return `Background builds, suites, servers and work over a minute. Get job id, pid and log now, completion by message. Foreground combines output and backgrounds on user input or after ${SETTINGS_DEFAULTS.bashBackgroundAfterSeconds}s (${SETTINGS_DEFAULTS.bash.longCommandAfterSeconds}s for builds, tests, servers). Inspect effects before retrying a timeout.\n\n${renderCliGuide(probeCliHost())}`;
+	return `Background builds, suites, servers and work over a minute. Get job id, pid and log now, completion by message. Foreground combines output and backgrounds on user input or after ${SETTINGS_DEFAULTS.bashBackgroundAfterSeconds}s (${SETTINGS_DEFAULTS.bash.longCommandAfterSeconds}s for builds, tests, servers). Check effects before retrying a timeout.\n\n${renderCliGuide(probeCliHost())}`;
 }
 
 /** Programmatic callers receive `structuredContent` only from tools that declare its schema. */
@@ -39,11 +40,13 @@ export const bashParameters = Type.Object({
 			description: "Default: configured shell",
 		}),
 	),
-	command: Type.String({ description: "Command in the selected syntax" }),
+	command: Type.String({ description: "Command" }),
 	timeout: Type.Optional(
 		Type.Number({
 			// The description states when an unset foreground call backgrounds; this field says only when the command stops.
-			description: `Seconds before stop (max ${MAX_FOREGROUND_TIMEOUT}); a foreground call with it waits at most ${SETTINGS_DEFAULTS.bash.deliberateMaxSeconds} s, then backgrounds. Unset: never stopped`,
+			description: bashTimeoutDescription(
+				` (max ${MAX_FOREGROUND_TIMEOUT}); a foreground call with it waits at most ${SETTINGS_DEFAULTS.bash.deliberateMaxSeconds} s, then backgrounds`,
+			),
 		}),
 	),
 	maxOutputTokens: maxOutputTokensParameter,
@@ -54,27 +57,27 @@ export const bashParameters = Type.Object({
 	),
 	fresh: Type.Optional(
 		Type.Boolean({
-			description: "Background: start anew though an identical job runs",
+			description: "Background: restart a running identical job",
 		}),
 	),
 	wake: Type.Optional(
 		Type.Boolean({
-			description: "Background: false: a success is only noted, a failure still wakes you",
+			description: "Background: false: only a failure wakes you",
 		}),
 	),
 	verify: Type.Optional(
 		Type.Boolean({
-			description: "Record verification for current edits (later edits make it stale)",
+			description: "Record verification of current edits",
 		}),
 	),
 	sandbox: Type.Optional(
 		Type.Boolean({
-			description: "false: run outside the sandbox after it refused; asks the user",
+			description: "false: run unsandboxed after a refusal; asks the user",
 		}),
 	),
 	item: Type.Optional(
 		Type.String({
-			description: "Background: your ongoing item (B<n>) this job serves",
+			description: "Background: the item (B<n>) it serves",
 		}),
 	),
 	// Declared here (last, as the native wrapper adds it) so a job keeps it as its why.

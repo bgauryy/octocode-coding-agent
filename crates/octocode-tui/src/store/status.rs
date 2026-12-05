@@ -117,56 +117,6 @@ pub struct CompactionInfo {
     pub received_chars: u64,
 }
 
-/// One job's totals (`octocode/ui/turn-line.ts`), for the `✻ Worked …` line.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct TurnSummary {
-    pub worked_ms: f64,
-    pub waited_ms: f64,
-    pub tools: u32,
-    pub agents: u32,
-    pub cost: f64,
-    pub unpriced: bool,
-    pub cache_percent: u32,
-    pub dropped_nudges: u32,
-    pub open_items: u32,
-}
-
-impl TurnSummary {
-    /// The totals an `octocode-turn` entry carries (`turnLineText`'s data: `ms`, `waitedMs`, `tools`, `agents`, `cost`,
-    /// `unpriced`, `cache`, `dropped`, `open`). `None` without a finite `ms`; a part that is missing, zero or not a
-    /// positive number counts none, so an old entry holding only `{ms, tools}` still reads.
-    pub fn from_entry(data: &Value) -> Option<Self> {
-        let worked_ms = data
-            .get("ms")
-            .and_then(Value::as_f64)
-            .filter(|ms| ms.is_finite())?;
-        let count = |key: &str| {
-            data.get(key)
-                .and_then(Value::as_f64)
-                .filter(|value| value.is_finite() && *value > 0.0)
-                .unwrap_or(0.0)
-        };
-        let whole = |key: &str| count(key) as u32;
-        let open_items = data
-            .get("open")
-            .and_then(Value::as_array)
-            .map_or(0, |open| {
-                open.iter().filter(|item| item.is_string()).count()
-            });
-        Some(Self {
-            worked_ms,
-            waited_ms: count("waitedMs"),
-            tools: whole("tools"),
-            agents: whole("agents"),
-            cost: count("cost"),
-            unpriced: data.get("unpriced").and_then(Value::as_bool) == Some(true),
-            cache_percent: (count("cache") + 0.5).floor() as u32,
-            dropped_nudges: whole("dropped"),
-            open_items: u32::try_from(open_items).unwrap_or(u32::MAX),
-        })
-    }
-}
-
 /// Queue intents of the editor: Up on an empty editor and Alt+Up (`alt+q` on Windows).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QueueAction {
@@ -613,32 +563,6 @@ mod tests {
         assert_eq!(store.status.list_focus_last, None);
         // An empty queue has nothing to restore.
         assert!(reduce(&mut store, QueueAction::Restore).is_empty());
-    }
-
-    #[test]
-    fn turn_entries_parse_like_the_node_line() {
-        let summary = TurnSummary::from_entry(&json!({
-            "ms": 242_000, "waitedMs": 649_000, "tools": 7, "agents": 3, "cost": 4.12,
-            "cache": 60.6, "dropped": 2, "open": ["B-1", "B-2", 3]
-        }));
-        assert_eq!(
-            summary,
-            Some(TurnSummary {
-                worked_ms: 242_000.0,
-                waited_ms: 649_000.0,
-                tools: 7,
-                agents: 3,
-                cost: 4.12,
-                unpriced: false,
-                cache_percent: 61,
-                dropped_nudges: 2,
-                open_items: 2,
-            })
-        );
-        let old = TurnSummary::from_entry(&json!({"ms": 4000, "tools": -1}));
-        assert_eq!(old.map(|summary| summary.tools), Some(0));
-        assert_eq!(TurnSummary::from_entry(&json!({"tools": 3})), None);
-        assert_eq!(TurnSummary::from_entry(&json!("text")), None);
     }
 
     #[test]

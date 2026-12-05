@@ -191,7 +191,7 @@ describe("predecessor handoff", () => {
 
 	it("gives a child the report of an agent that ended before the call", async () => {
 		const s = setup();
-		const input = { task: "echo whole task FIRST-REPORT-MARK", goal: "first", background: true };
+		const input = { task: "named echo FIRST-REPORT-MARK", goal: "first", background: true };
 		const first = await s.run(input);
 		const a = first.details.id as string;
 		await until(() => messages(s).includes(`Background subagent ${a}`));

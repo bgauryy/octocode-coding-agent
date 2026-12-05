@@ -1,4 +1,4 @@
-import { getGraphemeSegmenter, getWordSegmenter } from "../../utils/width.ts";
+import { getGraphemeSegmenter, getWordSegmenter } from "@octocodeai/octocode-common/terminal-width";
 
 export const graphemeSegmenter = getGraphemeSegmenter();
 export const wordSegmenter = getWordSegmenter();

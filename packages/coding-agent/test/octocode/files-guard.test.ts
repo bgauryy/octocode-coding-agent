@@ -5,7 +5,7 @@ import { Checkpoints } from "../../src/octocode/files/checkpoint.ts";
 import { registerFileTool } from "../../src/octocode/native/tools/file/tool.ts";
 import { FileGuard } from "../../src/octocode/files/tool/guard.ts";
 import { fakeCtx, fakeHost, fakePermission } from "./fake-host.ts";
-import { tmp } from "./helpers.ts";
+import { changeTool, tmp } from "./helpers.ts";
 
 /** A file whose read a compaction dropped (`restore([])`), with the file tool registered over the same guard. */
 function droppedRead(content = "alpha\nbeta\ngamma\n") {
@@ -20,7 +20,7 @@ function droppedRead(content = "alpha\nbeta\ngamma\n") {
 	checkpoints.beginTurn();
 	const host = fakeHost();
 	registerFileTool(host.api, guard, fakePermission(), checkpoints);
-	const tool = host.tools.get("file")!;
+	const tool = changeTool(host.tools);
 	const ctx = fakeCtx({ cwd });
 	const run = (query: Record<string, unknown>) =>
 		tool.execute("call", { queries: [{ path: file, reason: "test", ...query }] }, undefined, undefined, ctx);

@@ -33,9 +33,7 @@ fn request(
     );
     model_id.clone_into(&mut request.endpoint.model);
     request.endpoint.prompt_cache_key = Some("cache-k".to_owned());
-    if let Some(model) = request.host_model.as_mut() {
-        model_id.clone_into(&mut model.id);
-    }
+    model_id.clone_into(&mut request.host_model.id);
     request.cache = cache;
     request
 }

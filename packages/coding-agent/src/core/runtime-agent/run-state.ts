@@ -80,7 +80,9 @@ export class RunState {
 	readonly discardReported = new Set<string>();
 	/** Early calls whose policy never saw them (withdrawn before `beforeToolCall`): their discard is not reported. */
 	readonly withdrawn = new Set<string>();
-	/** A listener failed on an event the runtime did not wait for (a streaming delta after a cancel): the run fails with it. */
+	/** Early calls actually observed by beforeToolCall; a cancelled preparation may never reach that hook. */
+	readonly earlyPolicySeen = new Set<string>();
+	/** A listener's original error, preserved across the runtime wire, including a failed failure-report delivery. */
 	listenerFailure?: { error: unknown };
 	/** A call of the current message ended in preparation with a halt. */
 	halted = false;
@@ -117,7 +119,7 @@ export class RunState {
 			this.consumed.has(toolCallId) ||
 			this.withdrawn.has(toolCallId) ||
 			this.discardReported.has(toolCallId) ||
-			!this.config.beforeToolCall
+			!this.earlyPolicySeen.has(toolCallId)
 		)
 			return;
 		this.discardReported.add(toolCallId);
@@ -133,6 +135,7 @@ export class RunState {
 		this.consumed.clear();
 		this.discardReported.clear();
 		this.withdrawn.clear();
+		this.earlyPolicySeen.clear();
 		this.earlyChain = Promise.resolve("open");
 		this.halted = false;
 	}

@@ -1,4 +1,9 @@
-import { type ModelThinkingLevel, planModel, type ThinkingBudgets } from "@octocodeai/octocode-ai";
+import {
+	type CompactionPacingFacts,
+	type ModelThinkingLevel,
+	planModel,
+	type ThinkingBudgets,
+} from "@octocodeai/octocode-ai";
 import {
 	CONTEXT_SAFETY_TOKENS as CONTEXT_CLAMP_TOKENS,
 	thinkingBudgetForLevel,
@@ -55,13 +60,15 @@ export interface TriggerSettings {
  * compaction starts (`thresholdTokens`: 90% of the window, the room the reserve leaves, or `triggerTokens`, whichever
  * is lowest), the most a request may hold and still leave the reply's floor free (`windowLimitTokens`: the answer room
  * and output clamp margin, within the reserve and the model's `maxOutputTokens`), and whether `contextTokens` is past
- * each (`compact`, `exceeds`; never with compaction off or an unknown window of 0 or less).
+ * each (`compact`, `exceeds`; never with compaction off or an unknown window of 0 or less). With `pacing` it also plans
+ * the thrash breaker, the recovery band and the compact tool's cooldown from the state the caller keeps.
  */
 export function compactionTrigger(
 	contextTokens: number,
 	contextWindow: number,
 	settings: TriggerSettings,
 	maxOutputTokens?: number,
+	pacing?: CompactionPacingFacts,
 ) {
 	return planModel("compaction-trigger", {
 		enabled: settings.enabled ?? true,
@@ -72,6 +79,7 @@ export function compactionTrigger(
 		...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
 		replyRoomTokens: REPLY_ROOM_TOKENS,
 		contextTokens,
+		...(pacing === undefined ? {} : { pacing }),
 	});
 }
 

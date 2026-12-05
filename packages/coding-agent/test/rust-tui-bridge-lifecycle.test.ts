@@ -336,6 +336,7 @@ describe("the Rust terminal UI bridge lifecycle", () => {
 		cleanups.push(env.cleanup);
 		const refusing: TerminalClient = {
 			closed: false,
+			signal: new AbortController().signal,
 			send: () => {
 				throw new TransportClosedError();
 			},

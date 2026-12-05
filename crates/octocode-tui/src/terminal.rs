@@ -1,6 +1,8 @@
 //! The terminal guard: raw mode, alternate screen, bracketed paste, focus reporting, mouse modes, kitty keyboard flags
 //! or xterm modifyOtherKeys; paced, synchronized-update drawing through the output queue; restore on drop, on panic
-//! (before the message prints; a panic on any thread then ends the process with code 101) and from the exit backstop. Alt screen only: there is no inline viewport.
+//! (before the message prints; a panic on any thread then ends the process with code 101) and from the exit backstop. Regular
+//! mode (`inline`) stays on the main screen and leaves the mouse to the terminal; its frames are drawn by
+//! `inline::InlineScreen`, not by the ratatui terminal here.
 //!
 //! Terminal I/O is in `input`, `output`, `probe` and `exit`. Behaviour follows
 //! `packages/tui/src/terminal.ts` and `tui-alt-screen/terminal-modes.ts`: the startup queries (`probe`) decide the
@@ -18,6 +20,7 @@ pub mod decor;
 pub mod encode;
 pub mod exit;
 pub mod external_editor;
+pub mod inline;
 pub mod input;
 pub mod modes;
 pub mod osc;
@@ -69,6 +72,8 @@ static PROGRESS_SHOWN: AtomicBool = AtomicBool::new(false);
 static ALT_SCROLL_SET: AtomicBool = AtomicBool::new(false);
 /// A tmux passthrough reaches the terminal: the image deletion at exit goes through it.
 static TMUX_PASSTHROUGH: AtomicBool = AtomicBool::new(false);
+/// Regular mode: the client stays on the main screen (no alternate screen to enter or leave, no mouse modes).
+static MAIN_SCREEN: AtomicBool = AtomicBool::new(false);
 
 /// Marks that kitty images were drawn, so restore deletes them.
 pub fn note_kitty_images() {
@@ -120,6 +125,8 @@ pub struct TerminalGuard {
     released: bool,
     /// A bracketed paste is arriving: re-asserting the modes leaves bracketed paste alone (`BracketedPasteRearm`).
     pub pasting: bool,
+    /// Regular mode: frames go through `inline::InlineScreen`, never through `terminal`.
+    inline: bool,
 }
 
 /// The size to use (`columns`/`rows`): each measured dimension when positive, else `COLUMNS` or `LINES` when a
@@ -185,6 +192,7 @@ fn enter_modes(modes: &MouseModes, keyboard: Keyboard) -> io::Result<()> {
         any_motion: modes.hover_tracking(),
         keyboard: flags,
         push_title: true,
+        main_screen: MAIN_SCREEN.load(Ordering::Relaxed),
     });
     if keyboard == Keyboard::ModifyOtherKeys {
         sequence.push_str(modes::MODIFY_OTHER_KEYS_ON);
@@ -193,7 +201,7 @@ fn enter_modes(modes: &MouseModes, keyboard: Keyboard) -> io::Result<()> {
     ENTERED.store(true, Ordering::Relaxed);
     TITLE_PUSHED.store(true, Ordering::Relaxed);
     note_keyboard(keyboard);
-    if !modes.capture() {
+    if !modes.capture() && !MAIN_SCREEN.load(Ordering::Relaxed) {
         ALT_SCROLL_SET.store(true, Ordering::Relaxed);
     }
     output::write_essential(sequence.as_bytes())
@@ -213,6 +221,7 @@ fn leave_sequence() -> Option<String> {
         tmux: TMUX_PASSTHROUGH.load(Ordering::Relaxed),
         progress: PROGRESS_SHOWN.swap(false, Ordering::Relaxed),
         alternate_scroll: ALT_SCROLL_SET.swap(false, Ordering::Relaxed),
+        main_screen: MAIN_SCREEN.load(Ordering::Relaxed),
     }))
 }
 
@@ -383,18 +392,23 @@ fn new_terminal(size: (u16, u16)) -> io::Result<TuiTerminal> {
 }
 
 impl TerminalGuard {
-    /// Enters raw mode, asks the startup queries, then enters the alternate screen and every input mode. On failure
-    /// the terminal is restored before the error returns.
-    pub fn enter(caps: Caps, mouse: bool) -> Result<(Self, Startup)> {
+    /// Enters raw mode, asks the startup queries, then enters the alternate screen (unless `inline`, regular mode)
+    /// and every input mode. On failure the terminal is restored before the error returns.
+    pub fn enter(caps: Caps, mouse: bool, inline: bool) -> Result<(Self, Startup)> {
         install_panic_hook();
+        MAIN_SCREEN.store(inline, Ordering::Relaxed);
         enable_raw_mode()?;
-        Self::enter_raw(caps, mouse).inspect_err(|_| restore_terminal())
+        Self::enter_raw(caps, mouse, inline).inspect_err(|_| restore_terminal())
     }
 
-    fn enter_raw(caps: Caps, mouse: bool) -> Result<(Self, Startup)> {
+    fn enter_raw(caps: Caps, mouse: bool, inline: bool) -> Result<(Self, Startup)> {
         let startup = ask_startup(&caps);
         let keyboard = negotiated(&caps, &startup.answers);
-        let mut modes = MouseModes::new(caps.any_motion);
+        let mut modes = if inline {
+            MouseModes::terminal_owned()
+        } else {
+            MouseModes::new(caps.any_motion)
+        };
         if !mouse {
             modes.set_capture(false);
         }
@@ -410,6 +424,7 @@ impl TerminalGuard {
             size: Size::default(),
             released: false,
             pasting: false,
+            inline,
         };
         guard.size = guard.frame_size();
         Ok((guard, startup))
@@ -500,16 +515,22 @@ impl TerminalGuard {
                     MouseEventKind::Down(_) | MouseEventKind::Drag(_) => {
                         self.note_mouse_button(true)?;
                     }
-                    MouseEventKind::Up(_) => self.note_mouse_button(false)?,
+                    // Bare motion means the release never arrived.
+                    MouseEventKind::Up(_) | MouseEventKind::Moved => {
+                        self.note_mouse_button(false)?;
+                    }
                     _ => {}
                 }
+            } else if matches!(event, Event::FocusLost) {
+                // Focus loss ends every gesture (`app::input::release_pointer`).
+                self.note_mouse_button(false)?;
             }
         }
         Ok(())
     }
 
     /// The bytes `reassert_modes` writes.
-    fn reassert_sequence(&self) -> String {
+    fn reassert_sequence(&mut self) -> String {
         // tmux can drop bracketed paste across a detach: arm it again there, but not in the middle of a paste.
         let paste = if self.caps.tmux && !self.pasting {
             modes::ansi(ratatui::crossterm::event::EnableBracketedPaste)
@@ -520,11 +541,13 @@ impl TerminalGuard {
             "{paste}{}{}{}",
             modes::ansi(ratatui::crossterm::event::EnableFocusChange),
             modes::ansi(modes::Autowrap(false)),
-            self.modes.sequence()
+            self.modes.reassert()
         )
     }
 
-    /// Re-asserts the modes (after FocusGained, a resize or a resume: some terminals drop them).
+    /// Re-asserts the modes (after FocusGained, a resize or a resume: some terminals drop them). The mouse modes wait
+    /// for a held button's release (`MouseModes::reassert`): the click that focuses VS Code's terminal reports its
+    /// press before the focus-in that triggers this.
     pub fn reassert_modes(&mut self) -> Result<()> {
         let sequence = self.reassert_sequence();
         write_raw(&sequence)
@@ -536,12 +559,20 @@ impl TerminalGuard {
         self.released = true;
     }
 
+    /// Whether frames are wrapped in synchronized-update markers.
+    pub fn synchronized(&self) -> bool {
+        self.synchronized
+    }
+
     /// Re-enters after `release` and forces a full repaint at the terminal's size now (a resize while stopped was
-    /// never reported).
+    /// never reported). Inline, the caller repaints its live rows from the cursor instead.
     pub fn resume(&mut self) -> Result<()> {
         self.released = false;
         enable_raw_mode()?;
         enter_modes(&self.modes, self.keyboard)?;
+        if self.inline {
+            return Ok(());
+        }
         let (cols, rows) = measure();
         self.terminal.resize(Rect::new(0, 0, cols, rows))?;
         self.terminal.clear()?;

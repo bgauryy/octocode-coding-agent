@@ -16,6 +16,7 @@ import {
 	visibleWidth,
 } from "@octocodeai/octocode-tui";
 import type { WorkingIndicatorOptions } from "../../../core/features/index.ts";
+import { retryLabel } from "../../../core/agent-session/model-wait.ts";
 import { CHARS_PER_TOKEN } from "@octocodeai/octocode-ai/utils/estimate";
 import { formatDuration, formatTokens } from "../../../octocode/shared/format.ts";
 import { liveShimmer } from "../../../theme/status.ts";
@@ -185,7 +186,7 @@ export class RetryStatusIndicator extends StatusIndicator {
 
 	constructor(ui: TUI, attempt: number, maxAttempts: number, delayMs: number) {
 		const retryMessage = (seconds: number) =>
-			`Retrying (${attempt}/${maxAttempts})${seconds > 0 ? ` in ${seconds}s` : ""}…${cancelHint()}`;
+			`${retryLabel(attempt, maxAttempts)}${seconds > 0 ? ` in ${seconds}s` : ""}…${cancelHint()}`;
 		super(
 			"retry",
 			ui,

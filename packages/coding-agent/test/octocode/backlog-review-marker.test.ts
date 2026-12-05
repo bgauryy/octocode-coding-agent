@@ -44,6 +44,16 @@ function setup(holder: string) {
 }
 
 describe("an item under QA review", () => {
+	it("finds all owned work even beyond other sessions' first page", () => {
+		const { store, now } = setup("holder");
+		for (let index = 0; index < 55; index++)
+			store.add({ title: `Other ${index}`, goal: "g", why: "w", state: "ongoing", createdBy: `peer-${index}` });
+		expect(heldOngoingItems({ store, session: "holder" }, now.t).map((item) => item.ref)).toEqual(["B1"]);
+		for (let index = 0; index < 55; index++)
+			store.add({ title: `Own ${index}`, goal: "g", why: "w", state: "ongoing", createdBy: "holder" });
+		expect(heldOngoingItems({ store, session: "holder" }, now.t)).toHaveLength(56);
+	});
+
 	it("carries the marker without a new version, and loses it on the verdict", async () => {
 		const { store, now } = setup("holder");
 		const version = store.get("B1")!.version;

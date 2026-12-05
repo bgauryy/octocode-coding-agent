@@ -23,10 +23,8 @@ describe("unknownToolMessage", () => {
 		);
 	});
 
-	it("says the removed steps tool is gone and what replaces it, unless a tool of that name is registered", () => {
-		expect(unknownToolMessage(session([]), "steps")).toBe(
-			"Tool steps not found: it was removed. Keep the steps of an item in its plan (backlogPlan edit) and record progress with backlog note.",
-		);
+	it("uses the same unknown-name behavior for every unregistered tool", () => {
+		expect(unknownToolMessage(session([]), "steps")).toBeUndefined();
 		expect(unknownToolMessage(session([{ name: "steps", exposure: "hidden" }]), "steps")).toMatch(
 			/not active in this session/,
 		);

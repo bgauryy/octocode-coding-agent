@@ -336,6 +336,8 @@ fn line_layout(
     width: u16,
     open: bool,
 ) -> CellLayout {
+    // A text that ends in a newline would draw an empty row after the message.
+    let text = text.trim_end();
     if text.trim().is_empty() {
         return CellLayout::default();
     }
@@ -419,16 +421,31 @@ pub fn activity_layout(cell: &Cell, activity: &Activity, ctx: &Ctx<'_>, width: u
     {
         return wake;
     }
-    if let Some(summary) = turn_summary(activity) {
+    if let Some(open_items) = turn_summary(activity) {
         return CellLayout::from_lines(vec![
             blank(),
-            crate::ui::working::turn_line(ctx, &summary, usize::from(width)),
+            crate::ui::working::turn_line(ctx, &activity.text, open_items, usize::from(width)),
         ]);
     }
+    let repeats = ctx.store.transcript.repeat_count(&cell.id);
+    let text = if repeats > 1 {
+        let (first, rest) = activity
+            .text
+            .split_once('\n')
+            .map_or((activity.text.as_str(), None), |(first, rest)| {
+                (first, Some(rest))
+            });
+        match rest {
+            Some(rest) => format!("{first} ×{repeats}\n{rest}"),
+            None => format!("{first} ×{repeats}"),
+        }
+    } else {
+        activity.text.clone()
+    };
     line_layout(
         &cell.id,
         activity_level(activity),
-        &activity.text,
+        &text,
         true,
         ctx,
         width,
@@ -436,13 +453,19 @@ pub fn activity_layout(cell: &Cell, activity: &Activity, ctx: &Ctx<'_>, width: u
     )
 }
 
-/// The totals of a job's summary activity (`activity-data.ts`: `data.customType: "octocode-turn"`).
-fn turn_summary(activity: &Activity) -> Option<crate::store::status::TurnSummary> {
+/// Whether `activity` is a job's summary (`activity-data.ts`: `data.customType: "octocode-turn"`, its text the composed
+/// `✻ Worked …` line); `Some(true)` while the job left items open (`data.open`).
+fn turn_summary(activity: &Activity) -> Option<bool> {
     let data = activity.data.as_ref()?;
     if data.get("customType").and_then(serde_json::Value::as_str) != Some("octocode-turn") {
         return None;
     }
-    crate::store::status::TurnSummary::from_entry(data)
+    data.get("ms")?;
+    Some(
+        data.get("open")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|open| open.iter().any(serde_json::Value::is_string)),
+    )
 }
 
 /// `Content unavailable: <message>` as an error notice.

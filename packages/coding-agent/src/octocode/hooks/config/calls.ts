@@ -1,6 +1,7 @@
 import { parsePatch } from "../../tool-input/codex-patch/patch.ts";
 import { CLAUDE_FILE_TOOL_NAMES, CLAUDE_TOOL_NAMES } from "../../tool-input/claude-tool-names.ts";
 import { fileChanges } from "../../tool-input/file-input.ts";
+import { FILE_TOOL, isChangeTool } from "../../../core/tools/tool-names.ts";
 import type { HookEvent } from "../catalog.ts";
 import type { HookHandler, HookConfig } from "../contracts.ts";
 import { resolveToolPath } from "../../shared/home.ts";
@@ -10,11 +11,12 @@ import { isRecord } from "@octocodeai/octocode-contracts/guards";
 
 /**
  * Claude Code tool names for Octocode's tools, so `"matcher": "Bash"` or `"Edit|Write"` work unchanged: the base map
- * shared with permission rules, plus what only hooks see (`file` is also MultiEdit; `agent` is Claude Code's Task).
+ * shared with permission rules, plus what only hooks see (`file` and `edit` are also MultiEdit; `agent` is Claude Code's Task).
  */
 const CLAUDE_NAMES: Readonly<Record<string, readonly string[]>> = {
 	...CLAUDE_TOOL_NAMES,
 	file: ["Edit", "Write", "MultiEdit"],
+	edit: ["Edit", "MultiEdit"],
 	agent: ["Task"],
 };
 
@@ -27,9 +29,14 @@ interface HookCall {
 	tool_input: unknown;
 }
 
-/** One `file` query in Claude Code's shape: Edit / MultiEdit `{file_path, old_string, new_string | edits}`, Write `{file_path, content}`. */
-function fileQueryCall(query: Record<string, unknown>, cwd: string): HookCall {
+/**
+ * One `file` or `edit` query in Claude Code's shape: Edit / MultiEdit `{file_path, old_string, new_string | edits}`,
+ * Write `{file_path, content}`. An `edit` query also answers to the `file` matcher, which named every change before
+ * `edit` was its own tool.
+ */
+function fileQueryCall(query: Record<string, unknown>, cwd: string, tool: string): HookCall {
 	const file_path = resolveToolPath(cwd, stringOrEmpty(query.path));
+	const native = tool === FILE_TOOL ? [FILE_TOOL] : [tool, FILE_TOOL];
 	if (query.type === "write")
 		return {
 			names: ["file", "Write"],
@@ -42,14 +49,15 @@ function fileQueryCall(query: Record<string, unknown>, cwd: string): HookCall {
 		new_string: stringOrEmpty(edit.newText),
 		...(typeof edit.replaceAll === "boolean" ? { replace_all: edit.replaceAll } : {}),
 	}));
-	if (edits.length === 1) return { names: ["file", "Edit"], tool_name: "Edit", tool_input: { file_path, ...edits[0] } };
-	return { names: ["file", "MultiEdit"], tool_name: "MultiEdit", tool_input: { file_path, edits } };
+	if (edits.length === 1)
+		return { names: [...native, "Edit"], tool_name: "Edit", tool_input: { file_path, ...edits[0] } };
+	return { names: [...native, "MultiEdit"], tool_name: "MultiEdit", tool_input: { file_path, edits } };
 }
 
 /**
  * The hook dispatches for one Octocode tool call, with Claude Code's tool names and inputs so hooks written for Claude Code
- * (`jq .tool_input.file_path`, `"matcher": "Edit|Write"`) work unchanged: a `file` call is one dispatch per query
- * (Edit, MultiEdit, Write, or Delete, which Claude Code lacks); `read` and Octocode's `edit`/`write` send `file_path`;
+ * (`jq .tool_input.file_path`, `"matcher": "Edit|Write"`) work unchanged: a `file` or `edit` call is one dispatch per
+ * query (Edit, MultiEdit, Write, or Delete, which Claude Code lacks); `read` and Pi's `write` send `file_path`;
  * `bash` already takes Claude's `{command}`. Other tools keep their Octocode name and input.
  */
 export function hookCalls(tool: string, input: Record<string, unknown>, cwd: string): HookCall[] {
@@ -59,7 +67,7 @@ export function hookCalls(tool: string, input: Record<string, unknown>, cwd: str
 		parsePatch(input.patch).hunks.some((h) => h.kind === "update")
 	)
 		return [];
-	if (tool === "file") return fileChanges(input).map((query) => fileQueryCall(query, cwd));
+	if (isChangeTool(tool)) return fileChanges(input).map((query) => fileQueryCall(query, cwd, tool));
 	if (tool === "bash") return [{ names: toolAliases(tool), tool_name: "Bash", tool_input: input }];
 	const claude =
 		tool in CLAUDE_FILE_TOOL_NAMES ? CLAUDE_FILE_TOOL_NAMES[tool as keyof typeof CLAUDE_FILE_TOOL_NAMES] : undefined;

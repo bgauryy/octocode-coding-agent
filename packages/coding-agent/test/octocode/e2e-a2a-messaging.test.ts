@@ -9,6 +9,7 @@ import {
 	resultsOf,
 	script,
 	session,
+	sessionIdle,
 	shareTeam,
 } from "./e2e-a2a-helpers.ts";
 import {
@@ -105,6 +106,7 @@ describe("a session tree", () => {
 		prompt(parent.run, "start", start);
 		await reachedStep(endpoint, start, 1, "the busy child started");
 		await until(() => children(store) >= 2, "the busy child to join");
+		await sessionIdle(parent);
 		const steps = script([
 			message("{{CHILD}}", "parent to the busy child: keep going"),
 			background("send mail", sender),
@@ -164,6 +166,7 @@ describe("a session tree", () => {
 		await reachedStep(endpoint, start, 2, "both children started");
 		// "all" reaches the agents that have joined: a child still starting is not among them.
 		await until(() => children(store) >= 2, "both children to join");
+		await sessionIdle(parent);
 		const steps = script([
 			message("all", `Stand-up: what blocks you? ${answer}`, { replyRequired: true }),
 			{ text: "asked" },

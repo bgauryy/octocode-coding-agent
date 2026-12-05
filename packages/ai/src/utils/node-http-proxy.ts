@@ -1,5 +1,6 @@
 import type { ProviderEnv } from "../types.ts";
 import { getProviderEnvValue } from "./provider-env.ts";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 const DEFAULT_PROXY_PORTS: Record<string, number> = {
 	ftp: 21,
@@ -148,10 +149,7 @@ export function resolveHttpProxyUrlForTarget(targetUrl: string | URL, env?: Prov
 	try {
 		proxyUrl = new URL(proxy);
 	} catch (error) {
-		throw new Error(
-			`Invalid proxy URL ${JSON.stringify(proxy)}: ${error instanceof Error ? error.message : String(error)}`,
-			{ cause: error },
-		);
+		throw new Error(`Invalid proxy URL ${JSON.stringify(proxy)}: ${errorMessage(error)}`, { cause: error });
 	}
 
 	if (proxyUrl.protocol !== "http:" && proxyUrl.protocol !== "https:") {

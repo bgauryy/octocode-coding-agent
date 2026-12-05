@@ -46,8 +46,6 @@ process.stdin.setEncoding("utf8").on("data", (chunk) => {
 			started = true;
 			task = command.message;
 			void run();
-		} else if (command.type === "prompt" && command.message.startsWith(OUTCOME_ASK)) {
-			answerOutcomeAsk(command.message);
 		} else {
 			commands.push(command);
 			onCommand(command);
@@ -59,21 +57,6 @@ process.stdin.setEncoding("utf8").on("data", (chunk) => {
 // moment this process reads its input, so whatever the parent wrote before then is handled before anything later.
 if (process.env.OCTOCODE_FAKE_BOOT) fs.writeFileSync(process.env.OCTOCODE_FAKE_BOOT, "");
 
-/** How the parent's one question about a report without an outcome word starts (`notices/subagents/outcome-ask.md`). */
-const OUTCOME_ASK = "Your report does not start with an outcome word.";
-/**
- * The child's turn on that question: one more model request, answered `done` unless the task names another answer.
- * It reports no tokens, so a scenario's usage stays what its own replies spent.
- */
-function answerOutcomeAsk(message) {
-	log("outcome-ask");
-	emit({ type: "response", command: "prompt", success: true, data: { disposition: "started" } });
-	emit({ type: "agent_start" });
-	emit({ type: "message_end", message: { role: "user", content: message } });
-	const spent = { ...usage, input: 0, output: 0, totalTokens: 0, cost: { ...usage.cost, total: 0 } };
-	emit(say(/outcome ask answers "([^"]*)"/.exec(task)?.[1] ?? "done", { usage: spent }));
-	emit({ type: "agent_settled" });
-}
 process.stdin.on("end", () => {
 	log("stdin-closed");
 	if (!ignoreClose) process.exit(0);
@@ -454,6 +437,9 @@ async function scenario() {
 		emit(say(file ? fs.readFileSync(file, "utf8") : "NO ROLE"));
 	} else if (task.startsWith("echo whole task")) {
 		emit(say(task));
+	} else if (task.startsWith("named echo")) {
+		// A report that leads with its outcome word, then the task text.
+		emit(say(`done\n${task}`));
 	} else if (task.startsWith("item report")) {
 		// A report on a backlog item: an outcome word, then the checks it ran, as the report contract asks.
 		emit(

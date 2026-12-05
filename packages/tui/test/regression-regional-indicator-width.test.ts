@@ -1,7 +1,6 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
-import { wrapTextWithAnsi } from "../src/utils/wrap.ts";
-import { visibleWidth } from "../src/utils/width.ts";
+import { wrapTextWithAnsi, visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 
 describe("regional indicator width regression", () => {
 	it("treats partial flag grapheme as full-width to avoid streaming render drift", () => {

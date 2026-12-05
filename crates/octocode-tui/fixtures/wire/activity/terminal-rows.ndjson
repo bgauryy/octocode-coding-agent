@@ -8,6 +8,7 @@
 {"activity":{"kind":"custom","data":{"customType":"octocode-notice-line","kind":"lean"}},"row":true}
 {"activity":{"kind":"custom","data":{"customType":"octocode-memory-pass","pass":"save","trigger":"turn"}},"row":true}
 {"activity":{"kind":"custom","data":{"customType":"octocode-compaction-note","kind":"thrash-stop"},"outcome":"failed"},"row":true}
+{"activity":{"kind":"custom","data":{"customType":"octocode-compaction-note","privateDataStored":true}},"row":false}
 {"activity":{"kind":"octocode-wake","data":{"events":[{"kind":"timer","label":"Timer fired"}]}},"row":true}
 {"activity":{"kind":"turn_start"},"row":false}
 {"activity":{"kind":"agent_end","data":{"messageCount":0,"willRetry":false}},"row":false}

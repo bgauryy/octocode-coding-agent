@@ -36,3 +36,15 @@ export function isBedrockInferenceHost(baseUrl: string): boolean {
 		new URL(baseUrl).hostname,
 	);
 }
+
+/** Whether a model is served by Amazon Bedrock: the Converse API, or any API on a Bedrock inference host. */
+export function isBedrockModel(model: { api?: string; baseUrl?: string }): boolean {
+	return (
+		model.api === "bedrock-converse-stream" || (model.baseUrl !== undefined && isBedrockInferenceHost(model.baseUrl))
+	);
+}
+
+/** Whether an API id is one of the Responses family, which places no separate workspace breakpoint. */
+export function isResponsesApi(api: string | undefined): boolean {
+	return api === "openai-responses" || api === "openresponses" || api === "azure-openai-responses";
+}

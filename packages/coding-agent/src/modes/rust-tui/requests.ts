@@ -6,9 +6,12 @@
  * the contract, so `app`, `rpc` and `invoke` arrive only with their allowlisted commands; each is checked again here.
  */
 
+import type { TSchema } from "typebox";
+import { Errors } from "typebox/value";
 import { renderHistoryMessages } from "./message-render.ts";
 import {
 	TERMINAL_INVOKE_OPERATIONS,
+	TerminalResponseDataSchemas,
 	type TerminalClientFrame,
 	type TerminalClientFrameOf,
 	type TerminalRequestType,
@@ -134,13 +137,14 @@ const ANSWERS: { [T in TerminalRequestType]: Answer<T> } = {
 	},
 	history: async (bridge, frame) =>
 		renderHistoryMessages(
-			await bridge.port.history({
+			bridge.port.history({
 				...(frame.before !== undefined ? { before: frame.before } : {}),
 				...(frame.activityBefore !== undefined ? { activityBefore: frame.activityBefore } : {}),
 				...(frame.limit !== undefined ? { limit: frame.limit } : {}),
 				sessionId: bridge.session.sessionId,
 			}),
 			(type) => bridge.session.featureHost.getMessageRenderer(type),
+			bridge.columns,
 		),
 	"asset.read": (bridge, frame) => {
 		const payload = bridge.port.readAsset(frame.assetId, bridge.session.sessionId);
@@ -193,10 +197,19 @@ function takesTurn(frame: Request): boolean {
 	return frame.type === "invoke" && QUEUE_INVOKE.has(frame.op);
 }
 
+/** What a request answers with is checked against its schema before it leaves: a drifted reply is an error reply. */
+function checkResponseData(type: string, data: unknown): void {
+	const schema = (TerminalResponseDataSchemas as Partial<Record<string, TSchema>>)[type];
+	if (!schema) return;
+	const [first] = Errors(schema, data);
+	if (first) throw new Error(`Invalid ${type} response at ${first.instancePath || "/"}: ${first.message}`);
+}
+
 async function respond(bridge: Bridge, frame: Request, state: SubmitState): Promise<void> {
 	const answer = ANSWERS[frame.type] as Answer<typeof frame.type>;
 	try {
 		const data = await answer(bridge, frame, state);
+		checkResponseData(frame.type, data);
 		bridge.send({ type: "response", id: frame.id, ok: true, data });
 	} catch (error) {
 		bridge.send({ type: "response", id: frame.id, ok: false, error: errorMessage(error).split("\n")[0] ?? "" });
@@ -247,6 +260,10 @@ async function notification(bridge: Bridge, frame: Exclude<TerminalClientFrame, 
 			break;
 		case "resync":
 			bridge.resync();
+			break;
+		case "terminal.size":
+			bridge.setColumns(frame.columns);
+			await bridge.ui.extension.handle(frame);
 			break;
 		case "panel.key":
 		case "panel.size":

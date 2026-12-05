@@ -4,23 +4,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
-/// Streaming wire protocol spoken by a model provider endpoint.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ProviderWireApi {
-    OpenaiCompletions,
-    OpenaiResponses,
-    AnthropicMessages,
-    #[serde(alias = "google-generative-ai")]
-    GoogleGemini,
-}
-
-/// Pre-resolved HTTP streaming endpoint configuration for a model request.
+/// What a run names about its model and cache settings. The host sends every model request, so no wire protocol or url
+/// travels with it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelEndpointConfig {
-    pub api: ProviderWireApi,
-    pub url: String,
     pub model: String,
     #[serde(default)]
     pub provider: String,

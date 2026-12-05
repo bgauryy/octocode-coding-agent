@@ -20,9 +20,12 @@ function waitsFor(row: TimerRow): string {
 	return `after ${formatSpan(Math.max(0, row.due_at - row.created_at))}`;
 }
 
-/** The backlog items a timer's note names (`B12`); none for a timer that waits on an item's state, which the item's own end wakes. */
+/** The backlog items a timer serves: those an item-state wait names (`ref`), else those its note names (`B12`). */
 function itemsOf(row: TimerRow): string[] {
-	if (row.condition_kind === "item") return [];
+	if (row.condition_kind === "item") {
+		const condition = rowCondition(row);
+		return condition?.kind === "item" ? [...new Set(condition.ref.split(/[\s,]+/).filter(Boolean))] : [];
+	}
 	return [...new Set([...row.note.matchAll(/\bB(\d{1,9})\b/gi)].map((match) => `B${Number(match[1])}`))];
 }
 

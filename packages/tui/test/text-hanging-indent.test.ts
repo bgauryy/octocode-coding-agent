@@ -1,7 +1,7 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
 import { Text } from "../src/components/text.ts";
-import { stripRowMarks } from "../src/utils/row-marks.ts";
+import { stripRowMarks } from "@octocodeai/octocode-common/terminal-width";
 
 const plain = (lines: string[]) =>
 	lines.map((line) =>

@@ -5,8 +5,6 @@
 
 const FRAME_GLYPHS = "│┃";
 
-/** What may precede a wrap mark on its row: indent and a box gutter, no text. */
-export const LEADING_FRAME = new RegExp(`^[\\s${FRAME_GLYPHS}]*$`, "u");
 /** The end of a row: blanks, then an optional border, then blanks. */
 export const TRAILING_FRAME = new RegExp(`\\s*[${FRAME_GLYPHS}]?\\s*$`, "u");
 /** A border at the end of a row, with the padding before it. */

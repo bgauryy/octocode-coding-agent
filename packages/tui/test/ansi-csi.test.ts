@@ -2,9 +2,7 @@ import assert from "node:assert";
 import { describe, it } from "node:test";
 import { ansiCodeLength, extractAnsiCode, incompleteAnsiStart } from "../src/utils/ansi-codes.ts";
 import { stripTerminalSequences } from "../src/utils.ts";
-import { truncateToWidth } from "../src/utils/truncate.ts";
-import { visibleWidth } from "../src/utils/width.ts";
-import { wrapTextWithAnsi } from "../src/utils/wrap.ts";
+import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@octocodeai/octocode-common/terminal-width";
 
 /** Non-SGR CSI sequences: cursor show/hide, cursor moves, erase, private modes, intermediates. */
 const NON_SGR_CSI = [

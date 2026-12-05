@@ -40,7 +40,9 @@ use crate::text::{
 };
 use crate::theme::effects::{LightOptions, light_frame_in, light_style, state_token};
 use crate::theme::{ColorMode, Token, ToolBand, glyphs};
-use crate::ui::cells::bash::{gutter, join_hint, ms_duration, output_pad, sgr_lines, shell_body};
+use crate::ui::cells::bash::{
+    gutter, join_hint, ms_duration, output_pad, overwrite_carriage_returns, sgr_lines, shell_body,
+};
 use crate::ui::cells::diff::{self, LinkSpan, StyledLine};
 use crate::ui::cells::notice::tools_expand;
 use crate::ui::cells::summary::short_path;
@@ -147,6 +149,20 @@ pub fn state(tool: &Tool) -> UiState {
     }
 }
 
+/// Whether a session the client knows has no run (a store before its first snapshot has no session to judge).
+fn run_is_over(ctx: &Ctx<'_>) -> bool {
+    !ctx.store.session.session_id.is_empty() && !ctx.store.session.streaming
+}
+
+/// The light as drawn: a call still `running` or `waiting` while the session has no run is a call whose end the host
+/// never reported (a lost frame, a run cut short); it shows as stopped, not as a spinner that never ends.
+fn shown_state(tool: &Tool, ctx: &Ctx<'_>) -> UiState {
+    match state(tool) {
+        UiState::Running | UiState::Waiting if run_is_over(ctx) => UiState::Stopped,
+        other => other,
+    }
+}
+
 /// Whether lights may move: while motion is allowed and the theme has colour (a still light holds under reduced
 /// motion). An unfocused terminal only slows them.
 fn moves(ctx: &Ctx<'_>) -> bool {
@@ -193,6 +209,10 @@ fn waiting(tool: &Tool) -> bool {
 
 /// Elapsed time of a running call, from the host's `startedAt`.
 fn elapsed_ms(tool: &Tool, ctx: &Ctx<'_>) -> Option<f64> {
+    // A call whose run is over has no clock that still counts.
+    if tool.status == ToolStatus::Running && run_is_over(ctx) {
+        return None;
+    }
     Some(ctx.wall_ms - tool.data.started_at?)
 }
 
@@ -376,6 +396,24 @@ struct Header {
     meta: Option<String>,
 }
 
+/// The path of an `edit` call's first query, with `+N` for further files; empty while the arguments stream in.
+fn edit_target(args: Option<&Value>) -> String {
+    let queries = args
+        .and_then(|args| args.get("queries"))
+        .and_then(Value::as_array);
+    let Some(queries) = queries else {
+        return String::new();
+    };
+    let path = queries
+        .iter()
+        .find_map(|query| query.get("path").and_then(Value::as_str))
+        .unwrap_or("");
+    match queries.len() {
+        0 | 1 => path.to_string(),
+        n => format!("{path} +{}", n - 1),
+    }
+}
+
 fn header_content(tool: &Tool, open: bool) -> Header {
     let limit = if open {
         SUMMARY_CHARS_EXPANDED
@@ -388,6 +426,11 @@ fn header_content(tool: &Tool, open: bool) -> Header {
             summary: clip(display.summary.as_deref().unwrap_or(""), limit),
             meta: (!display.meta.is_empty())
                 .then(|| clip(&sanitize_terminal_text(&display.meta.join(" · ")), 60)),
+        },
+        None if tool.tool_name == "edit" => Header {
+            title: "Edit".to_string(),
+            summary: clip(&edit_target(tool.data.arguments.as_ref()), limit),
+            meta: None,
         },
         None => {
             let (title, server) = split_tool_name(&tool.tool_name);
@@ -502,7 +545,7 @@ fn header_parts(
 ) -> (Vec<Span<'static>>, Option<(usize, String)>) {
     let theme = ctx.theme;
     let header = header_content(tool, open);
-    let state = state(tool);
+    let state = shown_state(tool, ctx);
     let left = vec![
         light_span(tool, &state, ctx),
         Span::raw(" "),
@@ -1019,10 +1062,15 @@ fn result_rows(spec: ResultSpec, ctx: &Ctx<'_>) -> Vec<Row> {
             shell,
             language,
         } => {
-            if shell && let Some(lines) = sgr_lines(&text, theme.style(color)) {
+            let shown = if shell {
+                overwrite_carriage_returns(&text)
+            } else {
+                std::borrow::Cow::Borrowed(text.as_str())
+            };
+            if shell && let Some(lines) = sgr_lines(&shown, theme.style(color)) {
                 lines.into_iter().map(StyledLine::plain).collect()
             } else if shell {
-                shell_body(&body_lines(&text), color, ctx)
+                shell_body(&body_lines(&shown), color, ctx)
             } else {
                 let raw = body_lines(&text);
                 let painted = (!error && !stopped)
@@ -1802,7 +1850,10 @@ pub fn animated_rows(
 /// the light to `UNFOCUSED_DECOR` and keeps the clock counting. The tick joins the layout cache key.
 pub fn animation(tool: &Tool, ctx: &Ctx<'_>) -> Option<(u64, Duration)> {
     let wall = ctx.wall_ms.max(0.0);
-    let light = state(tool);
+    let light = shown_state(tool, ctx);
+    if tool.status == ToolStatus::Running && run_is_over(ctx) {
+        return None;
+    }
     let interval = glyphs::SPINNER_INTERVAL.as_millis() as f64;
     let slowed = |next: Duration| {
         if ctx.focused {
@@ -2360,6 +2411,51 @@ mod tests {
         assert_eq!(colour, Some(ratatui::style::Color::Red));
     }
 
+    /// The MCP tool-name split follows the table TypeScript tests too: server up to the first `__`, the tool the rest.
+    #[test]
+    fn mcp_tool_names_split_as_the_shared_table_says() {
+        let table: Vec<Value> = serde_json::from_str(include_str!(
+            "../../../../../packages/common/test/fixtures/mcp-tool-names.json"
+        ))
+        .unwrap_or_else(|error| panic!("{error}"));
+        assert!(!table.is_empty());
+        for row in table {
+            let name = row["name"].as_str().unwrap_or_else(|| panic!("{row}"));
+            let expected = match (row["server"].as_str(), row["tool"].as_str()) {
+                (Some(server), Some(tool)) => (tool.to_string(), Some(server.to_string())),
+                _ => (name.to_string(), None),
+            };
+            assert_eq!(split_tool_name(name), expected, "{name}");
+        }
+    }
+
+    /// A carriage return redraws its line, as a terminal shows it: a progress bar leaves its last state, coloured or
+    /// not, instead of a row per step.
+    #[test]
+    fn shell_output_keeps_only_the_last_state_of_a_redrawn_line() {
+        for (id, text) in [
+            ("t23", "get 10%\rget 50%\rget 100%\r\ndone"),
+            ("t24", "\u{1b}[32mget 10%\rget 100%\u{1b}[0m\r\ndone"),
+        ] {
+            let tool = json!({
+                "toolCallId": id, "toolName": "bash", "status": "completed", "text": "",
+                "display": { "title": "Bash", "outcome": { "text": "exit 0" }, "blocks": [{ "type": "output",
+                    "text": text }] }
+            });
+            let rendered = render(&open(cell_of(tool)), 60);
+            assert_eq!(
+                rendered.rows[2], "      get 100%",
+                "{text:?}: {:?}",
+                rendered.rows
+            );
+            assert_eq!(
+                rendered.rows[3], "      done",
+                "{text:?}: {:?}",
+                rendered.rows
+            );
+        }
+    }
+
     #[test]
     fn running_progress_shows_under_the_header() {
         let tool = json!({
@@ -2418,6 +2514,37 @@ mod tests {
     fn file_change(path: &str, additions: u64, removals: u64) -> Value {
         json!({ "path": path, "operation": "modify", "additions": additions, "removals": removals,
             "patch": "@@ -1 +1 @@\n-old\n+new" })
+    }
+
+    #[test]
+    fn edit_calls_draw_like_file_edits_with_title_path_and_counts() {
+        let tool = json!({
+            "toolCallId": "e1", "toolName": "edit", "status": "completed", "text": "",
+            "display": { "title": "Edit", "summary": "src/a.rs", "meta": ["+4 -1"], "blocks": [
+                { "type": "diff", "text": "x", "files": [file_change("src/a.rs", 4, 1)] } ] }
+        });
+        let collapsed = render(&cell_of(tool.clone()), 60);
+        assert!(collapsed.rows[0].contains("Edit"), "{:?}", collapsed.rows);
+        assert!(
+            collapsed.rows[0].contains("src/a.rs"),
+            "{:?}",
+            collapsed.rows
+        );
+        assert_eq!(collapsed.rows[1], "   ⎿  +4 -1 (ctrl+o or click to expand)");
+        let expanded = render(&open(cell_of(tool)), 60);
+        assert!(expanded.rows.iter().any(|row| row.ends_with("+new")));
+    }
+
+    #[test]
+    fn edit_calls_without_a_display_are_titled_edit_and_name_their_path() {
+        let tool = json!({
+            "toolCallId": "e2", "toolName": "edit", "status": "completed", "text": "Applied 1 change",
+            "arguments": { "queries": [{ "path": "src/a.rs", "edits": [{ "oldText": "a", "newText": "b" }] }] }
+        });
+        let rows = render(&cell_of(tool), 60).rows;
+        assert!(rows[0].contains("Edit"), "{rows:?}");
+        assert!(rows[0].contains("src/a.rs"), "{rows:?}");
+        assert!(!rows[0].contains("oldText"), "{rows:?}");
     }
 
     #[test]

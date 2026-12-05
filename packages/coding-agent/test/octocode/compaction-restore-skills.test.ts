@@ -168,6 +168,24 @@ describe("skill bodies after a compaction", () => {
 		expect(content).not.toContain("step 4000:");
 	});
 
+	it("keeps the restored skills within a tight total and gives the skill loaded last a body first", async () => {
+		expect(RESTORE_SKILLS_TOKENS).toBeLessThanOrEqual(6_000);
+		expect(RESTORE_SKILL_TOKENS).toBeLessThanOrEqual(3_500);
+		const long = Array.from({ length: 4_000 }, (_, line) => `step ${line + 1}: do the thing carefully`).join("\n");
+		const branch = [
+			entry("a", skillResult("older", long)),
+			entry("b", skillResult("inuse", long)),
+			compaction("c1", named("older", "inuse")),
+		];
+		const { sent, run } = restore(branch, [], { window: 1_000_000 });
+		const restored = await run();
+		expect(restored[0]).toBe("inuse");
+		const { content } = sent[0].message;
+		expect(content.length).toBeLessThanOrEqual(6_000 * CHARS_PER_TOKEN);
+		const start = content.indexOf('<skill name="inuse"');
+		expect(content.slice(start, content.indexOf("</skill>", start))).toContain("step 1: do the thing");
+	});
+
 	it("skips an identical retained excerpt and restores another eligible skill", async () => {
 		const long = "Follow the review procedure on each finding.\n".repeat(3000);
 		const branch = [entry("a", skillResult("long", long)), compaction("c1", named("long"))];

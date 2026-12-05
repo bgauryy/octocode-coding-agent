@@ -95,6 +95,7 @@ describe("core tools of a subagent profile", () => {
 			"grep",
 			"bash",
 			"file",
+			"edit",
 			"agent",
 			"coordinate",
 			"sendMessage",
@@ -105,7 +106,7 @@ describe("core tools of a subagent profile", () => {
 			...MCP_ACCESS_TOOLS,
 			"mcp__*",
 		]);
-		expect(CORE_TOOLS).toEqual(["file", "agent", "coordinate", "sendMessage", "notify", "archive", "memory"]);
+		expect(CORE_TOOLS).toEqual(["file", "edit", "agent", "coordinate", "sendMessage", "notify", "archive", "memory"]);
 		expect(SHELL_TOOLS).toEqual(["bash"]);
 		expect(DEFAULT_CHILD_TOOLS).toEqual(["skill"]);
 	});
@@ -116,6 +117,7 @@ describe("core tools of a subagent profile", () => {
 			"agent*",
 			"file",
 			"bash",
+			"edit",
 			"coordinate",
 			"sendMessage",
 			"notify",
@@ -131,6 +133,7 @@ describe("core tools of a subagent profile", () => {
 		expect(allowed(profile('tools: ","').tools)).toEqual([
 			"bash",
 			"file",
+			"edit",
 			"agent",
 			"coordinate",
 			"sendMessage",

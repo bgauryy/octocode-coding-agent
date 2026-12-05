@@ -5,6 +5,7 @@ import { type DbWriterMessage, type DbWriterRequest, isDbWriterWorkerData, write
 import { CheckpointDuty } from "./checkpoint.ts";
 import { runWriterCommandWithin } from "./derived.ts";
 import { readArchivedAudits } from "../history-reader.ts";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 /** Longest one attempt waits inside SQLite for another connection's lock: a stop request lands between attempts. */
 const ATTEMPT_BUSY_MS = 250;
@@ -72,7 +73,7 @@ export function runDbWriterWorker(): void {
 				setTimeout(() => void attempt(request, started), 0);
 				return;
 			}
-			const message = error instanceof Error ? error.message : String(error);
+			const message = errorMessage(error);
 			post({ type: "reply", id: request.id, ok: false, message, busy });
 		}
 		if (archive && Atomics.compareExchange(stopping, 0, 1, 0) === 2) {

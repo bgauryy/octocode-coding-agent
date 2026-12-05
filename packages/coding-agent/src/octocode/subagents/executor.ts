@@ -11,7 +11,7 @@ import type {
 	StartupPause,
 	SubagentExecutor,
 } from "./pool/rust-pool-types.ts";
-import { defaultRunHostParent } from "./run-host/parent.ts";
+import { defaultRunHostParent } from "./run-host/default-parent.ts";
 import { STARTUP_RETRY_DELAY_MS, StartupError, type SubagentOutcome } from "./process/outcome.ts";
 import { runChild } from "./process/run-child.ts";
 import type { ChildRun } from "./process/run-phase.ts";

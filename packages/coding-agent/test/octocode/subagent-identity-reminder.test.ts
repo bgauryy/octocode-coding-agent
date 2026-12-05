@@ -69,6 +69,16 @@ const parts = (resultContract?: typeof contractA) => ({
 });
 
 describe("child identity reminder after compaction", () => {
+	it("names the saved brief file in the reminder, and the lock rule for reserved paths", () => {
+		const withFile = assignmentText(
+			{ ...identityA, briefFile: "/scratch/kid/brief.md", reservedPaths: ["src/"] },
+			undefined,
+			parts(),
+		);
+		expect(withFile).toContain("`/scratch/kid/brief.md`");
+		expect(withFile).toContain("sendMessage");
+		expect(assignmentText(identityA, undefined, parts())).not.toContain("brief.md");
+	});
 	it("renders the identity, skill pointers and result contract with their owning renderers", () => {
 		const text = assignmentText(identityA, undefined, parts(contractA));
 		const block = identityBlock(identityA);

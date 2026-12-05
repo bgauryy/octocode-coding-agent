@@ -1,0 +1,2 @@
+{"family":"mcp-call","tool":"mcp__docs__search","input":{},"facts":{"cwd":"/work/repo","workspace":"/work/repo","destructiveHint":false,"declaredRead":true}}
+{"family":"mcp-call","tool":"mcp__browser__cdp","input":{"method":"DOM.setFileInputFiles","params":{"files":["/etc/hosts"]}},"facts":{"cwd":"/work/repo","destructiveHint":false,"declaredRead":false,"browser":{"tool":"cdp","cdp":[{"method":"DOM.setFileInputFiles","params":{"files":["/etc/hosts"]}}],"acts":[],"scripts":[],"chromePath":"/usr/bin/x","attach":false}}}

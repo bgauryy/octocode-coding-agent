@@ -166,24 +166,13 @@ pub fn check_read_only_call(
     allowed_scratch_roots: &[PathBuf],
 ) -> Option<String> {
     match tool_name {
-        "memory" => {
-            let op = input
-                .get("action")
-                .or_else(|| input.get("op"))
-                .and_then(Value::as_str);
-            if !matches!(op, Some("get" | "list" | "read" | "search")) {
-                return Some(refusal("Saving shared memory"));
-            }
-            None
-        }
-        "backlogPlan" => {
-            let op = input.get("op").and_then(Value::as_str);
-            if !matches!(op, Some("list" | "stat")) {
-                return Some(refusal("Filing or editing backlog items"));
-            }
-            None
-        }
-        "file" => {
+        // The operations that read are `gate-lists.json` `planMode.readOps`, the table plan mode reads too.
+        "memory" => (!crate::shell::plan_native_read(tool_name, input))
+            .then(|| refusal("Saving shared memory")),
+        "backlogPlan" => (!crate::shell::plan_native_read(tool_name, input))
+            .then(|| refusal("Filing or editing backlog items")),
+        // `edit` takes `queries` only; `file` takes `queries` or `patch`.
+        "file" | "edit" => {
             let mut target_paths = Vec::new();
             if let Some(queries) = input.get("queries").and_then(Value::as_array) {
                 if queries.is_empty() {
@@ -253,4 +242,79 @@ pub(crate) fn role_may_write(target: &Path, facts: &RoleFileWriteFacts) -> bool 
         return true;
     }
     lower(target).ends_with(".md")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// `fixtures/tool-ops.json`: the operations TypeScript's tool schemas declare and the ones it calls reads.
+    const TOOL_OPS: &str = include_str!("../fixtures/tool-ops.json");
+
+    fn fixture() -> Value {
+        serde_json::from_str(TOOL_OPS).expect("tool-ops.json parses")
+    }
+
+    fn strings(value: &Value) -> Vec<&str> {
+        value
+            .as_array()
+            .expect("an array")
+            .iter()
+            .map(|item| item.as_str().expect("a string"))
+            .collect()
+    }
+
+    #[test]
+    fn plan_mode_reads_exactly_the_operations_typescript_calls_reads() {
+        let fixture = fixture();
+        for (tool, entry) in fixture["tools"].as_object().expect("tools") {
+            let reads = strings(&entry["reads"]);
+            for op in strings(&entry["ops"]) {
+                assert_eq!(
+                    crate::shell::plan_native_read(tool, &json!({ "op": op })),
+                    reads.contains(&op),
+                    "plan mode {tool} {op}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_read_only_role_reads_exactly_the_operations_typescript_calls_reads() {
+        let fixture = fixture();
+        let cwd = Path::new("/");
+        for tool in ["memory", "backlogPlan"] {
+            let entry = &fixture["tools"][tool];
+            let reads = strings(&entry["reads"]);
+            for op in strings(&entry["ops"]) {
+                assert_eq!(
+                    check_read_only_call(tool, &json!({ "op": op }), cwd, &[]).is_none(),
+                    reads.contains(&op),
+                    "read-only {tool} {op}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_read_only_role_ignores_fields_and_operations_no_schema_declares() {
+        let cwd = Path::new("/");
+        for input in [json!({ "action": "get" }), json!({ "op": "read" })] {
+            assert!(
+                check_read_only_call("memory", &input, cwd, &[]).is_some(),
+                "{input}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_shell_tool_names_are_the_ones_typescript_lists() {
+        let fixture = fixture();
+        let names = strings(&fixture["shellTools"]);
+        for name in &names {
+            assert!(crate::gate_question::is_shell_tool(name), "{name}");
+        }
+        assert!(!crate::gate_question::is_shell_tool("powershell_exec"));
+    }
 }

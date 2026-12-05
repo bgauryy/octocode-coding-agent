@@ -5,6 +5,9 @@ import { repeatReadNotes } from "../../src/octocode/files/repeat-reads.ts";
 import { CLEARED_RESULTS_TYPE } from "../../src/octocode/files/reads.ts";
 import { fakeCtx, fakeHost } from "./fake-host.ts";
 import { tmp } from "./helpers.ts";
+import { RESEARCH, useResearchRoles } from "./fake-research-roles.ts";
+
+useResearchRoles();
 
 /** A second whole read of an unchanged file, its first still in context, gets a note instead of the text once. */
 
@@ -40,9 +43,10 @@ function session() {
 		input: Record<string, unknown>,
 		details: Record<string, unknown> = {},
 		extra: Record<string, unknown> = {},
+		text = CONTENT,
 	) => {
 		const id = `call${++counter}`;
-		const content = [{ type: "text", text: CONTENT }];
+		const content = [{ type: "text", text }];
 		const changed = (await fake.fire(
 			"tool_result",
 			{ type: "tool_result", toolName, toolCallId: id, input, content, isError: false, details, ...extra },
@@ -134,7 +138,7 @@ describe("a repeated whole read of an unchanged file", () => {
 	it("compares a reader's credited reads by SHA-256, and leaves a call with the same arguments to the read dedupe", async () => {
 		const s = session();
 		const read = { file: s.file, sha256: "a".repeat(64), size: CONTENT.length, whole: true };
-		const reader = (input: Record<string, unknown>) => s.call("localFetch", input, { localReads: [read] });
+		const reader = (input: Record<string, unknown>) => s.call(RESEARCH.reader, input, { localReads: [read] });
 		await reader({ queries: [{ path: "src/a.ts" }] });
 		const same = await reader({ queries: [{ path: "src/a.ts" }] });
 		expect(same.text).toBe(CONTENT);
@@ -155,7 +159,7 @@ describe("a repeated whole read of an unchanged file", () => {
 			lines,
 		});
 		const read = (lines: [number, number], extra: Record<string, unknown> = {}, sha?: string) =>
-			s.call("localFetch", { queries: [{ path: "src/a.ts", ...extra }] }, { localReads: [range(lines, sha)] });
+			s.call(RESEARCH.reader, { queries: [{ path: "src/a.ts", ...extra }] }, { localReads: [range(lines, sha)] });
 		const first = await read([3, 9]);
 		const again = await read([3, 9], { responseChars: 9000 });
 		expect(again.text).toMatch(
@@ -170,7 +174,7 @@ describe("a repeated whole read of an unchanged file", () => {
 		const s = session();
 		const reader = (extra = {}) =>
 			s.call(
-				"localFetch",
+				RESEARCH.reader,
 				{ queries: [{ path: "src/a.ts", ...extra }] },
 				{
 					localReads: [{ file: s.file, sha256: "d".repeat(64), size: 9, whole: false, lines: [1, 5] }],
@@ -182,5 +186,23 @@ describe("a repeated whole read of an unchanged file", () => {
 		await reader({ n: 2 });
 		s.compact();
 		expect((await reader({ n: 3 })).text).toBe(CONTENT);
+	});
+
+	it("keeps a search's semantic answer even when its source excerpt was already read", async () => {
+		const s = session();
+		const details = {
+			localReads: [{ file: s.file, sha256: "e".repeat(64), size: CONTENT.length, whole: false, lines: [3, 9] }],
+		};
+		await s.call(RESEARCH.reader, { queries: [{ path: "src/a.ts" }] }, details);
+		const text = JSON.stringify({ results: [{ implementation: "value", path: s.file, lines: [3, 9] }] });
+		const result = await s.call(
+			RESEARCH.search,
+			{ queries: [{ path: "src/a.ts", operation: "implementation" }] },
+			details,
+			{},
+			text,
+		);
+		expect(result.text).toBe(text);
+		expect(result.details).toBeUndefined();
 	});
 });

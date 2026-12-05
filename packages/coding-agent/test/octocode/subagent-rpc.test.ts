@@ -193,26 +193,9 @@ describe("a subagent child over RPC", () => {
 			onProgress: () => undefined,
 		});
 		expect(outcome.text).toContain("mode=");
-		// Its report names no outcome, so it is asked for the word once before its input closes.
-		expect(log.lines()).toEqual(["outcome-ask", "stdin-closed"]);
-		expect(outcome).toMatchObject({ outcome: "done", outcomeSource: "asked" });
-	});
-
-	it("records partial when the child's answer to the outcome question names no outcome either", async () => {
-		const log = childLog();
-		const outcome = await runSubagent({
-			task: 'grants outcome ask answers "## Still a heading"',
-			args: [],
-			cwd: tmp(),
-			identity: { id: "a-miss" },
-			onProgress: () => undefined,
-		});
-		expect(outcome.text).toContain("mode=");
-		expect(outcome.text).not.toContain("Still a heading");
-		// Asked once: the second miss is recorded, not asked about again.
-		expect(log.lines()).toEqual(["outcome-ask", "stdin-closed"]);
-		expect(outcome).toMatchObject({ outcome: "partial", outcomeSource: "asked" });
-		expect(outcome.error).toBeUndefined();
+		// Its report names no outcome: the child is asked nothing, and the outcome stays unknown.
+		expect(log.lines()).toEqual(["stdin-closed"]);
+		expect(outcome.outcome).toBeUndefined();
 	});
 
 	it("ignores response and fire-and-forget records, reporting what JSON mode would", async () => {
@@ -225,10 +208,9 @@ describe("a subagent child over RPC", () => {
 			onProgress: (update) => seen.push(update),
 		});
 		expect(outcome.text.startsWith("ANSWERS ")).toBe(true);
-		// The notify, the setStatus and the prompt response are not activity: only the child's replies show (its report,
-		// then its answer to the one question about the outcome word that report lacks).
+		// The notify, the setStatus and the prompt response are not activity: only the child's replies show (its report).
 		expect(seen.filter((update) => update.activity)).toEqual([]);
-		expect(seen.filter((update) => update.reply)).toHaveLength(2);
+		expect(seen.filter((update) => update.reply)).toHaveLength(1);
 	});
 
 	it("answers every dialog the child opens as cancelled, and nothing else", async () => {

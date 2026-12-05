@@ -1,5 +1,6 @@
 /** The colour tokens of each theme, written once: the system query and an explicit `data-theme` both apply them. */
 const LIGHT_TOKENS = `
+	color-scheme: light;
 	--bg: #f6f8fa; --surface: #ffffff; --surface-2: #f6f8fa; --surface-3: #eaeef2;
 	--border: #d0d7de; --border-soft: #eaeef2;
 	--text: #24292f; --text-2: #4b5563; --text-3: #5b6472;
@@ -9,6 +10,7 @@ const LIGHT_TOKENS = `
 	--shadow-sm: 0 1px 2px rgb(31 35 40 / .06); --shadow-md: 0 4px 12px rgb(31 35 40 / .08); --shadow-lg: 0 24px 64px rgb(31 35 40 / .22);
 `;
 const DARK_TOKENS = `
+	color-scheme: dark;
 	--bg: #0d1117; --surface: #161b22; --surface-2: #1c2128; --surface-3: #21262d;
 	--border: #30363d; --border-soft: #21262d;
 	--text: #e6edf3; --text-2: #a7b0bc; --text-3: #8b949e;
@@ -20,8 +22,7 @@ const DARK_TOKENS = `
 
 /** Tokens, document base and the dialog reset. */
 export const BASE_CSS = `
-:root {
-	color-scheme: light dark;${LIGHT_TOKENS}
+:root {${LIGHT_TOKENS}
 	/* One state system: pending (backlog) is neutral, running (ongoing) is the accent, waiting is the warning, stopped is neutral and darker than pending. */
 	--state-pending: var(--text-3); --state-running: var(--accent); --state-waiting: var(--warning); --state-done: var(--success); --state-failed: var(--danger); --state-stopped: var(--text-2);
 	--state-backlog: var(--state-pending); --state-todo: var(--text-2); --state-ongoing: var(--state-running); --state-qa: var(--state-waiting);
@@ -31,13 +32,14 @@ export const BASE_CSS = `
 	--font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
 	--mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
 	--ease: cubic-bezier(.2, .8, .2, 1);
+	--motion-fast: 120ms; --motion-pop: 160ms; --motion-panel: 220ms;
 }
 @media (prefers-color-scheme: dark) {
 	:root {${DARK_TOKENS}	}
 }
 /* A chosen theme beats the system one: the same tokens at a higher specificity. */
-:root[data-theme=light] { color-scheme: light;${LIGHT_TOKENS}}
-:root[data-theme=dark] { color-scheme: dark;${DARK_TOKENS}}
+:root[data-theme=light] {${LIGHT_TOKENS}}
+:root[data-theme=dark] {${DARK_TOKENS}}
 
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -52,7 +54,7 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 p { margin: 0; }
 /* Open dialogs are positioned and styled by their component class; drop the user-agent dialog box. */
 dialog { inset: auto; width: auto; height: auto; margin: 0; padding: 0; border: 0; background: none; color: inherit; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 ::selection { background: var(--accent-soft); }
 .icon { flex-shrink: 0; }
 .muted { color: var(--text-2); overflow-wrap: anywhere; }

@@ -1,6 +1,5 @@
 import type { Tokens } from "marked";
-import { wrapTextWithAnsi } from "../../utils/wrap.ts";
-import { visibleWidth } from "../../utils/width.ts";
+import { wrapTextWithAnsi, visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 import { renderInlineTokens } from "./inline.ts";
 import type { InlineStyleContext, MarkdownRenderHost } from "./types.ts";
 

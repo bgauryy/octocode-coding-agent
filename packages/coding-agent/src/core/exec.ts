@@ -7,6 +7,7 @@ import os from "node:os";
 import { StringDecoder } from "node:string_decoder";
 import { waitForChildProcess } from "@octocodeai/octocode-common/child-process";
 import { leadsProcessGroup, trackDetachedChildPid, untrackDetachedChildPid } from "../utils/shell.ts";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 /**
  * Options for executing shell commands.
@@ -206,7 +207,7 @@ export async function execCommand(
 					options.signal.removeEventListener("abort", killProcess);
 				}
 				// The process never ran or could not be waited for: why is the only output there is.
-				const why = error instanceof Error ? error.message : String(error);
+				const why = errorMessage(error);
 				const got = collected();
 				resolve({ ...got, stderr: got.stderr ? `${got.stderr}\n${why}` : why, code: 1, killed });
 			});

@@ -4,12 +4,17 @@ import type { JsonObject } from "@octocodeai/octocode-ai";
 import { describe, expect, it } from "vitest";
 import { validateToolArguments } from "../../../ai/src/utils/validation.ts";
 import { FileGuard } from "../../src/octocode/files/tool/guard.ts";
-import { Params, prepareChangeArguments } from "../../src/octocode/files/tool/queries.ts";
+import { prepareChangeArguments } from "../../src/octocode/files/tool/queries.ts";
+import { EditParams, prepareEditArguments } from "../../src/octocode/files/tool/edit-queries.ts";
 import { registerFileTool } from "../../src/octocode/native/tools/file/tool.ts";
 import { asSetup, fakeCtx, fakePermission } from "./fake-host.ts";
 import { tmp } from "./helpers.ts";
 
-const change = { type: "edit", path: "/work/a.ts", edits: [{ oldText: "a", newText: "b" }] };
+const change = { type: "write", path: "/work/a.ts", content: "b" };
+/** What an exact replacement becomes in the corrected call: an `edit` tool query, which names no type. */
+const replacement = { path: "/work/a.ts", edits: [{ oldText: "a", newText: "b" }] };
+const EDIT_REFUSAL =
+	/file takes no edit queries: send exact replacements with the `edit` tool\. Nothing was changed\. Corrected call:/;
 
 /** The corrected call the refusal echoes, read back from its text. */
 function echoed(error: unknown): unknown {
@@ -40,6 +45,16 @@ describe("file tool: refusal for a call with both or neither of queries and patc
 		expect(echoed(thrown)).toEqual({ reason: "Fix a", queries: [{ path: "/work/a.ts" }] });
 	});
 
+	it("keeps the mainGoal a refused call stated in its corrected call", () => {
+		let thrown: unknown;
+		try {
+			prepareChangeArguments({ reason: "Fix a", mainGoal: "repair sync", path: "/work/a.ts" });
+		} catch (error) {
+			thrown = error;
+		}
+		expect(echoed(thrown)).toEqual({ reason: "Fix a", mainGoal: "repair sync", queries: [{ path: "/work/a.ts" }] });
+	});
+
 	it("reads parameters a model wrote as text inside reason back into the corrected call", () => {
 		// The shape a model produced: path and edits as fields, type only as text in `reason`.
 		let thrown: unknown;
@@ -52,8 +67,8 @@ describe("file tool: refusal for a call with both or neither of queries and patc
 		} catch (error) {
 			thrown = error;
 		}
-		expect((thrown as Error).message).toMatch(/parameters were written as text inside `reason`/);
-		expect(echoed(thrown)).toEqual({ reason: "Correct the citation.", queries: [change] });
+		expect((thrown as Error).message).toMatch(EDIT_REFUSAL);
+		expect(echoed(thrown)).toEqual({ reason: "Correct the citation.", queries: [replacement] });
 	});
 
 	it("reads a queries array written as text inside reason", () => {
@@ -65,10 +80,11 @@ describe("file tool: refusal for a call with both or neither of queries and patc
 		} catch (error) {
 			thrown = error;
 		}
+		expect((thrown as Error).message).toMatch(/parameters were written as text inside `reason`/);
 		expect(echoed(thrown)).toEqual({ reason: "Fix a.", queries: [change] });
 	});
 
-	it("reads a flat edit's op and oldText/newText into a corrected call that applies as sent", async () => {
+	it("reads a flat edit's op and oldText/newText into a corrected `edit` call that applies as sent", async () => {
 		// A small model's first guess, verbatim from a cold interview: one edit's fields at the top level, `op` for `type`.
 		const naive = {
 			reason: "Change a + b to a + b + 0",
@@ -83,25 +99,32 @@ describe("file tool: refusal for a call with both or neither of queries and patc
 		} catch (error) {
 			thrown = error;
 		}
+		expect((thrown as Error).message).toMatch(EDIT_REFUSAL);
 		const corrected = echoed(thrown) as Record<string, unknown>;
 		expect(corrected).toEqual({
 			reason: naive.reason,
-			queries: [{ type: "edit", path: "index.ts", edits: [{ oldText: "a + b", newText: "a + b + 0" }] }],
+			queries: [{ path: "index.ts", edits: [{ oldText: "a + b", newText: "a + b + 0" }] }],
 		});
-		// Copying the corrected call back passes the declared schema and the tool, and makes the edit.
+		// Copying the corrected call to `edit` passes its declared schema and the tool, and makes the edit.
 		const valid = validateToolArguments(
-			{ name: "file", description: "", parameters: Params },
-			{ type: "toolCall", id: "c", name: "file", arguments: corrected as JsonObject },
+			{ name: "edit", description: "", parameters: EditParams },
+			{ type: "toolCall", id: "c", name: "edit", arguments: corrected as JsonObject },
 		);
-		let tool: { execute: (...args: unknown[]) => Promise<unknown> } | undefined;
+		const tools = new Map<string, { execute: (...args: unknown[]) => Promise<unknown> }>();
 		registerFileTool(
-			asSetup({ registerTool: (registered: typeof tool) => (tool = registered), on: () => undefined }) as never,
+			asSetup({
+				registerTool: (registered: { name: string; execute: (...args: unknown[]) => Promise<unknown> }) =>
+					tools.set(registered.name, registered),
+				on: () => undefined,
+			}) as never,
 			new FileGuard(),
 			fakePermission(),
 		);
 		const cwd = tmp();
 		fs.writeFileSync(path.join(cwd, "index.ts"), "export const add = (a: number, b: number) => a + b;\n");
-		await tool!.execute("c", prepareChangeArguments(valid), undefined, undefined, fakeCtx({ cwd, hasUI: false }));
+		await tools
+			.get("edit")!
+			.execute("c", prepareEditArguments(valid), undefined, undefined, fakeCtx({ cwd, hasUI: false }));
 		expect(fs.readFileSync(path.join(cwd, "index.ts"), "utf8")).toBe(
 			"export const add = (a: number, b: number) => a + b + 0;\n",
 		);
@@ -114,7 +137,20 @@ describe("file tool: refusal for a call with both or neither of queries and patc
 		} catch (error) {
 			thrown = error;
 		}
-		expect(echoed(thrown)).toEqual({ reason: "Fix a", queries: [change] });
+		expect((thrown as Error).message).toMatch(EDIT_REFUSAL);
+		expect(echoed(thrown)).toEqual({ reason: "Fix a", queries: [replacement] });
+	});
+
+	it("refuses edit queries in queries, naming the `edit` tool, and the edit tool takes the echoed call", () => {
+		let thrown: unknown;
+		try {
+			prepareChangeArguments({ reason: "Fix a", queries: [{ type: "edit", ...replacement }] });
+		} catch (error) {
+			thrown = error;
+		}
+		expect((thrown as Error).message).toMatch(EDIT_REFUSAL);
+		expect(echoed(thrown)).toEqual({ reason: "Fix a", queries: [replacement] });
+		expect(() => prepareEditArguments(echoed(thrown))).not.toThrow();
 	});
 
 	it("still accepts the valid forms", () => {

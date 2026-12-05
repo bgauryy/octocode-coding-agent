@@ -26,6 +26,7 @@ export const HOOK_LIFECYCLE_EVENTS = [
 	"Stop",
 	"StopFailure",
 	"Notification",
+	"PathChanged",
 	"PreMessageSend",
 	"PostMessageReceive",
 ] as const;
@@ -41,6 +42,21 @@ export interface HookLifecyclePayload {
 	token: number;
 	names: string[];
 	kinds: string[];
+}
+
+/** What a PathChanged hook receives besides the common fields: one held or related path changed under the session. */
+export interface PathChangedPayload {
+	path: string;
+	/** `agent`: another agent's recorded edit; `outside`: the user or another process. */
+	actor: "agent" | "outside";
+	agent?: string;
+	kind: "changed" | "created" | "removed";
+	/** `held`: the path itself; `parent`: beside a held file; `import`: imported by or importing a held file. */
+	relation: "held" | "parent" | "import";
+	held_path: string;
+	item?: string;
+	/** The session's own command running when it changed, whose writes no parse names: the change may be its own. */
+	during?: string;
 }
 
 export const hookTopic = (event: HookLifecycleEvent): HookLifecycleTopic => `hook.${event}`;

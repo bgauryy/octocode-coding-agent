@@ -234,6 +234,23 @@ fn next_sgr(text: &str) -> Option<(usize, usize)> {
     None
 }
 
+/// `text` (one line's span) with each tab expanded to the next stop of 4, starting at `column`, which moves on.
+fn expand_tabs_from(text: &str, column: &mut usize) -> String {
+    use unicode_segmentation::UnicodeSegmentation;
+    let mut out = String::with_capacity(text.len());
+    for grapheme in text.graphemes(true) {
+        if grapheme == "\t" {
+            let spaces = 4 - *column % 4;
+            out.extend(std::iter::repeat_n(' ', spaces));
+            *column += spaces;
+        } else {
+            out.push_str(grapheme);
+            *column += crate::text::width::grapheme_width(grapheme);
+        }
+    }
+    out
+}
+
 /// Shell output that carries colours: SGR sequences become styles (`ansi-to-tui`), every other control sequence (a
 /// link, a title, a cursor move) is removed. `None` when the text has no SGR sequence; the caller then sanitizes it.
 pub fn sgr_lines(text: &str, base: ratatui::style::Style) -> Option<Vec<Line<'static>>> {
@@ -247,15 +264,20 @@ pub fn sgr_lines(text: &str, base: ratatui::style::Style) -> Option<Vec<Line<'st
         rest = &rest[end..];
     }
     clean.push_str(&sanitize_terminal_text(rest));
-    let parsed = clean.replace('\t', "   ").into_text().ok()?;
+    let parsed = clean.into_text().ok()?;
     let mut lines: Vec<Line<'static>> = parsed
         .lines
         .into_iter()
         .map(|line| {
+            // Tabs stop every 4 columns as in plain output, counted from the line start across colour changes.
+            let mut column = 0;
             Line::from(
                 line.spans
                     .into_iter()
-                    .map(|span| Span::styled(span.content.into_owned(), base.patch(span.style)))
+                    .map(|span| {
+                        let text = expand_tabs_from(&span.content, &mut column);
+                        Span::styled(text, base.patch(span.style))
+                    })
                     .collect::<Vec<_>>(),
             )
         })
@@ -395,17 +417,30 @@ pub fn outcome_parts(header: &str) -> (String, Option<f64>, Option<String>) {
     (text, seconds.filter(|ms| *ms >= 1000.0), path)
 }
 
+/// Shell output as a terminal shows it (`bash-execution.ts` `appendOutput`): CRLF is one break, and a CR redraws its
+/// line, so only the text after the last one stays (progress bars). A CR that ends the output redraws nothing.
+pub fn overwrite_carriage_returns(output: &str) -> std::borrow::Cow<'_, str> {
+    if !output.contains('\r') {
+        return std::borrow::Cow::Borrowed(output);
+    }
+    let output = output.strip_suffix('\r').unwrap_or(output);
+    std::borrow::Cow::Owned(
+        output
+            .replace("\r\n", "\n")
+            .split('\n')
+            .map(|piece| piece.rsplit('\r').next().unwrap_or(piece))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+}
+
 /// The retained output rows: a CR redraws the line (only the text after the last one stays), CRLF is one break, each
 /// piece is sanitized, trailing empty rows are dropped, and at most `MAX_LINES` rows / `MAX_BYTES` bytes are kept
 /// (the newest). The second value counts the rows the caps dropped.
 pub fn retained_lines(output: &str) -> (Vec<String>, usize) {
-    let normalized = output.replace("\r\n", "\n");
-    let mut rows: Vec<String> = normalized
+    let mut rows: Vec<String> = overwrite_carriage_returns(output)
         .split('\n')
-        .map(|piece| {
-            let visible = piece.rsplit('\r').next().unwrap_or(piece);
-            sanitize_terminal_text(visible)
-        })
+        .map(sanitize_terminal_text)
         .collect();
     while rows.last().is_some_and(String::is_empty) {
         rows.pop();
@@ -924,6 +959,32 @@ mod tests {
         assert_eq!(rows, vec!["red plain link", "next"]);
         assert_eq!(lines[0].spans[0].style.fg, Some(ratatui::style::Color::Red));
         assert!(sgr_lines("no colours \u{1b}]0;title\u{7}", base).is_none());
+    }
+
+    /// Coloured output keeps the tab stops of plain output (every 4 columns), counted across colour changes.
+    #[test]
+    fn sgr_tabs_stop_where_plain_tabs_do() {
+        let base = Style::default();
+        let text_of = |text: &str| -> Vec<String> {
+            sgr_lines(text, base)
+                .unwrap_or_else(|| panic!("has SGR"))
+                .iter()
+                .map(|line| {
+                    line.spans
+                        .iter()
+                        .map(|span| span.content.as_ref())
+                        .collect()
+                })
+                .collect()
+        };
+        assert_eq!(
+            text_of("\u{1b}[31ma\u{1b}[0m\tb\nab\u{1b}[32mc\td\u{1b}[0m"),
+            ["a   b", "abc d"]
+        );
+        assert_eq!(
+            crate::text::width::expand_tabs("a\tb\nabc\td", 4),
+            "a   b\nabc d"
+        );
     }
 
     #[test]

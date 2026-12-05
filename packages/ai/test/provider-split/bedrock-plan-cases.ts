@@ -18,7 +18,7 @@ import {
 	type BedrockMessageShape,
 } from "../../src/api/bedrock-converse-stream/policy-facts.ts";
 import type { BedrockOptions } from "../../src/api/bedrock-converse-stream/types.ts";
-import { getBuiltinModel, getBuiltinModels } from "../../src/providers/all.ts";
+import { pinnedCatalog } from "./pinned-catalog.ts";
 import type {
 	Message,
 	Model,
@@ -34,7 +34,8 @@ import type { PlanCase } from "./anthropic-plan-cases.ts";
 import { BOUNDARIES, CACHE_CASES, conversation } from "./fixtures.ts";
 
 type BedrockModel = Model<"bedrock-converse-stream">;
-const named = (id: string): BedrockModel => getBuiltinModel("amazon-bedrock", id as never) as BedrockModel;
+const pinned = pinnedCatalog("bedrock-plan-catalog.json", (all) => all.filter((m) => m.provider === "amazon-bedrock"));
+const named = (id: string): BedrockModel => pinned.model("amazon-bedrock", id) as BedrockModel;
 const PROFILE_ARN = "arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/abc123";
 
 /** The models the cache cases run on: Claude with and without 1-hour points, Nova, models that cache nothing. */
@@ -211,10 +212,7 @@ const LEVELS: (ThinkingLevel | undefined)[] = [undefined, "minimal", "low", "med
 
 /** Every Bedrock model of the catalog, and the synthetic ones the catalog has no entry for. */
 export function bedrockModels(): [string, BedrockModel][] {
-	const catalog = (getBuiltinModels("amazon-bedrock" as never) as BedrockModel[]).map((m): [string, BedrockModel] => [
-		m.id,
-		m,
-	]);
+	const catalog = (pinned.models() as BedrockModel[]).map((m): [string, BedrockModel] => [m.id, m]);
 	const claude = named("us.anthropic.claude-opus-4-8");
 	const gpt = named("openai.gpt-5.5");
 	return [

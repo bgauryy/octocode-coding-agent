@@ -47,6 +47,7 @@ export function applyMessageFields(source: Record<string, unknown>, message: App
 		// Sessions written before kinds existed: a refused credential is still recognised from its text.
 		else if (isCredentialError(message.errorMessage)) message.errorKind = "credential";
 	}
+	if (source.retried === true) message.retried = true;
 	for (const key of ["timestamp", "durationMs"] as const)
 		if (typeof source[key] === "number" && Number.isFinite(source[key])) message[key] = source[key];
 	if (source.usage && typeof source.usage === "object") message.usage = cloneDisplay(asRecord(source.usage));

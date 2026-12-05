@@ -82,7 +82,6 @@ describe("compact MCP presentation", () => {
 		expect(shout.parameters).toEqual({
 			type: "object",
 			properties: { text: { type: "string" } },
-			additionalProperties: true,
 			required: ["text"],
 		});
 		expect(shout.description).toBe("Uppercase the given text");
@@ -122,7 +121,6 @@ describe("compact MCP presentation", () => {
 		expect(shout.parameters).toEqual({
 			type: "object",
 			properties: { text: { type: "string" } },
-			additionalProperties: true,
 			required: ["text"],
 		});
 		expect(shout.validationParameters).toMatchObject({ properties: { text: { type: "string" } }, required: ["text"] });

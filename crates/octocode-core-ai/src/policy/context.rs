@@ -1,6 +1,6 @@
 //! Context decisions: the prompt room a window leaves (`context-room`), when automatic compaction starts and when a
-//! request no longer fits at all (`compaction-trigger`), and where compaction stops summarizing and starts keeping
-//! entries (`compaction-cut`). TypeScript reads the session (token estimates, entry kinds, what each entry shows the
+//! request no longer fits at all (`compaction-trigger`, with the pacing that refuses compactions which keep refilling
+//! the context), and where compaction stops summarizing and starts keeping entries (`compaction-cut`). TypeScript reads the session (token estimates, entry kinds, what each entry shows the
 //! model) into facts and applies the answer.
 
 use std::collections::HashSet;
@@ -12,6 +12,15 @@ use super::number;
 
 /// The share of the window at which compaction starts at the latest, so a large reserve-free window still compacts early.
 const COMPACTION_STOP_AT_WINDOW: f64 = 0.9;
+
+/// A compaction this few turns after the previous one counts as a refill (a summary that freed room lasts longer)...
+const THRASH_TURNS: f64 = 3.0;
+/// ...and this many refills in a row stop automatic compaction: a single refill can be one big read, a streak is a loop.
+const THRASH_STREAK: u32 = 3;
+/// A compaction should leave the context at or below this share of the threshold, or the next one would follow at once.
+const RECOVERY_BAND: f64 = 0.8;
+/// The compact tool refuses a request this few turns after the previous compaction (an automatic one may still refill).
+const COMPACT_TOOL_COOLDOWN_TURNS: f64 = 2.0;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -61,6 +70,55 @@ pub struct TriggerFacts {
     /// The answer room and output clamp margin a request must leave free to be worth sending.
     pub reply_room_tokens: f64,
     pub context_tokens: f64,
+    /// The pacing state, when the caller asks for the pacing plan.
+    #[serde(default)]
+    pub pacing: Option<PacingFacts>,
+}
+
+/// The pacing state TypeScript keeps between turns, and the event that just happened, if any.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PacingFacts {
+    /// Turns since the last compaction; absent before the first.
+    #[serde(default)]
+    pub turns_since_compaction: Option<f64>,
+    /// Automatic compactions in a row that came within the refill window of the previous one.
+    pub streak: u32,
+    /// The last automatic compaction left the context above the recovery band.
+    pub poor_recovery: bool,
+    /// `contextTokens` measures the context now; an unmeasured context counts as recovered.
+    pub measured: bool,
+    #[serde(default)]
+    pub event: Option<PacingEvent>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum PacingEvent {
+    /// A compaction finished: `manual` is the user's own, `item` the harness's at a finished item.
+    Compacted { manual: bool, item: bool },
+    /// The first context after a compaction was measured, once recovery messages are in the request.
+    RecoveryMeasured { automatic: bool },
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PacingPlan {
+    /// `contextTokens` is within the recovery band of the threshold (or unmeasured, or the window unknown).
+    pub recovered: bool,
+    /// The state after the event.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turns_since_compaction: Option<Value>,
+    pub streak: u32,
+    pub poor_recovery: bool,
+    /// Refuse an automatic threshold compaction or early summary now.
+    pub stop_threshold: bool,
+    /// Refuse an overflow or agent-requested compaction now: the recovery band does not apply, as an overflow
+    /// compaction is the only way to continue.
+    pub stop_forced: bool,
+    /// Why the compact tool refuses now, if it does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compact_tool: Option<&'static str>,
 }
 
 #[derive(Debug, Serialize)]
@@ -75,6 +133,54 @@ pub struct TriggerPlan {
     pub compact: bool,
     /// `contextTokens` is past the window limit (compaction is on and the window known).
     pub exceeds: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pacing: Option<PacingPlan>,
+}
+
+/// The state after `facts.event` and what it allows. A manual compaction starts the refill count over; one at a
+/// finished item restarts the turn count (the cooldown) and leaves the streak as it was. An automatic one that left the
+/// context above the recovery band refuses the next threshold compaction within the refill window.
+fn plan_pacing(
+    facts: &PacingFacts,
+    threshold: f64,
+    window: f64,
+    context_tokens: f64,
+) -> PacingPlan {
+    // JSON numbers are never NaN, so a window of 0 or less is the unknown one.
+    let recovered = window <= 0.0 || !facts.measured || context_tokens <= RECOVERY_BAND * threshold;
+    let mut since = facts.turns_since_compaction;
+    let mut streak = facts.streak;
+    let mut poor = facts.poor_recovery;
+    match facts.event {
+        Some(PacingEvent::Compacted { manual, item }) => {
+            poor = !manual && !item && !recovered;
+            if !item {
+                let refill = !manual && since.is_some_and(|turns| turns <= THRASH_TURNS);
+                streak = if refill { streak + 1 } else { 0 };
+            }
+            since = Some(0.0);
+        }
+        Some(PacingEvent::RecoveryMeasured { automatic: true }) => poor = !recovered,
+        Some(PacingEvent::RecoveryMeasured { automatic: false }) | None => {}
+    }
+    let within = since.is_some_and(|turns| turns <= THRASH_TURNS);
+    let thrashed = within && streak >= THRASH_STREAK;
+    let compact_tool = if thrashed {
+        Some("thrash")
+    } else if since.is_some_and(|turns| turns < COMPACT_TOOL_COOLDOWN_TURNS) {
+        Some("cooldown")
+    } else {
+        None
+    };
+    PacingPlan {
+        recovered,
+        turns_since_compaction: since.map(number),
+        streak,
+        poor_recovery: poor,
+        stop_threshold: thrashed || (within && poor),
+        stop_forced: thrashed,
+        compact_tool,
+    }
 }
 
 /// Tokens a request must leave free: the reply room, never more than the reserve or the model's output limit.
@@ -99,6 +205,10 @@ pub fn plan_trigger(facts: &TriggerFacts) -> Result<TriggerPlan, String> {
         window_limit_tokens: number(limit),
         compact: known && facts.context_tokens > threshold,
         exceeds: known && facts.context_tokens > limit,
+        pacing: facts
+            .pacing
+            .as_ref()
+            .map(|pacing| plan_pacing(pacing, threshold, window, facts.context_tokens)),
     })
 }
 

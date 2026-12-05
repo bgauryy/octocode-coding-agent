@@ -69,6 +69,30 @@ describe("run indicator", () => {
 		expect(screen.getByText("Retry 1 of 3")).toBeInTheDocument();
 	});
 
+	it("removes the live timer and working mark when the connection drops", () => {
+		const phase = { kind: "retrying", detail: "Retry 1 of 3", until: 14_500 } as const;
+		const view = render(<RunIndicator phase={phase} startedAt={10_000} />);
+		expect(screen.getByText("Retry 1 of 3 in 5s")).toBeVisible();
+		view.rerender(<RunIndicator phase={phase} startedAt={10_000} stale />);
+		expect(screen.getByText("last known")).toBeVisible();
+		expect(screen.getByText("Retry 1 of 3")).toBeVisible();
+		expect(view.container.querySelector(".mark-running, .run-elapsed")).toBeNull();
+		expect(vi.getTimerCount()).toBe(0);
+		view.rerender(<RunIndicator phase={{ kind: "idle" }} />);
+		expect(view.container).toBeEmptyDOMElement();
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	it("displays the host's compaction reason, summary progress and elapsed time on a restored run", () => {
+		render(
+			<RunIndicator
+				phase={{ kind: "compacting", progress: { reason: "threshold", elapsedMs: 17_400, receivedChars: 512 } }}
+			/>,
+		);
+		expect(screen.getByText("Context threshold reached · 512 summary characters received")).toBeVisible();
+		expect(screen.getByText("17s")).toBeVisible();
+	});
+
 	it("summarizes thinking time on the answer", () => {
 		render(<ThoughtFor ms={12_400} />);
 		expect(screen.getByText("Thought for 12s")).toBeInTheDocument();
@@ -117,6 +141,19 @@ describe("terminal transcript", () => {
 	it("explains an empty transcript", () => {
 		render(<TerminalTranscript entries={[]} />);
 		expect(screen.getByText("No commands yet")).toBeInTheDocument();
+	});
+
+	it("keeps cached command output without counting a historical start as ongoing", () => {
+		render(
+			<TerminalTranscript
+				live={false}
+				entries={[{ id: 1, at: 1000, command: "build", output: "checked", status: "running" }]}
+			/>,
+		);
+		expect(screen.getByText("checked")).toBeVisible();
+		expect(screen.getByText("last reported: running")).toBeVisible();
+		expect(screen.queryByText(/1 running/)).toBeNull();
+		expect(vi.getTimerCount()).toBe(0);
 	});
 });
 

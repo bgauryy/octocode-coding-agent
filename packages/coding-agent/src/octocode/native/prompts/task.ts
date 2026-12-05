@@ -17,6 +17,8 @@ export interface ChildIdentity {
 	isolation?: { path: string; repo: string; cwd: string; unlinked?: string };
 	/** The backlog item the coordinator started it for: the only one it may update. */
 	item?: string;
+	/** The file in its scratch folder that holds the brief it was given (`subagents/brief-file.ts`); omitted when none could be saved. */
+	briefFile?: string;
 	/** Paths the coordinator reserved for it until it reports. */
 	reservedPaths?: readonly string[];
 	/** Running siblings of the same coordinator at spawn, one bounded line each (`subagents/siblings.ts`); omitted when none. */
@@ -40,6 +42,7 @@ export function identityBlock(identity: ChildIdentity, archive?: { library: stri
 		parentId: identity.parentId,
 		scratch: identity.scratch ? shortPath(identity.scratch) : undefined,
 		item: identity.item,
+		briefFile: identity.briefFile ? shortPath(identity.briefFile) : undefined,
 		reserved: identity.reservedPaths?.map((entry) => `\`${entry}\``).join(", "),
 		siblings: identity.siblings,
 		runMode: identity.background !== undefined,

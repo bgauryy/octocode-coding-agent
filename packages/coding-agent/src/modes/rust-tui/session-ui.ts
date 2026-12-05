@@ -15,6 +15,7 @@ import type { SessionInfo } from "../../core/session-manager.ts";
 import type { SessionPickerOptions } from "../../core/session-picker.ts";
 import type { KeybindingsManager } from "../../core/keybindings.ts";
 import { createExtensionUi, type ExtensionUi } from "./extension-ui.ts";
+import { createWidgetHost } from "./widgets.ts";
 import { PendingDialogs } from "./pending-dialogs.ts";
 import { createSessionUI, type PendingUiRequests } from "../rpc/rpc-mode/ui-context.ts";
 
@@ -49,15 +50,12 @@ export interface ClientUi {
 const TIMED_METHODS: ReadonlySet<string> = new Set(["select", "confirm", "input", "editor"]);
 
 /** A fire-and-forget request (`notify`, `setWorkingMessage`, …) with a fresh id. */
-export function uiRequest<M extends TerminalUiRequest["method"]>(
-	request: { method: M } & Omit<Extract<TerminalUiRequest, { method: M }>, "type" | "id" | "method">,
-): TerminalHostFrame {
-	// The union narrows by `method`, which the generic carries; spreading a generic loses it, so the id is the only cast.
-	return {
-		type: "ui.request",
-		request: { type: "extension_ui_request", id: randomUUID(), ...request } as unknown as TerminalUiRequest,
-	};
+export function uiRequest(request: FreshUiRequest): TerminalHostFrame {
+	return { type: "ui.request", request: { type: "extension_ui_request", id: randomUUID(), ...request } };
 }
+
+/** A request before it has its id: each member of the union keeps its own fields. */
+type FreshUiRequest = TerminalUiRequest extends infer R ? (R extends unknown ? Omit<R, "type" | "id"> : never) : never;
 
 /** `value` as a whole number of at most `max`; the client decodes these fields into Rust unsigned integers. */
 const whole = (value: unknown, max: number): unknown =>
@@ -109,8 +107,14 @@ export function createClientUi(ports: ClientUiPorts): ClientUi {
 			ports.send({ type: "ui.dismiss", id: message.id });
 		}
 	};
-	const extension = createExtensionUi({ send: ports.send, keybindings: ports.keybindings });
 	const base = createSessionUI(output, ports.pending, { ask: true, signal: ports.signal });
+	/** Component widgets, rendered here to the lines the client draws. */
+	const components = createWidgetHost((key, lines, options) => base.setWidget(key, lines, options));
+	const extension = createExtensionUi({
+		send: ports.send,
+		keybindings: ports.keybindings,
+		resized: (columns, rows) => components.resize(columns, rows),
+	});
 	/**
 	 * A dialog with a timeout counts down here instead of inside `createSessionUI`, so `ui.hold` (the person started
 	 * answering) can stop it; the time running out closes it with its default, as `createSessionUI`'s countdown would.
@@ -137,8 +141,13 @@ export function createClientUi(ports: ClientUiPorts): ClientUi {
 		input: (title, placeholder, opts) => countdown(opts, (own) => base.input(title, placeholder, own)),
 		editor: (title, prefill, opts) => countdown(opts, (own) => base.editor(title, prefill, own)),
 		setWidget: (key: string, content: unknown, options?: Parameters<SessionUI["setWidget"]>[2]) => {
-			// Lines only: a component factory has nothing a client can draw.
-			if (content !== undefined && !Array.isArray(content)) return;
+			// A component factory is rendered here to lines (`widgets.ts`); lines go as they are.
+			if (typeof content === "function") {
+				widgets.add(key);
+				components.mount(key, content as Parameters<typeof components.mount>[1], options);
+				return;
+			}
+			components.unmount(key);
 			if (content === undefined) widgets.delete(key);
 			else widgets.add(key);
 			base.setWidget(key, content as string[] | undefined, options);
@@ -186,6 +195,7 @@ export function createClientUi(ports: ClientUiPorts): ClientUi {
 		withInputOrigin("terminal", () => Promise.all([...listeners].map((listener) => listener(event))));
 	const clearWidgets = () => {
 		for (const key of widgets) ui.setWidget(key, undefined);
+		components.dispose();
 		extension.reset();
 	};
 	return { ui, emit, clearWidgets, extension };

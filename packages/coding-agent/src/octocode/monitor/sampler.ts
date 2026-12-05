@@ -43,6 +43,8 @@ export interface MachineSamplerOptions {
 	onSample: (sample: MachineSample, own: boolean) => void;
 	/** A failed sample must not break the session: the caller decides what to do with the error. */
 	onError: (error: unknown) => void;
+	/** The first sample that succeeded after one that failed: the failure episode is over. */
+	onRecover?: () => void;
 }
 
 export interface MachineSampler {
@@ -63,6 +65,7 @@ export function startMachineSampler(options: MachineSamplerOptions): MachineSamp
 	let lastPrune = 0;
 	let running: Promise<void> | undefined;
 	let stopped = false;
+	let failing = false;
 
 	const hand = (sample: MachineSample | undefined, own: boolean): void => {
 		if (!sample || sample.at <= lastSeen) return;
@@ -97,13 +100,24 @@ export function startMachineSampler(options: MachineSamplerOptions): MachineSamp
 		hand(sample, true);
 	};
 
+	const sampled = (): void => {
+		if (!failing) return;
+		failing = false;
+		options.onRecover?.();
+	};
+
 	const tick = (): Promise<void> => {
 		if (stopped) return Promise.resolve();
 		// A tick still reading (a slow `ps` on a loaded machine) covers this one.
 		running ??= sampleOnce()
+			.then(() => {
+				if (!stopped) sampled();
+			})
 			.catch((error: unknown) => {
 				// Another process holds the database: this sample is skipped, the next one is a minute away.
-				if (!stopped && !isBusy(error)) options.onError(error);
+				if (stopped || isBusy(error)) return;
+				failing = true;
+				options.onError(error);
 			})
 			.finally(() => {
 				running = undefined;

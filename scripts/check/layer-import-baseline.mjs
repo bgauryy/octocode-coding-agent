@@ -41,6 +41,13 @@ export const LAYER_RULES = [
 		baseline: [],
 	},
 	{
+		// `main/` composes the product (it imports `octocode/`); the feature layer reaches it through ports it owns.
+		name: "octocode-must-not-import-main",
+		from: "coding-agent/src/octocode/",
+		to: "coding-agent/src/main/",
+		baseline: [],
+	},
+	{
 		name: "theme-must-not-import-modes",
 		from: "coding-agent/src/theme/",
 		to: "coding-agent/src/modes/",

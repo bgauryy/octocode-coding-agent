@@ -99,9 +99,31 @@ pub struct MemoryFiles {
     pub subagent: bool,
 }
 
-/// What a shell command is, and where it writes, under a permission mode: the facts `commandWriteTargets`,
-/// `shellTargetAccess` and the destructive reading read (`permission/shell/write-targets.ts`, `file-access.ts`,
-/// `shell/destructive.ts`). The question's `input` is the tool input (`{ command }`).
+/// Whether a shell place is read or written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ShellPlaceKind {
+    Read,
+    Write,
+}
+
+/// A place the source policy reports for a shell command (its redirect and `tee` targets), with the policy's verdict on
+/// it. `path` is the literal path; absent when `uncertain` says why no check can place it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ShellSourceTarget {
+    pub kind: ShellPlaceKind,
+    pub raw: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uncertain: Option<String>,
+    /// A source rule allows this place.
+    pub allowed: bool,
+}
+
+/// A shell command under a permission mode: what it is, where it writes, what each place the source policy reports adds,
+/// and which classes ask in the mode. The question's `input` is the tool input (`{ command }`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ShellModeFacts {
@@ -124,16 +146,27 @@ pub struct ShellModeFacts {
     pub octocode_home: String,
     pub stores: StateStores,
     pub memory: MemoryFiles,
-    /// The places the source policy already reports as write targets, as the call spells them (absent: it could not place one).
-    pub known: Vec<Option<String>>,
+    /// The places the source policy reports, in its order; a write it reports is not read again from the command.
+    pub source_targets: Vec<ShellSourceTarget>,
+    /// A source rule allows Bash broadly: an allowed place adds no class unless a later session loads it, and an
+    /// expansion forces no ask.
+    pub broad_allowance: bool,
     /// The names set in the environment the command runs in: an assignment to one may change what a program does.
     pub env_names: Vec<String>,
     /// `CDPATH` is set to something there, so a bare `cd name` may go elsewhere than `./name`.
     pub cd_path: bool,
 }
 
-/// What a shell question decides, beyond allow, ask or refuse: the action class, what else it asks about and the places
-/// the command writes.
+/// One place a shell command reads or writes, as the command spells it, for the dialog.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ShellPlace {
+    pub kind: ShellPlaceKind,
+    pub raw: String,
+}
+
+/// What a shell question decides, beyond allow, ask or refuse: the action class, what its targets add, which of those ask
+/// in the mode, and the places.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ShellDetail {
@@ -141,16 +174,14 @@ pub struct ShellDetail {
     pub action: String,
     /// The command is destructive (the action is `shell.unsandboxed` with this set: both ask).
     pub destructive: bool,
-    /// Classes the write targets add (`file.outside`).
+    /// Classes the targets add (`file.outside`, `read.outside`), after the source policy's allowances.
     pub classes: Vec<String>,
+    /// The classes of `classes` that ask in the question's mode.
+    pub asks: Vec<String>,
     /// Reasons that force an ask (`shell.target`: a target the check cannot place).
     pub reasons: Vec<String>,
-    /// A target the check cannot place is one that is spelled with an expansion (not one that follows a `cd` it cannot follow).
-    pub dynamic: bool,
-    /// A target lies in a file a later session loads (an unprotected write outside the workspace is not one).
-    pub protected: bool,
-    /// The places the command writes, as it spells them, for the dialog.
-    pub targets: Vec<String>,
+    /// The places the source policy reports, then the ones the command writes.
+    pub places: Vec<ShellPlace>,
 }
 
 /// A read-only role's shell command: where the role may write (`RoleFileWriteFacts`' folders), the workspace root and the
@@ -176,6 +207,99 @@ pub struct RoleShellFacts {
     pub agent_state_prefix: String,
     pub env_names: Vec<String>,
     pub cd_path: bool,
+}
+
+/// Where this machine keeps the credential stores a read may reach (`permission/credential-store.ts` collects them); the
+/// lists of store files, other tools' credential files, vendor stores and secret-printing commands are Rust's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CredentialReadFacts {
+    pub cwd: String,
+    /// `os.homedir()`.
+    pub home: String,
+    /// The folders a session loads keys from: the agent directory, the Octocode home and Pi's when they are the fallback.
+    pub stores: Vec<String>,
+    /// The project `models.json` files of `cwd`.
+    pub models: Vec<String>,
+    /// The `models.json` files (of `stores` and `models`) that hold a literal `apiKey`.
+    pub literal_key_models: Vec<String>,
+    /// The vendor store variables that are set, resolved: `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `XDG_DATA_HOME`.
+    pub env: BTreeMap<String, String>,
+    /// The locations an MCP tool's input names; empty for other tools.
+    pub locations: Vec<String>,
+    /// The vendor stores the user allowed reads of for the session, by id.
+    pub grants: Vec<String>,
+}
+
+/// One CDP command of a browser MCP call.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BrowserCdp {
+    pub method: String,
+    pub params: serde_json::Map<String, Value>,
+}
+
+/// What a browser MCP call hands the browser (`browserMcpParts`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BrowserParts {
+    /// The browser server's tool (`cdp`, `act`, ...).
+    pub tool: String,
+    pub cdp: Vec<BrowserCdp>,
+    pub acts: Vec<serde_json::Map<String, Value>>,
+    /// Where each page script comes from.
+    pub scripts: Vec<String>,
+    /// `launch.chromePath` when it is a string.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chrome_path: Option<String>,
+    pub attach: bool,
+}
+
+/// An MCP call: the server's hint, the declared roles, the workspace and, for a browser call, its parts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct McpCallFacts {
+    pub cwd: String,
+    /// The workspace root, canonical; absent when the folder has no checkout of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
+    pub destructive_hint: bool,
+    pub declared_read: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browser: Option<BrowserParts>,
+}
+
+/// Which ask a browser finding is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BrowserFindingKind {
+    Control,
+    Cookies,
+    Upload,
+}
+
+/// The form of a browser finding, which says what `subject` and `detail` hold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BrowserFindingForm {
+    Cdp,
+    Script,
+    Attach,
+    ChromePath,
+    CdpDownload,
+    CdpWrap,
+    Upload,
+}
+
+/// One thing a browser MCP call does beyond driving pages.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BrowserFinding {
+    pub kind: BrowserFindingKind,
+    pub form: BrowserFindingForm,
+    pub subject: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 /// What the host knows of a tool while planning.
@@ -240,6 +364,18 @@ pub enum GateQuestion {
         input: Value,
         facts: Box<RoleShellFacts>,
     },
+    CredentialRead {
+        tool: String,
+        #[serde(default, skip_serializing_if = "Value::is_null")]
+        input: Value,
+        facts: Box<CredentialReadFacts>,
+    },
+    McpCall {
+        tool: String,
+        #[serde(default, skip_serializing_if = "Value::is_null")]
+        input: Value,
+        facts: Box<McpCallFacts>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -281,6 +417,12 @@ pub enum GateCode {
     ShellMode,
     #[serde(rename = "role.shell")]
     RoleShell,
+    #[serde(rename = "credential.read")]
+    CredentialRead,
+    #[serde(rename = "credential.vendor")]
+    CredentialVendor,
+    #[serde(rename = "mcp.call")]
+    McpCall,
 }
 
 /// The answer: a decision, its code and parameters (absent for an allow), and the fact it may still need.
@@ -297,6 +439,9 @@ pub struct GateAnswer {
     /// What a shell question found: the class, the added classes and reasons, the places written.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shell: Option<ShellDetail>,
+    /// What a browser MCP call does beyond driving pages (present for an `mcp.call` ask).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub findings: Option<Vec<BrowserFinding>>,
 }
 
 impl GateAnswer {
@@ -308,6 +453,7 @@ impl GateAnswer {
             params: None,
             needs: None,
             shell: None,
+            findings: None,
         }
     }
 
@@ -329,6 +475,7 @@ impl GateAnswer {
             }),
             needs,
             shell: None,
+            findings: None,
         }
     }
 
@@ -336,6 +483,13 @@ impl GateAnswer {
     #[must_use]
     pub fn with_shell(mut self, detail: ShellDetail) -> Self {
         self.shell = Some(detail);
+        self
+    }
+
+    /// The answer with a browser MCP call's findings.
+    #[must_use]
+    pub fn with_findings(mut self, findings: Vec<BrowserFinding>) -> Self {
+        self.findings = Some(findings);
         self
     }
 }

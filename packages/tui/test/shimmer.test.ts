@@ -1,7 +1,6 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
-import { rgbColor } from "../src/colors.ts";
-import { shimmerText } from "../src/shimmer.ts";
+import { rgbColor, shimmerText } from "@octocodeai/octocode-common/terminal-colors";
 
 const plain = (text: string) => text.replace(/\x1b\[[0-9;]*m/g, "");
 const base = rgbColor(100, 100, 100);

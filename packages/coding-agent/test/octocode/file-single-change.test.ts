@@ -23,11 +23,13 @@ type FileTool = ToolDefinition<any, { outcomes: { ok: boolean }[] }> & {
 	prepareArguments: typeof prepareChangeArguments;
 };
 
-function fileTool(): FileTool {
+function changeTools(): { file: FileTool; edit: FileTool } {
 	const host = fakeHost();
 	registerFileTool(host.api, new FileGuard(), fakePermission());
-	return host.tools.get("file");
+	return { file: host.tools.get("file"), edit: host.tools.get("edit") };
 }
+
+const fileTool = (): FileTool => changeTools().file;
 
 function context(cwd: string) {
 	return Object.assign(fakeCtx({ cwd, hasUI: false }), {
@@ -45,7 +47,7 @@ async function call(tool: FileTool, args: Record<string, unknown>, cwd: string) 
 		{
 			type: "toolCall",
 			id: "c",
-			name: "file",
+			name: tool.name,
 			arguments: args as JsonObject,
 		},
 		tool.prepareArguments,
@@ -53,12 +55,27 @@ async function call(tool: FileTool, args: Record<string, unknown>, cwd: string) 
 	return tool.execute("c", validated, undefined, undefined, context(cwd));
 }
 
-describe("file tool: a single flat change", () => {
-	it("runs a call that is one change itself, as the one-item queries it means", async () => {
+describe("file tool: query inputs", () => {
+	it("keeps optional metadata at call level", () => {
+		const prepared = prepareChangeArguments({
+			reason: "r",
+			mainGoal: "repair sync",
+			queries: [{ type: "write", path: "a.ts", content: "a" }],
+		});
+		expect(prepared.mainGoal).toBe("repair sync");
+		expect(prepared.queries?.[0]).not.toHaveProperty("mainGoal");
+	});
+
+	it("rejects a top-level change and accepts the declared queries form", async () => {
 		const cwd = tmp();
+		const tool = fileTool();
+		await expect(
+			call(tool, { type: "write", path: "a.txt", content: "x", reason: "Create the file" }, cwd),
+		).rejects.toThrow(/Wrap the change as queries/);
+		expect(fs.existsSync(path.join(cwd, "a.txt"))).toBe(false);
 		const result = await call(
-			fileTool(),
-			{ type: "write", path: "a.txt", content: "x", reason: "Create the file" },
+			tool,
+			{ queries: [{ type: "write", path: "a.txt", content: "x" }], reason: "Create the file" },
 			cwd,
 		);
 		expect(result.details.outcomes).toMatchObject([{ ok: true }]);
@@ -69,7 +86,7 @@ describe("file tool: a single flat change", () => {
 		const cwd = tmp();
 		const file = fileTool();
 		const tool = wrapToolDefinition(file, () => context(cwd));
-		const query = { type: "write", path: "answer", reason: null, edits: null, fromAttachment: null, content: "42" };
+		const query = { type: "write", path: "answer", reason: null, fromAttachment: null, content: "42" };
 		const args = { reason: "Save result", queries: [query], patch: null };
 		const result = await runToolCall(
 			{ type: "toolCall", id: "strict", name: "file", arguments: args },
@@ -102,16 +119,20 @@ describe("file tool: a single flat change", () => {
 		const cwd = tmp();
 		const target = path.join(cwd, "keep.txt");
 		const tool = fileTool();
-		await call(tool, { reason: "Create fixture", type: "write", path: "keep.txt", content: "original" }, cwd);
+		await call(
+			tool,
+			{ reason: "Create fixture", queries: [{ type: "write", path: "keep.txt", content: "original" }] },
+			cwd,
+		);
 		await expect(
 			call(tool, { reason: "Apply one operation", queries: [{ path: "keep.txt", ...query }] }, cwd),
 		).rejects.toThrow(/write takes|delete takes only/i);
 		expect(fs.readFileSync(target, "utf8")).toBe("original");
 	});
 
-	it.each(["queries", "flat"])("recovers a malformed %s edit with the required edit operands", async (form) => {
+	it.each(["queries", "flat"])("recovers a malformed %s edit through the edit tool", async (form) => {
 		const cwd = tmp();
-		const tool = fileTool();
+		const { file: tool, edit } = changeTools();
 		const name = "RFC.md";
 		const file = path.join(cwd, name);
 		const before = "[a](../../../../packages/a) [b](../../../../packages/b)";
@@ -119,10 +140,13 @@ describe("file tool: a single flat change", () => {
 		const malformed = { type: "edit", path: name, content: "", fromAttachment: "", reasons: {}, editsToApply: [] };
 		const reason = "Fix both source links";
 		const args = form === "flat" ? { reason, ...malformed } : { reason, queries: [malformed] };
-		await expect(call(tool, args, cwd)).rejects.toThrow(/edits.*oldText.*newText/s);
+		await expect(call(tool, args, cwd)).rejects.toThrow(
+			/file takes no edit queries: send exact replacements with the `edit` tool/,
+		);
+		await expect(call(edit, args, cwd)).rejects.toThrow(/edits.*oldText.*newText/s);
 		expect(fs.readFileSync(file, "utf8")).toBe(before);
 		const edits = [{ oldText: "../../../../packages/", newText: "../../../packages/", replaceAll: true }];
-		const result = await call(tool, { reason, queries: [{ type: "edit", path: name, edits }] }, cwd);
+		const result = await call(edit, { reason, queries: [{ path: name, edits }] }, cwd);
 		expect(result.details.outcomes).toMatchObject([{ ok: true }]);
 		expect(fs.readFileSync(file, "utf8")).toBe("[a](../../../packages/a) [b](../../../packages/b)");
 	});
@@ -159,12 +183,17 @@ describe("file tool: a single flat change", () => {
 		expect(fs.existsSync(path.join(cwd, "c.txt"))).toBe(false);
 	});
 
-	it("keeps the call's reason on the wrapped change", () => {
-		const prepared = fileTool().prepareArguments({ reason: "r", type: "delete", path: "b.txt" }) as {
+	it("keeps the call's reason on its query", () => {
+		const prepared = fileTool().prepareArguments({
+			reason: "r",
+			mainGoal: "test goal",
+			queries: [{ type: "delete", path: "b.txt" }],
+		}) as {
 			reason: string;
 			queries: { reason: string; type: string; path: string }[];
 		};
 		expect(prepared.queries).toEqual([{ reason: "r", type: "delete", path: "b.txt" }]);
+		expect(prepared).toHaveProperty("mainGoal", "test goal");
 	});
 
 	it("still refuses what is not unambiguously one change, naming the expected shape", async () => {
@@ -281,15 +310,21 @@ it.each(Object.keys(fileRoutes) as KnownApi[])(
 		const accepts = (query: JsonObject) =>
 			validateToolArguments(
 				{ name: "file", description: "", parameters: parameters!, coerceArguments: false },
-				{ type: "toolCall", id: "c", name: "file", arguments: { reason: "Fix links", queries: [query] } },
+				{
+					type: "toolCall",
+					id: "c",
+					name: "file",
+					arguments: { reason: "Fix links", queries: [query] },
+				},
 			);
 		const edits = [{ oldText: "a", newText: "b" }];
 		const fromAttachment = "a".repeat(64);
 		// The wire schema is one flat object (strict tool calling takes no object unions): it takes every valid operation,
 		// and which operands go with which `type` is refused when the arguments are prepared, before validation.
 		const prepared = (query: JsonObject) => prepareChangeArguments({ reason: "Fix links", queries: [query] });
-		expect(() => accepts({ type: "edit", path: "r.md", edits })).not.toThrow();
-		expect(() => prepared({ type: "edit", path: "r.md", fromAttachment, edits })).toThrow(/edits.*oldText.*newText/s);
+		// Exact replacements belong to the `edit` tool: the file schema has no edit type, and preparing one names `edit`.
+		expect(() => accepts({ type: "edit", path: "r.md", edits })).toThrow(/expected one of "write", "delete"/);
+		expect(() => prepared({ type: "edit", path: "r.md", edits })).toThrow(/`edit` tool/);
 		expect(() => accepts({ type: "write", path: "r.md", fromAttachment })).not.toThrow();
 		expect(() => accepts({ type: "write", path: "r.md", content: "" })).not.toThrow();
 		expect(() => prepared({ type: "write", path: "r.md", content: "", fromAttachment })).toThrow(
@@ -297,7 +332,6 @@ it.each(Object.keys(fileRoutes) as KnownApi[])(
 		);
 		expect(() => accepts({ type: "delete", path: "r.md" })).not.toThrow();
 		const valid: JsonObject[] = [
-			{ type: "edit", path: "r.md", edits },
 			{ type: "write", path: "r.md", fromAttachment },
 			{ type: "write", path: "r.md", content: "" },
 			{ type: "delete", path: "r.md" },
@@ -310,7 +344,11 @@ describe("file tool result text", () => {
 	it("returns the written source digest without an empty diagnostics line", async () => {
 		const tool = fileTool();
 		const cwd = fs.realpathSync(tmp());
-		const result = (await call(tool, { reason: "r", type: "write", path: "a.txt", content: "x" }, cwd)) as unknown as {
+		const result = (await call(
+			tool,
+			{ reason: "r", queries: [{ type: "write", path: "a.txt", content: "x" }] },
+			cwd,
+		)) as unknown as {
 			content: { text: string }[];
 		};
 		// A written file is known whole, so the line ends with the digest a following anchored edit names.

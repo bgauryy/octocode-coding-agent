@@ -60,7 +60,7 @@ export const PROMOTE_MIN_RATE = 0.1;
 /** ...once this many sessions of its role group declared it. Below it the tool has no verdict and keeps its default. */
 export const PROMOTE_MIN_DECLARED = PROFILE_MIN_DECLARED;
 /** A tool is also promoted when refusals exceed this many per session that used it. */
-export const PROMOTE_MAX_REFUSALS_PER_USE = 1;
+const PROMOTE_MAX_REFUSALS_PER_USE = 1;
 
 /** Bumps a recorder keeps while it cannot write; the oldest go first past this. */
 const MAX_PENDING = 512;
@@ -96,7 +96,7 @@ export function usageLastUsed(file: string, group: UsageGroup, now: number = Dat
  * Whether counts promote a tool: enough declaring sessions at a high enough rate, or many refusals per using session.
  * A tool fewer than `PROMOTE_MIN_DECLARED` sessions declared is not promoted by rate: it keeps its default exposure.
  */
-export function isPromoted(counts: UsageCounts): boolean {
+function isPromoted(counts: UsageCounts): boolean {
 	if (counts.used > 0 && counts.refused / counts.used > PROMOTE_MAX_REFUSALS_PER_USE) return true;
 	return counts.declared >= PROMOTE_MIN_DECLARED && counts.used / counts.declared >= PROMOTE_MIN_RATE;
 }
@@ -110,7 +110,7 @@ export const FULL_MIN_RATE = 0.25;
 /** A demoted tool needs this many retained days of data before it is demoted the first time. */
 export const DEMOTE_MIN_DAYS = 3;
 /** A tool is declared in full only while refusals stay at or below this many per session that used it. */
-export const FULL_MAX_REFUSALS_PER_USE = 0.5;
+const FULL_MAX_REFUSALS_PER_USE = 0.5;
 
 export interface TierThresholds {
 	demoteMaxRate: number;

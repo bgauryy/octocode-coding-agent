@@ -1,5 +1,6 @@
-//! Clipboard: the OS clipboard through `arboard`, then tmux's paste buffer, then OSC 52 (written by the event loop
-//! through the output queue, so it never races a draw).
+//! Clipboard: the OS clipboard through `arboard`, then tmux's paste buffer, then OSC 52 (queued whole on the output
+//! queue, so it never splits a frame). Copies run on the `clipboard` thread (`Copier`): a slow clipboard or a stuck
+//! `tmux` never stalls the event loop, and that one thread keeps the `arboard` handle that serves X11 and Wayland.
 //!
 //! Source of truth: `utils/clipboard.ts`. The native clipboard
 //! comes first and must report success. Inside tmux, `tmux load-buffer -w -` comes next: tmux keeps the text and sends
@@ -11,6 +12,43 @@
 use std::time::Duration;
 
 use crate::protocol::{MultiplexerFacts, MultiplexerKind};
+
+/// A copy waiting for the clipboard thread.
+struct Job {
+    text: String,
+    route: Route,
+}
+
+/// The clipboard thread's handle: `copy` returns at once, the thread copies in order and reports each result to
+/// `done`. Dropping the handle ends the thread after the copy in hand.
+pub struct Copier {
+    tx: std::sync::mpsc::Sender<Job>,
+}
+
+impl Copier {
+    /// Starts the thread with `copy` doing each copy.
+    pub fn spawn(
+        mut copy: impl FnMut(&str, Route) -> Result<(), String> + Send + 'static,
+        done: impl Fn(Result<(), String>) + Send + 'static,
+    ) -> std::io::Result<Self> {
+        let (tx, rx) = std::sync::mpsc::channel::<Job>();
+        std::thread::Builder::new()
+            .name("clipboard".to_string())
+            .spawn(move || {
+                while let Ok(job) = rx.recv() {
+                    done(copy(&job.text, job.route));
+                }
+            })?;
+        Ok(Self { tx })
+    }
+
+    /// Queues `text` for the clipboard; a thread that is gone reports the copy as failed through `Err`.
+    pub fn copy(&self, text: String, route: Route) -> Result<(), String> {
+        self.tx
+            .send(Job { text, route })
+            .map_err(|_| "Copy failed: clipboard thread stopped".to_string())
+    }
+}
 
 /// The longest OSC 52 payload: 100,000 base64 characters, the terminals' common transfer limit.
 pub const MAX_OSC52_ENCODED: usize = 100_000;
@@ -230,6 +268,37 @@ pub fn base64_encode(input: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_slow_copy_runs_off_the_caller_and_reports_in_order() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let copier = Copier::spawn(
+            |text, route| {
+                // A clipboard as slow as a stuck `tmux load-buffer` near its timeout.
+                std::thread::sleep(Duration::from_millis(300));
+                if route == Route::Screen {
+                    Err(format!("no {text}"))
+                } else {
+                    Ok(())
+                }
+            },
+            move |result| {
+                let _ = tx.send(result);
+            },
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+        let started = std::time::Instant::now();
+        assert!(copier.copy("one".to_string(), Route::Direct).is_ok());
+        assert!(copier.copy("two".to_string(), Route::Screen).is_ok());
+        assert!(
+            started.elapsed() < Duration::from_millis(100),
+            "queuing copies does not wait for the clipboard: {:?}",
+            started.elapsed()
+        );
+        let wait = Duration::from_secs(5);
+        assert_eq!(rx.recv_timeout(wait), Ok(Ok(())));
+        assert_eq!(rx.recv_timeout(wait), Ok(Err("no two".to_string())));
+    }
 
     #[test]
     fn encodes_base64_for_osc52() {

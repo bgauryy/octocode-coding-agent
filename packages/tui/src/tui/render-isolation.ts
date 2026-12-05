@@ -2,8 +2,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { stripTerminalSequences } from "../utils/ansi-codes.ts";
-import { stripControlCharacters } from "../utils/chars.ts";
-import { truncateToWidth } from "../utils/truncate.ts";
+import { stripControlCharacters, truncateToWidth } from "@octocodeai/octocode-common/terminal-width";
 import type { Component } from "./component.ts";
 
 /** Receives a component's render error; called once per distinct failure until the component renders again. */

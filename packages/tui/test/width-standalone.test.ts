@@ -2,7 +2,12 @@ import assert from "node:assert";
 import { execFileSync } from "node:child_process";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { clearWidthCache, graphemeSegments, graphemeWidth, visibleWidth } from "../src/utils/width.ts";
+import {
+	clearWidthCache,
+	graphemeSegments,
+	graphemeWidth,
+	visibleWidth,
+} from "@octocodeai/octocode-common/terminal-width";
 
 /** What measuring by segmenting everything gives: the reference the fast paths must match. */
 const reference = new Intl.Segmenter(undefined, { granularity: "grapheme" });
@@ -40,7 +45,7 @@ describe("standalone characters below U+3000", () => {
 
 describe("segmenters", () => {
 	it("are made on first use, and standalone text needs none", () => {
-		const width = fileURLToPath(new URL("../src/utils/width.ts", import.meta.url));
+		const width = fileURLToPath(new URL("../../common/src/terminal-width/visible-width.ts", import.meta.url));
 		const script = `
 			let made = 0;
 			const Real = Intl.Segmenter;

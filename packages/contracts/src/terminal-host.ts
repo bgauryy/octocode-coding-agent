@@ -1,5 +1,4 @@
 import { Type, type Static } from "typebox";
-import { ActivitySchema } from "./activity-light.ts";
 import { ApplicationProviderKindSchema } from "./application-model.ts";
 import { StringEnum } from "./schema.ts";
 import {
@@ -111,6 +110,12 @@ export const TerminalHostThemeSchema = Type.Object(
 		dim: Type.Optional(tokenNames),
 		/** Tokens that follow the terminal's own foreground or background (a theme value of `""`). */
 		defaults: Type.Optional(tokenNames),
+		/**
+		 * Tokens whose theme value is a palette index (0-255), as the theme wrote it. `colors` still holds the index's
+		 * xterm colour for a client that ignores this; a client that reads it draws the index, so the terminal's own
+		 * palette picks the colour, and never blends it.
+		 */
+		indexed: Type.Optional(Type.Record(Type.String(), Type.Integer({ minimum: 0, maximum: 255 }))),
 		/** What the host knows of the terminal: its light or dark report, or its `COLORFGBG` reading. */
 		terminal: Type.Optional(Type.Object({ appearance: AppearanceSchema }, closed)),
 	},
@@ -185,11 +190,30 @@ export type TerminalHostMeta = Static<typeof TerminalHostMetaSchema>;
 
 /** `ChipParts`: the permission chip. */
 const PermissionChipSchema = Type.Object(
-	{ icon: Type.String(), mode: TerminalPermissionModeSchema, counters: Type.String(), key: Type.String() },
+	{
+		icon: Type.String(),
+		mode: TerminalPermissionModeSchema,
+		counters: Type.String(),
+		key: Type.String(),
+		/** The narrow form of the mode (`CHIPS[mode].short`), added by the host. */
+		short: Type.Optional(Type.String()),
+		/** The mode's theme colour (`CHIPS[mode].color`), added by the host. */
+		tone: Type.Optional(StringEnum(["accent", "muted", "warning"] as const)),
+	},
 	closed,
 );
 
-/** `FooterState` (`octocode/ui/footer/state.ts`) serialized: `reported` (a set) becomes an array. */
+/** One styled run of the footer's `Σ` total, composed by the host. */
+const SigmaRunSchema = Type.Object(
+	{ text: Type.String(), tone: StringEnum(["text", "warning", "muted", "dim"] as const) },
+	closed,
+);
+
+/**
+ * `FooterState` (`octocode/ui/footer/state.ts`) serialized: `reported` (a set) becomes an array. The folder, home and
+ * session name live in `host.meta` only; the activity light and the busy flag are the client's, derived from the
+ * application stream.
+ */
 export const TerminalFooterStateSchema = Type.Object(
 	{
 		githubToken: Type.Optional(Type.Boolean()),
@@ -217,6 +241,12 @@ export const TerminalFooterStateSchema = Type.Object(
 			},
 			closed,
 		),
+		/** Where the context gauge turns red, as a percent of the window; absent without `context`. Added by the host. */
+		contextAlarmAt: Type.Optional(Type.Number()),
+		/** The session's cached share of the prompt, in whole percent; absent until a cache read. Added by the host. */
+		cachedPercent: Type.Optional(Type.Number()),
+		/** The `Σ` total as styled runs; absent when nothing was spent. Added by the host. */
+		sigma: Type.Optional(Type.Array(SigmaRunSchema)),
 		planBilled: Type.Optional(Type.Object({ replies: u64(), cost: Type.Number() }, closed)),
 		reported: Type.Optional(Type.Array(Type.String())),
 		/** `LiveAgent`s: this session's live descendants. */
@@ -240,14 +270,7 @@ export const TerminalFooterStateSchema = Type.Object(
 				closed,
 			),
 		),
-		running: Type.Optional(Type.Boolean()),
-		activity: Type.Optional(ActivitySchema),
-		/** When `activity` last changed state (ms since the epoch), for a done light's settle. */
-		activitySince: Type.Optional(Type.Number({ minimum: 0 })),
 		compactions: Type.Optional(u32()),
-		cwd: Type.String(),
-		home: Type.Optional(Type.String()),
-		sessionName: Type.Optional(Type.String()),
 		chip: Type.Optional(PermissionChipSchema),
 	},
 	closed,
@@ -323,6 +346,12 @@ export const TerminalHostQueueSchema = frame("host.queue", {
 	items: Type.Array(TerminalQueueItemSchema),
 	compacting: Type.Boolean(),
 });
+
+/**
+ * A liveness beat, sent about once a second while a run is active. It passes through the host's event loop like every
+ * frame, so the client that hears nothing for a while knows the host is busy, not that the client froze.
+ */
+export const TerminalHostTickSchema = frame("host.tick", {});
 
 /** A notification escape built by `registerNotify` (OSC 9, 777 or 99, or BEL, maybe inside a tmux passthrough). */
 export const TerminalNotifySchema = frame("notify", { sequence: Type.String({ minLength: 1 }) });

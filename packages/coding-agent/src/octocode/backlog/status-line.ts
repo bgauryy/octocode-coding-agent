@@ -10,6 +10,15 @@ export const BACKLOG_LINE_TYPE = "octocode-backlog-line";
 
 const TITLE_MAX = 60;
 
+/** `text` within `max` characters, cut after a whole word with an ellipsis. */
+function cutTitle(text: string, max: number): string {
+	if (text.length <= max) return text;
+	const head = cutText(text, max - 1, { chars: true });
+	// The cut fell on a word edge when the next character is a space; otherwise drop the word it split.
+	const whole = text[head.length] === " " ? head : head.slice(0, Math.max(head.lastIndexOf(" "), 0));
+	return `${(whole || head).trimEnd()}…`;
+}
+
 /** What moved the item, in a few words; undefined for a change that is not a state change (notes, steps, paths, new items). */
 function movement(change: BacklogChange): string | undefined {
 	switch (change.kind) {
@@ -40,9 +49,7 @@ const writer = (change: BacklogChange, own: boolean): string | undefined =>
 export function statusLine(change: BacklogChange, own: boolean): string | undefined {
 	const moved = movement(change);
 	if (!moved) return undefined;
-	const title = change.title
-		? cutText(change.title.replace(/\s+/g, " ").trim(), TITLE_MAX, { chars: true })
-		: undefined;
+	const title = change.title ? cutTitle(change.title.replace(/\s+/g, " ").trim(), TITLE_MAX) : undefined;
 	return [`Backlog ${change.ref} ${moved}`, title, writer(change, own)].filter(Boolean).join(" · ");
 }
 

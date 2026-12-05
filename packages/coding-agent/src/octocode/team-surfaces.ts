@@ -7,6 +7,7 @@ import type { ExternalAgents } from "./external/manager.ts";
 import type { messagePolicy } from "./message-policy.ts";
 import type { Permission } from "./permission/ask.ts";
 import { parsedShell, reservationTargets, shellMutation, shellParserReady } from "./permission/shell/mutation.ts";
+import { withoutHeredocBodies } from "./permission/shell/glob-source.ts";
 import { readOnlyCommand } from "./permission/shell/read-only.ts";
 import { describeWorktrees } from "./worktrees/summary.ts";
 import type { registerPlanning } from "./plan/register.ts";
@@ -52,6 +53,7 @@ export function collaborationPorts() {
 		shellWrites: (command: string) => shellParserReady().then(() => reservationTargets(command)),
 		shellReadOnly: readOnlyCommand,
 		shellCommands: parsedShell,
+		shellGlobSource: withoutHeredocBodies,
 		shellChanges: async (command: string) => {
 			await shellParserReady();
 			return shellMutation(command).writes;

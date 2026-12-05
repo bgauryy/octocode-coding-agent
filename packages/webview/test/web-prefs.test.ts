@@ -32,6 +32,23 @@ it("reads remembered workspaces, and none from a host that keeps none", async ()
 	expect((await readWebPrefs("token")).workspaces).toEqual({ recent: [], pinned: [] });
 });
 
+it("cancels a preference read when its workspace load is superseded", async () => {
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(
+			(_url: string, options: RequestInit) =>
+				new Promise<Response>((_resolve, reject) => {
+					options.signal?.addEventListener("abort", () => reject(options.signal?.reason), { once: true });
+				}),
+		),
+	);
+	const controller = new AbortController();
+	const pending = readWebPrefs("token", controller.signal);
+	const reason = new Error("Workspace changed");
+	controller.abort(reason);
+	await expect(pending).rejects.toBe(reason);
+});
+
 it("puts a switched-to workspace first in recent, once, keeping at most 8", () => {
 	const start: WebWorkspacesPrefs = { recent: ids(8), pinned: ["p"] };
 	expect(withRecent(start, "ws-3")).toEqual({ recent: ["ws-3", ...ids(3), ...ids(4, 4)], pinned: ["p"] });

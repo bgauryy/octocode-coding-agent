@@ -135,11 +135,12 @@ export function itemLink(
 		async claim(signal) {
 			if (!checked.claimable || claimed) return;
 			// Checked again: the item may have changed since the first look (another session may hold it now).
+			// `claimed` records only a claim this call made: a stop never returns one it did not.
 			await backlog.store.transactionWhenReady(() => {
 				const now = checkDelegable(backlog, itemRef);
 				if (now.claimable) claimDelegated(backlog, now.item);
+				claimed = now.claimable;
 			}, signal);
-			claimed = true;
 			await recordBaseline(ctx.cwd, itemRef);
 		},
 		async attach(outcome, agent, ref, patch, lingers = false, stopped = false) {

@@ -2,6 +2,7 @@ import { DeliveryReceipts } from "./delivery-receipts.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import type { FeatureSetup } from "../../core/features/index.ts";
 import { recordProblem } from "../../core/diagnostics-log.ts";
+import { sessionPhaseOf } from "../shared/session-phase.ts";
 import { LiveLoop } from "../events/loop/live.ts";
 import type { EventStore } from "../events/loop/store.ts";
 import type { GateRoute, Held, WakeGate } from "./gate.ts";
@@ -79,6 +80,21 @@ export function installLive(api: FeatureSetup, gate: WakeGate, options: LiveHost
 				interrupt: () => ctx.abort("peer"),
 			});
 			live = loop;
+			// A question to the user holds every wake: one delivered meanwhile would land between the question and its answer.
+			const phase = sessionPhaseOf(api);
+			let release: (() => void) | undefined;
+			const follow = () => {
+				// A replaced or ended loop is not held: it drains what it has, and the subscription ends with it.
+				if (live !== loop) return stopFollowing();
+				const asking = phase.factsNow().dialog !== undefined;
+				if (asking && !release) release = loop.hold();
+				else if (!asking && release) {
+					release();
+					release = undefined;
+				}
+			};
+			const stopFollowing = phase.subscribe(follow);
+			follow();
 			const route: GateRoute = ({ events, sources, priority, held }) => {
 				const result = loop.take({
 					event: events[0],

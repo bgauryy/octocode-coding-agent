@@ -298,7 +298,8 @@ describe("with Octocode MCP (default)", () => {
 		expect(turn.tools).not.toContain("read");
 		expect(turn.tools).toContain(RESEARCH.reader);
 		for (const name of RESEARCH.search) expect(turn.tools).toContain(name);
-		for (const name of ["edit", "write"]) expect(turn.tools).not.toContain(name);
+		expect(turn.tools).toContain("edit");
+		expect(turn.tools).not.toContain("write");
 		expect(turn.systemPrompt).toContain("<work>");
 		// Where the transport cannot add tools in place, every tool the server lists is declared from the first request
 		// (on-demand tools fall back to deferred): the server declares more than the reader and search roles.
@@ -387,20 +388,24 @@ describe("with Octocode MCP (default)", () => {
 		);
 	});
 
-	it("reads through localFetch, then edits, writes and deletes with batched file calls", async () => {
+	it("reads through localFetch, then edits, writes and deletes with batched native calls", async () => {
 		const appPath = path.join(s.cwd, "app.ts");
 		const turns = await s.run("fix the answer", [
 			calls(fauxToolCall(RESEARCH.reader, { queries: [{ path: appPath }] })),
 			calls(
-				nativeCall("file", {
-					reason: "Fix the answer and add notes",
+				nativeCall("edit", {
+					reason: "Fix the answer",
 					queries: [
 						{
 							reason: "answer is off by one",
-							type: "edit",
 							path: "app.ts",
 							edits: [{ oldText: "41", newText: "42" }],
 						},
+					],
+				}),
+				nativeCall("file", {
+					reason: "Add notes",
+					queries: [
 						{ reason: "document the constant", type: "write", path: "NOTES.md", content: "# Notes\n" },
 						{ reason: "replace a whole file", type: "write", path: "unread.txt", content: "replaced" },
 					],
@@ -416,15 +421,16 @@ describe("with Octocode MCP (default)", () => {
 		]);
 		const [afterRead, afterBatch, afterDelete] = turns.slice(-3);
 		expect(afterRead.lastResults[0].text).toContain("export const answer = 41");
-		const batch = afterBatch.lastResults[0];
-		// One of three queries is refused below, so the batch reads as a failure and names how many failed.
+		expect(afterBatch.lastResults[0]).toMatchObject({ toolName: "edit", isError: false });
+		expect(afterBatch.lastResults[0].text).toMatch(/OK edit app\.ts/);
+		const batch = afterBatch.lastResults[1];
+		// The unread write is refused; the other write and the preceding edit still apply.
 		expect(batch.isError).toBe(true);
-		expect(batch.text).toMatch(/^1 of 3 failed/);
-		expect(batch.text).toMatch(/1\. OK edit app\.ts/);
-		expect(batch.text).toMatch(/2\. OK write NOTES\.md/);
+		expect(batch.text).toMatch(/^1 of 2 failed/);
+		expect(batch.text).toMatch(/1\. OK write NOTES\.md/);
 		// An existing file never read in this session is refused; the rest of the batch still applies.
 		expect(batch.text).toMatch(
-			/3\. FAILED write unread\.txt: unread\.txt already exists and was not read in this session/,
+			/2\. FAILED write unread\.txt: unread\.txt already exists and was not read in this session/,
 		);
 		expect(afterDelete.lastResults[0].text).toMatch(/OK delete NOTES\.md/);
 		expect(fs.readFileSync(appPath, "utf8")).toBe("export const answer = 42;\n");
@@ -439,9 +445,9 @@ describe("with Octocode MCP (default)", () => {
 				fs.writeFileSync(appPath, "export const answer = 7;\n"); // someone else edits the file
 				return fauxAssistantMessage(
 					[
-						nativeCall("file", {
+						nativeCall("edit", {
 							reason: "Bump the answer",
-							queries: [{ reason: "bump", type: "edit", path: "app.ts", edits: [{ oldText: "42", newText: "43" }] }],
+							queries: [{ reason: "bump", path: "app.ts", edits: [{ oldText: "42", newText: "43" }] }],
 						}),
 					],
 					{ stopReason: "toolUse" },
@@ -460,12 +466,11 @@ describe("with Octocode MCP (default)", () => {
 		const turns = await s.run("read then edit", [
 			calls(fauxToolCall(RESEARCH.reader, { queries: [{ path: seen }] })),
 			calls(
-				nativeCall("file", {
+				nativeCall("edit", {
 					reason: "Bump the seen value",
 					queries: [
 						{
 							reason: "bump",
-							type: "edit",
 							path: "seen.ts",
 							edits: [{ oldText: "seen = 1", newText: "seen = 2" }],
 						},
@@ -487,7 +492,12 @@ describe("with Octocode MCP (default)", () => {
 		fs.writeFileSync(whole, "export const relative = 1;\n");
 		fs.writeFileSync(ranged, "one\ntwo\nthree\nfour\n");
 		const change = (query: Record<string, unknown>) =>
-			calls(nativeCall("file", { reason: "Change a read file", queries: [{ reason: "change", ...query }] }));
+			calls(
+				nativeCall(query.type === "edit" ? "edit" : "file", {
+					reason: "Change a read file",
+					queries: [{ reason: "change", ...query }],
+				}),
+			);
 		const turns = await s.run("read relative paths then change them", [
 			calls(
 				fauxToolCall(RESEARCH.reader, {
@@ -1060,12 +1070,11 @@ describe("a subagent session with MCP enabled", () => {
 		const turns = await s.run("read then edit", [
 			calls(fauxToolCall(RESEARCH.reader, { queries: [{ path: "child.ts" }] })),
 			calls(
-				nativeCall("file", {
+				nativeCall("edit", {
 					reason: "Bump the child value",
 					queries: [
 						{
 							reason: "bump",
-							type: "edit",
 							path: "child.ts",
 							edits: [{ oldText: "child = 1", newText: "child = 2" }],
 						},

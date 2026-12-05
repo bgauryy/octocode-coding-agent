@@ -5,6 +5,7 @@
  * cannot widen it.
  */
 
+import { displayOf } from "@octocodeai/octocode-common/text";
 import { redactData } from "@octocodeai/octocode-common/sanitize";
 import { TERMINAL_RPC_COMMANDS, type TerminalRpcCommand } from "@octocodeai/octocode-contracts";
 import { isRecord } from "@octocodeai/octocode-contracts/guards";
@@ -55,12 +56,34 @@ export async function runRpc(
 	return SESSION_CONTENT.has(command.type) ? redactData(shaped) : shaped;
 }
 
+/** A typed line carries the event loop's `[src …]` header, which the model reads and a person does not: the tree shows the body. */
+function shownEntry(node: Record<string, unknown>): Record<string, unknown> {
+	const { entry } = node;
+	if (!isRecord(entry)) return node;
+	const shown = shownMessage(entry);
+	return shown === entry ? node : { ...node, entry: shown };
+}
+
+function shownMessage(node: Record<string, unknown>): Record<string, unknown> {
+	const message = node.message;
+	if (node.type !== "message" || !isRecord(message) || message.role !== "user") return node;
+	const { content } = message;
+	if (typeof content === "string") return { ...node, message: { ...message, content: displayOf(content).body } };
+	if (!Array.isArray(content)) return node;
+	const blocks = content.map((block) =>
+		isRecord(block) && block.type === "text" && typeof block.text === "string"
+			? { ...block, text: displayOf(block.text).body }
+			: block,
+	);
+	return { ...node, message: { ...message, content: blocks } };
+}
+
 /**
  * `get_tree` as the client takes it (`TerminalTreeDataSchema`): `{nodes, leafId}`, every node without its `children` and with the index of its
  * `parent` in `nodes` (`null` for a root), in preorder. RPC nests each entry inside its parent, so a long session is a
  * chain as deep as it has entries: deeper than a JSON reader (the client's stops at 128 levels) or `redactData` goes.
  */
-function flatTree(data: unknown): unknown {
+export function flatTree(data: unknown): unknown {
 	if (!isRecord(data) || !Array.isArray(data.tree)) return data;
 	const { tree, ...rest } = data;
 	const nodes: Array<Record<string, unknown>> = [];
@@ -68,7 +91,7 @@ function flatTree(data: unknown): unknown {
 	for (let next = stack.pop(); next; next = stack.pop()) {
 		if (!isRecord(next.node)) continue;
 		const { children, ...node } = next.node;
-		const index = nodes.push({ ...node, parent: next.parent }) - 1;
+		const index = nodes.push({ ...shownEntry(node), parent: next.parent }) - 1;
 		if (Array.isArray(children))
 			for (let child = children.length - 1; child >= 0; child--) stack.push({ node: children[child], parent: index });
 	}

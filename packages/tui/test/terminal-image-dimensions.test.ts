@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { getGifDimensions, getPngDimensions, getWebpDimensions } from "../src/terminal-image/dimensions.ts";
+import {
+	getGifDimensions,
+	getPngDimensions,
+	getWebpDimensions,
+} from "@octocodeai/octocode-common/terminal-capabilities";
 
 describe("image header dimensions", () => {
 	it("reads fixed headers from large base64 images", () => {

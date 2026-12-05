@@ -5,7 +5,7 @@ import type { ToolCallEvent } from "../../src/core/features/index.ts";
 import { Permission } from "../../src/octocode/permission/ask.ts";
 import { permissionGate } from "../../src/octocode/permission/gate.ts";
 import { browserMcpUrls } from "@octocodeai/octocode-common/browser-mcp";
-import { browserMcpEscalations } from "../../src/octocode/permission/browser-mcp-escalations.ts";
+import { browserFindings } from "../../src/octocode/permission/browser-escalation.ts";
 import {
 	PERMISSION_ENV,
 	PERMISSION_GRANTS_ENV,
@@ -147,8 +147,11 @@ const GAPS = {
 
 describe("browser MCP calls that leave the isolated browser", () => {
 	it("finds attach, another program, cookie and download CDP, page scripts and uploads wherever the package reads them", () => {
+		// Uploads are listed only from outside the workspace, resolved; `b` is inside this checkout.
 		const found = (tool: string, input: Record<string, unknown>) =>
-			browserMcpEscalations(browserTool(tool), input).map(({ kind, path }) => `${kind}${path ? `:${path}` : ""}`);
+			browserFindings(browserTool(tool), input, process.cwd()).map(
+				({ kind, subject }) => `${kind}${kind === "upload" ? `:${subject}` : ""}`,
+			);
 		expect(found("open", { attach: true, port: 9222, acknowledge: true })).toEqual(["control"]);
 		expect(found("open", { launch: { chromePath: "/x", windowSize: "800x600" } })).toEqual(["control"]);
 		expect(found("open", { headless: true, port: 9333, launch: { windowSize: "800x600" } })).toEqual([]);
@@ -169,13 +172,12 @@ describe("browser MCP calls that leave the isolated browser", () => {
 		expect(found("cdp", { method: "DOM.setFileInputFiles", params: { files: ["/a", "b"] } })).toEqual([
 			"cookies",
 			"upload:/a",
-			"upload:b",
 		]);
 		expect(found("run", { plan: { steps: [{ op: "act", action: "upload", value: "/a | /b" }] } })).toEqual([
 			"upload:/a",
 			"upload:/b",
 		]);
-		expect(browserMcpEscalations("mcp__other__open", { launch: { chromePath: "/x" } })).toEqual([]);
+		expect(browserFindings("mcp__other__open", { launch: { chromePath: "/x" } }, process.cwd())).toEqual([]);
 	});
 
 	it("asks in workspace mode for each gap, with the existing classes, and lets workspace uploads run", async () => {

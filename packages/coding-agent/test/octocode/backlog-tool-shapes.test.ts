@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { validateToolArguments } from "@octocodeai/octocode-ai";
+import { Value } from "typebox/value";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { closeSharedAgentDb } from "../../../db/src/api.ts";
 import { registerBacklog } from "../../src/octocode/backlog/index.ts";
@@ -372,35 +373,21 @@ describe("a call in the shape backlog had before backlogPlan", () => {
 		return { tool, text, call };
 	}
 
-	it("is refused with one sentence naming the tool and op to use, never a schema error", async () => {
+	it("fails validation: the operations that moved to backlogPlan are not backlog's", async () => {
 		const { call, text } = await former();
-		await expect(call({ op: "list", states: ["todo"], tags: ["x"], limit: 5 })).rejects.toThrow(
-			'backlog no longer lists items: call backlogPlan with op "list".',
-		);
-		await expect(call({ op: "add", title: "t", goal: "g", why: "w", priority: "p1", paths: ["a"] })).rejects.toThrow(
-			'backlog no longer adds items: call backlogPlan with op "add".',
-		);
-		await expect(call({ op: "add", why: "w", items: [{ title: "t", goal: "g" }] })).rejects.toThrow(
-			'backlog no longer adds items: call backlogPlan with op "add".',
-		);
 		const completion = { summary: "s", verification: "ran it" };
-		for (const [fields, op] of [
-			[{ state: "ongoing", why: "w", goal: "g" }, "claim"],
-			[{ state: "done", completion }, "done"],
-			[{ close: { kind: "obsolete", text: "gone" } }, "close"],
-			[{ note: "progress" }, "note"],
-		] as const)
-			await expect(call({ op: "update", id: "B1", ...fields })).rejects.toThrow(
-				`backlog has no op "update": use op "${op}".`,
-			);
-		for (const fields of [
-			{ id: "B1", title: "renamed", paths: ["a"] },
-			{ id: "B1", state: "todo" },
-			{ updates: [{ id: "B1", priority: "p0" }] },
+		for (const params of [
+			{ op: "list", states: ["todo"], tags: ["x"], limit: 5 },
+			{ op: "add", title: "t", goal: "g", why: "w", priority: "p1", paths: ["a"] },
+			{ op: "add", why: "w", items: [{ title: "t", goal: "g" }] },
+			{ op: "update", id: "B1", state: "ongoing", why: "w", goal: "g" },
+			{ op: "update", id: "B1", state: "done", completion },
+			{ op: "update", id: "B1", close: { kind: "obsolete", text: "gone" } },
+			{ op: "update", id: "B1", note: "progress" },
+			{ op: "update", id: "B1", title: "renamed", paths: ["a"] },
+			{ op: "update", updates: [{ id: "B1", priority: "p0" }] },
 		])
-			await expect(call({ op: "update", ...fields })).rejects.toThrow(
-				'backlog has no op "update": call backlogPlan with op "edit".',
-			);
+			await expect(call(params), JSON.stringify(params)).rejects.toThrow(/validation|\bop\b/i);
 		// Nothing was written by any of them.
 		expect(await text({ op: "list", states: ["backlog", "todo", "ongoing", "done", "closed"] })).toBe(
 			"B3 [todo p2] third\nB2 [todo p2] second\nB1 [todo p2] first",
@@ -458,20 +445,37 @@ describe("a call in the shape backlog had before backlogPlan", () => {
 	});
 });
 
-describe("the declarations stay short and the rest stays accepted", () => {
-	it("declares no version on backlog, and still checks one a call sends", async () => {
+describe("the declarations support history reads and versioned writes", () => {
+	it.each([false, true])(
+		"the returned history continuation is declared for both roles (changes=%s)",
+		async (changes) => {
+			const { text, tool } = await setup();
+			for (let index = 0; index < 5; index++) await text({ op: "note", id: "B1", note: `progress-${index}` });
+			const first = await text({ op: "get", id: "B1", changes });
+			const next = JSON.parse(first.match(/Next: backlog (.+)/)![1]);
+			const fake = fakeHost();
+			registerBacklog(fake.api, { commands: new Subcommands(), isSubagent: true });
+			for (const declared of [tool, fake.tools.get("backlog")])
+				expect(Value.Check(declared.parameters, next)).toBe(true);
+			const rest = await text(next);
+			expect(rest).toContain("progress-0");
+			expect(rest).not.toContain("Next: backlog");
+		},
+	);
+
+	it("declares a version and refuses a write based on an older item", async () => {
 		const { text, tool } = await setup();
-		expect(Object.keys(tool.parameters.properties)).not.toContain("version");
+		expect(Value.Check(tool.parameters, { op: "claim", id: "B1", version: 1 })).toBe(true);
 		await expect(text({ op: "claim", id: "B1", goal: "first done", version: 9 })).rejects.toThrow(/version/);
 		await text({ op: "claim", id: "B1", goal: "first done", version: 1 });
 	});
 
-	it("declares only get, note and step, with id and note, to a child, and still names the coordinator on other ops", async () => {
+	it("declares only get, note and step to a child, and still names the coordinator on other ops", async () => {
 		const fake = fakeHost();
 		registerBacklog(fake.api, { commands: new Subcommands(), isSubagent: true });
 		const child = fake.tools.get("backlog");
 		const properties = child.parameters.properties as Record<string, { enum?: string[] }>;
-		expect(Object.keys(properties)).toEqual(["op", "id", "note"]);
+		expect(Object.keys(properties)).toEqual(["op", "id", "note", "limit", "offset", "changes", "version"]);
 		expect(properties.op.enum).toEqual(["get", "note", "step"]);
 		const args = validateToolArguments(child, {
 			type: "toolCall",

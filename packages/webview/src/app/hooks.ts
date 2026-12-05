@@ -118,13 +118,13 @@ function focusable(container: HTMLElement): HTMLElement[] {
 
 /** Open modals, innermost last: only the innermost one handles Escape and Tab. */
 interface ModalEntry {
-	token: symbol;
-	opener: HTMLElement | null;
-	fallback: HTMLElement | null;
+	openers: HTMLElement[];
 	container: RefObject<HTMLElement | null>;
 	wasInert: boolean;
 }
 const modals: ModalEntry[] = [];
+// A replacement dialog may mount in the same commit that removed its predecessor.
+let closing: ModalEntry | undefined;
 function updateModalLayers(): void {
 	for (const [index, modal] of modals.entries()) {
 		modal.container.current?.toggleAttribute("inert", modal.wasInert || index !== modals.length - 1);
@@ -138,12 +138,17 @@ export function hasOpenModal(): boolean {
 /** Return focus from a closed modal to its opener, else to the next modal down; read once that modal is interactive. */
 function restoreFocus(removed: ModalEntry): void {
 	const activeDialog = modals.at(-1)?.container.current;
-	if (activeDialog && document.activeElement && activeDialog.contains(document.activeElement)) return;
-	const available = (element: HTMLElement | null) =>
-		element?.isConnected && !element.closest("[inert]") && (!activeDialog || activeDialog.contains(element));
-	const target = [removed.opener, removed.fallback].find(available);
-	if (target) target.focus({ preventScroll: true });
-	else activeDialog?.focus({ preventScroll: true });
+	const active = document.activeElement;
+	if (active && active !== document.body && (!activeDialog || activeDialog.contains(active))) return;
+	for (const opener of removed.openers) {
+		if (!opener.isConnected || opener.closest("[inert], [hidden]")) continue;
+		if (activeDialog && !activeDialog.contains(opener)) continue;
+		// Opening a dialog from a disclosure moves focus out of the disclosure and may collapse it.
+		const target = opener.closest("details:not([open])")?.querySelector("summary") ?? opener;
+		target.focus({ preventScroll: true });
+		if (document.activeElement === target) return;
+	}
+	activeDialog?.focus({ preventScroll: true });
 }
 
 /**
@@ -159,22 +164,24 @@ export function useModal(
 	const close = useEffectEvent(onClose);
 	const focusInitial = useEffectEvent(() => (initialFocus?.() ?? container.current)?.focus({ preventScroll: true }));
 	useLayoutEffect(() => {
-		const token = Symbol("modal");
 		const element = container.current;
-		const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		const opener = document.activeElement;
+		const inherited = (closing ?? modals.at(-1))?.openers ?? [];
+		const openers = inherited.filter((target) => target.isConnected && target !== opener);
+		if (opener instanceof HTMLElement && opener !== document.body) openers.unshift(opener);
 		if (!modals.length) originalOverflow = document.body.style.overflow;
-		modals.push({
-			token,
-			opener,
-			fallback: null,
+		const entry: ModalEntry = {
+			openers,
 			container,
 			wasInert: element?.hasAttribute("inert") ?? false,
-		});
+		};
+		closing = undefined;
+		modals.push(entry);
 		updateModalLayers();
 		document.body.style.overflow = "hidden";
 		function onKeyDown(event: KeyboardEvent) {
 			const root = container.current;
-			if (!root || modals.at(-1)?.token !== token || event.defaultPrevented || event.isComposing) return;
+			if (!root || modals.at(-1) !== entry || event.defaultPrevented || event.isComposing) return;
 			if (event.key === "Escape") {
 				event.preventDefault();
 				close();
@@ -201,20 +208,24 @@ export function useModal(
 		document.addEventListener("keydown", onKeyDown);
 		return () => {
 			document.removeEventListener("keydown", onKeyDown);
-			const index = modals.findIndex((modal) => modal.token === token);
+			const index = modals.indexOf(entry);
 			if (index < 0) return;
 			const top = index === modals.length - 1;
 			const [removed] = modals.splice(index, 1);
 			element?.toggleAttribute("inert", removed.wasInert);
 			updateModalLayers();
-			if (modals[index]) modals[index].fallback = removed.opener?.isConnected ? removed.opener : removed.fallback;
 			if (!modals.length) {
 				document.body.style.overflow = originalOverflow ?? "";
 				originalOverflow = undefined;
 			}
 			if (!top) return;
 			// React removes the background's inert attribute later in the same commit; restore focus afterward.
-			queueMicrotask(() => restoreFocus(removed));
+			closing = removed;
+			queueMicrotask(() => {
+				if (closing !== removed) return;
+				closing = undefined;
+				restoreFocus(removed);
+			});
 		};
 	}, [container]);
 	useLayoutEffect(() => {
@@ -234,6 +245,8 @@ export function useElapsed(since: number, active: boolean): number {
 }
 
 const BOTTOM_SLACK = 32;
+const jumpBehavior = (): ScrollBehavior =>
+	window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
 /**
  * Keep a scrolling log pinned to its newest line while the reader is at the bottom; scrolling up releases it, and
  * `jump` returns to the end. `content` is whatever changes when new lines arrive.
@@ -268,7 +281,7 @@ export function useStickToBottom<T extends HTMLElement>(content: unknown) {
 		if (!element) return;
 		pinned.current = true;
 		setAtBottom(true);
-		element.scrollTo({ top: element.scrollHeight, behavior: "smooth" });
+		element.scrollTo({ top: element.scrollHeight, behavior: jumpBehavior() });
 	}, [element]);
 	return { ref, atBottom, jump };
 }
@@ -310,7 +323,7 @@ export function useFollowLatest(content: unknown, latest: string | undefined, co
 	const jump = useCallback(() => {
 		pinned.current = true;
 		setUnseen(0);
-		toPageEnd("smooth");
+		toPageEnd(jumpBehavior());
 	}, []);
 	return { unseen, jump };
 }

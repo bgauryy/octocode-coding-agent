@@ -1,3 +1,4 @@
+import { MOUSE_USAGE } from "../../../core/session-ops/outcomes.ts";
 import { TuiAltScreen } from "@octocodeai/octocode-tui";
 
 /**
@@ -6,7 +7,7 @@ import { TuiAltScreen } from "@octocodeai/octocode-tui";
  */
 export function mouseCommand(host: { readonly ui: unknown; showWarning(message: string): void }, args: string): void {
 	if (args !== "" && args !== "on" && args !== "off") {
-		host.showWarning("Usage: /mouse [on|off]");
+		host.showWarning(MOUSE_USAGE);
 		return;
 	}
 	if (!(host.ui instanceof TuiAltScreen)) {

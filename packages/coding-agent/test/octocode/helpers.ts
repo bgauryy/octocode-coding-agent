@@ -40,6 +40,42 @@ export function resetOctocodeEnv(): void {
 const created: string[] = [];
 
 /** A fresh temporary directory, removed when the test process exits. */
+/**
+ * The change tool a call goes to, as a model picks it: `edit` when every query is an exact replacement
+ * (`type: "edit"` or `edits` without a type), `file` for writes, deletes, patches and anything else.
+ */
+export function changeToolName(args: unknown): "edit" | "file" {
+	const queries = typeof args === "object" && args !== null ? (args as { queries?: unknown }).queries : undefined;
+	if (!Array.isArray(queries) || queries.length === 0) return "file";
+	return queries.every(
+		(query) =>
+			typeof query === "object" &&
+			query !== null &&
+			((query as { type?: unknown }).type === "edit" ||
+				((query as { type?: unknown }).type === undefined && Array.isArray((query as { edits?: unknown }).edits))),
+	)
+		? "edit"
+		: "file";
+}
+
+/**
+ * A test's single tool capture over `registerFileTool`, which registers `edit` and then `file`: the result is the
+ * `file` tool whose calls go to the tool a model would pick (`changeToolName`), so an exact replacement runs through
+ * the `edit` tool. Any other registration is returned as it is.
+ */
+export function captureChangeTool<T>(held: T | undefined, registered: T): T {
+	type Tool = { name?: string; execute: (...args: unknown[]) => unknown };
+	const file = registered as Tool;
+	const edit = held as Tool | undefined;
+	if (file.name !== "file" || edit?.name !== "edit") return registered;
+	const execute = (...args: unknown[]) => (changeToolName(args[1]) === "edit" ? edit : file).execute(...args);
+	return { ...file, execute } as T;
+}
+
+/** `captureChangeTool` over a fake host's registered tools: `file`, its exact replacements sent to `edit`. */
+export const changeTool = (tools: ReadonlyMap<string, any>): any =>
+	captureChangeTool(tools.get("edit"), tools.get("file"));
+
 export function tmp(prefix = "octocode-"): string {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 	created.push(dir);

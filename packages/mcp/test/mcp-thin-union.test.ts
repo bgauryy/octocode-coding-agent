@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { thinParameters } from "../src/presentation/declaration.ts";
 import { createMcpToolDefinition } from "../src/tool-definition.ts";
 
-const open = (properties: Record<string, unknown>) => ({ type: "object", properties, additionalProperties: true });
+const open = (properties: Record<string, unknown>) => ({ type: "object", properties });
 
 // A third-party server whose root alternatives type the same field differently.
 const valueUnion = {
@@ -124,7 +124,7 @@ describe("thin MCP declarations of union inputs", () => {
 		expect(thinParameters(branches)).toEqual(open({ a: { type: "string" }, b: { type: "integer" } }));
 		expect(thinParameters(branches)).not.toHaveProperty("properties.reason");
 		const selfRef = { $ref: "#" };
-		expect(thinParameters(selfRef)).toEqual({ type: "object", additionalProperties: true });
+		expect(thinParameters(selfRef)).toEqual({ type: "object" });
 		expect(thinParameters(selfRef)).not.toHaveProperty("properties.reason");
 		const mixed = {
 			anyOf: [{ $ref: "#" }, { properties: { tree: { $ref: "#/$defs/Node" }, reason: { type: "string" } } }],
@@ -188,7 +188,6 @@ describe("provider serialization of a thin union field", () => {
 			type: "object",
 			properties: { value: stringOrNumber },
 			required: [],
-			additionalProperties: true,
 		});
 	});
 });

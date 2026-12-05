@@ -65,7 +65,7 @@ Items, notes, comments and completions are never deleted by age; there is no del
 | `done`    | Finished with a completion.                                                                                                                                |
 | `closed`  | Ended without doing the work: stored as `done` with a close record and no completion. Kinds: `obsolete`, `duplicate` (with `of`, the original), `wont_do`. |
 
-`closed` is a list filter and a display state, not a fourth stored state: the stored states are `backlog`, `todo`, `ongoing` and `done`.
+`closed` is a list filter and a display state, not an additional stored state: the stored states are `backlog`, `todo`, `ongoing` and `done`.
 
 ```mermaid
 stateDiagram-v2
@@ -178,7 +178,9 @@ Both tools take `version` (refused if stale) and a `reason` (the purpose of the 
 
 - `backlog` also accepts `items`, a batch of entries each carrying its own op fields; entries run in order. An old-shape call (`list`, `add`, `update`) is refused with the tool and op to use instead. `backlog` writes run alone in their message.
 - `backlogPlan` `add` and `edit` entries take `title`, `goal`, `why`, `type`, `parentId`, `dependsOn`, `paths`, `evidence`, `plan`, `priority`, `tags`, `from`, `links`, `state` (`backlog`, `todo`, `ongoing`) and `note`; `edit` adds `id` and `version`. In `parentId` and `dependsOn`, an earlier entry's title in the same batch stands for its id. A refused entry does not stop the rest. `backlogPlan` never finishes an item (use `done`) and refuses `completion` and `close`.
-- `list` filters: `states` (`backlog`, `todo`, `ongoing`, `done`, `closed`; default the first three), `query` (text in any field, or a whole tag), `ids`, `inTitle`, `ofType`, `underEpic`, `dependingOn`, `touchingPaths`, `priorityAtLeast`, `anyTag`, `derivedFrom`, `blocked`, `since` (ISO time or age such as `2h`, `7d`), `sort` (`board`, `updated`, `created`), `limit` (up to 200; without `states`, `ids` or `limit`, 15 open items), `offset`. A reply ends with a _Next_ line to continue.
+- `list` filters: `states` (`backlog`, `todo`, `ongoing`, `done`, `closed`; default the first three), `query` (item text, paths, evidence, notes, comments, completions, or a whole tag), `ids`, `inTitle`, `ofType`, `underEpic`, `dependingOn`, `touchingPaths`, `priorityAtLeast`, `anyTag`, `derivedFrom`, `blocked`, `since` (ISO time or age such as `2h`, `7d`), `sort` (`board`, `updated`, `created`), `limit` (up to 200; without `states`, `ids` or `limit`, 15 open items), `offset`. A reply ends with a _Next_ line to continue.
+
+Text search first looks for every query word within the selected repository and filters. If none match, it ranks items containing any of the words. Text queries include completed and closed work unless `states` narrows the search; path-only queries default to open work. Use `touchingPaths` for related files and directories, then follow the returned Next call for further matches.
 
 ### Per-repository storage
 

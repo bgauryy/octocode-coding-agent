@@ -5,7 +5,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { FileGuard } from "../../src/octocode/files/tool/guard.ts";
 import { registerFileTool } from "../../src/octocode/native/tools/file/tool.ts";
-import { shellTargetAccess } from "../../src/octocode/permission/file-access.ts";
+import { shellDetail, shellMode, shellRefusal } from "../../src/octocode/permission/shell-mode.ts";
 import { sha256 } from "../../../common/src/atomic-file.ts";
 import { fakeCtx, fakeHost, fakePermission } from "./fake-host.ts";
 import { tmp } from "./helpers.ts";
@@ -77,11 +77,19 @@ describe("the file tool's protected names, however they are spelled", () => {
 
 	it("treats a shell write the same way", () => {
 		const root = repo();
-		const write = (raw: string) => shellTargetAccess({ kind: "write", raw, path: raw, position: 0 }, root);
+		// A place the source policy allows under a broad Bash allowance adds a class only when a later session loads it.
+		const write = (raw: string) => {
+			const answer = shellMode({ toolName: "bash", input: { command: "true" } }, root, "workspace", {
+				shellTargets: [{ kind: "write", raw, path: raw, position: 0, allowed: true }],
+				shellBroadAllowance: true,
+			});
+			if (!answer) throw new Error("a bash call has a shell-mode answer");
+			return { refusal: shellRefusal(answer), classes: shellDetail(answer).classes };
+		};
 		for (const raw of ["AGENTS.md", "sub/CLAUDE.md", `.octocode/${S}ettings.json`, `.mcp.j${S}on`])
-			expect(write(raw), raw).toMatchObject({ protected: true, action: "file.outside" });
+			expect(write(raw), raw).toMatchObject({ classes: ["file.outside"] });
 		expect(write(`.octocode/agent/${S}essions/x.jsonl`).refusal).toMatch(/state folder/);
-		expect(write("src/a.ts")).toMatchObject({ protected: false, action: undefined });
+		expect(write("src/a.ts")).toMatchObject({ classes: [] });
 	});
 });
 

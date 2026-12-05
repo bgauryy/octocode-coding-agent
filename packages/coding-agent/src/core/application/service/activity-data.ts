@@ -1,4 +1,5 @@
 import { FALLBACK_ENTRY } from "../../agent-session/fallback-switch.ts";
+import { RETRY_CANCELLED_ENTRY } from "../../agent-session/types.ts";
 import type { AgentSessionEvent } from "../../agent-session/types.ts";
 import { compactionSummaryDisplay } from "../../messages.ts";
 import { readWakeLines, WAKE_TYPE } from "../../wake-entry.ts";
@@ -171,7 +172,7 @@ export function entryActivity(entry: SessionEntry): ActivityData | undefined {
 			if (entry.customType === "octocode-turn" && typeof note.ms === "number" && Number.isFinite(note.ms))
 				return {
 					kind: entry.type,
-					text: `Worked ${formatDuration(note.ms)}`,
+					text: typeof note.text === "string" && note.text ? note.text : `Worked ${formatDuration(note.ms)}`,
 					data: {
 						customType: entry.customType,
 						...pick(note, ["ms", "waitedMs", "tools", "agents", "cost", "unpriced", "cache", "dropped", "open"]),
@@ -184,6 +185,14 @@ export function entryActivity(entry: SessionEntry): ActivityData | undefined {
 					text: note.text,
 					data: { customType: entry.customType, ...pick(note, ["pass", "trigger"]) },
 					...(typeof note.error === "string" ? { failed: true } : {}),
+				};
+			// A retry cancelled before it ran (`agent-session/retry.ts`): its data is the entry of the attempt it set aside,
+			// so a client that replays the context edit takes the retried mark back.
+			if (entry.customType === RETRY_CANCELLED_ENTRY && typeof entry.data === "string")
+				return {
+					kind: entry.type,
+					text: "Retry cancelled",
+					data: { customType: entry.customType, targetId: entry.data },
 				};
 			return {
 				kind: entry.type,

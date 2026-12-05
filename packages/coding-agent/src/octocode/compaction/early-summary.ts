@@ -18,7 +18,7 @@
 
 import type { Api, Model } from "@octocodeai/octocode-ai";
 import { sha256 } from "@octocodeai/octocode-common/atomic-file";
-import { asRecord } from "@octocodeai/octocode-contracts/guards";
+import { asRecord, errorMessage } from "@octocodeai/octocode-contracts/guards";
 import type { CompactionPreparation, CompactionResult } from "../../core/compaction/index.ts";
 import { ATTEMPT_IDS_DETAILS, compactionAttemptIds } from "../../core/compaction/outcome.ts";
 import { focusBlock } from "../../core/compaction/summary-focus.ts";
@@ -163,14 +163,15 @@ export function startEarlySummary(
 			if (!result) {
 				note(`the early summary cannot be used (${unusable ?? "cancelled"}); the compaction requests its own`);
 				// A request this session stopped (a dropped plan, a newer prewarm) is reported where it was stopped.
-				if (!own.signal.aborted) watch.wasted("failed");
+				if (!own.signal.aborted)
+					watch.wasted("failed", `the early summary cannot be used (${unusable ?? "cancelled"})`);
 			}
 			if (!result || signal.aborted) return undefined;
 			note(`the early summary is ready after ${seconds} s; the compaction uses it without waiting`);
 			return { result, lists: fileLists(preparation).text };
 		})
-		.catch(() => {
-			if (!own.signal.aborted) watch.wasted("failed");
+		.catch((error: unknown) => {
+			if (!own.signal.aborted) watch.wasted("failed", errorMessage(error));
 			return undefined;
 		});
 	const plan = planOf(model, preparation, api.models.getThinkingLevel(), event.summaryRequest?.forceSystemPrompt);

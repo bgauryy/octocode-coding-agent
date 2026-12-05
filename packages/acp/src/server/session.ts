@@ -16,6 +16,7 @@ import { closeInBackground, reportFailure } from "./failure.ts";
 import { AcpStartup } from "./startup.ts";
 import { createTurn, type Turn } from "./turn.ts";
 import { answerUiRequest } from "./ui-request.ts";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 export type AcpWorker = AcpWorkerClient & { onSessionIdentity: (listener: (id: string) => void) => () => void };
 
@@ -133,7 +134,7 @@ export class AcpSession {
 		try {
 			await this.worker.setModel(value);
 		} catch (error) {
-			throw RequestError.internalError(undefined, error instanceof Error ? error.message : String(error));
+			throw RequestError.internalError(undefined, errorMessage(error));
 		} finally {
 			this.changingModel = false;
 		}

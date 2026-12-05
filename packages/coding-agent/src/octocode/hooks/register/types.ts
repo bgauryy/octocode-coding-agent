@@ -5,6 +5,7 @@ import type { JsonObject } from "@octocodeai/octocode-ai";
 import type { FeatureContext, ToolCallEvent, ToolCallEventResult } from "../../../core/features/index.ts";
 import type { CompletionInfo } from "../../shared/completion-info.ts";
 import type { MessageEnvelope } from "../../shared/messages.ts";
+import type { PathChangedPayload } from "../../events/hook-lifecycle.ts";
 import type { HookEvent, HookProtocol } from "../catalog.ts";
 import type { HookConfig, HookHandler, HookVerdict } from "../contracts.ts";
 
@@ -45,7 +46,8 @@ export interface HooksView {
 	/** The `hooks` prompt section for the hooks this session runs, or "" when it runs none. */
 	promptSection(): string;
 	suspend?(): Promise<void>;
-	hasFilePermissionRequest(input: Record<string, unknown>, cwd: string): boolean;
+	/** Whether a Claude or Codex PermissionRequest hook matches this `file` or `edit` call (`tool`, default `file`). */
+	hasFilePermissionRequest(input: Record<string, unknown>, cwd: string, tool?: string): boolean;
 	fileInputCommitted(id: string, input: Record<string, unknown>, cwd?: string): void;
 	permissionRequest(
 		invocation: ToolInvocation,
@@ -79,6 +81,8 @@ export interface HooksView {
 	notification(notice: HookNotice, ctx: FeatureContext): void;
 	messageSend(message: MessageEnvelope, ctx: FeatureContext): Promise<{ block?: string; ask?: string } | undefined>;
 	messageReceive(message: MessageEnvelope, ctx: FeatureContext): Promise<void>;
+	/** Runs the PathChanged hooks matching the path; settles when they ended (a no-op while hooks are off). */
+	pathChanged(payload: PathChangedPayload, ctx: FeatureContext): Promise<void>;
 	/** The TaskCompleted hooks for an item about to end: a reason refuses the write, undefined lets it go ahead (always undefined while hooks are off). */
 	taskCompleted(info: CompletionInfo, ctx: FeatureContext, signal?: AbortSignal): Promise<string | undefined>;
 }

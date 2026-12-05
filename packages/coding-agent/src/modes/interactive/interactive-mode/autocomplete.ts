@@ -100,8 +100,14 @@ export function getBuiltInCommandConflictDiagnostics(featureHost: FeatureHost): 
 		}));
 }
 
+/** What building the slash menu reads: the Node editor's host, or just the session in the Rust UI. */
+export type SlashCommandSource = Pick<
+	InteractiveModeHost,
+	"getLoginProviderOptions" | "session" | "settingsManager" | "skillCommands"
+>;
+
 export function getSlashCommands(
-	host: AutocompleteHost,
+	host: SlashCommandSource,
 	includeSkills = host.settingsManager.getEnableSkillCommands(),
 ): SlashCommand[] {
 	const slashCommands: SlashCommand[] = BUILTIN_SLASH_COMMANDS.map((command) => ({

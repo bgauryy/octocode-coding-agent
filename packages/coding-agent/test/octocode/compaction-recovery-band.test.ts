@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { registerCompaction } from "../../src/octocode/compaction/register.ts";
-import { RECOVERY_BAND } from "../../src/octocode/compaction/pacing.ts";
+import { RECOVERY_BAND } from "./compaction-pacing-helpers.ts";
 import { autoCompactAt } from "../../src/octocode/shared/tokens.ts";
 import { asSetup, fakeCachePolicy } from "./fake-host.ts";
 

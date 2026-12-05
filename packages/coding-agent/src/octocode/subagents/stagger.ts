@@ -17,6 +17,10 @@ import { resolveCacheRetention } from "@octocodeai/octocode-ai/utils/cache-polic
  * abort. Once a prefix is warm, later children of it send at once until the cache entry would have lapsed (`warmForMs`).
  * A model where reading the cache costs no less than writing it, or a request that cannot hit a cache, gets no wait at
  * all (`staggerPays`).
+ *
+ * Only process children await this gate. A pooled child's first request is held by the runtime's own gate (the start
+ * request's `prefixStagger`, `crates/octocode-core-ai/src/stagger.rs`), so it never waits twice; this module still
+ * tracks its warm and lost signals, so a process sibling of the same prefix waits for it.
  */
 
 /** When a child's own cache lifetime is unknown: shorter than the shortest provider lifetime (5 minutes). */

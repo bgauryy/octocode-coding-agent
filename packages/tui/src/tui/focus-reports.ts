@@ -1,5 +1,5 @@
 import { FOCUS_IN, FOCUS_OUT } from "../terminal/sequences.ts";
-import { animationClock } from "../tokens/clock.ts";
+import { animationClock } from "@octocodeai/octocode-common/terminal-colors";
 
 /** SGR mouse report: motion can reach a window that is not focused, so it does not prove focus. */
 const SGR_MOUSE_PREFIX = "\x1b[<";

@@ -8,7 +8,7 @@ import { isRecord } from "@octocodeai/octocode-contracts/guards";
 
 const CHANGE_FIELDS = ["type", "path", "edits", "content", "fromAttachment"] as const;
 const FORMS =
-	"file takes either queries (an array, one object per change: {type, path, edits|content}) or patch (a Codex apply_patch string), not both";
+	"file takes either queries (an array, one object per change: {type, path, content}) or patch (a Codex apply_patch string), not both";
 const ECHO_STRING_LIMIT = 200;
 
 /** `<parameter name="x">value` runs, as a model writes them when its call's parameters land in text. */
@@ -51,22 +51,32 @@ function pickChange(source: Record<string, unknown>): Record<string, unknown> {
 	return Object.fromEntries(CHANGE_FIELDS.filter((name) => read[name] !== undefined).map((name) => [name, read[name]]));
 }
 
+/** The refusal for exact replacements sent to `file`: the `edit` tool takes them, shown as the corrected call. */
+function editToolError(head: Head, edits: readonly Record<string, unknown>[]): Error {
+	const queries = edits.map(({ type: _type, content: _content, fromAttachment: _attachment, ...query }) => query);
+	return new Error(
+		`file takes no edit queries: send exact replacements with the \`edit\` tool. Nothing was changed. Corrected call:\n${echo({ ...head, queries })}`,
+	);
+}
+
+/** The call-level fields a corrected call keeps: the reason, and the `mainGoal` the call stated. */
+type Head = { reason?: string; mainGoal?: string };
+
+const headOf = (args: Record<string, unknown>, reason: string | undefined): Head => ({
+	...(reason ? { reason } : {}),
+	...(typeof args.mainGoal === "string" && args.mainGoal.trim() !== "" ? { mainGoal: args.mainGoal } : {}),
+});
+
+const editQueries = (queries: readonly unknown[]): Record<string, unknown>[] =>
+	queries.filter((query): query is Record<string, unknown> => isRecord(query) && query.type === "edit");
+
 /** The wire schema is flat for strict providers. Check operation-specific operands before hooks or file I/O. */
-function operandError(queries: readonly unknown[]): Error | undefined {
+function operandError(queries: readonly unknown[], head: Head): Error | undefined {
+	const replacements = editQueries(queries);
+	if (replacements.length) return editToolError(head, replacements);
 	for (const query of queries) {
 		if (!isRecord(query)) continue;
 		const { type, edits, content, fromAttachment } = query;
-		if (
-			type === "edit" &&
-			(!Array.isArray(edits) || !edits.length || content !== undefined || fromAttachment !== undefined)
-		) {
-			const attachment = fromAttachment === undefined ? "" : " fromAttachment goes with a write query.";
-			return new Error(
-				'For an edit, send type "edit", path and edits: [{oldText, newText}]. Omit write fields and unused keys. Use replaceAll: true inside the replacement for every match.' +
-					attachment +
-					" Nothing was changed.",
-			);
-		}
 		if (type === "write") {
 			if (edits !== undefined)
 				return new Error("A write takes no edits. Send content or fromAttachment. Nothing was changed.");
@@ -88,7 +98,7 @@ export function fileShapeError(args: Record<string, unknown>): Error | undefined
 		const { patch: _dropped, ...kept } = args;
 		return new Error(`${FORMS}. Send one. Corrected call:\n${echo(kept)}`);
 	}
-	if (Array.isArray(args.queries)) return operandError(args.queries);
+	if (Array.isArray(args.queries)) return operandError(args.queries, headOf(args, reason));
 	if (args.queries !== undefined || args.patch !== undefined) return undefined;
 	const written = reason !== undefined && reason.includes('<parameter name="');
 	if (written) {
@@ -97,15 +107,19 @@ export function fileShapeError(args: Record<string, unknown>): Error | undefined
 		const change = { ...pickChange(args), ...pickChange(parameters) };
 		const queries = Array.isArray(parameters.queries) ? parameters.queries : [change];
 		const sayReason = reason.split("<")[0].trim();
-		const corrected = { ...(sayReason ? { reason: sayReason } : {}), queries };
+		const replacements = editQueries(queries);
+		const head = headOf(args, sayReason);
+		if (replacements.length) return editToolError(head, replacements);
+		const corrected = { ...head, queries };
 		return new Error(
 			`file got no queries or patch: its parameters were written as text inside \`reason\`, not as fields. Send each as its own field. Corrected call:\n${echo(corrected)}`,
 		);
 	}
 	const change = pickChange(args);
+	if (change.type === "edit") return editToolError(headOf(args, reason), [change]);
 	if (Object.keys(change).length === 0)
 		return new Error(`${FORMS}. This call had neither. Send one of them as a field.`);
 	return new Error(
-		`${FORMS}. This call had neither. Wrap the change as queries. Corrected call:\n${echo({ ...(reason ? { reason } : {}), queries: [change] })}`,
+		`${FORMS}. This call had neither. Wrap the change as queries. Corrected call:\n${echo({ ...headOf(args, reason), queries: [change] })}`,
 	);
 }

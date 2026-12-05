@@ -68,7 +68,7 @@ pub enum EditorAction {
     Yank,
     YankPop,
     Undo,
-    /// Empties the draft (Ctrl+C, Esc in shell mode); undoable.
+    /// Empties the draft (Ctrl+C, Esc in shell mode); undoable, and recorded in history so Up restores it.
     Clear,
     /// Replaces the draft (host, history, `$EDITOR`); undoable.
     SetText(String),
@@ -242,6 +242,23 @@ impl EditorSlice {
         self.pastes.clear();
         self.buffer.set(normalized);
         self.changed();
+    }
+
+    /// Empties the draft (Ctrl+C) and records it in history, so Up restores it with its paste markers. A recalled
+    /// prompt is already there: the draft browsing saved is recorded instead, so clearing never loses typed text.
+    fn clear_into_history(&mut self) {
+        let draft = if self.history.is_browsing() {
+            self.history.take_draft()
+        } else {
+            Some(self.snapshot())
+        };
+        if let Some(draft) = draft {
+            let expanded = draft.pastes.expand(&draft.text).trim().to_string();
+            let collapsed = draft.text.trim();
+            self.history
+                .add_cleared(history_entry(&expanded, collapsed, &draft.pastes));
+        }
+        self.set_text("");
     }
 
     /// The text to send: markers expanded, trimmed; recorded in history; the editor is cleared. `None` when there is
@@ -578,7 +595,7 @@ pub fn reduce(store: &mut Store, action: EditorAction) -> Vec<Effect> {
         EditorAction::Undo => editor.undo(),
         EditorAction::Clear => {
             if !editor.is_empty() {
-                editor.set_text("");
+                editor.clear_into_history();
             }
         }
         EditorAction::SetText(text) => editor.set_text(&text),
@@ -764,6 +781,55 @@ mod tests {
         assert_eq!(store.editor.text(), "first");
         apply(&mut store, [EditorAction::Down, EditorAction::Down]);
         assert_eq!(store.editor.text(), "draft");
+    }
+
+    /// Ctrl+C on a draft clears it into history: Up brings back the exact text, multi-line and paste markers
+    /// included. Repeated clears keep one slot, so they never push submitted prompts out.
+    #[test]
+    fn a_cleared_draft_comes_back_with_up_and_takes_one_slot() {
+        let mut store = Store::new();
+        for prompt in ["p1", "p2", "p3", "p4"] {
+            type_str(&mut store, prompt);
+            store.editor.take_submission();
+        }
+        type_str(&mut store, "line one");
+        apply(&mut store, [EditorAction::Paste(format!("\n{}", big(40)))]);
+        let cleared = store.editor.text().to_string();
+        assert!(cleared.contains("[paste #"), "{cleared}");
+        apply(&mut store, [EditorAction::Clear]);
+        assert!(store.editor.is_empty());
+        apply(&mut store, [EditorAction::Up]);
+        assert_eq!(store.editor.text(), cleared);
+        // A second draft cleared replaces the first cleared one, not a submitted prompt.
+        apply(&mut store, [EditorAction::Clear]);
+        type_str(&mut store, "another");
+        apply(&mut store, [EditorAction::Clear]);
+        let texts: Vec<_> = store
+            .editor
+            .history
+            .entries()
+            .iter()
+            .map(|entry| entry.text.clone())
+            .collect();
+        assert_eq!(texts, ["another", "p4", "p3", "p2", "p1"]);
+    }
+
+    /// Ctrl+C while an earlier prompt is shown clears it, and the draft that browsing saved goes to history instead of
+    /// being lost.
+    #[test]
+    fn clearing_a_recalled_prompt_keeps_the_saved_draft() {
+        let mut store = Store::new();
+        type_str(&mut store, "sent");
+        store.editor.take_submission();
+        type_str(&mut store, "my draft");
+        apply(&mut store, [EditorAction::Up, EditorAction::Up]);
+        assert_eq!(store.editor.text(), "sent");
+        apply(&mut store, [EditorAction::Clear]);
+        assert!(store.editor.is_empty());
+        apply(&mut store, [EditorAction::Up]);
+        assert_eq!(store.editor.text(), "my draft");
+        apply(&mut store, [EditorAction::Up]);
+        assert_eq!(store.editor.text(), "sent");
     }
 
     #[test]

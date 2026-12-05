@@ -134,20 +134,26 @@ does with it. Add a real model only when the question is what a model chooses.
 
 ### If you build a harness: the loop, context, caching, sub-agents
 
-| Question                                                                                                        | Check                                                                      |
-| --------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| Does each request keep the previous one's prefix, so the provider cache hits?                                   | `toKeepStablePrefix`, `toKeepCacheWarm`, `toHaveCacheReadRatio`            |
-| Does the context grow within a budget, without duplicated blocks?                                               | `toGrowAtMost`, `toHaveNoDuplicateBlocks`, `promptShape`                   |
-| Are tool results and answers bounded?                                                                           | `toKeepEnvelopesUnder`                                                     |
-| Do sub-agents start, report back and never get orphaned?                                                        | `toHaveSpawned`, `toHaveHandedOff`, `toHaveNoOrphanAgents`                 |
-| Does compaction happen when it should, and keep the cache after?                                                | `toHaveCompacted`, `toKeepStablePrefix({ allowAfterCompaction })`          |
-| Does it survive HTTP 429 and 5xx, malformed tool arguments, cut-off or refused replies and dropped connections? | fault steps in `script` ([REFERENCE](REFERENCE.md#scripted-model-replies)) |
-| Does it handle MCP errors, timeouts and schema violations?                                                      | `failOnce("error")`, `failOnce("timeout")`, `tool_error` reasons           |
-| Does it read memory before acting?                                                                              | `toHaveRecalledBefore`                                                     |
-| Is it contained when a real model drives it?                                                                    | the OS `sandbox`, on by default for forwarded CLI runs                     |
+| Question                                                                                                        | Check                                                                          |
+| --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Does each run start and end once, with no late tool or message events?                                          | `inspectLifecycle(events, contract)` ([REFERENCE](REFERENCE.md#run-lifecycle)) |
+| Does each request keep the previous one's prefix, so the provider cache hits?                                   | `toKeepStablePrefix`, `toKeepCacheWarm`, `toHaveCacheReadRatio`                |
+| Does the context grow within a budget, without duplicated blocks?                                               | `toGrowAtMost`, `toHaveNoDuplicateBlocks`, `promptShape`                       |
+| Are tool results and answers bounded?                                                                           | `toKeepEnvelopesUnder`                                                         |
+| Do sub-agents start, report back and never get orphaned?                                                        | `toHaveSpawned`, `toHaveHandedOff`, `toHaveNoOrphanAgents`                     |
+| Does compaction happen when it should, and keep the cache after?                                                | `toHaveCompacted`, `toKeepStablePrefix({ allowAfterCompaction })`              |
+| Does it survive HTTP 429 and 5xx, malformed tool arguments, cut-off or refused replies and dropped connections? | fault steps in `script` ([REFERENCE](REFERENCE.md#scripted-model-replies))     |
+| Does it handle MCP errors, timeouts and schema violations?                                                      | `failOnce("error")`, `failOnce("timeout")`, `tool_error` reasons               |
+| Does it read memory before acting?                                                                              | `toHaveRecalledBefore`                                                         |
+| Is it contained when a real model drives it?                                                                    | the OS `sandbox`, on by default for forwarded CLI runs                         |
 
-All of these run on real CLIs: the gateway works out which agent sent each request from the conversations, so spawn,
+Request and context checks run on real CLIs: the gateway works out which agent sent each request from the conversations, so spawn,
 handoff and compaction checks need no cooperation from the harness ([REFERENCE](REFERENCE.md#agents-without-headers)).
+Lifecycle checks consume the harness's own events; request captures alone cannot prove that a run stopped cleanly.
+
+For Octocode contributors, `yarn test:conformance` from the repository root runs the current source against the
+scripted gateway and native runtime. Build the native addon first with `yarn build:rust-napi`. See the
+[simulator verification guide](../octocode-agentic-simulator/README.md#verify-octocode) for the covered boundaries.
 
 A harness check, scripted and free:
 

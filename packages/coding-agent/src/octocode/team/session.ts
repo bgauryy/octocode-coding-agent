@@ -4,6 +4,7 @@ import { interactive } from "../shared/interactive.ts";
 import { renderPrompt } from "../../core/prompt-template.ts";
 import { storedText } from "@octocodeai/octocode-common/sanitize";
 import type { Ask } from "./asks.ts";
+import type { NoticeWhen } from "./mail.ts";
 import type { EditLog } from "./edits.ts";
 import { agentName, LINE_MAX } from "./identity.ts";
 import type { LeaseKind } from "./lease-key.ts";
@@ -302,8 +303,8 @@ export class Team extends TeamState {
 	}
 
 	/** Why the file may not be changed (another agent's reservation, in this team or in agents-communication; our lapsed one; or an unreadable team database), or undefined; with no file, any reservation another agent holds. */
-	reservation(absolute: string | undefined, display: string): string | undefined {
-		return reservationText(this.reservationHost(), absolute, display);
+	reservation(absolute: string | undefined, display: string, kind?: LeaseKind): string | undefined {
+		return reservationText(this.reservationHost(), absolute, display, kind);
 	}
 
 	/** Reservations held outside this agent and the subagents it started, with their holders (`outsideReservation`). */
@@ -376,8 +377,8 @@ export class Team extends TeamState {
 	}
 
 	/** A team notice this agent reads at its next step; never starts a turn. False when the session cannot take it. */
-	notice(text: string): boolean {
-		return this.mail.notice(text);
+	notice(text: string, when: NoticeWhen = "next-step"): boolean {
+		return this.mail.notice(text, undefined, undefined, when);
 	}
 
 	/** This session's model or tool event: the progress the idle-agent rule measures for a main session. */

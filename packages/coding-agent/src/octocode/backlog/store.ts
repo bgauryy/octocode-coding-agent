@@ -44,6 +44,7 @@ import { type RankInput, rankItem } from "./rank.ts";
 import { addItem, COMPLETION_GUIDANCE, updateItem } from "./writes.ts";
 import { type ItemMarks, itemMarks, reviewNeeded } from "./marks.ts";
 import { RELEASE_AFTER_MS, releasable } from "./release.ts";
+import { settleOwedReview } from "./qa-settle.ts";
 import type { BacklogCounts } from "./counts.ts";
 
 export { BacklogError, COMPLETION_GUIDANCE, PRIORITIES, parseRef, priorityName };
@@ -264,6 +265,11 @@ export class BacklogStore {
 	 */
 	update(ref: string, input: UpdateInput, actor: Actor): Item {
 		return updateItem(this.agentDb(), this.repo, this.now, ref, input, actor);
+	}
+
+	/** Clears owed QA on the reviewed version, preserving its completion author; false when the item changed. */
+	settleOwedReview(ref: string, version: number, note: string, actor: Actor): boolean {
+		return settleOwedReview(this.agentDb(), this.repo, this.now, ref, version, note, actor);
 	}
 
 	/**

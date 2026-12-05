@@ -2,20 +2,19 @@ import { type Static, Type } from "typebox";
 import { StringEnum } from "@octocodeai/octocode-ai";
 import type { ToolContext } from "../../../core/features/index.ts";
 import { isRecord } from "@octocodeai/octocode-contracts/guards";
-import { reasonSchema } from "../../shared/reason.ts";
+import { mainGoalSchema, reasonSchema } from "../../shared/reason.ts";
 import { elisionMarkers } from "../../shared/util.ts";
 import { escapeRegExp } from "@octocodeai/octocode-common/regexp";
 import type { QueryOutcome } from "../outcome.ts";
 import { fileShapeError } from "../../tool-input/file-shape.ts";
 
-/** The `file` tool's parameters and the text of its outcomes. */
+/** The `file` tool's parameters and the text of its outcomes, shared with the `edit` tool. */
 
-const Edit = Type.Object({
-	oldText: Type.String({ description: "Exact incl. whitespace; unique unless replaceAll; re-read after any edit" }),
+/** One exact replacement: an `edit` tool query's `edits` item, also what a patch update becomes. */
+export const Edit = Type.Object({
+	oldText: Type.String({ description: "Exact; unique unless replaceAll; re-read after any edit" }),
 	newText: Type.String(),
-	line: Type.Optional(
-		Type.Integer({ description: "1-based complete line; pair with the last read or written sourceSha256" }),
-	),
+	line: Type.Optional(Type.Integer({ description: "1-based line; pair with sourceSha256 of the last read or write" })),
 	sourceSha256: Type.Optional(Type.String()),
 	replaceAll: Type.Optional(Type.Boolean()),
 });
@@ -23,26 +22,28 @@ const Edit = Type.Object({
 // One flat object, not a union per `type`: strict tool calling takes no object unions, and no size bounds. Which
 // operands go with which `type` is checked when the call runs (`fileShapeError`) before any changes are applied.
 const Query = Type.Object({
-	reason: Type.Optional(Type.String({ description: "Only if it differs from the call's reason" })),
-	type: StringEnum(["edit", "write", "delete"] as const, {
-		description:
-			"edit: exact replacements; write: create or replace (existing file: read it first); delete: /rewind restores",
+	reason: Type.Optional(Type.String({ description: "Only if not the call's reason" })),
+	type: StringEnum(["write", "delete"] as const, {
+		description: "write: create/replace (read an existing file first); delete",
 	}),
 	path: Type.String({ description: "File path" }),
-	edits: Type.Optional(Type.Array(Edit, { description: "edit: non-overlapping" })),
 	content: Type.Optional(Type.String({ description: "write: complete file content" })),
-	fromAttachment: Type.Optional(Type.String({ description: "write: SHA-256 from received team mail" })),
+	fromAttachment: Type.Optional(Type.String({ description: "write: SHA-256 of team mail" })),
 });
 
 export const Params = Type.Object({
 	queries: Type.Optional(Type.Array(Query)),
 	patch: Type.Optional(Type.String({ description: "Codex apply_patch text" })),
 	reason: reasonSchema(),
+	mainGoal: Type.Optional(mainGoalSchema()),
 });
 
-/** A query after preparation: an attachment write may now carry both its reference and the checked text. */
+/**
+ * A query after preparation: an `edit` tool query or a patch update is an `edit`; an attachment write may now carry
+ * both its reference and the checked text.
+ */
 export interface FileQuery {
-	type: Static<typeof Query>["type"];
+	type: "edit" | Static<typeof Query>["type"];
 	path: string;
 	reason: string;
 	edits?: Static<typeof Edit>[];
@@ -50,30 +51,22 @@ export interface FileQuery {
 	fromAttachment?: string;
 }
 
-const CHANGE_TYPES: readonly unknown[] = ["edit", "write", "delete"];
-
-/** A call that is one change itself (`{type, path, edits|content}`) with neither `queries` nor `patch`: the change moves into `queries`; its reason stays the call's. */
-function wrapSingleChange(args: Record<string, unknown>): Record<string, unknown> {
-	if (args.queries !== undefined || args.patch !== undefined) return args;
-	if (!CHANGE_TYPES.includes(args.type) || typeof args.path !== "string") return args;
-	const { reason, ...change } = args;
-	return {
-		...(reason !== undefined ? { reason } : {}),
-		queries: [change],
-	};
-}
-
 /**
- * The call's arguments with a change that has no `reason` taking the call's. A single flat change becomes a one-item `queries`. A call with no `reason` of its own whose every change has
+ * The call's arguments with a change that has no `reason` taking the call's. A call with no `reason` of its own whose every change has
  * one takes theirs, joined, instead of failing validation: the reasons were given, only one level lower.
  */
 export function prepareChangeArguments(args: unknown): Static<typeof Params> {
 	if (!isRecord(args)) return args as Static<typeof Params>;
-	let renamed = wrapSingleChange(args);
-	const shapeError = fileShapeError(renamed);
+	const shapeError = fileShapeError(args);
 	if (shapeError) throw shapeError;
+	return withQueryReasons(args) as Static<typeof Params>;
+}
+
+/** `args` with each query lacking a `reason` given the call's, and a call lacking one given its queries', joined. */
+export function withQueryReasons(args: Record<string, unknown>): Record<string, unknown> {
+	let renamed = args;
 	const sent: unknown = renamed.queries;
-	if (!Array.isArray(sent)) return renamed as Static<typeof Params>;
+	if (!Array.isArray(sent)) return renamed;
 	if (renamed.reason === undefined && sent.length > 0) {
 		const given = sent.map((query: unknown) => (isRecord(query) ? query.reason : undefined));
 		if (given.every((reason) => typeof reason === "string" && reason.trim()))
@@ -86,7 +79,7 @@ export function prepareChangeArguments(args: unknown): Static<typeof Params> {
 			? { ...named, reason: renamed.reason }
 			: named;
 	});
-	return { ...renamed, queries } as Static<typeof Params>;
+	return { ...renamed, queries };
 }
 
 export interface PreparedChange {
@@ -97,7 +90,8 @@ export interface PreparedChange {
 }
 
 export interface FileReplacementOwner {
-	enabled(input: Record<string, unknown>, cwd: string): boolean;
+	/** Whether a hook may replace this call's input; `tool` is the change tool called (`file`, `edit`). */
+	enabled(input: Record<string, unknown>, cwd: string, tool: string): boolean;
 	refresh(ctx: ToolContext): Promise<void>;
 	committed?(id: string, input: Record<string, unknown>, cwd: string): void;
 }

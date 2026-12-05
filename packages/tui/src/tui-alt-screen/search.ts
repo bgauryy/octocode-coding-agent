@@ -4,7 +4,7 @@ import type { LayoutFrame } from "../layout/types.ts";
 import { getScrollbarGeometry } from "../layout/scrollbar.ts";
 import { getScrollViewBox } from "../layout.ts";
 import { isImageLine } from "../terminal-image.ts";
-import { visibleWidth } from "../utils/width.ts";
+import { visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 import { sliceByColumn } from "../utils/columns.ts";
 import { extractAnsiCode } from "../utils/ansi-codes.ts";
 import type { ActiveSearch, SearchHighlightRange } from "./types.ts";

@@ -16,7 +16,7 @@ pub mod wrap;
 pub use date::{civil_local, format_age, local_days_between, parse_iso_ms};
 pub use duration::{format_duration, format_duration_precise};
 pub use home::home_tilde;
-pub use number::{format_cost, format_tokens, js_round, plural, usage_cells};
+pub use number::{format_tokens, js_round, plural, usage_cells};
 pub use sanitize::sanitize_terminal_text;
 pub use truncate::{clip, truncate, truncate_line};
 pub use width::{

@@ -133,6 +133,13 @@ export function asSetup<T extends object>(flat: T): T & FeatureSetup {
 /** Records every registration an Octocode extension makes and lets a test fire its events. */
 export function fakeHost(settings: Record<string, unknown> = {}) {
 	const tools = new Map<string, any>();
+	const NATIVE_SOURCE = {
+		path: "<inline:test>",
+		owner: "native",
+		source: "test",
+		scope: "temporary",
+		origin: "top-level",
+	};
 	const commands = new Map<string, any>();
 	const handlers = new Map<string, Handler[]>();
 	const renderers = new Map<string, any>();
@@ -188,7 +195,9 @@ export function fakeHost(settings: Record<string, unknown> = {}) {
 						(tool.exposure === undefined || ["direct", "model-only"].includes(tool.exposure)),
 				)
 				.map((tool) => tool.name),
-		getAllTools: () => [...tools.values()],
+		// As the real host lists them: a tool registered here is a native feature's unless it names its own source.
+		getAllTools: () =>
+			[...tools.values()].map((tool) => (tool.sourceInfo ? tool : { ...tool, sourceInfo: NATIVE_SOURCE })),
 		setActiveTools: (names: string[]) => {
 			activeTools = [...names];
 		},

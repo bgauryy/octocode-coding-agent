@@ -7,9 +7,6 @@ export const DESKTOP_SERVER = "desktop";
 /** The Cua Driver executable, started as `cua-driver mcp`; Octocode never installs it. */
 export const DESKTOP_BIN = "cua-driver";
 
-/** The MCP server name of the default local-model server (`mcp/src/default_mcp_config.json`): the main session's, not a child's. */
-export const FREELLAMA_SERVER = "freellama";
-
 /** The base prompt section that describes every enabled MCP server, one block per server (`mcp/src/section.ts`). */
 export const MCPS_SECTION = "mcps";
 
@@ -56,3 +53,16 @@ export function createToolNameMatcher(entries: readonly string[]): (name: string
 export const MCP_MANAGE_TOOL_NAME = "mcp";
 
 export const isMcpToolName = (name: string): boolean => name.startsWith("mcp__");
+
+/**
+ * Split `mcp__<server>__<tool>` into its parts. The server is everything up to the first `__` (a server name
+ * never holds one, `mcpNamespace` keeps single `_`); the tool is the rest and may hold `__` itself.
+ * Anything else, such as a native tool name, is not an MCP tool name: `undefined`.
+ */
+export function parseMcpToolName(name: string): { server: string; tool: string } | undefined {
+	if (!isMcpToolName(name)) return undefined;
+	const rest = name.slice("mcp__".length);
+	const at = rest.indexOf("__");
+	if (at <= 0 || at + 2 >= rest.length) return undefined;
+	return { server: rest.slice(0, at), tool: rest.slice(at + 2) };
+}

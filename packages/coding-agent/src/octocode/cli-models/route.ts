@@ -1,5 +1,6 @@
 import type { Model, ProviderPlan } from "@octocodeai/octocode-ai";
 import type { AcpPermission } from "../../../../acp/src/host.ts";
+import { CLI_MODEL_API } from "../shared/cli-model-api.ts";
 
 /** Where a route was declared: shipped with Octocode, or an `externalModels` entry of a settings file. */
 export type RouteSource = "built-in" | "global" | "project";
@@ -10,9 +11,6 @@ export const SOURCE_WORDS: Record<RouteSource, string> = {
 	global: "settings.json",
 	project: "project settings.json",
 };
-
-/** The API every route's models declare: no HTTP request of Octocode's; the turn runs in the vendor's own CLI. */
-const CLI_MODEL_API = "external-cli";
 
 /** The MCP server name an agent sees Octocode's tools under (`mcp__octocode__<tool>` in Claude Code). */
 export const TOOL_SERVER = "octocode";
@@ -76,12 +74,22 @@ export const DEFAULT_MODEL = "default";
 
 const ZERO = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 
-/** A route's model: no Octocode price (the CLI bills its own way) and no thinking levels (the CLI chooses). */
+/**
+ * A route's model: no Octocode price (the CLI bills its own way) and no thinking levels (the CLI chooses). `reasoning`
+ * is true for a runner that streams its thoughts, which show as unsigned thinking blocks.
+ */
 export function routeModel(
 	provider: string,
 	id: string,
 	name: string,
-	limits: { api?: string; baseUrl?: string; contextWindow?: number; maxTokens?: number; images?: boolean } = {},
+	limits: {
+		api?: string;
+		baseUrl?: string;
+		contextWindow?: number;
+		maxTokens?: number;
+		images?: boolean;
+		reasoning?: boolean;
+	} = {},
 ): Model<string> {
 	return {
 		id,
@@ -89,7 +97,7 @@ export function routeModel(
 		api: limits.api ?? CLI_MODEL_API,
 		provider,
 		baseUrl: limits.baseUrl ?? `cli:${provider}`,
-		reasoning: false,
+		reasoning: limits.reasoning === true,
 		input: limits.images ? ["text", "image"] : ["text"],
 		cost: ZERO,
 		contextWindow: limits.contextWindow ?? 200_000,

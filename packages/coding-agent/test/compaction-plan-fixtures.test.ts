@@ -10,7 +10,13 @@ import { fileURLToPath } from "node:url";
 import { getModelPlanner, type ModelPlanKind } from "@octocodeai/octocode-ai";
 import { describe, expect, it } from "vitest";
 import { cutFacts } from "../src/core/compaction/cut-point.ts";
-import { compactionCutCases, compactionTriggerCases, contextRoomCases } from "./compaction-plan-cases.ts";
+import {
+	compactionCutCases,
+	compactionPacingCases,
+	compactionTriggerCases,
+	contextRoomCases,
+	pacingTriggerFacts,
+} from "./compaction-plan-cases.ts";
 
 const DIR = fileURLToPath(new URL("../../../crates/octocode-core-ai/fixtures/plans/context/", import.meta.url));
 
@@ -29,7 +35,10 @@ const readLines = (kind: string): Line[] =>
 
 const KINDS: Record<string, () => { name: string; facts: unknown }[]> = {
 	"context-room": () => contextRoomCases(),
-	"compaction-trigger": () => compactionTriggerCases(),
+	"compaction-trigger": () => [
+		...compactionTriggerCases(),
+		...compactionPacingCases().map((c) => ({ name: c.name, facts: pacingTriggerFacts(c) })),
+	],
 	"compaction-cut": () =>
 		compactionCutCases().map((c) => ({
 			name: c.name,

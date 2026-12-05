@@ -9,7 +9,10 @@ import type { Permission } from "./permission/ask.ts";
 import type { createProvenance } from "./permission/provenance.ts";
 import { registerSourcePolicy } from "./permission/source-policy-loader.ts";
 import type { registerPlanning } from "./plan/register.ts";
+import { registerChangeNotices } from "./team/change-notice/register.ts";
 import type { Team } from "./team/session.ts";
+import { activeWaits } from "./timer/waits.ts";
+import { shellWriteTargets } from "./files/bash/mutation.ts";
 import { AGENT_ID_ENV, AGENT_ROLE_ENV } from "./team/store/env.ts";
 
 /** The features composed after earlier callbacks already use them (see `composedLater` in `index.ts`). */
@@ -27,7 +30,7 @@ export interface LaterRegistry {
 
 /**
  * Registers the hooks, the source policy and the message policy, in that order, and wires them into the permission state
- * and the team. Each is published through `later` as soon as it exists.
+ * and the team; the change notices fire their `PathChanged` hooks. Each is published through `later` as soon as it exists.
  */
 export function composePolicy(
 	api: FeatureSetup,
@@ -56,6 +59,11 @@ export function composePolicy(
 		}),
 	);
 	registerHooksPromptSection(api, hooks);
+	registerChangeNotices(api, team, {
+		waiting: (cwd, session) => activeWaits(cwd, session),
+		shellTargets: shellWriteTargets,
+		hook: (payload, ctx) => hooks.pathChanged(payload, ctx),
+	});
 	const applySourcePolicy = () => {
 		const policy = later.get("sourcePolicy");
 		permission.setSourcePolicy(policy.evaluate, policy.unprojected);

@@ -96,7 +96,7 @@ pub(crate) struct McpManage {
 #[serde(rename_all = "camelCase", default)]
 pub(crate) struct PlanModeLists {
     pub(crate) reads: Set,
-    pub(crate) backlog_reads: BTreeMap<String, Vec<String>>,
+    pub(crate) read_ops: BTreeMap<String, Vec<String>>,
     pub(crate) mcp_manage: McpManage,
 }
 

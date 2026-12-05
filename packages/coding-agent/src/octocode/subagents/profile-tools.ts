@@ -4,7 +4,7 @@ import type { AgentMcp } from "../../../../mcp/src/api.ts";
 import { localResearchTools, mcpFloor, toolSets } from "./core-tools.ts";
 
 /** A lean profile's tools when its front matter names none. */
-const LEAN_DEFAULT_TOOLS = "bash,coordinate,sendMessage,file";
+const LEAN_DEFAULT_TOOLS = "bash,coordinate,sendMessage,file,edit";
 
 /** A profile's comma-separated tool list. */
 export const toolList = (list: string | undefined): string[] =>

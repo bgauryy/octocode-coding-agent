@@ -6,6 +6,7 @@
  * prompt on the terminal's connection, put back in the editor when Esc stops it before it reached the model.
  */
 
+import { SUBMIT } from "../../core/session-ops/outcomes.ts";
 import type { TerminalClientFrameOf, TerminalSubmitOutcome } from "@octocodeai/octocode-contracts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { isCommandLine } from "../../core/agent-session/prompt-expansion.ts";
@@ -72,7 +73,7 @@ function holdForStartup(bridge: Bridge, state: SubmitState, text: string, mode: 
 			.at(-1)?.id;
 	}
 	const cancelKey = interruptKeyText(bridge);
-	bridge.status(`Sends when startup finishes${cancelKey ? ` · ${cancelKey} cancels` : ""}`);
+	bridge.status(SUBMIT.startupHold(cancelKey));
 	return { kind: "held" };
 }
 
@@ -93,7 +94,7 @@ export function startupEnded(bridge: Bridge, state: SubmitState): void {
 export function startupLineCancelled(bridge: Bridge, state: SubmitState): void {
 	if (state.startupLine === undefined || state.queue.isHeld(state.startupLine)) return;
 	state.startupLine = undefined;
-	bridge.status("Not sent: the prompt stays in the editor");
+	bridge.status(SUBMIT.notSent);
 }
 
 /**
@@ -115,7 +116,7 @@ function returnIfUnsent(bridge: Bridge, state: SubmitState, text: string): () =>
 		if (reached || !event.aborted || state.clientAborts === aborts || bridge.session !== session) return;
 		// Ahead of whatever was typed since, as Node's `prependToEditorDraft` keeps that draft.
 		bridge.send(uiRequest({ method: "set_editor_text", text, prepend: true }));
-		bridge.notice("Cancelled before it reached the model: the prompt is back in the editor", "warning");
+		bridge.notice(SUBMIT.cancelledBeforeModel, "warning");
 	});
 	const stop = () => {
 		unsubscribe();
@@ -152,7 +153,7 @@ async function submitInOrder(bridge: Bridge, state: SubmitState, frame: SubmitFr
 		if (session.isCompacting)
 			return {
 				kind: "refused",
-				message: "Compaction is running; press Enter again when it ends to send the queued messages",
+				message: SUBMIT.compactionQueued,
 			};
 		await state.queue.sendCarried();
 		return { kind: "sent" };
@@ -171,7 +172,7 @@ async function submitInOrder(bridge: Bridge, state: SubmitState, frame: SubmitFr
 			if (session.isCompacting)
 				return {
 					kind: "refused",
-					message: "Compaction is running: press Enter again after it finishes to send this as a message.",
+					message: SUBMIT.compactionMessage,
 				};
 			await promptAccepted(bridge, text, {
 				attachImagePaths: true,
@@ -195,8 +196,7 @@ async function submitInOrder(bridge: Bridge, state: SubmitState, frame: SubmitFr
 		const excludeFromContext = text.startsWith("!!");
 		const command = (excludeFromContext ? text.slice(2) : text.slice(1)).trim();
 		if (command) {
-			if (session.isBashRunning)
-				return { kind: "refused", message: "A bash command is already running. Press Esc to cancel it first." };
+			if (session.isBashRunning) return { kind: "refused", message: SUBMIT.bashRunning };
 			// Its output arrives on the stream; the editor clears at once.
 			bridge.run(async () => {
 				try {

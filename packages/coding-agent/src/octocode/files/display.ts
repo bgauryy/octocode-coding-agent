@@ -1,3 +1,4 @@
+import { diffStats } from "../shared/file-outcomes.ts";
 import type { ToolDisplay, ToolDisplayBlock } from "@octocodeai/octocode-contracts";
 import { isRecord } from "@octocodeai/octocode-contracts/guards";
 import type { ToolDisplayInput } from "../../core/features/types.ts";
@@ -6,7 +7,7 @@ import { plural } from "@octocodeai/octocode-common/clip";
 import { contentText } from "../shared/util.ts";
 import { pathBlock } from "../render/display.ts";
 import { fileChanges } from "../tool-input/file-input.ts";
-import { bashOutcome, diffStats, querySize, type BashDetails, type QueryOutcome } from "./outcome.ts";
+import { bashOutcome, querySize, type BashDetails, type QueryOutcome } from "./outcome.ts";
 
 type BashArgs = { command?: string; timeout?: number; background?: boolean; type?: string };
 
@@ -86,13 +87,18 @@ const target = (query: FileQuery | undefined) =>
 const describe = (query: FileQuery | undefined) => `${target(query)}${querySize(query)}`;
 
 /** `File(edit a.ts) · 2 edits` / per-file `+a -r` and the unified diff; failed changes listed with their message. */
-export function fileDisplay({ args, result, status }: ToolDisplayInput<Record<string, unknown>, unknown>): ToolDisplay {
+export function fileDisplay({
+	toolName,
+	args,
+	result,
+	status,
+}: ToolDisplayInput<Record<string, unknown>, unknown>): ToolDisplay {
 	const queries = fileChanges(args ?? {}) as FileQuery[];
 	const locations = queries.flatMap((query) => (query.path ? [{ path: query.movePath ?? query.path }] : []));
 	// As `renderFileCall` draws one change, its size is meta, not summary.
 	const size = querySize(queries[0]).replace(/^ · /, "");
 	const head: ToolDisplay = {
-		title: "File",
+		title: toolName === "edit" ? "Edit" : "File",
 		...(queries.length === 1
 			? { summary: target(queries[0]), ...(size ? { meta: [size] } : {}) }
 			: queries.length > 1

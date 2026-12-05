@@ -94,11 +94,9 @@ describe("a done that QA sent back", () => {
 		expect(t.reviewed).toEqual(["B1"]);
 		expect(t.store().get("B1")?.state).toBe("ongoing");
 
-		// The advised retry, without a version: a call the model's own schema allows, and the store accepts it. One that
-		// passes a version is not (`backlog` does not declare it), so the refusal must not ask for one.
-		const retry = { op: "done", id: "B1", completion: COMPLETION };
+		// The refreshed version is both declared to the model and accepted by the store after QA changed the item.
+		const retry = { op: "done", id: "B1", version: sentBack.version, completion: COMPLETION };
 		expect(t.declares(retry)).toBe(true);
-		expect(t.declares({ ...retry, version: sentBack.version })).toBe(false);
 		expect(await t.call("backlog", retry)).toBe(true);
 		expect(t.store().get("B1")?.state).toBe("done");
 	});

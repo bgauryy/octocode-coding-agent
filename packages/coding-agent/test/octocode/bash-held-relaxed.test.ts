@@ -20,10 +20,18 @@ const RUNS = [
 	"env FOO=1 cat a > b.txt",
 	"env -i rg foo .",
 	"rg -P pattern src",
+	// Words the gate cannot expand and scripts are judged by the paths the line names: none is reserved.
+	'find ./"$DIR" -name x',
+	"env HOME=/tmp/x node script.js",
+	"HOME=/tmp/x node script.js",
+	"env FOO=1 node script.js",
 ];
 const REFUSED = [
-	// A computed word may become an option that writes or runs a program.
+	// A computed word or a script is refused when the line names the reserved path.
+	'find "$DIR" src/a.ts -name x',
+	// A computed word that may become a reader's writing option (`DIR=-delete`) is refused whatever the line names.
 	'find "$DIR" -name x',
+	"env FOO=1 node script.js src/a.ts",
 	// HOME is read for configuration by programs that run commands from it.
 	"env HOME=/tmp/x git fetch",
 	"HOME=/tmp/x yarn install",
@@ -37,15 +45,10 @@ const REFUSED = [
 	"env -P /tmp/x rg foo .",
 	"env -P/tmp/x rg foo .",
 	"env LD_PRELOAD=/tmp/x.so node script.js",
-	// A script's writes are not in the line: unconfined, it stays refused whatever is set before it.
-	"env HOME=/tmp/x node script.js",
-	"HOME=/tmp/x node script.js",
-	"env FOO=1 node script.js",
 	// A writing command is judged by the command, not by the wrapper.
 	"env HOME=/tmp/x sed -i s/a/b/ src/a.ts",
 	"env HOME=/tmp/x tee src/a.ts",
 	"rg foo $(git ls-files) > src/a.ts",
-	'rg foo $(git checkout "$REF")',
 ];
 
 beforeAll(() => shellParserReady());

@@ -1,4 +1,5 @@
 import { type Api, type Model, resolveModelCapabilities, type StreamOptions } from "@octocodeai/octocode-ai";
+import { isResponsesApi } from "@octocodeai/octocode-ai/utils/provider-host";
 import {
 	azureAcceptsExtendedRetention,
 	azureInstructionCacheTtl,
@@ -151,10 +152,10 @@ export function describeCachePolicy(
 	} else if (cache.mechanism === "markers") {
 		effective = describeMarkers(policy.options, cache.lifetimes.long !== undefined);
 	} else if (
-		model.api === "openai-responses" ||
-		model.api === "openresponses" ||
-		(model.api === "azure-openai-responses" &&
-			(azureSupportsExplicitPromptCacheMode(model) || azureAcceptsExtendedRetention(model)))
+		isResponsesApi(model.api) &&
+		(model.api !== "azure-openai-responses" ||
+			azureSupportsExplicitPromptCacheMode(model) ||
+			azureAcceptsExtendedRetention(model))
 	) {
 		effective = describeOpenAIResponses(model, policy.options, subscription);
 	} else {

@@ -1,5 +1,5 @@
 import { statSync } from "node:fs";
-import { type PsSnapshot, readPsSnapshot } from "../shared/ps-snapshot.ts";
+import { type PsSnapshot, readPsSnapshot, readPsSnapshotWithRetry } from "../shared/ps-snapshot.ts";
 
 /** A background bash job as the monitor sees it. */
 export interface WatchedJob {
@@ -37,7 +37,8 @@ const liveDeps = (table: () => Promise<PsSnapshot | undefined> = readPsSnapshot)
 	},
 	groupCpu: async () => {
 		const cpu = new Map<number, number>();
-		for (const row of (await table())?.rows.values() ?? []) cpu.set(row.pgid, (cpu.get(row.pgid) ?? 0) + row.cpu);
+		for (const row of (await readPsSnapshotWithRetry(table))?.rows.values() ?? [])
+			cpu.set(row.pgid, (cpu.get(row.pgid) ?? 0) + row.cpu);
 		return cpu;
 	},
 });

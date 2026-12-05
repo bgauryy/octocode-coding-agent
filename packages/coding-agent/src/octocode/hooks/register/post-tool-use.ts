@@ -9,6 +9,7 @@ import { capContext } from "../runner.ts";
 import type { Dispatch, HookSession } from "./types.ts";
 
 import { blockOnFailure, type EventPolicy } from "./event-policy.ts";
+import { isChangeTool } from "../../../core/tools/tool-names.ts";
 
 /** A PostToolUse hook that fails blocks only with `onFailure: "block"`. */
 export const postToolUsePolicy: EventPolicy = { settle: blockOnFailure };
@@ -22,7 +23,7 @@ export function registerPostToolUseHook(
 ): void {
 	api.bus.on("tool_result", async (event, ctx) => {
 		const outcomes =
-			event.toolName === "file" && isRecord(event.details) && Array.isArray(event.details.outcomes)
+			isChangeTool(event.toolName) && isRecord(event.details) && Array.isArray(event.details.outcomes)
 				? event.details.outcomes
 				: undefined;
 		// Codex: "For Bash, it also runs after commands that exit with a non-zero status"; a refused, aborted or timed-out call has no exit code.
@@ -61,7 +62,7 @@ export function registerPostToolUseHook(
 					);
 				continue;
 			}
-			const codexFile = protocol === "codex" && event.toolName === "file";
+			const codexFile = protocol === "codex" && isChangeTool(event.toolName);
 			if (
 				codexFile &&
 				!patch &&

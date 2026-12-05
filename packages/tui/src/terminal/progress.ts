@@ -1,4 +1,4 @@
-import { animationClock } from "../tokens/clock.ts";
+import { animationClock } from "@octocodeai/octocode-common/terminal-colors";
 import { stdoutStalled } from "./stall-watch.ts";
 
 const TERMINAL_PROGRESS_KEEPALIVE_MS = 1000;

@@ -135,12 +135,40 @@ export interface CompactionTriggerFacts extends ContextRoomFacts {
 	maxOutputTokens?: number;
 	replyRoomTokens: number;
 	contextTokens: number;
+	pacing?: CompactionPacingFacts;
 }
 export interface CompactionTriggerPlan {
 	thresholdTokens: number;
 	windowLimitTokens: number;
 	compact: boolean;
 	exceeds: boolean;
+	pacing?: CompactionPacingPlan;
+}
+/** Compaction pacing: the thrash breaker, the recovery band and the compact tool's cooldown. The app keeps the state. */
+export interface CompactionPacingFacts {
+	/** Turns since the last compaction; absent before the first. */
+	turnsSinceCompaction?: number;
+	/** Automatic compactions in a row that came within the refill window of the previous one. */
+	streak: number;
+	/** The last automatic compaction left the context above the recovery band. */
+	poorRecovery: boolean;
+	/** `contextTokens` measures the context now; an unmeasured context counts as recovered. */
+	measured: boolean;
+	/** A compaction finished, or its recovery was measured: the plan gives the state after it. */
+	event?: { kind: "compacted"; manual: boolean; item: boolean } | { kind: "recovery-measured"; automatic: boolean };
+}
+export interface CompactionPacingPlan {
+	/** `contextTokens` is within the recovery band of the threshold (or unmeasured, or the window unknown). */
+	recovered: boolean;
+	turnsSinceCompaction?: number;
+	streak: number;
+	poorRecovery: boolean;
+	/** Refuse an automatic threshold compaction or early summary now. */
+	stopThreshold: boolean;
+	/** Refuse an overflow or agent-requested compaction now (the recovery band does not apply). */
+	stopForced: boolean;
+	/** Why the compact tool refuses now, if it does. */
+	compactTool?: "thrash" | "cooldown";
 }
 export interface CompactionCutFacts {
 	entries: {

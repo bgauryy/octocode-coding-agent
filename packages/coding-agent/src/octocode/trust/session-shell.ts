@@ -1,4 +1,4 @@
-import { psFieldsSync } from "@octocodeai/octocode-common/process-start";
+import { execFileSync } from "node:child_process";
 import { isProcessTitle } from "../shared/process-title.ts";
 
 /**
@@ -20,19 +20,44 @@ export function insideSessionShell(env: NodeJS.ProcessEnv = process.env): boolea
 /** How far up the process tree a session is looked for: deeper than any shell, wrapper and script chain in practice. */
 const MAX_ANCESTORS = 32;
 
-/** One process's parent and command, from `ps`; undefined when it cannot say (no `ps`, as on Windows, or no such process). */
-function processRow(pid: number): { ppid: number; command: string } | undefined {
-	const out = psFieldsSync(pid, "ppid=,command=");
-	const row = out === undefined ? null : /^\s*(\d+)\s+(.*)$/s.exec(out);
-	return row ? { ppid: Number(row[1]), command: row[2] ?? "" } : undefined;
+type ProcessRow = { ppid: number; command: string };
+
+/** The longest the one process listing may take. */
+const PS_TIMEOUT_MS = 2000;
+
+/** Every process's parent and command from one `ps`; undefined when it cannot say (no `ps`, as on Windows, or a timeout). */
+function processTable(): ReadonlyMap<number, ProcessRow> | undefined {
+	let out: string;
+	try {
+		out = execFileSync("ps", ["-A", "-o", "pid=,ppid=,command="], {
+			encoding: "utf8",
+			timeout: PS_TIMEOUT_MS,
+			stdio: ["ignore", "pipe", "ignore"],
+			windowsHide: true,
+			maxBuffer: 64 * 1024 * 1024,
+		});
+	} catch {
+		return undefined;
+	}
+	const table = new Map<number, ProcessRow>();
+	for (const line of out.split("\n")) {
+		const row = /^\s*(\d+)\s+(\d+)\s+(.*)$/s.exec(line);
+		if (row) table.set(Number(row[1]), { ppid: Number(row[2]), command: row[3] ?? "" });
+	}
+	return table;
 }
 
 /**
  * Whether a running session is among this process's ancestors. Unlike a variable, a command in a session's shell cannot
- * unset this. It costs up to one `ps` per ancestor, so it is for the rare command that records trust. Fails open: a
+ * unset this. It costs one `ps` of the whole table, so it is for the rare command that records trust. Fails open: a
  * platform that cannot say keeps today's check of the variable.
  */
-export function belowSession(start: number = process.ppid, row = processRow): boolean {
+export function belowSession(start: number = process.ppid, row?: (pid: number) => ProcessRow | undefined): boolean {
+	if (!row) {
+		const table = processTable();
+		if (!table) return false;
+		row = (pid) => table.get(pid);
+	}
 	let pid = start;
 	for (let depth = 0; depth < MAX_ANCESTORS && pid > 1; depth++) {
 		const found = row(pid);

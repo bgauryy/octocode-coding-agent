@@ -7,14 +7,11 @@ import { ENV_AGENT_DIR, getAgentDir, getOctocodeHome, providerFallbackDirs } fro
 import { CONTEXT_FILE_CANDIDATES } from "../../core/discovery/sources.ts";
 import { globalPaths } from "../../storage/state-paths.ts";
 import { ownWorktreeRoot } from "../worktree-paths/own-worktree.ts";
-import type { ActionClass } from "./mode.ts";
 import type { BashFileTarget } from "./bash-types.ts";
 import { canonicalPath } from "@octocodeai/octocode-common/canonical-path";
 import { canonicalPaths } from "@octocodeai/octocode-common/canonical-path-set";
 import { isWithin } from "@octocodeai/octocode-common/paths";
-import { workspaceRoot } from "../../utils/git-repository.ts";
 import { agentStateEntry, loadedByLaterSessions, loadedFromAgentDir } from "./later-session-loaded.ts";
-import { memoryFileRefusal } from "./memory-files.ts";
 import { foldName } from "./fold-name.ts";
 
 /**
@@ -242,36 +239,4 @@ export function shellTargetPath(target: BashFileTarget): string | undefined {
 		if (home !== undefined) return home;
 	}
 	return target.uncertain ? undefined : target.path;
-}
-
-/**
- * How a shell target is treated: for any resolvable write (checked first, in every mode) the refusal of a curated
- * MEMORY.md file (it belongs to the `memory` tool) and of the state folder, then
- * the class a write outside the workspace or to a run-later file needs, or `uncertain` when it names no known place.
- */
-export function shellTargetAccess(
-	target: BashFileTarget,
-	cwd: string,
-): {
-	refusal?: string;
-	action?: ActionClass;
-	uncertain?: boolean;
-	protected?: boolean;
-} {
-	const spelled = shellTargetPath(target);
-	if (!spelled) return { uncertain: true };
-	const file = canonicalPath(shellPath(cwd, spelled));
-	if (target.kind === "write") {
-		const refusal =
-			memoryFileRefusal(file, target.raw, "Bash", cwd) ?? stateFolderRefusal(file, target.raw, "Bash", cwd);
-		if (refusal) return { refusal };
-	}
-	const root = workspaceRoot(cwd);
-	if (target.kind === "read")
-		return { protected: false, action: root !== undefined && isWithin(file, root) ? undefined : "read.outside" };
-	const inside = root !== undefined && changesOnlyWorkspace(file, root);
-	return {
-		protected: inside && runsLater(file, root),
-		action: inside && !runsLater(file, root) ? undefined : "file.outside",
-	};
 }

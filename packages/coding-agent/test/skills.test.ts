@@ -363,8 +363,9 @@ describe("skills", () => {
 			]);
 			const text = listing.render();
 			expect(text).toContain(`<core_skills>\nroot: ${getNativeSkillsDir()}\n`);
-			expect(text).toContain("octocode-debugging/SKILL.md: Debug.");
+			expect(text).toContain("\noctocode-debugging: Debug.");
 			expect(text).not.toContain(`${one}:`);
+			expect(text).not.toContain("octocode-debugging/SKILL.md");
 			// Workspace and global skills keep their full paths.
 			expect(text).toContain("/home/u/.agents/skills/mine/SKILL.md: Mine.");
 			expect(text).not.toContain("root: /home");

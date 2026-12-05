@@ -3,13 +3,19 @@
  */
 
 import { Markdown, type SlashCommand, Spacer } from "@octocodeai/octocode-tui";
-import { BUILTIN_SLASH_COMMANDS, COMMAND_ALIASES, SLASH_MENU_ORDER } from "../../../core/slash-commands.ts";
+import {
+	BUILTIN_SLASH_COMMANDS,
+	COMMAND_ALIASES,
+	MENU_HIDDEN_COMMANDS,
+	SLASH_MENU_ORDER,
+} from "../../../core/slash-commands.ts";
 import { DynamicBorder } from "../../../theme/dynamic-border.ts";
 import type { InteractiveModeHost } from "./host.ts";
 
 /** Every name the menu lists only on another command's row, with that command: Claude Code aliases and hidden builtins. */
 export const MENU_ALIASES: ReadonlyMap<string, string> = new Map([
 	...COMMAND_ALIASES,
+	...MENU_HIDDEN_COMMANDS,
 	...BUILTIN_SLASH_COMMANDS.flatMap((command) =>
 		command.menuAliasOf ? [[command.name, command.menuAliasOf] as const] : [],
 	),

@@ -290,7 +290,7 @@ describe("unified MCP slash management", () => {
 			expect(await run({ intent: "restart", server })).toMatch(/^Restarted\./);
 			expect(harness.session.getCallableToolNames()).toContain(`mcp__${server}__echo`);
 			// Definitions change through `/mcp` or `octocode mcp`, never through the model's tool.
-			await expect(run({ intent: "remove", server })).rejects.toThrow('The mcp intent "remove" was removed');
+			await expect(run({ intent: "remove", server })).rejects.toThrow('Unknown intent "remove"');
 		}
 	});
 
@@ -310,7 +310,7 @@ describe("unified MCP slash management", () => {
 				undefined,
 				ctx,
 			),
-		).rejects.toThrow('The mcp intent "add" was removed');
+		).rejects.toThrow('Unknown intent "add"');
 		expect(confirm).not.toHaveBeenCalled();
 		expect(state.api.mcpServers.list()).toEqual([]);
 		expect(state.servers.map((server) => server.entry.name)).toEqual(["docs-server"]);

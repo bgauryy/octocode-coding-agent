@@ -3,9 +3,9 @@
  * other session commands (whether the session is saved yet, a cancelled command's status).
  */
 
+import { EXPORT } from "../../../core/session-ops/outcomes.ts";
 import { existsSync } from "node:fs";
 import { resolvePath } from "@octocodeai/octocode-common/paths";
-import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { getApplicationPort } from "../../../core/application/index.ts";
 import {
 	SessionImportFileNotFoundError,
@@ -81,7 +81,7 @@ export async function handleExportCommand(host: SessionFileCommandsHost, text: s
 			host.showStatus(`Session exported to: ${filePath}`);
 		}
 	} catch (error: unknown) {
-		host.showError(`Failed to export session: ${errorMessage(error)}`);
+		host.showError(EXPORT.failed(error));
 	}
 }
 
@@ -114,7 +114,20 @@ export function getPathCommandArgument(text: string, command: "/export" | "/impo
 	return argsString.slice(0, firstWhitespaceIndex);
 }
 
-export async function handleImportCommand(host: SessionFileCommandsHost, text: string): Promise<void> {
+/** What `/import` asks of its host: the Node UI, or the Rust UI's client bridge. */
+export type ImportCommandPort = Pick<
+	InteractiveModeHost,
+	| "clearStatusIndicator"
+	| "handleFatalRuntimeError"
+	| "promptForMissingSessionCwd"
+	| "runtimeHost"
+	| "showConfirmDialog"
+	| "showError"
+	| "showStatus"
+	| "showWarning"
+>;
+
+export async function handleImportCommand(host: ImportCommandPort, text: string): Promise<void> {
 	const inputPath = getPathCommandArgument(text, "/import");
 	if (!inputPath) {
 		host.showWarning("Usage: /import <path.jsonl>");

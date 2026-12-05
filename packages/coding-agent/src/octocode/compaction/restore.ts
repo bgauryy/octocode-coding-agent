@@ -169,23 +169,30 @@ export function restoreFiles(
 		const relative = path.relative(cwd, file);
 		return relative.startsWith("..") ? file : relative;
 	};
+	// A file not read back is named by path (and the line last worked on), so the agent knows to read it when the work returns.
+	const name = (candidate: RestoreCandidate, real: string): void => {
+		if (listed.length >= limits.maxFiles || held.has(real) || taken.has(real)) return;
+		taken.add(real);
+		listed.push(`${shownAs(candidate.file)}${candidate.line ? `:${candidate.line}` : ""}`);
+	};
 	for (const candidate of candidates) {
 		const { file } = candidate;
 		const real = canonicalPath(file);
 		if (candidate.onlyRead) {
-			if (listed.length < limits.maxFiles && !held.has(real) && !taken.has(real)) {
-				taken.add(real);
-				listed.push(`${shownAs(file)}${candidate.line ? `:${candidate.line}` : ""}`);
-			}
+			name(candidate, real);
 			continue;
 		}
-		// Past the budgets no other file is read back; the files only read are still named.
-		if (full) continue;
+		// Past the budgets no other file is read back, but each is still named.
+		if (full) {
+			name(candidate, real);
+			continue;
+		}
 		const separator = blocks.length > 0 ? 2 : 0;
 		const available = total - used - separator;
 		let room = Math.min(limits.fileChars, available);
 		if (files.length >= limits.maxFiles || room < RESTORE_MIN_FILE_CHARS || skipped >= RESTORE_MAX_SKIPPED) {
 			full = true;
+			name(candidate, real);
 			continue;
 		}
 		if (held.has(real) || taken.has(real)) continue;
@@ -197,8 +204,9 @@ export function restoreFiles(
 		const { text } = read;
 		// A file over the whole-file size shows its outline when it has declarations, else a window of whole lines.
 		const viewOf = (chars: number): Window => {
+			// A file too long for the room left shows its outline: the earlier (newer) files keep their whole text.
 			const outline =
-				text.length > limits.fileChars
+				text.length > Math.min(limits.fileChars, chars)
 					? outlineOf(text, Math.min(chars, limits.outlineChars), candidate.line)
 					: undefined;
 			if (!outline) return windowOf(text, chars, candidate.line);
@@ -241,6 +249,7 @@ export function restoreFiles(
 		}
 		if (room < RESTORE_MIN_FILE_CHARS || block.length > available) {
 			full = true;
+			name(candidate, real);
 			continue;
 		}
 		// The tail's reads show every line of this window: the same text would come twice.

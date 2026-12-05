@@ -143,9 +143,12 @@ describe("the file tool's renamed reason", () => {
 		const file = { name: "file", parameters: Params };
 		const change = { type: "delete", path: "a" };
 		expect(() => validate(file, { queries: [change] })).toThrow(/reason/);
-		expect(validate(file, { queries: [{ ...change, reason: "drop a" }], reason: "remove the old file" })).toMatchObject(
-			{ reason: "remove the old file" },
-		);
+		expect(
+			validate(file, {
+				queries: [{ ...change, reason: "drop a" }],
+				reason: "remove the old file",
+			}),
+		).toMatchObject({ reason: "remove the old file" });
 	});
 
 	it("lets a change leave its reason out and reuses the call's", () => {

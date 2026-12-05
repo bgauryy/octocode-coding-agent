@@ -1,5 +1,5 @@
 import { limitsFor } from "./limits.ts";
-import { leftInRecoveryBand, recordRecoveredContext } from "./recovery-band.ts";
+import { pacingMeasure, recordRecoveredContext } from "./recovery-band.ts";
 import type { Api, Model } from "@octocodeai/octocode-ai";
 import {
 	type FeatureSetup,
@@ -31,14 +31,8 @@ import { FallbackContinuity, latestCompaction } from "./continuity.ts";
 import { contextBands, noticeContextUsage } from "../monitor/attention/context.ts";
 import { addFileToolOps, editedReadPaths } from "./file-tool-ops.ts";
 import { restoreCandidates as pickRestoreCandidates } from "./restore-picks.ts";
-import {
-	contextTokens,
-	fitsWindow,
-	needsDownshiftCompaction,
-	THRASH_MESSAGE,
-	ThrashBreaker,
-	toolDefinitionChars,
-} from "./pacing.ts";
+import { contextTokens, fitsWindow, needsDownshiftCompaction, toolDefinitionChars } from "./context-size.ts";
+import { CompactionPacing, THRASH_MESSAGE } from "./pacing-state.ts";
 import { recordCompactionNote } from "./record.ts";
 import { recordContextFiles } from "./restore-context.ts";
 import { restoreLoadedSkills } from "./restore-skills.ts";
@@ -92,7 +86,7 @@ export function registerCompaction(
 	registerPrewarmWatch(api);
 	const tooLarge = new TooLargeRecovery();
 	const lifetimes = new PromptCacheLifetimes();
-	const thrash = new ThrashBreaker();
+	const thrash = new CompactionPacing();
 	const archive = new ArchiveCapture();
 	const continuity = new FallbackContinuity();
 	const requests = new CompactRequests(thrash);
@@ -166,7 +160,7 @@ export function registerCompaction(
 	let workSince = Date.now();
 	// Near the threshold the summary is requested beside the run, inside the session's cached request (`early-summary.ts`).
 	api.bus.on("session_compact_prewarm", async (event, ctx) => {
-		if (downshiftFrom || thrash.tripped()) return;
+		if (downshiftFrom || thrash.plan().stopThreshold) return;
 		// Without a usable cache the early request would bill the whole input beside the run, for a summary the compaction can request itself.
 		startEarlySummary(api, event, ctx, cacheUnusable(ctx.sessionManager, lifetimes.of(ctx.model), cacheEnv(ctx)));
 	});
@@ -174,7 +168,9 @@ export function registerCompaction(
 		// The `compact` tool's request arrives as manual but counts as automatic; only threshold ones answer to the band.
 		continuity.discard();
 		onDone.begin(event.requestedBy === "item");
-		if ((event.reason !== "manual" || requests.inFlight) && thrash.tripped(event.reason !== "threshold")) {
+		const pacing = thrash.plan();
+		const stopped = event.reason === "threshold" ? pacing.stopThreshold : pacing.stopForced;
+		if ((event.reason !== "manual" || requests.inFlight) && stopped) {
 			recordCompactionNote(api, "thrash-stop", THRASH_MESSAGE);
 			// While the context still fits the window, the run (and a prompt about to be sent) goes on; the refusal is a
 			// failure, which the session reports as the compaction's error.
@@ -288,7 +284,7 @@ export function registerCompaction(
 	api.bus.on("session_compact", async (event, ctx) => {
 		const manual = event.reason === "manual" && !requests.inFlight;
 		const item = onDone.compacted(() => event.compactionEntry.details);
-		thrash.compacted(manual, item, leftInRecoveryBand(api, ctx));
+		thrash.record({ kind: "compacted", manual, item }, pacingMeasure(api, ctx));
 		recovery = { entry: event.compactionEntry, automatic: !manual && !item };
 		requests.compacted();
 		const segment = archiveCompaction(api, archive, event, ctx);

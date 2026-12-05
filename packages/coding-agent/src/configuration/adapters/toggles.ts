@@ -5,6 +5,7 @@ import { switchItem } from "../../core/extensibility/switch.ts";
 import { switchHarness, switchOnPreview } from "../../octocode/harness/vendor-items.ts";
 import { applied, closestIds, kindOf, refused } from "../result.ts";
 import type { ConfigAdapter, ConfigContext, ConfigEntry, ConfigOp, ConfigResult } from "../types.ts";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 const KINDS = ["harness", "plugin", "hook", "hooks", "installed"] as const;
 
@@ -106,7 +107,7 @@ async function enableDisable(op: ConfigOp, ctx: ConfigContext): Promise<ConfigRe
 		await ctx.settings.flush();
 		return applied(op, "reload", message);
 	} catch (error) {
-		return refused(op, error instanceof Error ? error.message : String(error));
+		return refused(op, errorMessage(error));
 	}
 }
 

@@ -46,7 +46,6 @@ const fake = vi.hoisted(() => {
 							type: "run_settled",
 							runId,
 							text: "ok",
-							outcome: "done",
 							usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2 },
 							requests: 1,
 							exposed: false,
@@ -63,12 +62,15 @@ const fake = vi.hoisted(() => {
 });
 vi.mock("../../src/core/rust-core/napi-bridge.ts", async (importOriginal) => {
 	const actual = await importOriginal<Record<string, unknown>>();
-	// The pool is the fake; the model planner is the real addon's (every request plan goes through it).
-	const real = (actual.loadRustCoreNapi as () => { modelPlan: (kind: string, facts: string) => string })();
+	// The pool is the fake; the model planner and the file guard (the child's tools build one) are the real addon's.
+	const real = (
+		actual.loadRustCoreNapi as () => { modelPlan: (kind: string, facts: string) => string; FileGuardHandle: unknown }
+	)();
 	const addon = {
 		NapiPoolHandle: fake.FakePool,
 		listProcessDescendants: async () => [],
 		modelPlan: real.modelPlan.bind(real),
+		FileGuardHandle: real.FileGuardHandle,
 	};
 	return {
 		...actual,
@@ -119,6 +121,17 @@ describe("start_run carries what the child's own run needs", () => {
 		expect(req.lease).toMatchObject({ agentId: "child-example" });
 		// The child's runs take a permit of the one subagent limit: a main-session run is the one with no `lane` set.
 		expect(req.lane).not.toBe("main");
+	});
+
+	it("names the child's model to the runtime by the host's own model and sends no wire protocol or url: the session sends every request", async () => {
+		const req = await startRequest();
+		expect(req.hostModel).toMatchObject({
+			provider: expect.any(String),
+			id: expect.any(String),
+			api: expect.any(String),
+		});
+		expect(req.endpoint).not.toHaveProperty("api");
+		expect(req.endpoint).not.toHaveProperty("url");
 	});
 
 	it("leaves the conversation, the prompt and the tools to the child's session: the runtime is sent none of them", async () => {

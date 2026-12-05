@@ -106,10 +106,49 @@ describe("recent changes by agent", () => {
 		expect(listed).not.toContain("c.md");
 	});
 
+	it("records the call's reason and mainGoal, the writer, its session and the line counts with each change", async () => {
+		const { a, cwd } = await pair();
+		const id = a.team.join("refactor").id;
+		await toolCall(
+			a,
+			"edit",
+			{ reason: "retry", mainGoal: "make sync reliable", queries: [] },
+			{
+				details: {
+					outcomes: [
+						{
+							type: "edit",
+							path: "src/a.ts",
+							ok: true,
+							reason: "cap the retry",
+							diff: "--- a\n+++ b\n-old\n+new\n+more\n",
+						},
+					],
+				},
+			},
+		);
+		const [row] = [
+			...a.team
+				.editLog()!
+				.recent([path.join(cwd, "src/a.ts")])
+				.values(),
+		].flat();
+		expect(row).toMatchObject({
+			path: "src/a.ts",
+			agent: id,
+			tool: "edit",
+			reason: "cap the retry",
+			mainGoal: "make sync reliable",
+			added: 2,
+			removed: 1,
+		});
+		expect(row.session).toBe(a.ctx.sessionManager.getSessionId());
+	});
+
 	it("tells the user when an edit record cannot be written, and still returns the tool result", async () => {
 		const { a } = await pair();
 		a.team.join("one");
-		vi.spyOn(a.team.editLog()!, "record").mockImplementation(() => {
+		vi.spyOn(a.team.editLog()!, "recordDetailed").mockImplementation(() => {
 			throw new Error("disk full");
 		});
 		await expect(wrote(a, "src/a.ts")).resolves.toBeUndefined();

@@ -1,5 +1,5 @@
 import type { FeatureContext, ToolAnnotations, ToolCallEvent } from "../../../core/features/index.ts";
-import { mcpCallChange } from "../mcp-reads.ts";
+import { mcpCallAnswer } from "../browser-escalation.ts";
 import { isMcpToolName } from "@octocodeai/octocode-common/mcp-names";
 import { callReason, derivedReason, hasDerivedReason } from "../../shared/reason.ts";
 import { optionalString } from "../../shared/util.ts";
@@ -108,11 +108,11 @@ function classOf(
 		};
 	}
 	if (isMcpToolName(tool)) {
-		// The server's own hint only adds an ask; a read needs a trusted entry's `roles`.
-		if (annotations?.destructiveHint === true)
+		// Rust decides the class: the server's own hint only adds an ask; a read needs a trusted entry's `roles`.
+		const action = mcpCallAnswer(tool, input, cwd, annotations?.destructiveHint === true).params?.action;
+		if (action === "mcp.destructive")
 			return { action: "mcp.destructive", title: "Run this destructive MCP tool?", what: [tool, args(input)] };
-		if (mcpCallChange(tool) === undefined)
-			return { action: "mcp.read", title: "Run this MCP read?", what: [tool, args(input)] };
+		if (action === "mcp.read") return { action: "mcp.read", title: "Run this MCP read?", what: [tool, args(input)] };
 		return {
 			action: "mcp.write",
 			title: "Run this MCP tool?",

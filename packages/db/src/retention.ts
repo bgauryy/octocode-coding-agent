@@ -133,3 +133,63 @@ export function archiveHistory(
 	}
 	return result;
 }
+
+export interface HistoryPreview {
+	/** Rows a pass would delete from the database, per table; a row already past the keep window counts here but not in `archived`. */
+	tables: Record<string, number>;
+	/** Rows a pass would write to the archive. */
+	archived: number;
+}
+
+/** Thrown to roll back the preview's transaction; carries what the purges counted. */
+class PreviewDone extends Error {
+	readonly tables: Record<string, number>;
+	constructor(tables: Record<string, number>) {
+		super("retention preview");
+		this.tables = tables;
+	}
+}
+
+/**
+ * Reports what `archiveHistory(agentDb, now, windows)` would delete, per table, and changes nothing: history tables are
+ * counted, and the purges run inside one transaction that is rolled back, so the counts come from the same statements
+ * a real pass uses. No archive file is written.
+ */
+export function previewHistory(
+	agentDb: AgentDb,
+	now: number,
+	windows: HistoryWindows = DEFAULT_HISTORY_WINDOWS,
+): HistoryPreview {
+	const { archiveAfterMs, keepMs } = windowsMs(windows);
+	const { db } = agentDb;
+	const tables: Record<string, number> = {};
+	let archived = 0;
+	for (const { table } of FAMILIES) {
+		const due = history.countBefore(db, table, now - archiveAfterMs);
+		if (due === 0) continue;
+		tables[table] = due;
+		archived += due - history.countBefore(db, table, now - keepMs);
+	}
+	if (Number.isFinite(keepMs)) {
+		const cutoff = now - keepMs;
+		const every = Number.MAX_SAFE_INTEGER;
+		const counted: Record<string, number> = {};
+		try {
+			agentDb.transaction(() => {
+				itemMetrics.foldRuns(db, cutoff);
+				counted.agent_runs = agentRuns.purgeBefore(db, cutoff);
+				counted.agent_events = agentEvents.purgeBefore(db, cutoff, every);
+				counted.event_log = events.purgeBefore(db, cutoff, every);
+				counted.event_subscriptions = eventSubscriptions.purgeBefore(db, cutoff);
+				counted.tickets = tickets.purgeBefore(db, cutoff);
+				counted.timers = timers.purgeBefore(db, cutoff);
+				counted.jobs = jobs.purgeBefore(db, cutoff);
+				throw new PreviewDone(counted);
+			});
+		} catch (error) {
+			if (!(error instanceof PreviewDone)) throw error;
+		}
+		for (const [table, count] of Object.entries(counted)) if (count > 0) tables[table] = count;
+	}
+	return { tables, archived };
+}

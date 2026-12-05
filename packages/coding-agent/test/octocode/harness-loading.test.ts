@@ -26,6 +26,7 @@ const hooks: HooksView = {
 	hasPreToolUse: () => false,
 	preToolUse: async () => undefined,
 	notification: () => {},
+	pathChanged: async () => {},
 	messageSend: async () => undefined,
 	messageReceive: async () => {},
 	taskCompleted: async () => undefined,

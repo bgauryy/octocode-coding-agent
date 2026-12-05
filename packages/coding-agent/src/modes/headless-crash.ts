@@ -1,5 +1,6 @@
 import { redactSecrets } from "@octocodeai/octocode-common/sanitize";
 import { flushRawStdout } from "../core/output-guard.ts";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 /**
  * Turns an uncaught exception or unhandled rejection in print, json, rpc and acp mode into one error line and a
@@ -32,7 +33,7 @@ const processPorts: HeadlessCrashPorts = {
 
 /** The one-line, secret-free description of a crash. */
 export function crashLine(kind: string, error: unknown): string {
-	const text = error instanceof Error ? error.message : String(error);
+	const text = errorMessage(error);
 	const first = redactSecrets(text.split(/\r?\n/, 1)[0] ?? "").slice(0, 300);
 	return `Octocode stopped on an unexpected error (${kind}): ${first || "no message"}\n`;
 }

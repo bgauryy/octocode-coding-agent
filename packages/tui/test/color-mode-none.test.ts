@@ -1,12 +1,19 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
-import { backgroundAnsi, foregroundAnsi, indexedColor, isColorDisabled, rgbColor, styleText } from "../src/colors.ts";
+import {
+	backgroundAnsi,
+	foregroundAnsi,
+	indexedColor,
+	isColorDisabled,
+	rgbColor,
+	styleText,
+	shimmerText,
+} from "@octocodeai/octocode-common/terminal-colors";
 import { ScrollView } from "../src/components/scroll-view.ts";
 import { Text } from "../src/components/text.ts";
 import { renderLayoutFrame } from "../src/layout.ts";
-import { shimmerText } from "../src/shimmer.ts";
 import { getTerminalColorMode } from "../src/terminal-image/capabilities.ts";
-import { closeOpenStyles } from "../src/utils/ansi-tracker.ts";
+import { closeOpenStyles } from "@octocodeai/octocode-common/terminal-width";
 
 const CAPABILITIES = { images: null, trueColor: true, hyperlinks: false } as const;
 /** Any SGR that sets or resets a color: 30-37, 38, 39, 40-47, 48, 49, 90-97, 100-107. */

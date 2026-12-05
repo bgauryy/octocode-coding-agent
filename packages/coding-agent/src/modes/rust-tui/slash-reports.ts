@@ -5,6 +5,7 @@
  * frames with its id, as the Node UI updates its report block (`appendReport`).
  */
 
+import { DIFF_REPORT } from "../../core/session-ops/outcomes.ts";
 import { randomUUID } from "node:crypto";
 import type { TerminalSubmitOutcome } from "@octocodeai/octocode-contracts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
@@ -12,7 +13,7 @@ import type { SlashCommand } from "@octocodeai/octocode-tui";
 import { renderContextReport } from "../../core/agent-session/context-report.ts";
 import { sideQuestionsFor } from "../../core/agent-session/side-questions.ts";
 import { fence } from "../../octocode/history/archive/text.ts";
-import { handleContextSize } from "../interactive/interactive-mode/context-controls.ts";
+import { type ContextControlsPort, handleContextSize } from "../interactive/interactive-mode/context-controls.ts";
 import type { Bridge } from "./bridge.ts";
 import { ranStatus } from "./slash-host.ts";
 import { excluded } from "./surfaces.ts";
@@ -39,13 +40,13 @@ function growingReport(bridge: Bridge, title: string, markdown: string, later: (
 export async function context(bridge: Bridge, args: string): Promise<Outcome> {
 	const notes: string[] = [];
 	// The Node controls draw through these four host members only; the client asks and shows them instead.
-	const host = {
+	const host: ContextControlsPort = {
 		session: bridge.session,
 		showSelectorDialog: (title: string, options: string[]) => bridge.ui.ui.select(title, options),
 		showStatus: (message: string) => notes.push(message),
 		showWarning: (message: string) => notes.push(message),
 		ui: { requestRender: () => {} },
-	} as unknown as Parameters<typeof handleContextSize>[0];
+	};
 	if (await handleContextSize(host, args))
 		return notes.length ? ranStatus("context", notes.join("\n")) : { kind: "ran", command: "context" };
 	return report("Context", renderContextReport(bridge.port.invoke("getContextReport"), args === "all"));
@@ -54,7 +55,7 @@ export async function context(bridge: Bridge, args: string): Promise<Outcome> {
 /** `/diff [path]`: every change in the repository, as the Node report lists it; the block shows while it is read. */
 export function diff(bridge: Bridge, args: string): Outcome {
 	if (/^--editor(?:\s|$)/.test(args)) return excluded(bridge, "diff --editor");
-	return growingReport(bridge, "Repository diff", "Reading repository changes…", async () => {
+	return growingReport(bridge, DIFF_REPORT.title, DIFF_REPORT.reading, async () => {
 		try {
 			const changes = await bridge.port.invoke("getRepositoryDiff", args || undefined);
 			const section = (text: string, none: string) => (text ? fence(text, "diff") : none);

@@ -5,7 +5,7 @@
  */
 
 import type { ApiKeyCredential, AuthPrompt, Credential } from "@octocodeai/octocode-ai";
-import { clearConfigValueCache, resolveConfigValue } from "../config-value.ts";
+import { clearConfigValueCache, resolveConfigValueAsync } from "../config-value.ts";
 import type { CredentialWriteTransform } from "../runtime-credentials.ts";
 import { KeychainCommandError, type KeychainBackend, KeychainSecretTooLargeError } from "./keychain.ts";
 import {
@@ -63,7 +63,7 @@ export class KeychainWrite {
 			this.account = oauthAccount(this.provider);
 			const earlier = oauthReference(previous);
 			this.hadEntry = !!earlier && this.keychain.isOwnReference(earlier, this.account);
-			this.earlierSecret = this.hadEntry && earlier ? resolveConfigValue(earlier) : undefined;
+			this.earlierSecret = this.hadEntry && earlier ? await resolveConfigValueAsync(earlier) : undefined;
 			try {
 				await this.store(oauthBlob(credential));
 			} catch (error) {
@@ -80,7 +80,7 @@ export class KeychainWrite {
 		this.hadEntry = !!earlierKey && this.keychain.isOwnReference(earlierKey, this.provider);
 		this.earlierSecret =
 			this.hadEntry && earlierKey && previous?.type === "api_key"
-				? resolveConfigValue(earlierKey, previous.env)
+				? await resolveConfigValueAsync(earlierKey, previous.env)
 				: undefined;
 		await this.store(credential.key);
 		return { ...credential, key: this.keychain.referenceFor(this.provider) };
@@ -91,7 +91,7 @@ export class KeychainWrite {
 		this.account = endpointAccount(this.provider);
 		const earlier = endpointReference(previous);
 		this.hadEntry = !!earlier && this.keychain.isOwnReference(earlier, this.account);
-		this.earlierSecret = this.hadEntry && earlier ? resolveConfigValue(earlier) : undefined;
+		this.earlierSecret = this.hadEntry && earlier ? await resolveConfigValueAsync(earlier) : undefined;
 		await this.store(endpointBlob(credential));
 		return endpointStub(this.keychain.referenceFor(this.account));
 	}

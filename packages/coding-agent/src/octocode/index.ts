@@ -59,6 +59,7 @@ import { installPermissionPorts } from "./permission/ports.ts";
 import { stopConfirmation } from "./permission/stop-confirm.ts";
 import { registerProcesses } from "./processes/register.ts";
 import { registerMonitor } from "./monitor/register.ts";
+import { registerDebugRun } from "./debug/register.ts";
 import { registerMonitorRoom } from "./monitor-room/command.ts";
 import { registerUsage } from "./usage/command.ts";
 import { registerWorktrees } from "./worktrees/register.ts";
@@ -164,7 +165,7 @@ export default function octocode(host: FeatureSetup): void {
 	connectGuard(guard, team);
 	const checkpoints = new Checkpoints();
 	const fileHooks: FileReplacementOwner = {
-		enabled: (input, cwd) => later.get("hooks").hasFilePermissionRequest(input, cwd),
+		enabled: (input, cwd, tool) => later.get("hooks").hasFilePermissionRequest(input, cwd, tool),
 		committed: (id, input, cwd) => later.get("hooks").fileInputCommitted(id, input, cwd),
 		refresh: (ctx) => later.get("sourcePolicy").refresh(ctx),
 	};
@@ -347,6 +348,8 @@ export default function octocode(host: FeatureSetup): void {
 	else registerNotify(api, { onNotice: hooks.notification });
 	// After `registerProcesses`, which titles the process: an alert wakes the session whose title owns its cause.
 	registerMonitor(api, { isSubagent, jobs: () => [...jobs.jobs.values()], notify: hooks.notification });
+	// After `registerMonitor`: debug mode reads the session's monitor ledger.
+	registerDebugRun(api, { isSubagent });
 	registerMonitorRoom(commands, api);
 	registerUsage(api, commands, { isSubagent, agentId: () => team.id }); // spend by day and by backlog item (every session, children too) and `/usage`
 	const externalApi = isSubagent

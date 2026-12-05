@@ -46,8 +46,10 @@ export interface TerminalClient {
 	hello: Promise<TerminalHello>;
 	/** The client's exit code; `null` when a signal ended it or it never started. */
 	exited: Promise<number | null>;
-	/** Whether the channel is closed (the client exited, closed fd 3 or was killed). */
+	/** Whether the channel is closed (the client exited, closed fd 3 or was killed): `signal.aborted`. */
 	readonly closed: boolean;
+	/** Aborts once, when the channel closes: the one lifecycle signal everything the bridge holds follows. */
+	readonly signal: AbortSignal;
 	/** Ends the client and the channel; safe to call more than once. */
 	kill(signal?: NodeJS.Signals): void;
 }
@@ -136,7 +138,7 @@ export function spawnClient(binary: string, args: readonly string[], options: Sp
 	});
 	const channel = child.stdio[IPC_FD] as Duplex | null;
 	const queue = new FrameQueue();
-	let closed = false;
+	const closing = new AbortController();
 	let greeted = false;
 	let helloSettle: { resolve(hello: TerminalHello): void; reject(error: Error): void } | undefined;
 	const hello = new Promise<TerminalHello>((resolve, reject) => {
@@ -161,8 +163,8 @@ export function spawnClient(binary: string, args: readonly string[], options: Sp
 	};
 
 	const close = (error?: Error) => {
-		if (closed) return;
-		closed = true;
+		if (closing.signal.aborted) return;
+		closing.abort();
 		clearTimeout(deadline);
 		for (const resolve of drainWaiters) resolve();
 		drainWaiters.clear();
@@ -183,7 +185,7 @@ export function spawnClient(binary: string, args: readonly string[], options: Sp
 	);
 
 	const write = (frame: TerminalHostFrame): Promise<void> => {
-		if (closed || !channel || channel.destroyed) throw new TransportClosedError();
+		if (closing.signal.aborted || !channel || channel.destroyed) throw new TransportClosedError();
 		if (channel.write(`${JSON.stringify(frame)}\n`)) return Promise.resolve();
 		return new Promise<void>((resolve) => {
 			const done = () => {
@@ -202,7 +204,7 @@ export function spawnClient(binary: string, args: readonly string[], options: Sp
 			typeof value === "object" && value !== null && typeof (value as { id?: unknown }).id === "string"
 				? (value as { id: string }).id
 				: undefined;
-		if (closed) return;
+		if (closing.signal.aborted) return;
 		try {
 			// `write` never rejects; it throws when the channel is already gone.
 			void write(
@@ -292,7 +294,7 @@ export function spawnClient(binary: string, args: readonly string[], options: Sp
 		channel.on("data", (chunk: string) => {
 			let start = 0;
 			let newline = chunk.indexOf("\n");
-			while (newline !== -1 && !closed) {
+			while (newline !== -1 && !closing.signal.aborted) {
 				if (pending + newline - start > MAX_CLIENT_LINE_CHARS) {
 					overlong();
 					return;
@@ -305,7 +307,7 @@ export function spawnClient(binary: string, args: readonly string[], options: Sp
 				start = newline + 1;
 				newline = chunk.indexOf("\n", start);
 			}
-			if (closed || start === chunk.length) return;
+			if (closing.signal.aborted || start === chunk.length) return;
 			pieces.push(start === 0 ? chunk : chunk.slice(start));
 			pending += chunk.length - start;
 			if (pending > MAX_CLIENT_LINE_CHARS) overlong();
@@ -314,7 +316,7 @@ export function spawnClient(binary: string, args: readonly string[], options: Sp
 			const rest = pieces.join("").trim();
 			pieces = [];
 			pending = 0;
-			if (rest && !closed) accept(rest);
+			if (rest && !closing.signal.aborted) accept(rest);
 			close();
 		});
 		channel.on("error", (error: Error) => close(isPeerGone(error) ? undefined : error));
@@ -327,8 +329,9 @@ export function spawnClient(binary: string, args: readonly string[], options: Sp
 		hello,
 		exited,
 		get closed() {
-			return closed;
+			return closing.signal.aborted;
 		},
+		signal: closing.signal,
 		kill,
 	};
 }

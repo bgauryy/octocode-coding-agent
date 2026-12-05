@@ -98,6 +98,20 @@ describe("external ACP backend over SDK stdio", () => {
 		});
 	});
 
+	it("hands thought chunks of the session to the turn listener without adding them to the reply", async () => {
+		const { backend } = await connect();
+		const seen: string[] = [];
+		const reply = await backend.prompt("hi", {
+			timeoutMs: WORK_MS,
+			onUpdate: (update) => {
+				if (update.sessionUpdate === "agent_thought_chunk" && update.content.type === "text")
+					seen.push(update.content.text);
+			},
+		});
+		expect(seen).toEqual(["private-thought"]);
+		expect(JSON.stringify(reply.updates)).not.toContain("private-thought");
+	});
+
 	it("negotiates ACP, canonicalizes cwd, preserves every non-thought update and supports multiple prompts", async () => {
 		const { input, root, journal } = setup();
 		const alias = `${root}-alias`;

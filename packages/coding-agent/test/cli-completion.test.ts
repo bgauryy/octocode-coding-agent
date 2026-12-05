@@ -38,7 +38,7 @@ it("parses, documents and completes every flag from one table", async () => {
 	const { CLI_FLAGS } = await import("../src/cli/completion.ts");
 	const { FLAG_SPECS } = await import("../src/cli/args/flags.ts");
 	const { parseArgs } = await import("../src/cli/args.ts");
-	const { flagHelpRows } = await import("../src/cli/args/flags.ts");
+	const { flagHelpRows } = await import("../src/cli/args/flag-help.ts");
 	const help = flagHelpRows().join("\n");
 	for (const spec of FLAG_SPECS) {
 		// A hidden flag (kept so an older parent's command line still parses) is neither listed nor completed.

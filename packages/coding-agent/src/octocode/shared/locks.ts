@@ -73,9 +73,19 @@ class Queue {
  * Use this, not `executionMode: 'sequential'`, for tools with shared state (one browser page, one store): a sequential
  * tool also holds back every other tool's calls after it in the message, which only an ordering need justifies.
  */
-export function exclusive<A extends unknown[], R>(execute: (...args: A) => Promise<R>): (...args: A) => Promise<R> {
+export function exclusive<A extends unknown[], R>(
+	execute: (...args: A) => Promise<R>,
+	lock: ExclusiveLock = exclusiveLock(),
+): (...args: A) => Promise<R> {
+	return (...args: A) => lock(() => execute(...args));
+}
+
+/** One FIFO lock that several tools' `exclusive` wrappers share, so a call of either runs only after the other's ended. */
+export type ExclusiveLock = <R>(run: () => Promise<R>) => Promise<R>;
+
+export function exclusiveLock(): ExclusiveLock {
 	const queue = new Queue();
-	return (...args: A) => queue.run(() => execute(...args));
+	return (run) => queue.run(run);
 }
 
 const dialogListeners = new Set<() => void>();

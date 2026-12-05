@@ -87,7 +87,7 @@ describe("QA column", () => {
 		expect(at("Done")).toBe(at("QA") + 1);
 		const qa = column(/^QA/);
 		expect(within(qa).getByRole("link", { name: "Under review" })).toBeInTheDocument();
-		expect(within(qa).getByText("QA round 2/3")).toBeInTheDocument();
+		expect(within(qa).getByText("QA round 2/2")).toBeInTheDocument();
 		expect(within(qa).getByText(/Last verdict: Changes required/)).toBeInTheDocument();
 		expect(within(qa).getByText("1")).toHaveClass("count");
 		// A marker older than its hold is a crashed review: the item shows as In progress.

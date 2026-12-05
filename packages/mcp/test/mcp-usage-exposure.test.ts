@@ -131,7 +131,7 @@ describe("mcpExposure usage", () => {
 		expect([...(next.h.state.recentTools() ?? [])]).toEqual(["docs/pick"]);
 		expect(next.mcps).toContain("\n- pick\n");
 		expect(next.mcps).toContain("\n- shout\n");
-		expect(next.h.tools.get("mcp__docs__pick")?.parameters.additionalProperties).toBe(true);
+		expect(next.h.tools.get("mcp__docs__pick")?.validationParameters).toBeDefined();
 	});
 
 	it("reads the promotion budget from the setting, whose default is the package's", () => {

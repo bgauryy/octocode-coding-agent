@@ -27,7 +27,7 @@ export interface OctocodeAgentProvider {
 	model: Record<string, unknown> & { id: string };
 	/** Default: the gateway (`/v1` for OpenAI wires). */
 	baseUrl?: string;
-	/** Reaches the agent only as `TESTKIT_PROVIDER_KEY` in its environment; redacted from the returned stderr. */
+	/** Reaches the agent only as `TESTKIT_PROVIDER_KEY` in its environment; redacted from stderr. Omit for a local gateway. */
 	key?: string;
 }
 
@@ -108,7 +108,7 @@ export function octocodeAgentAdapter(opts: OctocodeAgentAdapterOptions = {}): Ag
 						[providerId]: {
 							baseUrl: provider?.baseUrl ?? defaultBase,
 							api,
-							apiKey: provider ? `$${PROVIDER_KEY_ENV}` : "no-key",
+							apiKey: provider?.key ? `$${PROVIDER_KEY_ENV}` : "no-key",
 							models: [model],
 						},
 					},

@@ -1,4 +1,4 @@
-import { type ExecFileException, execFile, spawnSync } from "node:child_process";
+import { type ExecFileException, execFile } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { gitMarkerDir } from "../../utils/git-marker.ts";
@@ -48,30 +48,19 @@ export function findGitPaths(cwd: string): GitPaths | null {
  * (Ctrl+C, Ctrl+Z) or open `/dev/tty` (a credential or pager prompt). Windows has no sessions and would open a console.
  */
 const OFF_TERMINAL = { detached: process.platform !== "win32", windowsHide: true } as const;
-const GIT_SYNC_TIMEOUT_MS = 500;
 const GIT_ASYNC_TIMEOUT_MS = 2_000;
 const reftableBranchCache = new Map<string, { signature: string; branch: string | null }>();
 const inFlightBranch = new Map<string, Promise<string | null>>();
 
-/** Ask git for the current branch. Returns null on detached HEAD or if git is unavailable. */
-export function resolveBranchWithGitSync(repoDir: string): string | null {
+/**
+ * The branch git last reported for `repoDir` while its state files are unchanged: a name, `null` (detached, or git
+ * could not say), or `undefined` when it was not asked yet. Never starts git, so the render path may call it.
+ */
+export function cachedBranchWithGit(repoDir: string): string | null | undefined {
 	const signature = readGitStateSignature(findGitPaths(repoDir));
-	if (signature !== null) {
-		const cached = reftableBranchCache.get(repoDir);
-		if (cached?.signature === signature) return cached.branch;
-	}
-	const result = spawnSync("git", ["--no-optional-locks", "symbolic-ref", "--quiet", "--short", "HEAD"], {
-		cwd: repoDir,
-		encoding: "utf8",
-		stdio: ["ignore", "pipe", "ignore"],
-		// The footer asks while rendering: a hung git (network filesystem, fsmonitor) must not freeze the terminal.
-		timeout: GIT_SYNC_TIMEOUT_MS,
-		killSignal: "SIGKILL",
-		...OFF_TERMINAL,
-	});
-	const branch = result.status === 0 ? result.stdout.trim() || null : null;
-	if (!result.error && signature !== null) reftableBranchCache.set(repoDir, { signature, branch });
-	return branch;
+	if (signature === null) return undefined;
+	const cached = reftableBranchCache.get(repoDir);
+	return cached?.signature === signature ? cached.branch : undefined;
 }
 
 /** Ask git for the current branch asynchronously. Returns null on detached HEAD or if git is unavailable. */

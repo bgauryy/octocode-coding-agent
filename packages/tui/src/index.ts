@@ -42,9 +42,9 @@ export {
 	type TerminalColorMode,
 	type TextAttributes,
 	type TextStyle,
-} from "./colors.ts";
-export { canBlendColors, createGradient, type GradientOptions } from "./gradient.ts";
-export { type ShimmerOptions, shimmerText } from "./shimmer.ts";
+} from "@octocodeai/octocode-common/terminal-colors";
+export { canBlendColors, createGradient, type GradientOptions } from "@octocodeai/octocode-common/terminal-colors";
+export { type ShimmerOptions, shimmerText } from "@octocodeai/octocode-common/terminal-colors";
 // Design tokens and the shared animation clock
 export { isScreenReaderMode, setScreenReaderMode } from "./tokens/screen-reader.ts";
 export {
@@ -53,7 +53,7 @@ export {
 	type AnimationSubscription,
 	animationClock,
 	spinnerFrame,
-} from "./tokens/clock.ts";
+} from "@octocodeai/octocode-common/terminal-colors";
 export {
 	ELLIPSIS,
 	GLYPH,
@@ -66,7 +66,7 @@ export {
 	TONE,
 	titleMark,
 	type UiState,
-} from "./tokens/design.ts";
+} from "@octocodeai/octocode-common/terminal-colors";
 // State binding: views follow a selection of a state source
 export {
 	Connected,
@@ -158,7 +158,7 @@ export { splitDoubleEscape } from "./keys/double-escape.ts";
 export { type RenderLatexOptions, renderLatex } from "./latex.ts";
 // Native platform integration
 export { getNativeClipboard, type NativeClipboard } from "./native-platform.ts";
-export { oklabToOkhslLightness, rgbToOklabLightness } from "./oklab.ts";
+export { oklabToOkhslLightness, rgbToOklabLightness } from "@octocodeai/octocode-common/terminal-colors";
 export {
 	isBusyTitle,
 	TITLE_FRAME_MS,
@@ -205,7 +205,7 @@ export {
 	getJpegDimensions,
 	getPngDimensions,
 	getWebpDimensions,
-} from "./terminal-image/dimensions.ts";
+} from "@octocodeai/octocode-common/terminal-capabilities";
 export { pointerClicksActive, setPointerClicksActive } from "./tui/pointer-clicks.ts";
 export {
 	detectCapabilities,
@@ -281,11 +281,11 @@ export { TuiAltScreen } from "./tui-alt-screen.ts";
 export type { TuiMainScreenRenderState } from "./tui-main-screen/render-diff.ts";
 export { TuiMainScreen } from "./tui-main-screen.ts";
 // Utilities
-export { wrapTextWithAnsi } from "./utils/wrap.ts";
-export { markFolded, stripRowMarks } from "./utils/row-marks.ts";
-export { visibleWidth } from "./utils/width.ts";
-export { padToWidth, truncateToWidth } from "./utils/truncate.ts";
-export { closeOpenStyles } from "./utils/ansi-tracker.ts";
+export { wrapTextWithAnsi } from "@octocodeai/octocode-common/terminal-width";
+export { markFolded, stripRowMarks } from "@octocodeai/octocode-common/terminal-width";
+export { visibleWidth } from "@octocodeai/octocode-common/terminal-width";
+export { padToWidth, truncateToWidth } from "@octocodeai/octocode-common/terminal-width";
+export { closeOpenStyles } from "@octocodeai/octocode-common/terminal-width";
 export { getOsc8LinkAtColumn, sliceByColumn } from "./utils/columns.ts";
 export { linkPath } from "./utils/link-path.ts";
 export { stripTerminalSequences } from "./utils.ts";

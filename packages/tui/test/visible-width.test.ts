@@ -1,6 +1,6 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
-import { clearWidthCache, visibleWidth } from "../src/utils/width.ts";
+import { clearWidthCache, visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 
 describe("visibleWidth", () => {
 	it("measures styled ASCII without counting escape sequences", () => {

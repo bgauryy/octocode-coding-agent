@@ -1,1 +1,1 @@
-List teammates and reserve files; reservations block others' edits
+List teammates and reserve files; locks block others' edits

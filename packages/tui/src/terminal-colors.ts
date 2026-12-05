@@ -1,20 +1,6 @@
-export interface RgbColor {
-	r: number;
-	g: number;
-	b: number;
-}
+import type { RgbColor, TerminalColors, TerminalColorScheme } from "@octocodeai/octocode-common/terminal-types";
 
-export type TerminalColorScheme = "dark" | "light";
-
-/** Colors the terminal reports for its current theme. */
-export interface TerminalColors {
-	/** Default foreground (OSC 10). */
-	foreground?: RgbColor;
-	/** Default background (OSC 11). */
-	background?: RgbColor;
-	/** ANSI colors 0-15 (OSC 4). Only set when the terminal reported all 16. */
-	palette?: RgbColor[];
-}
+export type { RgbColor, TerminalColors, TerminalColorScheme };
 
 function hexToRgb(hex: string): RgbColor {
 	const normalized = hex.startsWith("#") ? hex.slice(1) : hex;

@@ -70,3 +70,24 @@ describe("calculateCost short-write clamp", () => {
 		expect(cost.cacheWrite).toBeCloseTo((8 * 150) / 1_000_000, 12);
 	});
 });
+
+describe("calculateCost cache reads without a published rate", () => {
+	it("bills cached tokens at the input rate when the model lists no cache-read price", () => {
+		const cost = calculateCost(
+			model({ input: 2, output: 10, cacheRead: 0, cacheWrite: 0 }),
+			usage({ input: 500_000, cacheRead: 1_000_000 }),
+		);
+		expect(cost.cacheRead).toBeCloseTo(2, 10);
+	});
+
+	it("keeps a free model free and a listed discount in force", () => {
+		expect(
+			calculateCost(model({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }), usage({ cacheRead: 1_000_000 }))
+				.cacheRead,
+		).toBe(0);
+		expect(
+			calculateCost(model({ input: 2, output: 10, cacheRead: 0.2, cacheWrite: 0 }), usage({ cacheRead: 1_000_000 }))
+				.cacheRead,
+		).toBeCloseTo(0.2, 10);
+	});
+});

@@ -43,7 +43,10 @@ export function publishLiveAgents(store: LiveAgentsStore, live: readonly LiveAge
 			.map((agent) => `${agent.id}\0${agent.parentId ?? ""}\0${agent.cost}\0${agent.unpriced}\0${agent.billing ?? ""}`)
 			.join("\n");
 	if (key(store.getState().live) === key(live)) return;
-	store.setState({ live: [...live] });
+	// A panel passes Member objects; a TypeScript Pick does not remove their other fields at runtime.
+	store.setState({
+		live: live.map(({ id, parentId, cost, unpriced, billing }) => ({ id, parentId, cost, unpriced, billing })),
+	});
 }
 
 /**

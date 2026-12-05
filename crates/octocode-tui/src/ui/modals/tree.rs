@@ -23,7 +23,6 @@ use crate::protocol::{InvokeOp, RpcCommand, TreeData, TreeEntry, TreeNode, TreeT
 use crate::store::{Action, Outgoing, Store};
 use crate::text::{civil_local, parse_iso_ms};
 use crate::theme::{Token, glyphs};
-use crate::ui::cells::user::without_source_header;
 use crate::ui::component::{Ctx, Hint};
 
 use super::picker::{
@@ -129,15 +128,9 @@ fn active_path(tree: &TreeData) -> HashSet<usize> {
     path
 }
 
-/// The whole text of a message entry. A typed line carries the event loop's `[src …] t<n>` provenance header, which
-/// the model reads and a person does not, so a user message is shown without it.
+/// The whole text of a message entry: the host sends a typed line without the event loop's provenance header.
 fn message_content(entry: &TreeEntry) -> String {
-    let text = &entry.message.text;
-    if entry.message.role == "user" {
-        without_source_header(text).to_string()
-    } else {
-        text.clone()
-    }
+    entry.message.text.clone()
 }
 
 /// The text of a message entry, cut to 200 characters (`extractContent`).
@@ -1602,9 +1595,9 @@ mod tests {
     }
 
     #[test]
-    fn a_typed_line_shows_searches_and_copies_without_its_provenance_header() {
+    fn a_typed_line_shows_searches_and_copies_as_the_host_sent_it() {
         let mut store = Store::new();
-        let line = "[src terminal:terminal ✓proven via terminal] t4 hi there";
+        let line = "hi there";
         set_tree(
             &mut store,
             json!({

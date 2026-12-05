@@ -53,12 +53,16 @@ function modelsOf(
 	source: RouteSource,
 	configured: readonly string[] | undefined,
 	facts: AgentFacts = {},
+	reasoning = false,
 ): Model<string>[] {
 	const advertised = (facts.models ?? []).filter((id) => id !== DEFAULT_MODEL);
 	const ids = configured?.length ? configured : [DEFAULT_MODEL, ...advertised];
 	const note = facts.mcpHttp === false ? ` · ${NO_TOOLS}` : "";
 	return [...new Set(ids)].map((id) =>
-		routeModel(provider, id, `${id} · ${name} (${SOURCE_WORDS[source]})${note}`, { images: facts.images === true }),
+		routeModel(provider, id, `${id} · ${name} (${SOURCE_WORDS[source]})${note}`, {
+			images: facts.images === true,
+			reasoning,
+		}),
 	);
 }
 
@@ -66,7 +70,7 @@ function modelsOf(
 function learning(route: CliModelRoute, configured: readonly string[] | undefined): CliModelRoute {
 	if (route.kind === "acp")
 		route.learn = (facts) => {
-			route.models = modelsOf(route.provider, route.name, route.source, configured, facts);
+			route.models = modelsOf(route.provider, route.name, route.source, configured, facts, true);
 		};
 	return route;
 }

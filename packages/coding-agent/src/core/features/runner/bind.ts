@@ -4,6 +4,7 @@ import { normalizeBuildSystemPromptOptions } from "../../system-prompt.ts";
 import { createSessionUsageRecorder } from "../../usage-totals.ts";
 import type { SessionActions, CommandActions, ContextActions } from "../types.ts";
 import type { RunnerBindings, RunnerHost, RunnerProviderActions } from "./types.ts";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 /** The callbacks a runner uses before `bindCore()` and `bindCommandContext()` supply the session's. */
 export function createRunnerBindings(cwd: string): RunnerBindings {
@@ -115,7 +116,7 @@ export function bindRunnerCore(
 			host.emitError({
 				source,
 				event: "register_provider",
-				error: err instanceof Error ? err.message : String(err),
+				error: errorMessage(err),
 				stack: err instanceof Error ? err.stack : undefined,
 			});
 		}
@@ -132,7 +133,7 @@ export function bindRunnerCore(
 			host.emitError({
 				source,
 				event: "register_provider",
-				error: err instanceof Error ? err.message : String(err),
+				error: errorMessage(err),
 				stack: err instanceof Error ? err.stack : undefined,
 			});
 		}

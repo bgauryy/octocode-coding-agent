@@ -11,10 +11,19 @@ const { watch, watchFileChanges, polls } = vi.hoisted(() => ({
 	watchFileChanges: vi.fn(),
 	polls: new Map<string, Set<PollListener>>(),
 }));
-vi.mock("node:fs", async (original) => ({ ...(await original<typeof Fs>()), watch }));
-vi.mock("fs", async (original) => ({ ...(await original<typeof Fs>()), watch }));
+// The shared directory watcher (`dir-watch.ts` of the common package) calls `fs.watch` on the default export.
+vi.mock("node:fs", async (original) => {
+	const fs = await original<typeof Fs & { default: object }>();
+	return { ...fs, watch, default: { ...fs.default, watch } };
+});
+vi.mock("fs", async (original) => {
+	const fs = await original<typeof Fs & { default: object }>();
+	return { ...fs, watch, default: { ...fs.default, watch } };
+});
 vi.mock("@octocodeai/octocode-common/watch-file", () => ({ watchFileChanges }));
 
+import { closeDirWatchers, useDirWatchThread } from "@octocodeai/octocode-common/dir-watch";
+import { serveDirWatch } from "@octocodeai/octocode-common/dir-watch-serve";
 import { FooterDataProvider } from "../src/core/footer-data-provider.ts";
 import * as gitPaths from "../src/core/footer-data-provider/git.ts";
 
@@ -22,18 +31,23 @@ const watchers: Array<{ path: string; watcher: EventEmitter; close: ReturnType<t
 const providers: FooterDataProvider[] = [];
 let temporary: string;
 beforeEach(() => {
+	// The native watchers run on the test's own thread, so the mocked `fs.watch` below is the one they open.
+	useDirWatchThread((deliver) => ({ post: serveDirWatch(deliver) }));
 	vi.useFakeTimers();
 	vi.clearAllMocks();
 	polls.clear();
 	watchers.length = 0;
 	temporary = mkdtempSync(join(tmpdir(), "footer-watcher-recovery-"));
-	watch.mockImplementation((path: string, listener: WatchListener<string>) => {
-		const close = vi.fn();
-		const watcher = Object.assign(new EventEmitter(), { close });
-		watcher.on("change", listener);
-		watchers.push({ path, watcher, close });
-		return watcher;
-	});
+	watch.mockImplementation(
+		(path: string, options: object | WatchListener<string>, maybeListener?: WatchListener<string>) => {
+			const listener = (typeof options === "function" ? options : maybeListener) as WatchListener<string>;
+			const close = vi.fn();
+			const watcher = Object.assign(new EventEmitter(), { close });
+			watcher.on("change", listener);
+			watchers.push({ path, watcher, close });
+			return watcher;
+		},
+	);
 	watchFileChanges.mockImplementation((path: string, listener: PollListener) => {
 		const listeners = polls.get(path) ?? new Set<PollListener>();
 		listeners.add(listener);
@@ -43,6 +57,8 @@ beforeEach(() => {
 });
 afterEach(() => {
 	for (const provider of providers.splice(0)) provider.dispose();
+	closeDirWatchers();
+	useDirWatchThread(undefined);
 	vi.restoreAllMocks();
 	vi.useRealTimers();
 	rmSync(temporary, { recursive: true, force: true });
@@ -70,12 +86,14 @@ it("disposing one footer preserves another footer's reftable directory watcher, 
 	second.onBranchChange(changed);
 	const reftable = join(path, ".git", "reftable");
 	// Git replaces tables.list by a rename, which the directory watcher sees: no watcher or stat poll on the file.
-	expect(watchers.map((entry) => entry.path)).toEqual([join(path, ".git"), reftable, join(path, ".git"), reftable]);
+	// Both footers share one watcher per directory.
+	expect(watchers.map((entry) => entry.path)).toEqual([join(path, ".git"), reftable]);
 	expect(watchFileChanges).not.toHaveBeenCalled();
 	first.dispose();
-	expect(watchers.slice(0, 2).every(({ close }) => close.mock.calls.length === 1)).toBe(true);
+	// The watchers stay armed for the footer that remains.
+	expect(watchers.every(({ close }) => close.mock.calls.length === 0)).toBe(true);
 	writeFileSync(join(path, ".git", "HEAD"), "ref: refs/heads/next\n");
-	watchers[3].watcher.emit("change", "rename", "tables.list");
+	watchers[1].watcher.emit("change", "rename", "tables.list");
 	await vi.advanceTimersByTimeAsync(501);
 	expect(second.getGitBranch()).toBe("next");
 	expect(changed).toHaveBeenCalledOnce();
@@ -91,7 +109,8 @@ it.each(["directory switch", "watcher retry"])("ignores errors from an old watch
 		await vi.advanceTimersByTimeAsync(5000);
 	}
 	const replacements = watchers.slice(2);
-	expect(replacements).toHaveLength(2);
+	// A new directory needs both watchers; after an error only the failed one is made again, the other is shared.
+	expect(replacements).toHaveLength(operation === "directory switch" ? 2 : 1);
 	const calls = watch.mock.calls.length;
 	old.watcher.emit("error", new Error("Late error from a closed watcher"));
 	expect(replacements.every(({ close }) => close.mock.calls.length === 0)).toBe(true);
@@ -169,7 +188,7 @@ it("keeps the WSL HEAD polling fallback active while native watcher recovery is 
 
 it("polls WSL reftable changes when HEAD stays unchanged and native watchers stay silent", async () => {
 	vi.spyOn(gitPaths, "shouldPollGitHead").mockReturnValue(true);
-	vi.spyOn(gitPaths, "resolveBranchWithGitSync").mockReturnValue("main");
+	vi.spyOn(gitPaths, "cachedBranchWithGit").mockReturnValue("main");
 	vi.spyOn(gitPaths, "resolveBranchWithGitAsync").mockResolvedValue("next");
 	const path = repo("wsl-reftable");
 	writeFileSync(join(path, ".git", "HEAD"), "ref: refs/heads/.invalid\n");

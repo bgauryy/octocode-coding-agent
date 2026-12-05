@@ -40,11 +40,24 @@ export const fauxChange = () => fauxAssistantMessage(fauxToolCall("change", {}),
  * a test registers (its commands and session hooks run in the bridge's `terminal-client` mode).
  */
 export async function createBridgeRuntime(
-	input: { themePaths?: string[]; feature?: (api: FeatureSetup) => void } = {},
+	input: {
+		themePaths?: string[];
+		feature?: (api: FeatureSetup) => void;
+		/** The faux model streams at this pace (one token is about four characters) instead of at once. */
+		pace?: { tokensPerSecond: number; tokenSize: number };
+	} = {},
 ) {
 	const dir = join(tmpdir(), `rust-tui-bridge-${process.pid}-${Math.random().toString(36).slice(2)}`);
 	mkdirSync(dir, { recursive: true });
-	const faux = registerFauxProvider({ models: [{ id: "faux-1", reasoning: true }] });
+	const faux = registerFauxProvider({
+		models: [{ id: "faux-1", reasoning: true }],
+		...(input.pace
+			? {
+					tokensPerSecond: input.pace.tokensPerSecond,
+					tokenSize: { min: input.pace.tokenSize, max: input.pace.tokenSize },
+				}
+			: {}),
+	});
 	const authStorage = AuthStorage.inMemory();
 	await authStorage.modify(faux.getModel().provider, async () => ({ type: "api_key", key: "faux-key" }));
 	const recorded: Recorded = { changes: [], inputs: [], lifecycle: [], picked: [] };

@@ -3,3 +3,4 @@
 {"type":"host_reply","callId":"c-15","ok":true,"payload":{"run":"exclusive","abortGraceMs":2000}}
 {"type":"host_reply","callId":"c-15","ok":true,"payload":{"run":"undeclared"}}
 {"type":"host_reply","callId":"c-15","ok":true,"payload":{"run":"blocked","result":{"content":[{"type":"text","text":"blocked by a hook"}],"isError":true,"terminate":true},"halt":true}}
+{"type":"host_reply","callId":"c-15","ok":true,"payload":{"run":"shared","launchesProcess":true,"abortGraceMs":2000}}

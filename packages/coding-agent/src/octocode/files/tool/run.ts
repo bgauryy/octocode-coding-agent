@@ -27,7 +27,6 @@ import { EditingNote } from "./concurrent-edit.ts";
 import { mutationEpoch, recordMutation } from "../feedback/revisions.ts";
 import { applyEdit, applyWrite } from "./apply.ts";
 import { resolveAnchoredEdits } from "./anchored.ts";
-import { ownEdit } from "./own-edits.ts";
 import { type FileGuard, judgeChange, lostAnchor, type WrittenContent } from "./guard.ts";
 import { copiedElision, type FileQuery } from "./queries.ts";
 
@@ -353,9 +352,7 @@ function recordChange(
 	}
 	const lineDelta = written && before ? written.lines - lineCount(before) : undefined;
 	// From the bytes this edit changed; the guard links it only when they are the version it knows whole.
-	const from = before && sha256(before);
-	const link = from && written && text !== undefined ? ownEdit(from, written.sha256, before, text) : undefined;
-	guard.edited(file, written, lineDelta, link);
+	guard.edited(file, written, lineDelta, before, text);
 	return lineDelta;
 }
 

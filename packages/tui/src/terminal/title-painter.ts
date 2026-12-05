@@ -1,4 +1,4 @@
-import { animationClock } from "../tokens/clock.ts";
+import { animationClock } from "@octocodeai/octocode-common/terminal-colors";
 import { stdoutAcceptsDecoration } from "./stall-watch.ts";
 
 /** What the session is doing, as the terminal tab shows it; `background`: its run ended, its children, jobs or wakes still run. */

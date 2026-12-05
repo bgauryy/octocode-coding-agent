@@ -3,6 +3,9 @@ import { parseArgs } from "../../../cli/args.ts";
 import { getAgentDir } from "../../../config.ts";
 import type { AgentSession } from "../../../core/agent-session.ts";
 import { shutdownSession } from "../../../core/agent-session-runtime/shutdown.ts";
+import type { Args } from "../../../cli/args.ts";
+import type { CreateAgentSessionRuntimeFactory } from "../../../core/agent-session-runtime.ts";
+import type { SkillResourceSnapshot } from "../../../core/skill-resource-snapshot.ts";
 import type { AgentSessionServices } from "../../../core/agent-session-services.ts";
 import type { CommandActions, SessionUI } from "../../../core/features/index.ts";
 import type { FolderTrustResolver } from "../../../core/folder-trust.ts";
@@ -11,7 +14,6 @@ import type { DefaultResourceLoaderOptions } from "../../../core/resource-loader
 import type { NativeFeatureSet } from "../../../core/resource-loader/types.ts";
 import { SessionManager } from "../../../core/session-manager.ts";
 import { readSkillResourceSnapshot, withoutCoordinatorSkills } from "../../../core/skill-resource-snapshot.ts";
-import { createCliRuntimeFactory } from "../../../main/runtime-factory.ts";
 import { folderTrustResolver } from "../../trust/port.ts";
 
 /** The answer a parent gives to a child's dialog request: it carries the request's `id`. */
@@ -24,11 +26,28 @@ export interface UiResponse {
 /** The child's dialogs still waiting for their answer, by request id. */
 export type PendingRequests = Map<string, { resolve: (response: UiResponse) => void }>;
 
+/** What a run host tells the runtime factory about the run it hosts. */
+export interface RunHostRuntimeOptions {
+	parsed: Args;
+	cwd: string;
+	folderTrust: FolderTrustResolver;
+	requireTrust: boolean;
+	getAppMode(): "rpc";
+	skillResourceSnapshot: SkillResourceSnapshot | undefined;
+	nativeFeatures: NativeFeatureSet;
+	embedded: {
+		modelRuntime?: ModelRuntime;
+		resourceLoaderOptions?: Omit<DefaultResourceLoaderOptions, "cwd" | "agentDir" | "settingsManager">;
+	};
+}
+
 /**
  * The terminal-layer pieces a run host needs. This layer must not import `modes/`, so the process that composes the
  * product hands them over (`main/run-host-ports.ts`).
  */
 export interface HeadlessPorts {
+	/** Builds the runtime factory a run's session is created from (`main/runtime-factory.ts`). */
+	createRuntime(options: RunHostRuntimeOptions): CreateAgentSessionRuntimeFactory;
 	/** The child's request UI: each dialog is sent as a request through `output`, then waits in `pending` for its answer. */
 	createUi(output: (request: object) => void, pending: PendingRequests): SessionUI;
 	/** The command actions print and RPC modes share, acting on the session `getSession` returns. */
@@ -83,7 +102,7 @@ export async function createChildSession(
 			: undefined;
 	const sessionDir = parsed.sessionDir;
 	const sessionManager = await openSessionManager(cwd, sessionDir, parsed.sessionId, goal);
-	const createRuntime = createCliRuntimeFactory({
+	const createRuntime = parent.headless.createRuntime({
 		parsed,
 		cwd,
 		folderTrust: parent.folderTrust ?? folderTrustResolver(),

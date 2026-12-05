@@ -1,7 +1,7 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
 import { compositeTuiLine } from "../src/tui.ts";
-import { visibleWidth } from "../src/utils/width.ts";
+import { visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 import { extractSegments, sliceByColumn } from "../src/utils/columns.ts";
 
 describe("overlay CJK boundary regression", () => {

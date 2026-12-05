@@ -592,3 +592,22 @@ fn decodes_typescript_fixtures() {
         }
     }
 }
+
+#[test]
+fn a_meta_without_its_folder_and_a_footer_without_usage_do_not_decode() {
+    use crate::protocol::decode_host_line;
+    for line in [
+        r#"{"type":"host.meta","version":"1"}"#,
+        r#"{"type":"host.footer","branch":null,"statuses":[],"state":{}}"#,
+        // The folder, home and session name are `host.meta`'s: the footer state carries none of them.
+        r#"{"type":"host.footer","branch":null,"statuses":[],"state":{"usage":{},"cwd":"/w"}}"#,
+    ] {
+        let decoded = decode_host_line(line);
+        // The last one is tolerated as an unknown key; the first two are contract drift.
+        if line.contains(r#""cwd""#) {
+            assert!(decoded.is_ok(), "{line}");
+        } else {
+            assert!(decoded.is_err(), "{line}");
+        }
+    }
+}

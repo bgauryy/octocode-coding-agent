@@ -2,49 +2,37 @@ import { describe, expect, it } from "vitest";
 import { getBuiltinModels, getBuiltinProviders } from "../src/providers/all.ts";
 import type { Api, Model } from "../src/types.ts";
 
-const EXPECTED_CURRENT_ADAPTIVE_THINKING_MODELS = [
-	"anthropic/claude-fable-5",
-	"anthropic/claude-haiku-5-5",
-	"anthropic/claude-opus-4-8",
-	"anthropic/claude-opus-5",
-	"anthropic/claude-sonnet-5",
-	"cloudflare-ai-gateway/claude-fable-5",
-	"fireworks/accounts/fireworks/models/deepseek-v4p1-flash",
-	"fireworks/accounts/fireworks/models/minimax-m3",
-	"fireworks/accounts/fireworks/models/qwen3p8-max",
-	"minimax-cn/MiniMax-M3.1-Flash",
-	"minimax/MiniMax-M3.1-Flash",
-	"opencode/claude-opus-4-8",
-	"opencode/claude-opus-5",
-	"vercel-ai-gateway/anthropic/claude-opus-4.8",
-	"vercel-ai-gateway/anthropic/claude-opus-5",
-	"vercel-ai-gateway/anthropic/claude-sonnet-5",
-];
+/** Families that always use adaptive thinking on Anthropic Messages, whichever hosting provider lists them. */
+const ADAPTIVE_FAMILY = /(opus[-.](4[-.][678]|5)|sonnet[-.]4[-.]6|sonnet[-.]5|haiku[-.]5[-.]5|fable[-.]5|mythos[-.]5)/;
+// Regression for #9323: Fireworks uses catalog effort metadata and verified fallbacks, not a fixed set of names.
+// #11121: MiniMax models with catalog effort levels require adaptive thinking.
+const CATALOG_EFFORT_PROVIDERS = ["fireworks/", "minimax/", "minimax-cn/"];
 
 function getAllModels(): Model<Api>[] {
 	return getBuiltinProviders().flatMap((provider) => getBuiltinModels(provider) as Model<Api>[]);
 }
 
 describe("Anthropic adaptive thinking model metadata", () => {
-	it("marks built-in Anthropic Messages models that use adaptive thinking", () => {
-		const flaggedModels = getAllModels()
+	it("flags every Anthropic Messages model of an adaptive family, whatever else the catalog holds", () => {
+		const models = getAllModels().filter(
+			(model): model is Model<"anthropic-messages"> => model.api === "anthropic-messages",
+		);
+		const unflagged = models
+			.filter((model) => ADAPTIVE_FAMILY.test(`${model.provider}/${model.id}`))
+			.filter((model) => model.compat?.forceAdaptiveThinking !== true)
+			.map((model) => `${model.provider}/${model.id}`);
+		expect(unflagged).toEqual([]);
+	});
+
+	it("flags only adaptive families or catalog-effort providers", () => {
+		const flagged = getAllModels()
 			.filter((model): model is Model<"anthropic-messages"> => model.api === "anthropic-messages")
 			.filter((model) => model.compat?.forceAdaptiveThinking === true)
-			.map((model) => `${model.provider}/${model.id}`)
-			.sort();
-
-		expect(flaggedModels).toEqual(expect.arrayContaining([...EXPECTED_CURRENT_ADAPTIVE_THINKING_MODELS].sort()));
-		expect(flaggedModels).toEqual(
-			flaggedModels.filter(
-				(modelId) =>
-					// Regression for #9323: Fireworks uses catalog effort metadata and
-					// verified fallbacks, not a fixed set of adaptive model names.
-					modelId.startsWith("fireworks/") ||
-					// #11121: MiniMax models with catalog effort levels require adaptive thinking.
-					modelId.startsWith("minimax/") ||
-					modelId.startsWith("minimax-cn/") ||
-					/(opus[-.](4[-.][678]|5)|sonnet[-.]4[-.]6|sonnet[-.]5|haiku[-.]5[-.]5|fable[-.]5)/.test(modelId),
+			.map((model) => `${model.provider}/${model.id}`);
+		expect(
+			flagged.filter(
+				(id) => !CATALOG_EFFORT_PROVIDERS.some((prefix) => id.startsWith(prefix)) && !ADAPTIVE_FAMILY.test(id),
 			),
-		);
+		).toEqual([]);
 	});
 });

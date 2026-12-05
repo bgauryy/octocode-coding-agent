@@ -77,11 +77,11 @@ it("reenables abort after rejection and uses a new id while retaining accepted s
 	await userEvent.click(screen.getByRole("button", { name: "Stop current run" }));
 	await waitFor(() => expect(screen.getByRole("button", { name: "Stop current run" })).toBeEnabled());
 	await userEvent.click(screen.getByRole("button", { name: "Stop current run" }));
-	await waitFor(() => expect(screen.getByRole("button", { name: "Stop current run" })).toBeDisabled());
+	await waitFor(() => expect(screen.getByRole("button", { name: "Stop requested" })).toBeDisabled());
 	expect(posted()[1].id).not.toBe(posted()[0].id);
 	view.show(null);
 	view.show(<SessionComposer />);
-	expect(screen.getByRole("button", { name: "Stop current run" })).toBeDisabled();
+	expect(screen.getByRole("button", { name: "Stop requested" })).toBeDisabled();
 	await view.session({ streaming: true, runId: "run-2" });
 	await userEvent.click(screen.getByRole("button", { name: "Stop current run" }));
 	expect(posted()[2]).toMatchObject({ action: "abort", runId: "run-2" });
@@ -91,7 +91,7 @@ it("reenables abort after rejection and uses a new id while retaining accepted s
 it("allows abort retry after an accepted request later fails in the application stream", async () => {
 	const view = await composer(true);
 	await userEvent.click(screen.getByRole("button", { name: "Stop current run" }));
-	await waitFor(() => expect(screen.getByRole("button", { name: "Stop current run" })).toBeDisabled());
+	await waitFor(() => expect(screen.getByRole("button", { name: "Stop requested" })).toBeDisabled());
 	const id = posted()[0].id;
 	await view.session({
 		streaming: true,

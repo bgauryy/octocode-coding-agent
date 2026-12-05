@@ -34,7 +34,8 @@ import { startupBacklogCounts } from "../../octocode/ui/backlog-status.ts";
 import { isWSL } from "../../utils/wsl.ts";
 import { applyCapabilityOverrides, type ClientTheme } from "./theme.ts";
 
-export type StartupReason = NonNullable<TerminalHostMeta["startup"]>["reason"];
+export type TerminalStartup = NonNullable<TerminalHostMeta["startup"]>;
+export type StartupReason = TerminalStartup["reason"];
 type ImageProtocol = NonNullable<TerminalHostMeta["terminal"]["imageProtocol"]>;
 type Multiplexer = NonNullable<TerminalHostMeta["terminal"]["multiplexer"]>;
 
@@ -146,7 +147,8 @@ interface MetaInput {
 	cwd: string;
 	/** The theme resolved for the client (`ClientThemeState.resolve`). */
 	theme: ClientTheme;
-	startup: StartupReason;
+	/** `startupFacts`, read once by the caller. */
+	startup: TerminalStartup;
 	keybindings: KeybindingsManager;
 	/** The CLI's `--verbose`: the startup header shows whatever `quietStartup` says. */
 	verbose?: boolean;
@@ -170,6 +172,12 @@ function backlog(session: AgentSession): NonNullable<TerminalHostMeta["startup"]
 	return native ? startupBacklogCounts(session.featureHost.createCommandContext()) : undefined;
 }
 
+/** What the banner says about the session start: read once per bound session, never again by a resend. */
+export function startupFacts(session: AgentSession, reason: StartupReason): TerminalStartup {
+	const counts = reason === "reload" ? undefined : backlog(session);
+	return { reason, hasMessages: session.messages.length > 0, ...(counts ? { backlog: counts } : {}) };
+}
+
 export function hostMeta(input: MetaInput): TerminalHostMeta {
 	const { session } = input;
 	const settings = session.settingsManager;
@@ -177,7 +185,6 @@ export function hostMeta(input: MetaInput): TerminalHostMeta {
 	const protocol = imageProtocol(settings);
 	const sessionName = session.sessionManager.getSessionName();
 	const sessionFile = session.sessionManager.getSessionFile();
-	const counts = input.startup === "reload" ? undefined : backlog(session);
 	const multiplexer = multiplexerFacts();
 	return {
 		type: "host.meta",
@@ -190,11 +197,7 @@ export function hostMeta(input: MetaInput): TerminalHostMeta {
 		...(sessionFile ? { sessionFile } : {}),
 		theme: input.theme,
 		settings: hostSettings(settings, input.keybindings, { verbose: input.verbose }),
-		startup: {
-			reason: input.startup,
-			hasMessages: session.messages.length > 0,
-			...(counts ? { backlog: counts } : {}),
-		},
+		startup: input.startup,
 		keybindings: bindings(input.keybindings),
 		// The client keeps WSL's own key defaults and display text apart from Linux.
 		platform: isWSL() ? "wsl" : process.platform,

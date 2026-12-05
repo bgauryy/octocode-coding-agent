@@ -7,7 +7,7 @@ import { Checkpoints } from "../../src/octocode/files/checkpoint.ts";
 import { registerFileTool } from "../../src/octocode/native/tools/file/tool.ts";
 import { currentMutationRevision } from "../../src/octocode/files/feedback/revisions.ts";
 import { fakeCtx, fakePermission, fakeHost } from "./fake-host.ts";
-import { tmp } from "./helpers.ts";
+import { changeTool, tmp } from "./helpers.ts";
 import { FileGuard } from "../../src/octocode/files/tool/guard.ts";
 
 function setup() {
@@ -21,7 +21,7 @@ function setup() {
 	checkpoints.beginTurn();
 	const fake = fakeHost();
 	registerFileTool(fake.api, guard, fakePermission(), checkpoints);
-	return { cwd, file, guard, checkpoints, tool: fake.tools.get("file"), ctx: fakeCtx({ cwd }) };
+	return { cwd, file, guard, checkpoints, tool: changeTool(fake.tools), ctx: fakeCtx({ cwd }) };
 }
 
 describe("file cancellation around filesystem mutations", () => {

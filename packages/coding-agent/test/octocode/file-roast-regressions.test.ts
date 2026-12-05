@@ -8,7 +8,7 @@ import { registerFileTool } from "../../src/octocode/native/tools/file/tool.ts";
 import { FileGuard } from "../../src/octocode/files/tool/guard.ts";
 import { sha256 } from "@octocodeai/octocode-common/atomic-file";
 import { fakeCtx, fakePermission, fakeHost } from "./fake-host.ts";
-import { tmp } from "./helpers.ts";
+import { changeTool, tmp } from "./helpers.ts";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -72,7 +72,7 @@ it("edits an unchanged LF anchor inside a stale CRLF file without overwriting th
 	fs.appendFileSync(file, "outside\r\n");
 	const { api, tools } = fakeHost();
 	registerFileTool(api, guard, fakePermission());
-	await tools.get("file").execute(
+	await changeTool(tools).execute(
 		"edit",
 		{
 			queries: [

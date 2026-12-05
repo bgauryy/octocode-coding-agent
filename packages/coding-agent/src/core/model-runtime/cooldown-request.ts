@@ -15,7 +15,7 @@ import {
 	type ProviderRequestOptions,
 } from "@octocodeai/octocode-ai";
 import { createPendingAssistantMessage } from "@octocodeai/octocode-ai/utils/assistant-message";
-import { isBedrockInferenceHost } from "@octocodeai/octocode-ai/utils/provider-host";
+import { isBedrockModel } from "@octocodeai/octocode-ai/utils/provider-host";
 import { formatDuration } from "../../utils/duration.ts";
 import { rateKey } from "./rate-key.ts";
 import { type CooldownRefusal, coolsDown, type ProviderCooldowns, providerCooldowns } from "./provider-cooldown.ts";
@@ -80,7 +80,7 @@ export function cooldownStep(
 		});
 	const record = (retryAfterMs?: number) => {
 		if (sentAt === undefined) return;
-		const bedrock = sentModel.api === "bedrock-converse-stream" || isBedrockInferenceHost(sentModel.baseUrl);
+		const bedrock = isBedrockModel(sentModel);
 		cooldowns.record(key, { startedAt: sentAt, retryAfterMs, maxBackoffMs: bedrock ? 60_000 : undefined });
 		sentAt = undefined;
 	};

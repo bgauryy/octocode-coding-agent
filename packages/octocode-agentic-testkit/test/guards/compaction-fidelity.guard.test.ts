@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import type { Responder } from "../../src/gateway.ts";
 import type { Step } from "../../src/script.ts";
 import { type CapturedRequest, textOf } from "../../src/trace.ts";
 import { gateway } from "../helpers.ts";
+import { octocodeAgentAvailable } from "../../src/adapters/octocode-agent/index.ts";
 import { block, position, runFlow, type FlowRun } from "./context-flows.ts";
 import { requireBundle } from "./support.ts";
 
@@ -102,7 +103,7 @@ function fidelityResponder(): {
 }
 
 /** One run serves every test here: it is a whole session of four compactions. */
-let shared: Promise<FidelityRun> | undefined;
+let shared: FidelityRun;
 
 async function fidelityRun(): Promise<FidelityRun> {
 	const script = fidelityResponder();
@@ -139,9 +140,13 @@ function checkpointOf(request: CapturedRequest | undefined): string {
 }
 
 describe("repeated compaction fidelity (octocode-agent)", () => {
+	beforeAll(async () => {
+		if (octocodeAgentAvailable()) shared = await fidelityRun();
+	}, 150_000);
+
 	it("keeps the standing rule word for word, the open item and the latest decision through four compactions", async (ctx) => {
 		requireBundle(ctx);
-		const { run, summaries, resumed } = await (shared ??= fidelityRun());
+		const { run, summaries, resumed } = shared;
 		expect(run.exitCode, run.stderr.slice(-2000)).toBe(0);
 		expect(summaries.length, "one summary per compaction").toBe(CYCLES);
 		expect(resumed.length, "a resumed request after each compaction").toBe(CYCLES);
@@ -161,7 +166,7 @@ describe("repeated compaction fidelity (octocode-agent)", () => {
 
 	it("probe: a summary that drops the standing rule is shown the rule, and the next request still carries it", async (ctx) => {
 		requireBundle(ctx);
-		const { summaries, resumed } = await (shared ??= fidelityRun());
+		const { summaries, resumed } = shared;
 		for (const cycle of DROPS_RULE) {
 			const summary = summaries[cycle - 1];
 			if (!summary) throw new Error(`no summary was asked for at cycle ${cycle}`);

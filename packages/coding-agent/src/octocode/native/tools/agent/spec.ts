@@ -41,7 +41,7 @@ export function agentToolSpec(runners: readonly string[] = [], desktop = false) 
 				}),
 			),
 			task: Type.String({
-				description: "Brief: goal, done proof, files, missing facts (also on resume)",
+				description: "Brief: goal, done proof, files, missing facts",
 			}),
 			item: Type.Optional(
 				Type.String({
@@ -98,7 +98,7 @@ export function agentToolSpec(runners: readonly string[] = [], desktop = false) 
 			),
 			isolate: Type.Optional(
 				StringEnum(["worktree", "copy"] as const, {
-					description: "worktree: HEAD worktree (coordinate merge); copy: copy working tree",
+					description: "worktree: HEAD worktree (coordinate merge); copy: working tree",
 				}),
 			),
 			paths: Type.Optional(

@@ -12,10 +12,12 @@ import { currentToolRoles } from "../../../../mcp/src/api.ts";
  * credited only where its text equals the file on disk, unchanged since the call began.
  * - Before the call, every string under a key named `path` in the input (depth 6 or less) is snapshotted; a search role
  *   also snapshots directories, as the time its search began.
- * - After it, the result's structured content (or its one JSON text block) is walked. A string whose non-empty lines
- *   are all `N<TAB>text` (`--` separates groups) shows lines of the nearest enclosing object's `path` (resolved against
+ * - After it, the result's structured content (or its one JSON text block) is walked; a structured envelope marked
+ *   `isError` credits nothing. The numbered rows of a string (`N<TAB>text`, `N:text` or `N-text`; other rows such as
+ *   headers, `A-B:` spans and `--` are skipped) show lines of the nearest enclosing object's `path` (resolved against
  *   the nearest absolute `root` or `base`, else cwd; with no such object, the input's only path). A line counts when its
- *   text is line N of the file. A string whose SHA-256 is the file's is a whole read.
+ *   text is line N of the file; empty lines left out between counted lines count too. A string whose SHA-256 is the
+ *   file's is a whole read.
  * - In a batch (input naming no location at its top level, with one top-level array of requests), an object outside any
  *   named file that carries a non-negative integer `index` and no `path` shows the file of the request at that index:
  *   a server may leave a row's path out when it repeats the request's.
@@ -55,7 +57,10 @@ const CREDIT_MAX_BYTES = 2 * 1024 * 1024;
 const INPUT_PATH_DEPTH = 6;
 /** How deep a result is walked; deeper values are not credited. */
 const RESULT_DEPTH = 64;
-const NUMBERED = /^(\d+)\t([\s\S]*)$/;
+/** A numbered row: `N<TAB>text`, a hit `N:text` or a context row `N-text`. */
+const NUMBERED = /^(\d+)[\t:-]([\s\S]*)$/;
+/** A span row (`A-B:name`, an outline or hit summary) names a range, not a line's text. */
+const SPAN_ROW = /^\d+-\d+:/;
 const positive = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) > 0;
 const nonnegative = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) >= 0;
 
@@ -144,6 +149,7 @@ export async function snapshotLocalReads(
 /** A result's data: its structured content, else its one text block parsed as JSON; nothing for an error. */
 export function resultData(output: unknown): unknown {
 	if (!isRecord(output) || output.isError === true) return undefined;
+	if (isRecord(output.structuredContent) && output.structuredContent.isError === true) return undefined;
 	if (output.structuredContent !== undefined) return output.structuredContent;
 	const blocks = output.content;
 	if (!Array.isArray(blocks) || blocks.length !== 1) return undefined;
@@ -156,14 +162,16 @@ export function resultData(output: unknown): unknown {
 	}
 }
 
-/** `[n, text]` of each line of a numbered string, or undefined when any non-empty, non-`--` line is not numbered. */
+/**
+ * `[n, text]` of each numbered row of a string, or undefined when it has none. Other rows (headers such as `[hits]`, span
+ * rows, `--`) credit nothing; every numbered row is still checked against line n on disk.
+ */
 function numberedLines(value: string): Array<[number, string]> | undefined {
 	const shown: Array<[number, string]> = [];
 	for (const line of value.split("\n")) {
-		if (line === "" || line === "--") continue;
+		if (SPAN_ROW.test(line)) continue;
 		const match = NUMBERED.exec(line);
-		if (!match) return undefined;
-		shown.push([Number(match[1]), match[2]]);
+		if (match) shown.push([Number(match[1]), match[2]]);
 	}
 	return shown.length ? shown : undefined;
 }
@@ -261,9 +269,11 @@ export async function completedLocalReads(
 		for (const [number, text] of shown.lines.get(file) ?? [])
 			if (number >= 1 && number <= count && source.lines[number - 1] === text) credited.add(number);
 		const spans: Array<[number, number]> = [];
+		// A window leaves empty lines out: a gap of only empty lines between shown rows joins them.
+		const emptyGap = (from: number, to: number) => source.lines.slice(from, to - 1).every((text) => text === "");
 		for (const line of [...credited].sort((a, b) => a - b)) {
 			const last = spans.at(-1);
-			if (last && line === last[1] + 1) last[1] = line;
+			if (last && emptyGap(last[1], line)) last[1] = line;
 			else spans.push([line, line]);
 		}
 		if (spans.length === 1 && spans[0][0] === 1 && spans[0][1] === count) reads.push({ ...base, whole: true });

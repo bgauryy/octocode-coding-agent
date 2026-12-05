@@ -75,6 +75,7 @@ const live = () => store.list("all", 100).map((memory) => memory.id);
 describe("database consolidation ops", () => {
 	it("merge writes one note and archives the sources, which restore exactly", async () => {
 		const [a, b] = pair();
+		const keywordsBefore = store.get(a.id)?.keywords;
 		const { outcome, small } = await run(
 			ops({
 				op: "merge",
@@ -94,7 +95,7 @@ describe("database consolidation ops", () => {
 		store.restore(a.id);
 		store.restore(b.id);
 		expect(store.get(a.id)?.body).toBe("Run the publish script from the tarball install check before tagging");
-		expect(store.get(a.id)?.keywords).toBe("");
+		expect(store.get(a.id)?.keywords).toBe(keywordsBefore);
 		expect(live()).toContain(a.id);
 	});
 
@@ -119,19 +120,18 @@ describe("database consolidation ops", () => {
 		expect(live()).toContain(candidate.id);
 	});
 
-	it("decay archives a note unused for over 90 days, and only those", async () => {
-		const stale = note("Zebra crossing paint colour", "Stripes are white", { at: NOW - 120 * DAY_MS });
+	it("archives an agent note unused for over 60 days before asking the model, and only those", async () => {
+		const stale = note("Zebra crossing paint colour", "Stripes are white", { at: NOW - 70 * DAY_MS });
 		const fresh = note("Giraffe feeding times", "Leaves at noon", { at: NOW - 10 * DAY_MS });
-		const { small } = await run(ops({ op: "decay", id: stale.id }));
-		expect(small.prompts[0]).toContain(`M${stale.id}`);
-		expect(small.prompts[0]).not.toContain(`M${fresh.id} `);
+		const { outcome } = await run(ops({ op: "noop" }));
+		expect(outcome.text).toContain(`archived M${stale.id}`);
 		expect(live()).toEqual([fresh.id]);
-		expect(store.get(stale.id)?.body).toContain("unused for 90+ days");
+		expect(store.get(stale.id)?.body).toContain("unused for 60+ days");
 	});
 
 	it("add saves a new note; a duplicate add is skipped, not fatal; noop changes nothing", async () => {
 		const [a] = pair();
-		const unused = note("Zebra crossing paint colour", "Stripes are white", { at: NOW - 120 * DAY_MS });
+		const unused = note("Zebra crossing paint colour", "Stripes are white", { at: NOW - 40 * DAY_MS });
 		const added = await run(
 			ops(
 				{
@@ -150,7 +150,7 @@ describe("database consolidation ops", () => {
 		const before = live();
 		await run(ops({ op: "noop" }));
 		expect(live()).toEqual(before);
-		expect(store.get(unused.id)?.keywords).toBe("");
+		expect(store.get(unused.id)?.keywords).not.toContain("memory-retired");
 	});
 });
 
@@ -170,7 +170,7 @@ describe("safety", () => {
 		const global = note("Global tarball rule", "Publish script from the tarball install check, tag after", {
 			scope: "global",
 		});
-		const old = note("Zebra crossing paint colour", "Stripes are white", { at: NOW - 120 * DAY_MS });
+		const old = note("Zebra crossing paint colour", "Stripes are white", { at: NOW - 40 * DAY_MS });
 		const unusedPinned = store.set(
 			{ title: "Pinned stripes", body: "paint colour white", pinned: true, scope: "project", author: "user" },
 			NOW - 200 * DAY_MS,
@@ -183,17 +183,27 @@ describe("safety", () => {
 		);
 		expect(outcome.text).toContain("2 change(s)");
 		for (const id of [a.id, b.id, pinned.id, global.id, old.id, unusedPinned.id])
-			expect(store.get(id)?.keywords).toBe("");
+			expect(store.get(id)?.keywords).not.toContain("memory-retired");
 		expect(store.get(pinned.id)?.pinned).toBe(true);
 		expect(store.list("all").map((memory) => memory.title)).not.toContain("Merged");
 		const queued = pendingReviews(store, NOW);
 		expect(queued.map((entry) => entry.why)).toEqual([`M${pinned.id} is pinned`, `M${global.id} is global`]);
-		// Not shown to the model for decay either: a pinned note is never listed as unused.
+		// A pinned note is never archived for lack of use either.
 	});
 
 	it("refuses a bad reply whole: nothing changes and the failure is recorded", async () => {
 		const [a, b] = pair();
-		const bad = ops({ op: "supersede", old: a.id, by: b.id, reason: "newer wording" }, { op: "decay", id: 9999 });
+		const bad = ops(
+			{ op: "supersede", old: a.id, by: b.id, reason: "newer wording" },
+			{
+				op: "split",
+				id: 9999,
+				parts: [
+					{ title: "One", body: "a" },
+					{ title: "Two", body: "b" },
+				],
+			},
+		);
 		const { outcome, appendEntry } = await run(bad);
 		expect(outcome.error).toContain("refused");
 		expect(outcome.error).toContain("M9999");
@@ -206,7 +216,7 @@ describe("safety", () => {
 			"not json",
 			ops({ op: "merge", targets: [a.id] }),
 			ops({ op: "delete", id: a.id }),
-			ops({ op: "decay", id: a.id }),
+			ops({ op: "split", id: a.id, parts: [] }),
 		])
 			await expect(run(reply).then((r) => r.outcome.error)).resolves.toBeTruthy();
 		expect(live()).toEqual([b.id, a.id]);

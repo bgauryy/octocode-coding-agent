@@ -32,6 +32,8 @@ export interface ApplicationRuntimeState {
 	statusDetail?: string;
 	/** When `status` ends on its own (ms since the epoch): the start of a retry's attempt. */
 	statusUntil?: number;
+	/** While retrying: which retry it is. */
+	statusRetry?: ApplicationSnapshot["statusRetry"];
 	/** While compacting: why, and how far the summary has come. */
 	statusCompaction?: ApplicationSnapshot["statusCompaction"];
 	/** The blocking dialog the run waits on, until it closes. */
@@ -105,6 +107,7 @@ export function acceptApplicationEvent(store: ApplicationStateStore, event: Appl
 				status: event.status,
 				statusDetail: event.detail,
 				statusUntil: event.until,
+				statusRetry: event.retry ? { ...event.retry } : undefined,
 				statusCompaction: event.compaction ? { ...event.compaction } : undefined,
 			});
 			break;

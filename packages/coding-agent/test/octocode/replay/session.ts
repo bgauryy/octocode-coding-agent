@@ -12,7 +12,7 @@ import { nativeFeatureSet } from "../../helpers/native-features.ts";
  * A real main session (native tools, the Octocode extension, bundled skills, the Octocode MCP server) on the scripted model
  * `faux/replay`, as `scriptedSession` builds one, with three differences a replay needs: the model's window is chosen by
  * the caller, replies stream in large deltas (a recorded reply of 40 kB would otherwise be ten thousand deltas), and the
- * recorded tools replace the session's tools of the same name.
+ * recorded tools run under isolated names so historical schemas do not enter today's native tool guards.
  */
 export async function replaySession(
 	fx: Fixture,

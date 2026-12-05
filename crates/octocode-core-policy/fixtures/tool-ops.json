@@ -1,0 +1,59 @@
+{
+	"shellTools": [
+		"bash",
+		"powershell"
+	],
+	"tools": {
+		"archive": {
+			"ops": [
+				"get",
+				"list",
+				"search"
+			],
+			"reads": [
+				"get",
+				"list",
+				"search"
+			]
+		},
+		"backlog": {
+			"ops": [
+				"claim",
+				"close",
+				"done",
+				"get",
+				"note",
+				"step"
+			],
+			"reads": [
+				"get"
+			]
+		},
+		"backlogPlan": {
+			"ops": [
+				"add",
+				"edit",
+				"list",
+				"stat"
+			],
+			"reads": [
+				"list",
+				"stat"
+			]
+		},
+		"memory": {
+			"ops": [
+				"delete",
+				"get",
+				"list",
+				"search",
+				"set"
+			],
+			"reads": [
+				"get",
+				"list",
+				"search"
+			]
+		}
+	}
+}

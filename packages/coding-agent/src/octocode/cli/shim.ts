@@ -3,6 +3,7 @@ import path from "node:path";
 import { atomicWriteFileSync, sha256 } from "@octocodeai/octocode-common/atomic-file";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { getAgentDir, getCliInvocation } from "../../config.ts";
+import { RESEARCH_CLI } from "./research-cli.ts";
 import { type OctocodeCli, cliRuntime, resolveOctocodeCli } from "./resolve.ts";
 
 const shQuote = (text: string): string => `'${text.replace(/'/g, `'\\''`)}'`;
@@ -10,7 +11,7 @@ const shQuote = (text: string): string => `'${text.replace(/'/g, `'\\''`)}'`;
 const cmdQuote = (text: string): string => `"${text.replace(/%/g, "%%")}"`;
 
 /** The names the research CLI has in agent shells: `octocode-cli` (this agent's own name for it) and its package bin. */
-const CLI_SHIM_NAMES = ["octocode-cli", "octocode-mcp"] as const;
+const CLI_SHIM_NAMES = ["octocode-cli", RESEARCH_CLI.bin] as const;
 
 /** The program an agent shell's `octocode` starts: the runtime and the leading arguments (entry script, loader flags). */
 export type AgentInvocation = { command: string; prefix: string[] };

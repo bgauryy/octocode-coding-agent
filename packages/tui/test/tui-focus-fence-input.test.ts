@@ -2,8 +2,7 @@ import assert from "node:assert";
 import { afterEach, describe, it } from "node:test";
 import { TuiAltScreen } from "../src/tui-alt-screen.ts";
 import { TuiMainScreen } from "../src/tui-main-screen.ts";
-import { animationClock } from "../src/tokens/clock.ts";
-import { MOTION } from "../src/tokens/design.ts";
+import { animationClock, MOTION } from "@octocodeai/octocode-common/terminal-colors";
 import { VirtualTerminal } from "./virtual-terminal.ts";
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));

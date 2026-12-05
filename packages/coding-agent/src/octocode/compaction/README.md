@@ -2,7 +2,7 @@
 
 Two kinds of code live here.
 
-**Compaction** writes and restores summaries: `summary*.ts`, `restore*.ts`, `early-summary.ts`, `archive*`, `pacing.ts`.
+**Compaction** writes and restores summaries: `summary*.ts`, `restore*.ts`, `early-summary.ts`, `archive*`, `pacing-state.ts` (the state of the Rust pacing plan), `context-size.ts`.
 
 **Request projection** runs on _every_ model request, not only after a compaction. `register.ts` installs a `context`
 handler that calls `requestView` (`request-view.ts`), which returns copies of the messages with:

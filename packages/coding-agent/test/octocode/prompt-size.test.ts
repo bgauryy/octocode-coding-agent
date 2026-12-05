@@ -33,7 +33,9 @@ beforeEach(() => {
 	saved = { ...process.env };
 	process.env.OCTOCODE_HOME = tmp();
 	// Hermetic: a run inside an Octocode subagent inherits its identity, which changes the tools and the prompt.
-	for (const key of ["OCTOCODE_SUBAGENT", "OCTOCODE_BROWSER_VISIBLE", "OCTOCODE_READ_ONLY"]) delete process.env[key];
+	// Debug mode (`DEBUG`) adds a prompt section: a developer shell that sets it must not change the measure.
+	for (const key of ["OCTOCODE_SUBAGENT", "OCTOCODE_BROWSER_VISIBLE", "OCTOCODE_READ_ONLY", "DEBUG", "OCTOCODE_DEBUG"])
+		delete process.env[key];
 });
 afterEach(() => {
 	process.env = saved;
@@ -157,7 +159,9 @@ const BACKLOG_ENTITIES_CEILING = 1_750;
 // Custom capability proposals add 613 policy characters to main sessions; keep the previous headroom unchanged.
 // Raised to 36_500 (measured 35_879) for the closing summary, one-line assumption, `askUser` question and think-critically
 // rules, and the look-it-up and secrets rules, after compressing the policy wording and tool snippets.
-const MAIN_CEILING = 36_500;
+// Raised by 515 to 37_015 (measured 36_878) for the `edit` tool split from `file`: the two declarations cost 486 more
+// than the old `file` (1_964 from 1_478) and the tools list gains a 29-byte line.
+const MAIN_CEILING = 37_015;
 /**
  * A specialist with the shared file and communication tools, excluding entity fields. It declares
  * `backlog` alone (five work operations), never `backlogPlan`. Raised from 21_050 for the rules that make every specialist
@@ -185,49 +189,55 @@ const FIRST_REQUEST_CEILINGS: Record<string, OwnCeilings> = {
 		// wording of the policy, tool snippets and delegation was compressed. Measured system 15,940, nativeTools 16,224.
 		system: 16_500,
 		skills: 8_300,
-		nativeTools: 16_350,
-		own: 36_600,
+		// Plus 486 for the `edit` tool split from `file` (measured 16,825).
+		nativeTools: 16_836,
+		// Plus 515 (the `edit` declarations and its tools-list line) for every `own` below that it crossed.
+		own: 37_115,
 		// 6 measured.
 		loads: 7,
 	},
 	general: {
 		system: 11_650,
 		skills: 2_800,
-		nativeTools: 8_100,
+		// Plus 486 for the `edit` tool split from `file` (measured 8,490), as every specialist below.
+		nativeTools: 8_586,
 		// Look-it-up-when-unsure and the structured-data and secrets rules, less the compression: measured 18,992.
-		own: 19_450,
+		own: 19_965,
 		loads: 4,
 	},
 	researcher: {
 		system: 9_050,
 		skills: 1_550,
-		nativeTools: 8_100,
-		own: 17_250,
+		nativeTools: 8_586,
+		own: 17_765,
 		loads: 4,
 	},
 	implementer: {
 		system: 12_000,
 		skills: 2_800,
-		nativeTools: 8_100,
-		own: 19_900,
+		nativeTools: 8_586,
+		own: 20_415,
 		loads: 4,
 	},
 	reviewer: {
 		system: 10_100,
 		skills: 1_650,
-		nativeTools: 8_100,
+		nativeTools: 8_586,
 		own: 19_450,
 		loads: 4,
 	},
 	browser: {
 		system: 9_950,
 		skills: 300,
-		nativeTools: 7_750,
-		own: 17_450,
+		// Plus 486 for the `edit` tool split from `file` (measured 8,081).
+		nativeTools: 8_236,
+		own: 17_965,
 		loads: 4,
 	},
-	// Declares web since the lean role names it: nativeTools measured 5,842, system 4,234, loads 0.
-	lean: { system: 4_350, skills: 0, nativeTools: 5_950, own: 10_400, loads: 1 },
+	// Declares web since the lean role names it: nativeTools measured 5,842, system 4,234, loads 0. System plus 29 for the
+	// `edit` line of the tools list (measured 4,379).
+	// nativeTools plus 320 and own plus 349 for the `edit` declaration and tools-list line (measured 6,162 and 10,541).
+	lean: { system: 4_379, skills: 0, nativeTools: 6_270, own: 10_749, loads: 1 },
 };
 
 /**
@@ -239,8 +249,10 @@ const LEAN_MAIN_CEILINGS: OwnCeilings = {
 	// Measured system 5,715, own 21,530: the unsure, summary and assumption rules, after compression.
 	system: 5_950,
 	skills: 0,
-	nativeTools: 16_000,
-	own: 22_000,
+	// Plus 486 for the `edit` tool split from `file` (measured 16,416).
+	nativeTools: 16_486,
+	// Plus 515 for the `edit` declarations and tools-list line (measured 22,249).
+	own: 22_515,
 	loads: 7,
 };
 
@@ -294,8 +306,8 @@ describe("prompt size", () => {
 		expect(size.perTool.file).toBeGreaterThan(0);
 		expect(size.perTool.coordinate).toBeGreaterThan(0);
 		expect(size.perTool.sendMessage).toBeGreaterThan(0);
-		// A child declares only get, note and step on backlog: no completion, so no entity fields.
-		expect(size.backlogEntities).toBe(0);
+		// A child's only entity field is its optimistic version guard; no completion or entity mutations.
+		expect(size.backlogEntities).toBe(78);
 		expect(
 			size.total - size.backlogEntities,
 			`specialist without new entity fields measured ${size.total - size.backlogEntities} (policy ${size.prompt})`,
@@ -416,7 +428,7 @@ describe("first request with no usage data", () => {
 	])("%s: the editing guidelines are present only for a role that edits (%s)", (name, edits) => {
 		const system = systemText(named(name));
 		for (const line of [
-			"Edit source with `file`, not `sed -i`",
+			"Edit source with `edit` or `file`, not `sed -i`",
 			"Inspect what a formatter rewrote.",
 			"Avoid deadlocks: lock all of a step's paths",
 		])
@@ -484,7 +496,7 @@ describe("first request with no usage data", () => {
 		expect(browser.some((tool) => tool.startsWith("mcp__browser__"))).toBe(true);
 		expect(browser).toContain("web");
 		const lean = named("lean").tools.map((tool) => tool.name);
-		expect([...lean].sort()).toEqual(["bash", "coordinate", "file", "sendMessage", "web"]);
+		expect([...lean].sort()).toEqual(["bash", "coordinate", "edit", "file", "sendMessage", "web"]);
 	});
 
 	it("declares the coordinator's planning tool to no child", () => {

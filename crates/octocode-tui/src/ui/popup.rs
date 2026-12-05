@@ -447,6 +447,7 @@ struct SyncKey {
     cursor: usize,
     /// Bumps whenever the popup adopts another index (the store's, or a background refresh).
     index_gen: u64,
+    landed: u64,
     commands: usize,
     max_visible: usize,
     indexing: bool,
@@ -675,6 +676,7 @@ impl PopupState {
             rev: store.editor.rev,
             cursor,
             index_gen: self.index_gen,
+            landed: files::slow::landed(),
             commands: store.session.commands.len(),
             max_visible: max_visible(store),
             indexing,
@@ -907,7 +909,11 @@ impl PopupState {
                         .filter(|(dir, was_deep, _)| *dir == scope.base_dir && *was_deep == deep)
                         .map(|(_, _, list)| list.clone());
                     let list = cached.unwrap_or_else(|| {
-                        let list = Arc::new(files::walk_scope(&scope.base_dir, deep));
+                        // A walk that has not landed shows no rows and is not kept: the loop wakes when it does.
+                        let Some(walked) = files::walk_scope_within(&scope.base_dir, deep) else {
+                            return Arc::new(Vec::new());
+                        };
+                        let list = Arc::new(walked);
                         self.scope = Some((scope.base_dir.clone(), deep, list.clone()));
                         list
                     });
@@ -1131,7 +1137,7 @@ fn resolve_scoped(cwd: &Path, home: &str, raw: &str) -> Option<Scoped> {
     } else {
         cwd.join(&display_base)
     };
-    if !base_dir.is_dir() {
+    if files::is_directory(&base_dir) != Some(true) {
         return None;
     }
     let inside = lexical_relative(cwd, &base_dir);
@@ -1445,14 +1451,14 @@ fn arms(key: &KeyEvent, store: &Store) -> bool {
         .is_some_and(|command| command == cmd::DELETE_BACK || command == cmd::DELETE_FORWARD)
 }
 
-/// `tui.select.cancel` closes the list unless an app action owns the key (`ctrl+c` clears the editor; Escape is
-/// `app.interrupt`, which yields to an open list).
+/// `tui.select.cancel` closes the list unless another app action owns the key: Esc (`app.interrupt`) and Ctrl+C
+/// (`app.clear`) yield to an open list, so the first press closes only the list and keeps the draft.
 fn cancels(key: &KeyEvent, store: &Store) -> bool {
     store.keymap.command(KeyContext::List, key) == Some(cmd::SELECT_CANCEL)
         && store
             .keymap
             .command(KeyContext::Global, key)
-            .is_none_or(|global| global == cmd::INTERRUPT)
+            .is_none_or(|global| matches!(global, cmd::INTERRUPT | cmd::CLEAR))
 }
 
 /// Exactly `ctrl+<ch>` (`matchesKey(data, "ctrl+p")`): `shift+ctrl+p` stays the model cycle.
@@ -2773,17 +2779,28 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_c_reaches_the_app_and_shift_ctrl_p_stays_the_model_cycle() {
+    fn ctrl_c_closes_only_the_list_and_shift_ctrl_p_stays_the_model_cycle() {
         let mut rig = Rig::new(&["a1", "a2"]);
         rig.type_text("@a");
         let ctrl_c = KeyEvent {
             modifiers: KeyModifiers::CONTROL,
             ..key(KeyCode::Char('c'))
         };
+        // The first Ctrl+C closes the open list as Esc does; the draft stays and nothing reaches the app.
+        assert!(matches!(
+            handle_key(&mut rig.view, &ctrl_c, &rig.store),
+            KeyOutcome::Consumed(actions) if actions.is_empty()
+        ));
+        assert!(!rig.view.popup.is_open());
+        assert_eq!(rig.store.editor.text(), "@a");
+        // With the list closed, Ctrl+C is the app's (clear, then exit).
         assert!(matches!(
             handle_key(&mut rig.view, &ctrl_c, &rig.store),
             KeyOutcome::Pass
         ));
+        // A new trigger character opens a list again.
+        rig.type_text(" @a");
+        assert!(rig.view.popup.is_open());
         let shift_ctrl_p = KeyEvent {
             modifiers: KeyModifiers::CONTROL | KeyModifiers::SHIFT,
             ..key(KeyCode::Char('p'))

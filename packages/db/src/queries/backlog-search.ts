@@ -87,21 +87,29 @@ export function matchExpressions(text: string): { all: string; any: string } | u
 }
 
 /**
- * The FTS5 query to run for `text` on `db`: every word required, or, when no item holds them all, any word (bm25 puts
+ * The FTS5 query to run for `text` on `db`: every word required, or, when no item in the filter holds them all, any word (bm25 puts
  * the items with most words first). Undefined without an index or a searchable word.
  */
-export function matchExpression(db: DatabaseSync, text: string): string | undefined {
+export function matchExpression(
+	db: DatabaseSync,
+	text: string,
+	scope: { clause: string; args: readonly (string | number)[] },
+): string | undefined {
 	const expressions = matchExpressions(text);
 	if (!expressions || !hasBacklogIndex(db)) return undefined;
 	if (expressions.any === expressions.all) return expressions.all;
-	return db.prepare("SELECT 1 FROM backlog_fts WHERE backlog_fts MATCH ? LIMIT 1").get(expressions.all)
+	return db
+		.prepare(
+			`SELECT 1 FROM backlog b WHERE ${scope.clause} AND b.id IN (SELECT rowid FROM backlog_fts WHERE backlog_fts MATCH ?) LIMIT 1`,
+		)
+		.get(...scope.args, expressions.all)
 		? expressions.all
 		: expressions.any;
 }
 
 /** The row ids of the items of `repo` whose indexed text matches `text` (empty without an index or a searchable word). */
 export function textMatchIds(db: DatabaseSync, repo: string, text: string): Set<number> {
-	const match = matchExpression(db, text);
+	const match = matchExpression(db, text, { clause: "b.workspace_id = ?", args: [repo] });
 	if (!match) return new Set();
 	return new Set(
 		allRows<{ id: number }>(
@@ -123,7 +131,9 @@ export interface TextSnippet {
 /** For each of the items `ids` that `text` matches, the best field and a snippet of it. */
 export function textSnippets(db: DatabaseSync, ids: readonly number[], text: string): Map<number, TextSnippet> {
 	const out = new Map<number, TextSnippet>();
-	const match = ids.length ? matchExpression(db, text) : undefined;
+	const match = ids.length
+		? matchExpression(db, text, { clause: "b.id IN (SELECT value FROM json_each(?))", args: [JSON.stringify(ids)] })
+		: undefined;
 	if (!match) return out;
 	const columns = BACKLOG_FTS_COLUMNS.map(
 		(_, at) => `snippet(backlog_fts, ${at}, char(1), char(2), '…', 14) AS c${at}`,

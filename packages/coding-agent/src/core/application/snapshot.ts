@@ -23,6 +23,7 @@ export function applicationSnapshot(
 		status: state.status,
 		...(state.statusDetail ? { statusDetail: state.statusDetail } : {}),
 		...(state.statusUntil === undefined ? {} : { statusUntil: state.statusUntil }),
+		...(state.statusRetry ? { statusRetry: { ...state.statusRetry } } : {}),
 		...(state.statusCompaction ? { statusCompaction: { ...state.statusCompaction } } : {}),
 		...(state.awaiting ? { awaiting: { ...state.awaiting } } : {}),
 		...(state.phase ? { phase: structuredClone(state.phase) } : {}),

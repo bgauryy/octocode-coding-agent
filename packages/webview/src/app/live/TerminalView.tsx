@@ -1,22 +1,23 @@
 import { memo, useState } from "react";
 import { TextFold } from "../ui/LongText.tsx";
-import { useCopy, useElapsed, useStickToBottom } from "../hooks.ts";
-import { plural, span } from "../model/format.ts";
+import { useCopy, useStickToBottom } from "../hooks.ts";
+import { plural } from "../model/format.ts";
 import { ArrowDownIcon, CheckIcon, CopyIcon, TerminalIcon, WrapIcon } from "../ui/icons.tsx";
 import { Button, cx, Spinner } from "../ui/primitives.tsx";
 import type { TerminalEntry } from "./model.ts";
+import { Elapsed } from "./RunIndicator.tsx";
 
 /**
  * Tool calls as a terminal transcript, oldest first, pinned to the newest line while the reader stays at the bottom.
  * Read-only: commands run in the agent's session under the host's permissions, never from this page.
  */
-export function TerminalTranscript({ entries }: { entries: readonly TerminalEntry[] }) {
+export function TerminalTranscript({ entries, live = true }: { entries: readonly TerminalEntry[]; live?: boolean }) {
 	const { ref: log, atBottom, jump } = useStickToBottom<HTMLOListElement>(entries);
 	const [wrap, setWrap] = useState(true);
 	const [copied, copy] = useCopy(() =>
 		entries.map((entry) => `$ ${entry.command}${entry.output ? `\n${entry.output}` : ""}`).join("\n\n"),
 	);
-	const running = entries.filter((entry) => entry.status === "running").length;
+	const running = live ? entries.filter((entry) => entry.status === "running").length : 0;
 
 	return (
 		<div className="terminal">
@@ -59,7 +60,7 @@ export function TerminalTranscript({ entries }: { entries: readonly TerminalEntr
 					aria-live="off"
 				>
 					{entries.map((entry) => (
-						<TerminalLine key={entry.id} entry={entry} />
+						<TerminalLine key={entry.id} entry={entry} live={live} />
 					))}
 				</ol>
 			) : (
@@ -77,9 +78,8 @@ export function TerminalTranscript({ entries }: { entries: readonly TerminalEntr
 	);
 }
 
-const TerminalLine = memo(function TerminalLine({ entry }: { entry: TerminalEntry }) {
-	const running = entry.status === "running";
-	const elapsed = useElapsed(entry.at, running);
+const TerminalLine = memo(function TerminalLine({ entry, live }: { entry: TerminalEntry; live: boolean }) {
+	const running = live && entry.status === "running";
 	return (
 		<li className={`terminal-entry status-${entry.status}`}>
 			<div className="terminal-prompt">
@@ -89,7 +89,13 @@ const TerminalLine = memo(function TerminalLine({ entry }: { entry: TerminalEntr
 				<span className="terminal-command">{entry.command}</span>
 				<span className="terminal-status">
 					{running ? <Spinner size={10} /> : null}
-					{running ? `running · ${span(elapsed)}` : entry.status}
+					{running ? (
+						<Elapsed since={entry.at} prefix="running · " />
+					) : entry.status === "running" ? (
+						"last reported: running"
+					) : (
+						entry.status
+					)}
 				</span>
 			</div>
 			{entry.output && (

@@ -1,6 +1,6 @@
 import type { ApplicationSnapshot } from "@octocodeai/octocode-contracts";
 import { cx } from "../ui/primitives.tsx";
-import { contextText, quotaWarnings, sigmaText, sigmaTitle } from "./usage-text.ts";
+import { contextText, quotaWarnings, sigmaText, sigmaTitle, windowTokens } from "./usage-text.ts";
 
 /**
  * Under the composer, in the terminal footer's words: how full the context is, the session's spend with money apart
@@ -18,18 +18,31 @@ export function SessionUsageStrip({
 	const warnings = quotaWarnings(quota, provider);
 	const context = contextText(usage);
 	const sigma = usage && sigmaText(usage);
-	if (!context && !sigma && !warnings.length) return null;
+	const threshold = usage?.compactAt;
+	if (!context && !threshold && !sigma && !warnings.length) return null;
 	return (
 		<section className="usage-strip" aria-label="Session usage">
 			{context && (
-				<span
-					className={cx(context.tone && "usage-quota", context.tone && `tone-${context.tone}`)}
-					title="How full the model's context window is; Octocode compacts the conversation before it fills."
-				>
-					{context.text}
+				<span className={cx("usage-context", context.tone && `tone-${context.tone}`)}>
+					{usage?.contextPercent !== undefined && (
+						<meter
+							className="usage-context-meter"
+							min={0}
+							max={100}
+							value={Math.min(100, usage.contextPercent)}
+							aria-label="Context window usage"
+							aria-valuetext={context.text}
+						/>
+					)}
+					<span className="usage-context-label">{context.text}</span>
 				</span>
 			)}
-			{usage && sigma && <span title={sigmaTitle(usage)}>{sigma}</span>}
+			{threshold ? <span className="usage-threshold">Compacts at {windowTokens(threshold)} tokens</span> : null}
+			{usage && sigma && (
+				<span className="usage-spend" title={sigmaTitle(usage)}>
+					{sigma}
+				</span>
+			)}
 			{warnings.map((warning) => (
 				<output key={warning.key} className={cx("usage-quota", `tone-${warning.tone}`)}>
 					{warning.text}

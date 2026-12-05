@@ -53,6 +53,7 @@ describe("stopOwnedBrowsers", () => {
 			join(stateDir, `cdp-session-${port}.json`),
 			JSON.stringify({ headless: true, isolated: true, pid, profileDir }),
 		);
+		writeFileSync(join(stateDir, `cdp-session-meta-${port}.json`), JSON.stringify({ port }));
 		await until(() => existsSync(join(cwd, "helper.pid")));
 		return { cwd, pid, profileDir };
 	}
@@ -66,8 +67,26 @@ describe("stopOwnedBrowsers", () => {
 		await until(() => !alive(helper), 1000);
 		expect(alive(helper)).toBe(false);
 		expect(existsSync(profileDir)).toBe(false);
+		expect(existsSync(join(browserStateDir(cwd), "cdp-session-meta-39871.json"))).toBe(false);
 		expect(reported).toEqual([]);
 	}, 20_000);
+
+	it("removes its proxy record when the browser package already removed the session", async () => {
+		const cwd = mkdtempSync(join(tmpdir(), "owned-already-stopped-"));
+		dirs.push(cwd);
+		recordBrowser(cwd, "39874", 1);
+		await stopOwnedBrowsers(cwd);
+		expect(existsSync(join(browserStateDir(cwd), "octocode-proxy-39874.json"))).toBe(false);
+	});
+
+	it("retains its record when the session exists but cannot be read", async () => {
+		const cwd = mkdtempSync(join(tmpdir(), "owned-unreadable-"));
+		dirs.push(cwd);
+		recordBrowser(cwd, "39875", 1);
+		writeFileSync(join(browserStateDir(cwd), "cdp-session-39875.json"), "invalid JSON");
+		await stopOwnedBrowsers(cwd);
+		expect(existsSync(join(browserStateDir(cwd), "octocode-proxy-39875.json"))).toBe(true);
+	});
 
 	it("reports a profile that cannot be removed instead of swallowing it", async () => {
 		const { cwd, profileDir } = await fakeChrome("39872");
@@ -94,11 +113,13 @@ describe("stopOwnedBrowsers", () => {
 		recordBrowser(cwd, "39873", 1); // this session reuses the peer's Chrome
 		await stopOwnedBrowsers(cwd, () => undefined);
 		expect(alive(pid)).toBe(true);
+		expect(existsSync(join(browserStateDir(cwd), "cdp-session-meta-39873.json"))).toBe(true);
 		expect(JSON.parse(readFileSync(record, "utf8")).owners).toEqual([peerPid]);
 		peer.kill("SIGKILL");
 		await until(() => !alive(peerPid));
 		writeFileSync(record, JSON.stringify({ proxyPort: 1, owners: [peerPid, process.pid] }));
 		await stopOwnedBrowsers(cwd, () => undefined);
 		expect(alive(pid)).toBe(false);
+		expect(existsSync(join(browserStateDir(cwd), "cdp-session-meta-39873.json"))).toBe(false);
 	}, 20_000);
 });

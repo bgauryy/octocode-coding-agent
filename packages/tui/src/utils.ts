@@ -1,6 +1,5 @@
 import { extractAnsiCode } from "./utils/ansi-codes.ts";
-import { visibleWidth } from "./utils/width.ts";
-import { flattenLines } from "./utils/wrap.ts";
+import { visibleWidth, flattenLines } from "@octocodeai/octocode-common/terminal-width";
 
 export { stripTerminalSequences } from "./utils/ansi-codes.ts";
 

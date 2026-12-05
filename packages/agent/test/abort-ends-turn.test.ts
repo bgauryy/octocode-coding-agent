@@ -133,6 +133,7 @@ describe("a failed tool batch", () => {
 	it("aborts and waits for calls still running even when reporting the failure fails", async () => {
 		let slowSignal: AbortSignal | undefined;
 		let slowEnded = false;
+		const reporting = Promise.withResolvers<void>();
 		const tools: AgentTool<typeof schema, object>[] = [
 			{
 				name: "fast",
@@ -149,8 +150,8 @@ describe("a failed tool batch", () => {
 				async execute(_id, _params, signal) {
 					slowSignal = signal;
 					await new Promise((resolve) => signal?.addEventListener("abort", resolve, { once: true }));
-					// The abort is not instant for a real tool: its end comes a moment later.
-					await new Promise((resolve) => setTimeout(resolve, 20));
+					// Keep cleanup pending until the failure report itself fails, without a scheduling-time assumption.
+					await reporting.promise;
 					slowEnded = true;
 					return { content: [{ type: "text", text: "stopped" }], details: {} };
 				},
@@ -177,8 +178,14 @@ describe("a failed tool batch", () => {
 				throw new Error("persistence failed");
 			}
 			// The failure report itself fails too.
-			if (event.type === "message_start" && event.message.role === "assistant" && event.message.stopReason === "error")
+			if (
+				event.type === "message_start" &&
+				event.message.role === "assistant" &&
+				event.message.stopReason === "error"
+			) {
+				reporting.resolve();
 				throw new Error("report failed");
+			}
 		});
 		await expect(agent.prompt("run tools")).rejects.toThrow("report failed");
 		expect(slowSignal?.aborted).toBe(true);

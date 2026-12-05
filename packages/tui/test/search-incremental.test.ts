@@ -5,7 +5,7 @@ import type { AltScreenSearchMatch, AltScreenSearchSegment } from "../src/tui-al
 import { SearchMatcher } from "../src/tui-alt-screen/search-matches.ts";
 import { escapeRegExp } from "../src/utils/regexp.ts";
 import { stripTerminalSequences } from "../src/utils.ts";
-import { getGraphemeSegmenter, visibleWidth } from "../src/utils/width.ts";
+import { getGraphemeSegmenter, visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 
 // The search as it was before the incremental index: the whole corpus built and matched on every change. Kept verbatim
 // as the reference the incremental index must equal.

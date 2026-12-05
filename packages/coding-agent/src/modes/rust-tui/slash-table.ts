@@ -5,6 +5,7 @@
  * the model as a prompt.
  */
 
+import { DEFAULT_MODEL, MOUSE_USAGE } from "../../core/session-ops/outcomes.ts";
 import type { TerminalSubmitOutcome } from "@octocodeai/octocode-contracts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { cacheWarmingReport } from "../../core/cache-warmer/report.ts";
@@ -86,7 +87,7 @@ async function saveCurrentModelAsDefault(bridge: Bridge): Promise<Outcome> {
 	} catch (error) {
 		return { kind: "refused", message: errorMessage(error) };
 	}
-	return { kind: "ran", command: "model", message: `Default model: ${model.id}`, owner: STATUS_OWNER };
+	return { kind: "ran", command: "model", message: DEFAULT_MODEL(model.id), owner: STATUS_OWNER };
 }
 
 /** The session's statistics, as `/status` shows them without the native features (`handleSessionCommand`). */
@@ -219,7 +220,7 @@ const TABLE: Record<string, Row> = {
 		const word = args.trim();
 		if (word === "on") return { kind: "mouse", capture: true };
 		if (word === "off") return { kind: "mouse", capture: false };
-		return word ? { kind: "refused", message: "Usage: /mouse [on|off]" } : { kind: "mouse" };
+		return word ? { kind: "refused", message: MOUSE_USAGE } : { kind: "mouse" };
 	},
 	rename: (bridge, args) => rename(bridge, args),
 	new: (bridge, args) => newSession(bridge, args),

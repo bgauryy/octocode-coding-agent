@@ -27,6 +27,29 @@ async function changesWorkspace(command: string, cwd: string, powershell: boolea
 	});
 }
 
+/**
+ * The paths `command` writes, as the shell guard's parse shows them (absolute; a created directory ends in `/`), `[]`
+ * when it writes nothing, or `"unconfined"` when it may write somewhere no path names: an opaque change (`git
+ * checkout`, `npm install`), inline code, a program swap, an unresolved or unparsed write. Synchronous: before the
+ * parser has loaded, a command reads as unparsed.
+ */
+export function shellWriteTargets(command: string, cwd: string): string[] | "unconfined" {
+	const effect = shellMutation(command);
+	if (
+		effect.uncertain ||
+		effect.unparsed ||
+		effect.opaque.length > 0 ||
+		effect.inlineCode.length > 0 ||
+		effect.programSwap !== undefined
+	)
+		return "unconfined";
+	const folders = new Set(effect.directories);
+	return effect.writes.map((file) => {
+		const target = shellPath(cwd, file);
+		return folders.has(file) ? `${target.replace(/\/+$/, "")}/` : target;
+	});
+}
+
 /** A mutating `bash` command makes every earlier verification receipt stale, as a `file` edit does. Call before the command's own receipt begins, so its writes precede its check. */
 export async function recordShellMutation(
 	command: string,

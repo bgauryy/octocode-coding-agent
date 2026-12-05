@@ -1,0 +1,1518 @@
+[
+	{
+		"name": "exact single",
+		"original": "a\nb\nc\n",
+		"edits": [
+			{
+				"oldText": "b",
+				"newText": "B"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[
+					2
+				]
+			],
+			"baseContent": "a\nb\nc\n",
+			"newContent": "a\nB\nc\n",
+			"replacements": [
+				{
+					"matchIndex": 2,
+					"matchLength": 1,
+					"newText": "B"
+				}
+			],
+			"written": "a\nB\nc\n"
+		}
+	},
+	{
+		"name": "exact multiline",
+		"original": "import fs from \"node:fs\";\n\nexport function readConfig(path: string): Config {\n\tconst text = fs.readFileSync(path, \"utf8\");\n\treturn JSON.parse(text) as Config;\n}\n\nexport function writeConfig(path: string, config: Config): void {\n\tfs.writeFileSync(path, JSON.stringify(config));\n}\n",
+		"edits": [
+			{
+				"oldText": "\treturn JSON.parse(text) as Config;\n}",
+				"newText": "\treturn parse(text);\n}"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[
+					123
+				]
+			],
+			"baseContent": "import fs from \"node:fs\";\n\nexport function readConfig(path: string): Config {\n\tconst text = fs.readFileSync(path, \"utf8\");\n\treturn JSON.parse(text) as Config;\n}\n\nexport function writeConfig(path: string, config: Config): void {\n\tfs.writeFileSync(path, JSON.stringify(config));\n}\n",
+			"newContent": "import fs from \"node:fs\";\n\nexport function readConfig(path: string): Config {\n\tconst text = fs.readFileSync(path, \"utf8\");\n\treturn parse(text);\n}\n\nexport function writeConfig(path: string, config: Config): void {\n\tfs.writeFileSync(path, JSON.stringify(config));\n}\n",
+			"replacements": [
+				{
+					"matchIndex": 123,
+					"matchLength": 37,
+					"newText": "\treturn parse(text);\n}"
+				}
+			],
+			"written": "import fs from \"node:fs\";\n\nexport function readConfig(path: string): Config {\n\tconst text = fs.readFileSync(path, \"utf8\");\n\treturn parse(text);\n}\n\nexport function writeConfig(path: string, config: Config): void {\n\tfs.writeFileSync(path, JSON.stringify(config));\n}\n"
+		}
+	},
+	{
+		"name": "two disjoint edits",
+		"original": "import fs from \"node:fs\";\n\nexport function readConfig(path: string): Config {\n\tconst text = fs.readFileSync(path, \"utf8\");\n\treturn JSON.parse(text) as Config;\n}\n\nexport function writeConfig(path: string, config: Config): void {\n\tfs.writeFileSync(path, JSON.stringify(config));\n}\n",
+		"edits": [
+			{
+				"oldText": "readConfig",
+				"newText": "loadConfig"
+			},
+			{
+				"oldText": "writeConfig",
+				"newText": "saveConfig"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[
+					43
+				],
+				[
+					178
+				]
+			],
+			"baseContent": "import fs from \"node:fs\";\n\nexport function readConfig(path: string): Config {\n\tconst text = fs.readFileSync(path, \"utf8\");\n\treturn JSON.parse(text) as Config;\n}\n\nexport function writeConfig(path: string, config: Config): void {\n\tfs.writeFileSync(path, JSON.stringify(config));\n}\n",
+			"newContent": "import fs from \"node:fs\";\n\nexport function loadConfig(path: string): Config {\n\tconst text = fs.readFileSync(path, \"utf8\");\n\treturn JSON.parse(text) as Config;\n}\n\nexport function saveConfig(path: string, config: Config): void {\n\tfs.writeFileSync(path, JSON.stringify(config));\n}\n",
+			"replacements": [
+				{
+					"matchIndex": 43,
+					"matchLength": 10,
+					"newText": "loadConfig"
+				},
+				{
+					"matchIndex": 178,
+					"matchLength": 11,
+					"newText": "saveConfig"
+				}
+			],
+			"written": "import fs from \"node:fs\";\n\nexport function loadConfig(path: string): Config {\n\tconst text = fs.readFileSync(path, \"utf8\");\n\treturn JSON.parse(text) as Config;\n}\n\nexport function saveConfig(path: string, config: Config): void {\n\tfs.writeFileSync(path, JSON.stringify(config));\n}\n"
+		}
+	},
+	{
+		"name": "overlap",
+		"original": "abcdef\n",
+		"edits": [
+			{
+				"oldText": "abcd",
+				"newText": "X"
+			},
+			{
+				"oldText": "cdef",
+				"newText": "Y"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[
+					0
+				],
+				[
+					2
+				]
+			],
+			"error": "edits[0] and edits[1] overlap in f.ts. Merge them into one edit or target disjoint regions."
+		}
+	},
+	{
+		"name": "empty oldText single",
+		"original": "a\n",
+		"edits": [
+			{
+				"oldText": "",
+				"newText": "x"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[]
+			],
+			"error": "oldText must not be empty in f.ts."
+		}
+	},
+	{
+		"name": "empty oldText of two",
+		"original": "a\n",
+		"edits": [
+			{
+				"oldText": "a",
+				"newText": "b"
+			},
+			{
+				"oldText": "",
+				"newText": "x"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[
+					0
+				],
+				[]
+			],
+			"error": "edits[1].oldText must not be empty in f.ts."
+		}
+	},
+	{
+		"name": "duplicate single",
+		"original": "x = 1\nx = 1\n",
+		"edits": [
+			{
+				"oldText": "x = 1",
+				"newText": "x = 2"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[
+					0,
+					6
+				]
+			],
+			"error": "Found 2 occurrences of the text in f.ts. The text must be unique. Please provide more context to make it unique."
+		}
+	},
+	{
+		"name": "duplicate of two",
+		"original": "y\nx = 1\nx = 1\n",
+		"edits": [
+			{
+				"oldText": "y",
+				"newText": "z"
+			},
+			{
+				"oldText": "x = 1",
+				"newText": "x = 2"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[
+					0
+				],
+				[
+					2,
+					8
+				]
+			],
+			"error": "Found 2 occurrences of edits[1] in f.ts. Each oldText must be unique. Please provide more context to make it unique."
+		}
+	},
+	{
+		"name": "no change single",
+		"original": "same\n",
+		"edits": [
+			{
+				"oldText": "same",
+				"newText": "same"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[
+					0
+				]
+			],
+			"error": "No changes made to f.ts. The replacement produced identical content. This might indicate an issue with special characters or the text not existing as expected."
+		}
+	},
+	{
+		"name": "no change of two",
+		"original": "a b\n",
+		"edits": [
+			{
+				"oldText": "a",
+				"newText": "a"
+			},
+			{
+				"oldText": "b",
+				"newText": "b"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[
+					0
+				],
+				[
+					2
+				]
+			],
+			"error": "No changes made to f.ts. The replacements produced identical content."
+		}
+	},
+	{
+		"name": "not found, no hint",
+		"original": "abc\n",
+		"edits": [
+			{
+				"oldText": "zzz",
+				"newText": "b"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[]
+			],
+			"error": "Could not find the exact text in f.ts. The old text must match exactly including all whitespace and newlines."
+		}
+	},
+	{
+		"name": "not found of two",
+		"original": "abc\n",
+		"edits": [
+			{
+				"oldText": "abc",
+				"newText": "d"
+			},
+			{
+				"oldText": "qqq",
+				"newText": "r"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[
+					0
+				],
+				[]
+			],
+			"error": "Could not find edits[1] in f.ts. The oldText must match exactly including all whitespace and newlines."
+		}
+	},
+	{
+		"name": "hint: line differs",
+		"original": "import fs from \"node:fs\";\n\nexport function readConfig(path: string): Config {\n\tconst text = fs.readFileSync(path, \"utf8\");\n\treturn JSON.parse(text) as Config;\n}\n\nexport function writeConfig(path: string, config: Config): void {\n\tfs.writeFileSync(path, JSON.stringify(config));\n}\n",
+		"edits": [
+			{
+				"oldText": "export function readConfig(path: string): Config {\n    const text = 1;",
+				"newText": "x"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[]
+			],
+			"error": "Could not find the exact text in f.ts. The old text must match exactly including all whitespace and newlines. Line 4 of the file is \"\\tconst text = fs.readFileSync(path, \\\"utf8\\\");\"; oldText has \"    const text = 1;\"."
+		}
+	},
+	{
+		"name": "hint: file ends first",
+		"original": "one\ntwo",
+		"edits": [
+			{
+				"oldText": "one\ntwo\nthree",
+				"newText": "x"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[]
+			],
+			"error": "Could not find the exact text in f.ts. The old text must match exactly including all whitespace and newlines. Line 3 of the file is missing (the file ends before it); oldText has \"three\"."
+		}
+	},
+	{
+		"name": "hint: extra leading tab",
+		"original": "alpha\nbeta\n",
+		"edits": [
+			{
+				"oldText": "\talpha\n\tbeta",
+				"newText": "x"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[]
+			],
+			"error": "Could not find the exact text in f.ts. The old text must match exactly including all whitespace and newlines. oldText has one extra leading tab on each line, likely the line-number separator copied from a read: send only the file's text."
+		}
+	},
+	{
+		"name": "hint: gutter prefix",
+		"original": "alpha\nbeta\n",
+		"edits": [
+			{
+				"oldText": "1\talphA\n2\tbeta",
+				"newText": "x"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[]
+			],
+			"error": "Could not find the exact text in f.ts. The old text must match exactly including all whitespace and newlines."
+		}
+	},
+	{
+		"name": "hint: gutter only",
+		"original": "alpha\nbeta\ngamma\n",
+		"edits": [
+			{
+				"oldText": "  12→alpha\n  13→beta",
+				"newText": "x"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[]
+			],
+			"error": "Could not find the exact text in f.ts. The old text must match exactly including all whitespace and newlines. The text matches line 1 of the file once the line-number prefix of each line is removed: send only the file's text."
+		}
+	},
+	{
+		"name": "hint: nearest region",
+		"original": "import fs from \"node:fs\";\n\nexport function readConfig(path: string): Config {\n\tconst text = fs.readFileSync(path, \"utf8\");\n\treturn JSON.parse(text) as Config;\n}\n\nexport function writeConfig(path: string, config: Config): void {\n\tfs.writeFileSync(path, JSON.stringify(config));\n}\n",
+		"edits": [
+			{
+				"oldText": "export function writeConfg(path: string, cfg: Config): void {",
+				"newText": "x"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[]
+			],
+			"error": "Could not find the exact text in f.ts. The old text must match exactly including all whitespace and newlines. Nearest text in the file (lines 8-8), which oldText did not match exactly: 8: \"export function writeConfig(path: string, config: Config): void {\". Copy oldText from it."
+		}
+	},
+	{
+		"name": "hint: long line shown cut",
+		"original": "const value = \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\";\n",
+		"edits": [
+			{
+				"oldText": "const value = \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxy\";",
+				"newText": "x"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[]
+			],
+			"error": "Could not find the exact text in f.ts. The old text must match exactly including all whitespace and newlines. Nearest text in the file (lines 1-1), which oldText did not match exactly: 1: \"const value = \\\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…\". Copy oldText from it."
+		}
+	},
+	{
+		"name": "hint: blank oldText lines only",
+		"original": "a\n",
+		"edits": [
+			{
+				"oldText": "\n  \n",
+				"newText": "x"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[]
+			],
+			"error": "Could not find the exact text in f.ts. The old text must match exactly including all whitespace and newlines."
+		}
+	},
+	{
+		"name": "curly quotes in file",
+		"original": "say “hi” now\n",
+		"edits": [
+			{
+				"oldText": "say \"hi\" now",
+				"newText": "bye"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[
+					0
+				]
+			],
+			"baseContent": "say “hi” now\n",
+			"newContent": "bye\n",
+			"replacements": [
+				{
+					"matchIndex": 0,
+					"matchLength": 12,
+					"newText": "bye"
+				}
+			],
+			"written": "bye\n"
+		}
+	},
+	{
+		"name": "curly single quotes",
+		"original": "it’s ‘ok’\n",
+		"edits": [
+			{
+				"oldText": "it's 'ok'",
+				"newText": "fine"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[
+					0
+				]
+			],
+			"baseContent": "it’s ‘ok’\n",
+			"newContent": "fine\n",
+			"replacements": [
+				{
+					"matchIndex": 0,
+					"matchLength": 9,
+					"newText": "fine"
+				}
+			],
+			"written": "fine\n"
+		}
+	},
+	{
+		"name": "dashes and minus",
+		"original": "a – b — c − d\n",
+		"edits": [
+			{
+				"oldText": "a - b - c - d",
+				"newText": "x"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[]
+			],
+			"baseContent": "a – b — c − d\n",
+			"newContent": "x\n",
+			"replacements": [
+				{
+					"matchIndex": 0,
+					"matchLength": 13,
+					"newText": "x"
+				}
+			],
+			"written": "x\n"
+		}
+	},
+	{
+		"name": "nbsp and thin spaces",
+		"original": "a b c　d\n",
+		"edits": [
+			{
+				"oldText": "a b c d",
+				"newText": "x"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[]
+			],
+			"baseContent": "a b c　d\n",
+			"newContent": "x\n",
+			"replacements": [
+				{
+					"matchIndex": 0,
+					"matchLength": 7,
+					"newText": "x"
+				}
+			],
+			"written": "x\n"
+		}
+	},
+	{
+		"name": "trailing whitespace in file",
+		"original": "foo   \nbar\t\nbaz\n",
+		"edits": [
+			{
+				"oldText": "foo\nbar",
+				"newText": "q"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[]
+			],
+			"baseContent": "foo   \nbar\t\nbaz\n",
+			"newContent": "q\t\nbaz\n",
+			"replacements": [
+				{
+					"matchIndex": 0,
+					"matchLength": 10,
+					"newText": "q"
+				}
+			],
+			"written": "q\t\nbaz\n"
+		}
+	},
+	{
+		"name": "trailing whitespace in oldText",
+		"original": "foo\nbar\n",
+		"edits": [
+			{
+				"oldText": "foo  \nbar ",
+				"newText": "q"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[]
+			],
+			"baseContent": "foo\nbar\n",
+			"newContent": "q\n",
+			"replacements": [
+				{
+					"matchIndex": 0,
+					"matchLength": 7,
+					"newText": "q"
+				}
+			],
+			"written": "q\n"
+		}
+	},
+	{
+		"name": "nfkc ligature",
+		"original": "eﬀect ﬁle\n",
+		"edits": [
+			{
+				"oldText": "effect file",
+				"newText": "x"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[]
+			],
+			"baseContent": "eﬀect ﬁle\n",
+			"newContent": "x\n",
+			"replacements": [
+				{
+					"matchIndex": 0,
+					"matchLength": 9,
+					"newText": "x"
+				}
+			],
+			"written": "x\n"
+		}
+	},
+	{
+		"name": "nfkc fullwidth",
+		"original": "ＡＢＣ１２３\n",
+		"edits": [
+			{
+				"oldText": "ABC123",
+				"newText": "x"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[]
+			],
+			"baseContent": "ＡＢＣ１２３\n",
+			"newContent": "x\n",
+			"replacements": [
+				{
+					"matchIndex": 0,
+					"matchLength": 6,
+					"newText": "x"
+				}
+			],
+			"written": "x\n"
+		}
+	},
+	{
+		"name": "nfkc compose",
+		"original": "café menu\n",
+		"edits": [
+			{
+				"oldText": "café menu",
+				"newText": "x"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[]
+			],
+			"baseContent": "café menu\n",
+			"newContent": "x\n",
+			"replacements": [
+				{
+					"matchIndex": 0,
+					"matchLength": 10,
+					"newText": "x"
+				}
+			],
+			"written": "x\n"
+		}
+	},
+	{
+		"name": "nfkc decomposed needle",
+		"original": "café!\n",
+		"edits": [
+			{
+				"oldText": "café!",
+				"newText": "x"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[]
+			],
+			"baseContent": "café!\n",
+			"newContent": "x\n",
+			"replacements": [
+				{
+					"matchIndex": 0,
+					"matchLength": 5,
+					"newText": "x"
+				}
+			],
+			"written": "x\n"
+		}
+	},
+	{
+		"name": "grapheme emoji zwj",
+		"original": "a 👩‍💻 b – c\n",
+		"edits": [
+			{
+				"oldText": "👩‍💻 b - c",
+				"newText": "x"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[]
+			],
+			"baseContent": "a 👩‍💻 b – c\n",
+			"newContent": "a x\n",
+			"replacements": [
+				{
+					"matchIndex": 2,
+					"matchLength": 11,
+					"newText": "x"
+				}
+			],
+			"written": "a x\n"
+		}
+	},
+	{
+		"name": "grapheme flags",
+		"original": "🇺🇸🇫🇷 – x\n",
+		"edits": [
+			{
+				"oldText": "🇫🇷 - x",
+				"newText": "y"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[]
+			],
+			"baseContent": "🇺🇸🇫🇷 – x\n",
+			"newContent": "🇺🇸y\n",
+			"replacements": [
+				{
+					"matchIndex": 4,
+					"matchLength": 8,
+					"newText": "y"
+				}
+			],
+			"written": "🇺🇸y\n"
+		}
+	},
+	{
+		"name": "grapheme combining marks",
+		"original": "ño – y\n",
+		"edits": [
+			{
+				"oldText": "ño - y",
+				"newText": "z"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[]
+			],
+			"baseContent": "ño – y\n",
+			"newContent": "z\n",
+			"replacements": [
+				{
+					"matchIndex": 0,
+					"matchLength": 7,
+					"newText": "z"
+				}
+			],
+			"written": "z\n"
+		}
+	},
+	{
+		"name": "astral fuzzy",
+		"original": "𝒜 – 𝐁\n",
+		"edits": [
+			{
+				"oldText": "A - B",
+				"newText": "q"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[]
+			],
+			"baseContent": "𝒜 – 𝐁\n",
+			"newContent": "q\n",
+			"replacements": [
+				{
+					"matchIndex": 0,
+					"matchLength": 7,
+					"newText": "q"
+				}
+			],
+			"written": "q\n"
+		}
+	},
+	{
+		"name": "superscript nfkc",
+		"original": "x² + y³\n",
+		"edits": [
+			{
+				"oldText": "x2 + y3",
+				"newText": "q"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[]
+			],
+			"baseContent": "x² + y³\n",
+			"newContent": "q\n",
+			"replacements": [
+				{
+					"matchIndex": 0,
+					"matchLength": 7,
+					"newText": "q"
+				}
+			],
+			"written": "q\n"
+		}
+	},
+	{
+		"name": "roman numeral nfkc",
+		"original": "chapter Ⅳ\n",
+		"edits": [
+			{
+				"oldText": "chapter IV",
+				"newText": "q"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[]
+			],
+			"baseContent": "chapter Ⅳ\n",
+			"newContent": "q\n",
+			"replacements": [
+				{
+					"matchIndex": 0,
+					"matchLength": 9,
+					"newText": "q"
+				}
+			],
+			"written": "q\n"
+		}
+	},
+	{
+		"name": "fuzzy duplicate",
+		"original": "“a” “a”\n",
+		"edits": [
+			{
+				"oldText": "\"a\"",
+				"newText": "b"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[
+					0,
+					4
+				]
+			],
+			"error": "Found 2 occurrences of the text in f.ts. The text must be unique. Please provide more context to make it unique."
+		}
+	},
+	{
+		"name": "fuzzy whitespace only differs",
+		"original": "a  b\n",
+		"edits": [
+			{
+				"oldText": "a  b",
+				"newText": "c"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[
+					0
+				]
+			],
+			"baseContent": "a  b\n",
+			"newContent": "c\n",
+			"replacements": [
+				{
+					"matchIndex": 0,
+					"matchLength": 4,
+					"newText": "c"
+				}
+			],
+			"written": "c\n"
+		}
+	},
+	{
+		"name": "replaceAll exact",
+		"original": "aaa",
+		"edits": [
+			{
+				"oldText": "aa",
+				"newText": "X",
+				"replaceAll": true
+			}
+		],
+		"result": {
+			"occurrences": [
+				[
+					0
+				]
+			],
+			"baseContent": "aaa",
+			"newContent": "Xa",
+			"replacements": [
+				{
+					"matchIndex": 0,
+					"matchLength": 2,
+					"newText": "X"
+				}
+			],
+			"written": "Xa"
+		}
+	},
+	{
+		"name": "replaceAll grows",
+		"original": "A A",
+		"edits": [
+			{
+				"oldText": "A",
+				"newText": "AA",
+				"replaceAll": true
+			}
+		],
+		"result": {
+			"occurrences": [
+				[
+					0,
+					2
+				]
+			],
+			"baseContent": "A A",
+			"newContent": "AA AA",
+			"replacements": [
+				{
+					"matchIndex": 0,
+					"matchLength": 1,
+					"newText": "AA"
+				},
+				{
+					"matchIndex": 2,
+					"matchLength": 1,
+					"newText": "AA"
+				}
+			],
+			"written": "AA AA"
+		}
+	},
+	{
+		"name": "replaceAll quotes exact wins",
+		"original": "\"A\" “A” \"A\"",
+		"edits": [
+			{
+				"oldText": "\"A\"",
+				"newText": "B",
+				"replaceAll": true
+			}
+		],
+		"result": {
+			"occurrences": [
+				[
+					0,
+					8
+				]
+			],
+			"baseContent": "\"A\" “A” \"A\"",
+			"newContent": "B “A” B",
+			"replacements": [
+				{
+					"matchIndex": 0,
+					"matchLength": 3,
+					"newText": "B"
+				},
+				{
+					"matchIndex": 8,
+					"matchLength": 3,
+					"newText": "B"
+				}
+			],
+			"written": "B “A” B"
+		}
+	},
+	{
+		"name": "replaceAll quote fallback",
+		"original": "“A” “A”",
+		"edits": [
+			{
+				"oldText": "\"A\"",
+				"newText": "B",
+				"replaceAll": true
+			}
+		],
+		"result": {
+			"occurrences": [
+				[
+					0,
+					4
+				]
+			],
+			"baseContent": "“A” “A”",
+			"newContent": "B B",
+			"replacements": [
+				{
+					"matchIndex": 0,
+					"matchLength": 3,
+					"newText": "B"
+				},
+				{
+					"matchIndex": 4,
+					"matchLength": 3,
+					"newText": "B"
+				}
+			],
+			"written": "B B"
+		}
+	},
+	{
+		"name": "replaceAll no trailing fuzz",
+		"original": "A  \nA  \n",
+		"edits": [
+			{
+				"oldText": "A\n",
+				"newText": "B\n",
+				"replaceAll": true
+			}
+		],
+		"result": {
+			"occurrences": [
+				[]
+			],
+			"error": "Could not find the exact text in f.ts. The old text must match exactly including all whitespace and newlines. Line 1 of the file is \"A  \"; oldText has \"A\"."
+		}
+	},
+	{
+		"name": "replaceAll no nfkc",
+		"original": "ﬀ ﬀ",
+		"edits": [
+			{
+				"oldText": "ff",
+				"newText": "B",
+				"replaceAll": true
+			}
+		],
+		"result": {
+			"occurrences": [
+				[]
+			],
+			"error": "Could not find the exact text in f.ts. The old text must match exactly including all whitespace and newlines."
+		}
+	},
+	{
+		"name": "mixed all and fuzzy",
+		"original": "ﬀ\n\"A\" “A”",
+		"edits": [
+			{
+				"oldText": "\"A\"",
+				"newText": "B",
+				"replaceAll": true
+			},
+			{
+				"oldText": "ff",
+				"newText": "C"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[
+					2
+				],
+				[]
+			],
+			"error": "Unsupported mixed all-occurrence and fuzzy edits; use separate calls"
+		}
+	},
+	{
+		"name": "mixed all and exact overlap",
+		"original": "AB AB",
+		"edits": [
+			{
+				"oldText": "AB",
+				"newText": "X",
+				"replaceAll": true
+			},
+			{
+				"oldText": "B AB",
+				"newText": "Y"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[
+					0,
+					3
+				],
+				[
+					1
+				]
+			],
+			"error": "edits[0] and edits[1] overlap in f.ts. Merge them into one edit or target disjoint regions."
+		}
+	},
+	{
+		"name": "two replaceAll",
+		"original": "A “B” A “B” “C”",
+		"edits": [
+			{
+				"oldText": "A",
+				"newText": "LONG",
+				"replaceAll": true
+			},
+			{
+				"oldText": "\"B\"",
+				"newText": "X",
+				"replaceAll": true
+			}
+		],
+		"result": {
+			"occurrences": [
+				[
+					0,
+					6
+				],
+				[
+					2,
+					8
+				]
+			],
+			"baseContent": "A “B” A “B” “C”",
+			"newContent": "LONG X LONG X “C”",
+			"replacements": [
+				{
+					"matchIndex": 0,
+					"matchLength": 1,
+					"newText": "LONG"
+				},
+				{
+					"matchIndex": 2,
+					"matchLength": 3,
+					"newText": "X"
+				},
+				{
+					"matchIndex": 6,
+					"matchLength": 1,
+					"newText": "LONG"
+				},
+				{
+					"matchIndex": 8,
+					"matchLength": 3,
+					"newText": "X"
+				}
+			],
+			"written": "LONG X LONG X “C”"
+		}
+	},
+	{
+		"name": "replaceAll none found",
+		"original": "abc",
+		"edits": [
+			{
+				"oldText": "zz",
+				"newText": "y",
+				"replaceAll": true
+			}
+		],
+		"result": {
+			"occurrences": [
+				[]
+			],
+			"error": "Could not find the exact text in f.ts. The old text must match exactly including all whitespace and newlines."
+		}
+	},
+	{
+		"name": "crlf file",
+		"original": "one\r\ntwo\r\nthree\r\n",
+		"edits": [
+			{
+				"oldText": "two\nthree",
+				"newText": "2\n3\n4"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[
+					4
+				]
+			],
+			"baseContent": "one\ntwo\nthree\n",
+			"newContent": "one\n2\n3\n4\n",
+			"replacements": [
+				{
+					"matchIndex": 4,
+					"matchLength": 9,
+					"newText": "2\n3\n4"
+				}
+			],
+			"written": "one\r\n2\r\n3\r\n4\r\n"
+		}
+	},
+	{
+		"name": "crlf oldText on lf file",
+		"original": "one\ntwo\n",
+		"edits": [
+			{
+				"oldText": "one\r\ntwo",
+				"newText": "1\r\n2"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[
+					0
+				]
+			],
+			"baseContent": "one\ntwo\n",
+			"newContent": "1\n2\n",
+			"replacements": [
+				{
+					"matchIndex": 0,
+					"matchLength": 7,
+					"newText": "1\n2"
+				}
+			],
+			"written": "1\n2\n"
+		}
+	},
+	{
+		"name": "mixed endings",
+		"original": "a\r\nb\nc\r\nd\n",
+		"edits": [
+			{
+				"oldText": "b\nc",
+				"newText": "B\nC\nX"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[
+					2
+				]
+			],
+			"baseContent": "a\nb\nc\nd\n",
+			"newContent": "a\nB\nC\nX\nd\n",
+			"replacements": [
+				{
+					"matchIndex": 2,
+					"matchLength": 3,
+					"newText": "B\nC\nX"
+				}
+			],
+			"written": "a\r\nB\nC\nX\r\nd\n"
+		}
+	},
+	{
+		"name": "lone cr file",
+		"original": "a\rb\rc",
+		"edits": [
+			{
+				"oldText": "b",
+				"newText": "B\nB2"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[
+					2
+				]
+			],
+			"baseContent": "a\nb\nc",
+			"newContent": "a\nB\nB2\nc",
+			"replacements": [
+				{
+					"matchIndex": 2,
+					"matchLength": 1,
+					"newText": "B\nB2"
+				}
+			],
+			"written": "a\rB\rB2\rc"
+		}
+	},
+	{
+		"name": "lone cr inside lf file",
+		"original": "a\rb\nc\n",
+		"edits": [
+			{
+				"oldText": "c",
+				"newText": "\nC"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[
+					4
+				]
+			],
+			"baseContent": "a\nb\nc\n",
+			"newContent": "a\nb\n\nC\n",
+			"replacements": [
+				{
+					"matchIndex": 4,
+					"matchLength": 1,
+					"newText": "\nC"
+				}
+			],
+			"written": "a\rb\n\nC\n"
+		}
+	},
+	{
+		"name": "edit at crlf end",
+		"original": "x\r\ny",
+		"edits": [
+			{
+				"oldText": "y",
+				"newText": "y\nz"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[
+					2
+				]
+			],
+			"baseContent": "x\ny",
+			"newContent": "x\ny\nz",
+			"replacements": [
+				{
+					"matchIndex": 2,
+					"matchLength": 1,
+					"newText": "y\nz"
+				}
+			],
+			"written": "x\r\ny\r\nz"
+		}
+	},
+	{
+		"name": "crlf seam",
+		"original": "a\rb",
+		"edits": [
+			{
+				"oldText": "b",
+				"newText": "\nb"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[
+					2
+				]
+			],
+			"baseContent": "a\nb",
+			"newContent": "a\n\nb",
+			"replacements": [
+				{
+					"matchIndex": 2,
+					"matchLength": 1,
+					"newText": "\nb"
+				}
+			],
+			"written": "a\r\rb"
+		}
+	},
+	{
+		"name": "delete lines crlf",
+		"original": "1\r\n2\r\n3\r\n",
+		"edits": [
+			{
+				"oldText": "2\n",
+				"newText": ""
+			}
+		],
+		"result": {
+			"occurrences": [
+				[
+					2
+				]
+			],
+			"baseContent": "1\n2\n3\n",
+			"newContent": "1\n3\n",
+			"replacements": [
+				{
+					"matchIndex": 2,
+					"matchLength": 2,
+					"newText": ""
+				}
+			],
+			"written": "1\r\n3\r\n"
+		}
+	},
+	{
+		"name": "surrogate pairs exact",
+		"original": "x 😀 y 😀 z\n",
+		"edits": [
+			{
+				"oldText": "y 😀",
+				"newText": "w"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[
+					5
+				]
+			],
+			"baseContent": "x 😀 y 😀 z\n",
+			"newContent": "x 😀 w z\n",
+			"replacements": [
+				{
+					"matchIndex": 5,
+					"matchLength": 4,
+					"newText": "w"
+				}
+			],
+			"written": "x 😀 w z\n"
+		}
+	},
+	{
+		"name": "unicode whitespace trim in hint",
+		"original": " keep \nnext\n",
+		"edits": [
+			{
+				"oldText": "keep\nnope",
+				"newText": "q"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[]
+			],
+			"error": "Could not find the exact text in f.ts. The old text must match exactly including all whitespace and newlines. Line 1 of the file is \" keep \"; oldText has \"keep\"."
+		}
+	},
+	{
+		"name": "bom-less utf8 fuzzy after crlf",
+		"original": "α – β\r\nγ\r\n",
+		"edits": [
+			{
+				"oldText": "α - β\nγ",
+				"newText": "δ"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[]
+			],
+			"baseContent": "α – β\nγ\n",
+			"newContent": "δ\n",
+			"replacements": [
+				{
+					"matchIndex": 0,
+					"matchLength": 7,
+					"newText": "δ"
+				}
+			],
+			"written": "δ\r\n"
+		}
+	},
+	{
+		"name": "tab trailing in oldText fuzzy",
+		"original": "k: v\n",
+		"edits": [
+			{
+				"oldText": "k: v\t",
+				"newText": "w"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[]
+			],
+			"baseContent": "k: v\n",
+			"newContent": "w\n",
+			"replacements": [
+				{
+					"matchIndex": 0,
+					"matchLength": 4,
+					"newText": "w"
+				}
+			],
+			"written": "w\n"
+		}
+	},
+	{
+		"name": "empty file",
+		"original": "",
+		"edits": [
+			{
+				"oldText": "a",
+				"newText": "b"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[]
+			],
+			"error": "Could not find the exact text in f.ts. The old text must match exactly including all whitespace and newlines."
+		}
+	},
+	{
+		"name": "newText with crlf",
+		"original": "a\nb\n",
+		"edits": [
+			{
+				"oldText": "a",
+				"newText": "x\r\ny"
+			}
+		],
+		"result": {
+			"occurrences": [
+				[
+					0
+				]
+			],
+			"baseContent": "a\nb\n",
+			"newContent": "x\ny\nb\n",
+			"replacements": [
+				{
+					"matchIndex": 0,
+					"matchLength": 1,
+					"newText": "x\ny"
+				}
+			],
+			"written": "x\ny\nb\n"
+		}
+	},
+	{
+		"name": "path in errors",
+		"original": "a\n",
+		"edits": [
+			{
+				"oldText": "zz",
+				"newText": "y"
+			}
+		],
+		"path": "src/deep/file name.ts",
+		"result": {
+			"occurrences": [
+				[]
+			],
+			"error": "Could not find the exact text in src/deep/file name.ts. The old text must match exactly including all whitespace and newlines."
+		}
+	}
+]

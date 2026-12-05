@@ -10,7 +10,7 @@ import { compactionSummaryDisplay } from "../messages.ts";
 import type { ToolDefinition } from "../features/types.ts";
 import type { SessionEntry } from "../session-manager.ts";
 import { SessionManager } from "../session-manager.ts";
-import { redactEntry } from "../session-manager/codec-redact.ts";
+import { redactSessionEntry } from "../session-manager/codec.ts";
 import { writeSessionExport } from "../export-target.ts";
 import { readTemplateScript } from "./template-script.ts";
 
@@ -176,7 +176,7 @@ function generateHtml(sessionData: SessionData, themeName?: string): string {
 		JSON.stringify({
 			...sessionData,
 			// Read from memory, not the session file: credentials come out here as the file's encoding removes them.
-			entries: sessionData.entries.map((entry) => withSummaryDisplay(redactEntry(entry))),
+			entries: sessionData.entries.map((entry) => withSummaryDisplay(redactSessionEntry(entry))),
 			systemPrompt: sessionData.systemPrompt === undefined ? undefined : redactSecrets(sessionData.systemPrompt),
 			renderedTools: sessionData.renderedTools && redactData(sessionData.renderedTools),
 		}),

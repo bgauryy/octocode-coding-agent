@@ -22,6 +22,12 @@ export function oldestAt(db: DatabaseSync, table: HistoryTable): number | undefi
 	return typeof row?.at === "number" ? row.at : undefined;
 }
 
+/** How many rows of `table` were written before `before`. */
+export function countBefore(db: DatabaseSync, table: HistoryTable, before: number): number {
+	const row = db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE at < ?`).get(before) as Row | undefined;
+	return Number(row?.n ?? 0);
+}
+
 /** Up to `limit` rows of `table` written before `before`, oldest first, every column as stored. */
 export function rowsBefore(db: DatabaseSync, table: HistoryTable, before: number, limit: number): Row[] {
 	return db

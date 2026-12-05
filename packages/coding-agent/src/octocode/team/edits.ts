@@ -1,5 +1,5 @@
 import path from "node:path";
-import { type Db, edits, num, workspaces } from "../../../../db/src/api.ts";
+import { backlog, type Db, edits, num, workspaces } from "../../../../db/src/api.ts";
 import { formatAgo } from "../shared/format.ts";
 import { DAY_MS, MINUTE_MS } from "../shared/util.ts";
 import { canonicalIn } from "./store/workspace.ts";
@@ -14,6 +14,8 @@ export interface Change {
 	tools: string[];
 	at: number;
 	count: number;
+	/** What the latest writer said this change was for. */
+	reason?: string;
 }
 
 /** How far back `changeNote` looks for the file's last change. */
@@ -114,6 +116,51 @@ export class EditLog {
 	}
 
 	/**
+	 * Records `entries` (absolute files with what the writer said and the line counts) as one `agent`'s `tool` changes;
+	 * files outside the workspace are skipped. `common` (item, session, main goal) goes on every row.
+	 */
+	recordDetailed(
+		agent: string,
+		tool: string,
+		entries: Array<{ file: string; reason?: string; mainGoal?: string; added?: number; removed?: number }>,
+		common: { item?: string; session?: string } = {},
+		now = Date.now(),
+	): void {
+		const root = this.workspace;
+		const rows: edits.EditRecord[] = [];
+		for (const { file, ...detail } of entries) {
+			const relative = path.relative(root, canonicalIn(root, file));
+			if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) continue;
+			rows.push({ path: relative.split(path.sep).join("/"), agent, tool, at: now, ...detail, ...common });
+		}
+		edits.recordAll(this.db, this.workspaceId, rows);
+	}
+
+	/** The newest `limit` recorded changes of each of `files` (absolute), keyed by the name the caller gave. */
+	recent(files: string[], limit = 3): Map<string, edits.EditRecord[]> {
+		const root = this.workspace;
+		const named = new Map<string, string>();
+		for (const file of files) {
+			const relative = path.relative(root, canonicalIn(root, file)).split(path.sep).join("/");
+			if (relative && !relative.startsWith("..") && !path.isAbsolute(relative)) named.set(relative, file);
+		}
+		const found = new Map<string, edits.EditRecord[]>();
+		for (const [relative, rows] of edits.recent(this.db, this.workspaceId, [...named.keys()], limit))
+			found.set(named.get(relative)!, rows);
+		return found;
+	}
+
+	/** The backlog item (`B12`) the session holds: ongoing and assigned to it or to its team name; undefined without one. */
+	itemOf(...assignees: Array<string | undefined>): string | undefined {
+		for (const assignee of assignees) {
+			if (!assignee) continue;
+			const [held] = backlog.ongoingItems(this.db, this.workspaceId, assignee);
+			if (held) return `B${held.seq}`;
+		}
+		return undefined;
+	}
+
+	/**
 	 * Files agents changed in the last `withinMs`, newest first, one row per file (all its writers and tools, its latest
 	 * change and the count), optionally only under `prefixes` (workspace-relative, `/`-separated) and only by `agent`.
 	 */
@@ -130,7 +177,14 @@ export class EditLog {
 			const tool = String(row.tool);
 			const found = byPath.get(file);
 			if (!found) {
-				byPath.set(file, { path: file, agents: [agent], tools: [tool], at: num(row.at), count: num(row.count) });
+				byPath.set(file, {
+					path: file,
+					agents: [agent],
+					tools: [tool],
+					at: num(row.at),
+					count: num(row.count),
+					...(typeof row.reason === "string" && row.reason ? { reason: row.reason } : {}),
+				});
 				continue;
 			}
 			// Rows arrive newest first, so the first sighting of an agent or tool is its latest.

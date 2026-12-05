@@ -1,3 +1,4 @@
+import { CONTEXT_FILE_CANDIDATES } from "../core/discovery/sources.ts";
 import fs from "node:fs";
 import path from "node:path";
 import type { TrustChoice, TrustPromptInput } from "../cli/trust-prompt.ts";
@@ -11,6 +12,7 @@ import {
 	type GrantSource,
 	type TrustOptions,
 } from "../octocode/trust/resolve.ts";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 /**
  * The one place that decides whether a session may start in a folder. It runs before any project file is read, any
@@ -39,17 +41,26 @@ export type TrustGateResult =
 	| { ok: false; exitCode: number; message: string; stdout?: boolean; undecided?: true };
 
 /** Project files whose names the prompt may list. Existence only: nothing is opened. */
-const PROJECT_FILE_NAMES = ["AGENTS.md", ".octocode", ".pi", ".agents", ".claude", ".mcp.json", ".codex", ".cursor"];
+const PROJECT_FILE_NAMES = [
+	...CONTEXT_FILE_CANDIDATES,
+	".octocode",
+	".pi",
+	".agents",
+	".claude",
+	".mcp.json",
+	".codex",
+	".cursor",
+];
 
-function projectFileNames(folder: string): string[] {
-	return PROJECT_FILE_NAMES.filter((name) => {
-		try {
-			fs.lstatSync(path.join(folder, name));
-			return true;
-		} catch {
-			return false;
-		}
-	});
+export function projectFileNames(folder: string): string[] {
+	// The folder's own spellings: on a case-insensitive disk `AGENTS.MD` would also "exist" for `AGENTS.md`.
+	let present: Set<string>;
+	try {
+		present = new Set(fs.readdirSync(folder));
+	} catch {
+		return [];
+	}
+	return PROJECT_FILE_NAMES.filter((name) => present.has(name));
 }
 
 const fail = (message: string, exitCode = 1): TrustGateResult => ({ ok: false, exitCode, message });
@@ -99,7 +110,7 @@ async function record(
 		return undefined;
 	} catch (error) {
 		if (error instanceof FolderGrantRefusedError) return fail(`Error: ${homeFolderMessage(error.path, error.reason)}`);
-		return fail(`Error: Could not record trust for ${cwd}: ${error instanceof Error ? error.message : String(error)}`);
+		return fail(`Error: Could not record trust for ${cwd}: ${errorMessage(error)}`);
 	}
 }
 
@@ -160,7 +171,7 @@ export async function enforceFolderTrust(input: TrustGateInput): Promise<TrustGa
 			try {
 				await refuseFolderWhenReady(input.cwd, { source: "prompt", surface }, options);
 			} catch (error) {
-				return fail(`Error: Could not record the decision: ${error instanceof Error ? error.message : String(error)}`);
+				return fail(`Error: Could not record the decision: ${errorMessage(error)}`);
 			}
 		}
 		return { ok: false, exitCode: 0, message: notTrustedExitLine(folder, choice) };

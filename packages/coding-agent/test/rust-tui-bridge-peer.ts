@@ -2,8 +2,8 @@
  * A scripted fd-3 peer standing in for the Rust client, for the bridge tests: a small Node program the bridge spawns as
  * its binary. It relays every host frame from fd 3 to the test over a private socket, and every line the test sends to
  * fd 3, so the test speaks the real protocol over the real transport. `{"__exit": n}` makes it exit with code `n`;
- * `{"__ignoreTerm": true}` makes it hang (it survives SIGTERM and a closed channel); `{"__closeChannel": true}` closes
- * fd 3 and keeps it running;
+ * `{"__ignoreTerm": true}` makes it hang (it survives SIGTERM and a closed channel); `{"__ignoreInt": true}` makes it
+ * survive SIGINT (as a client running an editor); `{"__closeChannel": true}` closes fd 3 and keeps it running;
  * `{"__kill": "SIGKILL"}` makes it die by that signal.
  */
 
@@ -50,6 +50,7 @@ relay.on("data", (chunk) => {
 			detached = true;
 			process.on("SIGTERM", () => {});
 		}
+		else if ("__ignoreInt" in message) process.on("SIGINT", () => {});
 		else if ("__closeChannel" in message) {
 			detached = true;
 			host.end();
@@ -95,6 +96,8 @@ type Waiter = { accepts: (frame: TerminalHostFrame) => boolean; resolve: (frame:
 /** The test's side of the peer: every host frame it got (each checked against the contract) and a way to answer. */
 export class PeerClient {
 	readonly frames: TerminalHostFrame[] = [];
+	/** When each frame in `frames` reached the test (`performance.now()`, ms). */
+	readonly arrivals: number[] = [];
 	/** Host frames the contract refuses, and responses whose data does not fit their request. */
 	readonly invalid: unknown[] = [];
 	argv: string[] = [];
@@ -136,6 +139,7 @@ export class PeerClient {
 			if (type && !Value.Check(TerminalResponseDataSchemas[type], frame.data)) this.invalid.push(frame);
 		}
 		this.frames.push(frame);
+		this.arrivals.push(performance.now());
 		for (const waiter of this.waiters)
 			if (waiter.accepts(frame)) {
 				this.waiters.delete(waiter);
@@ -201,6 +205,11 @@ export class PeerClient {
 	/** The peer ignores SIGTERM from now on, as a client stuck before its handlers are installed. */
 	ignoreTerm(): void {
 		this.control({ __ignoreTerm: true });
+	}
+
+	/** The peer survives SIGINT from now on, as a client that runs an editor on the terminal. */
+	ignoreInterrupt(): void {
+		this.control({ __ignoreInt: true });
 	}
 
 	/** The peer closes fd 3 and keeps running. */

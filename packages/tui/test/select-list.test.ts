@@ -1,7 +1,7 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
 import { SelectList } from "../src/components/select-list.ts";
-import { visibleWidth } from "../src/utils/width.ts";
+import { visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 
 const testTheme = {
 	selectedText: (text: string) => text,

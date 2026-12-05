@@ -53,6 +53,7 @@ export const BUILTIN_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		description: "List or delete scheduled tasks",
 		argumentHint: "[list|delete <id>]",
 		argumentValues: ["list", "delete"],
+		menuAliasOf: "jobs",
 	},
 	{
 		name: "monitor",
@@ -72,6 +73,7 @@ export const BUILTIN_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		requiresNative: true,
 		description: "See this session, its place and its child agents",
 		argumentHint: "[places [<name> [switch|resume]]]",
+		menuAliasOf: "agents",
 	},
 	{
 		name: "plan",
@@ -245,7 +247,6 @@ export const SLASH_MENU_ORDER: readonly string[] = [
 	"messages",
 	"jobs",
 	"worktree",
-	"realm",
 	"backlog",
 	"processes",
 	"monitor",
@@ -262,8 +263,6 @@ export const SLASH_MENU_ORDER: readonly string[] = [
 	"optimize",
 	"reload",
 	"web",
-	"remote",
-	"api",
 	"octocode",
 	"export",
 	"import",
@@ -297,6 +296,16 @@ export const COMMAND_ALIASES: ReadonlyMap<string, string> = new Map([
 	["hooks", "harness"],
 	["cost", "usage"],
 	["hotkeys", "keys"],
+]);
+
+/**
+ * Feature commands the `/` menu lists only on another command's row, each still registered and run under its own name
+ * (an alias in `COMMAND_ALIASES` would run the target instead): `/web` reaches the workspace from this machine,
+ * `/remote` from another device and `/api` from a program.
+ */
+export const MENU_HIDDEN_COMMANDS: ReadonlyMap<string, string> = new Map([
+	["remote", "web"],
+	["api", "web"],
 ]);
 
 /** Words an alias puts before the typed arguments: `/hooks events` runs `/harness hooks events`. */

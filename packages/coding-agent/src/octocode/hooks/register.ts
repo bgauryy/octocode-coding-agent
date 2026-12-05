@@ -20,6 +20,7 @@ import { registerAgentHooks } from "./register/agents.ts";
 import { registerBacklogHooks } from "./register/backlog.ts";
 import { registerMonitorHooks } from "./register/monitor.ts";
 import { notificationHook, registerMessageHooks } from "./register/messages.ts";
+import { pathChangedHook } from "./register/path-changed.ts";
 import { registerPostToolUseHook } from "./register/post-tool-use.ts";
 import { permissionRequestHook } from "./register/permission-request.ts";
 import { preToolUseGate } from "./register/pre-tool-use.ts";
@@ -32,6 +33,7 @@ import { testRunHooks } from "./register/test-run.ts";
 import { closeHookSubscribers } from "./register/subscribers.ts";
 import { registerSubagentHooks } from "./register/subagent.ts";
 import type { HookFailureSink, HookHostMetadata, HookSession, HookTiming, HooksView } from "./register/types.ts";
+import { isChangeTool } from "../../core/tools/tool-names.ts";
 
 /**
  * Claude Code / Codex / Octocode command hooks, adapted from the native host's hook dispatcher:
@@ -118,7 +120,7 @@ const preToolUseMatcher =
 		!paused?.() &&
 		hookCalls(toolName, input, cwd).some((call, index) =>
 			commandsFor(session.config, "PreToolUse", call.names).some(
-				ifFilter(toolName, input, cwd, toolName === "file" ? index : undefined),
+				ifFilter(toolName, input, cwd, isChangeTool(toolName) ? index : undefined),
 			),
 		);
 
@@ -162,6 +164,7 @@ export function registerHooks(api: FeatureSetup, options: HooksOptions = {}): Ho
 		hasPreToolUse: () => false,
 		fileInputCommitted: () => {},
 		notification: () => undefined,
+		pathChanged: async () => undefined,
 		messageSend: async () => undefined,
 		messageReceive: async () => undefined,
 		taskCompleted: async () => undefined,
@@ -216,8 +219,8 @@ export function registerHooks(api: FeatureSetup, options: HooksOptions = {}): Ho
 		patches.clear();
 	});
 	view.hasPreToolUse = preToolUseMatcher(session, paused);
-	view.hasFilePermissionRequest = (input, cwd) =>
-		hookCalls("file", input, cwd).some((call) =>
+	view.hasFilePermissionRequest = (input, cwd, tool = "file") =>
+		hookCalls(tool, input, cwd).some((call) =>
 			commandsFor(session.config, "PermissionRequest", call.names).some((hook) => hook.protocol === "claude"),
 		) || commandsFor(session.config, "PermissionRequest", CODEX_PATCH_NAMES).some((hook) => hook.protocol === "codex");
 	view.fileInputCommitted = (id, input, cwd) => {
@@ -232,6 +235,7 @@ export function registerHooks(api: FeatureSetup, options: HooksOptions = {}): Ho
 	view.permissionRequest = permissionRequestHook(session, runner.dispatch, onFailure, projectEdit);
 	view.preToolUse = preToolUseGate(api, runner.dispatch, session, patches, projectEdit);
 	view.notification = notificationHook(api, runner);
+	view.pathChanged = pathChangedHook(api, runner);
 	registerPostToolUseHook(api, runner.dispatch, session, patches);
 	registerPreCompactHook(api, runner.dispatch);
 	if (!child) registerInterruptHook(api, session, runner.dispatch, metadata, clock);

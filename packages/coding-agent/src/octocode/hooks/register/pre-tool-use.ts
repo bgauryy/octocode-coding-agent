@@ -1,6 +1,7 @@
 import { rewriteClaudeBash } from "../../tool-input/claude-bash.ts";
 import { parsePatch } from "../../tool-input/codex-patch/patch.ts";
-import { validateFileInput } from "../../tool-input/file-input.ts";
+import { validateChangeInput } from "../../tool-input/file-input.ts";
+import { isChangeTool } from "../../../core/tools/tool-names.ts";
 import { rewriteCodexCommand } from "../rewrite.ts";
 import { validateToolArguments } from "@octocodeai/octocode-ai";
 import type { FeatureSetup } from "../../../core/features/index.ts";
@@ -44,9 +45,9 @@ export const preToolUseGate =
 	): HooksView["preToolUse"] =>
 	async (event, ctx) => {
 		const snapshots = projectEdit ? { projectEdit, cwd: ctx.cwd } : undefined;
-		if (event.toolName === "file") {
+		if (isChangeTool(event.toolName)) {
 			try {
-				validateFileInput(event.input);
+				validateChangeInput(event.toolName, event.input);
 			} catch (error) {
 				return { block: true, reason: errorMessage(error) };
 			}
@@ -72,17 +73,16 @@ export const preToolUseGate =
 			}
 		}
 		const calls = hookCalls(event.toolName, event.input, ctx.cwd);
-		const dispatches =
-			event.toolName === "file"
-				? calls.flatMap((call, index) =>
-						(["octocode", "claude"] as const).map((protocol) => ({ ...call, index, protocol })),
-					)
-				: calls.map((call, index) => ({ ...call, index, protocol: undefined as HookProtocol | undefined }));
+		const dispatches = isChangeTool(event.toolName)
+			? calls.flatMap((call, index) =>
+					(["octocode", "claude"] as const).map((protocol) => ({ ...call, index, protocol })),
+				)
+			: calls.map((call, index) => ({ ...call, index, protocol: undefined as HookProtocol | undefined }));
 		const codexGate =
-			event.toolName === "file" &&
+			isChangeTool(event.toolName) &&
 			commandsFor(session.config, "PreToolUse", CODEX_PATCH_NAMES).some((hook) => hook.protocol === "codex");
 		const codexPost =
-			event.toolName === "file" &&
+			isChangeTool(event.toolName) &&
 			commandsFor(session.config, "PostToolUse", CODEX_PATCH_NAMES).some((hook) => hook.protocol === "codex");
 		if (codexGate || codexPost) {
 			try {
@@ -125,7 +125,7 @@ export const preToolUseGate =
 		const rewrite = firstRewrite(verdicts);
 		let rewritten = false;
 		if (rewrite?.updatedInput) {
-			if (event.origin === "user" || (event.toolName !== "file" && calls.length !== 1))
+			if (event.origin === "user" || (!isChangeTool(event.toolName) && calls.length !== 1))
 				return {
 					block: true,
 					reason: "Input rewrite requires an unavailable reverse adapter for this tool; call not executed",
@@ -139,7 +139,7 @@ export const preToolUseGate =
 					replacement = rewriteCodexCommand(event.input, rewrite.updatedInput);
 				if (event.toolName === "bash" && rewrite.updatedInputProtocol === "claude")
 					replacement = rewriteClaudeBash(event.input, rewrite.updatedInput);
-				if (event.toolName === "file") {
+				if (isChangeTool(event.toolName)) {
 					codexRewrite = verdicts.find(
 						(verdict) => verdict.updatedInputProtocol === "codex" && verdict.updatedInput,
 					)?.updatedInput;
@@ -171,8 +171,8 @@ export const preToolUseGate =
 					},
 					definition.prepareArguments?.bind(definition),
 				);
-				if (event.toolName === "file") {
-					validateFileInput(validated);
+				if (isChangeTool(event.toolName)) {
+					validateChangeInput(event.toolName, validated);
 					if (typeof validated.patch === "string") parsePatch(validated.patch);
 					if (codexGate || codexPost) {
 						try {

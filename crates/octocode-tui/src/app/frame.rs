@@ -7,7 +7,7 @@
 //! - keys (`schedule_frame`) draw at once, capped at `MAX_FPS`;
 //! - pointer input (`schedule_pointer`) draws at `POINTER_FPS` from the last frame's start;
 //! - streamed content (`schedule_stream`) draws no sooner than `STREAM_INTERVAL` after the last frame's write ended
-//!   (`drawn`), so a fast stream paints about 25 frames a second, the last chunk of a burst on its own timer;
+//!   (`drawn`), so a fast stream paints about 40 frames a second, the last chunk of a burst on its own timer;
 //! - a deadline (`schedule_frame_in`): animation steps, the resize debounce, layer timeouts.
 //!
 //! The output gate (`Gate`): while more than `HIGH_WATER` bytes are queued for the terminal, frames wait (retrying every
@@ -24,7 +24,7 @@ pub const MAX_FPS: u32 = 120;
 /// Pointer frames per second (`interactiveFps`).
 pub const POINTER_FPS: u32 = 60;
 /// The least time between streamed frames, from the end of the last frame's write (`MIN_RENDER_INTERVAL_MS`).
-pub const STREAM_INTERVAL: Duration = Duration::from_millis(40);
+pub const STREAM_INTERVAL: Duration = Duration::from_millis(25);
 /// Queued output that holds frames back (`highWaterBytes`).
 pub const HIGH_WATER: usize = 256 * 1024;
 /// Queued output under which held frames go again (`lowWaterBytes`).
@@ -315,7 +315,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_stream_paints_about_25_frames_a_second_and_keys_paint_at_once() {
+    async fn a_stream_paints_about_40_frames_a_second_and_keys_paint_at_once() {
         let (frames, mut draws) = FrameRequester::start();
         let streamed = drive(
             &frames,
@@ -326,13 +326,13 @@ mod tests {
         )
         .await;
         assert!(
-            (22..=26).contains(&streamed),
-            "a 40 ms floor: {streamed} frames in 1 s"
+            (34..=41).contains(&streamed),
+            "a 25 ms floor: {streamed} frames in 1 s"
         );
         // A key right after a streamed frame does not wait for the floor.
         frames.schedule_stream();
         settle().await;
-        advance(Duration::from_millis(40)).await;
+        advance(Duration::from_millis(25)).await;
         settle().await;
         assert_eq!(drain(&mut draws), 1);
         frames.drawn();
@@ -345,7 +345,7 @@ mod tests {
         frames.drawn();
         frames.schedule_stream();
         settle().await;
-        advance(Duration::from_millis(45)).await;
+        advance(Duration::from_millis(30)).await;
         settle().await;
         assert_eq!(drain(&mut draws), 1);
     }

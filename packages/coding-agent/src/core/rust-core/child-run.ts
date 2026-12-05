@@ -27,6 +27,8 @@ export interface RuntimeRunResult {
 	/** The run's cache ledger entry: what its replies reported, continuing the entry the run started from. */
 	readonly cache?: RustCacheFacts;
 	readonly cancelled: boolean;
+	/** The runtime refused the run before it started because its running and pending children were at their limits. */
+	readonly overloaded?: boolean;
 	readonly error?: string;
 }
 

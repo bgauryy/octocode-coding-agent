@@ -47,8 +47,30 @@ const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
 const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
 
 const SOURCE_HEADERS = /^(?:\[src [^\]\n]*\] t[0-4](?:\r?\n| |$))+/;
+const FIRST_ORIGIN = /^\[src ([^\]\s:]+)(?::([^\]\s]*))?/;
+
+/** Who sent a text, as its first source header names it: `system:monitor` is `{ kind: "system", id: "monitor" }`. */
+export interface TextOrigin {
+	kind: string;
+	id: string;
+}
+
+/**
+ * What a person reads of a text the event loop wrapped: the body without its leading `[src <origin>] t<0-4>` headers
+ * (which the model reads), and the origin the first header names. The only parser of those headers; `withoutSourceHeader`
+ * and every display path call it. Text without a header comes back unchanged with no origin.
+ */
+export function displayOf(text: string): { origin: TextOrigin | undefined; body: string } {
+	const match = SOURCE_HEADERS.exec(text);
+	if (!match) return { origin: undefined, body: text };
+	const named = FIRST_ORIGIN.exec(match[0]);
+	return {
+		origin: named ? { kind: named[1] ?? "", id: named[2] ?? "" } : undefined,
+		body: text.slice(match[0].length),
+	};
+}
 
 /** Remove the event loop's leading source headers, including when a session listing joined text blocks with spaces. */
 export function withoutSourceHeader(text: string): string {
-	return text.replace(SOURCE_HEADERS, "");
+	return displayOf(text).body;
 }

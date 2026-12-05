@@ -2,7 +2,7 @@ import type { Token } from "marked";
 import { isImageLine } from "../terminal-image.ts";
 import type { Component } from "../tui.ts";
 import { renderChanged, trackRenderChanges } from "../tui/render-signal.ts";
-import { wrapTextWithAnsi } from "../utils/wrap.ts";
+import { wrapTextWithAnsi } from "@octocodeai/octocode-common/terminal-width";
 import { fitHorizontalPadding, frameBlankRow, frameContentRows } from "../utils.ts";
 import { renderToken } from "./markdown/blocks.ts";
 import { markdownParser, trimPartialClosingFences } from "./markdown/parser.ts";

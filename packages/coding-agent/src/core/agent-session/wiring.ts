@@ -39,6 +39,7 @@ import { activateOnDemand, SessionToolCalls } from "./tool-calls.ts";
 import { SessionToolLoadout } from "./tool-loadout.ts";
 import { SessionTreeNavigation } from "./tree-navigation.ts";
 import type { AgentSessionConfig, PendingUserInput } from "./types.ts";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 /**
  * Private session methods collaborators call back. They dispatch through the session instance,
@@ -148,7 +149,7 @@ export function createSessionCollaborators(
 				base.session.featureHost.emitError({
 					source: "<compaction>",
 					event: "compaction_end",
-					error: error instanceof Error ? error.message : String(error),
+					error: errorMessage(error),
 				});
 			});
 		},

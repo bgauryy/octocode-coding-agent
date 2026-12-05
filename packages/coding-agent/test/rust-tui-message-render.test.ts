@@ -49,7 +49,8 @@ describe("custom messages for the Rust client", () => {
 
 	it("leaves a message alone when no renderer exists, it is hidden, or the renderer fails or draws nothing", () => {
 		const plain = custom("other", "x");
-		expect(renderFrameMessages(frame(plain), find)).toEqual(frame(plain));
+		// Nothing is drawn for it; the client is told only what to call it.
+		expect(renderFrameMessages(frame(plain), find)).toEqual(frame({ ...plain, label: "other" }));
 		const hidden = custom("known", "x", { display: false });
 		expect(messageOf(renderFrameMessages(frame(hidden), find)).rendered).toBeUndefined();
 		const boom = () => {
@@ -58,6 +59,98 @@ describe("custom messages for the Rust client", () => {
 		expect(messageOf(renderFrameMessages(frame(custom("known", "x")), () => boom as never)).rendered).toBeUndefined();
 		const empty = () => new Text("", 0, 0);
 		expect(messageOf(renderFrameMessages(frame(custom("known", "x")), () => empty as never)).rendered).toBeUndefined();
+	});
+
+	it("tells the client how a host notice ended from the producer's own data, never from its words", () => {
+		const header = "[src job:j1 \u2713proven via in-process] t1\n";
+		const job = (details: object, text = "Background job finished") =>
+			messageOf(renderFrameMessages(frame(custom("octocode-bash-job", `${header}${text}`, { details })), find));
+		expect(job({ ok: false, how: "failed with exit code 2" }).tone).toBe("error");
+		expect(job({ ok: false, interrupted: true }).tone).toBe("warning");
+		expect(job({ ok: true })).not.toHaveProperty("tone");
+		// Words alone say nothing: no structured data, no tone.
+		expect(job({}, "Background job failed badly")).not.toHaveProperty("tone");
+		const child = (details: object) =>
+			messageOf(
+				renderFrameMessages(frame(custom("octocode-agent-result", "[src child:a] t1\nreport", { details })), find),
+			);
+		expect(child({ status: "failed" }).tone).toBe("error");
+		expect(child({ status: "stopped" }).tone).toBe("warning");
+		expect(child({ status: "done", outcome: "blocked" }).tone).toBe("warning");
+		expect(child({ status: "done" })).not.toHaveProperty("tone");
+	});
+
+	it("collapses host notices to one row and context rows to a preview", () => {
+		const notice = messageOf(
+			renderFrameMessages(frame(custom("octocode-monitor-notice", "[src system:monitor] t2\nci is ongoing")), find),
+		);
+		expect(notice.collapse).toBe("notice");
+		const routing = messageOf(renderFrameMessages(frame(custom("octocode-routing", "now on tier 2")), find));
+		expect(routing.collapse).toBe("context");
+		const restored = messageOf(
+			renderFrameMessages(frame(custom("octocode-restored-files", "[After compaction] f")), find),
+		);
+		expect(restored.collapse).toBe("notice");
+	});
+
+	it("draws a custom message at the width the client reports", () => {
+		const widths: number[] = [];
+		const probe: MessageRenderer = () => ({
+			render: (width: number) => {
+				widths.push(width);
+				return ["x"];
+			},
+			invalidate() {},
+		});
+		renderFrameMessages(frame(custom("known", "a")), () => probe, 60);
+		renderFrameMessages(frame(custom("known", "a")), () => probe);
+		expect(widths).toEqual([60, 100]);
+	});
+
+	it("hands the client the origin and the body of a message the event loop wrapped, not the header", () => {
+		const header = "[src system:monitor \u2713proven via in-process] t2\n";
+		const out = messageOf(
+			renderFrameMessages(
+				frame({
+					...custom("octocode-monitor-notice", `${header}ci-watch is ongoing`),
+					content: [{ type: "text", id: "b", text: `${header}ci-watch is ongoing` }],
+				}),
+				find,
+			),
+		);
+		expect(out.origin).toEqual({ kind: "system", id: "monitor" });
+		expect(out.text).toBe("ci-watch is ongoing");
+		expect(out.content).toEqual([{ type: "text", id: "b", text: "ci-watch is ongoing" }]);
+
+		const user = messageOf(
+			renderFrameMessages(
+				frame({
+					id: "u",
+					role: "user",
+					text: "[src terminal:terminal \u2713proven via terminal] t4\nhi",
+					complete: true,
+				}),
+				find,
+			),
+		);
+		expect(user.origin).toEqual({ kind: "terminal", id: "terminal" });
+		expect(user.text).toBe("hi");
+
+		expect(out.label).toBe("monitor notice");
+		expect(out.collapse).toBe("notice");
+		const routing = messageOf(renderFrameMessages(frame(custom("octocode-routing", "now on tier 2")), find));
+		expect(routing).toMatchObject({ label: "routing", collapse: "context" });
+		const restored = messageOf(
+			renderFrameMessages(frame(custom("octocode-restored-files", "[After compaction] files")), find),
+		);
+		expect(restored).toMatchObject({ label: "after compaction", collapse: "notice", text: "files" });
+		const other = messageOf(renderFrameMessages(frame(custom("octocode-card", "hello")), find));
+		expect(other.label).toBe("card");
+		expect(other.collapse).toBeUndefined();
+
+		const plain = messageOf(renderFrameMessages(frame(custom("x", "no header")), find));
+		expect(plain).not.toHaveProperty("origin");
+		expect(plain.text).toBe("no header");
 	});
 
 	it("draws an external message as external, with the sender's claim and its text kept free of control sequences", () => {

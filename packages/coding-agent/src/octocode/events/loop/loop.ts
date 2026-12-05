@@ -41,6 +41,8 @@ export class EventLoop<C = undefined> {
 	private runActive = false;
 	/** The loop stopped the step in progress for an urgent entry, and the run has not settled since. */
 	private interrupted = false;
+	/** Holds taken by the host (the user is asked something): while any stands, nothing is delivered. */
+	private holds = 0;
 
 	constructor(options: LoopOptions<C>) {
 		this.options = options;
@@ -182,6 +184,7 @@ export class EventLoop<C = undefined> {
 	/** Between two steps of a run: typed input and every queued event join it, the urgent ones first. */
 	stepBoundary(): void {
 		if (this.disposed || this.interrupted || this.replaying || this.current !== "running" || this.inflight) return;
+		if (this.holds > 0) return;
 		const taken = this.queues.takeBatch(true);
 		if (taken.length > 0) this.dispatch(taken, "boundary");
 	}
@@ -195,6 +198,7 @@ export class EventLoop<C = undefined> {
 			this.disposed ||
 			this.replaying ||
 			isLocked(this.current) ||
+			this.holds > 0 ||
 			this.current === "draining" ||
 			this.interrupted ||
 			this.inflight ||
@@ -238,6 +242,35 @@ export class EventLoop<C = undefined> {
 		this.signal("run_end");
 	}
 
+	/** Whether an idle-session delivery must wait: ended, replaying, mid-send, locked, busy or held. */
+	private holding(): boolean {
+		return (
+			this.disposed ||
+			this.replaying ||
+			!!this.inflight ||
+			isLocked(this.current) ||
+			isBusy(this.current) ||
+			this.holds > 0
+		);
+	}
+
+	/**
+	 * Holds every delivery until the returned release is called (once; later calls do nothing): the user is being asked
+	 * something, and a wake delivered meanwhile would land between the question and the answer. Events keep queueing. A
+	 * release of the last hold lets an idle session's window run; a run's next step boundary delivers.
+	 */
+	hold(): () => void {
+		this.holds++;
+		this.closeWindow();
+		let released = false;
+		return () => {
+			if (released) return;
+			released = true;
+			this.holds--;
+			if (this.holds === 0) this.pump();
+		};
+	}
+
 	/** Compaction starts: everything queues, nothing is delivered. */
 	lock(): void {
 		this.signal("lock");
@@ -258,7 +291,7 @@ export class EventLoop<C = undefined> {
 
 	/** Ends the window now: an idle session with something that asks for a turn is handed the batch (`stopped`: no turn). */
 	flushNow(stopped = false): void {
-		if (this.disposed || this.replaying || this.inflight || isLocked(this.current) || isBusy(this.current)) return;
+		if (this.holding()) return;
 		this.closeWindow();
 		if (this.queues.hasWake) this.dispatch(this.queues.takeBatch(), "idle", stopped);
 	}
@@ -287,7 +320,7 @@ export class EventLoop<C = undefined> {
 
 	/** Decides, after anything changed, whether an idle session is handed a batch now, later (window) or not. */
 	private pump(): void {
-		if (this.disposed || this.replaying || this.inflight || isLocked(this.current) || isBusy(this.current)) return;
+		if (this.holding()) return;
 		if (this.current === "draining") {
 			this.drain();
 			return;
@@ -310,7 +343,7 @@ export class EventLoop<C = undefined> {
 
 	private windowEnded(): void {
 		this.timer = undefined;
-		if (this.disposed || this.replaying || this.inflight || isLocked(this.current) || isBusy(this.current)) return;
+		if (this.holding()) return;
 		if (this.queues.hasWake) this.dispatch(this.queues.takeBatch(), "idle");
 	}
 

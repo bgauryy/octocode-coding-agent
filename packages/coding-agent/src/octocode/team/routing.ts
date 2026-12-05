@@ -265,6 +265,24 @@ export function conflictLines(
 	});
 }
 
+/**
+ * One line per folder lease that blocks a file under it: the holder may have locked a whole folder for a few files, so
+ * the line suggests asking it to narrow the lock to the files it edits and names the files this lock wanted.
+ */
+function narrowingLines(conflicts: readonly LeaseConflict[]): string[] {
+	const byLease = new Map<number, { lease: LeaseConflict["heldBy"]; paths: string[] }>();
+	for (const { path, heldBy } of conflicts) {
+		if (heldBy.kind !== "tree") continue;
+		const entry = byLease.get(heldBy.id) ?? { lease: heldBy, paths: [] };
+		entry.paths.push(path);
+		byLease.set(heldBy.id, entry);
+	}
+	return [...byLease.values()].map(
+		({ lease, paths }) =>
+			`${lease.owner} holds the whole folder ${lease.path}/: ask it (message) to narrow its lock to the files it edits, unlocking ${paths.join(", ")} if it does not need them.`,
+	);
+}
+
 export function describeConflicts(
 	conflicts: readonly LeaseConflict[],
 	now = Date.now(),
@@ -274,6 +292,7 @@ export function describeConflicts(
 		[
 			"Not reserved; nothing was locked:",
 			...conflictLines(conflicts, now, goalOf),
+			...narrowingLines(conflicts),
 			"Work on something else, or message the holder with agent type message, then lock again after they unlock.",
 		].join("\n"),
 	);

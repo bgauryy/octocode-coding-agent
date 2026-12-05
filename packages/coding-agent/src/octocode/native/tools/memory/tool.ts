@@ -174,7 +174,7 @@ export function createMemoryTool(
 		promptSnippet: renderPrompt("tools/memory/snippet.md"),
 		// One description for every role (it leads the cached tool list); `op` and the field texts say what this one may do.
 		description:
-			"Saved notes; past sessions and compaction summaries: archive. Scopes: session (this session only, survives compaction) or workspace/project/global for later sessions; list shows pinned first. A near-duplicate in scope is refused: update it. Global or pinned changes ask the user first.",
+			"Saved notes (past sessions, summaries: archive). Scopes: session (survives compaction) or workspace/project/global for later sessions; list shows pinned first. A near-duplicate is refused: update it. Global or pinned changes ask the user.",
 		promptGuidelines: renderPrompt("tools/memory/guidelines.md", { subagent }).split("\n"),
 		// The main session's `items` batches set or delete; each entry is held to the single call's write fields.
 		parameters: subagent ? parameters : withItems(parameters),

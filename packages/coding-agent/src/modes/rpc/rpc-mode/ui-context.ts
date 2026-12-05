@@ -4,6 +4,7 @@ import type { SessionUI, DialogOptions, WidgetOptions, WorkingIndicatorOptions }
 import type { StatusTone } from "../../../core/footer-data-provider.ts";
 import { type DialogUi, degrade } from "../../../octocode/ask/degrade.ts";
 import { plainTitle, viewOf } from "../../../octocode/ask/question.ts";
+import type { RpcPanels } from "./panels.ts";
 import { type Theme, theme } from "../../../theme/theme.ts";
 import type {
 	RpcExtensionUIDismiss,
@@ -81,6 +82,8 @@ interface RpcUiOptions {
 	ask?: boolean;
 	/** Aborted when the RPC host disconnects, closing any unanswered UI requests instead of leaving them pending forever. */
 	signal?: AbortSignal;
+	/** `ui.custom` panels and terminal input, drawn by the client. */
+	panels?: RpcPanels;
 }
 
 const cancelledAll = (questions: readonly Question[], cancelled: "declined" | "aborted" | "timeout"): Reply[] =>
@@ -125,6 +128,7 @@ export const createSessionUI = (
 	const ui = dialogContext(output, pendingUiRequests, options.signal);
 	return {
 		...ui,
+		...options.panels?.members,
 		// A client that did not declare `ask` gets the questions as select, confirm and input requests, as it always has.
 		ask: options.ask
 			? rpcAsk(output, pendingUiRequests, options.signal)
@@ -222,7 +226,7 @@ const dialogContext = (
 	},
 
 	onTerminalInput(): () => void {
-		// Raw terminal input not supported in RPC mode
+		// Replaced by `createSessionUI` when it is given `panels`.
 		return () => {};
 	},
 
@@ -280,7 +284,7 @@ const dialogContext = (
 	},
 
 	async custom() {
-		// Custom UI not supported in RPC mode
+		// Panels need the host's renderer: `createSessionUI` replaces this when it is given `panels`.
 		return undefined;
 	},
 

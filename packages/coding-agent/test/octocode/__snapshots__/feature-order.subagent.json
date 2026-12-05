@@ -22,6 +22,7 @@
 			"registerWake@octocode/wake/register.ts",
 			"bindSessionSignals@octocode/wake/session-signals.ts",
 			"registerActivity@octocode/ui/activity.ts",
+			"registerChangeNotices@octocode/team/change-notice/register.ts",
 			"registerCompaction@octocode/compaction/register.ts",
 			"registerWakeRetry@octocode/wake-retry.ts"
 		],
@@ -33,7 +34,8 @@
 			"registerWake@octocode/wake/register.ts",
 			"bindSessionSignals@octocode/wake/session-signals.ts",
 			"registerStallRecorder@octocode/profiler/stalls.ts",
-			"registerActivity@octocode/ui/activity.ts"
+			"registerActivity@octocode/ui/activity.ts",
+			"registerChangeNotices@octocode/team/change-notice/register.ts"
 		],
 		"before_agent_start": [
 			"registerPlanning@octocode/plan/register.ts",
@@ -161,6 +163,7 @@
 			"registerAsyncJobs@octocode/jobs/register.ts",
 			"registerStallRecorder@octocode/profiler/stalls.ts",
 			"registerActivity@octocode/ui/activity.ts",
+			"registerChangeNotices@octocode/team/change-notice/register.ts",
 			"registerCompaction@octocode/compaction/register.ts",
 			"registerMonitor@octocode/monitor/register.ts",
 			"registerUsageRecording@octocode/usage/record.ts",
@@ -191,6 +194,7 @@
 			"installTicketResults@octocode/wake/ticket-results.ts",
 			"registerAsyncJobs@octocode/jobs/register.ts",
 			"registerActivity@octocode/ui/activity.ts",
+			"registerChangeNotices@octocode/team/change-notice/register.ts",
 			"registerSourcePolicy@octocode/permission/source-policy-loader.ts",
 			"registerPrewarmWatch@octocode/compaction/prewarm-watch.ts",
 			"registerCompaction@octocode/compaction/register.ts",
@@ -232,12 +236,14 @@
 			"registerWake@octocode/wake/register.ts",
 			"registerStallRecorder@octocode/profiler/stalls.ts",
 			"registerActivity@octocode/ui/activity.ts",
+			"registerChangeNotices@octocode/team/change-notice/register.ts",
 			"registerToolGates@octocode/tool-gates.ts"
 		],
 		"tool_execution_start": [
 			"registerTeamEvents@octocode/team/tools/events.ts",
 			"registerWake@octocode/wake/register.ts",
 			"registerActivity@octocode/ui/activity.ts",
+			"registerChangeNotices@octocode/team/change-notice/register.ts",
 			"registerLoopGuard@octocode/loop-guard.ts",
 			"registerStuckWatch@octocode/monitor/attention/stuck.ts"
 		],
@@ -251,6 +257,7 @@
 			"registerFileTool@octocode/native/tools/file/tool.ts",
 			"registerTaskEvents@octocode/backlog/task-events.ts",
 			"registerBreakAttribution@octocode/team/break-attribution.ts",
+			"registerReadDigest@octocode/team/read-digest.ts",
 			"registerConfinedNote@octocode/team/node-confine.ts",
 			"registerSkillFirstUse@octocode/skill/first-use.ts",
 			"registerReadDedupe@octocode/files/dedupe.ts",
@@ -260,6 +267,7 @@
 			"registerTeamEvents@octocode/team/tools/events.ts",
 			"bindSessionSignals@octocode/wake/session-signals.ts",
 			"registerTurnSetup@octocode/turn.ts",
+			"registerChangeNotices@octocode/team/change-notice/register.ts",
 			"registerCompaction@octocode/compaction/register.ts",
 			"registerHarnessSync@octocode/subagents/harness-sync.ts"
 		],
@@ -279,6 +287,7 @@
 		]
 	},
 	"tools": [
+		"edit",
 		"file",
 		"bash",
 		"backlog",

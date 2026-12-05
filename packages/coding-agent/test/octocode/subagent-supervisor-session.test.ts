@@ -116,18 +116,15 @@ describe("a supervised in-process child session", () => {
 		expect(result.usage.output).toBeGreaterThan(0);
 	});
 
-	it("keeps a blocked outcome and asks once for the word when the report names none", async () => {
+	it("keeps a blocked outcome and leaves the outcome unknown, without another request, when the report names none", async () => {
 		const blocked = await (await supervised([fauxAssistantMessage("Blocked: needs a credential")])).outcome;
 		expect(blocked.outcome).toBe("blocked");
 
-		const asked = await supervised([
-			fauxAssistantMessage("I looked at it and changed things"),
-			fauxAssistantMessage("done"),
-		]);
-		const result = await asked.outcome;
-		expect(result.outcome).toBe("done");
-		expect(result.outcomeSource).toBe("asked");
-		expect(asked.requests).toHaveLength(2);
+		const unnamed = await supervised([fauxAssistantMessage("I looked at it and changed things")]);
+		const result = await unnamed.outcome;
+		expect(result.outcome).toBeUndefined();
+		expect(result.outcomeSource).toBeUndefined();
+		expect(unnamed.requests).toHaveLength(1);
 	});
 
 	it("steers at the soft limit", async () => {

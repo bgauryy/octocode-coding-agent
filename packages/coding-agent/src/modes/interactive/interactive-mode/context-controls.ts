@@ -2,7 +2,14 @@ import { getApplicationPort } from "../../../core/application/index.ts";
 import { parseContextSize } from "../../../utils/token-count.ts";
 import type { InteractiveModeHost } from "./host.ts";
 
-type Host = Pick<InteractiveModeHost, "session" | "showSelectorDialog" | "showStatus" | "showWarning" | "ui">;
+/** What `/context` asks of its host: the Node UI, or the Rust UI's client bridge. */
+export type ContextControlsPort = Pick<
+	InteractiveModeHost,
+	"session" | "showSelectorDialog" | "showStatus" | "showWarning"
+> & {
+	ui: Pick<InteractiveModeHost["ui"], "requestRender">;
+};
+type Host = ContextControlsPort;
 
 export { parseContextSize } from "../../../utils/token-count.ts";
 

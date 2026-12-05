@@ -2,6 +2,7 @@ import { type OperationClientConfig } from "./config.ts";
 import { OperationError, redactSecrets } from "./errors.ts";
 import { authHeaders, operationSecrets } from "./http.ts";
 import type { RealtimeSocket, RealtimeTransport } from "./realtime-transport.ts";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 export interface RealtimeConfig extends Omit<OperationClientConfig, "fetch"> {
 	transport: RealtimeTransport;
@@ -148,11 +149,7 @@ export async function openRealtimeSession(
 		if (error instanceof OperationError) throw error;
 		if (connectTimedOut) throw new OperationError("timeout", OP, "connect timed out");
 		if (options.signal?.aborted) throw new OperationError("aborted", OP, "aborted");
-		throw new OperationError(
-			"transport",
-			OP,
-			redactSecrets(error instanceof Error ? error.message : String(error), secrets),
-		);
+		throw new OperationError("transport", OP, redactSecrets(errorMessage(error), secrets));
 	} finally {
 		clearTimeout(connectTimer);
 		options.signal?.removeEventListener("abort", onAbort);

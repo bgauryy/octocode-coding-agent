@@ -2,6 +2,7 @@ import fs from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { canonicalPath } from "@octocodeai/octocode-common/canonical-path";
 import { asRecord, isRecord } from "@octocodeai/octocode-contracts/guards";
+import { currentToolRoles } from "../../../../mcp/src/api.ts";
 import type { FeatureContext, ToolResultEvent } from "../../core/features/index.ts";
 import { renderPrompt } from "../../core/prompt-template.ts";
 import { shortPath } from "../../utils/display-path.ts";
@@ -47,9 +48,14 @@ function readsOf(event: ToolResultEvent, cwd: string): ResultReads | undefined {
 			range: read.whole ? ("all" as const) : (read.lines ?? "all"),
 			version: `sha:${read.sha256}`,
 		}));
-		// One location named, one view of it: the result is that view and nothing else.
+		// Search receipts credit excerpts, but the answer also carries matches or semantic relationships.
+		// Only a declared reader's single view may stand for its entire result.
 		const located = readerLocations(event.input);
-		const one = views.length === 1 && located.files.length === 1 && !located.unnamed;
+		const one =
+			currentToolRoles().readers.has(event.toolName) &&
+			views.length === 1 &&
+			located.files.length === 1 &&
+			!located.unnamed;
 		return { views, reader: true, ...(one ? { sole: views[0] } : {}) };
 	}
 	if (event.toolName !== "bash") return undefined;

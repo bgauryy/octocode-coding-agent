@@ -121,8 +121,11 @@ export function isPendingPhase(phase: SessionPhase): boolean {
 	return phase.state === "waiting" || phase.state === "resuming" || phase.state === "scheduled";
 }
 
-/** The words of a phase without its mark, or undefined where the phase has none (`working` shows the host's activity line, `done` the turn line). */
-export function phaseWords(phase: SessionPhase, now: number): string | undefined {
+/**
+ * The words of a phase without its mark. Without `now` a scheduled phase has no countdown: a client that ticks its own
+ * clock appends ` · in 3m` from `dueAt`. Undefined where the phase has none (`done`, `idle`).
+ */
+export function phaseWords(phase: SessionPhase, now?: number): string | undefined {
 	switch (phase.state) {
 		case "blocked":
 			return `Waiting for you: ${phase.title}`;
@@ -142,7 +145,8 @@ export function phaseWords(phase: SessionPhase, now: number): string | undefined
 		case "scheduled": {
 			const what = phase.timers > 1 ? `${phase.timers} timers` : `timer ${phase.id}`;
 			const label = phase.label ? `${clip(phase.label, 60)} · ` : "";
-			const left = phase.dueAt === undefined ? "" : ` · in ${formatDuration(Math.max(0, phase.dueAt - now))}`;
+			const left =
+				phase.dueAt === undefined || now === undefined ? "" : ` · in ${formatDuration(Math.max(0, phase.dueAt - now))}`;
 			return `Waiting for ${label}${what}${left}`;
 		}
 		case "stopped":

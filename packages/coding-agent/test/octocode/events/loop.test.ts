@@ -314,6 +314,37 @@ describe("the event loop", () => {
 		expect(loop.state).toBe("idle");
 	});
 
+	it("holds every delivery while the user is asked, then delivers once what arrived, user input first", () => {
+		const { wake, sent, loop } = rig({ windowMs: () => 2000 });
+		loop.signal("run_start");
+		const release = loop.hold();
+		wake(jobExit("j1"), "event");
+		loop.stepBoundary();
+		expect(loop.continueRun()).toBe(false);
+		vi.advanceTimersByTime(10_000);
+		expect(sent).toHaveLength(0);
+		release();
+		loop.stepBoundary();
+		expect(sent).toHaveLength(1);
+		expect(carries(sent[0])).toEqual(["event"]);
+		release();
+		expect(sent).toHaveLength(1);
+	});
+
+	it("holds an idle session's window until the last hold is released", () => {
+		const { wake, sent, loop } = rig({ windowMs: () => 2000 });
+		const first = loop.hold();
+		const second = loop.hold();
+		wake(jobExit("j1"), "event");
+		vi.advanceTimersByTime(10_000);
+		first();
+		expect(sent).toHaveLength(0);
+		second();
+		vi.advanceTimersByTime(2000);
+		expect(sent).toHaveLength(1);
+		expect(sent[0]?.point).toBe("idle");
+	});
+
 	it("drops a queued window when compaction takes the lock", () => {
 		const { wake, sent, loop } = rig({ windowMs: () => 2000 });
 		wake(jobExit("j1"), "event");

@@ -40,10 +40,10 @@ const bash = (command: string, extra: Record<string, unknown> = {}): Step => ({
  * Clearing: a writing command's big result (never clearable), three read-only results of 30,000 bytes (about 10k
  * estimated tokens each: one alone stays under the 20k-token floor, two reach it), then `SMALL_READS` results of
  * `recentBytes`. A result stays while its call is within the last 10 assistant turns, so the two oldest read-only
- * results are cleared in one wave once both have left that window; the third old one is left alone afterwards, as it
- * alone is under the floor.
+ * results can be cleared in one wave once they leave that window and the context needs room. A further request
+ * proves the messages append after that wave.
  */
-const SMALL_READS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+const SMALL_READS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
 async function clearingRun(opts: { recentBytes: number; settings?: Record<string, unknown> }): Promise<FlowRun> {
 	const big = (tag: string) => block(tag, 75);
 	const files: Record<string, string> = { "w.txt": big("WRITE-OUT") };
@@ -81,17 +81,11 @@ const fetchTool: ToolDef = {
 };
 
 /**
- * Compaction: T1 edits `src/edited.ts` and writes a scratch file under `.octocode/tmp` with `file`, and reads
- * `src/read.ts` whole through an MCP tool declared as a reader (or, with `editFile: false`, only reads both). T2 brings
- * about 25k estimated tokens (62 KB) and the agent calls `compact`: the recent-token tail keeps T2, so the compaction
- * summarizes exactly T1, and the 96k window leaves room for the turn to continue after it. With `overflow`, no turn
- * calls `compact` and the window is 61k (a window under 64k runs the lean main prompt; 54,900 tokens after the default
- * budget, threshold 45,750). The gateway counts at the agent's own ratio (`SCRIPTED_CHARS_PER_TOKEN`), so its usage and
- * the agent's estimates agree. T2 brings about 25 KB, T3 and T4 about 40 KB each (10k and 16k tokens). T2's request
- * (about 32k) stays below the prewarm lead. T3 crosses the threshold (about 48k): its request compacts T1 and T2,
- * keeping T3, and goes out at about 39k. T4 crosses it again (about 55k): its request compacts T3 and the first
- * compaction's read-back, the only place the files still are, and goes out at about 40k, so no reply ends over the
- * threshold and nothing compacts a third time.
+ * T1 edits a source file, writes a scratch file and reads a different file through MCP. The manual flow keeps the
+ * large T2 turn and summarizes T1. The automatic flow uses a 68k window: T3 forces the first compaction, then three
+ * short turns let the recovery cooldown expire. T7 exceeds the retained-tail budget by itself, letting the second
+ * compaction summarize T3 and the first restore. T8 observes the second restore on the wire. Keeping T7 below that
+ * tail budget would retain T3 too and leave nothing to summarize.
  */
 async function compactionRun(opts: { summary: string; editFile?: boolean; overflow?: boolean }) {
 	const files = { "src/read.ts": READ_ONLY, "src/edited.ts": EDITED };
@@ -102,17 +96,22 @@ async function compactionRun(opts: { summary: string; editFile?: boolean; overfl
 			: {
 					toolCalls: [
 						{
-							name: "file",
+							name: "edit",
 							args: {
 								reason: "edit",
 								queries: [
 									{
-										type: "edit",
 										path: "src/edited.ts",
 										edits: [{ oldText: "export const edited = 0;\n", newText: EDITED }],
 									},
-									{ type: "write", path: ".octocode/tmp/scratch.txt", content: SCRATCH },
 								],
+							},
+						},
+						{
+							name: "file",
+							args: {
+								reason: "scratch",
+								queries: [{ type: "write", path: ".octocode/tmp/scratch.txt", content: SCRATCH }],
 							},
 						},
 					],
@@ -120,7 +119,9 @@ async function compactionRun(opts: { summary: string; editFile?: boolean; overfl
 	const script = byTurn(
 		{
 			T1: [editStep, { toolCalls: [{ name: "mcp__src__fetch", args: { path: "src/read.ts" } }] }, { text: "T1 done" }],
-			...(opts.overflow ? {} : { T2: [{ toolCalls: [{ name: "compact", args: { reason: "boundary" } }] }] }),
+			...(opts.overflow
+				? {}
+				: { T2: [{ toolCalls: [{ name: "compact", args: { focus: "Finish verifying the edited file" } }] }] }),
 		},
 		opts.summary,
 	);
@@ -135,12 +136,16 @@ async function compactionRun(opts: { summary: string; editFile?: boolean; overfl
 				? [
 						"T1 edit and read",
 						`T2 ${block("FILL-T2", 62)}`,
-						`T3 ${block("FILL-T3", 100)}`,
-						`T4 ${block("FILL-T4", 100)}`,
+						`T3 ${block("FILL-T3", 80)}`,
+						"T4 continue",
+						"T5 continue",
+						"T6 continue",
+						`T7 ${block("FILL-T7", 100)}`,
+						"T8 continue",
 					]
 				: ["T1 edit and read", `T2 ${block("FILL-T2", 156)}`],
 			files: { ...files },
-			contextWindow: opts.overflow ? 61_000 : 96_000,
+			contextWindow: opts.overflow ? 68_000 : 96_000,
 			mcp: { src: { url: await src.listen(), roles: { reader: ["fetch"] } } },
 		});
 		return { run, summaryRequests: script.summaryRequests };
@@ -268,7 +273,7 @@ describe("context flows (scripted gateway, real bundle)", () => {
 	const NEAR_FILL_TOKENS = 45_000;
 
 	describe("prompts that each nearly fill a small window", () => {
-		it("leave the session able to answer a short prompt after them", async (ctx) => {
+		it("stop repeated context refill and still answer a later short prompt", async (ctx) => {
 			requireBundle(ctx);
 			const gw = await gateway({ responder: sequence([]), charsPerToken: SCRIPTED_CHARS_PER_TOKEN });
 			try {
@@ -280,14 +285,21 @@ describe("context flows (scripted gateway, real bundle)", () => {
 				const probe = await runFlow(gw, { turns: ["T0 short"], files: {}, contextWindow: 64_000 });
 				expect(probe.exitCode, probe.stderr).toBe(0);
 				const first = probe.requests[0];
-				const base =
-					bytes(textOf(first.messages[0].content)) +
-					bytes(JSON.stringify((first.raw as { tools?: unknown }).tools ?? []));
+				const base = bytes(JSON.stringify(first.raw));
 				const lines = Math.floor((NEAR_FILL_TOKENS * SCRIPTED_CHARS_PER_TOKEN - base) / 400);
 				expect(lines, "the system prompt and tools leave room for a prompt").toBeGreaterThan(20);
 				const big = [1, 2, 3, 4, 5].map((i) => `T${i} ${block(`BIG-${i}`, lines)}`);
 				const run = await runFlow(gw, { turns: [...big, "T6 short"], files: {}, contextWindow: 64_000 });
-				expect(run.exitCode, run.stderr).toBe(0);
+				expect(run.exitCode, run.stderr).toBe(1);
+				const settled = run.events.filter((event) => event.type === "agent_settled");
+				expect(settled).toHaveLength(6);
+				expect(settled).toContainEqual(
+					expect.objectContaining({
+						aborted: true,
+						outcome: expect.objectContaining({ errorMessage: expect.stringContaining("Automatic compaction stopped") }),
+					}),
+				);
+				expect(settled.at(-1)).toMatchObject({ aborted: false, outcome: { status: "completed" } });
 				const short = mainRequests(run.requests).filter((r) =>
 					r.messages.some((m) => m.role === "user" && textOf(m.content).includes("T6 short")),
 				);
@@ -322,23 +334,24 @@ describe("context flows (scripted gateway, real bundle)", () => {
 	});
 
 	describe("stale-result clearing", () => {
-		it("clears the old read-only results once they leave the last 10 turns, keeps the recent ones and the writing command, then appends", async (ctx) => {
+		it("keeps old results while the cache is warm and context has room", async (ctx) => {
 			requireBundle(ctx);
 			const run = await clearingRun({ recentBytes: 400 });
 			expect(run.exitCode, run.stderr).toBe(0);
-			const kept: Array<[number, string]> = [
-				[0, "WRITE-OUT 0 "],
-				[3, "OLD-3 0 "],
-				...SMALL_READS.map((i): [number, string] => [3 + i, `NEW-${i} 0 `]),
-			];
-			expect(clearingViolations(run, { ...CLEARED, kept }, 30_000)).toEqual([]);
+			expect(noClearingViolations(run, ["OLD-1 0 ", "OLD-2 0 ", "OLD-3 0 ", "WRITE-OUT 0 "])).toEqual([]);
 		}, 180_000);
 
-		it("does not clear when the newest results are large: rewriting them costs more than the reads saved", async (ctx) => {
+		it("clears old read-only results near the context limit, keeps recent results and writes, then appends", async (ctx) => {
 			requireBundle(ctx);
 			const run = await clearingRun({ recentBytes: 30_000 });
 			expect(run.exitCode, run.stderr).toBe(0);
-			expect(noClearingViolations(run, ["OLD-1 0 ", "OLD-2 0 ", "OLD-3 0 ", "WRITE-OUT 0 "])).toEqual([]);
+			const kept: Array<[number, string]> = [
+				[0, "WRITE-OUT 0 "],
+				...SMALL_READS.map((i): [number, string] => [3 + i, `NEW-${i} 0 `]),
+			];
+			expect(
+				clearingViolations(run, { cleared: [1, 2, 3], markers: ["OLD-1 0 ", "OLD-2 0 ", "OLD-3 0 "], kept }, 30_000),
+			).toEqual([]);
 		}, 180_000);
 
 		it("negative: with prompt caching off nothing is cleared, and the clearing finder reports it", async (ctx) => {

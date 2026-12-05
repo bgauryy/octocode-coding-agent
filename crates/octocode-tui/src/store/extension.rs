@@ -69,6 +69,12 @@ pub enum ExtensionAction {
 }
 
 impl ExtensionSlice {
+    /// The session or connection a completion was asked in is gone: its answer (or list) must not land in another one.
+    pub fn drop_completions(&mut self) {
+        self.pending = None;
+        self.list = None;
+    }
+
     pub fn panel(&self, id: &str) -> Option<&Panel> {
         self.panels.iter().find(|panel| panel.id == id)
     }

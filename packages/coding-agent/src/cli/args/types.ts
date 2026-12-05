@@ -48,6 +48,8 @@ export interface Args {
 	noDialogs?: boolean;
 	/** `--rpc-ask`: the RPC client answers `ask` requests, so the session's UI offers `ask` (batches of typed questions). */
 	rpcAsk?: boolean;
+	/** `--rpc-panels`: the RPC client draws `ui.custom` panels and forwards their keys. */
+	rpcPanels?: boolean;
 	/** `--rpc-lean-events`: the RPC client takes lean events (`modes/json-event-lean.ts`). */
 	rpcLeanEvents?: boolean;
 	export?: string;

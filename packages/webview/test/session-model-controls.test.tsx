@@ -9,6 +9,7 @@ import { createBacklogStore } from "../src/app/extension.ts";
 import { ResultCard } from "../src/app/live/ResultCard.tsx";
 import { LiveProvider } from "../src/app/live/session.tsx";
 import { SessionComposer } from "../src/app/live/SessionComposer.tsx";
+import { SessionUsageStrip } from "../src/app/live/SessionUsageStrip.tsx";
 import { contextText, quotaWarnings, resetClock, sigmaText } from "../src/app/live/usage-text.ts";
 import { controlView, posted, setupControls } from "./control-fixtures.tsx";
 import { FakeSocket } from "./helpers.ts";
@@ -165,6 +166,18 @@ it("reads the context as the footer's gauge does: of which window, and its alarm
 	const compacting = { ...usage, contextWindow: 200_000, compactAt: 100_000 };
 	expect(contextText({ ...compacting, contextPercent: 41 })?.tone).toBe("danger");
 	expect(contextText({ ...compacting, contextPercent: 39 })?.tone).toBeUndefined();
+});
+
+it("shows the known window and compaction threshold before the first context measurement", () => {
+	const usage = { metered: 0, planEstimate: 0, unpriced: 0, contextWindow: 200_000, compactAt: 150_000 };
+	const view = render(<SessionUsageStrip usage={usage} />);
+	expect(screen.getByText("Context window 200k tokens")).toBeVisible();
+	expect(screen.getByText("Compacts at 150k tokens")).toBeVisible();
+	expect(screen.queryByRole("meter")).toBeNull();
+	view.rerender(<SessionUsageStrip usage={{ ...usage, contextPercent: 0 }} />);
+	expect(screen.getByRole("meter", { name: "Context window usage" })).toHaveAttribute("value", "0");
+	view.rerender(<SessionUsageStrip usage={{ ...usage, contextPercent: 102 }} />);
+	expect(screen.getByRole("meter")).toHaveAttribute("aria-valuetext", "Context 102% of 200k");
 });
 
 // Contract change: the web wrote `Σ $1.24` and `+ 2 unpriced` while the footer writes `Σ ≈$1.24` and `+ n/a`; both now

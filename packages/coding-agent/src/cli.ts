@@ -32,6 +32,8 @@ if (only === "--version" || only === "-v") {
 	await runCodemodeExecutor();
 } else if (args[0] === "__web-daemon") {
 	// The detached user-level web daemon (`/web` and `/remote` start it); not a user command.
+	// Registers the native feature set the daemon's Security panel and its subagent runs read (`main/native-features.ts`).
+	await import("./main/native-features.ts");
 	const { runWebDaemon } = await import("./octocode/web-daemon/main.ts");
 	await runWebDaemon();
 } else {

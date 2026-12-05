@@ -209,6 +209,13 @@ impl OverlaySlice {
         self.push(OverlayKind::UiDialog { request_id })
     }
 
+    /// Closes every `ui.request` dialog: the session or the connection they asked in is gone. Pickers the user opened stay.
+    pub fn close_ui_dialogs(&mut self) {
+        self.stack
+            .retain(|entry| !matches!(entry.kind, OverlayKind::UiDialog { .. }));
+        self.ui_requests.clear();
+    }
+
     /// `ui.dismiss`: the host closed the dialog.
     pub fn dismiss_ui(&mut self, request_id: &str) {
         self.remove_kind(&OverlayKind::UiDialog {

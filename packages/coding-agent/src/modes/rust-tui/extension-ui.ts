@@ -23,22 +23,17 @@ const MAX_ITEMS = 200;
 type Custom = SessionUI["custom"];
 type Disposable = Component & { dispose?(): void };
 type TerminalInputHandler = Parameters<SessionUI["onTerminalInput"]>[0];
-export type ExtensionClientFrame = Extract<
+type ExtensionClientFrame = Extract<
 	TerminalClientFrame,
-	{ type: "panel.key" | "panel.size" | "input.key" | "editor.change" | "editor.complete" }
+	{ type: "panel.key" | "panel.size" | "terminal.size" | "input.key" | "editor.change" | "editor.complete" }
 >;
-
-export const isExtensionFrame = (frame: TerminalClientFrame): frame is ExtensionClientFrame =>
-	frame.type === "panel.key" ||
-	frame.type === "panel.size" ||
-	frame.type === "input.key" ||
-	frame.type === "editor.change" ||
-	frame.type === "editor.complete";
 
 export interface ExtensionPorts {
 	send(frame: TerminalHostFrame): void;
 	/** The bridge's current keybindings (replaced on reload). */
 	keybindings(): KeybindingsManager;
+	/** The client's terminal size, as it reports it on start and on every resize. */
+	resized?(columns: number, rows: number): void;
 }
 
 interface OpenPanel {
@@ -123,7 +118,8 @@ export function createExtensionUi(ports: ExtensionPorts): ExtensionUi {
 		const id = randomUUID();
 		const settled = Promise.withResolvers<T | undefined>();
 		const size = { ...DEFAULT_SIZE };
-		let component: Disposable | undefined;
+		// Set once the factory has built it; `close` and `render` may run before.
+		const held: { component?: Disposable } = {};
 		let closed = false;
 		let opened = false;
 		let lines: string[] = [];
@@ -133,13 +129,14 @@ export function createExtensionUi(ports: ExtensionPorts): ExtensionUi {
 			closed = true;
 			panels.delete(id);
 			try {
-				component?.dispose?.();
+				held.component?.dispose?.();
 			} finally {
 				if (opened) ports.send({ type: "panel.close", id });
 				settled.resolve(result);
 			}
 		};
 		const render = () => {
+			const { component } = held;
 			if (closed || !component) return;
 			const next = component.render(size.width);
 			if (next.length === lines.length && next.every((line, at) => line === lines[at])) return;
@@ -169,7 +166,7 @@ export function createExtensionUi(ports: ExtensionPorts): ExtensionUi {
 			made.dispose?.();
 			return settled.promise;
 		}
-		component = made;
+		held.component = made;
 		render();
 		opened = true;
 		panels.set(id, { component: made, size, render, close: () => close() });
@@ -255,20 +252,22 @@ export function createExtensionUi(ports: ExtensionPorts): ExtensionUi {
 					panel.render();
 					return;
 				}
+				case "terminal.size":
+					ports.resized?.(frame.columns, frame.rows);
+					return;
 				case "input.key":
 					// The client has already acted on the key: a listener hears it and cannot consume it.
-					for (const handler of [...inputHandlers]) handler(frame.data);
+					for (const handler of inputHandlers) handler(frame.data);
 					return;
 				case "editor.change":
-					for (const handler of [...changeHandlers]) handler(frame.text);
+					for (const handler of changeHandlers) handler(frame.text);
 					return;
 				case "editor.complete":
 					await complete(frame.id, frame.text, frame.cursor);
-					return;
 			}
 		},
 		reset() {
-			for (const panel of [...panels.values()]) panel.close();
+			for (const panel of panels.values()) panel.close();
 		},
 	};
 }

@@ -1,7 +1,12 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
-import { wrapTextWithAnsi } from "../src/utils/wrap.ts";
-import { graphemeSegmenter, graphemeSegments, graphemeWidth, visibleWidth } from "../src/utils/width.ts";
+import {
+	wrapTextWithAnsi,
+	graphemeSegmenter,
+	graphemeSegments,
+	graphemeWidth,
+	visibleWidth,
+} from "@octocodeai/octocode-common/terminal-width";
 
 // Characters next to which a grapheme break is or is not certain: CJK, kana and its combining sound mark, Hangul
 // syllables and jamo, combining accents, ZWJ, emoji with variation selectors and skin tones, regional indicators, a

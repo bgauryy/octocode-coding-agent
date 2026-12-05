@@ -51,6 +51,12 @@ export interface RunLockOptions {
 	/** What this run is, shown to waiters: `vitest --config vitest.octocode.config.ts in packages/coding-agent`. */
 	label: string;
 	dir?: string;
+	/** The lock's directory name under `~/.octocode/locks` (default `full-run`); a lock of its own has its own name. */
+	name?: string;
+	/** The variable that passes the hold to child processes (default `OCTOCODE_RUN_LOCK_HELD`). */
+	heldEnv?: string;
+	/** What one holder at a time runs, for the waiting notice (default: the full run). */
+	what?: string;
 	env?: NodeJS.ProcessEnv;
 	pollMs?: number;
 	/** The host's load per core now; default: the one-minute load average over the core count. */
@@ -66,8 +72,8 @@ export interface RunLockOptions {
 }
 
 /** In the OS account's home, not `$HOME`: isolated test homes (`./test.sh`) must share the one lock. */
-function defaultRunLockDir(): string {
-	return path.join(os.userInfo().homedir, ".octocode", "locks", "full-run");
+function defaultRunLockDir(name = "full-run"): string {
+	return path.join(os.userInfo().homedir, ".octocode", "locks", name);
 }
 
 const ownerFile = (dir: string) => path.join(dir, "owner.json");
@@ -203,8 +209,9 @@ function describeRunLockOwner(owner: RunLockOwner | undefined): string {
  */
 export async function acquireRunLock(options: RunLockOptions): Promise<() => void> {
 	const env = options.env ?? process.env;
-	if (env[RUN_LOCK_ENV] === "off" || env[RUN_LOCK_HELD_ENV]) return () => {};
-	const dir = options.dir ?? defaultRunLockDir();
+	const heldEnv = options.heldEnv ?? RUN_LOCK_HELD_ENV;
+	if (env[RUN_LOCK_ENV] === "off" || env[heldEnv]) return () => {};
+	const dir = options.dir ?? defaultRunLockDir(options.name);
 	const log = options.log ?? ((line: string) => process.stderr.write(`${line}\n`));
 	const pollMs = options.pollMs ?? 2000;
 	const noticeMs = options.noticeMs ?? 60_000;
@@ -224,10 +231,11 @@ export async function acquireRunLock(options: RunLockOptions): Promise<() => voi
 	let lastNotice: number | undefined;
 	for (;;) {
 		if (tryTake(dir, owner)) {
-			env[RUN_LOCK_HELD_ENV] = owner.token;
-			if (lastNotice !== undefined) log(`Full-run lock taken after ${Math.round((Date.now() - waitStart) / 1000)}s.`);
+			env[heldEnv] = owner.token;
+			if (lastNotice !== undefined)
+				log(`${options.name ?? "Full-run"} lock taken after ${Math.round((Date.now() - waitStart) / 1000)}s.`);
 			return () => {
-				if (env[RUN_LOCK_HELD_ENV] === owner.token) delete env[RUN_LOCK_HELD_ENV];
+				if (env[heldEnv] === owner.token) delete env[heldEnv];
 				if (readRunLockOwner(dir)?.token === owner.token) fs.rmSync(dir, { recursive: true, force: true });
 			};
 		}
@@ -239,7 +247,7 @@ export async function acquireRunLock(options: RunLockOptions): Promise<() => voi
 		if (lastNotice === undefined || Date.now() - lastNotice >= noticeMs) {
 			lastNotice = Date.now();
 			log(
-				`Waiting for the full run already going on this host: ${describeRunLockOwner(holder)}. One full suite or check runs at a time; runs with file filters do not wait; ${RUN_LOCK_ENV}=off skips the wait.`,
+				`Waiting for ${options.what ?? "the full run already going on this host"}: ${describeRunLockOwner(holder)}. ${options.what ? "" : "One full suite or check runs at a time; runs with file filters do not wait. "}${RUN_LOCK_ENV}=off skips the wait.`,
 			);
 		}
 		await sleep(pollMs, undefined, { signal: options.signal });

@@ -31,6 +31,13 @@ const options = (env: NodeJS.ProcessEnv = {}, lines: string[] = []) => ({
 	log: (line: string) => lines.push(line),
 });
 
+/** Until the waiter has logged its first line: it reads process start times first, which takes longer on a loaded host. */
+async function firstLine(lines: string[]): Promise<string> {
+	const deadline = Date.now() + 10_000;
+	while (lines.length === 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
+	return lines[0] ?? "";
+}
+
 /** Record `pid` as the holder, as a run in another process would. */
 function holdAs(pid: number, started: string | undefined): void {
 	fs.mkdirSync(dir, { recursive: true });
@@ -80,10 +87,10 @@ describe("full-run lock", () => {
 			took = true;
 			return release;
 		});
-		await new Promise((resolve) => setTimeout(resolve, 100));
+		const line = await firstLine(lines);
 		assert.equal(took, false);
 		assert.match(
-			lines[0] ?? "",
+			line,
 			/Waiting for the full run already going on this host: vitest in test \(pid \d+, session first\)/,
 		);
 		first();
@@ -139,9 +146,9 @@ describe("full-run lock", () => {
 			holdAs(child.pid, started);
 			const lines: string[] = [];
 			const waiting = acquireRunLock(options({}, lines));
-			await new Promise((resolve) => setTimeout(resolve, 100));
+			const line = await firstLine(lines);
 			assert.equal(readRunLockOwner(dir)?.token, "other");
-			assert.match(lines[0] ?? "", /yarn test elsewhere \(pid \d+\) in \/elsewhere/);
+			assert.match(line, /yarn test elsewhere \(pid \d+\) in \/elsewhere/);
 			child.kill();
 			(await waiting)();
 		} finally {

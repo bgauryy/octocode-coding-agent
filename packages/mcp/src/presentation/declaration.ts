@@ -4,7 +4,7 @@ import type { TSchema } from "typebox";
 type Schema = Record<string, unknown>;
 
 /** The declared parameters of a thin MCP tool with no readable top level: any object. */
-const THIN_PARAMETERS = { type: "object", additionalProperties: true } as unknown as TSchema;
+const THIN_PARAMETERS = { type: "object" } as unknown as TSchema;
 
 const JSON_TYPES = new Set(["array", "object", "string", "number", "integer", "boolean", "null"]);
 
@@ -96,7 +96,8 @@ function thinObject(node: unknown, root: unknown, level: number): Schema | undef
 	return {
 		type: "object",
 		properties,
-		additionalProperties: !complete || allowsOtherFields(node, root),
+		// An open object is JSON Schema's default, so only a closed one says so.
+		...(complete && !allowsOtherFields(node, root) ? { additionalProperties: false } : {}),
 		...(listed.length > 0 ? { required: listed } : {}),
 	};
 }
@@ -218,7 +219,6 @@ export function thinParameters(inputSchema: unknown, { nested = true }: { nested
 	const thin: TSchema = {
 		type: "object",
 		properties,
-		additionalProperties: true,
 		...(required.length > 0 ? { required } : {}),
 	};
 	return thin;

@@ -46,6 +46,7 @@ const memory = (id: number, overrides: Partial<Memory> = {}): Memory => ({
 	updatedAt: Date.now(),
 	lastUsed: null,
 	useCount: 0,
+	readCount: 0,
 	...overrides,
 });
 

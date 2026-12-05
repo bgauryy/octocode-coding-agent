@@ -2,7 +2,7 @@ import { withoutCredentialFix } from "../../core/agent-session/credential-error-
 import { renderPrompt } from "../../core/prompt-template.ts";
 import { createHash } from "node:crypto";
 import path from "node:path";
-import { REPORT_MAX_BYTES, REPORT_STATUSES, type ReportStatus } from "../native/prompts/report.ts";
+import { REPORT_MAX_BYTES, type ReportStatus } from "../native/prompts/report.ts";
 import { shortPath } from "../../utils/display-path.ts";
 import { redactSecrets, visibleControls } from "@octocodeai/octocode-common/sanitize";
 import { JOB_TYPE } from "../shared/messages.ts";
@@ -91,9 +91,6 @@ export class ReportTracker {
 	/** The outcome before the current section: what a follow-up that names none keeps. */
 	private prior: { status: ReportStatus; source: OutcomeSource } | undefined;
 	private readonly resultContract?: ResultContract;
-	/** The child was asked for the outcome word its report lacks (once per run): `pending` until its answer is in. */
-	private outcomeAsk: "pending" | "answered" | undefined;
-
 	private readonly scratch?: string;
 	constructor(scratch?: string, resultContract?: ResultContract) {
 		this.scratch = scratch;
@@ -110,28 +107,11 @@ export class ReportTracker {
 		return this.held !== undefined;
 	}
 
-	/** A finished report that names no outcome, in a run that was not asked for one yet. */
-	get lacksOutcome(): boolean {
-		return this.sections > 0 && !this.outcome && !this.failure && !this.waitOnly && this.outcomeAsk === undefined;
-	}
-
-	/**
-	 * The one question that asks the child for its outcome word. Its answer is read for that word only and adds nothing
-	 * to the report; an answer that names none, fails or never comes records `partial`.
-	 */
-	askOutcome(): string {
-		this.outcomeAsk = "pending";
-		const words = REPORT_STATUSES.join(", ").replace(/, ([^,]*)$/, " or $1");
-		return renderPrompt("notices/subagents/outcome-ask.md", { outcomes: words });
-	}
-
 	/**
 	 * A message reached the child; `job`: the notice line when it is the child's own background job ending. A `quiet` job
 	 * report starts no turn: it adds its line to the report already given instead of a follow-up answer.
 	 */
 	incoming(role: unknown, job?: string, quiet?: boolean, reminder = false): void {
-		// The outcome question is no new task: the report it asks about stands as it is.
-		if (this.outcomeAsk === "pending" && role === "user") return;
 		if (quiet && job) {
 			if (this.sections === 0) return;
 			this.note(`After this report: ${job}`);
@@ -160,13 +140,6 @@ export class ReportTracker {
 		waiting = false,
 		reminder = false,
 	): void {
-		if (this.outcomeAsk === "pending") {
-			if (stopReason === "toolUse") return;
-			this.outcomeAsk = "answered";
-			const named = stopReason === "stop" ? reportOutcome(answerText)?.status : undefined;
-			this.outcome = { status: named ?? "partial", source: "asked" };
-			return;
-		}
 		this.accept(answerText, stopReason, errorMessage, waiting, reminder);
 	}
 
@@ -350,8 +323,8 @@ export class ReportTracker {
 				...(this.resultContract ? { structured: unavailableResult(this.resultContract) } : {}),
 			};
 		}
-		// An outcome question that was never answered (the child stalled or was stopped) is a miss as well.
-		const outcome = this.outcome ?? (this.outcomeAsk ? ({ status: "partial", source: "asked" } as const) : undefined);
+		// A report that names no outcome has an unknown one (never a failure, never a success): nothing is asked of the child.
+		const outcome = this.outcome;
 		const shown = this.unsaved && !this.file ? `${this.text}\n\n${this.unsavedNote(this.unsaved)}` : this.text;
 		const body = this.failure ? `${shown}${SEPARATOR}(A later follow-up turn failed: ${this.failure})` : shown;
 		if (!this.artifact) {

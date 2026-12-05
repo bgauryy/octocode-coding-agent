@@ -1,7 +1,6 @@
 import { CURSOR_MARKER, renderFakeCursor } from "../../tui/cursor.ts";
-import { truncateToWidth } from "../../utils/truncate.ts";
+import { truncateToWidth, getGraphemeSegmenter, visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 import { sliceByColumn } from "../../utils/columns.ts";
-import { getGraphemeSegmenter, visibleWidth } from "../../utils/width.ts";
 
 const segmenter = getGraphemeSegmenter();
 

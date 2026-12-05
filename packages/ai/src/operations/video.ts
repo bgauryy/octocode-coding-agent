@@ -1,3 +1,4 @@
+import { sleepUnlessAborted } from "../utils/abort.ts";
 import type { CallOptions, OperationClientConfig } from "./config.ts";
 import { OperationError } from "./errors.ts";
 import { asRecord, asString, optNumber, optString, perform, requireId, requireNonEmpty } from "./http.ts";
@@ -100,18 +101,7 @@ export interface WaitForVideoOptions extends CallOptions {
 }
 
 function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
-	return new Promise((resolve, reject) => {
-		if (signal?.aborted) return reject(new OperationError("aborted", "video.wait", "aborted"));
-		const onAbort = () => {
-			clearTimeout(timer);
-			reject(new OperationError("aborted", "video.wait", "aborted"));
-		};
-		const timer = setTimeout(() => {
-			signal?.removeEventListener("abort", onAbort);
-			resolve();
-		}, ms);
-		signal?.addEventListener("abort", onAbort, { once: true });
-	});
+	return sleepUnlessAborted(ms, signal, () => new OperationError("aborted", "video.wait", "aborted"));
 }
 
 /** Polls until the job completes. Throws `job_failed` on a failed job and `timeout` past maxWaitMs. */

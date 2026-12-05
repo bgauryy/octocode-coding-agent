@@ -154,7 +154,14 @@ impl Output {
         let pending = self.shared.pending.load(Ordering::Acquire);
         if kind == Kind::Frame && cap > 0 && pending > 0 && pending + bytes.len() > cap {
             self.shared.dropped.store(true, Ordering::Release);
-            return false;
+            // The writer may have drained the queue between the check and the mark, and so never sees the mark: then
+            // nothing would ask for the repaint. Whoever takes the mark back first acts on it: the writer by asking
+            // for a repaint, this call by queueing the frame after all.
+            if self.shared.pending.load(Ordering::Acquire) > 0
+                || !self.shared.dropped.swap(false, Ordering::AcqRel)
+            {
+                return false;
+            }
         }
         self.shared.pending.fetch_add(bytes.len(), Ordering::AcqRel);
         if let Err(error) = self.tx.send(Message::Bytes(bytes)) {

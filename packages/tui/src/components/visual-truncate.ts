@@ -4,12 +4,15 @@
  */
 
 import type { Component } from "../tui.ts";
-import { ELLIPSIS } from "../tokens/design.ts";
+import { ELLIPSIS } from "@octocodeai/octocode-common/terminal-colors";
 import { renderChanged, trackRenderChanges } from "../tui/render-signal.ts";
-import { AnsiCodeTracker, updateTrackerFromText } from "../utils/ansi-tracker.ts";
-import { truncateToWidth } from "../utils/truncate.ts";
-import { visibleWidth } from "../utils/width.ts";
-import { wrapTextWithAnsi } from "../utils/wrap.ts";
+import {
+	AnsiCodeTracker,
+	updateTrackerFromText,
+	truncateToWidth,
+	visibleWidth,
+	wrapTextWithAnsi,
+} from "@octocodeai/octocode-common/terminal-width";
 import { frameContentLines } from "../utils.ts";
 import { Text } from "./text.ts";
 

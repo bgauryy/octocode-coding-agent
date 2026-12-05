@@ -177,8 +177,23 @@ async fn sequential(ctx: &Ctx<'_>, calls: &[NormalizedToolCall]) -> Flow<Batch> 
                 halted |= halt;
                 *outcome
             }
-            Prepared::Run { input, grace, .. } => {
-                execute(ctx, call, input, false, grace, &abort, &live).await
+            Prepared::Run {
+                input,
+                grace,
+                launches_process,
+                ..
+            } => {
+                execute(
+                    ctx,
+                    call,
+                    input,
+                    false,
+                    grace,
+                    launches_process,
+                    &abort,
+                    &live,
+                )
+                .await
             }
             Prepared::Deferred => Outcome::aborted(call),
         };
@@ -330,12 +345,14 @@ async fn prepare_step<'t>(
             exclusive,
             input,
             grace,
+            launches_process,
         } => Ok(Step::Task(run_scheduled(
             ctx,
             index,
             call,
             input,
             grace,
+            launches_process,
             schedule.add(exclusive),
         ))),
         Prepared::Deferred => {
@@ -374,6 +391,7 @@ fn run_scheduled<'t>(
     call: &'t NormalizedToolCall,
     input: Value,
     grace: std::time::Duration,
+    launches_process: bool,
     mut slot: Slot,
 ) -> Task<'t> {
     Box::pin(async move {
@@ -388,7 +406,17 @@ fn run_scheduled<'t>(
         let mut outcome = if ctx.cancel.is_cancelled() {
             Outcome::aborted(call)
         } else {
-            execute(ctx, call, input, false, grace, &abort, &UpdateGate::live()).await
+            execute(
+                ctx,
+                call,
+                input,
+                false,
+                grace,
+                launches_process,
+                &abort,
+                &UpdateGate::live(),
+            )
+            .await
         };
         outcome.timing.queued_ms = queued_ms;
         let ended = end_events(ctx, &mut outcome).await.map(|()| outcome);

@@ -19,7 +19,7 @@ import { archivedAudits, type HistoryWindows, type ArchiveAuditQuery, type Archi
  * every value was taken by the caller when it asked.
  */
 export type DerivedCommand =
-	| { kind: "memory-used"; context: memories.MemoryContext; ids: number[]; now: number }
+	| { kind: "memory-used"; context: memories.MemoryContext; ids: number[]; now: number; read?: boolean }
 	| { kind: "session-stats"; id: string; stats: sessions.StatsRow }
 	| { kind: "session-catalog"; id: string; entry: sessions.CatalogEntry }
 	| { kind: "session-git"; id: string; branch: string | null; head: string | null }
@@ -110,7 +110,7 @@ function runDerived(agent: AgentDb, command: DerivedCommand): void {
 	const { db } = agent;
 	switch (command.kind) {
 		case "memory-used":
-			return memories.markUsed(db, command.context, command.ids, command.now);
+			return memories.markUsed(db, command.context, command.ids, command.now, command.read === true);
 		case "session-stats":
 			return sessions.saveStats(db, command.id, command.stats);
 		case "session-catalog":

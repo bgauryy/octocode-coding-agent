@@ -2,12 +2,11 @@ import type { ScrollView } from "../components/scroll-view.ts";
 import type { LayoutBox, LayoutFrame, ScrollbarGeometry } from "../layout/types.ts";
 import { getScrollViewBox } from "../layout.ts";
 import { isImageLine } from "../terminal-image.ts";
-import { getWordSegmenter, visibleWidth } from "../utils/width.ts";
+import { getWordSegmenter, visibleWidth, rowContinuation } from "@octocodeai/octocode-common/terminal-width";
 import { getGraphemeCellRange, sliceByColumn } from "../utils/columns.ts";
 import { extractAnsiCode } from "../utils/ansi-codes.ts";
 import { stripTerminalSequences } from "../utils.ts";
 import { stripRowFrame } from "../utils/row-frame.ts";
-import { rowContinuation } from "../utils/row-marks.ts";
 import { dedentSelectedLines, joinWrappedRow, leadingSpaces, type SelectedLine } from "./selection-lines.ts";
 import type { SelectionPoint, SelectionRange } from "./types.ts";
 

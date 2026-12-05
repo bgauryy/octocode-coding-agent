@@ -8,6 +8,7 @@ import { refreshProcessTable } from "../../src/octocode/shared/process-table.ts"
 import { loadSqlite } from "../../../db/src/sqlite.ts";
 import {
 	PEER_APPLICATION_ID,
+	PEER_PACKAGE_VERSION,
 	PEER_SCHEMA_VERSION,
 	PEER_SCHEMA_VERSIONS,
 	PeerLeases,
@@ -20,6 +21,7 @@ import { tmp } from "./helpers.ts";
 
 const PACKAGE = path.resolve(import.meta.dirname, "./fixtures/peer-communication");
 const SCHEMA = fs.readFileSync(path.join(PACKAGE, "assets/schema.sql"), "utf8");
+const SIBLING = path.resolve(import.meta.dirname, "../../../../../octocode/packages/octocode-agents-communication");
 const NOW = 1_800_000_000_000;
 
 interface Lease {
@@ -84,10 +86,11 @@ afterEach(() => {
 const home = () => fs.realpathSync(tmp());
 
 describe("peer leases (agents-communication database, read-only)", () => {
-	it("relies on the schema this reads", () => {
+	it("relies on the schema the package ships", () => {
 		expect(SCHEMA).toContain(`PRAGMA application_id=${PEER_APPLICATION_ID}`);
 		const version = Number(/PRAGMA user_version=(\d+)/.exec(SCHEMA)?.[1]);
 		expect(PEER_SCHEMA_VERSION).toBe(version);
+		expect(PEER_SCHEMA_VERSIONS).toContain(version);
 		// The columns the lease query selects: what makes a schema version safe to read.
 		const { DatabaseSync } = loadSqlite();
 		const db = new DatabaseSync(":memory:");
@@ -101,12 +104,77 @@ describe("peer leases (agents-communication database, read-only)", () => {
 		db.close();
 	});
 
+	// Always runs: the committed fixture is a copy of the package's schema, and the reader depends on exactly these parts of it.
+	it("pins the version-1 schema the fixture holds: versions and the lease and session columns the reader uses", () => {
+		expect(/PRAGMA application_id=(\d+)/.exec(SCHEMA)?.[1]).toBe("1329678147");
+		expect(/PRAGMA user_version=(\d+)/.exec(SCHEMA)?.[1]).toBe("1");
+		const { DatabaseSync } = loadSqlite();
+		const db = new DatabaseSync(":memory:");
+		db.exec(SCHEMA);
+		const columns = (table: string) =>
+			(db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((column) => column.name);
+		expect(columns("leases")).toEqual([
+			"id",
+			"workspace",
+			"path",
+			"kind",
+			"owner",
+			"acquiredAt",
+			"refreshedAt",
+			"expiresAt",
+			"reasoning",
+			"pathKey",
+		]);
+		expect(columns("sessions")).toEqual([
+			"id",
+			"workspace",
+			"name",
+			"vendor",
+			"vendorSession",
+			"branch",
+			"expiresAt",
+			"task",
+			"status",
+		]);
+		db.close();
+	});
+
+	// Runs where the sibling checkout exists: the fixture and the reader must follow the package's own files.
+	it.skipIf(!fs.existsSync(path.join(SIBLING, "assets/schema.sql")))(
+		"follows the sibling package's schema version, lease columns and package version",
+		() => {
+			const sibling = fs.readFileSync(path.join(SIBLING, "assets/schema.sql"), "utf8");
+			expect(sibling).toContain(`PRAGMA application_id=${PEER_APPLICATION_ID}`);
+			expect(Number(/PRAGMA user_version=(\d+)/.exec(sibling)?.[1])).toBe(PEER_SCHEMA_VERSION);
+			const leaseColumns = (sql: string) =>
+				/CREATE TABLE leases \(([\s\S]*?)\) STRICT;/.exec(sql)?.[1]?.replace(/\s+/g, " ");
+			expect(leaseColumns(sibling)).toBeDefined();
+			expect(leaseColumns(SCHEMA)).toBe(leaseColumns(sibling));
+			const pkg = JSON.parse(fs.readFileSync(path.join(SIBLING, "package.json"), "utf8")) as { version: string };
+			expect(PEER_PACKAGE_VERSION).toBe(pkg.version);
+		},
+	);
+
 	it("reports a session unbound only when the store exists and none of its live sessions is bound to it", () => {
 		const file = path.join(home(), "communication.sqlite");
 		expect(peers(file).unbound("pi-2")).toBe(false);
 		peerDb(file, []);
 		expect(peers(file).unbound("pi-2")).toBe(false);
 		expect(peers(file).unbound("other-session")).toBe(true);
+	});
+
+	it("reads leases from a database the package creates (application_id and user_version 1)", () => {
+		const file = path.join(home(), "communication.sqlite");
+		peerDb(file, [{ path: "/w/a.ts", reason: "auth" }]);
+		const raw = new (loadSqlite().DatabaseSync)(file);
+		const pragma = (name: string) => Object.values(raw.prepare(`PRAGMA ${name}`).get() as object)[0];
+		expect(pragma("application_id")).toBe(1329678147);
+		expect(pragma("user_version")).toBe(1);
+		raw.close();
+		const warnings: string[] = [];
+		const found = peers(file, { warn: (text) => (warnings.push(text), true) });
+		expect(found.conflict("/w/a.ts")?.reason).toBe("auth");
+		expect(warnings).toEqual([]);
 	});
 
 	it("reads leases from the current schema", () => {
@@ -195,17 +263,20 @@ describe("peer leases (agents-communication database, read-only)", () => {
 		expect(found.conflict("/w/a.ts")?.reason).toBe("late");
 	});
 
-	it.each([7, 8])("reads leases from the older schema %i, which has the same lease and session columns", (version) => {
-		const file = path.join(home(), "communication.sqlite");
-		peerDb(file, [{ path: "/w/a.ts", reason: "auth" }]);
-		const raw = new (loadSqlite().DatabaseSync)(file);
-		raw.exec(`PRAGMA user_version=${version}`);
-		raw.close();
-		const warnings: string[] = [];
-		const found = peers(file, { warn: (text) => (warnings.push(text), true) });
-		expect(found.conflict("/w/a.ts")?.reason).toBe("auth");
-		expect(warnings).toEqual([]);
-	});
+	it.each([7, 8, 9])(
+		"reads leases from the older schema %i, which has the same lease and session columns",
+		(version) => {
+			const file = path.join(home(), "communication.sqlite");
+			peerDb(file, [{ path: "/w/a.ts", reason: "auth" }]);
+			const raw = new (loadSqlite().DatabaseSync)(file);
+			raw.exec(`PRAGMA user_version=${version}`);
+			raw.close();
+			const warnings: string[] = [];
+			const found = peers(file, { warn: (text) => (warnings.push(text), true) });
+			expect(found.conflict("/w/a.ts")?.reason).toBe("auth");
+			expect(warnings).toEqual([]);
+		},
+	);
 
 	it.each([PEER_SCHEMA_VERSION + 1, PEER_SCHEMA_VERSION + 2])(
 		"refuses unknown schema %i with one warning and retries later",
@@ -230,6 +301,7 @@ describe("peer leases (agents-communication database, read-only)", () => {
 			expect(warnings).toHaveLength(1);
 			expect(warnings[0]).toContain(`schema version ${version}`);
 			expect(warnings[0]).toContain(`reads versions ${PEER_SCHEMA_VERSIONS.join(", ")}`);
+			expect(warnings[0]).toContain(`octocode-agents-communication ${PEER_PACKAGE_VERSION}`);
 			// Once the file is the version this reads, the next attempt uses it.
 			const fixed = new (loadSqlite().DatabaseSync)(file);
 			fixed.exec(`PRAGMA user_version=${PEER_SCHEMA_VERSION}`);
@@ -367,9 +439,16 @@ describe("registry of the package's non-default databases", () => {
 		const dir = path.join(home(), "active");
 		const old = NOW - PEER_REGISTRY_GRACE_MS - 1;
 		entry(dir, "dead", { pid: deadPid(), updatedAt: old });
+		entry(dir, "dead-too", { database: "/dead-too.sqlite", pid: deadPid(), updatedAt: old });
+		entry(dir, "fresh", { database: "/fresh.sqlite", pid: deadPid(), updatedAt: NOW });
 		// The system gave the recorded pid to a process that started at another time.
 		if (processStartTime(process.pid) !== undefined) entry(dir, "reused", { started: "1", updatedAt: old });
-		expect(new PeerRegistry(dir).databases(NOW)).toEqual([]);
+		const registry = new PeerRegistry(dir);
+		expect(registry.databases(NOW)).toEqual(["/fresh.sqlite"]);
+		// Counted for diagnostics; the package's files stay.
+		expect(registry.skipped.dead).toBeGreaterThanOrEqual(2);
+		expect(registry.skipped.invalid).toBe(0);
+		expect(fs.readdirSync(dir)).toContain("dead.json");
 	});
 
 	it("ignores a missing folder, unreadable files, another version and malformed entries", () => {
@@ -397,7 +476,9 @@ describe("registry of the package's non-default databases", () => {
 		fs.writeFileSync(path.join(dir, "notes.txt"), "not an entry");
 		fs.mkdirSync(path.join(dir, "folder.json"));
 		entry(dir, "good", { database: "/good.sqlite" });
-		expect(new PeerRegistry(dir).databases(NOW)).toEqual(["/good.sqlite"]);
+		const registry = new PeerRegistry(dir);
+		expect(registry.databases(NOW)).toEqual(["/good.sqlite"]);
+		expect(registry.skipped).toEqual({ dead: 0, invalid: 10 });
 	});
 
 	it("reads a lease from a registered database, without writing anything, and stops when its entry goes", () => {

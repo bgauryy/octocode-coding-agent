@@ -572,6 +572,7 @@ it("carries a job's summary totals, and nothing else of the entry, for a client 
 			cost: 4.12,
 			cache: 61,
 			open: ["B12"],
+			text: "✻ Worked 4m02s · waited 10m49s · 7 tools · 3 agents · ≈$4.12 · cache 61% · 1 item still open",
 			other: "PRIVATE_",
 		},
 	};
@@ -579,7 +580,7 @@ it("carries a job's summary totals, and nothing else of the entry, for a client 
 	const entries = [turn, broken].map((entry, index) => ({ ...base, id: String(index), ...entry }));
 	const state = await snapshot(fixture(entries).service);
 	expect(state.activities?.[0]).toMatchObject({
-		text: "Worked 4m02s",
+		text: "✻ Worked 4m02s · waited 10m49s · 7 tools · 3 agents · ≈$4.12 · cache 61% · 1 item still open",
 		data: {
 			customType: "octocode-turn",
 			ms: 242_000,
@@ -591,6 +592,9 @@ it("carries a job's summary totals, and nothing else of the entry, for a client 
 		},
 	});
 	expect(JSON.stringify(state.activities)).not.toContain("PRIVATE_");
+	// An entry from before the line was stored keeps the short text.
+	const old = { ...base, id: "old", type: "custom", customType: "octocode-turn", data: { ms: 242_000 } };
+	expect((await snapshot(fixture([old]).service)).activities?.[0].text).toBe("Worked 4m02s");
 	// Without a duration it is any feature's state: no totals cross.
 	expect(state.activities?.[1].data).toEqual({ customType: "octocode-turn", privateDataStored: true });
 });

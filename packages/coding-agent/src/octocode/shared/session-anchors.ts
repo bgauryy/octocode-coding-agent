@@ -86,7 +86,9 @@ function collectTouchedFiles(
 			continue;
 		}
 		if (message.role !== "toolResult") continue;
-		if (message.isError === true && message.toolName !== "file") continue;
+		// A failed `file` or `edit` batch still names the changes it applied (`shared/` names them: it imports no host code).
+		const change = message.toolName === "file" || message.toolName === "edit";
+		if (message.isError === true && !change) continue;
 		const unchangedOf = isRecord(message.details) ? message.details.unchangedOf : undefined;
 		if (cleared.has(String(message.toolCallId)) || (typeof unchangedOf === "string" && !shown.has(unchangedOf)))
 			continue;
@@ -112,7 +114,7 @@ function collectTouchedFiles(
 					});
 				}
 			}
-		} else if (tool === "file") {
+		} else if (change) {
 			for (const outcome of appliedFileOutcomes(message.details)) {
 				const changed = typeof outcome.diff === "string" ? /^[+-]\s*(\d+) /m.exec(outcome.diff) : null;
 				const startLine = changed ? Number(changed[1]) : undefined;

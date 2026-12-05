@@ -5,7 +5,7 @@ import { registerFileTool } from "../../src/octocode/native/tools/file/tool.ts";
 import { FileGuard } from "../../src/octocode/files/tool/guard.ts";
 import { atomicWriteFile, sha256, sha256File } from "@octocodeai/octocode-common/atomic-file";
 import { fakePermission, asSetup } from "./fake-host.ts";
-import { tmp } from "./helpers.ts";
+import { captureChangeTool, tmp } from "./helpers.ts";
 
 const noTemp = (dir: string) => fs.readdirSync(dir).filter((name) => name.endsWith(".tmp"));
 
@@ -14,7 +14,7 @@ function fileTool(guard = new FileGuard()) {
 	registerFileTool(
 		asSetup({
 			registerTool: (definition: never) => {
-				tool = definition;
+				tool = captureChangeTool(tool, definition);
 				return tool;
 			},
 			on: () => undefined,

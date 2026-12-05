@@ -21,6 +21,7 @@ import {
 import { applied, closestIds, nameOf, refused } from "../result.ts";
 import type { ConfigAdapter, ConfigContext, ConfigEntry, ConfigOp, ConfigResult, ConfigScope } from "../types.ts";
 import { homeTilde } from "@octocodeai/octocode-common/home-tilde";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 /** The configured servers, as a session started in `ctx.cwd` loads them; connects nothing. */
 export const loadMcpServers = (ctx: Pick<ConfigContext, "agentDir" | "cwd" | "projectTrusted">): LoadedMcpConfig =>
@@ -84,7 +85,7 @@ async function enableDisable(op: ConfigOp, ctx: ConfigContext): Promise<ConfigRe
 	try {
 		updateMcpServerConfig(target, name, { enabled }, { override: target !== entry.source });
 	} catch (error) {
-		return refused(op, `Could not update ${target}: ${error instanceof Error ? error.message : String(error)}`);
+		return refused(op, `Could not update ${target}: ${errorMessage(error)}`);
 	}
 	// Switched on, a server the review holds back still does not start: say so in the review's own words.
 	const held = enabled && entry.withheld ? ` It is ${mcpRowFacts(mcpEntryRowInput(entry)).state}.` : "";
@@ -152,7 +153,7 @@ export const mcpAdapter: ConfigAdapter = {
 							`Nothing was started: approve it in /security, then switch it on (enable mcp:${name}) and choose its agents in /mcp.`,
 					);
 				} catch (error) {
-					return refused(op, `Could not update ${path}: ${error instanceof Error ? error.message : String(error)}`);
+					return refused(op, `Could not update ${path}: ${errorMessage(error)}`);
 				}
 			}
 			case "remove": {
@@ -169,7 +170,7 @@ export const mcpAdapter: ConfigAdapter = {
 								),
 							);
 				} catch (error) {
-					return refused(op, `Could not update ${path}: ${error instanceof Error ? error.message : String(error)}`);
+					return refused(op, `Could not update ${path}: ${errorMessage(error)}`);
 				}
 			}
 			default:

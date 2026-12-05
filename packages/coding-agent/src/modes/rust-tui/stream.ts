@@ -8,12 +8,14 @@
 import type { ApplicationConnection, ApplicationFrame } from "@octocodeai/octocode-contracts";
 import type { AgentSession } from "../../core/agent-session.ts";
 import { getApplicationPort } from "../../core/application/index.ts";
-import { renderFrameMessages } from "./message-render.ts";
+import { carriesRendered, renderFrameMessages } from "./message-render.ts";
 
 interface StreamPorts {
 	/** Writes one frame to the client and resolves once the client has room for the next; throws once it has gone. */
 	write(frame: ApplicationFrame): Promise<void>;
 	session(): AgentSession;
+	/** Columns of the client's terminal, the width custom messages are drawn for. */
+	width(): number;
 	/** Nothing more reaches the client. */
 	closed(): boolean;
 	run(work: () => Promise<void>): void;
@@ -24,6 +26,8 @@ interface StreamPorts {
 export class ClientStream {
 	private connection: ApplicationConnection | undefined;
 	private generation = 0;
+	/** A frame sent carried rows a renderer drew: they are redrawn when the width or the theme changes. */
+	private drew = false;
 	private readonly ports: StreamPorts;
 
 	constructor(ports: StreamPorts) {
@@ -48,7 +52,13 @@ export class ClientStream {
 			try {
 				for await (const frame of connection) {
 					if (generation !== this.generation || this.ports.closed()) break;
-					await this.ports.write(renderFrameMessages(frame, (type) => session.featureHost.getMessageRenderer(type)));
+					const out = renderFrameMessages(
+						frame,
+						(type) => session.featureHost.getMessageRenderer(type),
+						this.ports.width(),
+					);
+					if (carriesRendered(out)) this.drew = true;
+					await this.ports.write(out);
 					opened.resolve();
 					if (frame.type === "resync") {
 						if (generation === this.generation) this.resync();
@@ -68,6 +78,14 @@ export class ClientStream {
 			await this.connect();
 			this.ports.resynced();
 		});
+	}
+
+	/**
+	 * The client's width or theme changed: its custom messages are drawn again by sending a snapshot, which replaces its
+	 * cells. Nothing goes out when no message has been drawn by a renderer.
+	 */
+	redraw(): Promise<void> {
+		return this.drew ? this.connect() : Promise.resolve();
 	}
 
 	close(): void {

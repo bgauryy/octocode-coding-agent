@@ -10,7 +10,7 @@ import {
 import { registerFileTool } from "../../src/octocode/native/tools/file/tool.ts";
 import { FileGuard } from "../../src/octocode/files/tool/guard.ts";
 import { fakeCtx, fakeHost, fakePermission } from "./fake-host.ts";
-import { tmp } from "./helpers.ts";
+import { changeTool, tmp } from "./helpers.ts";
 
 /** The curated MEMORY.md files belong to the `memory` tool: `file` refuses every change to them, in every mode. */
 
@@ -29,7 +29,7 @@ function fileTool(cwd: string) {
 	const guard = new FileGuard();
 	const host = fakeHost();
 	registerFileTool(host.api, guard, fakePermission(), undefined);
-	const tool = host.tools.get("file")!;
+	const tool = changeTool(host.tools);
 	const ctx = fakeCtx({ cwd });
 	return {
 		guard,

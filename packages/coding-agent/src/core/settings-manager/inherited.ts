@@ -1,6 +1,7 @@
 import { readJsonFile } from "@octocodeai/octocode-common/json";
 import { configDiscovery, discoveryInput } from "../discovery/service.ts";
 import { deepMergeObjects, isMergeableObject } from "./merge.ts";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 /** A note about a Pi file (the shape of `SettingsWarning`, which this file cannot import without a cycle with storage). */
 interface InheritedWarning {
@@ -51,7 +52,7 @@ export function readInheritedSettings(cwd: string, agentDir: string, projectTrus
 			if (scope === "project" && isMergeableObject(file.remote)) delete file.remote.autoStart;
 			settings = deepMergeObjects(settings, file);
 		} catch (error) {
-			const reason = error instanceof Error ? error.message : String(error);
+			const reason = errorMessage(error);
 			warnings.push({
 				scope: scope === "project" ? "project" : "global",
 				path,

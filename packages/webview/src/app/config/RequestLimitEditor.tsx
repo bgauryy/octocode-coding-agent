@@ -1,4 +1,4 @@
-import type { ConfigSetting, ConfigSettingScope } from "@octocodeai/octocode-contracts/config";
+import type { ConfigSetting } from "@octocodeai/octocode-contracts/config";
 import { REQUESTS_PER_MINUTE_MAX } from "@octocodeai/octocode-contracts/config";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { type SubmitEvent, useState } from "react";
@@ -6,24 +6,13 @@ import { Button } from "../ui/primitives.tsx";
 import type { SaveSetting } from "./SettingEditor.tsx";
 
 /**
- * Sets the most requests one session sends to one provider per minute, in the global or the workspace file. An integer
+ * Sets the most requests one session sends to one provider per minute, in the global settings file. An integer
  * of 0 or more; 0 turns the limit off. The host validates and decides; this form only sends the command.
  */
-export function RequestLimitEditor({
-	setting,
-	save,
-	workspace,
-}: {
-	setting: ConfigSetting;
-	save: SaveSetting;
-	workspace?: { id: string; trusted: boolean };
-}) {
+export function RequestLimitEditor({ setting, save }: { setting: ConfigSetting; save: SaveSetting }) {
 	const [text, setText] = useState(typeof setting.value === "number" ? String(setting.value) : "");
-	const [scope, setScope] = useState<ConfigSettingScope>(setting.source === "workspace" ? "workspace" : "global");
 	const [busy, setBusy] = useState(false);
 	const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | undefined>();
-	const canWorkspace = workspace?.trusted === true;
-	const target: ConfigSettingScope = scope === "workspace" && !canWorkspace ? "global" : scope;
 	const trimmed = text.trim();
 	const parsed = /^\d{1,7}$/.test(trimmed) ? Number(trimmed) : undefined;
 	const valid = parsed !== undefined && parsed <= REQUESTS_PER_MINUTE_MAX;
@@ -35,13 +24,12 @@ export function RequestLimitEditor({
 			await save({
 				key: "requestsPerMinute",
 				value,
-				scope: target,
-				...(target === "workspace" && workspace ? { repoId: workspace.id } : {}),
+				scope: "global",
 			});
 			if (value === null) setText("");
 			setMessage({
 				tone: "ok",
-				text: `${value === null ? "Cleared in" : "Saved to"} ${target} settings. Running sessions pick it up with /reload.`,
+				text: `${value === null ? "Cleared in" : "Saved to"} global settings. Running sessions pick it up with /reload.`,
 			});
 		} catch (error) {
 			setMessage({ tone: "error", text: errorMessage(error) });
@@ -66,16 +54,7 @@ export function RequestLimitEditor({
 				placeholder={`${typeof setting.default === "number" ? setting.default : ""} (0 turns the limit off)`}
 				onChange={(event) => setText(event.target.value)}
 			/>
-			<select
-				aria-label="File for requestsPerMinute"
-				value={target}
-				onChange={(event) => setScope(event.target.value as ConfigSettingScope)}
-			>
-				<option value="global">Global settings</option>
-				<option value="workspace" disabled={!canWorkspace}>
-					{canWorkspace ? "Workspace settings" : "Workspace settings (needs a trusted workspace)"}
-				</option>
-			</select>
+			<span className="muted">Global settings</span>
 			<Button type="submit" size="sm" variant="primary" loading={busy} disabled={!valid || busy}>
 				Save
 			</Button>

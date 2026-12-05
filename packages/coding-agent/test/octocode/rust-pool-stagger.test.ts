@@ -15,7 +15,7 @@ afterEach(async () => {
 });
 
 /** Two children of one prompt-cache key in one pool, scripted to log when each request starts and is answered. */
-async function siblings(staggers: boolean) {
+async function siblings(staggers: boolean, ready?: () => Promise<void>) {
 	const { faux, feature } = fauxModel();
 	const owners = new WeakMap<ChildRun, PreparedChild>();
 	const runs: ChildRun[] = [];
@@ -23,6 +23,7 @@ async function siblings(staggers: boolean) {
 		const one = await prepareChild("lean", "lean");
 		prepared.push(one);
 		const run = childRunOf(one, { identity: { staggers, cacheTtlMs: 300_000, promptCacheKey: "shard-stagger" } });
+		if (ready) run.ready = ready;
 		owners.set(run, one);
 		runs.push(run);
 	}
@@ -61,5 +62,19 @@ describe.runIf(hostRuns)("siblings of one prompt-cache key in the runtime", () =
 		const { log, outcomes } = await siblings(false);
 		expect(outcomes.map((outcome) => outcome.error)).toEqual([undefined, undefined]);
 		expect(log.indexOf("request-1")).toBeLessThan(log.indexOf("request-0-answered"));
+	}, 120_000);
+
+	it("the pool does not apply the launcher's wait: the runtime's gate is the only one a pooled child passes", async () => {
+		let asked = 0;
+		// A launcher gate that never opens: a pooled child that awaited it would hang.
+		const never = () => {
+			asked += 1;
+			return new Promise<void>(() => undefined);
+		};
+		const { log, outcomes } = await siblings(true, never);
+		expect(outcomes.map((outcome) => outcome.error)).toEqual([undefined, undefined]);
+		expect(asked).toBe(0);
+		// The runtime's own gate still held the second child until the first one's first bytes.
+		expect(log.indexOf("request-1")).toBeGreaterThan(log.indexOf("request-0-answered"));
 	}, 120_000);
 });

@@ -31,5 +31,9 @@ export function browserLaunch(cwd: string, entry = browserMcpEntry()): BrowserLa
 		throw new Error(
 			`${BROWSER_PACKAGE} is not installed next to Octocode. Reinstall Octocode to restore the browser MCP server.`,
 		);
-	return { command: hostIdentity().isBunBinary() ? "node" : process.execPath, args: [entry], cwd };
+	return {
+		command: hostIdentity().isBunBinary() ? "node" : process.execPath,
+		args: [entry, "--mcp", "--browser-lifetime=host"],
+		cwd,
+	};
 }

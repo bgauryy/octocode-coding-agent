@@ -1,6 +1,5 @@
 import { ansiCodeLength, extractAnsiCode } from "./ansi-codes.ts";
-import { AnsiCodeTracker } from "./ansi-tracker.ts";
-import { graphemeSegments, graphemeWidth } from "./width.ts";
+import { AnsiCodeTracker, graphemeSegments, graphemeWidth } from "@octocodeai/octocode-common/terminal-width";
 
 const PRINTABLE_ASCII = /^[\x20-\x7e]*$/;
 

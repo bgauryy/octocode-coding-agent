@@ -1,4 +1,4 @@
-import { type Static, Type } from "typebox";
+import { Type } from "typebox";
 import type { McpContext, McpToolDefinition } from "./host/types.ts";
 import { MCP_MANAGE_TOOL_NAME, MCPS_SECTION, mcpNamespace } from "@octocodeai/octocode-common/mcp-names";
 import { mcpGroupLabel, type McpServerGroup } from "./group.ts";
@@ -7,20 +7,7 @@ import { formatMcpTool, type McpToolListing } from "./inspection.ts";
 const INTENTS = ["list", "tools", "resources", "read", "restart", "stop"] as const;
 type Intent = (typeof INTENTS)[number];
 
-/** Intents that no longer exist, with what to do instead; the schema's bare enum error alone would not say. */
-const REMOVED_INTENTS: Record<string, string> = {
-	status: "use list (add server for one server)",
-	connect: "use restart, which also starts a stopped or failed server",
-	add: "ask the user to add a server with /mcp or `octocode mcp add`",
-	remove: "ask the user to remove a server with /mcp or `octocode mcp remove`",
-};
-
-function assertCurrentIntent(intent: unknown): void {
-	const instead = typeof intent === "string" ? REMOVED_INTENTS[intent] : undefined;
-	if (instead) throw new Error(`The mcp intent "${intent as string}" was removed: ${instead}.`);
-}
-
-/** The `server` the `mcp` tool's `tools` intent reads a deferred native tool through; a configured server of this name wins. */
+/** The origin recorded for native tool discovery and usage, independent of configured server names. */
 export const NATIVE_SERVER = "native";
 
 /**
@@ -62,7 +49,7 @@ export interface McpManageOperations {
 	tools?(name: string): McpToolListing[];
 	/** A tool's full description and schema were read. Native lookups have no originating server. */
 	loaded?(server: string | undefined, tool: string): void;
-	/** Deferred native tools, read through `server: "native"`. Without it that name is an unknown server. */
+	/** Native tools read by omitting server. */
 	nativeTools?: McpNativeTools;
 	/** The server's own instructions from its current connection, shown before its catalog. */
 	instructions?(name: string): string | undefined;
@@ -91,8 +78,7 @@ const ManageSchema = Type.Object({
 	intent: Type.Unsafe<Intent>({ type: "string", enum: [...INTENTS] }),
 	server: Type.Optional(
 		Type.String({
-			description:
-				"Required for server operations. Omit for list or to inspect a named native tool, only one listed as loaded on demand.",
+			description: "Needed for server operations; omit for list or native tools.",
 		}),
 	),
 	tool: Type.Optional(Type.String({ description: "tools: name for schema" })),
@@ -111,7 +97,7 @@ const describe = (server: ManagedMcpServer, withSource = false): string => {
 	return withSource && server.source ? `${line}\nDefined in: ${server.source}` : line;
 };
 
-/** `tools` for `server: "native"`: one deferred native tool in full (counted as a load), or the list of them. */
+/** `tools` without a server: one deferred native tool in full (counted as a load), or the list of them. */
 function readNative(
 	native: McpNativeTools,
 	name: string | undefined,
@@ -180,26 +166,14 @@ export function createMcpManageTool(operations: McpManageOperations): McpToolDef
 				: `Name the server in the server field for this operation. Servers: ${known}.`,
 		);
 	};
-	/** A named lookup without a server is native. The older "native" alias still yields to a configured server. */
-	const nativeOf = (name: string | undefined, tool: string | undefined): McpNativeTools | undefined =>
-		(name === undefined && tool !== undefined) ||
-		(name === NATIVE_SERVER && !operations.servers().some((server) => server.name === name))
-			? operations.nativeTools
-			: undefined;
 	return {
 		name: MCP_MANAGE_TOOL_NAME,
 		label: "MCP",
 		promptSnippet: "Inspect tool schemas and server status, load deferred tools, or read MCP resources",
-		description: `list shows server status and errors. tools lists tools or returns one tool's full schema when you name it. For invalid arguments, check that schema before retrying. resources lists resources and URI templates. To read a resource link, use read with its originating server and URI. restart reconnects a failed server (cooldown ${MCP_RESTART_COOLDOWN_MS / 1000}s). stop disconnects it.`,
+		description: `list: server status and errors. tools: tool list, or one tool's full schema when named (check it after invalid arguments). resources: resources and URI templates; read: a resource link, with its server and URI. restart: reconnect a failed server (cooldown ${MCP_RESTART_COOLDOWN_MS / 1000}s). stop: disconnect.`,
 		parameters: ManageSchema,
-		// A removed intent fails the schema enum with a bare list; this names its replacement instead.
-		prepareArguments(args) {
-			assertCurrentIntent((args as { intent?: unknown } | null)?.intent);
-			return args as Static<typeof ManageSchema>;
-		},
 		async execute(_toolCallId, params, signal, _onUpdate, ctx) {
 			signal?.throwIfAborted();
-			assertCurrentIntent(params.intent);
 			const reply = (text: string, details: Record<string, unknown> = {}) => ({
 				content: [{ type: "text" as const, text }],
 				details: { intent: params.intent, ...details },
@@ -216,7 +190,7 @@ export function createMcpManageTool(operations: McpManageOperations): McpToolDef
 					);
 				}
 				case "tools": {
-					const native = nativeOf(params.server, params.tool);
+					const native = params.server === undefined ? operations.nativeTools : undefined;
 					if (native) {
 						const read = readNative(native.snapshot?.() ?? native, params.tool, operations);
 						return reply(read.text, read.details);

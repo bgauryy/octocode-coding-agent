@@ -47,6 +47,18 @@ struct MeasureBudget {
     floor: Duration,
 }
 
+impl MeasureBudget {
+    /// No limit: every cell is measured in the frame that needs it, whatever the machine's load. The test rigs start
+    /// here so no test depends on the wall clock; one that tests the budget sets its own.
+    #[cfg(test)]
+    fn unlimited() -> Self {
+        Self {
+            frame: Duration::from_secs(3600),
+            floor: Duration::from_secs(3600),
+        }
+    }
+}
+
 impl Default for MeasureBudget {
     fn default() -> Self {
         Self {
@@ -463,7 +475,7 @@ fn blank_if_cut(buf: &mut Buffer, y: u16, x0: u16, text_col: u16, text_width: u1
 }
 
 /// Draws one cell whose first row is screen row `y0` (negative when scrolled off).
-fn draw_cell(
+pub(super) fn draw_cell(
     ctx: &Ctx<'_>,
     view: &mut ViewState,
     layout: &Arc<CellLayout>,
@@ -571,16 +583,33 @@ impl Component for Transcript {
             area
         };
         let width = body.width;
-        let cells: Vec<&Cell> = store.transcript.visible().collect();
+        // Regular mode: committed cells are in the terminal's scrollback, not here.
+        let inline = view.inline.as_ref();
+        let cells: Vec<&Cell> = store
+            .transcript
+            .visible()
+            .filter(|cell| inline.is_none_or(|inline| !inline.is_committed(&cell.id)))
+            .collect();
         let count = cells.len();
+        let gaps = super::cells::gaps(&cells);
         let viewport = i64::from(body.height);
         // The banner is the first rows of the scroll content, above the history row and the first cell.
-        let banner_rows = if super::banner::Banner::hidden(store) {
+        let banner_rows = if super::banner::Banner::hidden(store)
+            || inline.is_some_and(super::inline::InlineView::banner_committed)
+        {
             0
         } else {
             i64::from(super::banner::Banner.desired_height(ctx, width))
         };
-        let earlier_row = i64::from(store.transcript.has_more_before);
+        // Regular mode: no history row; one blank row below the committed rows, as between cells.
+        let earlier_row = if inline.is_some() {
+            i64::from(
+                inline.is_some_and(|inline| cells.first().is_some_and(|first| inline.leads(first))),
+            )
+        } else {
+            i64::from(store.transcript.has_more_before)
+        };
+        let history_row = inline.is_none() && earlier_row == 1;
         let header = banner_rows + earlier_row;
         let now = ctx.now;
 
@@ -692,17 +721,20 @@ impl Component for Transcript {
                             .unwrap_or(average)
                     })
                     .collect();
-                Estimate::new(&heights, usize::try_from(header).unwrap_or(0))
+                Estimate::new(&heights, &gaps, usize::try_from(header).unwrap_or(0))
             });
 
             let cache = &mut st.cache;
-            let mut measure = |idx: usize| -> usize {
-                if let Some(height) = known[idx] {
-                    return height;
-                }
-                let height = cache.height(cells[idx], ctx, width);
-                known[idx] = Some(height);
-                height
+            let mut measure = |idx: usize| -> (usize, bool) {
+                let height = match known[idx] {
+                    Some(height) => height,
+                    None => {
+                        let height = cache.height(cells[idx], ctx, width);
+                        known[idx] = Some(height);
+                        height
+                    }
+                };
+                (height, gaps[idx])
             };
             let (pos, _bottom) = resolve_scroll(
                 &mut st.scroll,
@@ -742,7 +774,7 @@ impl Component for Transcript {
                 super::banner::Banner::draw(ctx, banner_area, skip, buf, view);
                 banner_drawn = true;
             }
-            if earlier_row == 1 {
+            if history_row {
                 let key = store.keymap.shortcut_text(cmd::LOAD_EARLIER);
                 let key = if key == "unbound" {
                     String::new()
@@ -785,8 +817,9 @@ impl Component for Transcript {
             view.transcript.visible_ids.push(cell.id.clone());
             known[idx] = Some(height);
             draw_cell(ctx, view, &layout, y0, body, buf);
-            screen_y =
-                y0 + i64::try_from(height).unwrap_or(0) + i64::from(idx + 1 < count && height > 0);
+            screen_y = y0
+                + i64::try_from(height).unwrap_or(0)
+                + i64::from(idx + 1 < count && height > 0 && gaps[idx]);
             idx += 1;
             row_off = 0;
         }
@@ -831,7 +864,7 @@ impl Component for Transcript {
                     .unwrap_or(average)
             })
             .collect();
-        let estimate = Estimate::new(&heights, usize::try_from(header).unwrap_or(0));
+        let estimate = Estimate::new(&heights, &gaps, usize::try_from(header).unwrap_or(0));
         let total = estimate.total();
         let top_row = estimate
             .row_of(pos)
@@ -1817,9 +1850,11 @@ mod tests {
                     .transcript
                     .push_notice(NoticeLevel::Info, format!("note {index:03}"));
             }
+            let mut view = ViewState::new();
+            view.transcript.measure_budget = MeasureBudget::unlimited();
             Self {
                 store,
-                view: ViewState::new(),
+                view,
                 timing: crate::app::timing::InputTiming::default(),
                 theme: Theme::default(),
                 now: Instant::now(),
@@ -1854,6 +1889,20 @@ mod tests {
 
         fn push(&mut self, text: &str) -> CellId {
             self.store.transcript.push_notice(NoticeLevel::Info, text)
+        }
+
+        /// A session activity after the last cell, as the host's `session.activity` brings it.
+        fn activity(&mut self, id: &str, kind: &str, text: &str, data: serde_json::Value) {
+            let activity: crate::protocol::Activity = serde_json::from_value(serde_json::json!({
+                "id": id, "kind": kind, "at": 1.0, "text": text, "source": "session", "data": data
+            }))
+            .expect("activity decodes");
+            let key = self.store.transcript.key_after_last();
+            self.store.transcript.upsert(
+                CellId::Activity(id.to_string()),
+                key,
+                CellBody::Activity(Box::new(activity)),
+            );
         }
     }
 
@@ -2170,11 +2219,6 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let mut hidden = Rig::new(100);
-        // A loaded machine must not leave cells unmeasured: the wall-clock budget is not under test.
-        hidden.view.transcript.measure_budget = MeasureBudget {
-            frame: Duration::from_secs(3600),
-            floor: Duration::from_secs(3600),
-        };
         hidden.store.session.meta.settings.interaction.scrollbar = "hidden".to_string();
         hidden.view.transcript.scroll_to_bottom();
         let now = hidden.now;
@@ -2189,11 +2233,6 @@ mod tests {
         );
 
         let mut always = Rig::new(100);
-        // A loaded machine must not leave cells unmeasured: the wall-clock budget is not under test.
-        always.view.transcript.measure_budget = MeasureBudget {
-            frame: Duration::from_secs(3600),
-            floor: Duration::from_secs(3600),
-        };
         always.store.session.meta.settings.interaction.scrollbar = "always".to_string();
         always.view.transcript.scroll_to_bottom();
         let now = always.now;
@@ -2204,11 +2243,6 @@ mod tests {
         assert!(later.iter().any(|c| c == "┃"), "{later:?}");
 
         let mut short = Rig::new(2);
-        // A loaded machine must not leave cells unmeasured: the wall-clock budget is not under test.
-        short.view.transcript.measure_budget = MeasureBudget {
-            frame: Duration::from_secs(3600),
-            floor: Duration::from_secs(3600),
-        };
         short.store.session.meta.settings.interaction.scrollbar = "always".to_string();
         let now = short.now;
         let cells = column(&mut short, now);
@@ -2217,19 +2251,9 @@ mod tests {
         // `always` keeps its column: the text wraps one column narrower, so the bar covers none of it.
         let text = format!("start {} end", "word ".repeat(30));
         let mut kept = Rig::new(0);
-        // A loaded machine must not leave cells unmeasured: the wall-clock budget is not under test.
-        kept.view.transcript.measure_budget = MeasureBudget {
-            frame: Duration::from_secs(3600),
-            floor: Duration::from_secs(3600),
-        };
         kept.store.session.meta.settings.interaction.scrollbar = "always".to_string();
         kept.push(&text);
         let mut narrow = Rig::new(0);
-        // A loaded machine must not leave cells unmeasured: the wall-clock budget is not under test.
-        narrow.view.transcript.measure_budget = MeasureBudget {
-            frame: Duration::from_secs(3600),
-            floor: Duration::from_secs(3600),
-        };
         narrow.push(&text);
         assert_eq!(body_rows(&kept.rows(40, 10)), narrow.rows(39, 10));
         assert!(has(&kept.rows(40, 10), "end"));
@@ -2275,6 +2299,206 @@ mod tests {
         rig.key(KeyCode::Up, KeyModifiers::CONTROL);
         assert_eq!(rig.rows(60, 10), before);
         assert_eq!(rig.key(KeyCode::Home, KeyModifiers::NONE), KeyOutcome::Pass);
+    }
+
+    #[test]
+    fn consecutive_notices_stack_and_other_neighbours_keep_one_blank_row() {
+        let mut rig = Rig::new(0);
+        rig.push("alpha");
+        rig.push("beta");
+        let message: Result<crate::protocol::Message, _> =
+            serde_json::from_value(serde_json::json!({
+                "id": "u", "role": "user", "text": "prompt", "complete": true, "order": 5
+            }));
+        let Ok(message) = message else {
+            panic!("message decodes");
+        };
+        let key = rig.store.transcript.key_for_order(message.order);
+        rig.store.transcript.upsert(
+            CellId::Message("u".to_string()),
+            key,
+            CellBody::Message(Box::new(message)),
+        );
+        rig.push("gamma");
+        let rows = rig.rows(60, 20);
+        let at = |needle: &str| position_of(&rows, needle).map(|(_, y)| usize::from(y));
+        let (Some(alpha), Some(beta), Some(prompt), Some(gamma)) =
+            (at("alpha"), at("beta"), at("prompt"), at("gamma"))
+        else {
+            panic!("all cells draw: {rows:?}");
+        };
+        assert_eq!(beta, alpha + 1, "no blank row between notices: {rows:?}");
+        assert_eq!(
+            prompt,
+            beta + 3,
+            "one blank row before the prompt: {rows:?}"
+        );
+        assert_eq!(
+            gamma,
+            prompt + 3,
+            "one blank row after the prompt: {rows:?}"
+        );
+        // The scroll math counts the same rows the draw used.
+        let last = rows.iter().rposition(|row| !row.trim().is_empty());
+        assert_eq!(
+            last.map(|row| row + 1),
+            Some(rig.view.transcript.total_rows)
+        );
+    }
+
+    fn backlog_line(rig: &mut Rig, id: &str, text: &str) {
+        rig.activity(
+            id,
+            "custom",
+            text,
+            serde_json::json!({ "customType": "octocode-backlog-line" }),
+        );
+    }
+
+    fn drawn(rows: &[String]) -> Vec<String> {
+        let last = rows.iter().rposition(|row| !row.trim().is_empty());
+        rows[..last.map_or(0, |last| last + 1)].to_vec()
+    }
+
+    #[test]
+    fn system_activity_rows_stack_without_blank_rows() {
+        let mut rig = Rig::new(0);
+        backlog_line(&mut rig, "a1", "Backlog B1 done");
+        rig.push("middle");
+        backlog_line(&mut rig, "a2", "Backlog B2 done");
+        let rows = drawn(&rig.rows(60, 12));
+        assert_eq!(rows.len(), 3, "{rows:?}");
+        assert!(rows.iter().all(|row| !row.trim().is_empty()), "{rows:?}");
+        assert_eq!(rig.view.transcript.total_rows, 3);
+    }
+
+    #[test]
+    fn identical_system_rows_collapse_with_a_count() {
+        let mut rig = Rig::new(0);
+        for index in 0..3 {
+            backlog_line(&mut rig, &format!("r{index}"), "Backlog B1 claimed");
+        }
+        backlog_line(&mut rig, "other", "Backlog B2 done");
+        let rows = drawn(&rig.rows(60, 12));
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert!(
+            rows[0].contains("Backlog B1 claimed") && rows[0].contains("×3"),
+            "{rows:?}"
+        );
+        assert!(!rows[1].contains('×'), "{rows:?}");
+        // A repeat that arrives later updates the count of the row already drawn.
+        rig.activity(
+            "late",
+            "custom",
+            "Backlog B2 done",
+            serde_json::json!({ "customType": "octocode-backlog-line" }),
+        );
+        let rows = drawn(&rig.rows(60, 12));
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert!(rows[1].contains("×2"), "{rows:?}");
+    }
+
+    #[test]
+    fn a_collapsed_run_keeps_one_blank_row_before_the_next_message() {
+        let mut rig = Rig::new(0);
+        backlog_line(&mut rig, "r1", "Backlog B1 claimed");
+        backlog_line(&mut rig, "r2", "Backlog B1 claimed");
+        let message: crate::protocol::Message = serde_json::from_value(serde_json::json!({
+            "id": "u", "role": "user", "text": "prompt", "complete": true, "order": 5
+        }))
+        .expect("message decodes");
+        let key = rig.store.transcript.key_for_order(message.order);
+        rig.store.transcript.upsert(
+            CellId::Message("u".to_string()),
+            key,
+            CellBody::Message(Box::new(message)),
+        );
+        let rows = rig.rows(60, 12);
+        let at = |needle: &str| position_of(&rows, needle).map(|(_, y)| usize::from(y));
+        let (Some(line), Some(prompt)) = (at("Backlog B1"), at("prompt")) else {
+            panic!("both draw: {rows:?}");
+        };
+        assert_eq!(prompt, line + 3, "{rows:?}");
+    }
+
+    #[test]
+    fn a_warning_with_a_trailing_newline_leaves_no_blank_row() {
+        let mut rig = Rig::new(0);
+        rig.activity(
+            "w1",
+            "notice",
+            "ps failed: no access\n",
+            serde_json::json!({ "level": "warning" }),
+        );
+        backlog_line(&mut rig, "a1", "Backlog B1 done");
+        let rows = drawn(&rig.rows(60, 12));
+        assert_eq!(rows.len(), 2, "{rows:?}");
+    }
+
+    /// The session of the 1.12.10 screenshot: a recall row, the ps warning, the compaction warning, three internal
+    /// compaction notes, two backlog rows and a wake row drew 19 rows (each separated by a blank row).
+    #[test]
+    fn the_screenshot_session_draws_at_most_half_its_old_rows() {
+        let mut rig = Rig::new(0);
+        rig.activity(
+            "m1",
+            "custom",
+            "Memory saved 1 note",
+            serde_json::json!({ "customType": "octocode-memory-pass" }),
+        );
+        rig.activity(
+            "n1",
+            "notice",
+            "ps: operation not permitted\n",
+            serde_json::json!({ "level": "warning" }),
+        );
+        rig.activity(
+            "n2",
+            "notice",
+            "The context reached the compaction threshold without an early summary.",
+            serde_json::json!({ "level": "warning" }),
+        );
+        for index in 0..3 {
+            rig.activity(
+                &format!("f{index}"),
+                "custom",
+                "Feature state: octocode-compaction-note",
+                serde_json::json!({ "customType": "octocode-compaction-note", "kind": "downshift" }),
+            );
+        }
+        backlog_line(
+            &mut rig,
+            "b1",
+            "Backlog B4 claimed · mouse modes were rewritten…",
+        );
+        backlog_line(&mut rig, "b2", "Backlog B5 claimed");
+        rig.activity(
+            "k1",
+            "octocode-wake",
+            "Session woke",
+            serde_json::json!({ "events": [{ "kind": "timer", "label": "Timer fired" }] }),
+        );
+        let rows = rig.rows(80, 30);
+        let shown = drawn(&rows);
+        assert!(shown.len() * 2 <= 19, "{} rows: {shown:?}", shown.len());
+        assert!(shown.iter().all(|row| !row.trim().is_empty()), "{shown:?}");
+        assert!(
+            !shown.iter().any(|row| row.contains("Feature state")),
+            "{shown:?}"
+        );
+    }
+
+    #[test]
+    fn a_page_of_notices_scrolls_by_the_rows_it_draws() {
+        let mut rig = Rig::new(30);
+        rig.rows(60, 10);
+        assert_eq!(rig.view.transcript.total_rows, 30);
+        rig.view.transcript.scroll_lines(-1000, &rig.store);
+        rig.rows(60, 10);
+        rig.view.transcript.scroll_lines(7, &rig.store);
+        let rows = rig.rows(60, 10);
+        assert!(rows[0].contains("note 007"), "{rows:?}");
+        assert!(rows[1].contains("note 008"), "{rows:?}");
     }
 
     #[test]
@@ -3297,11 +3521,6 @@ mod tests {
     #[test]
     fn an_idle_screen_requests_no_frame_once_everything_is_measured() {
         let mut rig = Rig::new(30);
-        // A loaded machine must not leave cells unmeasured: the wall-clock budget is not under test.
-        rig.view.transcript.measure_budget = MeasureBudget {
-            frame: Duration::from_secs(3600),
-            floor: Duration::from_secs(3600),
-        };
         let area = Rect::new(0, 0, 60, 16);
         let draw = |rig: &mut Rig, now: Instant| -> DrawReport {
             let mut buf = Buffer::empty(area);

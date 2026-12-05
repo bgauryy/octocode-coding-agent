@@ -121,26 +121,6 @@ function whereOf(
 		where.push(clause);
 		args.push(...values);
 	};
-	const text = filter.text;
-	let match: string | undefined;
-	if (text) {
-		// Words match in any indexed field (item text, paths, notes, comments, completions); a tag matches only whole (`ui` is not found in `build`), with or without `#`.
-		const tag = `(' ' || b.tags || ' ') LIKE ? ESCAPE '\\'`;
-		const wholeTag = `% ${likeEscape(text.replace(/^#+/, ""))} %`;
-		match = matchExpression(db, text);
-		if (match) {
-			add(`(b.id IN (SELECT rowid FROM backlog_fts WHERE backlog_fts MATCH ?) OR ${tag})`, match, wholeTag);
-		} else {
-			// Without the index (no FTS5) every text field matches any substring.
-			const like = `%${likeEscape(text)}%`;
-			add(
-				`(${SEARCHED.map((column) => `b.${column} LIKE ? ESCAPE '\\'`).join(" OR ")} OR ${tag} OR EXISTS (SELECT 1 FROM backlog_completions c WHERE c.item = b.id AND c.payload LIKE ? ESCAPE '\\'))`,
-				...SEARCHED.map(() => like),
-				wholeTag,
-				like,
-			);
-		}
-	}
 	if (filter.fromItem !== undefined) add("b.from_item = ?", filter.fromItem);
 	if (filter.seqs) add(`b.seq IN (${marks(filter.seqs)})`, ...filter.seqs);
 	for (const word of filter.titleWords ?? []) add("b.title LIKE ? ESCAPE '\\'", `%${likeEscape(word)}%`);
@@ -166,6 +146,26 @@ function whereOf(
 	if (filter.assignees) add(`b.assignee IN (${marks(filter.assignees)})`, ...filter.assignees);
 	if (filter.updatedSince !== undefined) add("b.updated_at >= ?", filter.updatedSince);
 	if (filter.createdSince !== undefined) add("b.created_at >= ?", filter.createdSince);
+	const text = filter.text;
+	let match: string | undefined;
+	if (text) {
+		// Words match in any indexed field (item text, paths, notes, comments, completions); a tag matches only whole (`ui` is not found in `build`), with or without `#`.
+		const tag = `(' ' || b.tags || ' ') LIKE ? ESCAPE '\\'`;
+		const wholeTag = `% ${likeEscape(text.replace(/^#+/, ""))} %`;
+		match = matchExpression(db, text, { clause: where.join(" AND "), args });
+		if (match) {
+			add(`(b.id IN (SELECT rowid FROM backlog_fts WHERE backlog_fts MATCH ?) OR ${tag})`, match, wholeTag);
+		} else {
+			// Without the index (no FTS5) every text field matches any substring.
+			const like = `%${likeEscape(text)}%`;
+			add(
+				`(${SEARCHED.map((column) => `b.${column} LIKE ? ESCAPE '\\'`).join(" OR ")} OR ${tag} OR EXISTS (SELECT 1 FROM backlog_completions c WHERE c.item = b.id AND c.payload LIKE ? ESCAPE '\\'))`,
+				...SEARCHED.map(() => like),
+				wholeTag,
+				like,
+			);
+		}
+	}
 	return { clause: where.join(" AND "), args, ...(match ? { match } : {}) };
 }
 

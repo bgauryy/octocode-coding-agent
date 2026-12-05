@@ -132,7 +132,7 @@ describe("bash script execution confinement under active reservations (F7b)", ()
 		}
 	});
 
-	it("blocks unconfined scripts in reservationGate while a team peer holds a lease, and lets them run without leases", async () => {
+	it("holds back unconfined scripts that name a reserved path while a team peer holds a lease, and lets the rest start", async () => {
 		const cwd = fs.realpathSync(tmp());
 		fs.mkdirSync(path.join(cwd, ".git"));
 		const db = path.join(tmp(), "team.sqlite");
@@ -147,15 +147,17 @@ describe("bash script execution confinement under active reservations (F7b)", ()
 		await owner.lock(["src/a.ts"]);
 
 		for (const cmd of UNCONFINED_SCRIPTS) {
-			const verdict = await peer.gate(cmd);
-			expect(verdict, `under lease: ${cmd}`).toMatchObject({
+			// Naming no reserved path, a script starts (a program path still asks first: `opaqueRunner`).
+			expect((await peer.gate(cmd))?.block, `under lease: ${cmd}`).toBeFalsy();
+			const verdict = await peer.gate(`${cmd} src/a.ts`);
+			expect(verdict, `under lease: ${cmd} src/a.ts`).toMatchObject({
 				block: true,
 				reason: expect.stringContaining(owner.team.id!),
 			});
 		}
 
 		// Node refusal advises CONFINE_FLAGS.
-		const nodeVerdict = await peer.gate("node scripts/rewrite.js");
+		const nodeVerdict = await peer.gate("node scripts/rewrite.js src/a.ts");
 		expect(nodeVerdict?.reason).toContain(CONFINE_FLAGS);
 
 		// Safe commands still pass under active lease.
@@ -175,7 +177,7 @@ describe("bash script execution confinement under active reservations (F7b)", ()
 
 		seedPeerLease(peerDbPath(), path.join(cwd, "src", "a.ts"));
 
-		const verdict = await agent.gate("./scripts/codegen.sh");
+		const verdict = await agent.gate("./scripts/codegen.sh src/a.ts");
 		expect(verdict).toMatchObject({
 			block: true,
 			reason: expect.stringContaining("cc (claude agent in agents-communication"),

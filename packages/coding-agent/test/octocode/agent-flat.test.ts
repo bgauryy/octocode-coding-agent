@@ -89,47 +89,34 @@ describe("the agent family in a main session", () => {
 		expect(listed.content.length).toBeGreaterThan(0);
 	});
 
-	it("refuses each retired call shape and names the field to use", async () => {
+	it("rejects fields outside each current contract", async () => {
 		const { fake, ctx } = await mainSession();
-		const refused = (tool: string, args: Record<string, unknown>) => {
-			const t = fake.tools.get(tool)!;
-			return expect(() =>
-				validateToolArguments(t, { type: "toolCall", id: "c", name: tool, arguments: { reason: "r", ...args } }),
-			);
-		};
-		refused("agent", { type: "task", task: "t", goal: "g" }).toThrow(
-			/`type` was removed; drop it: `agent` starts a task; for messages or reservations call the `sendMessage` or `coordinate` tool/,
-		);
-		refused("agent", { task: "t", goal: "g", context: "fork" }).toThrow(/`context` is now fork/);
-		refused("agent", { task: "t", goal: "g", fork: "maybe" }).toThrow(/fork.*boolean|boolean.*fork/s);
-		refused("agent", { task: "t", goal: "g", isolate: true }).toThrow(/`isolate: true` is now `isolate: "worktree"`/);
-		const forkAtAlone = () =>
-			validateToolArguments(fake.tools.get("agent"), {
-				type: "toolCall",
-				id: "c",
-				name: "agent",
-				arguments: { reason: "r", task: "t", goal: "g", forkAt: 3, mcp: ["x"] },
-			});
-		expect(forkAtAlone).toThrow(/`mcp` is now servers/);
-		expect(forkAtAlone).toThrow(/^(?![\s\S]*`forkAt`)/);
-		refused("agent", { task: "t", goal: "g", workingCopy: true }).toThrow(/isolate: "copy"/);
-		refused("agent", { task: "t", goal: "g", mcp: ["x"] }).toThrow(/`mcp` is now servers/);
-		refused("agent", { task: "t", goal: "g", headless: true }).toThrow(
-			/`headless` was removed; drop it: the browser profile sets it/,
-		);
-		refused("coordinate", { action: "list", withinMinutes: 5 }).toThrow(/`withinMinutes` is now since/);
-		refused("coordinate", { action: "stop", subagent: "kid" }).toThrow(/`subagent` is now id/);
-		refused("sendMessage", { to: "parent", message: "m", wake: false }).toThrow(/`wake` is now delivery/);
-		refused("sendMessage", { to: "parent", message: "m", interrupt: true }).toThrow(/delivery: interrupt/);
-		refused("sendMessage", { messages: [{ to: "a", message: "m" }] }).toThrow(/`messages` is now a `to` list/);
-		refused("coordinate", { type: "coordinate", action: "list" }).toThrow(
-			/`type` was removed; drop it: the tool itself is the type/,
-		);
-		// Claude Code's task field names are not ours either.
-		refused("agent", { prompt: "p", description: "d" }).toThrow();
-		await expect(
-			fake.tools.get("agent").execute("c", { task: "t", reason: "r" }, undefined, undefined, ctx),
-		).rejects.toThrow("A goal is required");
+		const invalid: Array<[string, Record<string, unknown>, string]> = [
+			["agent", { type: "task", task: "t", goal: "g" }, "type"],
+			["agent", { task: "t", goal: "g", context: "fork" }, "context"],
+			["agent", { task: "t", goal: "g", fork: "maybe" }, "fork"],
+			["agent", { task: "t", goal: "g", isolate: true }, "isolate"],
+			["agent", { task: "t", goal: "g", workingCopy: true }, "workingCopy"],
+			["agent", { task: "t", goal: "g", mcp: ["x"] }, "mcp"],
+			["agent", { task: "t", goal: "g", headless: true }, "headless"],
+			["coordinate", { action: "list", withinMinutes: 5 }, "withinMinutes"],
+			["coordinate", { action: "stop", subagent: "kid" }, "subagent"],
+			["sendMessage", { to: "parent", message: "m", wake: false }, "wake"],
+			["sendMessage", { to: "parent", message: "m", interrupt: true }, "interrupt"],
+			["sendMessage", { messages: [{ to: "a", message: "m" }] }, "messages"],
+			["coordinate", { type: "list", action: "list" }, "type"],
+		];
+		for (const [name, args, field] of invalid) {
+			const validate = () =>
+				validateToolArguments(fake.tools.get(name), {
+					type: "toolCall",
+					id: "c",
+					name,
+					arguments: { reason: "r", ...args },
+				});
+			expect(validate).toThrow(field);
+			expect(validate).not.toThrow(/was removed|is now/);
+		}
 		await expect(
 			fake.tools
 				.get("agent")!

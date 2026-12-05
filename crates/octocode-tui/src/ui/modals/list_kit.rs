@@ -240,7 +240,10 @@ pub fn draw_lines(area: Rect, lines: &[Line<'static>], buf: &mut Buffer) {
 
 /// `⌕ query` or the dim placeholder.
 pub fn search_line(ctx: &Ctx<'_>, query: &str, placeholder: &str) -> Line<'static> {
-    let glyph = Span::styled("⌕ ", ctx.theme.style(Token::Muted));
+    let glyph = Span::styled(
+        format!("{} ", glyphs::set().search),
+        ctx.theme.style(Token::Muted),
+    );
     if query.is_empty() {
         Line::from(vec![
             glyph,
@@ -268,7 +271,7 @@ pub fn draw_search(
         return;
     }
     draw_lines(area, &[search_line(ctx, query, placeholder)], buf);
-    let column = str_width("⌕ ") + str_width(query);
+    let column = str_width(glyphs::set().search) + 1 + str_width(query);
     let x = area.x
         + u16::try_from(column)
             .unwrap_or(u16::MAX)
@@ -617,7 +620,8 @@ impl ListState {
         view: &mut ViewState,
     ) {
         let theme = ctx.theme;
-        let glyph = " ⌕ ";
+        let glyph = format!(" {} ", glyphs::set().search);
+        let glyph = glyph.as_str();
         let (text, token) = if self.filter.is_empty() {
             (placeholder, Token::Dim)
         } else {

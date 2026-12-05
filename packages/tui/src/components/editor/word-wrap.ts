@@ -1,6 +1,9 @@
-import { visibleWidth } from "../../utils/width.ts";
-import { splitWideGrapheme } from "../../utils/wrap.ts";
-import { cjkBreakRegex, isWhitespaceChar } from "../../utils/chars.ts";
+import {
+	visibleWidth,
+	splitWideGrapheme,
+	cjkBreakRegex,
+	isWhitespaceChar,
+} from "@octocodeai/octocode-common/terminal-width";
 import { graphemeSegmenter, isPasteMarker } from "./segmentation.ts";
 
 /**

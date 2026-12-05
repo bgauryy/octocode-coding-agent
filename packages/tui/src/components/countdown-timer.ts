@@ -2,8 +2,7 @@
  * Reusable countdown timer for dialog components.
  */
 
-import { animationClock } from "../tokens/clock.ts";
-import { MOTION } from "../tokens/design.ts";
+import { animationClock, MOTION } from "@octocodeai/octocode-common/terminal-colors";
 import type { TUI } from "../tui/types.ts";
 
 export class CountdownTimer {

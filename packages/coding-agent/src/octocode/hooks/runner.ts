@@ -142,6 +142,7 @@ function verdictOf(event: HookEvent, run: HookRun, protocol: HookProtocol): Hook
 		(protocol === "claude" && event === "PostCompact") ||
 		run.timedOut ||
 		event === "Notification" ||
+		event === "PathChanged" ||
 		event === "PostMessageReceive"
 	)
 		return {};

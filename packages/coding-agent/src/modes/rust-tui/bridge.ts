@@ -11,10 +11,8 @@ import type {
 	TerminalHostFrame,
 	TerminalHostMeta,
 } from "@octocodeai/octocode-contracts";
-import { TerminalHostFrameSchema } from "@octocodeai/octocode-contracts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { primeTmuxCaches } from "@octocodeai/octocode-tui";
-import { Errors } from "typebox/value";
 import type { AgentSession } from "../../core/agent-session.ts";
 import type { AgentSessionRuntime } from "../../core/agent-session-runtime.ts";
 import { getApplicationPort } from "../../core/application/index.ts";
@@ -27,11 +25,14 @@ import { HostCommandsFeed } from "./commands.ts";
 import { type DialogPorts, OpenDialogs } from "./dialog.ts";
 import { PendingDialogs } from "./pending-dialogs.ts";
 import { BridgeFooter } from "./footer.ts";
-import { hostMeta, type StartupReason } from "./meta.ts";
+import { assertHostFrame } from "./frame-check.ts";
+import { hostMeta, startupFacts, type StartupReason, type TerminalStartup } from "./meta.ts";
 import { SentText } from "./open.ts";
 import { showPage } from "./page.ts";
 import { SessionPickers } from "./pick-session.ts";
 import { ClientStream } from "./stream.ts";
+import { startHostBeat } from "./beat.ts";
+import { DEFAULT_RENDER_WIDTH } from "./message-render.ts";
 import { BridgeQueue } from "./queue.ts";
 import { type ClientUi, createClientUi, statusRequest, uiRequest } from "./session-ui.ts";
 import { bridgeCommandActions, keybindingNotices } from "./surfaces.ts";
@@ -39,10 +40,10 @@ import { BackgroundTasks } from "./tasks.ts";
 import { type ClientTheme, ClientThemeState, registerSessionThemes } from "./theme.ts";
 import { type TerminalClient, TransportClosedError } from "./transport.ts";
 
-/** Host frames are checked against their schema under test only: production pays nothing on the hot path. */
-const checksWire = (): boolean => Boolean(process.env.VITEST) || process.env.NODE_ENV === "test";
-
 type NoticeLevel = "info" | "warning" | "error";
+
+/** How long a changed width or theme settles before the client's custom messages are drawn again. */
+const REDRAW_DELAY_MS = 150;
 
 export class Bridge {
 	readonly runtime: AgentSessionRuntime;
@@ -53,7 +54,7 @@ export class Bridge {
 	private readonly asked = new OpenDialogs(this.pending);
 	/** Countdowns of open `ask` requests, stopped by `ui.hold`. */
 	readonly holds = new Map<string, () => void>();
-	/** Aborted when the client exits: every open dialog resolves with its default. */
+	/** Aborted when the client's channel closes (`client.signal`) or the bridge lets it go: open dialogs take their defaults. */
 	readonly uiAbort = new AbortController();
 	readonly footer: BridgeFooter;
 	readonly pickers: SessionPickers;
@@ -73,6 +74,8 @@ export class Bridge {
 	private reason: StartupReason = "startup";
 	private nextReason: StartupReason | undefined;
 	private lastMeta: TerminalHostMeta | undefined;
+	/** `host.meta.startup`, read once per bound session (`bind`, `rebind`, `afterReload`), not on every resend. */
+	private startup: TerminalStartup | undefined;
 	private readonly tasks = new BackgroundTasks((error) => this.fault(error));
 	/** `host.meta` and `host.commands` went out: the client may get the other frames now. */
 	private greeted = false;
@@ -85,6 +88,9 @@ export class Bridge {
 		this.runtime = runtime;
 		this.client = client;
 		this.verbose = verbose;
+		// The transport owns the lifecycle: its signal ends this one (a channel already closed ends it at once).
+		if (client.signal.aborted) this.uiAbort.abort();
+		else client.signal.addEventListener("abort", () => this.uiAbort.abort(), { once: true });
 		this.theme = new ClientThemeState(hello.terminal?.appearance ?? "unknown", hello.terminal?.colors);
 		this.keybindings = KeybindingsManager.create();
 		this.footer = new BridgeFooter(
@@ -92,9 +98,9 @@ export class Bridge {
 			(frame) => {
 				if (this.greeted) this.send(frame);
 			},
-			(state) => {
-				// The session's name rides in host.meta too.
-				if (state.sessionName !== this.lastMeta?.sessionName) this.sendMeta();
+			(name) => {
+				// The session's name is `host.meta`'s: it goes again when the session was renamed.
+				if (name !== this.lastMeta?.sessionName) this.sendMeta();
 			},
 		);
 		this.footer.countProviders(runtime.session);
@@ -114,12 +120,48 @@ export class Bridge {
 		this.stream = new ClientStream({
 			write: (frame) => this.write(frame),
 			session: () => this.session,
+			width: () => this.columns,
 			closed: () => this.closed,
 			run: (work) => this.run(work),
 			resynced: () => this.queue.publish(),
 		});
 		// Clicks on drawn links reach the host (`open`), as in the Node UI's fullscreen mode: backlog ids are links.
 		setItemClicksIntercepted(true);
+		this.stopBeat = startHostBeat(
+			() => this.session.isStreaming,
+			(frame) => this.send(frame),
+		);
+	}
+
+	/** Columns of the client's terminal, from its `terminal.size`; custom messages are drawn for it. */
+	columns = DEFAULT_RENDER_WIDTH;
+	private redrawTimer: NodeJS.Timeout | undefined;
+	private readonly stopBeat: () => void;
+
+	/** The client reported its size: custom messages drawn for another width are drawn again, once resizing settles. */
+	setColumns(columns: number): void {
+		if (!(columns > 0) || columns === this.columns) return;
+		this.columns = columns;
+		this.redrawMessages();
+	}
+
+	/**
+	 * The theme the client shows changed (its terminal's appearance or colours, a setting): the host's own theme follows,
+	 * as the Node UI's does, and the custom messages drawn in the old one are drawn again.
+	 */
+	private themeMoved(): void {
+		const name = this.lastMeta?.theme?.name;
+		if (name) applyTheme(name);
+		this.redrawMessages();
+	}
+
+	/** Custom messages the client holds are drawn again (width or theme moved); a burst of changes sends one snapshot. */
+	private redrawMessages(): void {
+		clearTimeout(this.redrawTimer);
+		this.redrawTimer = setTimeout(() => {
+			this.redrawTimer = undefined;
+			if (!this.closed) this.run(() => this.stream.redraw());
+		}, REDRAW_DELAY_MS);
 	}
 
 	get session(): AgentSession {
@@ -144,7 +186,7 @@ export class Bridge {
 
 	/** The client has gone, or the bridge let it go: nothing more reaches it. */
 	get closed(): boolean {
-		return this.client.closed || this.uiAbort.signal.aborted;
+		return this.uiAbort.signal.aborted;
 	}
 
 	/**
@@ -163,10 +205,7 @@ export class Bridge {
 
 	/** The one place a frame leaves by; resolves once the client has room for the next, throws once it has gone. */
 	private write(frame: TerminalHostFrame): Promise<void> {
-		if (checksWire()) {
-			const [first] = Errors(TerminalHostFrameSchema, frame);
-			if (first) throw new Error(`Invalid ${frame.type} frame at ${first.instancePath || "/"}: ${first.message}`);
-		}
+		assertHostFrame(frame);
 		this.sent.record(frame, this.runtime.cwd);
 		if (frame.type === "ui.request") this.asked.sent(frame.request);
 		return this.client.send(frame);
@@ -211,8 +250,10 @@ export class Bridge {
 
 	/** `host.meta` with `theme`, or the theme the setting resolves to now. */
 	sendMeta(theme?: ClientTheme): void {
+		const before = JSON.stringify(this.lastMeta?.theme);
 		this.lastMeta = this.metaFrame(theme);
 		this.send(this.lastMeta);
+		if (before !== JSON.stringify(this.lastMeta.theme)) this.themeMoved();
 		this.showThemeFailure();
 	}
 
@@ -220,8 +261,10 @@ export class Bridge {
 	private refreshMeta(): void {
 		const next = this.metaFrame();
 		if (JSON.stringify(next) === JSON.stringify(this.lastMeta)) return;
+		const themeMoved = JSON.stringify(next.theme) !== JSON.stringify(this.lastMeta?.theme);
 		this.lastMeta = next;
 		this.send(next);
+		if (themeMoved) this.themeMoved();
 		this.showThemeFailure();
 	}
 
@@ -242,7 +285,7 @@ export class Bridge {
 			session: this.session,
 			cwd: this.runtime.cwd,
 			theme,
-			startup: this.reason,
+			startup: (this.startup ??= startupFacts(this.session, this.reason)),
 			keybindings: this.keybindings,
 			verbose: this.verbose,
 		});
@@ -277,6 +320,7 @@ export class Bridge {
 		// A new manager reads `keybindings.json` again.
 		this.keybindings = KeybindingsManager.create();
 		this.reason = "reload";
+		this.startup = undefined;
 		registerSessionThemes(this.session);
 		this.sendMeta();
 		this.sendCommands();
@@ -350,12 +394,12 @@ export class Bridge {
 	async rebind(): Promise<void> {
 		this.stream.close();
 		this.reason = this.nextReason ?? "resume";
+		this.startup = undefined;
 		this.resetFeatureUi();
 		this.footer.rebind(this.session, this.runtime.cwd);
 		await this.bind();
 		this.sendMeta();
 		this.sendCommands();
-		this.send(this.footer.frame());
 		await this.connect();
 		// The new session's queues, with what was carried over.
 		this.queue.follow(this.session);
@@ -388,6 +432,9 @@ export class Bridge {
 		this.uiAbort.abort();
 		this.pendingDialogs.cancelAll();
 		this.holds.clear();
+		clearTimeout(this.redrawTimer);
+		this.redrawTimer = undefined;
+		this.stopBeat();
 		this.stream.close();
 		this.queue.dispose();
 		this.footer.dispose();

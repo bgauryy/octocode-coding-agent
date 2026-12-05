@@ -8,6 +8,7 @@ import { FileGuard } from "../../src/octocode/files/tool/guard.ts";
 import { registerFileTool } from "../../src/octocode/native/tools/file/tool.ts";
 import { sha256 } from "@octocodeai/octocode-common/atomic-file";
 import { fakeCtx, fakePermission, fakeHost } from "./fake-host.ts";
+import { changeTool } from "./helpers.ts";
 
 describe("optional anchored edit adapter", () => {
 	const dirs: string[] = [];
@@ -120,7 +121,7 @@ describe("optional anchored edit adapter", () => {
 		const f = fixture("first\nreturn null\nsecond\nreturn null\n");
 		const api = fakeHost();
 		registerFileTool(api.api, f.guard, fakePermission());
-		const tool = api.tools.get("file")!;
+		const tool = changeTool(api.tools);
 		const run = (query: ReturnType<typeof f.edit>) =>
 			tool.execute("anchored", { queries: [query] }, undefined, undefined, fakeCtx({ cwd: join(f.file, "..") }));
 		const result = await run(f.edit(4, "return null", "return 42"));
@@ -137,7 +138,7 @@ describe("optional anchored edit adapter", () => {
 		const f = fixture("a\nreturn null\nb\nreturn null\n");
 		const api = fakeHost();
 		registerFileTool(api.api, f.guard, fakePermission());
-		const tool = api.tools.get("file")!;
+		const tool = changeTool(api.tools);
 		const run = (query: ReturnType<typeof f.edit>) =>
 			tool.execute("chained", { queries: [query] }, undefined, undefined, fakeCtx({ cwd: join(f.file, "..") }));
 		const first = await run(f.edit(4, "return null", "return 42"));
@@ -151,7 +152,7 @@ describe("optional anchored edit adapter", () => {
 		const f = fixture("a\nreturn null\nb\nreturn null\nc\n");
 		const api = fakeHost();
 		registerFileTool(api.api, f.guard, fakePermission());
-		const tool = api.tools.get("file")!;
+		const tool = changeTool(api.tools);
 		const run = (query: ReturnType<typeof f.edit>) =>
 			tool.execute("chain", { queries: [query] }, undefined, undefined, fakeCtx({ cwd: join(f.file, "..") }));
 		// The read's digest stays usable: the first edit adds a line above line 4.
@@ -170,15 +171,13 @@ describe("optional anchored edit adapter", () => {
 		const f = fixture("\ufeffα\r\nβ\r\nα\r\n");
 		const api = fakeHost();
 		registerFileTool(api.api, f.guard, fakePermission());
-		const result = await api.tools
-			.get("file")!
-			.execute(
-				"anchored-crlf",
-				{ queries: [f.edit(3, "α", "Ω")] },
-				undefined,
-				undefined,
-				fakeCtx({ cwd: join(f.file, "..") }),
-			);
+		const result = await changeTool(api.tools).execute(
+			"anchored-crlf",
+			{ queries: [f.edit(3, "α", "Ω")] },
+			undefined,
+			undefined,
+			fakeCtx({ cwd: join(f.file, "..") }),
+		);
 		expect(result.content[0].text).toContain("OK edit");
 		expect(readFileSync(f.file, "utf8")).toBe("\ufeffα\r\nβ\r\nΩ\r\n");
 	});
@@ -187,7 +186,7 @@ describe("optional anchored edit adapter", () => {
 		const f = fixture("one\ntwo\n");
 		const api = fakeHost();
 		registerFileTool(api.api, f.guard, fakePermission());
-		const tool = api.tools.get("file")!;
+		const tool = changeTool(api.tools);
 		const good = { line: 2, sourceSha256: sha256(f.bytes), oldText: "two", newText: "TWO" };
 		const cases: [Record<string, unknown>, RegExp][] = [
 			[{ replaceAll: true }, /replaceAll cannot be combined with line/],

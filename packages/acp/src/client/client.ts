@@ -277,7 +277,7 @@ export class AcpBackend implements ExternalBackend {
 	}
 
 	/**
-	 * Ignore unrelated sessions and thoughts; the turn capture owns bounded previews and overflow evidence. Config updates
+	 * Ignore unrelated sessions; thoughts go to the turn listener only, and the turn capture owns bounded previews and overflow evidence for the rest. Config updates
 	 * refresh the model state between turns too. Slash-command catalogs are the peer's own UI: they can run to hundreds of
 	 * entries and repeat every turn, so they never reach the reply.
 	 */
@@ -290,8 +290,9 @@ export class AcpBackend implements ExternalBackend {
 		}
 		if (update.sessionUpdate === "available_commands_update") return;
 		const turn = this.active;
-		if (!turn || turn.signal.aborted || update.sessionUpdate === "agent_thought_chunk") return;
-		turn.output.append(notification);
+		if (!turn || turn.signal.aborted) return;
+		// Thoughts reach the listener only: the reply is the agent's answer, and a thought is not evidence of it.
+		if (update.sessionUpdate !== "agent_thought_chunk") turn.output.append(notification);
 		try {
 			turn.onUpdate?.(update);
 		} catch {

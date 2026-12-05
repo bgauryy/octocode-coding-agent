@@ -19,6 +19,8 @@ export interface RuntimeLimits {
 	readonly maxConcurrency: number;
 	/** How many shell commands the runtime's own tools may run at once. */
 	readonly shellConcurrency: number;
+	/** How many child runs may wait for a permit; the next one is refused as overloaded. Absent: the runtime's default. */
+	readonly maxPending?: number;
 }
 
 /**
@@ -29,7 +31,7 @@ export interface RuntimeLimits {
  */
 export class SharedRuntime {
 	readonly #limits: () => RuntimeLimits;
-	readonly #owners = new Map<string, RuntimeRunOwner>();
+	readonly #owners = new Map<string, { owner: RuntimeRunOwner; handle: NapiPoolHandle }>();
 	#handle: NapiPoolHandle | undefined;
 	#users = 0;
 
@@ -63,8 +65,8 @@ export class SharedRuntime {
 	ensure(): NapiPoolHandle {
 		if (this.#handle) return this.#handle;
 		const addon = requireRustCoreNapi();
-		const { maxConcurrency, shellConcurrency } = this.#limits();
-		const handle = new addon.NapiPoolHandle(maxConcurrency, shellConcurrency);
+		const { maxConcurrency, shellConcurrency, maxPending } = this.#limits();
+		const handle = new addon.NapiPoolHandle(maxConcurrency, shellConcurrency, maxPending);
 		this.#handle = handle;
 		handle.onEvent((line) => this.#onEvent(handle, line));
 		return handle;
@@ -72,9 +74,12 @@ export class SharedRuntime {
 
 	/** Sends every frame of `runId` to `owner` until the returned function releases the run. */
 	claim(runId: string, owner: RuntimeRunOwner): () => void {
-		this.#owners.set(runId, owner);
+		const handle = this.#handle;
+		if (!handle) throw new Error("Cannot claim a run before starting the Rust agent pool.");
+		const entry = { owner, handle };
+		this.#owners.set(runId, entry);
 		return () => {
-			if (this.#owners.get(runId) === owner) this.#owners.delete(runId);
+			if (this.#owners.get(runId) === entry) this.#owners.delete(runId);
 		};
 	}
 
@@ -99,7 +104,8 @@ export class SharedRuntime {
 	#onEvent(handle: NapiPoolHandle, line: string | null): void {
 		if (line === null) {
 			if (this.#handle === handle) this.#handle = undefined;
-			this.#close(new Error("Rust agent pool shut down."));
+			// A replacement pool may already be running when this handle's final callback arrives.
+			this.#close(handle, new Error("Rust agent pool shut down."));
 			return;
 		}
 		let frame: RuntimeFrame;
@@ -115,17 +121,24 @@ export class SharedRuntime {
 		try {
 			if (frame.type === "host_cancel") {
 				// A cancel names a call, not a run: the owner that holds the call ignores the others.
-				for (const owner of this.#owners.values()) owner.frame(frame);
-			} else if (frame.runId !== undefined) this.#owners.get(frame.runId)?.frame(frame);
+				for (const entry of this.#owners.values()) if (entry.handle === handle) entry.owner.frame(frame);
+			} else if (frame.runId !== undefined) {
+				const entry = this.#owners.get(frame.runId);
+				if (entry?.handle === handle) entry.owner.frame(frame);
+			}
 		} catch (error) {
-			this.#close(error instanceof Error ? error : new Error(errorMessage(error)));
+			this.#close(handle, error instanceof Error ? error : new Error(errorMessage(error)));
 		}
 	}
 
-	#close(error: Error): void {
-		const owners = [...this.#owners.values()];
-		this.#owners.clear();
-		for (const owner of new Set(owners)) owner.closed(error);
+	#close(handle: NapiPoolHandle, error: Error): void {
+		const owners = new Set<RuntimeRunOwner>();
+		for (const [runId, entry] of this.#owners) {
+			if (entry.handle !== handle) continue;
+			this.#owners.delete(runId);
+			owners.add(entry.owner);
+		}
+		for (const owner of owners) owner.closed(error);
 	}
 }
 

@@ -54,6 +54,11 @@ export interface RegisteredCommand {
 	 * the command, so a message that starts with the command's name (`/harness shows only skills`) is not lost.
 	 */
 	argumentWords?: readonly string[];
+	/**
+	 * The part the host drives through this command, so the host finds it by role and not by name: `plan` is the planning
+	 * control (`AgentSession.controlPlan`). Only a native feature's command with a role is used.
+	 */
+	role?: "plan";
 	getArgumentCompletions?: (argumentPrefix: string) => AutocompleteItem[] | null | Promise<AutocompleteItem[] | null>;
 	handler: (args: string, ctx: CommandContext) => Promise<void>;
 }

@@ -8,6 +8,7 @@ import type { SessionState } from "./state.ts";
 import { loadSessionFile } from "./storage.ts";
 import { indexSessionEntries } from "./tree.ts";
 import { upgradeSessionEntries } from "./upgrade.ts";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 /**
  * Upgrades the entries of a session just opened from `file` (`upgrade.ts`) and rewrites the file once. The original is
@@ -29,7 +30,7 @@ export function upgradeOpenedSession(state: SessionState, file: string, rewrite:
 	} catch (error) {
 		// The replacement is atomic: the file is as it was.
 		if (backup !== undefined) rmSync(backup, { force: true });
-		const reason = error instanceof Error ? error.message : String(error);
+		const reason = errorMessage(error);
 		notify(
 			`Session ${file} was not upgraded on disk (${reason}); it is upgraded in memory and tried again at the next open.`,
 			state,

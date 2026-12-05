@@ -29,6 +29,16 @@ describe("the report a parent's context gets", () => {
 		expect(fs.readFileSync(path.join(scratch, "report.md"), "utf8")).toBe(whole);
 	});
 
+	it("keeps a fragment of a long line instead of dropping it, so the preview stays full", () => {
+		const report = new ReportTracker(tmp());
+		report.answer(`done. Fixed.\n${"short line\n".repeat(30)}${"y".repeat(6000)}\nlast`, "stop");
+		const { body } = report.result();
+		expect(Buffer.byteLength(body)).toBeGreaterThan(INLINE_BYTES - 200);
+		expect(Buffer.byteLength(body)).toBeLessThanOrEqual(INLINE_BYTES + NOTICE_BYTES);
+		expect(body).toContain("yyyyyyyyyy");
+		expect(body).toContain("[Output trimmed");
+	});
+
 	it("inlines a report within the cap whole, with no file and no pointer", () => {
 		const scratch = tmp();
 		const report = new ReportTracker(scratch);

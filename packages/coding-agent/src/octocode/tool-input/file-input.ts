@@ -3,6 +3,9 @@ import { expandPath } from "../../core/tools/path-utils.ts";
 import type { ToolChange, ToolEffect } from "../../core/features/types.ts";
 import { fileShapeError } from "./file-shape.ts";
 import { parsePatch } from "./codex-patch/patch.ts";
+import { EDIT_TOOL, isChangeTool } from "../../core/tools/tool-names.ts";
+import { validateEditInput } from "./edit-shape.ts";
+import { singleFileEdit } from "../shared/edit-input.ts";
 interface PatchChange {
 	type: "write" | "edit" | "delete";
 	path: string;
@@ -49,6 +52,12 @@ export function validateFileInput(input: Record<string, unknown>): void {
 	if (input.patch !== undefined && typeof input.patch !== "string") throw new Error("Patch must be a string");
 	if (input.queries !== undefined && !Array.isArray(input.queries)) throw new Error("Queries must be an array");
 }
+
+/** The shape check of the change tool `toolName` (`edit`, else `file`). */
+export function validateChangeInput(toolName: string, input: Record<string, unknown>): void {
+	if (toolName === EDIT_TOOL) validateEditInput(input);
+	else validateFileInput(input);
+}
 /**
  * What a `file` call changes, as its declared effect: each change's path and type, a move's destination as a write.
  * `undefined` when the call names changes but none can be read (a patch that does not parse), so a guard cannot treat
@@ -69,9 +78,16 @@ function fileToolChanges(input: Record<string, unknown>): ToolChange[] | undefin
 /** The `file` tool's declared effect: it writes the files its queries or patch name. */
 export const FILE_TOOL_EFFECT: ToolEffect = { kind: "write", changes: fileToolChanges };
 
-/** Files a `file` call is about to change; empty for any other tool. */
+/** The `edit` tool's declared effect: the files its queries name, or the one file of Pi's single-file shape (`singleFileEdit`). */
+export const EDIT_TOOL_EFFECT: ToolEffect = {
+	kind: "write",
+	changes: (input) =>
+		singleFileEdit(input) ? [{ path: input.path, type: "edit", detail: input }] : fileToolChanges(input),
+};
+
+/** Files a `file` or `edit` call is about to change; empty for any other tool. */
 export function mutatedPaths(toolName: string, input: unknown): string[] {
-	if (typeof input !== "object" || input === null || toolName !== "file") return [];
+	if (typeof input !== "object" || input === null || !isChangeTool(toolName)) return [];
 	return (fileToolChanges(input as Record<string, unknown>) ?? []).map((change) => change.path);
 }
 
@@ -85,5 +101,9 @@ export function fileChanges(input: Record<string, unknown>): Record<string, unkn
 			return [];
 		}
 	}
-	return Array.isArray(input.queries) ? input.queries.filter(isRecord) : [];
+	return Array.isArray(input.queries) ? input.queries.filter(isRecord).map(typedChange) : [];
 }
+
+/** An `edit` tool query names no `type`: it is an edit. A `file` query keeps the type it names. */
+export const typedChange = (query: Record<string, unknown>): Record<string, unknown> =>
+	query.type === undefined && Array.isArray(query.edits) ? { ...query, type: "edit" } : query;

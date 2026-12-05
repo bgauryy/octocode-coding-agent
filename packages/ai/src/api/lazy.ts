@@ -2,6 +2,7 @@ import type { Api, AssistantMessage, AssistantMessageEvent, Model, ProviderStrea
 import { createPendingAssistantMessage } from "../utils/assistant-message.ts";
 import { redactProviderText } from "../utils/error-body.ts";
 import { AssistantMessageEventStream } from "../utils/event-stream.ts";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 function createSetupErrorMessage(
 	model: Model<Api>,
@@ -12,7 +13,7 @@ function createSetupErrorMessage(
 	return {
 		...createPendingAssistantMessage(model),
 		stopReason: aborted ? "aborted" : "error",
-		errorMessage: redactProviderText(error instanceof Error ? error.message : String(error)),
+		errorMessage: redactProviderText(errorMessage(error)),
 		timestamp,
 	};
 }

@@ -29,6 +29,7 @@ import type {
 	SessionBeforeEvent,
 	SessionBeforeEventResult,
 } from "./types.ts";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 export async function dispatchBoundary(
 	host: RunnerHost,
@@ -57,7 +58,7 @@ export async function dispatchBoundary(
 				host.emitError({
 					source: ext.path,
 					event: baseEvent.type,
-					error: err instanceof Error ? err.message : String(err),
+					error: errorMessage(err),
 					stack: err instanceof Error ? err.stack : undefined,
 				});
 			}
@@ -70,7 +71,7 @@ export async function dispatchBoundary(
 				host.emitError({
 					source: ext.path,
 					event: baseEvent.type,
-					error: `Invalid boundary entries: ${err instanceof Error ? err.message : String(err)}`,
+					error: `Invalid boundary entries: ${errorMessage(err)}`,
 					stack: err instanceof Error ? err.stack : undefined,
 				});
 			}
@@ -120,7 +121,7 @@ export async function dispatchEvent<TEvent extends RunnerEmitEvent>(
 					}
 				}
 			} catch (err) {
-				const message = err instanceof Error ? err.message : String(err);
+				const message = errorMessage(err);
 				const stack = err instanceof Error ? err.stack : undefined;
 				host.emitError({
 					source: ext.path,
@@ -152,7 +153,7 @@ export async function dispatchCacheWarmingDecision(
 				host.emitError({
 					source: ext.path,
 					event: event.type,
-					error: err instanceof Error ? err.message : String(err),
+					error: errorMessage(err),
 					stack: err instanceof Error ? err.stack : undefined,
 				});
 			}
@@ -186,7 +187,7 @@ export async function dispatchMessageEnd(host: RunnerHost, event: MessageEndEven
 				currentMessage = handlerResult.message;
 				modified = true;
 			} catch (err) {
-				const message = err instanceof Error ? err.message : String(err);
+				const message = errorMessage(err);
 				const stack = err instanceof Error ? err.stack : undefined;
 				host.emitError({
 					source: ext.path,
@@ -238,7 +239,7 @@ export async function dispatchToolResult(
 					modified = true;
 				}
 			} catch (err) {
-				const message = err instanceof Error ? err.message : String(err);
+				const message = errorMessage(err);
 				const stack = err instanceof Error ? err.stack : undefined;
 				host.emitError({
 					source: ext.path,
@@ -288,7 +289,7 @@ export async function dispatchToolCall(
 			try {
 				return await check(checkSignal);
 			} catch (err) {
-				const message = err instanceof Error ? err.message : String(err);
+				const message = errorMessage(err);
 				const stack = err instanceof Error ? err.stack : undefined;
 				host.emitError?.({ source, event: "tool_call", error: message, stack });
 				return { block: true, reason: message };
@@ -302,7 +303,7 @@ export async function dispatchToolCall(
 			try {
 				handlerResult = (await handler(event, ctx)) as ToolCallEventResult | undefined;
 			} catch (err) {
-				const message = err instanceof Error ? err.message : String(err);
+				const message = errorMessage(err);
 				const stack = err instanceof Error ? err.stack : undefined;
 				host.emitError?.({
 					source: ext.path,
@@ -355,7 +356,7 @@ export async function dispatchUserBash(
 				}
 				return handlerResult;
 			} catch (err) {
-				const message = err instanceof Error ? err.message : String(err);
+				const message = errorMessage(err);
 				const stack = err instanceof Error ? err.stack : undefined;
 				host.emitError({
 					source: ext.path,

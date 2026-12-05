@@ -1,7 +1,6 @@
 import { isImageLine } from "../terminal-image.ts";
-import { visibleWidth } from "../utils/width.ts";
+import { visibleWidth, getActiveBackgroundAnsi } from "@octocodeai/octocode-common/terminal-width";
 import { getGraphemeCellRange, sliceByColumn } from "../utils/columns.ts";
-import { getActiveBackgroundAnsi } from "../utils/ansi-tracker.ts";
 import { extractAnsiCode } from "../utils/ansi-codes.ts";
 import type { LayoutBox, ScrollbarGeometry } from "./types.ts";
 

@@ -83,6 +83,8 @@ pub(crate) enum Prepared {
         exclusive: bool,
         input: Value,
         grace: Duration,
+        /// Holds a shell permit while `tool.execute` runs.
+        launches_process: bool,
     },
     /// The call ends here: blocked, unknown, aborted. `halt` ends the batch after it.
     Immediate { outcome: Box<Outcome>, halt: bool },
@@ -169,6 +171,7 @@ pub(crate) async fn prepare(
         exclusive: reply.run != ToolRun::Shared,
         input: reply.input.unwrap_or_else(|| call.arguments.clone()),
         grace: Duration::from_millis(grace_ms(reply.abort_grace_ms)),
+        launches_process: reply.launches_process == Some(true),
     }
 }
 
@@ -255,16 +258,27 @@ async fn send_update(ctx: &Ctx<'_>, call: &NormalizedToolCall, partial: Value) -
 }
 
 /// Runs a prepared call through `tool.execute`. A cancel tells the host to abort the call; the tool then has `grace` to
-/// settle and keep its own result, after which the call is abandoned and reports [`ABANDONED_TEXT`].
+/// settle and keep its own result, after which the call is abandoned and reports [`ABANDONED_TEXT`]. A call that
+/// launches a process first waits for a shell permit (a cancel during that wait runs nothing) and holds it until the
+/// host's reply, which comes after its process ended and was cleaned up, or until the call is abandoned.
 pub(crate) async fn execute(
     ctx: &Ctx<'_>,
     call: &NormalizedToolCall,
     input: Value,
     early: bool,
     grace: Duration,
+    launches_process: bool,
     abort: &Abort<'_>,
     updates: &UpdateGate,
 ) -> Outcome {
+    let _permit = match ctx.processes.as_ref().filter(|_| launches_process) {
+        Some(shells) => tokio::select! {
+            biased;
+            () = abort.fired() => return Outcome::aborted(call),
+            permit = shells.acquire() => permit,
+        },
+        None => None,
+    };
     let started = Instant::now();
     let elapsed = || u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     let failed = |text: String| Outcome {

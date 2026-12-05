@@ -65,13 +65,13 @@ export function isStale(it: SnapshotItem): boolean {
 	return it.state === "ongoing" && !it.assigneeLive;
 }
 export function isReadyToStart(it: SnapshotItem): boolean {
-	return it.state === "todo" && !it.blockedBy?.length && Boolean(it.goal.trim() && it.why.trim());
+	return it.type !== "epic" && it.state === "todo" && !it.blockedBy?.length && Boolean(it.goal.trim() && it.why.trim());
 }
 function isIdle(index: BacklogIndex, it: SnapshotItem): boolean {
 	return it.state !== "done" && index.now - it.updatedAt > index.idleMs;
 }
 export function cycleTime(it: SnapshotItem): number | undefined {
-	return it.startedAt !== undefined && it.doneAt !== undefined && it.doneAt >= it.startedAt
+	return !it.closed && it.startedAt !== undefined && it.doneAt !== undefined && it.doneAt >= it.startedAt
 		? it.doneAt - it.startedAt
 		: undefined;
 }
@@ -123,7 +123,11 @@ function haystack(it: SnapshotItem): string {
 function matchesQuery(it: SnapshotItem, q = ""): boolean {
 	const needle = q.trim().toLowerCase();
 	// A path (`packages/db/src/`, `./a.ts:12`) also finds items naming a folder that holds it, or files under it.
-	return !needle || haystack(it).includes(needle) || (looksLikePath(needle) && matchPaths(it, [q]) !== undefined);
+	return (
+		!needle ||
+		needle.split(/\s+/).every((word) => haystack(it).includes(word)) ||
+		(looksLikePath(needle) && matchPaths(it, [q]) !== undefined)
+	);
 }
 
 interface BoardFilters {
@@ -175,7 +179,12 @@ export interface TableColumn {
 }
 export const TABLE_COLUMNS: readonly TableColumn[] = [
 	{ key: "ref", label: "ID", first: "asc", value: sequence },
-	{ key: "state", label: "Status", first: "asc", value: (it, index) => index.states.indexOf(it.state) },
+	{
+		key: "state",
+		label: "Status",
+		first: "asc",
+		value: (it, index) => (it.closed ? index.states.length : index.states.indexOf(it.state)),
+	},
 	{ key: "priority", label: "Priority", first: "asc", value: (it) => PRIORITIES.indexOf(it.priority as never) },
 	{ key: "title", label: "Title", first: "asc", value: (it) => it.title.toLowerCase() },
 	{ key: "assignee", label: "Assignee", first: "asc", value: (it) => (it.assignee ?? "").toLowerCase() },
@@ -202,7 +211,7 @@ export function filterTable(index: BacklogIndex, filters: TableFilters): Snapsho
 	return index.items
 		.filter(
 			(it) =>
-				(!filters.state || it.state === filters.state) &&
+				(!filters.state || (it.closed ? "closed" : it.state) === filters.state) &&
 				(!filters.p || it.priority === filters.p) &&
 				(!filters.tag || it.tags.includes(filters.tag)) &&
 				(!filters.assignee || it.assignee === filters.assignee) &&
@@ -273,6 +282,7 @@ export function blocks(index: BacklogIndex, ref: string): string[] {
 
 interface BacklogStats {
 	total: number;
+	closed: number;
 	byState: Record<State, number>;
 	byPriority: Record<string, number>;
 	medianCycle: number | undefined;
@@ -282,13 +292,16 @@ interface BacklogStats {
 export function backlogStats(index: BacklogIndex): BacklogStats {
 	const byState = Object.fromEntries(index.states.map((state) => [state, 0])) as Record<State, number>;
 	const byPriority: Record<string, number> = Object.fromEntries(PRIORITIES.map((p) => [p, 0]));
+	let closed = 0;
 	for (const it of index.items) {
-		byState[it.state] = (byState[it.state] ?? 0) + 1;
+		if (it.closed) closed++;
+		else byState[it.state] = (byState[it.state] ?? 0) + 1;
 		byPriority[it.priority] = (byPriority[it.priority] ?? 0) + 1;
 	}
 	const cycles = index.items.map(cycleTime).filter((value): value is number => value !== undefined);
 	return {
 		total: index.items.length,
+		closed,
 		byState,
 		byPriority,
 		medianCycle: median(cycles),

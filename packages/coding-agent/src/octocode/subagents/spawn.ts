@@ -2,6 +2,7 @@ import type { AgentToolResult } from "@octocodeai/octocode-agent-core";
 import type { TaskParams } from "./task-fields.ts";
 import type { FeatureContext } from "../../core/features/index.ts";
 import { withIdentity } from "../native/prompts/task.ts";
+import { saveBrief } from "./brief-file.ts";
 import { assignmentText, parentArchive } from "./identity-reminder.ts";
 import { modelLookup, textResult } from "../shared/util.ts";
 import { configureIdentity } from "./run-identity.ts";
@@ -241,8 +242,10 @@ export async function spawnAgent(
 			const told = resumeText(resumed, params.task);
 			const skillText = told.prefix || !namedSkills ? "" : taskSkillText(namedSkills, skillPlan.inline);
 			const parts = { referenced, browserMode: run.profile?.headless, skillText, resultContract };
-			const assigned = { ...run.identity, background: params.background === true, why: params.reason };
-			const task = withIdentity(`${mail ? "" : told.prefix}${childTaskInput(told.text, parts)}`, assigned, archive);
+			const brief = `${mail ? "" : told.prefix}${childTaskInput(told.text, parts)}`;
+			const briefFile = runner ? undefined : saveBrief(run.identity.scratch, brief);
+			const assigned = { ...run.identity, background: params.background === true, why: params.reason, briefFile };
+			const task = withIdentity(brief, assigned, archive);
 			run.identity.assignment = assignmentText(assigned, archive, {
 				...parts,
 				skillText: namedSkills ? taskSkillText(namedSkills, true) : "",

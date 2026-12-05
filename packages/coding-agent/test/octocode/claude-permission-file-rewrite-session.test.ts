@@ -113,7 +113,7 @@ for (const kind of ["write", "edit"] as const) {
 					...(kind === "write" ? { content: "REWRITTEN" } : { old_string: "BEFORE", new_string: "REWRITTEN" }),
 				}),
 			);
-			await f.run("file", {
+			await f.run(kind === "write" ? "file" : "edit", {
 				queries: [
 					kind === "write"
 						? write(target)
@@ -148,7 +148,7 @@ it("a real prior read permits Edit replacement while preserving exact source fie
 				replace_all: false,
 			}),
 		);
-		await f.run("file", {
+		await f.run("edit", {
 			queries: [
 				{
 					type: "edit",
@@ -227,7 +227,7 @@ it("real read evidence permits the unchanged native Edit control", async () => {
 		fs.writeFileSync(target, "BEFORE");
 		await f.run("read", { path: target });
 		expect(f.session.messages.findLast((m) => m.role === "toolResult")).toMatchObject({ isError: false });
-		await f.run("file", {
+		await f.run("edit", {
 			queries: [
 				{
 					type: "edit",
@@ -311,7 +311,7 @@ it.each([
 				new_string: "REWRITTEN",
 			}),
 		);
-		await f.run("file", {
+		await f.run("edit", {
 			queries: [
 				{
 					type: "edit",
@@ -516,7 +516,7 @@ for (const tool of ["Write", "Edit"] as const) {
 					type: "delete",
 				}),
 			);
-			await f.run("file", {
+			await f.run(tool === "Write" ? "file" : "edit", {
 				queries: [
 					tool === "Write"
 						? write(target)
@@ -550,7 +550,7 @@ it("invalid replace_all type cannot change either occurrence", async () => {
 				replace_all: "true",
 			}),
 		);
-		await f.run("file", {
+		await f.run("edit", {
 			queries: [
 				{
 					type: "edit",
@@ -636,7 +636,7 @@ for (const [name, body, anchor] of [
 					new_string: "REWRITTEN",
 				}),
 			);
-			await f.run("file", {
+			await f.run("edit", {
 				queries: [
 					{
 						type: "edit",
@@ -670,9 +670,9 @@ for (const existing of [false, true]) {
 				edits: [{ oldText, newText }],
 				reason: "Sequential unchanged original",
 			});
-			await f.run("file", {
-				queries: existing ? [edit("A", "B"), edit("B", "C")] : [write(target, "A"), edit("A", "B")],
-			});
+			// A new file is a `file` write, then its replacements an `edit` call.
+			if (!existing) await f.run("file", { queries: [write(target, "A")] });
+			await f.run("edit", { queries: existing ? [edit("A", "B"), edit("B", "C")] : [edit("A", "B")] });
 			expect(fs.readFileSync(target, "utf8")).toBe(existing ? "C" : "B");
 			expect(f.session.messages.findLast((m) => m.role === "toolResult")).toMatchObject({ isError: false });
 		} finally {

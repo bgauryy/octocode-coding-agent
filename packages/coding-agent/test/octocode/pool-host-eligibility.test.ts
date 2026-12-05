@@ -210,14 +210,4 @@ describe("a model the old direct request could not serve is served through the r
 		expect(inputs).toMatchObject({ endpoint: { model: "gpt-x", provider: "openai" } });
 		expect(inputs.endpoint.headers).toBeUndefined();
 	});
-
-	it("a model with an api the endpoint cannot spell is named as a chat endpoint; the host's model ref keeps the real api", () => {
-		const bedrock = { ...model, api: "bedrock-converse-stream", provider: "bedrock" } as unknown as Model<Api>;
-		expect(childRunInputs(makeRun(), bedrock).endpoint).toMatchObject({
-			api: "openai-completions",
-			provider: "bedrock",
-		});
-		const google = { ...model, api: "google-generative-ai", provider: "google" } as unknown as Model<Api>;
-		expect(childRunInputs(makeRun(), google).endpoint.api).toBe("google-gemini");
-	});
 });

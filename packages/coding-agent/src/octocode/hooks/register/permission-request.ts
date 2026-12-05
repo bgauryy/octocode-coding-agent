@@ -14,6 +14,7 @@ import { clipText, stringOrEmpty } from "../../shared/util.ts";
 import { redactSecrets } from "@octocodeai/octocode-common/sanitize";
 import { type EventPolicy, warnFailure } from "./event-policy.ts";
 import type { Dispatch, HookFailureSink, HookSession, HooksView } from "./types.ts";
+import { isChangeTool } from "../../../core/tools/tool-names.ts";
 
 const failsClosed = (hook: { failClosed?: boolean; onFailure?: string }): boolean =>
 	hook.failClosed === true || hook.onFailure === "block";
@@ -108,14 +109,14 @@ export function permissionRequestHook(
 				}),
 				signal,
 				protocol,
-				// A Claude handler's `if` rule; a `file` call is judged per query.
-				ifFilter(invocation.toolName, input, ctx.cwd, invocation.toolName === "file" ? index : undefined),
+				// A Claude handler's `if` rule; a `file` or `edit` call is judged per query.
+				ifFilter(invocation.toolName, input, ctx.cwd, isChangeTool(invocation.toolName) ? index : undefined),
 			);
 		const verdicts: HookVerdict[] = [];
 		const fileReplacements: FileInputReplacement[] = [];
 		const permissionUpdates: SourcePermissionUpdate[] = [];
 		for (const protocol of ["claude", "codex"] as const) {
-			if (protocol === "codex" && invocation.toolName === "file") {
+			if (protocol === "codex" && isChangeTool(invocation.toolName)) {
 				if (
 					!commandsFor(session.config, "PermissionRequest", CODEX_PATCH_NAMES).some(
 						(hook) => hook.protocol === protocol,
@@ -147,7 +148,7 @@ export function permissionRequestHook(
 				if (deny) verdicts.push(deny);
 				else if (results.length && results.every((verdict) => verdict.permissionDecision === "allow")) {
 					permissionUpdates.push(...results.flatMap((verdict) => verdict.updatedPermissions ?? []));
-					if (invocation.toolName === "file" && Array.isArray(input.queries)) {
+					if (isChangeTool(invocation.toolName) && Array.isArray(input.queries)) {
 						results.forEach((verdict, index) => {
 							if (verdict.updatedInput !== undefined) fileReplacements.push({ index, input: verdict.updatedInput });
 						});

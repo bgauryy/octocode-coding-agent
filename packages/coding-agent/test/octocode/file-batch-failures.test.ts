@@ -8,7 +8,7 @@ import { registerFileTool } from "../../src/octocode/native/tools/file/tool.ts";
 import { FileGuard } from "../../src/octocode/files/tool/guard.ts";
 import { batchText } from "../../src/octocode/files/tool/queries.ts";
 import { fakeCtx, fakeHost, fakePermission } from "./fake-host.ts";
-import { tmp } from "./helpers.ts";
+import { changeTool, tmp } from "./helpers.ts";
 
 /** RFC 2026-11-11 core tools, step F1: a batch in which any query failed is an error result that starts "k of n failed". */
 function setup() {
@@ -31,7 +31,7 @@ function setup() {
 		edits: [{ oldText, newText: "two" }],
 	});
 	const run = (queries: unknown[]) =>
-		fake.tools.get("file")!.execute("batch", { queries }, undefined, undefined, fakeCtx({ cwd }));
+		changeTool(fake.tools).execute("batch", { queries }, undefined, undefined, fakeCtx({ cwd }));
 	const patch = (text: string) =>
 		fake.tools.get("file")!.execute("patch", { patch: text, reason: "test" }, undefined, undefined, fakeCtx({ cwd }));
 	return { cwd, edit, run, patch };

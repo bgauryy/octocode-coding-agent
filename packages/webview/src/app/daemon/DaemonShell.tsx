@@ -1,6 +1,6 @@
-import type { DaemonSession } from "@octocodeai/octocode-contracts/daemon";
+import type { DaemonSession, DaemonSessions } from "@octocodeai/octocode-contracts/daemon";
 import { useEffect, useMemo, useState } from "react";
-import { ConfigView } from "../config/ConfigView.tsx";
+import { HostConfig } from "../config/HostConfig.tsx";
 import { useHashRoute } from "../hooks.ts";
 import { hashFor } from "../model/route.ts";
 import { activity } from "@octocodeai/octocode-projections";
@@ -52,34 +52,6 @@ function usePolled<T>(load: (signal: AbortSignal) => Promise<T>): Loaded<T> {
 	return state;
 }
 
-function List<T>({
-	state,
-	count,
-	empty,
-	children,
-}: {
-	state: Loaded<T>;
-	count: (value: T) => number;
-	empty: string;
-	children: (value: T) => React.ReactNode;
-}) {
-	if (state.status === "loading")
-		return (
-			<Skeleton label="Loading">
-				<SkeletonLine width="60%" />
-				<SkeletonLine width="40%" />
-			</Skeleton>
-		);
-	if (state.status === "error")
-		return (
-			<p className="callout tone-danger" role="alert">
-				{state.message}
-			</p>
-		);
-	if (count(state.value) === 0) return <EmptyState title={empty} />;
-	return <ul className="row-list panel daemon-list">{children(state.value)}</ul>;
-}
-
 /** A listed session's badge words: the light's own words, capitalized ("Needs you", "Failed", "Compacting"). */
 const sessionWords = (label: string) => label.charAt(0).toUpperCase() + label.slice(1);
 
@@ -114,25 +86,57 @@ function SessionRow({ session, now }: { session: DaemonSession; now: number }) {
 	);
 }
 
+function Sessions({ load }: { load: (signal: AbortSignal) => Promise<DaemonSessions> }) {
+	const sessions = usePolled(load);
+	if (sessions.status === "loading")
+		return (
+			<Skeleton label="Loading sessions">
+				<SkeletonLine width="60%" />
+				<SkeletonLine width="40%" />
+			</Skeleton>
+		);
+	if (sessions.status === "error")
+		return (
+			<p className="callout tone-danger" role="alert">
+				{sessions.message}
+			</p>
+		);
+	const { value } = sessions;
+	if (!value.sessions.length && !value.unavailable?.length)
+		return <EmptyState title="No live sessions. Start Octocode in a terminal; each session appears here." />;
+	return (
+		<ul className="row-list panel daemon-list">
+			{value.sessions.map((session) => (
+				<SessionRow key={session.id} session={session} now={sessions.at} />
+			))}
+			{value.truncated ? (
+				<li className="daemon-row muted">Showing the first {value.sessions.length} live sessions.</li>
+			) : null}
+			{(value.unavailable ?? []).map((session) => (
+				<li key={session.id} className="daemon-row">
+					<div className="daemon-row-main">
+						<strong>{session.repoName}</strong> <Badge tone="warning">Not connected</Badge>
+						<div className="muted daemon-path">{session.cwd}</div>
+						<div className="muted">{session.message}</div>
+					</div>
+				</li>
+			))}
+		</ul>
+	);
+}
+
 /**
  * The user-level daemon's home: live sessions (each opens its own live view) and the machine's Settings; the header's
  * workspace switcher opens any workspace's board. It holds no authority; sessions keep execution and permissions.
  */
 export function DaemonShell({ access }: { access: string }) {
 	const api = useMemo(() => createDaemonApi(access), [access]);
-	const harnessApi = useMemo(() => ({ list: api.harness, set: api.setHarness, preview: api.previewHarness }), [api]);
-	const securityApi = useMemo(() => ({ list: api.security, act: api.decideSecurity }), [api]);
-	const runnersApi = useMemo(() => ({ list: api.runners, act: api.actRunners }), [api]);
-	const toolsApi = useMemo(() => ({ list: api.tools, pin: api.pinTool }), [api]);
-	const researchApi = useMemo(() => ({ list: api.research, change: api.changeResearch }), [api]);
 	const route = useHashRoute();
 	const current = TABS.find((entry) => entry.name === route.name) ?? TABS[0];
 	const tab = current.name;
 	useEffect(() => {
 		document.title = `${current.label} · Octocode`;
 	}, [current.label]);
-	const sessions = usePolled(api.sessions);
-	const now = sessions.status === "ready" ? sessions.at : 0;
 	return (
 		<div className="shell daemon-shell">
 			<header className="top">
@@ -163,47 +167,9 @@ export function DaemonShell({ access }: { access: string }) {
 			</header>
 			<main className="content daemon-content">
 				{tab === "sessions" ? (
-					<List
-						state={sessions}
-						count={(value) => value.sessions.length + (value.unavailable?.length ?? 0)}
-						empty="No live sessions. Start Octocode in a terminal; each session appears here."
-					>
-						{(value) => (
-							<>
-								{value.sessions.map((session) => (
-									<SessionRow key={session.id} session={session} now={now} />
-								))}
-								{value.truncated ? (
-									<li className="daemon-row muted">Showing the first {value.sessions.length} live sessions.</li>
-								) : null}
-								{(value.unavailable ?? []).map((session) => (
-									<li key={session.id} className="daemon-row">
-										<div className="daemon-row-main">
-											<strong>{session.repoName}</strong> <Badge tone="warning">Not connected</Badge>
-											<div className="muted daemon-path">{session.cwd}</div>
-											<div className="muted">{session.message}</div>
-										</div>
-									</li>
-								))}
-							</>
-						)}
-					</List>
+					<Sessions key={access} load={api.sessions} />
 				) : (
-					<ConfigView
-						load={api.config}
-						save={api.saveSetting}
-						saveCredential={api.saveCredential}
-						saveProvider={api.saveProvider}
-						testProviders={api.testProviders}
-						signIn={api.signIn}
-						addMcp={api.addMcp}
-						mcpAddStatus={api.mcpAddStatus}
-						harness={harnessApi}
-						security={securityApi}
-						runners={runnersApi}
-						tools={toolsApi}
-						research={researchApi}
-					/>
+					<HostConfig key={access} api={api} section={route.params.section} />
 				)}
 				<p className="muted daemon-note">
 					<Button size="sm" onClick={() => location.reload()}>

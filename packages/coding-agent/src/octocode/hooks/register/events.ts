@@ -8,6 +8,7 @@ import { hookContext } from "../context-message.ts";
 import { type HookClock, REAL_HOOK_CLOCK } from "./clock.ts";
 import { blockOnFailure, type EventPolicy, warnFailure } from "./event-policy.ts";
 import { CONTEXT_TYPE, type Dispatch, type HookHostMetadata, type HookSession } from "./types.ts";
+import { isChangeTool } from "../../../core/tools/tool-names.ts";
 
 /** A refused prompt, and a failing hook with `onFailure: "block"`, block the prompt. */
 export const userPromptSubmitPolicy: EventPolicy = {
@@ -157,7 +158,7 @@ export function registerPostToolBatchHook(api: FeatureSetup, dispatch: Dispatch)
 			[],
 			() => ({
 				tool_calls: calls.map((call) => {
-					const projected = call.name === "file" ? undefined : hookCalls(call.name, call.arguments, ctx.cwd)[0];
+					const projected = isChangeTool(call.name) ? undefined : hookCalls(call.name, call.arguments, ctx.cwd)[0];
 					return {
 						tool_use_id: call.id,
 						tool_name: projected?.tool_name ?? call.name,

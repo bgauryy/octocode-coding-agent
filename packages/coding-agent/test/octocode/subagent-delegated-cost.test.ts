@@ -79,7 +79,7 @@ describe("a session's spend, split by who spent it", () => {
 });
 
 describe("the notice when delegated cost passes a multiple of the session's own", () => {
-	it("says so once per multiple, on the run that passed it", () => {
+	it("says so once per power-of-two multiple, on the run that passed it", () => {
 		const scope = {};
 		const own = [reply(1)];
 		// 0.6 of 1.00: below the session's own cost.
@@ -95,8 +95,12 @@ describe("the notice when delegated cost passes a multiple of the session's own"
 		expect(delegatedCostNote(scope, session([...own, background(1.2)]), 0.5)).toBe("");
 		// One run can pass several multiples: the notice names the highest.
 		expect(delegatedCostNote(scope, session([...own, background(1.7)]), 2.5)).toContain(
-			"Subagents have now cost ≈$4.20 in this session: over 4 times its own ≈$1.00.",
+			"Subagents have cost ≈$4.20 this session, over 4 times your own ≈$1.00.",
 		);
+		// Between powers of two (5x, 6x, 7x) nothing is said; 8x is news again.
+		expect(delegatedCostNote(scope, session([...own, background(4.2)]), 1)).toBe("");
+		expect(delegatedCostNote(scope, session([...own, background(4.2)]), 2.8)).toBe("");
+		expect(delegatedCostNote(scope, session([...own, background(7)]), 1.1)).toContain("over 8 times");
 	});
 
 	it("does not repeat a multiple after the session's own cost grew and the ratio fell back", () => {
@@ -104,13 +108,15 @@ describe("the notice when delegated cost passes a multiple of the session's own"
 		expect(delegatedCostNote(scope, session([reply(1)]), 2.1)).toContain("over 2 times");
 		// The session spent more itself: the ratio is 1.05, then passes 2 again.
 		expect(delegatedCostNote(scope, session([reply(2), foreground(2.1)]), 2)).toBe("");
-		expect(delegatedCostNote(scope, session([reply(2), foreground(4.1)]), 2)).toContain("over 3 times");
+		expect(delegatedCostNote(scope, session([reply(2), foreground(4.1)]), 2)).toBe("");
+		expect(delegatedCostNote(scope, session([reply(2), foreground(4.1)]), 4)).toContain("over 4 times");
 	});
 
 	it("does not repeat in a resumed session what the recorded runs already passed", () => {
 		// A new process (a new scope) reads 2.5 times from the entries: only the third multiple is news.
 		expect(delegatedCostNote({}, session([reply(1), background(2.5)]), 0.2)).toBe("");
-		expect(delegatedCostNote({}, session([reply(1), background(2.5)]), 0.6)).toContain("over 3 times");
+		expect(delegatedCostNote({}, session([reply(1), background(2.5)]), 0.6)).toBe("");
+		expect(delegatedCostNote({}, session([reply(1), background(2.5)]), 1.6)).toContain("over 4 times");
 	});
 
 	it("says nothing without a ratio: an unpriced run, or a session with no priced reply of its own", () => {
@@ -151,7 +157,7 @@ describe("the notice when delegated cost passes a multiple of the session's own"
 			reply(1),
 			{ type: "message", message: { role: "assistant", provider: "alt", model: "x", usage: usage(2) } },
 		];
-		expect(delegatedCostNote({}, onPlan(mixed), 2.5, { model: "alt/x" })).toContain("more than its own ≈$2.00.");
+		expect(delegatedCostNote({}, onPlan(mixed), 2.5, { model: "alt/x" })).toContain("more than your own ≈$2.00.");
 	});
 
 	it("lets a session it cannot read fail loudly instead of saying nothing", () => {

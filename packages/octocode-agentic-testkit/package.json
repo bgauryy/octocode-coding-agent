@@ -88,6 +88,12 @@
 			"types": "./dist/adapters/octocode-agent/index.d.ts",
 			"import": "./dist/adapters/octocode-agent/index.js",
 			"default": "./dist/adapters/octocode-agent/index.js"
+		},
+		"./lifecycle": {
+			"source": "./src/lifecycle.ts",
+			"types": "./dist/lifecycle.d.ts",
+			"import": "./dist/lifecycle.js",
+			"default": "./dist/lifecycle.js"
 		}
 	},
 	"files": [

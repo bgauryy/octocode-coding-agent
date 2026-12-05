@@ -3,7 +3,7 @@ import path from "node:path";
 import { homeTilde } from "@octocodeai/octocode-common/home-tilde";
 import { sha256 } from "@octocodeai/octocode-common/atomic-file";
 import { mask, unhide } from "@octocodeai/octocode-common/shell-words";
-import { errorMessage } from "@octocodeai/octocode-contracts/guards";
+import { asRecord, errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { contentHash } from "./scan.ts";
 import type { Finding, ItemFile, Rating, ReviewItem } from "./types.ts";
 
@@ -159,8 +159,6 @@ export interface McpItemInput {
 
 const asStrings = (value: unknown): string[] =>
 	Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
-const asRecord = (value: unknown): Record<string, unknown> =>
-	value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 
 /**
  * Names of a variable map, with the values that run something (`!command`) or expand from the environment: a rotated

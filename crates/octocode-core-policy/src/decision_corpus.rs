@@ -262,7 +262,8 @@ fn shell_mode_facts(case: &Case) -> octocode_core_contracts::gate::ShellModeFact
             workspace_root: workspace_text,
             subagent: facts.subagent,
         },
-        known: Vec::new(),
+        source_targets: Vec::new(),
+        broad_allowance: false,
         env_names: std::env::vars_os()
             .map(|(name, _)| name.to_string_lossy().into_owned())
             .collect(),
@@ -525,7 +526,7 @@ fn path_question(case: &Case) -> Result<Option<Value>, ()> {
                 },
             })))
         }
-        ("path-read-only-role", "file") => {
+        ("path-read-only-role", "file" | "edit") => {
             if unreadable() {
                 return Err(());
             }

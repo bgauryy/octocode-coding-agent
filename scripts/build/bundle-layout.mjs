@@ -24,6 +24,7 @@ export const BUNDLE_CODE_FILES = new Set([
 	"octocode.js",
 	"db-writer-worker.js",
 	"archive-index-worker.js",
+	"dir-watch-worker.js",
 	...FAST_COMMANDS.map(({ file }) => file),
 ]);
 

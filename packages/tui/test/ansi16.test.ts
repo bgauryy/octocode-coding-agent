@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { ANSI16_RGB, rgbToAnsi16 } from "../src/ansi16.ts";
-import { colorToRgb, indexedColor } from "../src/colors.ts";
+import { ANSI16_RGB, rgbToAnsi16, colorToRgb, indexedColor } from "@octocodeai/octocode-common/terminal-colors";
 
 describe("16-color mapping", () => {
 	it("keeps a chromatic color chromatic: status colors keep their hue instead of turning gray", () => {

@@ -149,6 +149,7 @@ fn every_host_fixture_line_decodes_to_a_known_frame() {
             "host.footer",
             "host.meta",
             "host.queue",
+            "host.tick",
             "editor.completions",
             "editor.suggestion",
             "editor.watch",
@@ -399,7 +400,7 @@ fn the_contract_slice_fields_decode() {
     );
 
     assert!(decoded.iter().any(|frame| matches!(frame,
-        HostFrame::HostFooter(footer) if footer.state.activity.is_some() && footer.state.activity_since.is_some())));
+        HostFrame::HostFooter(footer) if footer.state.quota.is_some() && footer.state.chip.is_some())));
     assert!(decoded.iter().any(|frame| matches!(frame,
         HostFrame::HostCommands(commands) if commands.commands.iter().any(|command|
             command.source == CommandSource::Skill && command.triggers.iter().any(|word| word == "research")))));
@@ -502,7 +503,10 @@ fn the_contract_slice_fields_decode() {
 #[test]
 fn the_multiplexer_field_decodes_its_facts_and_refuses_anything_else() {
     let meta = |terminal: Value| {
-        decode_host_line(&json!({ "type": "host.meta", "terminal": terminal }).to_string())
+        decode_host_line(
+            &json!({ "type": "host.meta", "version": "1", "cwd": "/w", "terminal": terminal })
+                .to_string(),
+        )
     };
     assert!(meta(json!({ "multiplexer": true })).is_err());
     let Ok(HostFrame::HostMeta(screen)) =
@@ -563,6 +567,7 @@ fn every_client_fixture_line_round_trips_unchanged() {
         "resync",
         "panel.key",
         "panel.size",
+        "terminal.size",
         "input.key",
         "editor.change",
         "editor.complete",
@@ -858,6 +863,10 @@ fn rust_client_frames() -> Vec<ClientFrame> {
             id: "panel-1".to_string(),
             width: 100,
             height: 30,
+        },
+        ClientFrame::TerminalSize {
+            columns: 100,
+            rows: 30,
         },
         ClientFrame::InputKey {
             data: "\u{1b}".to_string(),

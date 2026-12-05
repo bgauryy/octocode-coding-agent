@@ -1,9 +1,8 @@
 import type { LayoutFrame } from "../layout/types.ts";
 import { getScrollViewBox } from "../layout.ts";
-import { visibleWidth } from "../utils/width.ts";
+import { visibleWidth, rowContinuation } from "@octocodeai/octocode-common/terminal-width";
 import { stripTerminalSequences } from "../utils.ts";
 import { TRAILING_FRAME } from "../utils/row-frame.ts";
-import { rowContinuation } from "../utils/row-marks.ts";
 import { DOUBLE_CLICK_INTERVAL_MS } from "./constants.ts";
 import { getWordSelection, selectionSourceLine } from "./selection.ts";
 import type { ClickTarget, SelectionPoint, SelectionRange } from "./types.ts";

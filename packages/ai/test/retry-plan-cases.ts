@@ -50,7 +50,7 @@ export function retryCases(): RetryCase[] {
 			for (const attempt of ATTEMPTS)
 				for (const elapsedMs of ELAPSED)
 					for (const retryAfterMs of RETRY_AFTER) {
-						const random = RANDOM[(attempt + elapsedMs) % RANDOM.length]!;
+						const random = RANDOM[(attempt + elapsedMs) % RANDOM.length];
 						cases.push({
 							name: `${errorName} ${policyName} attempt=${attempt} elapsed=${elapsedMs} retryAfter=${retryAfterMs}`,
 							policy,

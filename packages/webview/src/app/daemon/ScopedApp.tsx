@@ -24,7 +24,7 @@ export function DaemonScopedApp({
 	scope: NonNullable<PageScope>;
 	access: string;
 } & Pick<ComponentProps<typeof App>, "backlog">) {
-	const [rights, setRights] = useState({ writable: false, terminalCommands: false });
+	const [rights, setRights] = useState<{ access: string; writable: boolean; terminalCommands: boolean }>();
 	useEffect(() => {
 		const controller = new AbortController();
 		createDaemonApi(access)
@@ -32,14 +32,20 @@ export function DaemonScopedApp({
 			.then(
 				(value) =>
 					!controller.signal.aborted &&
-					setRights({ writable: value.writable, terminalCommands: value.terminalCommands === true }),
+					setRights({ access, writable: value.writable, terminalCommands: value.terminalCommands === true }),
 				() => undefined,
 			);
 		return () => controller.abort();
 	}, [access]);
 	const scoped = useMemo(
-		() => daemonLive(live, scope, rights.writable, rights.terminalCommands),
-		[live, scope, rights],
+		() =>
+			daemonLive(
+				live,
+				scope,
+				rights?.access === access && rights.writable,
+				rights?.access === access && rights.terminalCommands,
+			),
+		[live, scope, access, rights],
 	);
 	return <App backlog={backlog} live={scoped} access={access} />;
 }
@@ -48,7 +54,10 @@ export function DaemonScopedApp({
 function ObserveWorkspace({ backlog }: { backlog: BacklogStore }) {
 	const workspaceId = useStore(backlog, (state) => state.snapshot.workspaceId);
 	const observe = useWorkspaceSwitch()?.observe;
-	useEffect(() => observe?.(workspaceId), [observe, workspaceId]);
+	useEffect(() => {
+		observe?.(workspaceId);
+		return () => observe?.(undefined);
+	}, [observe, workspaceId]);
 	return null;
 }
 

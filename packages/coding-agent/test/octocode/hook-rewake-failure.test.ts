@@ -10,7 +10,7 @@ import { HOOK_SETTINGS } from "./helpers.ts";
 
 it("reports a rewake that could not be sent instead of dropping it", async () => {
 	const host = fakeHost(HOOK_SETTINGS);
-	const background = registerBackgroundHooks(host.api as never);
+	const background = registerBackgroundHooks(host.api);
 	const warnings: string[] = [];
 	background.start(
 		{
@@ -23,7 +23,7 @@ it("reports a rewake that could not be sent instead of dropping it", async () =>
 			asyncRewake: true,
 		} as never,
 		"Stop",
-		async () => ({ code: 2, stdout: "", stderr: "fix it", timedOut: false }) as never,
+		async () => ({ code: 2, stdout: "", stderr: "fix it", timedOut: false }),
 		(message) => warnings.push(message),
 	);
 	await vi.waitFor(() => expect(warnings.join("\n")).toContain("wake refused"));

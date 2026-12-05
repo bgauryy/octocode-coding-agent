@@ -59,6 +59,7 @@ export function HeaderMenu({
 					{index.states.map((state) => (
 						<Stat key={state} label={STATE_TITLES[state]} value={stats.byState[state] ?? 0} />
 					))}
+					<Stat label="Closed" value={stats.closed} />
 					{PRIORITIES.map((p) => (
 						<Stat key={p} label={p} value={stats.byPriority[p] ?? 0} />
 					))}

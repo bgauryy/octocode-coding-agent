@@ -204,13 +204,14 @@ export function LiveProvider({
 		// The newest application state that has not reached the session store yet. Every frame records its arrival in the
 		// projection, so first-seen times (thinking time, row order) stay exact; building the rows, the store update and
 		// the React work it starts wait for the next animation frame.
-		let pending: { application: ApplicationSnapshot | undefined; at: number } | undefined;
+		let pending: BrowserConnection["stream"] | undefined;
 		const publish = frameScheduler(() => {
 			const next = pending;
 			pending = undefined;
-			if (next) projected = projection.update(next.application, next.at);
-			publishNow(next ? next.application?.sessionId : live.session.getState().application?.sessionId);
-			if (next) live.session.setState({ application: next.application, run: projection.run });
+			// A command receipt can update the same stream between a delta and this repaint.
+			if (next) projected = projection.update(next.snapshot, next.at);
+			publishNow(next ? next.snapshot?.sessionId : live.session.getState().application?.sessionId);
+			if (next) live.session.setState({ application: next.snapshot, run: projection.run });
 		});
 		const connection = new BrowserConnection(access, {
 			workspace: (snapshot) => {
@@ -226,12 +227,14 @@ export function LiveProvider({
 				publish.schedule();
 			},
 			profiler: (update) => live.profiler.emit(update),
-			backlogs: (snapshot) => {
-				live.backlog.getState().setSnapshot(snapshot);
-				live.session.setState({
-					status: { tone: "live", text: `Live · updated ${stamp(snapshot.generatedAt).slice(11)}` },
-				});
-			},
+			backlogs: (snapshot) => live.backlog.getState().setSnapshot(snapshot),
+			ready: (boardAt) =>
+				live.session.setState(({ status }) => ({
+					status:
+						boardAt === undefined && status.tone === "live"
+							? status
+							: { tone: "live", text: boardAt === undefined ? "Live" : `Live · updated ${stamp(boardAt).slice(11)}` },
+				})),
 			status: (text) => live.session.setState({ status: { tone: connectionTone(text), text } }),
 			application: (stream, frame) => {
 				const reset = frame.type === "snapshot" || (frame.type === "event" && frame.event.type === "session.reset");
@@ -248,7 +251,7 @@ export function LiveProvider({
 					application !== undefined && live.workspace.getState().snapshot?.sessionId !== application.sessionId;
 				if (!reset && !switching) {
 					// Token deltas and tool progress coalesce into one store update per frame.
-					pending = { application, at: stream.at };
+					pending = stream;
 					publish.schedule();
 					return;
 				}

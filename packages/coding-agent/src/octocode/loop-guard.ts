@@ -28,8 +28,12 @@ import { planModel } from "@octocodeai/octocode-ai";
 /** Recent top-level calls kept for the decision to find a failing cycle of different calls. */
 const CYCLE_WINDOW = 12;
 
-/** Tools whose repeated, identical calls are legitimate: messaging, questions and bookkeeping. */
-const EXEMPT = new Set(["askUser", "backlog", "backlogPlan", "coordinate", "sendMessage"]);
+/**
+ * Tools whose repeated, identical calls are legitimate: messaging, questions and bookkeeping. A reviewed policy list,
+ * not tool metadata: the guard's refusal ends a run, so a new tool is counted until someone decides it is exempt.
+ * `loop-guard-names.test.ts` keeps every name here a registered native tool.
+ */
+export const EXEMPT = new Set(["askUser", "backlog", "backlogPlan", "coordinate", "sendMessage"]);
 /**
  * A delegation counts only while it fails: the same task again after a report is new work, and a resume continues a child.
  * Its identity is the task and the profile, so a reworded goal does not hide a re-spawn of a task that keeps failing.

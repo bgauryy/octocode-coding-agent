@@ -34,6 +34,9 @@ pub struct SessionSlice {
     /// notice was shown. A kind in the set asks for no resync again: the one it asked for is spent.
     pub decode_faults: std::collections::BTreeMap<String, bool>,
     pub streaming: bool,
+    /// When the last host frame of any kind arrived; `None` before the first. A run with no frame for a while reads
+    /// as a busy host (`host.tick` keeps the beat while a run is active).
+    pub host_heard: Option<std::time::Instant>,
     /// The active run; `abort` needs it.
     pub run_id: Option<String>,
     pub phase: Option<Phase>,
@@ -42,6 +45,8 @@ pub struct SessionSlice {
     pub status: SessionStatus,
     pub status_detail: Option<String>,
     pub status_until: Option<f64>,
+    /// With `Retrying`: which retry it is (host-composed).
+    pub status_retry: Option<crate::protocol::SessionRetry>,
     /// The blocking dialog the run waits on.
     pub awaiting: Option<Awaiting>,
     pub model: Option<Model>,
@@ -62,12 +67,9 @@ pub struct SessionSlice {
 }
 
 impl SessionSlice {
-    /// The session's activity light: the host's (`host.footer`), else the same projection from the snapshot's facts
-    /// (`activity` of `packages/projections`).
+    /// The session's activity light, the one place it is decided: the application snapshot's facts through the same
+    /// rule as `activity` of `packages/projections` (the footer, the tab progress and the working row read it).
     pub fn light(&self) -> ActivityLight {
-        if let Some(light) = &self.footer.state.activity {
-            return light.clone();
-        }
         let light = |tone: &str, state: &str, label: &str| ActivityLight {
             tone: tone.to_string(),
             state: state.to_string(),
@@ -117,13 +119,9 @@ impl SessionSlice {
                 .is_some_and(|phase| matches!(phase, Phase::Working(_) | Phase::Blocked(_)))
     }
 
-    /// The working directory to show: the session's, else the host's.
+    /// The working directory to show: `host.meta`'s, its one owner.
     pub fn cwd(&self) -> &str {
-        if self.footer.state.cwd.is_empty() {
-            &self.meta.cwd
-        } else {
-            &self.footer.state.cwd
-        }
+        &self.meta.cwd
     }
 
     /// The git branch (`host.footer`).
@@ -146,6 +144,7 @@ mod tests {
         session.phase = Some(Phase::Failed(crate::protocol::PhaseFailed {
             error: "boom".to_string(),
             open: None,
+            words: None,
         }));
         assert_eq!(session.light().tone, "error");
         session.status = SessionStatus::Compacting;

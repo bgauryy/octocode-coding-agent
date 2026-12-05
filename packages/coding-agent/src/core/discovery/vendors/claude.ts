@@ -9,6 +9,7 @@ import type { ConfigItem, DiscoverInput } from "../types.ts";
 import { mcpSource } from "./mcp-items.ts";
 import { vendorDefaultOn } from "./switch.ts";
 import type { Vendor } from "./types.ts";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 const ROOT = { product: "octocode", vendor: "claude", origin: "claude" } as const;
 
@@ -62,7 +63,7 @@ export function claudeMemoryDir(input: DiscoverInput): { dir: string; diagnostic
 			const value = (JSON.parse(readFileSync(file, "utf8")) as { autoMemoryDirectory?: unknown }).autoMemoryDirectory;
 			if (typeof value === "string" && value) configured = value;
 		} catch (error) {
-			diagnostics.push(`${file}: ${error instanceof Error ? error.message : String(error)}`);
+			diagnostics.push(`${file}: ${errorMessage(error)}`);
 		}
 	}
 	if (configured) {

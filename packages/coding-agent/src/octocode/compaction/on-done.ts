@@ -17,7 +17,7 @@ import { autoCompactAt, compactionThinking } from "../shared/tokens.ts";
 import type { CompactRequests } from "../native/tools/compact/tool.ts";
 import { averageRequestsPerItem, doneGain, expectedRequests } from "./done-gain.ts";
 import { limitsFor } from "./limits.ts";
-import { contextTokens, toolDefinitionChars } from "./pacing.ts";
+import { contextTokens, toolDefinitionChars } from "./context-size.ts";
 import { recordCompactionNote } from "./record.ts";
 import { sessionCachePreferences } from "./shared-summary.ts";
 

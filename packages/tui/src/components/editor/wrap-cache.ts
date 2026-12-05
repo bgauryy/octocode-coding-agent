@@ -1,4 +1,4 @@
-import { visibleWidth } from "../../utils/width.ts";
+import { visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 import { wordWrapLine, type TextChunk } from "./word-wrap.ts";
 
 /** Keeps only the current draft's wrapping, shared by painting and cursor navigation. */

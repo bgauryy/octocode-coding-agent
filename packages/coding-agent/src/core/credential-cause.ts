@@ -1,4 +1,5 @@
 import { redactSecrets } from "@octocodeai/octocode-common/sanitize";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 /**
  * Why a credential could not be resolved, from the deepest error of the `cause` chain (the provider wrappers only say
@@ -12,6 +13,6 @@ export function credentialErrorCause(error: unknown): string {
 		seen.add(deepest);
 		deepest = deepest.cause;
 	}
-	const message = deepest instanceof Error ? deepest.message : String(deepest);
+	const message = errorMessage(deepest);
 	return redactSecrets(message.trim().split("\n")[0] ?? "");
 }

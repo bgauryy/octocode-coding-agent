@@ -288,7 +288,7 @@ export function nodeBugReportScreen(
 	};
 }
 
-export interface LoaderHandle {
+interface LoaderHandle {
 	/** Aborts on Esc or when another dialog takes the slot. */
 	signal: AbortSignal;
 	release: () => void;

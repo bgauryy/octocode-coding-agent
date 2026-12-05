@@ -1,0 +1,223 @@
+//! Renders one sample of every message kind the transcript shows, at 80 columns, so the kinds can be compared. Set
+//! `OCTOCODE_DUMP_MESSAGES=<file>` and run this test to write the raw rows (`tui-messages.md` quotes them).
+
+use std::fmt::Write as _;
+
+use serde_json::{Value, json};
+
+use super::notice::testing::{cell, text_of, with_ctx};
+use super::{CellLayout, StreamCaches};
+use crate::protocol::{Activity, Tool};
+use crate::store::transcript::{Notice, NoticeLevel, SortKey};
+use crate::store::{Cell, CellBody, CellId, Store};
+
+fn message(value: Value) -> Cell {
+    cell(serde_json::from_value(value).expect("message json"))
+}
+
+fn tool(value: Value) -> Cell {
+    let tool: Tool = serde_json::from_value(value).expect("tool json");
+    Cell {
+        id: CellId::Tool(tool.tool_call_id.clone()),
+        key: SortKey::default(),
+        rev: 1,
+        toggled: false,
+        body: CellBody::Tool(Box::new(tool)),
+    }
+}
+
+fn activity(value: Value) -> Cell {
+    let activity: Activity = serde_json::from_value(value).expect("activity json");
+    Cell {
+        id: CellId::Activity(activity.id.clone()),
+        key: SortKey::default(),
+        rev: 1,
+        toggled: false,
+        body: CellBody::Activity(Box::new(activity)),
+    }
+}
+
+fn notice(level: NoticeLevel, text: &str) -> Cell {
+    Cell {
+        id: CellId::Local(1),
+        key: SortKey::default(),
+        rev: 1,
+        toggled: false,
+        body: CellBody::Notice(Notice {
+            level,
+            text: text.to_string(),
+            status: false,
+        }),
+    }
+}
+
+fn lay(cell: &Cell, width: u16) -> CellLayout {
+    let store = Store::new();
+    with_ctx(&store, |ctx| {
+        super::layout(cell, ctx, width, &mut StreamCaches::default())
+    })
+}
+
+fn custom(kind: &str, text: &str) -> Cell {
+    let mut value = json!({ "id": kind, "role": "custom", "customType": kind, "text": text, "complete": true,
+        "display": true });
+    if let (Some(target), Some(extra)) = (
+        value.as_object_mut(),
+        super::probes::host_fields(kind).as_object(),
+    ) {
+        target.extend(extra.clone());
+    }
+    message(value)
+}
+
+fn samples() -> Vec<(&'static str, Cell)> {
+    let team = "Changed under you: src/app.ts by the user or another process, while your `sed -i` ran. Reread before editing.";
+    let monitor = "monitor ci-watch is ongoing and yours: 3 events since the last look. Read them with monitor read, or stop it.";
+    let backlog = "active item T-12 'fix footer': 2 peers changed it since you last read.";
+    let compaction = "The files you were working on, read again from disk just now. Files shown whole count as read.";
+    vec![
+        (
+            "user",
+            message(
+                json!({ "id": "u", "role": "user", "text": "fix the footer", "complete": true }),
+            ),
+        ),
+        (
+            "user with source header",
+            message(
+                json!({ "id": "u2", "role": "user", "text": "fix the footer", "complete": true }),
+            ),
+        ),
+        (
+            "assistant",
+            message(
+                json!({ "id": "a", "role": "assistant", "text": "The footer reads the usage from the host.", "complete": true,
+                "stopReason": "stop", "content": [{ "type": "text", "id": "b", "text": "The footer reads the usage from the host." }] }),
+            ),
+        ),
+        (
+            "assistant thinking",
+            message(
+                json!({ "id": "a2", "role": "assistant", "text": "Done.", "complete": true,
+                "content": [{ "type": "thinking", "id": "t", "text": "Check the owner first, then the test." },
+                    { "type": "text", "id": "b", "text": "Done." }] }),
+            ),
+        ),
+        (
+            "assistant error",
+            message(
+                json!({ "id": "a3", "role": "assistant", "text": "", "complete": true, "stopReason": "error",
+                "errorMessage": "429 rate limit: retry in 20s", "content": [] }),
+            ),
+        ),
+        (
+            "assistant retried attempt",
+            message(
+                json!({ "id": "a4", "role": "assistant", "text": "", "complete": true, "stopReason": "error",
+                "retried": true, "errorMessage": "overloaded_error: try again", "content": [] }),
+            ),
+        ),
+        (
+            "assistant aborted",
+            message(
+                json!({ "id": "a5", "role": "assistant", "text": "Part", "complete": true, "stopReason": "aborted",
+                "status": "aborted", "content": [{ "type": "text", "id": "b", "text": "Part" }] }),
+            ),
+        ),
+        (
+            "tool running",
+            tool(
+                json!({ "toolCallId": "t1", "toolName": "bash", "status": "running", "text": "", "startedAt": 1.0,
+                "display": { "title": "Bash", "summary": "cargo test", "blocks": [] } }),
+            ),
+        ),
+        (
+            "tool done",
+            tool(
+                json!({ "toolCallId": "t2", "toolName": "bash", "status": "completed", "text": "ok",
+                "display": { "title": "Bash", "summary": "cargo test", "outcome": { "text": "12 passed" },
+                    "blocks": [{ "type": "output", "command": "cargo test", "exitCode": 0, "text": "12 passed" }] } }),
+            ),
+        ),
+        (
+            "tool failed",
+            tool(
+                json!({ "toolCallId": "t3", "toolName": "bash", "status": "failed", "text": "exit 1",
+                "display": { "title": "Bash", "summary": "cargo test", "outcome": { "text": "exit 1", "tone": "error" },
+                    "blocks": [{ "type": "output", "command": "cargo test", "exitCode": 1, "text": "error[E0425]" }] } }),
+            ),
+        ),
+        (
+            "custom: system team notice",
+            custom("octocode-external-message", team),
+        ),
+        (
+            "custom: system monitor",
+            custom("octocode-monitor-notice", monitor),
+        ),
+        ("custom: system backlog", custom("backlog-events", backlog)),
+        (
+            "custom: after compaction",
+            custom("octocode-restored-files", compaction),
+        ),
+        (
+            "custom: child report",
+            custom(
+                "octocode-agent-result",
+                "Report from warm-carp: the footer tests pass. 3 files changed.",
+            ),
+        ),
+        (
+            "custom: job finished",
+            custom(
+                "octocode-bash-job",
+                "Background job j7 finished (exit 0): yarn test",
+            ),
+        ),
+        (
+            "notice info",
+            notice(NoticeLevel::Info, "Switched to claude-sonnet-4"),
+        ),
+        (
+            "notice warning",
+            notice(NoticeLevel::Warning, "Context is 92% full"),
+        ),
+        (
+            "notice error",
+            notice(NoticeLevel::Error, "Provider returned 500"),
+        ),
+        (
+            "activity: system line",
+            activity(
+                json!({ "id": "n", "kind": "notice", "at": 0.0, "text": "Changed under you: a.ts", "source": "host" }),
+            ),
+        ),
+        (
+            "activity: wake row",
+            activity(
+                json!({ "id": "w", "kind": "octocode-wake", "at": 0.0, "text": "woke", "source": "host",
+                "data": { "events": [
+                    { "kind": "monitor.alert", "label": "ci-watch", "from": "system monitor" },
+                    { "kind": "job.exit", "label": "job j7 finished" },
+                    { "kind": "agent.report", "label": "warm-carp reported" }] } }),
+            ),
+        ),
+    ]
+}
+
+#[test]
+fn dump_one_sample_of_every_message_kind() {
+    let Ok(path) = std::env::var("OCTOCODE_DUMP_MESSAGES") else {
+        return;
+    };
+    let mut out = String::new();
+    for (name, cell) in samples() {
+        let layout = lay(&cell, 80);
+        let _ = writeln!(out, "### {name}\n```text");
+        for line in &layout.lines {
+            let _ = writeln!(out, "{}", text_of(line).trim_end());
+        }
+        let _ = writeln!(out, "```\n");
+    }
+    std::fs::write(path, out).expect("write dump");
+}

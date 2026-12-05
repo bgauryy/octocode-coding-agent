@@ -1,10 +1,11 @@
 import { renderPrompt } from "../../core/prompt-template.ts";
 import { USER_AUTHOR } from "../../../../db/src/api.ts";
 import { harnessSource, sourcedText } from "../events/source.ts";
-import { clipText, contentText } from "../shared/util.ts";
+import { contentText } from "../shared/util.ts";
 import { type AnchorCheckBudget, extractQueryPathTokens, formatAnchorTags, newAnchorCheckBudget } from "./anchors.ts";
 import { isCandidate } from "./file/candidate-tags.ts";
 import { NOTE_CHARS, pinnedBudget, totalBudget } from "./limits.ts";
+import { quotedLine } from "./quoted-line.ts";
 import {
 	clearsFloor,
 	contentWords,
@@ -51,9 +52,6 @@ const SEARCH_WINDOW = 3;
 const RELATIVE_THRESHOLD = 0.3;
 /** Shorter prompt words (`ts`, `ok`) match too much by chance to pull a memory in. */
 const MIN_TERM_LENGTH = 3;
-/** Characters reserved for a body when the title needs clipping too. */
-const BODY_RESERVE = 80;
-
 export interface Injection {
 	content: string;
 	ids: number[];
@@ -367,40 +365,4 @@ function injectedLine(
 	const tags = formatAnchorTags(anchors, cwd, budget);
 	const suffix = tags ? ` ${tags}` : "";
 	return quotedLine(prefix, memory.title, memory.body, memoryGetCall(memory.id), lineMax, suffix);
-}
-
-/** `prefix`, then the title and the body as JSON strings on one line within `lineMax`; a longer one ends with `pointer`, the call that reads it whole. */
-export function quotedLine(
-	prefix: string,
-	rawTitle: string,
-	rawBody: string,
-	call: string,
-	lineMax = NOTE_CHARS,
-	suffix = "",
-): string {
-	const flat = (text: string) => text.replace(/\s+/g, " ").trim();
-	const title = flat(rawTitle);
-	const head = `${prefix}${JSON.stringify(title)}`;
-	const body = flat(rawBody);
-	const line = `${head}${body ? ` — ${JSON.stringify(body)}` : ""}${suffix}`;
-	if (line.length <= lineMax) return line;
-	const pointer = ` (${call})`;
-	const tail = suffix.length + pointer.length + prefix.length < lineMax - 16 ? `${suffix}${pointer}` : pointer;
-	const room = lineMax - prefix.length - tail.length;
-	// Leave room for the body when an oversized title competes with it. The stored memory stays whole.
-	const quotedTitle = boundedQuote(title, body ? room - BODY_RESERVE - 3 : room);
-	const quotedBody = body ? ` — ${boundedQuote(body, room - quotedTitle.length - 3)}` : "";
-	return `${prefix}${quotedTitle}${quotedBody}${tail}`;
-}
-
-/** Clip the text before quoting, counting JSON escapes too, while preserving complete quotes and code points. */
-function boundedQuote(text: string, budget: number): string {
-	let low = 0;
-	let high = Math.min(text.length, Math.max(0, budget - 2));
-	while (low < high) {
-		const mid = Math.ceil((low + high) / 2);
-		if (JSON.stringify(clipText(text, mid)).length <= budget) low = mid;
-		else high = mid - 1;
-	}
-	return JSON.stringify(clipText(text, low));
 }

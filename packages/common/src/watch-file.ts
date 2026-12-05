@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { watchDirectory } from "./dir-watch.ts";
 
 /** Events of one write (create temp, write, rename over the file) arrive in a burst: one call after it settles. */
 const SETTLE_MS = 50;
@@ -36,7 +37,7 @@ export function watchFileChanges(file: string, onChange: () => void, options: Wa
 	const name = path.basename(file);
 	const intervalMs = options.intervalMs ?? 1000;
 	const backstopMs = options.backstopMs ?? DEFAULT_BACKSTOP_MS;
-	let watcher: fs.FSWatcher | undefined;
+	let watcher: (() => void) | undefined;
 	let polling = false;
 	let unreliable = options.poll === true;
 	let stopped = false;
@@ -96,11 +97,7 @@ export function watchFileChanges(file: string, onChange: () => void, options: Wa
 		const current = watcher;
 		watcher = undefined;
 		stopBackstop();
-		try {
-			current?.close();
-		} catch {
-			// Already closed.
-		}
+		current?.();
 	};
 	const startPolling = () => {
 		if (polling || stopped) return;
@@ -143,26 +140,32 @@ export function watchFileChanges(file: string, onChange: () => void, options: Wa
 	const arm = (): boolean => {
 		if (stopped) return false;
 		try {
-			const next = fs.watch(directory, { persistent: false }, (_event, changedName) => {
-				if (watcher !== next) return;
-				if (changedName === null || changedName === name) {
-					changed();
-					scheduleBackstop();
-				}
-				// The watched directory itself was removed or renamed away: poll until it is back.
-				if (!fs.existsSync(directory)) {
-					closeWatcher();
-					changed();
-					startPolling();
-				}
-			});
-			next.on("error", () => {
-				if (watcher !== next) return;
-				closeWatcher();
-				unreliable = true;
-				changed();
-				startPolling();
-			});
+			const next: () => void = watchDirectory(
+				directory,
+				(_event, changedName) => {
+					if (watcher !== next) return;
+					if (changedName === null || changedName === name) {
+						changed();
+						scheduleBackstop();
+					}
+					// The watched directory itself was removed or renamed away: poll until it is back.
+					if (!fs.existsSync(directory)) {
+						closeWatcher();
+						changed();
+						startPolling();
+					}
+				},
+				{
+					onError: () => {
+						if (watcher !== next) return;
+						watcher = undefined;
+						stopBackstop();
+						unreliable = true;
+						changed();
+						startPolling();
+					},
+				},
+			);
 			watcher = next;
 			backstopSeen = statNow();
 			scheduleBackstop();

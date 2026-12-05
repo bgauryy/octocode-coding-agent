@@ -68,8 +68,10 @@ const ALARM_SHARE = 0.9;
 const DEFAULT_ALARM_PERCENT = 81;
 
 /** Where the gauge turns red, as a percent of the window. */
-function alarmPercent(context: { window: number; compactAt?: number }): number {
-	return context.compactAt ? ((context.compactAt * ALARM_SHARE) / context.window) * 100 : DEFAULT_ALARM_PERCENT;
+export function alarmPercent(context: { window: number; compactAt?: number }): number {
+	return context.compactAt && context.window > 0
+		? ((context.compactAt * ALARM_SHARE) / context.window) * 100
+		: DEFAULT_ALARM_PERCENT;
 }
 
 /**
@@ -216,12 +218,19 @@ export function quotaPart(state: FooterState, theme: FooterPaint, now = Date.now
 /** A plan's share as an estimate, never money: `~$3.10 plan`. */
 const planEstimate = (cost: number) => `~$${cost < 0.01 ? "<0.01" : cost.toFixed(2)} plan`;
 
+/** One styled run of the `Σ` total: its words and the colour they take (`text`, `warning`, `muted` or `dim`). */
+export interface SigmaRun {
+	text: string;
+	tone: "text" | "warning" | "muted" | "dim";
+}
+
 /**
  * The one total, `Σ`: the ledger plus the live agents that have not reported yet, money apart from what the spend a plan
  * paid for (`FooterState.planBilled`, and each live agent whose `billing` is `plan`) would have cost at list price:
  * `Σ ≈$1.24`, `Σ ~$3.10 plan`, `Σ ≈$1.24 · ~$3.10 plan`. `Σ (sub)` when a plan paid for all of it and nothing priced it.
+ * Empty when nothing was spent. The terminal client draws these runs as they are.
  */
-export function sigmaText(state: FooterState, theme: FooterPaint): string {
+export function sigmaRuns(state: Pick<FooterState, "usage" | "planBilled" | "reported" | "live">): SigmaRun[] {
 	const live = state.live ?? [];
 	const reported = state.reported ?? new Set<string>();
 	const total = totalSpend(state.usage, live, reported);
@@ -233,10 +242,20 @@ export function sigmaText(state: FooterState, theme: FooterPaint): string {
 	const planCost = planReplies > 0 ? Math.max(0, (plan?.cost ?? 0) + livePlan) : 0;
 	const metered = total.cost - planCost > 1e-9 ? total.cost - planCost : 0;
 	const money = formatCost({ cost: metered, unpriced: total.unpriced });
-	const estimate = planCost > 0 ? theme.fg("muted", planEstimate(planCost)) : "";
-	if (!money && !estimate) return planReplies > 0 && total.cost <= 1e-9 ? theme.fg("text", "Σ (sub)") : "";
+	if (!money && planCost <= 0) return planReplies > 0 && total.cost <= 1e-9 ? [{ text: "Σ (sub)", tone: "text" }] : [];
 	const [priced = "", unpriced] = money.split(" + ");
-	const head = priced === "cost n/a" ? theme.fg("warning", priced) : priced ? theme.fg("text", priced) : "";
-	const shown = `${head}${unpriced ? theme.fg("warning", ` + ${unpriced}`) : ""}`;
-	return `${theme.fg("text", "Σ")} ${[shown, estimate].filter(Boolean).join(theme.fg("dim", " · "))}`;
+	const shown: SigmaRun[] = [
+		...(priced ? [{ text: priced, tone: priced === "cost n/a" ? ("warning" as const) : ("text" as const) }] : []),
+		...(unpriced ? [{ text: ` + ${unpriced}`, tone: "warning" as const }] : []),
+	];
+	const estimate: SigmaRun[] = planCost > 0 ? [{ text: planEstimate(planCost), tone: "muted" }] : [];
+	const joined = shown.length > 0 && estimate.length > 0 ? [...shown, { text: " · ", tone: "dim" as const }] : shown;
+	return [{ text: "Σ", tone: "text" }, { text: " ", tone: "text" }, ...joined, ...estimate];
+}
+
+/** `sigmaRuns` painted: the Node footer's `Σ`. */
+export function sigmaText(state: FooterState, theme: FooterPaint): string {
+	return sigmaRuns(state)
+		.map((run) => theme.fg(run.tone, run.text))
+		.join("");
 }

@@ -192,14 +192,14 @@ fn render(refused: &RoleShellRefusal) -> String {
             "A command that may run a program it does not name: {swap}"
         )),
         RoleShellRefusal::Uncertain(because) => refusal(&format!(
-            "A shell write whose target the guard cannot resolve{}; spell the path out",
+            "A shell command the guard cannot prove writes only places it can name{}; spell the path or script out as a literal (a number of your own in `sed -n '12p'`, a plain path)",
             because
                 .as_deref()
                 .map(|b| format!(": {b}"))
                 .unwrap_or_default()
         )),
         RoleShellRefusal::Awk(awk) => refusal(&format!(
-            "An awk call outside the allowlist this role reads ({awk}); read with `rg` or `jq`"
+            "An awk call the guard cannot prove read-only ({awk}); drop that token from the program, or read with `rg` or `jq`"
         )),
     }
 }
@@ -213,6 +213,26 @@ mod tests {
     fn refused(command: &str) -> bool {
         let dir = tempdir().expect("temp dir");
         bash_refusal(&json!({ "command": command }), dir.path(), &[]).is_some()
+    }
+
+    #[test]
+    fn sed_that_prints_a_computed_line_reads_and_a_hidden_or_writing_script_stays_refused() {
+        for read in [
+            "sed -n \"$((1+1))p\" a",
+            "n=3; sed -n \"$((n+1))p\" a",
+            "sed -n \"$((1+1)),$((2+3))p\" a",
+        ] {
+            assert!(!refused(read), "{read}");
+        }
+        for write in [
+            "sed -i 's/a/b/' a",
+            "sed -n \"$((1+1))w out\" a",
+            "sed -n \"$(echo w out)p\" a",
+            "sed -n \"$X$((1))p\" a",
+            "x='a[$(touch f)]'; sed -n \"$((x))p\" a",
+        ] {
+            assert!(refused(write), "{write}");
+        }
     }
 
     #[test]

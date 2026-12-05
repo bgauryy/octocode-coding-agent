@@ -19,10 +19,10 @@ export type ItemSize = (typeof ITEM_SIZES)[number];
 export const REVIEW_MARKER_MS = 10 * 60_000;
 
 /**
- * The automatic QA reviews one claim gets. After this many sent the item back, `done` starts no further review and asks
- * the holder to hand the decision to the user (who completes it on the board or `/backlog`, or names what to change).
+ * The automatic QA reviews one claim gets. After this many sent the item back, `done` starts no further review and
+ * completes the item with the last review's findings recorded as open.
  */
-export const QA_ROUND_CAP = 3;
+export const QA_ROUND_CAP = 2;
 
 /** The QA review state of an ongoing item: when a running review began, the rounds of its current claim and the last verdict. */
 export interface ItemReview {

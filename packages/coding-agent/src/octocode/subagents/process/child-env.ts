@@ -33,6 +33,7 @@ import {
 	PARENT_PID_ENV,
 	PARENT_HOLDS_LEASES_ENV,
 	PARENT_WAITS_ENV,
+	RESERVED_PATHS_ENV,
 } from "../../team/store/env.ts";
 import { SUBAGENT_ASSIGNMENT_ENV } from "../identity-reminder.ts";
 
@@ -71,6 +72,7 @@ export const CHILD_OWNED_ENV: readonly string[] = [
 	PARENT_WAITS_ENV,
 	PARENT_BLOCKED_ENV,
 	PARENT_HOLDS_LEASES_ENV,
+	RESERVED_PATHS_ENV,
 	AGENT_GOAL_ENV,
 	AGENT_SCRATCH_ENV,
 	PARENT_SESSION_ENV,

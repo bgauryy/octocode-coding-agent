@@ -77,6 +77,7 @@ describe("provider key consent", () => {
 describe("security listing", () => {
 	it("collects the project provider's key use so it can be approved", async () => {
 		const { collectReviews } = await import("../../src/octocode/web-daemon/security-collect.ts");
+		const { NATIVE_FEATURES } = await import("../../src/main/native-features.ts");
 		const { grantFolder } = await import("../../src/octocode/trust/grants.ts");
 		const { setEnvKeyConsent } = await import("../../src/core/model-config/env-key-consent.ts");
 		grantFolder(cwd, "folder", { source: "command", surface: "cli" });
@@ -96,7 +97,7 @@ describe("security listing", () => {
 			}),
 		);
 		try {
-			const { reviews } = await collectReviews(cwd, tmp("octocode-pkey-agent-"));
+			const { reviews } = await collectReviews(cwd, tmp("octocode-pkey-agent-"), NATIVE_FEATURES);
 			expect(reviews.map((review) => review.item.id)).toContain("provider-key:gw:OPENAI_API_KEY@gw.example");
 		} finally {
 			setEnvKeyConsent(undefined);

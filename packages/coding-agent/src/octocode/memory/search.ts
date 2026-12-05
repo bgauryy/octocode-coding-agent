@@ -19,6 +19,12 @@ const UNUSED_DISCOUNT = 0.75;
 const unusedForLong = (memory: Memory, now: number): boolean =>
 	!memory.pinned && now - (memory.lastUsed ?? memory.updatedAt) > UNUSED_DAYS * DAY_MS;
 
+/** An agent-written note handed to the model this often without ever being read ranks lower: recalled, never cited. */
+const IGNORED_RECALLS = 3;
+const IGNORED_DISCOUNT = 0.7;
+const recalledNeverRead = (memory: Memory): boolean =>
+	!memory.pinned && memory.author !== "user" && memory.useCount >= IGNORED_RECALLS && memory.readCount === 0;
+
 function attachSources(agentDb: AgentDb, hits: MemoryHit[]): MemoryHit[] {
 	if (hits.length === 0) return hits;
 	const byId = memorySources.finalAnchorsByMemoryIds(agentDb.db, hits);
@@ -80,6 +86,7 @@ export function searchMemories(
 			}
 			if (hit.scope !== "global") score *= PROJECT_BOOST;
 			if (unusedForLong(hit, now)) score *= UNUSED_DISCOUNT;
+			if (recalledNeverRead(hit)) score *= IGNORED_DISCOUNT;
 			return { ...hit, score, ...(anchorMatched ? { anchorMatched: true } : {}) };
 		})
 		.sort((a, b) => b.score - a.score || b.updatedAt - a.updatedAt)
@@ -121,7 +128,10 @@ export function searchMemoryPage(
 	if (!match && pathTokens.length === 0) return [];
 	if (pathTokens.length === 0) {
 		const rows = memories
-			.searchFts(agentDb.db, context, match!, page.scope, new Set(), page.limit, page.offset)
+			.searchFts(agentDb.db, context, match!, page.scope, new Set(), page.limit, page.offset, {
+				recalls: IGNORED_RECALLS,
+				factor: IGNORED_DISCOUNT,
+			})
 			.map((row) => ({ ...toMemory(row), score: -Number(row.bm25_score) }));
 		return attachSources(agentDb, rows);
 	}

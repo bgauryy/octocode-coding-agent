@@ -1,4 +1,4 @@
-import { registerNativeFileLister } from "@octocodeai/octocode-common/tui-compat";
+import { registerNativeFileLister } from "@octocodeai/octocode-common/native-file-lister";
 import { loadRustCoreNapi } from "../../../core/rust-core/napi-bridge.ts";
 import { registerNativeDescendantsProvider } from "../../shared/process-descendants.ts";
 

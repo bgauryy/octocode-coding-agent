@@ -9,7 +9,7 @@ import { declareEditing, editingNotice } from "../../src/octocode/team/session/e
 import { Team } from "../../src/octocode/team/session.ts";
 import { LEASE_MS } from "../../src/octocode/team/store/limits.ts";
 import { asSetup, fakePermission } from "./fake-host.ts";
-import { tmp } from "./helpers.ts";
+import { captureChangeTool, tmp } from "./helpers.ts";
 
 describe("a file change names another live session that edits the same file", () => {
 	const teams: Team[] = [];
@@ -40,7 +40,7 @@ describe("a file change names another live session that edits the same file", ()
 			asSetup({
 				getSettings: () => ({}),
 				registerTool: (t: typeof tool) => {
-					tool = t;
+					tool = captureChangeTool(tool, t);
 					return tool;
 				},
 				on: () => undefined,

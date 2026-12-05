@@ -135,7 +135,8 @@ export function conflictFiles(reason: string): string {
 
 async function removeWorktree(worktree: Pick<Worktree, "repo" | "path">): Promise<void> {
 	if ((await gitQuiet(worktree.repo, ["worktree", "remove", "--force", worktree.path])) === undefined) {
-		fs.rmSync(worktree.path, { recursive: true, force: true });
+		// A checkout with an install in it has many thousands of files: removed off the event loop.
+		await fs.promises.rm(worktree.path, { recursive: true, force: true });
 		await gitQuiet(worktree.repo, ["worktree", "prune"]);
 	}
 	fs.rmSync(`${worktree.path}.json`, { force: true });

@@ -1,8 +1,6 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
-import { stripRowMarks } from "../src/utils/row-marks.ts";
-import { wrapTextWithAnsi } from "../src/utils/wrap.ts";
-import { visibleWidth } from "../src/utils/width.ts";
+import { stripRowMarks, wrapTextWithAnsi, visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 
 const visible = (line: string): string => stripRowMarks(line).replace(/\x1b\[[0-9;]*m/g, "");
 

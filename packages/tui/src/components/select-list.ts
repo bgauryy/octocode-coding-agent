@@ -1,9 +1,7 @@
-import { GLYPH } from "../tokens/design.ts";
+import { GLYPH } from "@octocodeai/octocode-common/terminal-colors";
 import type { Component, TuiMouseEvent, TuiMouseEventResult } from "../tui.ts";
 import { stripTerminalSequences } from "../utils/ansi-codes.ts";
-import { stripControlCharacters } from "../utils/chars.ts";
-import { visibleWidth } from "../utils/width.ts";
-import { truncateToWidth } from "../utils/truncate.ts";
+import { stripControlCharacters, visibleWidth, truncateToWidth } from "@octocodeai/octocode-common/terminal-width";
 import { ListView } from "./list-view.ts";
 
 const DEFAULT_PRIMARY_COLUMN_WIDTH = 32;

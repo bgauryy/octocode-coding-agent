@@ -44,6 +44,33 @@ const find = (text: string, states = ["backlog", "todo", "ongoing", "done"]) =>
 	backlog.listItems(agent.db, { repo: "ws", states, text }, -1, 0, "relevance").map((row) => row.seq);
 
 describe("backlog full-text search", () => {
+	it("chooses word fallback inside the repository and requested filters", () => {
+		add(1, "Retry queue");
+		expect(find("retry windows", ["todo"])).toEqual([1]);
+		workspaces.register(agent.db, { id: "other", name: "other", root: "/other", binding: "1:2" });
+		agent.withActor({ id: "s1", surface: "tool" }, () =>
+			backlog.insertItem(agent.db, {
+				...ITEM,
+				repo: "other",
+				seq: 1,
+				title: "Retry windows",
+				state: "todo",
+				priority: 2,
+				sourceSession: null,
+				at: 1,
+				fromItem: null,
+				type: "feature",
+			}),
+		);
+		expect(find("retry windows", ["todo"])).toEqual([1]);
+		add(2, "Retry windows", {}, "done");
+		expect(find("retry windows", ["todo"])).toEqual([1]);
+		expect(backlog.statItems(agent.db, { repo: "ws", states: ["todo"], text: "retry windows" })).toEqual([
+			{ state: "todo", priority: 2, type: "feature", n: 1 },
+		]);
+		expect(find("retry windows")).toEqual([2]);
+	});
+
 	it("matches words from different fields, notes, comments and completions, ranked by bm25", () => {
 		const a = add(1, "Retry flaky runs", { why: "windows runners fail" });
 		const b = add(2, "Other", { plan: "retry once" }, "done");

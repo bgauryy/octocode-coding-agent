@@ -27,7 +27,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
-pub use action::{Action, Outgoing, SubmitKind};
+pub use action::{Action, Outgoing, PasteContext, SubmitKind};
 pub use editor::{EditorAction, EditorMode, EditorSlice};
 pub use effect::Effect;
 pub use extension::{ExtensionAction, ExtensionSlice};
@@ -95,11 +95,10 @@ impl Purpose {
     }
 }
 
-/// Whether a walk of `root` still belongs to this session: the folder the popup resolves paths against, or the
-/// host's folder the session-start build walked (the footer may name another one after it).
+/// Whether a walk of `root` still belongs to this session: the folder `host.meta` names, which the popup resolves
+/// paths against.
 fn files_root_is_current(store: &Store, root: &std::path::Path) -> bool {
     root == std::path::Path::new(store.session.cwd())
-        || root == std::path::Path::new(&store.session.meta.cwd)
 }
 
 /// How a `submit` line is named in a notice: its command word, else `message`.
@@ -411,6 +410,14 @@ impl Store {
     }
 }
 
+/// The terminal's size for the host (`terminal.size`); none until the client has measured it.
+fn terminal_size(store: &Store) -> Option<ClientFrame> {
+    (store.app.cols > 0 && store.app.rows > 0).then_some(ClientFrame::TerminalSize {
+        columns: store.app.cols,
+        rows: store.app.rows,
+    })
+}
+
 fn command_name(body: &CommandBody) -> &'static str {
     match body {
         CommandBody::Abort { .. } => "abort",
@@ -436,7 +443,7 @@ fn reduce_action(store: &mut Store, action: Action) -> Vec<Effect> {
             } else {
                 Link::Connected
             };
-            vec![Effect::Send(ClientFrame::Hello {
+            let mut effects = vec![Effect::Send(ClientFrame::Hello {
                 protocol: BRIDGE_PROTOCOL_VERSION,
                 client: "octocode-tui".to_string(),
                 terminal: store
@@ -446,7 +453,11 @@ fn reduce_action(store: &mut Store, action: Action) -> Vec<Effect> {
                         appearance,
                         colors: store.app.terminal_colors.wire(),
                     }),
-            })]
+            })];
+            if let Some(size) = terminal_size(store) {
+                effects.push(Effect::Send(size));
+            }
+            effects
         }
         Action::Disconnected { reason } => {
             store.notice(
@@ -456,6 +467,12 @@ fn reduce_action(store: &mut Store, action: Action) -> Vec<Effect> {
             store.session.link = Link::Disconnected(reason);
             store.session.streaming = false;
             store.status.working = None;
+            // A held message or a compaction the host would have settled: nothing settles them now.
+            store.status.queue_view = Default::default();
+            store.status.compaction = None;
+            // No answer comes any more: a dialog the host awaits cannot be answered either.
+            store.overlay.close_ui_dialogs();
+            store.extension.drop_completions();
             // No answer comes any more.
             store.requests.clear();
             // The host closed its end (it exits, or it gave up on this client): leave, restoring the terminal and
@@ -519,6 +536,7 @@ fn reduce_action(store: &mut Store, action: Action) -> Vec<Effect> {
             }]
         }
         Action::Copy(text) => vec![Effect::CopyToClipboard(text)],
+        Action::PasteClipboard(context) => vec![Effect::PasteClipboard(context)],
         Action::Copied(result) => {
             let hint = store
                 .app
@@ -624,9 +642,15 @@ fn reduce_action(store: &mut Store, action: Action) -> Vec<Effect> {
             vec![Effect::Send(ClientFrame::KeypressActivity)]
         }
         Action::Resize { cols, rows } => {
+            let changed = (store.app.cols, store.app.rows) != (cols, rows);
             store.app.cols = cols;
             store.app.rows = rows;
-            Vec::new()
+            match terminal_size(store) {
+                Some(size) if changed && store.session.link == Link::Connected => {
+                    vec![Effect::Send(size)]
+                }
+                _ => Vec::new(),
+            }
         }
         Action::SetMouseCapture(on) => {
             store.app.mouse_capture = on;

@@ -49,6 +49,17 @@ describe("ConfigView", () => {
 		expect(screen.getByLabelText("Loading settings")).toBeInTheDocument();
 	});
 
+	it("cancels the snapshot read when leaving settings", () => {
+		const pending = Promise.withResolvers<ConfigSnapshot>();
+		const load = vi.fn((_repoId?: string, _signal?: AbortSignal) => pending.promise);
+		const view = render(<ConfigView load={load} repoId="ws-a" />);
+		const signal = load.mock.calls[0][1];
+		expect(signal?.aborted).toBe(false);
+		view.unmount();
+		expect(signal?.aborted).toBe(true);
+		pending.resolve(snapshot);
+	});
+
 	it("lists providers with each source named in words", async () => {
 		renderView(async () => snapshot);
 		await screen.findByRole("heading", { name: "Provider credentials" });

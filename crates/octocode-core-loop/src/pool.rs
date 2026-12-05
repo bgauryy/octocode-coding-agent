@@ -8,8 +8,7 @@ use crate::session_loop::{AgentSessionLoop, HostRun, NOT_HOST_BACKED, SharedRunt
 use octocode_core_ai::cancellation::Cancellation;
 use octocode_core_ai::stagger::PrefixStagger;
 use octocode_core_contracts::events::AgentLoopEvent;
-use octocode_core_contracts::host::ModelRef;
-use octocode_core_contracts::messages::{ModelEndpointConfig, QueueDrainMode};
+use octocode_core_contracts::messages::QueueDrainMode;
 use octocode_core_contracts::rpc::{
     CacheFacts, PoolCommand, PoolEvent, ProgressPhase, RunLane, StartRunRequest,
 };
@@ -18,19 +17,6 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::{Semaphore, mpsc};
-
-/// The model a `model.stream` call runs: the host's own name for it when the request has one, else what the endpoint
-/// says.
-fn host_model_of(req_model: Option<ModelRef>, endpoint: &ModelEndpointConfig) -> ModelRef {
-    req_model.unwrap_or_else(|| ModelRef {
-        provider: endpoint.provider.clone(),
-        id: endpoint.model.clone(),
-        api: serde_json::to_value(endpoint.api)
-            .ok()
-            .and_then(|api| api.as_str().map(str::to_owned))
-            .unwrap_or_default(),
-    })
-}
 
 /// What the pool keeps for a run until it settles: its stop handle and its message queues.
 #[derive(Clone)]
@@ -64,14 +50,31 @@ impl Drop for RunningGuard {
     }
 }
 
+/// Children admitted when no limit is set: running plus pending. Far above a normal wave, it caps what a runaway
+/// spawner can make the pool retain.
+pub const DEFAULT_MAX_PENDING: usize = 256;
+
+/// Holds one admitted child's place (running or pending) until its task ends, on every exit path.
+struct AdmittedGuard(Arc<AtomicUsize>);
+
+impl Drop for AdmittedGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// Multiplexed parallel subagent runtime (`1..=256` slots).
 pub struct AgentPool {
     max_concurrency: usize,
+    /// Children that may wait for a permit beyond `max_concurrency`; one more is refused as overloaded.
+    max_pending: usize,
     run_semaphore: Arc<Semaphore>,
     shared: SharedRuntimeResources,
     active: ActiveRuns,
     /// Runs that hold a concurrency permit now: at most `max_concurrency`. `active` also holds runs still waiting for one.
     running: Arc<AtomicUsize>,
+    /// Children admitted and not yet settled (running or pending): at most `max_concurrency + max_pending`.
+    admitted: Arc<AtomicUsize>,
     events_tx: mpsc::UnboundedSender<PoolEvent>,
     host_ports: HostPorts,
 }
@@ -89,13 +92,33 @@ impl AgentPool {
         };
         Ok(Self {
             max_concurrency: clamped_runs,
+            max_pending: DEFAULT_MAX_PENDING,
             run_semaphore: Arc::new(Semaphore::new(clamped_runs)),
             shared,
             active: Arc::new(Mutex::new(BTreeMap::new())),
             running: Arc::new(AtomicUsize::new(0)),
+            admitted: Arc::new(AtomicUsize::new(0)),
             host_ports: HostPorts::new(events_tx.clone()),
             events_tx,
         })
+    }
+
+    /// How many children may wait for a permit beyond those running; the next one settles as overloaded.
+    #[must_use]
+    pub const fn with_max_pending(mut self, max_pending: usize) -> Self {
+        self.max_pending = max_pending;
+        self
+    }
+
+    #[must_use]
+    pub const fn max_pending(&self) -> usize {
+        self.max_pending
+    }
+
+    /// Children admitted and not settled, running or waiting for a permit; the main lane is not counted.
+    #[must_use]
+    pub fn admitted_children(&self) -> usize {
+        self.admitted.load(Ordering::SeqCst)
     }
 
     /// The host port channel; runs call TypeScript services through it.
@@ -204,16 +227,16 @@ impl AgentPool {
     }
 
     /// Settles `run_id` as failed before it started: nothing ran and nothing was sent to the model.
-    fn refuse(&self, run_id: String, error: String) {
+    fn refuse(&self, run_id: String, error: String, overloaded: bool) {
         let _ = self.events_tx.send(PoolEvent::RunSettled {
             run_id,
             text: String::new(),
-            outcome: None,
             usage: octocode_core_contracts::messages::TokenUsage::default(),
             error: Some(error),
             requests: 0,
             exposed: false,
             cancelled: false,
+            overloaded,
             session_file: None,
             cache: None,
         });
@@ -227,15 +250,39 @@ impl AgentPool {
             .then(|| format!("Run {} was refused. {NOT_HOST_BACKED}", req.run_id))
     }
 
+    /// Takes a child's place in the pool, or `None` when running and pending children are at their limits.
+    fn admit_child(&self) -> Option<AdmittedGuard> {
+        let limit = self.max_concurrency.saturating_add(self.max_pending);
+        self.admitted
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+                (n < limit).then_some(n + 1)
+            })
+            .ok()
+            .map(|_| AdmittedGuard(Arc::clone(&self.admitted)))
+    }
+
     fn spawn_run(&self, req: StartRunRequest) {
         let run_id = req.run_id.clone();
         if let Some(error) = Self::refusal(&req) {
-            self.refuse(run_id, error);
+            self.refuse(run_id, error, false);
             return;
         }
+        // Admission comes before any run state or task: a refused child costs one event.
+        let admitted = if req.lane == RunLane::Main {
+            None
+        } else if let Some(guard) = self.admit_child() {
+            Some(guard)
+        } else {
+            let error = format!(
+                "Run {run_id} was refused: the agent pool is full ({} running, {} pending). Retry after a run settles.",
+                self.max_concurrency, self.max_pending
+            );
+            self.refuse(run_id, error, true);
+            return;
+        };
         let cancel = Cancellation::new();
         let queues = TurnQueues::new(QueueDrainMode::All, QueueDrainMode::All);
-        let model = host_model_of(req.host_model.clone(), &req.endpoint);
+        let model = req.host_model.clone();
         let mut ledger = CacheLedger::new(
             &model.provider,
             &model.id,
@@ -270,6 +317,10 @@ impl AgentPool {
         let guard_run_id = run_id.clone();
         let guard_cache = Arc::clone(&cache);
         let body = tokio::spawn(async move {
+            // Dropped when the task ends, settles or panics: the child's place returns exactly once.
+            // The child's place returns before its settle is sent, so a host may start the next run at once; on a
+            // panic it is dropped with the task.
+            let admitted = admitted;
             // The main session's run is outside the limit: it takes no permit, so one that waits on the subagent it
             // started cannot starve it.
             let main_lane = req.lane == RunLane::Main;
@@ -284,15 +335,16 @@ impl AgentPool {
                 if let Ok(mut map) = active_runs.lock() {
                     map.remove(&run_id);
                 }
+                drop(admitted);
                 let _ = events_tx.send(PoolEvent::RunSettled {
                     run_id,
                     text: String::new(),
-                    outcome: None,
                     usage: octocode_core_contracts::messages::TokenUsage::default(),
                     error: None,
                     requests: 0,
                     exposed: false,
                     cancelled: true,
+                    overloaded: false,
                     session_file: None,
                     cache: settled_cache(&cache),
                 });
@@ -304,7 +356,7 @@ impl AgentPool {
             let host_run = HostRun {
                 ports: host_ports.clone(),
                 run_id: run_id.clone(),
-                model: host_model_of(req.host_model.clone(), &req.endpoint),
+                model: req.host_model.clone(),
                 thinking: req.thinking.clone(),
             };
 
@@ -318,6 +370,7 @@ impl AgentPool {
             );
 
             session_loop.set_prefix_stagger(req.prefix_stagger);
+            session_loop.set_process_limit(!main_lane);
             session_loop.set_texts(req.texts);
             session_loop.set_host_run(Some(host_run));
             session_loop.set_host_turns(req.host_turns);
@@ -396,16 +449,17 @@ impl AgentPool {
             }
             host_ports.end_run(&run_id);
             drop(running_guard);
+            drop(admitted);
 
             let _ = events_tx.send(PoolEvent::RunSettled {
                 run_id,
                 text: summary.text,
-                outcome: summary.outcome,
                 usage: summary.usage,
                 error: summary.error,
                 requests: summary.requests,
                 exposed: summary.exposed,
                 cancelled: summary.cancelled,
+                overloaded: false,
                 session_file: summary.session_file,
                 cache: settled_cache(&cache),
             });
@@ -421,12 +475,12 @@ impl AgentPool {
                 let _ = guard_events_tx.send(PoolEvent::RunSettled {
                     run_id: guard_run_id,
                     text: String::new(),
-                    outcome: None,
                     usage: octocode_core_contracts::messages::TokenUsage::default(),
                     error: Some(format!("run task failed: {err}")),
                     requests: 0,
                     exposed: false,
                     cancelled: err.is_cancelled(),
+                    overloaded: false,
                     session_file: None,
                     cache: settled_cache(&guard_cache),
                 });

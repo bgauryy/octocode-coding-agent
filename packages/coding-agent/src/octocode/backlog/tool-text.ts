@@ -41,11 +41,10 @@ export function backlogPrompt(subagent: boolean): {
 } {
 	return {
 		promptSnippet: renderPrompt("tools/backlog/snippet.md"),
-		description:
-			"One item; many or new: backlogPlan. States: backlog proposed, todo accepted, ongoing claimed, done, closed. Others' live claims: notes only unless delegated. No deletion.",
+		description: "Item work; create/list: backlogPlan. Others' live claims: notes unless delegated. No deletion.",
 		ops: subagent
 			? "get: read; note: progress; step: finish a step"
-			: "get: read; claim: start; note: progress; step, done: finish a step, the item; close: end unneeded",
+			: "get: read; claim: start; note: progress; step/done: finish; close: unneeded",
 		promptGuidelines: renderPrompt("tools/backlog/guidelines.md", { subagent }).split("\n"),
 	};
 }
@@ -63,7 +62,7 @@ export function backlogPlanPrompt(): {
 	return {
 		promptSnippet: renderPrompt("tools/backlog-plan/snippet.md"),
 		description:
-			"Plan work on many items. add/edit write items: [{title, goal, why, steps?}] or [{id, priority}]. list/stat filters (states, query, underEpic, touchingPaths, ofType) go top-level, never in items. Work one item with backlog.",
+			"add/edit use items: [{title, goal, why, steps?}] or [{id, priority}]. list/stat filters (states, query, underEpic, touchingPaths, ofType) go top-level, never in items. Item work: backlog.",
 		ops: "add: propose items; edit: change fields; list: follow Next; stat: counts by state/priority/type",
 	};
 }

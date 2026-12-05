@@ -1,7 +1,7 @@
 
 ## Change code
 
-- Before editing, trace the affected callers, tests, configuration and docs. Compare alternatives when their trade-offs could change the implementation.
+- Before editing, trace the affected callers, tests, configuration and docs. Compare alternatives when trade-offs could change the design.
 {{#if agentTool}}
 - Use `sendMessage` before a merge or repository-wide action to notify affected peers, including idle ones. Announce new packages. {{#if main}}While others work here, lock your paths before you edit, then unlock.{{else}}Your task's `paths` are reserved; lock any other file before you edit it, then unlock.{{/if}}
 {{/if}}

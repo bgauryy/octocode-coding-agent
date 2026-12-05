@@ -181,14 +181,3 @@ export function querySize(query: { type?: string; edits?: unknown[]; content?: s
 	}
 	return "";
 }
-
-/** Added and removed line counts of an Octocode diff (lines prefixed with + / -, not the file headers). */
-export function diffStats(diff: string): { added: number; removed: number } {
-	let added = 0;
-	let removed = 0;
-	for (const line of diff.split("\n")) {
-		if (/^\+(?!\+\+ )/.test(line)) added++;
-		else if (/^-(?!-- )/.test(line)) removed++;
-	}
-	return { added, removed };
-}

@@ -2,7 +2,7 @@ import { loadMcpConfig } from "../../../../mcp/src/api.ts";
 import { effectivePlugins } from "../../core/extensibility/toggles.ts";
 import { DefaultResourceLoader } from "../../core/resource-loader.ts";
 import { SettingsManager } from "../../core/settings-manager.ts";
-import { NATIVE_FEATURES } from "../../main/native-features.ts";
+import type { NativeFeatureSet } from "../../core/resource-loader/types.ts";
 import { ModelConfig } from "../../core/model-config.ts";
 import { getModelsPath } from "../../config.ts";
 import { installProviderKeyConsent } from "../guard/provider-key.ts";
@@ -16,7 +16,11 @@ import type { Review } from "../guard/types.ts";
  * command and the web Security panel both list from this; each loader records its kind in the registry as it does in
  * a session.
  */
-export async function collectReviews(cwd: string, agentDir: string): Promise<{ reviews: Review[]; trusted: boolean }> {
+export async function collectReviews(
+	cwd: string,
+	agentDir: string,
+	nativeFeatures: NativeFeatureSet,
+): Promise<{ reviews: Review[]; trusted: boolean }> {
 	const trusted = resolveFolderTrust(cwd).state === "trusted";
 	const settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted: trusted });
 	const settings = settingsManager.getSettings();
@@ -31,7 +35,7 @@ export async function collectReviews(cwd: string, agentDir: string): Promise<{ r
 		agentDir,
 		settingsManager,
 		// The skills a session lists include the ones Octocode ships.
-		nativeFeatures: NATIVE_FEATURES,
+		nativeFeatures,
 		noThemes: true,
 		noContextFiles: true,
 	}).loadSkillsOnly();

@@ -8,11 +8,9 @@ use crate::text::home_tilde;
 use ratatui::style::Style;
 use ratatui::text::Span;
 
-use crate::protocol::{
-    ActivityLight, FooterContext, FooterState, LiveAgent, PermissionChip, UiState,
-};
-use crate::text::{format_cost, format_tokens, js_round, truncate, usage_cells};
-use crate::theme::effects::{LightOptions, light_frame_in, light_moves, light_style};
+use crate::protocol::{ActivityLight, FooterState, PermissionChip, UiState};
+use crate::text::{format_tokens, js_round, truncate, usage_cells};
+use crate::theme::effects::{LightOptions, light_style};
 use crate::theme::{Theme, Token, glyphs};
 
 use super::fit::{Part, Spans};
@@ -51,10 +49,6 @@ pub mod priority {
 
 /// Gauge cells.
 const BAR_CELLS: usize = 8;
-/// The share of the auto-compact point where the gauge turns red.
-const ALARM_SHARE: f64 = 0.9;
-/// The alarm without a known auto-compact point.
-const DEFAULT_ALARM_PERCENT: f64 = 81.0;
 /// `QUOTA_ALARM`: a plan window from here turns red.
 const QUOTA_ALARM: f64 = 0.9;
 
@@ -187,20 +181,11 @@ pub fn where_part(
     part
 }
 
-fn chip_short(mode: &str) -> String {
-    match mode {
-        "manual" => "⏸ manual".to_string(),
-        "workspace" => "workspace".to_string(),
-        "full" => "⏵⏵ full".to_string(),
-        "bypass" => "⏵⏵⏵ bypass".to_string(),
-        other => other.to_string(),
-    }
-}
-
-fn chip_token(mode: &str) -> Token {
-    match mode {
-        "full" | "bypass" => Token::Warning,
-        "workspace" => Token::Accent,
+/// The theme token of a chip's host-sent tone.
+fn chip_tone(tone: &str) -> Token {
+    match tone {
+        "accent" => Token::Accent,
+        "warning" => Token::Warning,
         _ => Token::Muted,
     }
 }
@@ -211,7 +196,7 @@ pub fn chip_part(paint: &Paint<'_>, chip: Option<&PermissionChip>) -> Part {
     let Some(chip) = chip else {
         return Part::empty(priority::CHIP_WORD);
     };
-    let tone = chip_token(&chip.mode);
+    let tone = chip_tone(&chip.tone);
     let key = paint.span(Token::Dim, format!(" · {}", chip.key));
     let label = format!(
         "{}permission: {}",
@@ -222,7 +207,7 @@ pub fn chip_part(paint: &Paint<'_>, chip: Option<&PermissionChip>) -> Part {
         },
         chip.mode
     );
-    let short = chip_short(&chip.mode);
+    let short = chip.short.clone();
     Part::new(
         vec![paint.span(tone, label), key.clone()],
         priority::CHIP_WORD,
@@ -241,14 +226,6 @@ pub fn usage_percent(percent: f64) -> String {
         "<1%".to_string()
     } else {
         format!("{shown}%")
-    }
-}
-
-/// Where the gauge turns red, as a percent of the window.
-fn alarm_percent(context: &FooterContext) -> f64 {
-    match context.compact_at.filter(|at| *at > 0) {
-        Some(at) if context.window > 0 => at as f64 * ALARM_SHARE / context.window as f64 * 100.0,
-        _ => DEFAULT_ALARM_PERCENT,
     }
 }
 
@@ -273,21 +250,6 @@ fn new_prompt_tokens(input: u64, cache_read: u64) -> u64 {
     input.saturating_sub(cache_read)
 }
 
-/// The share of `prompt` tokens read from cache (`cachedPercent`): never claims more than happened.
-pub fn cached_percent(read: u64, prompt: u64) -> Option<u64> {
-    if prompt == 0 {
-        return None;
-    }
-    if read >= prompt {
-        return Some(100);
-    }
-    if read == 0 {
-        return Some(0);
-    }
-    let rounded = js_round(read as f64 / prompt as f64 * 100.0) as i64;
-    Some(u64::try_from(rounded.clamp(1, 99)).unwrap_or(1))
-}
-
 /// Zone H: `ctx ▰▰▱▱▱▱▱▱ 34% of 271k`, the tokens spent (new prompt plus output) and the cached share.
 pub fn health_parts(paint: &Paint<'_>, state: &FooterState) -> Vec<Part> {
     let mut ctx_part = Part::empty(priority::CTX_WINDOW)
@@ -304,7 +266,8 @@ pub fn health_parts(paint: &Paint<'_>, state: &FooterState) -> Vec<Part> {
             ctx_part.short = Some(vec![label, sp(), unknown]);
         } else if let Some(percent) = context.percent {
             let shown = js_round(percent);
-            let (bar, token) = context_bar(percent, alarm_percent(context));
+            let (bar, token) =
+                context_bar(percent, state.context_alarm_at.unwrap_or(f64::INFINITY));
             let figure = paint.span(token, usage_percent(percent));
             let gauge: Spans = if paint.screen_reader {
                 vec![paint.span(Token::Muted, "context"), sp(), figure.clone()]
@@ -362,10 +325,7 @@ pub fn health_parts(paint: &Paint<'_>, state: &FooterState) -> Vec<Part> {
     } else {
         Part::empty(priority::BREAKDOWN)
     };
-    let cached_part = match (usage.cache_read > 0)
-        .then(|| cached_percent(usage.cache_read, usage.input))
-        .flatten()
-    {
+    let cached_part = match state.cached_percent {
         Some(rate) => Part::new(
             vec![paint.span(Token::Muted, format!("{rate}% cached"))],
             priority::CACHED,
@@ -500,139 +460,23 @@ pub fn quota_part(paint: &Paint<'_>, state: &FooterState) -> Part {
     part
 }
 
-fn plan_estimate(cost: f64) -> String {
-    format!(
-        "~${} plan",
-        if cost < 0.01 {
-            "<0.01".to_string()
-        } else {
-            format!("{cost:.2}")
-        }
-    )
-}
-
-fn live_cost(agent: &LiveAgent) -> f64 {
-    agent.cost.unwrap_or(0.0)
-}
-
-fn live_parent(agent: &LiveAgent) -> Option<&str> {
-    agent
-        .extra
-        .get("parentId")
-        .and_then(serde_json::Value::as_str)
-}
-
-fn live_unpriced(agent: &LiveAgent) -> bool {
-    agent
-        .extra
-        .get("unpriced")
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(false)
-}
-
-/// The one total cost: the session ledger plus each live descendant whose spend the ledger does not hold yet
-/// (`totalSpend`). A descendant counts as held once it or any agent between it and this session reported.
-pub fn total_spend(
-    ledger_cost: f64,
-    ledger_unpriced: bool,
-    live: &[LiveAgent],
-    reported: &[String],
-    zero_plan: bool,
-) -> (f64, bool) {
-    let held = |start: &str| -> bool {
-        let mut seen: Vec<&str> = Vec::new();
-        let mut id = Some(start);
-        while let Some(current) = id {
-            if reported.iter().any(|reported| reported == current) {
-                return true;
-            }
-            if seen.contains(&current) {
-                return false;
-            }
-            seen.push(current);
-            id = live
-                .iter()
-                .find(|agent| agent.id == current)
-                .and_then(live_parent);
-        }
-        false
-    };
-    let pending: Vec<&LiveAgent> = live.iter().filter(|agent| !held(&agent.id)).collect();
-    let cost = ledger_cost
-        + pending
-            .iter()
-            .map(|agent| {
-                if zero_plan && agent.billing.as_deref() == Some("plan") {
-                    0.0
-                } else {
-                    live_cost(agent)
-                }
-            })
-            .sum::<f64>();
-    (
-        cost,
-        ledger_unpriced || pending.iter().any(|agent| live_unpriced(agent)),
-    )
-}
-
-/// The one total, `Σ`: `Σ ≈$1.24`, `Σ ~$3.10 plan`, `Σ ≈$1.24 · ~$3.10 plan`, `Σ (sub)` when a plan paid for all of it
-/// and nothing priced it. `None` when nothing was spent.
+/// The one total, `Σ`, as the host composed it; `None` when nothing was spent.
 pub fn sigma_spans(paint: &Paint<'_>, state: &FooterState) -> Option<Spans> {
-    let (total_cost, total_unpriced) = total_spend(
-        state.usage.cost,
-        state.usage.unpriced,
-        &state.live,
-        &state.reported,
-        false,
-    );
-    let (unplanned_cost, _) = total_spend(
-        state.usage.cost,
-        state.usage.unpriced,
-        &state.live,
-        &state.reported,
-        true,
-    );
-    let live_plan = total_cost - unplanned_cost;
-    let plan = state.plan_billed.clone().unwrap_or_default();
-    let plan_replies = plan.replies + u64::from(live_plan > 1e-9);
-    let plan_cost = if plan_replies > 0 {
-        (plan.cost + live_plan).max(0.0)
-    } else {
-        0.0
-    };
-    let metered = if total_cost - plan_cost > 1e-9 {
-        total_cost - plan_cost
-    } else {
-        0.0
-    };
-    let money = format_cost(metered, total_unpriced);
-    let estimate = (plan_cost > 0.0).then(|| paint.span(Token::Muted, plan_estimate(plan_cost)));
-    if money.is_empty() && estimate.is_none() {
-        return (plan_replies > 0 && total_cost <= 1e-9)
-            .then(|| vec![paint.span(Token::Text, "Σ (sub)")]);
-    }
-    let (priced, unpriced) = match money.split_once(" + ") {
-        Some((priced, unpriced)) => (priced.to_string(), Some(unpriced.to_string())),
-        None => (money.clone(), None),
-    };
-    let mut shown: Spans = Vec::new();
-    if priced == "cost n/a" {
-        shown.push(paint.span(Token::Warning, priced));
-    } else if !priced.is_empty() {
-        shown.push(paint.span(Token::Text, priced));
-    }
-    if let Some(unpriced) = unpriced {
-        shown.push(paint.span(Token::Warning, format!(" + {unpriced}")));
-    }
-    let mut out = vec![paint.span(Token::Text, "Σ"), Span::raw(" ")];
-    out.extend(shown.clone());
-    if let Some(estimate) = estimate {
-        if !shown.is_empty() {
-            out.push(paint.dot());
-        }
-        out.push(estimate);
-    }
-    Some(out)
+    (!state.sigma.is_empty()).then(|| {
+        state
+            .sigma
+            .iter()
+            .map(|run| {
+                let token = match run.tone.as_str() {
+                    "warning" => Token::Warning,
+                    "muted" => Token::Muted,
+                    "dim" => Token::Dim,
+                    _ => Token::Text,
+                };
+                paint.span(token, run.text.clone())
+            })
+            .collect()
+    })
 }
 
 /// The design state named by a wire string.
@@ -649,44 +493,17 @@ fn ui_state(state: &str) -> UiState {
 
 /// The light of an activity (`stateLight`): its glyph in its colour; the running light ramps while animating
 /// (one decoration clock: reduced motion and focus freeze it).
-/// `since_ms` is when the activity last changed (`activitySince`): a done light settles from bright once after it.
-pub fn light_span(paint: &Paint<'_>, state: &str, since_ms: Option<f64>) -> Span<'static> {
+pub fn light_span(paint: &Paint<'_>, state: &str) -> Span<'static> {
     let state = ui_state(state);
     let options = LightOptions {
         now_ms: paint.wall_ms,
-        since_ms,
+        since_ms: None,
         reduced_motion: !paint.animate,
     };
     Span::styled(
         glyphs::light(&state).to_string(),
         light_style(paint.theme, &state, options),
     )
-}
-
-/// When a freshly done light next changes (its settle, every 200 ms until it ends); `None` while it is still. Without
-/// focus decoration steps no faster than 500 ms, longer than the whole settle, so the one frame left is its end: the
-/// light never stays bright.
-pub fn settle_frame_in(
-    activity: &ActivityLight,
-    since_ms: Option<f64>,
-    now_ms: f64,
-    focused: bool,
-) -> Option<std::time::Duration> {
-    let state = ui_state(&activity.state);
-    if state != UiState::Done {
-        return None;
-    }
-    let options = LightOptions {
-        now_ms,
-        since_ms,
-        reduced_motion: false,
-    };
-    if focused {
-        return light_frame_in(&state, options);
-    }
-    let since = since_ms.filter(|_| light_moves(&state, options))?;
-    let left = glyphs::FLASH.as_secs_f64() * 1000.0 - (now_ms - since);
-    Some(std::time::Duration::from_secs_f64(left.max(1.0) / 1000.0))
 }
 
 /// The word of an activity light: loud only when it asks for the user or reports a failure.
@@ -701,7 +518,12 @@ pub fn activity_word(paint: &Paint<'_>, activity: &ActivityLight) -> Span<'stati
 }
 
 /// The identity part: `⏺ needs you · model:effort`, then `⏺ model:effort`, then the cut model.
-pub fn identity_part(paint: &Paint<'_>, state: &FooterState, width: u16) -> Part {
+pub fn identity_part(
+    paint: &Paint<'_>,
+    state: &FooterState,
+    light: &ActivityLight,
+    width: u16,
+) -> Part {
     let model = plain_row(&format!(
         "{}{}",
         state.model.as_deref().unwrap_or("no model"),
@@ -713,22 +535,12 @@ pub fn identity_part(paint: &Paint<'_>, state: &FooterState, width: u16) -> Part
             .unwrap_or_default()
     ));
     let short_model = plain_row(&truncate(&model, usize::from(width / 3).max(1)));
-    let light: Spans = state
-        .activity
-        .as_ref()
-        .map(|activity| {
-            vec![
-                light_span(paint, &activity.state, state.activity_since),
-                Span::raw(" "),
-            ]
-        })
-        .unwrap_or_default();
-    let word: Spans = state
-        .activity
-        .as_ref()
-        .filter(|activity| activity.tone != "idle")
-        .map(|activity| vec![activity_word(paint, activity), paint.dot()])
-        .unwrap_or_default();
+    let word: Spans = if light.tone == "idle" {
+        Spans::new()
+    } else {
+        vec![activity_word(paint, light), paint.dot()]
+    };
+    let light: Spans = vec![light_span(paint, &light.state), Span::raw(" ")];
     let with = |parts: &[&Spans], tail: String| -> Spans {
         let mut spans: Spans = parts.iter().flat_map(|part| part.iter().cloned()).collect();
         spans.push(paint.span(Token::Accent, tail));
@@ -753,7 +565,8 @@ pub fn identity_part(paint: &Paint<'_>, state: &FooterState, width: u16) -> Part
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::{FooterQuota, PlanBilled, TokenTotals};
+    use crate::protocol::{FooterContext, SigmaRun};
+    use crate::protocol::{FooterQuota, TokenTotals};
     use crate::theme::ColorMode;
     use crate::ui::footer::fit::plain;
 
@@ -810,13 +623,8 @@ mod tests {
         assert_eq!(context_bar(40.0, 81.0).1, Token::Success);
         assert_eq!(context_bar(50.0, 81.0).1, Token::Warning);
         assert_eq!(context_bar(82.0, 81.0).1, Token::Error);
-        // A compaction point at 200k of 271k puts the alarm at 66.4 %.
-        let context = FooterContext {
-            percent: Some(70.0),
-            window: 271_000,
-            compact_at: Some(200_000),
-        };
-        assert!(alarm_percent(&context) < 67.0);
+        // Without the host's alarm point the gauge never reddens by itself.
+        assert_eq!(context_bar(99.0, f64::INFINITY).1, Token::Warning);
     }
 
     #[test]
@@ -876,6 +684,7 @@ mod tests {
                 output: 9_000,
                 ..TokenTotals::default()
             },
+            cached_percent: Some(67),
             ..FooterState::default()
         };
         let parts = health_parts(&paint, &state);
@@ -884,69 +693,28 @@ mod tests {
         assert_eq!(plain(&parts[2].text), "67% cached");
         let none = health_parts(&paint, &FooterState::default());
         assert!(none[1].is_empty() && none[2].is_empty());
-        assert_eq!(cached_percent(99_999, 100_000), Some(99));
-        assert_eq!(cached_percent(1, 100_000), Some(1));
-        assert_eq!(cached_percent(5, 0), None);
     }
 
     #[test]
-    fn sigma_forms() {
+    fn sigma_draws_the_runs_the_host_sent() {
         let theme = theme();
         let paint = paint(&theme);
-        let sigma = |state: &FooterState| sigma_spans(&paint, state).map(|spans| plain(&spans));
-        let mut state = FooterState::default();
-        assert_eq!(sigma(&state), None);
-        state.usage.cost = 1.24;
-        assert_eq!(sigma(&state).as_deref(), Some("Σ ≈$1.24"));
-        state.usage.cost = 0.004;
-        assert_eq!(sigma(&state).as_deref(), Some("Σ ≈$<0.01"));
-        state.usage.cost = 4.34;
-        state.plan_billed = Some(PlanBilled {
-            replies: 2,
-            cost: 3.10,
-        });
-        assert_eq!(sigma(&state).as_deref(), Some("Σ ≈$1.24 · ~$3.10 plan"));
-        state.usage.cost = 3.10;
-        assert_eq!(sigma(&state).as_deref(), Some("Σ ~$3.10 plan"));
-        state.usage.cost = 0.0;
-        state.usage.unpriced = true;
-        state.plan_billed = None;
-        assert_eq!(sigma(&state).as_deref(), Some("Σ cost n/a"));
-        state.usage.cost = 2.0;
-        assert_eq!(sigma(&state).as_deref(), Some("Σ ≈$2.00 + n/a"));
-    }
-
-    #[test]
-    fn sigma_adds_live_agents_until_they_report() {
-        let theme = theme();
-        let paint = paint(&theme);
-        let agent = |id: &str, cost: f64, parent: Option<&str>| LiveAgent {
-            id: id.to_string(),
-            billing: None,
-            cost: Some(cost),
-            extra: parent
-                .map(|parent| {
-                    std::iter::once((
-                        "parentId".to_string(),
-                        serde_json::Value::String(parent.to_string()),
-                    ))
-                    .collect()
-                })
-                .unwrap_or_default(),
+        let run = |text: &str, tone: &str| SigmaRun {
+            text: text.to_string(),
+            tone: tone.to_string(),
         };
         let mut state = FooterState::default();
-        state.usage.cost = 1.0;
-        state.live = vec![agent("a", 0.5, None), agent("b", 0.25, Some("a"))];
-        assert_eq!(
-            plain(&sigma_spans(&paint, &state).unwrap_or_default()),
-            "Σ ≈$1.75"
-        );
-        // `a` reported: its child `b` is held with it.
-        state.reported = vec!["a".to_string()];
-        assert_eq!(
-            plain(&sigma_spans(&paint, &state).unwrap_or_default()),
-            "Σ ≈$1.00"
-        );
+        assert!(sigma_spans(&paint, &state).is_none());
+        state.sigma = vec![
+            run("Σ", "text"),
+            run(" ", "text"),
+            run("≈$1.24", "text"),
+            run(" · ", "dim"),
+            run("~$3.10 plan", "muted"),
+        ];
+        let spans = sigma_spans(&paint, &state).unwrap();
+        assert_eq!(plain(&spans), "Σ ≈$1.24 · ~$3.10 plan");
+        assert_eq!(spans[3].style, paint.span(Token::Dim, " · ").style);
     }
 
     #[test]
@@ -1010,26 +778,23 @@ mod tests {
         let state = FooterState {
             model: Some("claude-sonnet".to_string()),
             thinking: Some("high".to_string()),
-            activity: Some(ActivityLight {
-                tone: "waiting".to_string(),
-                state: "waiting".to_string(),
-                label: "needs you".to_string(),
-            }),
             ..FooterState::default()
         };
-        let part = identity_part(&paint, &state, 90);
+        let waiting = ActivityLight {
+            tone: "waiting".to_string(),
+            state: "waiting".to_string(),
+            label: "needs you".to_string(),
+        };
+        let part = identity_part(&paint, &state, &waiting, 90);
         assert_eq!(plain(&part.text), "◐ needs you · claude-sonnet:high");
         assert_eq!(plain(part.middle.as_ref().unwrap()), "◐ claude-sonnet:high");
         assert_eq!(part.priority, 45);
-        let idle = FooterState {
-            activity: Some(ActivityLight {
-                tone: "idle".to_string(),
-                state: "pending".to_string(),
-                label: "idle".to_string(),
-            }),
-            ..FooterState::default()
+        let idle = ActivityLight {
+            tone: "idle".to_string(),
+            state: "pending".to_string(),
+            label: "idle".to_string(),
         };
-        let part = identity_part(&paint, &idle, 90);
+        let part = identity_part(&paint, &FooterState::default(), &idle, 90);
         assert_eq!(plain(&part.text), "○ no model");
         assert_eq!(part.priority, 94);
     }
@@ -1043,6 +808,8 @@ mod tests {
             mode: "full".to_string(),
             counters: "12 actions · 2 ⚠".to_string(),
             key: "shift+tab".to_string(),
+            short: "⏵⏵ full".to_string(),
+            tone: "warning".to_string(),
         };
         let part = chip_part(&paint, Some(&chip));
         assert_eq!(plain(&part.text), "⏵⏵ permission: full · shift+tab");

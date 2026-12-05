@@ -1,5 +1,5 @@
 {{#if subagent}}
 Note progress and step results on your item (`note`, `step`); your coordinator marks it done. Report the result, follow-ups and unfixed failures: trigger, evidence, fix. Research: trigger, cause, evidence, distinguishing check.
 {{else}}
-Make an item only when work outlives this session, is delegated or the user asks; small work: one `backlog done`, no claim (QA still runs on code). Claim before delegating or long work; take over stale claims with their findings.
+Track work if the user asks for a record, it is delegated, or it must outlive this session. Before planning, selecting or grooming, load octocode-backlog; follow it for claims, handoffs and completion.
 {{/if}}

@@ -11,8 +11,8 @@ use ratatui::crossterm::event::{KeyEvent, KeyEventKind};
 
 use crate::protocol::{ClientFrame, InvokeOp, OpenTarget, RpcCommand, UiRequest};
 use crate::store::{
-    Action, EditorAction, ExtensionAction, Outgoing, OverlayAction, OverlayEntry, OverlayKind,
-    Store, SubmitKind, TranscriptAction,
+    Action, ExtensionAction, Outgoing, OverlayAction, OverlayEntry, OverlayKind, Store, SubmitKind,
+    TranscriptAction,
 };
 
 use super::ViewState;
@@ -114,11 +114,21 @@ fn route_key_to_layers(
     store: &Store,
     now: Instant,
 ) -> Vec<Action> {
+    // A held Ctrl+C or Esc acts once: its autorepeat is not a second press (it would exit, or close every layer and
+    // then run the double-Esc action).
+    if key.kind == KeyEventKind::Repeat
+        && matches!(
+            store.keymap.command(KeyContext::Global, key),
+            Some(cmd::CLEAR | cmd::INTERRUPT)
+        )
+    {
+        return Vec::new();
+    }
     // Tool output behind a question or approval can be opened while it waits (`dialog-selector.ts:345`).
     if store.keymap.command(KeyContext::Global, key) == Some(cmd::TOOLS_EXPAND)
         && top_is_choice_dialog(store)
     {
-        return global_key(view, key, store, now);
+        return global_key(view, key, store);
     }
     for layer in view.layers.top_down() {
         if let Some(actions) = consumed(layer.handle_key(key, store)) {
@@ -134,10 +144,10 @@ fn route_key_to_layers(
     if let Some(actions) = consumed(super::transcript::handle_key(view, key, store)) {
         return actions;
     }
-    if let Some(actions) = consumed(super::editor::handle_key(view, key, store)) {
+    if let Some(actions) = consumed(super::editor::handle_key_at(view, key, store, now)) {
         return actions;
     }
-    global_key(view, key, store, now)
+    global_key(view, key, store)
 }
 
 /// Whether the top layer is a select, confirm or ask dialog (the dialogs `DialogSelector` draws).
@@ -154,32 +164,16 @@ fn top_is_choice_dialog(store: &Store) -> bool {
 }
 
 /// The global keymap (after every layer passed).
-fn global_key(view: &mut ViewState, key: &KeyEvent, store: &Store, now: Instant) -> Vec<Action> {
+fn global_key(view: &mut ViewState, key: &KeyEvent, store: &Store) -> Vec<Action> {
     let Some(command) = store.keymap.command(KeyContext::Global, key) else {
         return Vec::new();
     };
-    let busy = store.session.is_busy();
     match command {
-        cmd::INTERRUPT if busy => vec![Action::Interrupt],
-        cmd::CLEAR => {
-            if busy {
-                return vec![Action::Interrupt];
-            }
-            if !store.editor.is_empty() {
-                return vec![Action::Editor(EditorAction::Clear)];
-            }
-            // A second Ctrl+C within a second exits.
-            let again = view
-                .last_ctrl_c
-                .is_some_and(|at| now.duration_since(at).as_millis() <= 1_000);
-            view.last_ctrl_c = Some(now);
-            if again {
-                vec![Action::Quit]
-            } else {
-                Vec::new()
-            }
+        // Esc and Ctrl+C never get here: the editor owns them (`editor::ctrl_c`, `editor::escape`).
+        // A held Ctrl+D that deleted the last character forward does not exit on its next repeat.
+        cmd::EXIT if store.editor.is_empty() && key.kind == KeyEventKind::Press => {
+            vec![Action::Quit]
         }
-        cmd::EXIT if store.editor.is_empty() => vec![Action::Quit],
         cmd::SUSPEND => vec![Action::Suspend],
         cmd::TOOLS_EXPAND => vec![Action::Transcript(TranscriptAction::ToggleExpandAll)],
         cmd::THINKING_TOGGLE => vec![Action::Transcript(TranscriptAction::ToggleThinking)],
@@ -408,6 +402,34 @@ mod tests {
             !rig.store.transcript.expand_all,
             "a text dialog keeps its keys"
         );
+    }
+
+    #[test]
+    fn a_watching_host_hears_escape_and_a_silent_one_does_not() {
+        let mut view = ViewState::new();
+        let mut store = Store::new();
+        let heard = |actions: &[Action]| {
+            actions.iter().any(|a| {
+                matches!(
+                    a,
+                    Action::Extension(ExtensionAction::Send(ClientFrame::InputKey { data }))
+                        if data == "\x1b"
+                )
+            })
+        };
+        assert!(!heard(&route(
+            &store,
+            &mut view,
+            KeyCode::Esc,
+            KeyModifiers::NONE
+        )));
+        store.extension.input_watch = true;
+        assert!(heard(&route(
+            &store,
+            &mut view,
+            KeyCode::Esc,
+            KeyModifiers::NONE
+        )));
     }
 
     #[test]

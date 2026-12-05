@@ -233,4 +233,53 @@ mod tests {
                 .any(|m| m.text().contains("Earlier branch notes"))
         );
     }
+
+    /// Malformed and torn lines are skipped, CRLF endings load the same, and invalid UTF-8 fails the load.
+    #[test]
+    fn the_loader_skips_bad_lines_reads_crlf_and_refuses_invalid_utf8() {
+        let dir = tempdir().unwrap();
+        let mut writer =
+            SessionWriter::open_or_create(dir.path(), "loader-01", "/repo", None, None).unwrap();
+        let mut last = String::new();
+        for i in 0..50 {
+            last = writer
+                .append_message(&AgentMessage::user(format!("message {i}")), None)
+                .unwrap();
+        }
+        writer.flush().unwrap();
+        let clean = fs::read_to_string(writer.file_path()).unwrap();
+        let path = dir.path().join("damaged.jsonl");
+        let deep = format!("{}{}", "[".repeat(200), "]".repeat(200));
+        let mut lines: Vec<&str> = clean.lines().collect();
+        lines.insert(3, "{not json");
+        lines.insert(5, &deep);
+        lines.insert(7, "");
+        let damaged = format!("{}\n{{\"type\":\"message\",\"id\":", lines.join("\n"));
+        fs::write(&path, &damaged).unwrap();
+        let loaded = load_session_file(&path).unwrap();
+        assert_eq!(loaded.entries.len(), 50);
+        assert_eq!(loaded.leaf_id.as_deref(), Some(last.as_str()));
+
+        let crlf = dir.path().join("crlf.jsonl");
+        fs::write(&crlf, damaged.replace('\n', "\r\n")).unwrap();
+        let crlf_loaded = load_session_file(&crlf).unwrap();
+        assert_eq!(crlf_loaded.entries.len(), 50);
+        assert_eq!(crlf_loaded.leaf_id, loaded.leaf_id);
+
+        let invalid = dir.path().join("invalid.jsonl");
+        let mut bytes = clean.into_bytes();
+        bytes.extend_from_slice(b"{\"a\":\"\xff\"}\n");
+        fs::write(&invalid, bytes).unwrap();
+        let error = load_session_file(&invalid).err().unwrap();
+        assert!(error.starts_with("Failed reading session file"), "{error}");
+
+        let empty = dir.path().join("empty.jsonl");
+        fs::write(&empty, "\n\n").unwrap();
+        assert!(
+            load_session_file(&empty)
+                .err()
+                .unwrap()
+                .contains("is empty")
+        );
+    }
 }

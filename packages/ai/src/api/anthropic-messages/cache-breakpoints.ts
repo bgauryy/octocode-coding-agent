@@ -1,3 +1,5 @@
+import { isRecord } from "@octocodeai/octocode-contracts/guards";
+
 // Caller-defined payloads (tool schemas, tool call arguments, tool definitions inside `tool_addition`) may use
 // `cache_control` as an ordinary key; markers never live inside them.
 const OPAQUE_KEYS = new Set(["input_schema", "inputSchema", "input", "parameters", "definition"]);
@@ -14,15 +16,11 @@ export function countCacheBreakpoints(value: unknown): number {
 	return count;
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 /** Removers for the markers under `value`, in document order: Anthropic `cache_control` keys, Bedrock `cachePoint` blocks. */
 function collectMarkers(value: unknown, out: (() => void)[]): void {
 	if (Array.isArray(value)) {
 		for (const item of value) {
-			if (isObject(item) && isObject(item.cachePoint)) {
+			if (isRecord(item) && isRecord(item.cachePoint)) {
 				out.push(() => {
 					const index = value.indexOf(item);
 					if (index >= 0) value.splice(index, 1);
@@ -31,10 +29,10 @@ function collectMarkers(value: unknown, out: (() => void)[]): void {
 		}
 		return;
 	}
-	if (!isObject(value)) return;
+	if (!isRecord(value)) return;
 	for (const [key, child] of Object.entries(value)) {
 		if (key === "cache_control") {
-			if (isObject(child)) out.push(() => delete value[key]);
+			if (isRecord(child)) out.push(() => delete value[key]);
 		} else if (!OPAQUE_KEYS.has(key)) collectMarkers(child, out);
 	}
 }

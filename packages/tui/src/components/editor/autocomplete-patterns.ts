@@ -1,4 +1,8 @@
-import { autocompleteBoundaryRegex, autocompleteSeparatorRegex, isWhitespaceChar } from "../../utils/chars.ts";
+import {
+	autocompleteBoundaryRegex,
+	autocompleteSeparatorRegex,
+	isWhitespaceChar,
+} from "@octocodeai/octocode-common/terminal-width";
 import type { SelectListLayoutOptions } from "../select-list.ts";
 
 export const SLASH_COMMAND_SELECT_LIST_LAYOUT: SelectListLayoutOptions = {

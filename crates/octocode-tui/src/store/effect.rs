@@ -12,6 +12,8 @@ pub enum Effect {
     Send(ClientFrame),
     /// Copy text (arboard, OSC 52 fallback); reports `Action::Copied`.
     CopyToClipboard(String),
+    /// Read the clipboard for a ctrl+v paste on a blocking task; reports editor inserts or an error notice.
+    PasteClipboard(super::action::PasteContext),
     /// Walk the workspace for the `@` popup; reports `Action::FilesIndexed`.
     IndexFiles { root: PathBuf },
     /// Hand the terminal to `$EDITOR` with `text`; reports `Action::ExternalEditorDone`. Terminal effect.

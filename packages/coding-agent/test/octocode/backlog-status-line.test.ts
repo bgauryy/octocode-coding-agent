@@ -56,6 +56,15 @@ describe("the line a state change gets", () => {
 		expect(statusLine(change({ kind: "done" }), true)).toBe("Backlog B7 done · Fix the thing");
 	});
 
+	it("cuts a long title at a word boundary with an ellipsis", () => {
+		const title = `${"word ".repeat(11)}mouse modes were rewritten for the terminal`;
+		const line = statusLine(change({ kind: "done", title }), true) ?? "";
+		const cut = line.split(" · ")[1] ?? "";
+		expect(cut.endsWith("…")).toBe(true);
+		expect(title.startsWith(cut.slice(0, -1))).toBe(true);
+		expect(title[cut.length - 1]).toBe(" ");
+	});
+
 	it.each([["created"], ["note"], ["step"], ["paths_changed"], ["reassigned"], ["blocked"]])(
 		"has no line for %s",
 		(kind) => {

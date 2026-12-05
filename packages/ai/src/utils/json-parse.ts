@@ -1,6 +1,7 @@
 import { parse as partialParse } from "partial-json";
 import type { ToolCall } from "../types.ts";
 import { describeJsonStructure } from "./json-structure.ts";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 const VALID_JSON_ESCAPES = new Set(['"', "\\", "/", "b", "f", "n", "r", "t"]);
 
@@ -146,7 +147,7 @@ function splitTrailingText(json: string): { object: string; trailing: string } |
 const CLOSERS_ONLY = /^[}\]\s]*$/;
 
 function describeParseFailure(error: unknown, json: string, trailing: string | undefined): string {
-	let message = error instanceof Error ? error.message : String(error);
+	let message = errorMessage(error);
 	if (trailing !== undefined) {
 		const cut = trailing.length > MAX_QUOTED_TRAILING_CHARS;
 		const quoted = JSON.stringify(trailing.slice(0, MAX_QUOTED_TRAILING_CHARS));

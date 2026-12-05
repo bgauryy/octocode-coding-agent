@@ -2,11 +2,11 @@ import { shortPath } from "../../utils/display-path.ts";
 
 /** How much of a finished child's report the parent's message carries; the saved report holds the rest. */
 const DIGEST_CHARS = 2_000;
-const COORDINATOR_LINE = /^(?:For coordinator|Noticed|Ask user)\s*:/i;
+const COORDINATOR_LINE = /^(?:For coordinator|Noticed|Ask user|Checks|Deferred)\s*:/i;
 
 /**
  * A child report as the parent's message carries it. A report whose full text is saved (`file`) and runs past the
- * digest keeps its head, any trailing coordinator metadata lines (`For coordinator:`, `Noticed:`, `Ask user:`) and its
+ * digest keeps its head, any trailing coordinator metadata lines (`For coordinator:`, `Noticed:`, `Ask user:`, `Checks:`, `Deferred:`) and its
  * pointer line, so a burst of reports costs the parent a screen each without losing actionable handoff signals.
  */
 export function reportDigest(text: string, file: string | undefined): string {

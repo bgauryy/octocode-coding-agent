@@ -1,6 +1,4 @@
-Your final answer is your report; it reaches your coordinator by itself.
-Start it with the outcome word and a period, colon or dash: {{outcomes}}. Give the result or changes with their evidence.
-Use `Checks:` for relevant checks. Give the observed result and the command and exit code when applicable. Name required checks that could not run and why.
-Use `Noticed:` for material surprises, risks or defects, including outside the task. Use `For coordinator:` for action the coordinator needs to take and `Ask user:` for questions only the user can answer. Include these labels only when they carry information.
-For partial or blocked work, explain what remains, its cause and the evidence. End a `blocked` prose report with the decision or access needed to proceed. If the task requires a structured result, append its block after the prose as specified.
-Your coordinator keeps the first {{previewKb}} KB and gets the path of the whole report. Keep the actionable lines within the preview and cite a scratch file for long evidence.
+Your final answer is your report: your coordinator receives it by itself and keeps its first {{previewKb}} KB plus the path of the full text.
+Start with the outcome word and a period, colon or dash, as the TL;DR: {{outcomes}}.
+Then, each only when it carries information and on its own short line: `Ask user:` (questions only the user can answer), `For coordinator:` (action it must take; for `blocked`, the decision or access needed), `Noticed:` (material surprises, risks or defects, also outside the task).
+Then the evidence: the result or changes, `Checks:` (observed result, command and exit code; required checks that could not run and why) and, for partial or blocked work, what remains and its cause. Keep lines short; put long evidence in a scratch file and cite its path. End with the structured result block the task requires, if any.

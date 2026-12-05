@@ -3,14 +3,10 @@ import { estimateTokens } from "../../src/core/compaction/index.ts";
 import {
 	contextTokens,
 	needsDownshiftCompaction,
-	RECOVERY_BAND,
-	recoveredBelowBand,
-	THRASH_MESSAGE,
-	THRASH_STREAK,
-	THRASH_TURNS,
-	ThrashBreaker,
 	toolDefinitionChars,
-} from "../../src/octocode/compaction/pacing.ts";
+} from "../../src/octocode/compaction/context-size.ts";
+import { CompactionPacing, THRASH_MESSAGE } from "../../src/octocode/compaction/pacing-state.ts";
+import { compacted, RECOVERY_BAND, THRASH_STREAK, THRASH_TURNS, tripped } from "./compaction-pacing-helpers.ts";
 import { COMPACTION_NOTE_TYPE } from "../../src/octocode/compaction/record.ts";
 import { registerCompaction } from "../../src/octocode/compaction/register.ts";
 import { reserveTokensFor } from "../../src/octocode/shared/tokens.ts";
@@ -18,83 +14,89 @@ import { CHARS_PER_TOKEN } from "@octocodeai/octocode-ai/utils/estimate";
 import { asSetup } from "./fake-host.ts";
 
 describe("thrash breaker", () => {
-	const refill = (breaker: ThrashBreaker, turns: number) => {
+	const refill = (breaker: CompactionPacing, turns: number) => {
 		for (let i = 0; i < turns; i++) breaker.turnEnded();
 	};
 
 	it(`trips after ${THRASH_STREAK} compactions in a row that each came within ${THRASH_TURNS} turns of the previous one`, () => {
-		const breaker = new ThrashBreaker();
-		breaker.compacted(false);
+		const breaker = new CompactionPacing();
+		compacted(breaker);
 		for (let i = 0; i < THRASH_STREAK; i++) {
-			expect(breaker.tripped()).toBe(false);
+			expect(tripped(breaker)).toBe(false);
 			refill(breaker, THRASH_TURNS);
-			breaker.compacted(false);
+			compacted(breaker);
 		}
 		refill(breaker, 1);
-		expect(breaker.tripped()).toBe(true);
+		expect(tripped(breaker)).toBe(true);
 		// Room to breathe: more turns than the window is not a refill.
 		refill(breaker, THRASH_TURNS);
-		expect(breaker.tripped()).toBe(false);
+		expect(tripped(breaker)).toBe(false);
 	});
 
 	it("starts over after a slow refill, a manual compaction or a new session", () => {
-		const breaker = new ThrashBreaker();
-		breaker.compacted(false);
+		const breaker = new CompactionPacing();
+		compacted(breaker);
 		for (let i = 0; i < THRASH_STREAK; i++) {
 			refill(breaker, 1);
-			breaker.compacted(false);
+			compacted(breaker);
 		}
-		breaker.compacted(true);
+		compacted(breaker, true);
 		refill(breaker, 1);
-		expect(breaker.tripped()).toBe(false);
+		expect(tripped(breaker)).toBe(false);
 		for (let i = 0; i < THRASH_STREAK; i++) {
 			refill(breaker, 1);
-			breaker.compacted(false);
+			compacted(breaker);
 		}
 		breaker.reset();
-		expect(breaker.tripped()).toBe(false);
+		expect(tripped(breaker)).toBe(false);
 		refill(breaker, THRASH_TURNS + 1);
-		breaker.compacted(false);
+		compacted(breaker);
 		refill(breaker, 1);
-		expect(breaker.tripped()).toBe(false);
+		expect(tripped(breaker)).toBe(false);
 	});
 });
 
 describe("recovery band", () => {
 	it(`counts a compaction as recovered only when the context ends at or below ${RECOVERY_BAND} of the trigger`, () => {
-		expect(recoveredBelowBand(79_000, 100_000)).toBe(true);
-		expect(recoveredBelowBand(80_000, 100_000)).toBe(true);
-		expect(recoveredBelowBand(81_000, 100_000)).toBe(false);
-		expect(recoveredBelowBand(undefined, 100_000)).toBe(true);
+		// A 200 000 window with a 16 384 reserve compacts at 180 000: the band ends at 144 000.
+		const after = (contextTokens?: number) =>
+			new CompactionPacing().record(
+				{ kind: "compacted", manual: false, item: false },
+				{ contextWindow: 200_000, settings: { reserveTokens: 16_384 }, contextTokens },
+			).recovered;
+		expect(after(143_000)).toBe(true);
+		expect(after(144_000)).toBe(true);
+		expect(after(145_000)).toBe(false);
+		expect(after(undefined)).toBe(true);
 	});
 
 	it("refuses the next automatic compaction right after one that left the context above the band", () => {
-		const breaker = new ThrashBreaker();
-		breaker.compacted(false, false, false);
-		expect(breaker.tripped()).toBe(true);
+		const breaker = new CompactionPacing();
+		compacted(breaker, false, false, false);
+		expect(tripped(breaker)).toBe(true);
 		breaker.turnEnded();
-		expect(breaker.tripped()).toBe(true);
+		expect(tripped(breaker)).toBe(true);
 		for (let i = 0; i < THRASH_TURNS; i++) breaker.turnEnded();
-		expect(breaker.tripped()).toBe(false);
+		expect(tripped(breaker)).toBe(false);
 	});
 
 	it("never refuses an overflow compaction for a poor recovery", () => {
-		const breaker = new ThrashBreaker();
-		breaker.compacted(false, false, false);
-		expect(breaker.tripped(true)).toBe(false);
-		expect(breaker.tripped()).toBe(true);
+		const breaker = new CompactionPacing();
+		compacted(breaker, false, false, false);
+		expect(tripped(breaker, true)).toBe(false);
+		expect(tripped(breaker)).toBe(true);
 	});
 
 	it("does not refuse after a recovered compaction, and a manual or later recovered one clears the refusal", () => {
-		const breaker = new ThrashBreaker();
-		breaker.compacted(false, false, true);
-		expect(breaker.tripped()).toBe(false);
-		breaker.compacted(false, false, false);
-		breaker.compacted(false, false, true);
-		expect(breaker.tripped()).toBe(false);
-		breaker.compacted(false, false, false);
-		breaker.compacted(true, false, false);
-		expect(breaker.tripped()).toBe(false);
+		const breaker = new CompactionPacing();
+		compacted(breaker, false, false, true);
+		expect(tripped(breaker)).toBe(false);
+		compacted(breaker, false, false, false);
+		compacted(breaker, false, false, true);
+		expect(tripped(breaker)).toBe(false);
+		compacted(breaker, false, false, false);
+		compacted(breaker, true, false, false);
+		expect(tripped(breaker)).toBe(false);
 	});
 });
 

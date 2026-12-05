@@ -260,6 +260,9 @@ pub(crate) struct Sim {
     /// The wait for a sibling's cache entry the run is told to make, under `cache_key`.
     pub prefix_stagger: Option<PrefixStaggerConfig>,
     pub cache_key: Option<String>,
+    /// The run's shell limit: process-launching calls hold one of these permits.
+    pub shell_permits: usize,
+    shells: Option<ShellSemaphore>,
 }
 
 impl Sim {
@@ -284,7 +287,16 @@ impl Sim {
             stagger: PrefixStagger::new(),
             prefix_stagger: None,
             cache_key: None,
+            shell_permits: 1,
+            shells: None,
         }
+    }
+
+    /// Shell permits free now; the limit itself before the run started.
+    pub(crate) fn shell_available(&self) -> usize {
+        self.shells
+            .as_ref()
+            .map_or(self.shell_permits, ShellSemaphore::available)
     }
 
     fn spawn_host(&mut self) {
@@ -349,9 +361,11 @@ impl Sim {
         turns: HostTurns,
     ) -> (SessionLoopSummary, Vec<AgentLoopEvent>) {
         self.spawn_host();
+        let shells = ShellSemaphore::new(self.shell_permits);
+        self.shells = Some(shells.clone());
         let shared = SharedRuntimeResources {
             stagger: self.stagger.clone(),
-            shell_semaphore: ShellSemaphore::new(1),
+            shell_semaphore: shells,
         };
         let mut lp = AgentSessionLoop::new(
             "session-1".to_owned(),

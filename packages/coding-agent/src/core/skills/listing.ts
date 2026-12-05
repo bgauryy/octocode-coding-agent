@@ -1,4 +1,4 @@
-import { dirname, relative } from "node:path";
+import { basename, dirname, relative } from "node:path";
 import { SKILL_CATEGORIES, type SkillCategory, skillCategory } from "./category.ts";
 import type { Skill } from "./identity.ts";
 import { skillSummary } from "./summary.ts";
@@ -17,7 +17,7 @@ export class SkillEntry {
 		this.category = skillCategory(skill);
 	}
 
-	/** One line: `path: description`, or the path alone for a skill an SDK caller supplied without one; `shown` is the path as listed. */
+	/** One line: `path: description`, or the path alone for a skill an SDK caller supplied without one; `shown` is the path or folder name as listed. */
 	render(shown: string = this.path): string {
 		return this.description ? `${shown}: ${this.description}` : shown;
 	}
@@ -46,9 +46,11 @@ export class SkillGroup {
 		this.root = SHARED_ROOT_CATEGORIES.includes(category) ? sharedRoot(entries) : undefined;
 	}
 
-	/** The path as listed: relative to the group's `root` when it has one. */
+	/** The path as listed: under the group's `root`, the folder name (the file is `<root>/<folder>/SKILL.md`). */
 	listed(entry: SkillEntry): string {
-		return this.root === undefined ? entry.path : relative(this.root, entry.path);
+		if (this.root === undefined) return entry.path;
+		const shown = relative(this.root, entry.path);
+		return basename(shown) === "SKILL.md" ? dirname(shown) : shown;
 	}
 
 	/** `<core_skills>`, `<octocode_skills>`, `<workspace_skills>` or `<global_skills>` around the entry lines, after a `root:` line when the paths are relative. */
@@ -102,10 +104,18 @@ export class SkillListing {
 		return this.groups.length === 0;
 	}
 
-	/** The entry a call's reference names: its path (full, or as listed under a group's `root`), or its name (exact, then in any case). */
+	/** The entry a call's reference names: its path (full, or as listed or relative under a group's `root`), or its name (exact, then in any case). */
 	find(reference: string): SkillEntry | undefined {
 		const all = this.entries;
-		const listed = this.groups.flatMap((group) => group.entries.map((entry) => [group.listed(entry), entry] as const));
+		// Under a root an entry is listed by folder name, and its `<folder>/SKILL.md` form still names it.
+		const listed = this.groups.flatMap((group) =>
+			group.entries.flatMap((entry) => {
+				const shown = group.listed(entry);
+				return group.root === undefined
+					? [[shown, entry] as const]
+					: [[shown, entry] as const, [relative(group.root, entry.path), entry] as const];
+			}),
+		);
 		return (
 			all.find((entry) => entry.path === reference) ??
 			listed.find(([path]) => path === reference)?.[1] ??

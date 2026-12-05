@@ -20,6 +20,8 @@ export const GATE_FAMILIES = [
 	"plan-tool",
 	"shell-mode",
 	"role-shell",
+	"credential-read",
+	"mcp-call",
 ] as const;
 export const GateFamilySchema = StringEnum(GATE_FAMILIES);
 export type GateFamily = Static<typeof GateFamilySchema>;
@@ -163,9 +165,27 @@ export const MemoryFilesSchema = Type.Object(
 export type MemoryFiles = Static<typeof MemoryFilesSchema>;
 
 /**
- * A shell command under a permission mode: Rust reads the command (what it writes, whether it is destructive) and decides
- * where each write lands (`permission/shell/write-targets.ts`, `file-access.ts`, `gate/classify.ts`). The question's
- * `input` is the tool input (`{ command }`).
+ * A place the source policy reports for a shell command (its redirect and `tee` targets, `BashFileTarget`), with the
+ * policy's verdict on it. `path` is the literal path; absent when `uncertain` says why no check can place it (`dynamic
+ * file target`: spelled with an expansion).
+ */
+export const ShellSourceTargetSchema = Type.Object(
+	{
+		kind: StringEnum(["read", "write"]),
+		raw: Type.String(),
+		path: Type.Optional(Type.String()),
+		uncertain: Type.Optional(Type.String()),
+		/** A source rule allows this place. */
+		allowed: Type.Boolean(),
+	},
+	closed,
+);
+export type ShellSourceTarget = Static<typeof ShellSourceTargetSchema>;
+
+/**
+ * A shell command under a permission mode: Rust reads the command (what it writes, whether it is destructive), decides
+ * where each write lands and what each place the source policy reports adds, and which of the classes found ask in the
+ * mode. The question's `input` is the tool input (`{ command }`).
  */
 export const ShellModeFactsSchema = Type.Object(
 	{
@@ -186,8 +206,10 @@ export const ShellModeFactsSchema = Type.Object(
 		octocodeHome: Type.String(),
 		stores: StateStoresSchema,
 		memory: MemoryFilesSchema,
-		/** The places the source policy already reports as write targets, as the call spells them (null: it could not place one). */
-		known: Type.Array(Type.Union([Type.String(), Type.Null()])),
+		/** The places the source policy reports, in its order; a write it reports is not read again from the command. */
+		sourceTargets: Type.Array(ShellSourceTargetSchema),
+		/** A source rule allows Bash broadly: an allowed place adds no class unless a later session loads it, and an expansion forces no ask. */
+		broadAllowance: Type.Boolean(),
 		/** The names set in the environment the command runs in: an assignment to one may change what a program does. */
 		envNames: Type.Array(Type.String()),
 		/** `CDPATH` is set to something there, so a bare `cd name` may go elsewhere than `./name`. */
@@ -228,6 +250,71 @@ export const RoleShellFactsSchema = Type.Object(
 );
 export type RoleShellFacts = Static<typeof RoleShellFactsSchema>;
 
+/**
+ * Where this machine keeps the credential stores a read may reach (`permission/credential-store.ts` collects them). Rust
+ * owns the lists (the store file names, the other command-line tools' credential files, the coding-agent vendor stores
+ * and the commands that print a secret); the host says only where its folders are. The question's `input` is the tool
+ * input; a shell command is read from it, an MCP tool's input from `locations`.
+ */
+export const CredentialReadFactsSchema = Type.Object(
+	{
+		cwd: Type.String(),
+		/** `os.homedir()`. */
+		home: Type.String(),
+		/** The folders a session loads keys from: the agent directory, the Octocode home and Pi's when they are the fallback. */
+		stores: Type.Array(Type.String()),
+		/** The project `models.json` files of `cwd`. */
+		models: Type.Array(Type.String()),
+		/** The `models.json` files (of `stores` and `models`) that hold a literal `apiKey`, as listed there. */
+		literalKeyModels: Type.Array(Type.String()),
+		/** The vendor store variables that are set, resolved: `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `XDG_DATA_HOME`. */
+		env: Type.Record(Type.String(), Type.String()),
+		/** The locations an MCP tool's input names (`readerLocations`); empty for other tools. */
+		locations: Type.Array(Type.String()),
+		/** The vendor stores the user allowed reads of for the session, by id. */
+		grants: Type.Array(Type.String()),
+	},
+	closed,
+);
+export type CredentialReadFacts = Static<typeof CredentialReadFactsSchema>;
+
+/** What a browser MCP call hands the browser (`browserMcpParts` in `@octocodeai/octocode-common/browser-mcp`). */
+export const BrowserPartsSchema = Type.Object(
+	{
+		/** The browser server's tool (`cdp`, `act`, …). */
+		tool: Type.String(),
+		cdp: Type.Array(Type.Object({ method: Type.String(), params: Type.Record(Type.String(), Type.Unknown()) }, closed)),
+		acts: Type.Array(Type.Record(Type.String(), Type.Unknown())),
+		/** Where each page script comes from ("an evaluate step"). */
+		scripts: Type.Array(Type.String()),
+		/** `launch.chromePath` when it is a string. */
+		chromePath: Type.Optional(Type.String()),
+		attach: Type.Boolean(),
+	},
+	closed,
+);
+export type BrowserParts = Static<typeof BrowserPartsSchema>;
+
+/**
+ * An MCP call: the class it asks as (`mcp.destructive` when the server hints so, `mcp.read` when a trusted entry declares
+ * it read-only, else `mcp.write`) and, for a browser server call, what it does beyond driving pages in the isolated
+ * browser. The host supplies the server's hint, the declared roles, the workspace and the browser parts.
+ */
+export const McpCallFactsSchema = Type.Object(
+	{
+		cwd: Type.String(),
+		/** The workspace root (`workspaceRoot(cwd)`), canonical; absent when the folder has no checkout of its own. */
+		workspace: Type.Optional(Type.String()),
+		/** The server annotates the tool `destructiveHint: true`. */
+		destructiveHint: Type.Boolean(),
+		/** A trusted server entry declares the tool read-only (`roles`). */
+		declaredRead: Type.Boolean(),
+		browser: Type.Optional(BrowserPartsSchema),
+	},
+	closed,
+);
+export type McpCallFacts = Static<typeof McpCallFactsSchema>;
+
 const question = <F extends string, T extends ReturnType<typeof Type.Object>>(family: F, facts: T) =>
 	Type.Object(
 		{ family: Type.Literal(family), tool: Type.String({ minLength: 1 }), input: Type.Optional(Type.Unknown()), facts },
@@ -242,77 +329,10 @@ export const GateQuestionSchema = Type.Union([
 	question("plan-tool", PlanToolFactsSchema),
 	question("shell-mode", ShellModeFactsSchema),
 	question("role-shell", RoleShellFactsSchema),
+	question("credential-read", CredentialReadFactsSchema),
+	question("mcp-call", McpCallFactsSchema),
 ]);
 export type GateQuestion = Static<typeof GateQuestionSchema>;
-
-export const GateDecisionSchema = StringEnum(["allow", "ask", "refuse"]);
-export type GateDecisionClass = Static<typeof GateDecisionSchema>;
-
-/** A fact the host still has to supply for the decision to stand (it is costly or may be absent): `peers` or `orchestrator`. */
-export const GateNeedSchema = StringEnum(["peers", "orchestrator"]);
-export type GateNeed = Static<typeof GateNeedSchema>;
-
-/**
- * Stable reason codes. `git.shared-state` and `git.worktree-add` carry `what`; `git.worktree-add` also `by`
- * (`subagent` or `orchestrator`); `git.peer-session` carries `what`; `isolated.main-tree` carries `subject` for a file
- * change (no `kind`) and, for a shell command, `kind` (`shell-write`, `ref-move`, `cd`, `unplaceable`) and, for the first
- * two, `subject`; `role.file-write` carries `subject` (the path as the call spells it); `plan.blocked` carries nothing;
- * `shell.state-folder` carries `shown` (the path as the command spells it) and `real` (where it lands); `shell.memory-file`
- * carries `shown` and `subagent` (`true` or `false`); `shell.mode` (an ask) carries nothing; `role.shell` carries `kind`
- * (`powershell`, `exec`, `write`, `opaque`, `git`, `after-cd`, `swap`, `uncertain`, `awk`), `subject` (the form, file or
- * program the sentence names, empty when it names none) and `unjoined` (`true` for a write after a `cd` joined by `;`).
- */
-export const GATE_CODES = [
-	"git.shared-state",
-	"git.worktree-add",
-	"git.peer-session",
-	"isolated.main-tree",
-	"role.file-write",
-	"plan.blocked",
-	"shell.state-folder",
-	"shell.memory-file",
-	"shell.mode",
-	"role.shell",
-] as const;
-export const GateCodeSchema = StringEnum(GATE_CODES);
-export type GateCode = Static<typeof GateCodeSchema>;
-
-/** What a shell question found: the action class, what its write targets add and the places it writes. */
-export const ShellDetailSchema = Type.Object(
-	{
-		/** `shell`, `shell.destructive` or `shell.unsandboxed`. */
-		action: Type.String(),
-		/** The command is destructive (with `shell.unsandboxed` both ask). */
-		destructive: Type.Boolean(),
-		/** Classes the write targets add (`file.outside`). */
-		classes: Type.Array(Type.String()),
-		/** Reasons that force an ask (`shell.target`: a target the check cannot place). */
-		reasons: Type.Array(Type.String()),
-		/** The target the check cannot place is spelled with an expansion (not one that follows a `cd` it cannot follow). */
-		dynamic: Type.Boolean(),
-		/** A target lies in a file a later session loads. */
-		protected: Type.Boolean(),
-		/** The places the command writes, as it spells them, for the dialog. */
-		targets: Type.Array(Type.String()),
-	},
-	closed,
-);
-export type ShellDetail = Static<typeof ShellDetailSchema>;
-
-export const GateAnswerSchema = Type.Object(
-	{
-		decision: GateDecisionSchema,
-		/** Present unless the decision is `allow`. */
-		code: Type.Optional(GateCodeSchema),
-		params: Type.Optional(Type.Record(Type.String(), Type.String())),
-		/** The decision holds only when the host confirms this fact; otherwise the call is allowed. */
-		needs: Type.Optional(GateNeedSchema),
-		/** What a shell question found (present for `shell-mode` answers). */
-		shell: Type.Optional(ShellDetailSchema),
-	},
-	closed,
-);
-export type GateAnswer = Static<typeof GateAnswerSchema>;
 
 export function parseGateQuestion(value: unknown): { ok: true; question: GateQuestion } | { ok: false; error: string } {
 	if (Value.Check(GateQuestionSchema, value)) return { ok: true, question: value };
@@ -320,8 +340,4 @@ export function parseGateQuestion(value: unknown): { ok: true; question: GateQue
 	return { ok: false, error: first ? `${first.instancePath || "/"}: ${first.message}` : "not a gate question" };
 }
 
-export function parseGateAnswer(value: unknown): { ok: true; answer: GateAnswer } | { ok: false; error: string } {
-	if (Value.Check(GateAnswerSchema, value)) return { ok: true, answer: value };
-	const [first] = Value.Errors(GateAnswerSchema, value);
-	return { ok: false, error: first ? `${first.instancePath || "/"}: ${first.message}` : "not a gate answer" };
-}
+export * from "./gate-answer.ts";

@@ -41,11 +41,8 @@ export function rustTuiUnavailable(input: {
 	binary: string | undefined;
 	/** What `OCTOCODE_RUST_TUI_BIN` names (`namedRustTuiBinary`). */
 	named?: string | undefined;
-	/** The `--tui-mode` flag or setting; the Rust client only draws the full screen. */
-	tuiMode?: "fullscreen" | "regular" | undefined;
 }): string | undefined {
 	if (input.platform === "win32") return "The Rust terminal UI needs a Unix system.";
-	if (input.tuiMode === "regular") return "The Rust terminal UI has no regular (inline) mode.";
 	if (!input.binary && input.named) return `${RUST_TUI_BINARY_ENV} names ${input.named}, which does not exist.`;
 	if (!input.binary)
 		return `The Rust terminal UI is not built (cargo build -p octocode-tui, or set ${RUST_TUI_BINARY_ENV}).`;

@@ -13,10 +13,13 @@ describe("net compaction economics", () => {
 		expect(gain.pays).toBe(false);
 	});
 
-	it("charges restored content and preserves known zero cached-read prices", () => {
+	it("charges restored content, and prices reads of a model that lists no cache-read rate as uncached input", () => {
 		expect(doneGain({ ...input, restoredTokens: 10_000 }).freed).toBe(16_000);
-		const freeReads = { ...model, cost: { ...model.cost, cacheRead: 0 } };
-		expect(doneGain({ ...input, model: freeReads }).estSaving).toBe(0);
+		// The bill charges unlisted cache reads at the input rate (`calculateCost`), so the saving follows it.
+		const unlistedReads = { ...model, cost: { ...model.cost, cacheRead: 0 } };
+		expect(doneGain({ ...input, model: unlistedReads }).estSaving).toBeCloseTo(
+			doneGain({ ...input, cached: false }).estSaving,
+		);
 	});
 
 	it("prices both complete requests across context tiers", () => {

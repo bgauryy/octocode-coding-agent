@@ -1,6 +1,5 @@
-import { closeOpenStyles } from "../utils/ansi-tracker.ts";
+import { closeOpenStyles, truncateToWidth } from "@octocodeai/octocode-common/terminal-width";
 import { sliceByColumn } from "../utils/columns.ts";
-import { truncateToWidth } from "../utils/truncate.ts";
 
 export interface HorizontalViewportRow {
 	gutter: string;

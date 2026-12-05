@@ -37,7 +37,7 @@ function textOf(content) {
 		.join("\n");
 }
 
-/** Paths the `file` tool changed: query edits, writes and deletes, and patch targets. */
+/** Paths the `file` or `edit` tool changed: query edits, writes and deletes, and patch targets. */
 function editedPaths(args) {
 	const paths = (args?.queries ?? [])
 		.filter((query) => query?.type !== "read" && query?.path)
@@ -63,7 +63,7 @@ function parse(ctx, file) {
 			for (const block of Array.isArray(message.content) ? message.content : []) {
 				if (block?.type === "text" && block.text?.trim()) events.push({ kind: "assistant", text: block.text });
 				if (block?.type !== "toolCall") continue;
-				const edited = block.name === "file" ? editedPaths(block.arguments) : [];
+				const edited = block.name === "file" || block.name === "edit" ? editedPaths(block.arguments) : [];
 				const arg = edited.length ? toolArg(edited) : toolArg(block.arguments);
 				events.push({ kind: "tool", name: block.name, arg });
 				for (const path of edited) events.push({ kind: "file", path });

@@ -85,7 +85,10 @@ describe("the turn line follows the session's phase", () => {
 			expect(turnEntries(s.fake)).toEqual([]);
 			await s.settle();
 			expect(turnEntries(s.fake)).toEqual([
-				{ customType: TURN_LINE_TYPE, data: { ms: 8_000, waitedMs: 20_000, tools: 1 } },
+				{
+					customType: TURN_LINE_TYPE,
+					data: { ms: 8_000, waitedMs: 20_000, tools: 1, text: "✻ Worked 8s · waited 20s · 1 tool" },
+				},
 			]);
 			expect(s.phase.phase().state).toBe("done");
 		} finally {
@@ -104,7 +107,10 @@ describe("the turn line follows the session's phase", () => {
 		expect(turnEntries(s.fake)).toEqual([]);
 		s.work.set("bash", []);
 		expect(turnEntries(s.fake)).toEqual([
-			{ customType: TURN_LINE_TYPE, data: { ms: 5_000, waitedMs: 60_000, tools: 1 } },
+			{
+				customType: TURN_LINE_TYPE,
+				data: { ms: 5_000, waitedMs: 60_000, tools: 1, text: "✻ Worked 5s · waited 1m · 1 tool" },
+			},
 		]);
 		s.work.setBackground(["later"]);
 		s.work.setBackground([]);
@@ -126,7 +132,9 @@ describe("the turn line follows the session's phase", () => {
 		const s = setup();
 		await s.run(62, 5);
 		await s.settle();
-		expect(turnEntries(s.fake)).toEqual([{ customType: TURN_LINE_TYPE, data: { ms: 62_000, tools: 5 } }]);
+		expect(turnEntries(s.fake)).toEqual([
+			{ customType: TURN_LINE_TYPE, data: { ms: 62_000, tools: 5, text: "✻ Worked 1m02s · 5 tools" } },
+		]);
 	});
 
 	it("counts a wake sent while the run settles until its turn starts, or the settle ends without one", async () => {
@@ -223,7 +231,12 @@ describe("open items at settle", () => {
 		await fake.emit("agent_end", { messages: [] }, ctx);
 		await fake.emit("agent_settled", { aborted: false }, ctx);
 		expect(sessionPhaseOf(fake.api).phase()).toEqual({ state: "stopped", open: [ref] });
-		expect(turnEntries(fake)).toEqual([{ customType: TURN_LINE_TYPE, data: { ms: 5_000, open: [ref], tools: 0 } }]);
+		expect(turnEntries(fake)).toEqual([
+			{
+				customType: TURN_LINE_TYPE,
+				data: { ms: 5_000, open: [ref], tools: 0, text: `✻ Worked 5s · 1 item still open` },
+			},
+		]);
 	});
 });
 

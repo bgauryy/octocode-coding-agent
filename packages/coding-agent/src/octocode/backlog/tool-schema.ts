@@ -14,13 +14,13 @@ export const closeField = Type.Object(CloseInputSchema.properties, {
 });
 
 /**
- * A link as the model may write it: `target` is a path, URL or item id (or, from older callers, a reference object);
+ * A link as the model may write it: `target` is a path, URL or item id;
  * `resource` names a session, message, report, memory or artifact. Exactly one is given (`linkInput`). A strict-mode
  * provider sends the unused one as null.
  */
 export interface LinkArgument {
 	relation: NonNullable<EntityInput["links"]>[number]["relation"];
-	target?: string | Record<string, unknown> | null;
+	target?: string | null;
 	resource?: Record<string, unknown> | null;
 }
 
@@ -30,10 +30,9 @@ export interface LinkArgument {
  * names the failing path).
  *
  * `version` is the version the caller read (`get` and the index show it), refused when the item changed since. It is
- * declared on a `backlogPlan` entry only: `backlog` accepts it beyond its declaration, so nothing `backlog` replies may
- * ask the model to pass one (a QA refusal says to retry without it). Also accepted beyond the declaration
- * (`undeclaredEntityFields`): the stored form of `completion`, and the older forms of a link (a reference object as
- * `target`, a null for the unused one of `target` and `resource`).
+ * declared on both work calls and `backlogPlan` entries. Also accepted beyond the declaration
+ * (`undeclaredEntityFields`): the stored form of `completion`, and strict-provider nulls for the unused
+ * one of `target` and `resource`.
  */
 
 /** The link relations and the resources a link may name besides a path, URL or item. */
@@ -76,13 +75,23 @@ const AcceptedLinkField = Type.Unsafe<LinkArgument[]>({
 		required: ["relation"],
 		properties: {
 			relation: { type: "string", enum: LINK_RELATIONS },
-			// A path, URL or item id; older callers send a reference object.
-			target: { type: ["string", "object", "null"] },
+			// Strict providers may send null for the unused alternative.
+			target: { type: ["string", "null"] },
 			resource: { type: ["object", "null"] },
 		},
 		additionalProperties: false,
 	},
 });
+
+/** Read controls shared by coordinator and child declarations, including every field returned in a Next call. */
+export const backlogReadFields = {
+	limit: Type.Optional(Type.Integer({ description: "get: notes/page (3; max 200)" })),
+	offset: Type.Optional(Type.Integer({ description: "get: Next offset" })),
+	changes: Type.Optional(Type.Boolean({ description: "get: changes, audit" })),
+};
+
+/** A work write's optimistic version, from the item or step being changed. */
+export const backlogVersionField = Type.Optional(Type.Integer({ description: "write: version read; stale fails" }));
 
 /**
  * What a child declares on `backlog`: only what it may do on its coordinator's item (read it, note progress, finish a
@@ -94,12 +103,14 @@ export const childBacklogParameters = (ops: string) =>
 			op: StringEnum(["get", "note", "step"], { description: ops }),
 			id: Type.Optional(Type.String({ description: "B12; step: T12" })),
 			note: Type.Optional(Type.String({ description: "step: evidence" })),
+			...backlogReadFields,
+			version: backlogVersionField,
 		},
 		{ additionalProperties: false },
 	);
 
 /**
- * What a call may carry beyond the declaration: `links` in either form, `version` as an integer, and `completion` in either shape,
+ * What a call may carry beyond the declaration: `links` with strict-provider nulls, `version` as an integer, and `completion` in either shape,
  * which `completionInput` checks so a missing key is named in plain words instead of a schema path.
  */
 export const undeclaredEntityFields = {
@@ -122,7 +133,7 @@ export function completionField(description: string) {
 				summary: { type: "string" },
 				verification: {
 					type: "string",
-					description: "passed or n/a, then the check",
+					description: "passed or n/a: the check",
 				},
 				files: { type: "array", items: { type: "string" } },
 				receipt: {
@@ -156,9 +167,8 @@ export function checkedEntry(schema: TSchema, entry: Record<string, unknown>): R
 }
 
 /**
- * Links as stored: a string `target` is a URL (`external`), an item id (`B12`) or a repository-relative path; an object
- * `target` (older callers) or `resource` is a reference, and a backlogs or files one without `repositoryKey` is in this
- * repository. Each link has exactly one of the two. The store validates the result.
+ * Links as stored: `target` is a URL (`external`), an item id (`B12`) or a repository-relative path;
+ * `resource` is a stored reference. Each link has exactly one of the two. The store validates the result.
  */
 export function linkInput(links: readonly LinkArgument[], repo: string): EntityInput["links"] {
 	return links.map(({ relation, target, resource }, index) => {
@@ -168,10 +178,7 @@ export function linkInput(links: readonly LinkArgument[], repo: string): EntityI
 				`links[${index}] needs exactly one of target (a repository path, URL or item id) or resource (a session, message, report, memory or artifact); it has ${given.length === 0 ? "neither" : "both"}.`,
 			);
 		const ref = given[0];
-		if (typeof ref !== "string") {
-			const local = (ref.resource === "files" || ref.resource === "backlogs") && !("repositoryKey" in ref);
-			return { relation, target: (local ? { ...ref, repositoryKey: repo } : ref) as never };
-		}
+		if (typeof ref !== "string") return { relation, target: ref as never };
 		const text = ref.trim();
 		if (/^https?:\/\//i.test(text)) return { relation, target: { resource: "external", url: text } };
 		if (/^[bB#]\d{1,9}$/.test(text))

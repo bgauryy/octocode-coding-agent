@@ -1,6 +1,6 @@
 import { isImageLine } from "../terminal-image.ts";
 import { sliceByColumn } from "../utils/columns.ts";
-import { visibleWidth } from "../utils/width.ts";
+import { visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 import { applyLineReset } from "./composite.ts";
 import { arrayWithPrefix } from "./row-arrays.ts";
 

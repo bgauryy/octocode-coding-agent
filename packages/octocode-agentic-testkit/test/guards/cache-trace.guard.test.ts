@@ -10,6 +10,7 @@ import { textOf, Trace, type CapturedRequest } from "../../src/trace.ts";
 import { gateway, mcp, searchTool } from "../helpers.ts";
 import { anthropicHome, gatedProxy, traceRows, writeTrace, type TraceRow } from "./cache-trace.ts";
 import { requireBundle } from "./support.ts";
+import { position } from "./script-position.ts";
 
 /**
  * Measured on the bundled agent over the Anthropic wire (scripted model, no network), plus ~5%. Raise only with a
@@ -52,13 +53,13 @@ const notes = (lines: number) =>
 /** About 44k estimated tokens (the agent counts 2.5 characters per token for the scripted model). */
 const FILLER = notes(2000);
 /**
- * About 44k estimated tokens: with T1's filler it overflows the 96k window (86,400 usable) whatever the prompt's size, so
+ * About 35k estimated tokens: with T1's filler and the session declarations it overflows the 96k window (86,400 usable), so
  * the agent compacts on its own, and the full window leaves no room for a summary inside the session's request: it is
  * written by the standalone compactor these checks read. The system prompt, tools and this turn alone stay about 4k
  * under the reply reserve, which leaves the compactor room for a summary; a larger turn (2,600 lines) leaves none and
  * the turn fails.
  */
-const OVERFLOW = notes(2000);
+const OVERFLOW = notes(1600);
 const TURNS = [
 	`T1 read a.txt\n${FILLER}`,
 	"T2 connect docs and search it",
@@ -67,12 +68,6 @@ const TURNS = [
 ];
 
 /** The turn marker of the newest scripted user message (`T1`…`T4`) and the assistant replies since it. */
-function position(request: CapturedRequest): { turn: string; replies: number } {
-	const at = request.messages.findLastIndex((m) => m.role === "user" && /^T\d /.test(textOf(m.content)));
-	const turn = at < 0 ? "" : textOf(request.messages[at].content).slice(0, 2);
-	return { turn, replies: request.messages.slice(at + 1).filter((m) => m.role === "assistant").length };
-}
-
 const view = (requests: CapturedRequest[]): Trace => {
 	const t = new Trace();
 	t.requests.push(...requests);
@@ -270,7 +265,10 @@ async function sharedSummaryScenario(): Promise<{
 	} finally {
 		home.close();
 	}
-	expect(run.exitCode, run.stderr.slice(-2000)).toBe(0);
+	expect(
+		run.exitCode,
+		run.stderr.slice(-2000) + JSON.stringify(run.events.filter((event) => event.type === "agent_settled")),
+	).toBe(0);
 	expect(gw.errors).toEqual([]);
 	const all = gw.trace.requests;
 	const shared = all.filter((r) => r.tools.length > 0 && SUMMARY_REQUEST.test(lastUserText(r)));
@@ -393,7 +391,10 @@ async function scenario(transport: Transport, compat?: Record<string, unknown>):
 		home.close();
 		await proxy.close();
 	}
-	expect(run.exitCode, run.stderr.slice(-2000)).toBe(0);
+	expect(
+		run.exitCode,
+		run.stderr.slice(-2000) + JSON.stringify(run.events.filter((event) => event.type === "agent_settled")),
+	).toBe(0);
 	expect(gw.errors).toEqual([]);
 
 	const all = gw.trace.requests;
@@ -465,7 +466,7 @@ describe("cache trace: steps that wait on other work", () => {
 			const workdir = join(root, "workspace");
 			let homeDir = "";
 			const isForeign = (r: CapturedRequest) =>
-				r.messages.some((m) => m.role === "user" && textOf(m.content).startsWith("F1 "));
+				r.messages.some((m) => m.role === "user" && /^F1 /m.test(textOf(m.content)));
 			let foreign: Awaited<ReturnType<typeof runOctocodeAgent>> | undefined;
 			const gw = await gateway({
 				responder: async ({ request }) => {
@@ -507,7 +508,10 @@ describe("cache trace: steps that wait on other work", () => {
 			} finally {
 				live.close();
 			}
-			expect(run.exitCode, run.stderr.slice(-2000)).toBe(0);
+			expect(
+				run.exitCode,
+				run.stderr.slice(-2000) + JSON.stringify(run.events.filter((event) => event.type === "agent_settled")),
+			).toBe(0);
 			expect(foreign?.exitCode, foreign?.stderr.slice(-2000)).toBe(0);
 			const main = gw.trace.requests.filter((r) => !isForeign(r));
 			const t2 = main.findIndex((r) => position(r).turn === "T2");
@@ -566,7 +570,10 @@ describe("cache trace: steps that wait on other work", () => {
 			} finally {
 				home.close();
 			}
-			expect(run.exitCode, run.stderr.slice(-2000)).toBe(0);
+			expect(
+				run.exitCode,
+				run.stderr.slice(-2000) + JSON.stringify(run.events.filter((event) => event.type === "agent_settled")),
+			).toBe(0);
 			const all = gw.trace.requests;
 			type Wire = { max_tokens?: number; system?: unknown; tools?: unknown; messages?: unknown };
 			const wire = (r: CapturedRequest) => r.raw as Wire;

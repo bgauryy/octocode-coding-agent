@@ -8,16 +8,19 @@ import { MAX_DB_OPS, type ShownNotes } from "./ops.ts";
 
 /**
  * What a database pass shows its model: clusters of saved notes that overlap (word overlap among the newest notes, and
- * full-text neighbours of each candidate), pending candidates, and notes unused for `DECAY_DAYS`. Bounded, so one call
- * is cheap; a store with nothing to show makes no call.
+ * full-text neighbours of each candidate), pending candidates, and long agent-written notes that may cover several
+ * topics. Bounded, so one call is cheap; a store with nothing to show makes no call. `archiveUnused` is not a model's
+ * judgment: it archives what nobody used for `ARCHIVE_DAYS`.
  */
 
-export const DECAY_DAYS = 90;
+const ARCHIVE_DAYS = 60;
+/** A body this long is likely to hold more than one topic. */
+const LONG_BODY = 500;
 const SCAN = 300;
 const MAX_CLUSTERS = 10;
 const CLUSTER_SIZE = 6;
 const MAX_CANDIDATES = 20;
-const MAX_UNUSED = 15;
+const MAX_LONG = 10;
 /** Word overlap at which two notes belong to one cluster. */
 const CLUSTER_JACCARD = 0.3;
 /** Lower bar for a candidate's full-text neighbour. */
@@ -27,7 +30,7 @@ const NEIGHBOURS = 4;
 export interface Selection {
 	clusters: Memory[][];
 	candidates: Memory[];
-	unused: Memory[];
+	long: Memory[];
 }
 
 const words = (memory: Memory): string[] => [
@@ -38,7 +41,40 @@ const words = (memory: Memory): string[] => [
 export const mayChange = (memory: Pick<Memory, "pinned" | "scope">): boolean =>
 	!memory.pinned && memory.scope !== "global";
 
-export function select(store: MemoryStore, now: number): Selection {
+/** Whether a pass may rewrite or archive `memory` unasked: agent-written (a user's note is theirs) and `mayChange`. */
+const agentOwned = (memory: Pick<Memory, "pinned" | "scope" | "author">): boolean =>
+	memory.author !== "user" && mayChange(memory);
+
+/** Agent-written notes nobody edited or used for `ARCHIVE_DAYS`: what `archiveUnused` would archive. Reads only. */
+export function unusedNotes(store: MemoryStore, now: number): Memory[] {
+	const cutoff = now - ARCHIVE_DAYS * DAY_MS;
+	return store
+		.list("all", SCAN)
+		.filter((memory) => agentOwned(memory) && Math.max(memory.updatedAt, memory.lastUsed ?? 0) < cutoff);
+}
+
+/** Notes older than this that no recall ever injected are archive candidates for a person to review. */
+const NEVER_INJECTED_DAYS = 14;
+
+/** Unpinned workspace notes (any author) never injected `NEVER_INJECTED_DAYS` after they were written. Reads only; pinned and global notes are never listed. */
+export function neverInjected(store: MemoryStore, now: number): Memory[] {
+	const cutoff = now - NEVER_INJECTED_DAYS * DAY_MS;
+	return store
+		.list("all", SCAN)
+		.filter((memory) => mayChange(memory) && memory.useCount === 0 && memory.createdAt < cutoff);
+}
+
+/** Archives `unusedNotes`; one line each. Never a user's, pinned or global note. */
+export function archiveUnused(store: MemoryStore, now: number): string[] {
+	return store.batch(() =>
+		unusedNotes(store, now).map((memory) => {
+			store.retire(memory.id, `unused for ${ARCHIVE_DAYS}+ days`, now);
+			return `archived ${memoryLabel(memory.id)} (unused)`;
+		}),
+	);
+}
+
+export function select(store: MemoryStore): Selection {
 	const saved = store.list("all", SCAN);
 	const candidates = pendingCandidates(listCandidates(store)).slice(0, MAX_CANDIDATES);
 	const items = [...saved, ...candidates];
@@ -75,16 +111,13 @@ export function select(store: MemoryStore, now: number): Selection {
 		)
 		.slice(0, MAX_CLUSTERS)
 		.map((group) => group.slice(0, CLUSTER_SIZE));
-	const cutoff = now - DECAY_DAYS * DAY_MS;
-	const unused = saved
-		.filter((memory) => mayChange(memory) && Math.max(memory.updatedAt, memory.lastUsed ?? 0) < cutoff)
-		.slice(0, MAX_UNUSED);
-	return { clusters, candidates, unused };
+	const long = saved.filter((memory) => agentOwned(memory) && memory.body.length > LONG_BODY).slice(0, MAX_LONG);
+	return { clusters, candidates, long };
 }
 
 /** Whether a selection has anything for a model to judge. */
 export const isEmpty = (selection: Selection): boolean =>
-	selection.clusters.length === 0 && selection.unused.length === 0;
+	selection.clusters.length === 0 && selection.long.length === 0;
 
 /** The ids a reply may name. A candidate in no cluster has nothing to be promoted on, so it is not shown. */
 export function shownOf(selection: Selection): ShownNotes {
@@ -93,11 +126,11 @@ export function shownOf(selection: Selection): ShownNotes {
 	return {
 		notes: new Set(members.filter((memory) => !candidate.has(memory.id)).map((memory) => memory.id)),
 		candidates: new Set(members.filter((memory) => candidate.has(memory.id)).map((memory) => memory.id)),
-		unused: new Set(selection.unused.map((memory) => memory.id)),
+		long: new Set(selection.long.map((memory) => memory.id)),
 	};
 }
 
-const line = (memory: Memory, now: number, flags: string[] = []): string => {
+const line = (memory: Memory, now: number, flags: string[] = [], bodyLimit = 240): string => {
 	const tags = [
 		memory.scope,
 		memory.kind,
@@ -105,14 +138,14 @@ const line = (memory: Memory, now: number, flags: string[] = []): string => {
 		...flags,
 		`${Math.floor((now - memory.updatedAt) / DAY_MS)}d`,
 	];
-	return `- ${memoryLabel(memory.id)} (${tags.join(", ")}) ${clipText(memory.title.replace(/\s+/g, " "), 200)} — ${clipText(memory.body.replace(/\s+/g, " "), 240)}`;
+	return `- ${memoryLabel(memory.id)} (${tags.join(", ")}) ${clipText(memory.title.replace(/\s+/g, " "), 200)} — ${clipText(memory.body.replace(/\s+/g, " "), bodyLimit)}`;
 };
 
 export function dbPassPrompt(selection: Selection, now: number): string {
 	const candidate = new Set(selection.candidates.map((memory) => memory.id));
 	const shown = new Set(selection.clusters.flat().map((memory) => memory.id));
 	return renderPrompt("workflows/memory/db-consolidate.md", {
-		decayDays: DECAY_DAYS,
+		longBody: LONG_BODY,
 		maxOps: MAX_DB_OPS,
 		date: new Date(now).toISOString().slice(0, 10),
 		clusters:
@@ -130,6 +163,9 @@ export function dbPassPrompt(selection: Selection, now: number): string {
 				.filter((memory) => shown.has(memory.id))
 				.map((memory) => line(memory, now, ["candidate"]))
 				.join("\n") || "(none)",
-		unused: selection.unused.length > 0 ? selection.unused.map((memory) => line(memory, now)).join("\n") : "(none)",
+		long:
+			selection.long.length > 0
+				? selection.long.map((memory) => line(memory, now, [], LONG_BODY)).join("\n")
+				: "(none)",
 	});
 }

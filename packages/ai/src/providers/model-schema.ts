@@ -5,7 +5,6 @@ const THINKING_LEVELS = ["minimal", "low", "medium", "high", "xhigh", "max"] as 
 const MODEL_THINKING_LEVELS = ["off", ...THINKING_LEVELS] as const;
 const MODEL_INPUT_MODALITIES = ["text", "image"] as const;
 export const CACHE_RETENTIONS = ["none", "short", "long"] as const;
-const MODEL_PROMPT_CACHE_RETENTIONS = ["short", "long"] as const;
 
 const ThinkingLevelSchema = Type.Enum(THINKING_LEVELS);
 /** The provider profile a models.json provider names: the cache facts and request-format quirks its models follow. */
@@ -24,10 +23,18 @@ export const ThinkingLevelMapSchema = Type.Partial(Type.Record(ModelThinkingLeve
 });
 
 export const ModelPromptCacheSchema = Type.Partial(
-	Type.Record(Type.Enum(MODEL_PROMPT_CACHE_RETENTIONS), Type.Number({ exclusiveMinimum: 0 })),
+	Type.Object({
+		short: Type.Number({ exclusiveMinimum: 0, description: "Cache lifetime in seconds of the short retention tier." }),
+		long: Type.Number({ exclusiveMinimum: 0, description: "Cache lifetime in seconds of the long retention tier." }),
+		minTokens: Type.Integer({
+			exclusiveMinimum: 0,
+			description:
+				"The provider's minimum prompt size, in tokens, for a request to be cached; shorter prompts are never cached. Unset: the provider documents none.",
+		}),
+	}),
 	{
 		description:
-			"Best-effort prompt cache lifetime in seconds for the short and long retention tiers. Octocode warms only tiers with a known lifetime.",
+			"Best-effort prompt cache lifetime in seconds for the short and long retention tiers, and the provider's minimum cacheable prompt size. Octocode warms only tiers with a known lifetime.",
 	},
 );
 

@@ -134,4 +134,17 @@ describe("the agent tools' schemas", () => {
 			expect(Check(schema, { goal: "g", task: "t", reason: "r" })).toBe(true);
 		}
 	});
+	it("accepts every field its description lists as also accepted, and still refuses an undeclared one", async () => {
+		const tools = await session();
+		for (const name of FAMILY) {
+			const tool = tools.get(name)! as unknown as {
+				description: string;
+				validationParameters: { properties: Record<string, unknown>; additionalProperties?: boolean };
+			};
+			const listed = /Also accepted: ([^;.]+)/.exec(tool.description)?.[1].split(", ") ?? [];
+			for (const field of listed)
+				expect(tool.validationParameters.properties, `${name}.${field}`).toHaveProperty(field);
+			expect(tool.validationParameters.additionalProperties, name).toBe(false);
+		}
+	});
 });

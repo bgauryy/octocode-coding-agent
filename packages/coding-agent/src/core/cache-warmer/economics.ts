@@ -20,6 +20,7 @@ import { resolveCacheRetention, resolveInstructionCacheRetention } from "@octoco
 import { CACHE_PROFILES, countHistoryTurns, planCacheMarkers } from "@octocodeai/octocode-ai/utils/cache-profiles";
 import { charsToTokens } from "@octocodeai/octocode-ai/utils/estimate";
 import { splitSystemMessageIntoBlocks } from "@octocodeai/octocode-ai/utils/instruction-split";
+import { isResponsesApi } from "@octocodeai/octocode-ai/utils/provider-host";
 import { getToolLoadingMode } from "@octocodeai/octocode-ai/utils/tool-loading";
 import { instructionCacheBoundaryOption } from "../model-runtime/instruction-boundary.ts";
 import type { RuntimeSimpleStreamOptions } from "../model-runtime/requests.ts";
@@ -143,7 +144,7 @@ export function estimateInstructionPrefixTokens(
 	if (!system) return 0;
 	const boundaries = { ...options, ...instructionCacheBoundaryOption(messages, options) };
 	// Responses places no separate workspace breakpoint. Other marker adapters can split the workspace block out.
-	const responses = model?.api === "openai-responses" || model?.api === "azure-openai-responses";
+	const responses = isResponsesApi(model?.api);
 	const split = splitSystemMessageIntoBlocks(
 		system,
 		boundaries.instructionCacheBoundary,
@@ -210,8 +211,23 @@ export function price(model: Model<Api>, tokens: CostTokens): number {
 	return calculateCost(model, { ...createEmptyUsage(), ...tokens }).total;
 }
 
+/**
+ * What the cached tokens cost at the model's listed cache-read rate for the request's context tier, or 0 when the model
+ * lists none. A bill charges unlisted reads at the input rate (`calculateCost`), but that is no published discount, so
+ * cache economics stay unknown.
+ */
 export function cacheReadPrice(model: Model<Api>, tokens: CostTokens): number {
-	return calculateCost(model, { ...createEmptyUsage(), ...tokens }).cacheRead;
+	const base = activeRates(model.cost);
+	const promptSize = (tokens.input ?? 0) + (tokens.cacheRead ?? 0) + (tokens.cacheWrite ?? 0);
+	let listed = base.cacheRead;
+	let matchedThreshold = -1;
+	for (const tier of base.tiers ?? []) {
+		if (promptSize > tier.inputTokensAbove && tier.inputTokensAbove > matchedThreshold) {
+			listed = tier.cacheRead;
+			matchedThreshold = tier.inputTokensAbove;
+		}
+	}
+	return listed > 0 ? calculateCost(model, { ...createEmptyUsage(), ...tokens }).cacheRead : 0;
 }
 
 /** Price a whole request that writes a prefix. With no separate write rate at that context tier, bill it as input. */

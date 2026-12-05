@@ -9,7 +9,7 @@ import { createMcpManageTool, type McpManageOperations, type McpNativeTools } fr
 import { registerMcpManageTool } from "../src/manage-tool-wiring.ts";
 import { McpFeatureState } from "../src/state.ts";
 
-/** A deferred native tool is read by name through `server: "native"`: its full schema, counted as a load. */
+/** A deferred native tool is read by name with no server: its full schema, counted as a load. */
 afterEach(() => vi.unstubAllEnvs());
 
 const WEB = {
@@ -30,7 +30,7 @@ function port(): McpNativeTools & { loaded: Mock<(name: string) => void> } {
 	};
 }
 
-describe("mcp tools with server native", () => {
+describe("mcp native tool discovery", () => {
 	function setup(nativeTools: McpNativeTools | false = port()) {
 		const loaded = vi.fn();
 		const operations: McpManageOperations = {
@@ -50,7 +50,7 @@ describe("mcp tools with server native", () => {
 
 	it("returns a deferred native tool's full description and input schema and counts a load", async () => {
 		const { run, loaded } = setup();
-		const result = await run({ intent: "tools", server: "native", tool: "models" });
+		const result = await run({ intent: "tools", tool: "models" });
 		const text = (result.content[0] as { text: string }).text;
 		expect(text).toContain("Fetch a public page. Second sentence with more detail.");
 		expect(text).toContain(JSON.stringify(WEB.parameters, null, 2));
@@ -76,7 +76,7 @@ describe("mcp tools with server native", () => {
 
 	it("answers an unknown native tool by naming what is deferred, and counts nothing", async () => {
 		const { run, loaded } = setup();
-		await expect(run({ intent: "tools", server: "native", tool: "bash" })).rejects.toThrow(
+		await expect(run({ intent: "tools", tool: "bash" })).rejects.toThrow(
 			/No native tool named "bash" in this session.*archive, models/,
 		);
 		expect(loaded).not.toHaveBeenCalled();
@@ -86,7 +86,7 @@ describe("mcp tools with server native", () => {
 		const BASH = { description: "Run a command.", parameters: { type: "object", properties: { command: {} } } };
 		const native = { ...port(), declared: (name: string) => (name === "bash" ? BASH : undefined) };
 		const { run, loaded } = setup(native);
-		const result = await run({ intent: "tools", server: "native", tool: "bash" });
+		const result = await run({ intent: "tools", tool: "bash" });
 		const text = (result.content[0] as { text: string }).text;
 		expect(text).toContain("bash [direct] — Run a command.");
 		expect(text).toContain(JSON.stringify(BASH.parameters, null, 2));
@@ -96,11 +96,11 @@ describe("mcp tools with server native", () => {
 
 	it("lists the deferred natives without a tool, and says so when there are none", async () => {
 		const { run } = setup();
-		const listed = (await run({ intent: "tools", server: "native" })).content[0] as { text: string };
+		const listed = (await run({ intent: "tools" })).content[0] as { text: string };
 		expect(listed.text).toContain("archive");
 		expect(listed.text).toContain("models");
 		const none = setup({ deferred: () => [], schema: () => undefined, loaded: vi.fn() });
-		expect(((await none.run({ intent: "tools", server: "native" })).content[0] as { text: string }).text).toMatch(
+		expect(((await none.run({ intent: "tools" })).content[0] as { text: string }).text).toMatch(
 			/No native tool is deferred/,
 		);
 	});
@@ -109,6 +109,12 @@ describe("mcp tools with server native", () => {
 		await expect(setup(false).run({ intent: "tools", server: "native", tool: "models" })).rejects.toThrow(
 			/No MCP server "native"/,
 		);
+	});
+
+	it("never treats an unconfigured server name as a native-tool alias", async () => {
+		const { run, loaded } = setup();
+		await expect(run({ intent: "tools", server: "native", tool: "models" })).rejects.toThrow(/No MCP server "native"/);
+		expect(loaded).not.toHaveBeenCalled();
 	});
 
 	it("records the load in the usage counts and tells the host, through the registered tool", async () => {
@@ -121,8 +127,7 @@ describe("mcp tools with server native", () => {
 		registerMcpManageTool(state);
 		const ctx = fakeCtx({ cwd: "/workspace", hasUI: false });
 		const mcp = fake.tools.get("mcp");
-		const call = () =>
-			mcp.execute("c", { intent: "tools", server: "native", tool: "models" }, undefined, undefined, ctx);
+		const call = () => mcp.execute("c", { intent: "tools", tool: "models" }, undefined, undefined, ctx);
 		await call();
 		await call();
 		expect(usageCounts(join(dir, "tool-usage.json"), "main")["native/models"]).toMatchObject({ loaded: 1, used: 1 });

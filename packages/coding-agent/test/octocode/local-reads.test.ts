@@ -53,6 +53,67 @@ describe("the generic reader contract", () => {
 		expect(appendReadDigests([{ type: "text" as const, text: "x" }], reads)).toHaveLength(1);
 	});
 
+	it("credits colon-numbered MCP output only where the numbered source lines match exactly", async () => {
+		const { cwd, file } = workspace();
+		const input = { queries: [{ path: "notes.txt" }] };
+		const output = (content: string) => wrap({ results: [{ index: 0, data: { content, totalLines: 4 } }] });
+		expect(await credit(RESEARCH.reader, input, output("2:two\n3:three\n"), cwd)).toMatchObject([
+			{ file, whole: false, lines: [2, 3] },
+		]);
+		expect(await credit(RESEARCH.reader, input, output("1:one\n2:two\n3:three\n4:four\n"), cwd)).toMatchObject([
+			{ file, whole: true },
+		]);
+		for (const invalid of ["2:invented", "3:two", "2: two", "0:one"]) {
+			expect(await credit(RESEARCH.reader, input, output(invalid), cwd)).toEqual([]);
+		}
+	});
+
+	it("credits hit and context rows (`N:` and `N-`) beside header and span rows, which credit nothing", async () => {
+		const { cwd, file } = workspace("one\ntwo\nthree\nfour\nfive\n");
+		const input = { queries: [{ path: "notes.txt" }] };
+		const output = (content: string) => wrap({ results: [{ index: 0, data: { content, totalLines: 5 } }] });
+		const shown = "[hits]\n1-5:notes (hits 1)\n\n1-one\n2:two\n3-three\n--\n5-five\n";
+		expect(await credit(RESEARCH.reader, input, output(shown), cwd)).toMatchObject([
+			{ file, whole: false, lines: [1, 3] },
+			{ file, whole: false, lines: [5, 5] },
+		]);
+		// A context row is checked like a hit: a wrong text or number credits nothing.
+		for (const invalid of ["2-invented", "3-two", "[hits]\n4-4:four"])
+			expect(await credit(RESEARCH.reader, input, output(invalid), cwd), invalid).toEqual([]);
+	});
+
+	it("credits the empty lines a window leaves out between shown rows, never a non-empty one", async () => {
+		const { cwd, file } = workspace("one\n\n\nfour\nfive\n");
+		const input = { queries: [{ path: "notes.txt" }] };
+		const output = (content: string) => wrap({ results: [{ index: 0, data: { content, totalLines: 5 } }] });
+		expect(await credit(RESEARCH.reader, input, output("1:one\n4:four\n5:five\n"), cwd)).toMatchObject([
+			{ file, whole: true },
+		]);
+		const gap = workspace("one\ntwo\n\nfour\n");
+		expect(await credit(RESEARCH.reader, input, output("1:one\n4:four\n"), gap.cwd)).toMatchObject([
+			{ file: gap.file, lines: [1, 1] },
+			{ file: gap.file, lines: [4, 4] },
+		]);
+	});
+
+	it("credits a structured envelope that only wraps content blocks", async () => {
+		const { cwd, file } = workspace();
+		const text = "1:one\n2:two\n3:three\n4:four\n";
+		const output = {
+			content: [{ type: "text", text }],
+			structuredContent: { isError: false, content: [{ type: "text", text }] },
+		};
+		expect(await credit(RESEARCH.reader, { path: "notes.txt" }, output, cwd)).toMatchObject([{ file, whole: true }]);
+		expect(
+			await credit(
+				RESEARCH.reader,
+				{ path: "notes.txt" },
+				{ ...output, structuredContent: { isError: true, content: [{ type: "text", text }] } },
+				cwd,
+			),
+		).toEqual([]);
+	});
+
 	it("credits a string equal to the whole file by its digest, also from a single JSON text block", async () => {
 		const { cwd, file } = workspace();
 		const block = {

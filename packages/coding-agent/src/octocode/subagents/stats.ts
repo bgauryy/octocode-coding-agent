@@ -98,8 +98,8 @@ const costOf = (run: Run): number =>
 	isRecord(run.usage?.cost) ? finiteOrZero(run.usage.cost.total) : run.usage ? 0 : finiteOrZero(run.details.cost);
 
 /**
- * A run's outcome; `named`: stated as the first word (a run recorded before sources were kept counts as first). One the
- * child gave only when asked (`asked`) is neither named nor trailing.
+ * A run's outcome; `named`: stated as the first word (a run recorded before sources were kept counts as first). One
+ * the child gave only when asked (`asked`, recorded by earlier runs) is neither named nor trailing.
  */
 function outcomeOf(details: Record<string, unknown>): { outcome: StatsOutcome; named: boolean; trailing: boolean } {
 	const word = REPORT_STATUSES.find((status) => status === details.outcome);

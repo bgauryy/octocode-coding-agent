@@ -1,7 +1,6 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
-import { indexedColor, rgbColor } from "../src/colors.ts";
-import { canBlendColors, createGradient } from "../src/gradient.ts";
+import { indexedColor, rgbColor, canBlendColors, createGradient } from "@octocodeai/octocode-common/terminal-colors";
 
 const plain = (text: string) => text.replace(/\x1b\[[0-9;]*m/g, "");
 const from = rgbColor(0, 0, 0);

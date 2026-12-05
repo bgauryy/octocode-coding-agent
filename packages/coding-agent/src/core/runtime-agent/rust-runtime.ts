@@ -5,7 +5,6 @@ import {
 	type RuntimeStartExtras,
 } from "../rust-core/child-run.ts";
 import { HostPortRegistry, HostRunScope } from "../rust-core/host-ports.ts";
-import { type ProviderWireApi } from "../rust-core/napi-bridge.ts";
 import { processRuntime, type RuntimeFrame, type SharedRuntime } from "../rust-core/shared-runtime.ts";
 import type { AgentRuntime, RuntimePortHandlers, RuntimePortName, RuntimeRunSpec } from "./ports.ts";
 
@@ -20,14 +19,6 @@ export interface RustRuntimeOptions {
 	 */
 	lane?: "main" | "subagent";
 }
-
-const WIRE_APIS: readonly string[] = [
-	"openai-completions",
-	"openai-responses",
-	"anthropic-messages",
-	"google-gemini",
-	"google-generative-ai",
-] satisfies ProviderWireApi[];
 
 const PORTS: readonly RuntimePortName[] = [
 	"turn.prepare",
@@ -105,10 +96,8 @@ function startRequest(runId: string, spec: RuntimeRunSpec, { cwd, lane, extras }
 			allowedScratchRoots: [],
 			allowedWriteRoots: [],
 		},
-		// The host sends every model request, so the endpoint only names the model.
+		// The host sends every model request, so the endpoint only names the model and its cache settings.
 		endpoint: {
-			api: WIRE_APIS.includes(spec.model.api) ? spec.model.api : "openai-completions",
-			url: "http://127.0.0.1:1/unused",
 			model: spec.model.id,
 			provider: spec.model.provider,
 			...(extras?.promptCacheKey ? { promptCacheKey: extras.promptCacheKey } : {}),
@@ -226,6 +215,7 @@ function settledResult(frame: RuntimeFrame): RuntimeRunResult {
 		text: typeof frame.text === "string" ? frame.text : "",
 		requests: typeof frame.requests === "number" ? frame.requests : 0,
 		cancelled: frame.cancelled === true,
+		...(frame.overloaded === true ? { overloaded: true } : {}),
 		...(frame.cache ? { cache: frame.cache as RuntimeRunResult["cache"] } : {}),
 		...(typeof frame.error === "string" ? { error: frame.error } : {}),
 	};

@@ -101,10 +101,19 @@ describe("write rules live in the store", () => {
 		expect(store.get("B1")).toBeDefined();
 	});
 
+	it("keeps quick size to the coordinator: a subagent can neither add nor set it", () => {
+		const store = storeFor("r");
+		const sub = { id: "sub-1", owners: new Set(["parent"]) };
+		expect(() => store.add({ ...READY, title: "x", size: "quick", createdBy: "agent:sub-1" }, sub)).toThrow(
+			/A subagent proposal cannot set size/,
+		);
+		const mine = store.add({ ...READY, title: "task", state: "todo", createdBy: "user" });
+		store.update(mine.ref, { state: "ongoing" }, { id: "parent" });
+		expect(() => store.update(mine.ref, { size: "quick" }, sub)).toThrow(/changes only the state and notes/);
+		expect(store.get(mine.ref)!.size ?? null).toBeNull();
+	});
+
 	it("enforces completion and declares its schema and activation", async () => {
-		expect(COMPLETION_GUIDANCE).toMatch(/needs completion/);
-		// The schema requires summary and verification; files only when code changed.
-		expect(COMPLETION_GUIDANCE).toBe("Done needs completion: summary and verification (files when code changed).");
 		const store = storeFor("r");
 		store.add({ ...READY, title: "task", state: "todo", createdBy: "user" });
 		expect(() => store.update("B1", { state: "done" }, { id: "s" })).toThrow(COMPLETION_GUIDANCE);
@@ -144,6 +153,20 @@ describe("write rules live in the store", () => {
 		const sub = setup({ isSubagent: true, agentId: "general-1", parentSession: "parent-session", item: "B2" });
 		await expect(sub.call({ op: "note", id: "B1", note: "x" })).rejects.toThrow(/B1 is not your item/);
 		expect(await sub.text({ op: "note", id: "B2", note: "x" })).toMatch(/^Updated B2 \[ongoing p2\] v\d+$/);
+	});
+
+	it("refuses quick size from a subagent through the tool, as the store does", async () => {
+		const parent = setup();
+		await parent.text({ op: "add", items: [{ ...READY, title: "one", state: "todo" }] });
+		const store = openBacklog(fakeCtx({ cwd: parent.cwd }), { isSubagent: false }).store;
+		store.update("B1", { state: "ongoing" }, { id: "parent-session" });
+		const sub = setup({ isSubagent: true, agentId: "general-1", parentSession: "parent-session" });
+		await expect(sub.call({ op: "add", items: [{ ...READY, title: "x", size: "quick" }] })).rejects.toThrow(
+			/cannot set size/,
+		);
+		await expect(sub.call({ op: "edit", items: [{ id: "B1", size: "quick" }] })).rejects.toThrow();
+		expect(store.get("B1")!.size ?? null).toBeNull();
+		expect(store.get("B2")).toBeUndefined();
 	});
 });
 

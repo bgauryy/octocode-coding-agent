@@ -34,15 +34,11 @@ import type { RunDetails } from "./run-types.ts";
 import { beginRun, endRun, type RunEnd } from "./run-audit.ts";
 import { typedResultFailure } from "./typed-result.ts";
 import { stopFacts } from "./stop-facts.ts";
-import { evidenceNotes } from "./evidence.ts";
+import { evidenceFor } from "./evidence.ts";
 import { bookkeepingFailed } from "./child-tasks.ts";
 import { type AgentUpdate, reportFacts, runFooter, withShot } from "./tracking.ts";
 
 type Outcome = Awaited<ReturnType<typeof runSubagent>>;
-
-/** The bundled desktop specialist's reports cite screenshots as proof: the harness opens them (`evidence.ts`). */
-const evidenceFor = (details: RunDetails, text: string): string[] =>
-	details.profile === "desktop" ? evidenceNotes(text, details.startedAt) : [];
 
 /** ` · cite as report:<id>`: how a later task or external prompt passes this report on without retyping it. */
 const citable = (id: string): string => ` · cite as ${reportRef(id)}`;
@@ -220,7 +216,13 @@ export function startBackground(
 					: reportMessage(
 							`Background subagent ${who} stopped${citable(identity.id)}`,
 							[errorMessage(error), ...noticeLines(details)].join("\n\n"),
-							[ranOn(run.route, details.ran), ...runFooter(details, true), note, reachable],
+							[
+								ranOn(run.route, details.ran),
+								...runFooter(details, true),
+								stopFacts(details, runs.team, true).trim(),
+								note,
+								reachable,
+							],
 						),
 				details: {
 					id: identity.id,
@@ -317,7 +319,7 @@ export async function runForeground(
 		// An Esc aborts the controller without `stoppedBy`: that stop already left its hint.
 		if (!entry.stoppedBy && !controller.signal.aborted) hintEnd(runs, identity.id, "failed");
 		const stopped = Boolean(entry.stoppedBy) || controller.signal.aborted;
-		const note = `${entry.stoppedBy === PERMISSION_STOP ? stopFacts(details, runs.team) : ""}${await noted(finish(undefined, false, stopped))}${entry.stoppedBy ? "" : foregroundExtras(details, true)}`;
+		const note = `${entry.stoppedBy === PERMISSION_STOP ? stopFacts(details, runs.team) : stopped ? "" : stopFacts(details, runs.team, true)}${await noted(finish(undefined, false, stopped))}${entry.stoppedBy ? "" : foregroundExtras(details, true)}`;
 		const reason = entry.stoppedBy ? stoppedError(identity.id, entry.stoppedBy) : error;
 		endRun(runs, identity.id, {
 			reason: stopped ? stopReason(entry.stoppedBy) : "failed",

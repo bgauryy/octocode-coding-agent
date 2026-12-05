@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { THEME_TOKENS } from "../src/theme/theme-tokens.ts";
-import { GLYPH, LIGHT_GLYPH, MOTION } from "../../tui/src/tokens/design.ts";
+import { GLYPH, LIGHT_GLYPH, MOTION } from "@octocodeai/octocode-common/terminal-colors";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 

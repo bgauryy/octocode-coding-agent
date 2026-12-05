@@ -12,10 +12,11 @@ import type { AskReason } from "./mode.ts";
 import type { PermissionRequest, SourceGrant } from "./request.ts";
 import type { AllowedSource, CheckContext } from "./provenance/ignorable.ts";
 import { grantedSource, isGranted, sourceGrant } from "./provenance/grant.ts";
-import { credentialAsk, credentialHit } from "./credential-store.ts";
+import { credentialCheck } from "./credential-store.ts";
 import { args, callRequest, classify, reasonPurpose } from "./gate/classify.ts";
 import { prepareReplacement, type ReplacementOwner } from "./gate/replacement.ts";
 import { runPermissionSteps, type Decision, type GateVerdict, type PermissionStepBodies } from "./judge.ts";
+import { isChangeTool } from "../../core/tools/tool-names.ts";
 
 /**
  * The permission step of the `tool_call` pipeline, after the invariants and the PreToolUse hooks. A provenance hit
@@ -93,7 +94,7 @@ export function permissionGate(options: PermissionGateOptions) {
 	const { permission, provenance, powershell = powershellDestructive } = options;
 	// Text from a subagent the user allowed for this session is no provenance hit; the grant is revoked with the others.
 	const allowedSource = grantedSource(permission);
-	// A vendor credential store the user allowed for this session asks no more than Octocode's own (`credentialAsk`).
+	// A vendor credential store the user allowed for this session asks no more than Octocode's own (`credentialCheck`).
 	const granted = (grant: SourceGrant) => isGranted(permission, grant);
 	const steps: PermissionStepBodies<Call> = {
 		"source-projection": ({ originalEvent, invocation }) => {
@@ -146,7 +147,7 @@ export function permissionGate(options: PermissionGateOptions) {
 		},
 		reasons: (state) => {
 			const { event, input, hit, prior, request } = state;
-			const credential = credentialAsk(credentialHit(event.toolName, input, state.ctx.cwd), granted);
+			const credential = credentialCheck(event.toolName, input, state.ctx.cwd, granted);
 			// A step's ask the person already answered for the session (`askGrant`) asks no more.
 			const stepAsk = prior?.ask && !(prior.askGrant && granted(prior.askGrant)) ? prior : undefined;
 			const reasons: AskReason[] = [
@@ -183,7 +184,7 @@ export function permissionGate(options: PermissionGateOptions) {
 			if (!call && !permission.hasSourcePolicy) return { result: undefined };
 		},
 		"source-policy-file": ({ call, originalEvent, invocation, ctx }) => {
-			if (call || originalEvent.toolName !== "file") return;
+			if (call || !isChangeTool(originalEvent.toolName)) return;
 			const source = invocation && permission.sourceDecision(invocation, ctx.cwd);
 			if (source?.decision === "deny" || source?.decision === "unsupported") {
 				permission.noted([originalEvent.toolName], source.message ?? "Source policy refused this call", {

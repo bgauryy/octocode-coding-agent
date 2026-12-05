@@ -45,30 +45,6 @@ pub fn format_tokens(count: u64) -> String {
     }
 }
 
-/// `formatEstimate`: `≈$2.28`.
-pub fn format_estimate(usd: f64) -> String {
-    let sign = if usd < 0.0 { "-" } else { "" };
-    format!("≈{sign}${:.2}", usd.abs())
-}
-
-/// `formatCost`: `≈$2.28`, `≈$<0.01`, `≈$2.28 + n/a`, `cost n/a`; empty when nothing was spent.
-pub fn format_cost(cost: f64, unpriced: bool) -> String {
-    let money = if cost > 0.0 {
-        if cost < 0.01 {
-            "≈$<0.01".to_string()
-        } else {
-            format_estimate(cost)
-        }
-    } else {
-        String::new()
-    };
-    match (unpriced, money.is_empty()) {
-        (false, _) => money,
-        (true, false) => format!("{money} + n/a"),
-        (true, true) => "cost n/a".to_string(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -103,14 +79,5 @@ mod tests {
         assert_eq!(usage_cells(34.0, 8), 3);
         assert_eq!(usage_cells(100.0, 8), 8);
         assert_eq!(usage_cells(f64::NAN, 8), 0);
-    }
-
-    #[test]
-    fn formats_cost() {
-        assert_eq!(format_cost(0.0, false), "");
-        assert_eq!(format_cost(0.004, false), "≈$<0.01");
-        assert_eq!(format_cost(2.284, false), "≈$2.28");
-        assert_eq!(format_cost(2.28, true), "≈$2.28 + n/a");
-        assert_eq!(format_cost(0.0, true), "cost n/a");
     }
 }

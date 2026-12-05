@@ -86,10 +86,10 @@ describe("file tool: read before change", () => {
 		const { cwd, run } = await start("full");
 		const results = await oneTurn(run, [
 			write("app.ts", "clobbered"),
-			nativeCall("file", {
+			nativeCall("edit", {
 				reason: "edit",
 				// A guess at text the file does not hold: an unread file takes an edit only on an exact match of what it holds.
-				queries: [{ reason: "edit", type: "edit", path: "app.ts", edits: [{ oldText: "99", newText: "42" }] }],
+				queries: [{ reason: "edit", path: "app.ts", edits: [{ oldText: "99", newText: "42" }] }],
 			}),
 			nativeCall("file", {
 				reason: "batch",
@@ -111,9 +111,9 @@ describe("file tool: read before change", () => {
 	it("takes an edit of an unread file when its text matches exactly, since the match shows the content is known", async () => {
 		const { cwd, run } = await start("full");
 		const results = await oneTurn(run, [
-			nativeCall("file", {
+			nativeCall("edit", {
 				reason: "edit",
-				queries: [{ reason: "edit", type: "edit", path: "app.ts", edits: [{ oldText: "41", newText: "42" }] }],
+				queries: [{ reason: "edit", path: "app.ts", edits: [{ oldText: "41", newText: "42" }] }],
 			}),
 		]);
 		expect(results[0].isError).toBeFalsy();
@@ -124,9 +124,9 @@ describe("file tool: read before change", () => {
 		const { cwd, run } = await start("full");
 		const file = path.join(cwd, "app.ts");
 		const edit = (oldText: string, newText: string) =>
-			nativeCall("file", {
+			nativeCall("edit", {
 				reason: "edit",
-				queries: [{ reason: "edit", type: "edit", path: "app.ts", edits: [{ oldText, newText }] }],
+				queries: [{ reason: "edit", path: "app.ts", edits: [{ oldText, newText }] }],
 			});
 		const turns = await run("go", [
 			turn(bash("cat app.ts")),
@@ -140,7 +140,7 @@ describe("file tool: read before change", () => {
 		]);
 		const [, read, edited, stale, revalidated] = turns;
 		expect(read[0]).toMatchObject({ toolName: "bash", isError: false });
-		expect(edited[0]).toMatchObject({ toolName: "file", isError: false });
+		expect(edited[0]).toMatchObject({ toolName: "edit", isError: false });
 		expect(stale[0].isError).toBe(true);
 		expect(stale[0].text).toContain("changed on disk since you last read it");
 		expect(revalidated[0].isError).toBe(false);

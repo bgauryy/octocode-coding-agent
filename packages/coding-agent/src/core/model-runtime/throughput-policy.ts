@@ -8,7 +8,7 @@ import { isRecord } from "@octocodeai/octocode-contracts/guards";
 import { type Api, type Model, type RequestPriority, type TranscriptContext } from "@octocodeai/octocode-ai";
 import { bedrockOutputBurndown } from "@octocodeai/octocode-ai/utils/bedrock-throughput";
 import { estimateContextTokens } from "@octocodeai/octocode-ai/utils/estimate";
-import { isBedrockInferenceHost } from "@octocodeai/octocode-ai/utils/provider-host";
+import { isBedrockModel } from "@octocodeai/octocode-ai/utils/provider-host";
 
 /** Half of AWS's published 1M global/cross-region Kimi K3.1 TPM quota, leaving headroom for other account consumers. */
 const DEFAULT_KIMI_TOKENS_PER_MINUTE = 500_000;
@@ -34,7 +34,7 @@ function positiveLimit(name: string, value: string | undefined, fallback: number
 
 /** Region of a Bedrock runtime endpoint, falling back to the credential environment for SDK-default endpoints. */
 export function bedrockRegion(model: Model<Api>, env: NodeJS.ProcessEnv): string | undefined {
-	if (model.api !== "bedrock-converse-stream" && !isBedrockInferenceHost(model.baseUrl)) return undefined;
+	if (!isBedrockModel(model)) return undefined;
 	if (model.baseUrl) {
 		const hostname = new URL(model.baseUrl).hostname;
 		const match = /^bedrock-runtime\.([a-z0-9-]+)\./.exec(hostname);
@@ -55,7 +55,7 @@ export function throughputPolicy(
 	configuredTokensPerMinute?: number,
 ): ThroughputPolicy | undefined {
 	const outputBurndown = bedrockOutputBurndown(model);
-	const bedrock = model.api === "bedrock-converse-stream" || isBedrockInferenceHost(model.baseUrl);
+	const bedrock = isBedrockModel(model);
 	if (bedrock && outputBurndown !== 1) {
 		const region = bedrockRegion(model, env);
 		return {

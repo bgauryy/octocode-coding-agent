@@ -47,6 +47,7 @@ it("shares complete native and research-tool declarations before role-specific t
 	const shared = [
 		"bash",
 		"file",
+		"edit",
 		"web",
 		"mcp",
 		"notify",

@@ -1,7 +1,7 @@
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type AgentDb, agentEvents, agents, openDatabase, transactionWhenReady, workspaces } from "../src/api.ts";
-import { busyTimeout, isBusy } from "../src/sqlite.ts";
+import { busyTimeout, isBusy, PATIENT_BUSY_MS } from "../src/sqlite.ts";
 import { holdWrite } from "./hold-write.ts";
 import { tmp } from "./helpers.ts";
 
@@ -119,15 +119,17 @@ describe("transaction admission without blocking", () => {
 		expect(busyTimeout(agent.db)).toBe(200);
 	});
 
-	it("keeps the configured admission deadline and never enters on exhaustion", async () => {
+	it("waits the patient deadline past a short busy timeout and never enters on exhaustion", async () => {
 		const holder = await holdWrite(agent.file);
 		holders.push(holder);
 		agents.setBusyTimeout(agent.db, 10);
 		const work = vi.fn();
+		const started = performance.now();
 		await expect(transactionWhenReady(agent, work)).rejects.toSatisfy(isBusy);
+		expect(performance.now() - started).toBeGreaterThanOrEqual(PATIENT_BUSY_MS);
 		expect(work).not.toHaveBeenCalled();
 		expect(busyTimeout(agent.db)).toBe(10);
-	});
+	}, 20_000);
 
 	it("handles a refused async callback rejection without committing its changes", async () => {
 		const committed = vi.fn();

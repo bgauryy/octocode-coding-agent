@@ -8,6 +8,7 @@ import { Delivery } from "../delivery.ts";
 import { HeldLeases } from "../held.ts";
 import { modelRoute } from "../identity.ts";
 import { Mail } from "../mail.ts";
+import { pathsBeyondBrief } from "../tools/beyond-brief.ts";
 import { RunAudit } from "../run-audit.ts";
 import { Relays } from "../relay.ts";
 import { Activity, HEARTBEAT_MS } from "./activity.ts";
@@ -220,6 +221,11 @@ export abstract class TeamState {
 			collaborating: () => this.me !== undefined || this.held.any,
 			peerLeases: () => this.peers.get(),
 		};
+	}
+
+	/** Of `paths`, those outside the paths a parent reserved for this subagent; none for any other session. */
+	beyondBrief(paths: readonly string[]): string[] {
+		return pathsBeyondBrief(this.env, this.reservationHost().cwd(), paths);
 	}
 
 	/** A subagent (no person to talk to, whatever its mode): once its run is over it gets no further turn. */

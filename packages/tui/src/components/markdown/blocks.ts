@@ -1,8 +1,7 @@
 import type { Token, Tokens } from "marked";
 import { renderLatex } from "../../latex.ts";
 import { sliceByColumn } from "../../utils/columns.ts";
-import { wrapTextWithAnsi } from "../../utils/wrap.ts";
-import { visibleWidth } from "../../utils/width.ts";
+import { wrapTextWithAnsi, visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 import { ALERT_LABELS, parseAlert } from "./alert.ts";
 import { renderInlineTokens } from "./inline.ts";
 import type { LatexToken } from "./parser.ts";

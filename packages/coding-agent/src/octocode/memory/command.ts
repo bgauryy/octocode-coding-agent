@@ -5,6 +5,7 @@ import { confirmAction, drawsPages, successNotice } from "../shared/page.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { dismissReviews, pendingReviews } from "./db-pass/review-queue.ts";
 import type { DbPassOutcome } from "./db-pass/pass.ts";
+import { neverInjected, unusedNotes } from "./db-pass/select.ts";
 import { type MemoryFileSync, syncDeletedMemory, syncSavedMemory } from "./file/sync.ts";
 import { embeddingsCommand } from "./embeddings-command.ts";
 import { lastInjection, lastInjectionIds } from "./inject.ts";
@@ -194,14 +195,20 @@ async function run(args: string, ctx: CommandContext, store: MemoryStore, deps: 
 	}
 	if (verb === "" || verb === "list")
 		return browse(ctx, store, store.list("all", LIST_LIMIT), `Memories (recall ${autoStatus(deps)})`, deps);
-	return say(ctx, "Usage: /memory [search <q>|add|auto|last|review [days]|embeddings]", "warning");
+	return say(ctx, "Usage: /memory [search <q>|add|auto|last|review [days|--dry-run]|embeddings]", "warning");
 }
 
 /**
- * `/memory review [days|dismiss]`: memories never injected, or not updated in `days` (default 30), oldest first. The TUI opens
+ * `/memory review [days|dismiss|--dry-run]`: memories never injected, or not updated in `days` (default 30), oldest first. The TUI opens
  * them in the browser, whose Edit and Delete act on one; headless, each line says why it is listed.
  */
-async function review(ctx: CommandContext, store: MemoryStore, rest: string, deps: MemoryCommandDeps): Promise<void> {
+async function review(ctx: CommandContext, store: MemoryStore, args: string, deps: MemoryCommandDeps): Promise<void> {
+	const dryRun = args.split(/\s+/).includes("--dry-run");
+	const rest = args
+		.split(/\s+/)
+		.filter((word) => word && word !== "--dry-run")
+		.join(" ");
+	if (dryRun) return reviewDryRun(ctx, store);
 	if (rest === "dismiss") {
 		dismissReviews(store);
 		return say(ctx, "Queued consolidation proposals dismissed.", "info");
@@ -234,6 +241,33 @@ async function review(ctx: CommandContext, store: MemoryStore, rest: string, dep
 			`${title}:`,
 			...due.map((memory) => `  ${memoryLine(memory, 80)} (${why(memory)})`),
 			"Edit or delete one in the TUI: /memory, then pick it.",
+		].join("\n"),
+		"info",
+	);
+}
+
+/**
+ * `/memory review --dry-run`: what consolidation would archive as unused, and which notes were never injected after 14
+ * days (candidates for a person to review). Nothing is changed and no model is called.
+ */
+function reviewDryRun(ctx: CommandContext, store: MemoryStore): void {
+	const now = Date.now();
+	const unused = unusedNotes(store, now);
+	const unusedIds = new Set(unused.map((memory) => memory.id));
+	const never = neverInjected(store, now).filter((memory) => !unusedIds.has(memory.id));
+	if (unused.length + never.length === 0)
+		return say(ctx, "Dry run: no memory would be archived. Nothing was changed.", "info");
+	const lines = (memories: Memory[]) =>
+		memories.map((memory) => `  ${memoryLine(memory, 80)} (updated ${memoryAge(memory, now)} ago)`);
+	say(
+		ctx,
+		[
+			"Dry run (nothing was changed):",
+			...(unused.length > 0 ? ["Consolidation would archive these unused agent notes:", ...lines(unused)] : []),
+			...(never.length > 0
+				? ["Never injected after 14 days (archive candidates; review them yourself):", ...lines(never)]
+				: []),
+			"Run /memory review to consolidate; the model's own merge proposals are not previewed.",
 		].join("\n"),
 		"info",
 	);

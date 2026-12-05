@@ -1,6 +1,6 @@
 import type { Usage } from "@octocodeai/octocode-ai";
 import { NEEDS_APPROVAL } from "../permission/ask/text.ts";
-import { isRecord } from "@octocodeai/octocode-contracts/guards";
+import { asRecord, isRecord } from "@octocodeai/octocode-contracts/guards";
 import { AUDIT_NOTIFY_PREFIX } from "../permission/audit.ts";
 import { EXPOSURE_NOTIFY_PREFIX } from "../permission/provenance/exposure.ts";
 import { redactSecrets, visibleControls } from "@octocodeai/octocode-common/sanitize";
@@ -18,6 +18,7 @@ import { MODEL_EVENTS } from "./liveness.ts";
 import { type ChildNotices, NoticeLog, NOTICES_INLINE, NOTICES_INLINE_CHARS } from "./notices.ts";
 import { fallbackSwitch, ranModel, type RanModel, type UsageLimitRecord, usageLimitRecord } from "./event-ran.ts";
 import type { FallbackSwitch } from "../../core/agent-session/fallback-switch.ts";
+import { isChangeTool } from "../../core/tools/tool-names.ts";
 
 export type { Compactions };
 
@@ -242,11 +243,10 @@ function noteVerification(
 	event: Record<string, unknown>,
 	progress: (update: { editedAfterVerify: boolean }) => void,
 ): void {
-	// A `file` batch in which a query failed is an error result that still applied the others.
-	const applied =
-		event.toolName === "file" && isRecord(event.result) && appliedFileOutcomes(event.result.details).length > 0;
+	// A `file` or `edit` batch in which a query failed is an error result that still applied the others.
+	const applied = isChangeTool(event.toolName) && appliedFileOutcomes(asRecord(event.result).details).length > 0;
 	if (event.isError === true && !applied) return;
-	if (event.toolName === "file") {
+	if (isChangeTool(event.toolName)) {
 		if (state.verification !== "current") return;
 		state.verification = "stale";
 		progress({ editedAfterVerify: true });

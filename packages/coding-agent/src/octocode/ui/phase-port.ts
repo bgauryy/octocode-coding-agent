@@ -2,14 +2,19 @@ import type { ApplicationEvent, ApplicationPhase } from "@octocodeai/octocode-co
 import { redactSecrets } from "@octocodeai/octocode-common/sanitize";
 import { getApplicationPortForSession, onApplicationPortOpened } from "../../core/application/index.ts";
 import type { FeatureSetup } from "../../core/features/index.ts";
-import { isTerminalPhase, type SessionPhase, type SessionPhaseStore } from "../shared/session-phase.ts";
+import { isTerminalPhase, phaseWords, type SessionPhase, type SessionPhaseStore } from "../shared/session-phase.ts";
 import { clipText } from "../shared/util.ts";
 
 const clip = (value: string, max: number) => clipText(redactSecrets(value), max);
 const refs = (items: readonly string[]) => items.slice(0, 50).map((item) => clip(item, 64));
 
-/** The phase as the application protocol carries it: every string redacted and bounded. */
+/** The phase as the application protocol carries it: every string redacted and bounded, with the words a line shows. */
 export function applicationPhaseOf(phase: SessionPhase): ApplicationPhase {
+	const words = phaseWords(phase);
+	return { ...phaseShape(phase), ...(words ? { words: clip(words, 400) } : {}) };
+}
+
+function phaseShape(phase: SessionPhase): ApplicationPhase {
 	switch (phase.state) {
 		case "blocked":
 			return { state: "blocked", title: clip(phase.title, 200) };

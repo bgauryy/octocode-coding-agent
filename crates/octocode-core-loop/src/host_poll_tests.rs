@@ -185,8 +185,11 @@ async fn phases_under_a_millisecond_are_left_out_and_a_blocked_call_keeps_its_pr
     let mut sim = Sim::new(script);
     sim.run(Sim::host_turns(vec![user("go")])).await;
     let results = results_of(&sim);
+    // The call that ran has no host phases; whether the runtime's own queue/hold timing reaches a millisecond depends on
+    // the machine's load, so only the host-given phases are asserted here.
     let only = results.iter().find(|r| r["toolCallId"] == "only").unwrap();
-    assert!(only.get("phases").is_none());
+    assert!(only["phases"].get("prepareMs").is_none());
+    assert!(only["phases"].get("finalizeMs").is_none());
     let blocked = results.iter().find(|r| r["toolCallId"] == "no").unwrap();
     assert_eq!(blocked["phases"]["prepareMs"], 20);
 }

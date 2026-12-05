@@ -8,7 +8,8 @@ import { stripAnsi } from "../../src/utils/ansi.ts";
 import { stripRowMarks } from "@octocodeai/octocode-tui";
 import { Checkpoints } from "../../src/octocode/files/checkpoint.ts";
 import { contextReads, seenFiles } from "../../src/octocode/files/reads.ts";
-import { diffStats, querySize } from "../../src/octocode/files/outcome.ts";
+import { querySize } from "../../src/octocode/files/outcome.ts";
+import { diffStats } from "../../src/octocode/shared/file-outcomes.ts";
 import { registerFileTool } from "../../src/octocode/native/tools/file/tool.ts";
 import { validateFileInput } from "../../src/octocode/tool-input/file-input.ts";
 import { BASH_READER, FileGuard, mcpReader, returnedContent } from "../../src/octocode/files/tool/guard.ts";
@@ -20,7 +21,7 @@ import { readPaths, resolveToolPath } from "../../src/octocode/shared/home.ts";
 import { capChars } from "../../src/octocode/shared/util.ts";
 import { fakeCtx, fakePermission, theme, asSetup } from "./fake-host.ts";
 import { RESEARCH, useResearchRoles } from "./fake-research-roles.ts";
-import { tmp } from "./helpers.ts";
+import { captureChangeTool, tmp } from "./helpers.ts";
 
 useResearchRoles();
 /** A guard whose refusals name the fake research server's reader, as a session with it connected does. */
@@ -29,7 +30,7 @@ const researchGuard = () => Object.assign(new FileGuard(), { reader: mcpReader(R
 describe("file input shape", () => {
 	it("teaches the queries and patch forms when a call has neither, or both", () => {
 		const taught =
-			/file takes either queries \(an array, one object per change: \{type, path, edits\|content\}\) or patch .*not both\. (Send one\.|This call had neither\.) .*Corrected call:/s;
+			/file takes either queries \(an array, one object per change: \{type, path, content\}\) or patch .*not both\. (Send one\.|This call had neither\.) .*Corrected call:/s;
 		// The flat form a small model tries first: one change's fields at the top level.
 		expect(() => validateFileInput({ type: "write", path: "a.txt", content: "x", reason: "r" })).toThrow(taught);
 		expect(() => validateFileInput({ patch: "*** Begin Patch\n*** End Patch", queries: [] })).toThrow(taught);
@@ -60,7 +61,7 @@ describe("file tool one-of input", () => {
 		registerFileTool(
 			asSetup({
 				registerTool: (t: typeof tool) => {
-					tool = t;
+					tool = captureChangeTool(tool, t);
 					return tool;
 				},
 				on: () => undefined,
@@ -420,7 +421,7 @@ describe("file tool", () => {
 		registerFileTool(
 			asSetup({
 				registerTool: (t: typeof tool) => {
-					tool = t;
+					tool = captureChangeTool(tool, t);
 					return tool;
 				},
 				on: () => undefined,
@@ -460,7 +461,7 @@ describe("file tool", () => {
 		registerFileTool(
 			asSetup({
 				registerTool: (t: typeof tool) => {
-					tool = t;
+					tool = captureChangeTool(tool, t);
 					return tool;
 				},
 				on: () => undefined,
@@ -495,7 +496,7 @@ describe("file tool", () => {
 		registerFileTool(
 			asSetup({
 				registerTool: (t: typeof tool) => {
-					tool = t;
+					tool = captureChangeTool(tool, t);
 					return tool;
 				},
 				on: () => undefined,
@@ -547,7 +548,7 @@ describe("file tool", () => {
 		registerFileTool(
 			asSetup({
 				registerTool: (t: typeof tool) => {
-					tool = t;
+					tool = captureChangeTool(tool, t);
 					return tool;
 				},
 				on: () => undefined,
@@ -593,7 +594,7 @@ describe("file tool", () => {
 		registerFileTool(
 			asSetup({
 				registerTool: (t: typeof tool) => {
-					tool = t;
+					tool = captureChangeTool(tool, t);
 					return tool;
 				},
 				on: () => undefined,
@@ -633,7 +634,7 @@ describe("file tool", () => {
 			registerFileTool(
 				asSetup({
 					registerTool: (t: typeof tool) => {
-						tool = t;
+						tool = captureChangeTool(tool, t);
 						return tool;
 					},
 					on: () => undefined,
@@ -725,7 +726,7 @@ describe("file tool", () => {
 		registerFileTool(
 			asSetup({
 				registerTool: (t: typeof tool) => {
-					tool = t;
+					tool = captureChangeTool(tool, t);
 					return tool;
 				},
 				on: (name: string, handler: never) => handlers.set(name, handler),
@@ -886,7 +887,7 @@ describe("file tool", () => {
 			registerFileTool(
 				asSetup({
 					registerTool: (t: typeof tool) => {
-						tool = t;
+						tool = captureChangeTool(tool, t);
 						return tool;
 					},
 					on: (name: string, handler: never) => handlers.set(name, handler),
@@ -1007,7 +1008,7 @@ describe("file tool", () => {
 			registerFileTool(
 				asSetup({
 					registerTool: (t: typeof tool) => {
-						tool = t;
+						tool = captureChangeTool(tool, t);
 						return tool;
 					},
 					on: () => undefined,
@@ -1253,7 +1254,7 @@ describe("file tool", () => {
 			registerFileTool(
 				asSetup({
 					registerTool: (t: typeof tool) => {
-						tool = t;
+						tool = captureChangeTool(tool, t);
 						return tool;
 					},
 					on: (name: string, handler: never) => handlers.set(name, handler),
@@ -1318,7 +1319,7 @@ describe("file tool", () => {
 		registerFileTool(
 			asSetup({
 				registerTool: (t: typeof tool) => {
-					tool = t;
+					tool = captureChangeTool(tool, t);
 					return tool;
 				},
 				on: () => undefined,
@@ -1382,7 +1383,7 @@ describe("file tool", () => {
 		registerFileTool(
 			asSetup({
 				registerTool: (t: typeof tool) => {
-					tool = t;
+					tool = captureChangeTool(tool, t);
 					return tool;
 				},
 				on: () => undefined,

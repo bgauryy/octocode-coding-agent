@@ -7,8 +7,12 @@
  */
 
 import { stripTerminalSequences } from "../utils/ansi-codes.ts";
-import { continuesPreviousRow, isFoldRow } from "../utils/row-marks.ts";
-import { getGraphemeSegmenter, visibleWidth } from "../utils/width.ts";
+import {
+	continuesPreviousRow,
+	isFoldRow,
+	getGraphemeSegmenter,
+	visibleWidth,
+} from "@octocodeai/octocode-common/terminal-width";
 
 const segmenter = getGraphemeSegmenter();
 const PRINTABLE_ASCII = /^[\x20-\x7e]*$/;

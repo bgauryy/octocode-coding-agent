@@ -28,6 +28,8 @@ import {
 	closeField,
 	completionField,
 	undeclaredEntityFields,
+	backlogReadFields,
+	backlogVersionField,
 } from "../../../backlog/tool-schema.ts";
 import { checkMerged } from "../../../backlog/merge-gate.ts";
 import { oneWrite, rehearse } from "../../../backlog/tool-support.ts";
@@ -36,9 +38,6 @@ import { signatureRates } from "./signature-rates.ts";
 
 const OPS = ["get", "claim", "note", "done", "close", "step"] as const;
 type Op = (typeof OPS)[number];
-/** The operations `backlog` had before planning moved to `backlogPlan`: still validated, so the refusal names where each went. */
-const MOVED_OPS = ["list", "add", "update"] as const;
-
 /** The fields each operation takes besides `op`; a `get` also takes the paging fields its Next line prints. */
 const OP_FIELDS: Record<Op, readonly string[]> = {
 	get: ["id", "ids", "limit", "offset", "changes"],
@@ -72,7 +71,7 @@ interface EntryRun {
 }
 
 interface Params {
-	op: Op | (typeof MOVED_OPS)[number];
+	op: Op;
 	id?: string;
 	ids?: string[];
 	note?: string;
@@ -99,26 +98,6 @@ function progressTo(onUpdate: Parameters<ToolDefinition["execute"]>[3]): ((text:
 	return onUpdate && ((text) => onUpdate({ content: [{ type: "text", text }], details: {} }));
 }
 
-/** Where a call in the tool's old shape (`op` list, add or update) goes now, in one sentence. */
-function movedCall(args: Params): string | undefined {
-	if (args.op === "list") return 'backlog no longer lists items: call backlogPlan with op "list".';
-	if (args.op === "add") return 'backlog no longer adds items: call backlogPlan with op "add".';
-	if (args.op !== "update") return undefined;
-	const op =
-		args.close !== undefined
-			? "close"
-			: args.state === "done" || args.completion !== undefined
-				? "done"
-				: args.state === "ongoing"
-					? "claim"
-					: args.state === undefined && args.note !== undefined
-						? "note"
-						: undefined;
-	return op
-		? `backlog has no op "update": use op "${op}".`
-		: 'backlog has no op "update": call backlogPlan with op "edit".';
-}
-
 /** `backlog`: the operations every task runs on the item it works on. Planning and triage are `backlogPlan`'s (`plan-tool.ts`). */
 export function registerBacklogTool(
 	api: FeatureSetup,
@@ -142,6 +121,8 @@ export function registerBacklogTool(
 			goal: Type.Optional(Type.String({ description: "claim: checkable" })),
 			completion: completionField("done: the result"),
 			close: Type.Optional(closeField),
+			...backlogReadFields,
+			version: backlogVersionField,
 			items: Type.Optional(
 				// Entries are checked by `accepted` below, so the declared schema stays short.
 				Type.Unsafe<Record<string, unknown>[]>({
@@ -153,17 +134,11 @@ export function registerBacklogTool(
 		},
 		{ additionalProperties: false },
 	);
-	// What a call may carry: the declared fields, a get's paging, and anything a call in the old shape sends, which
-	// `movedCall` answers with the tool and op to use instead of a schema error.
+	// What a call may carry: the declared fields, a `get`'s `ids`, and the stored forms of an entry.
 	const accepted = Type.Object(
 		{
 			...parameters.properties,
-			op: StringEnum([...OPS, ...MOVED_OPS]),
 			ids: Type.Optional(Type.Array(Type.String())),
-			limit: Type.Optional(Type.Integer()),
-			offset: Type.Optional(Type.Integer()),
-			changes: Type.Optional(Type.Boolean()),
-			version: undeclaredEntityFields.version,
 			completion: undeclaredEntityFields.completion,
 			// Each entry is typed as a single write; `batchUpdate` names an entry's fields its op does not take.
 			items: Type.Optional(Type.Array(Type.Object(entryFields(parameters.properties)), { minItems: 1 })),
@@ -188,9 +163,7 @@ export function registerBacklogTool(
 				signal?.throwIfAborted();
 				// `reason` is every native call's purpose (`shared/reason.ts`), never the item's why.
 				const { reason: _reason, ...args } = parseJsonStrings(params as Params & { reason?: string });
-				const moved = movedCall(args);
-				if (moved) throw new Error(moved);
-				const op = args.op as Op;
+				const op = args.op;
 				const given = Object.keys(args).filter((key) => key !== "op" && args[key as keyof Params] !== undefined);
 				const unknown = given.filter((key) => !Object.hasOwn(accepted.properties, key));
 				if (unknown.length)

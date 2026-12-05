@@ -5,7 +5,7 @@ import type { Memory } from "../record.ts";
 import type { MemoryStore } from "../store.ts";
 import type { DbOp } from "./ops.ts";
 import { type QueuedChange, queueReviews } from "./review-queue.ts";
-import { DECAY_DAYS, mayChange } from "./select.ts";
+import { mayChange } from "./select.ts";
 
 /** The author a pass's own notes carry: below a user in every ranking, like a reflection. */
 const AUTHOR = "reflection";
@@ -110,13 +110,33 @@ export function applyDbOps(store: MemoryStore, ops: readonly DbOp[], now = Date.
 						result.applied.push(`promoted ${memoryLabel(op.id)}`);
 					}
 					break;
-				case "decay": {
+				case "split": {
 					const note = live([op.id]);
-					if (!note) result.skipped.push(`decay ${memoryLabel(op.id)}: the note is gone`);
-					else if (protectedWhy(note)) hold(`archive ${memoryLabel(op.id)} (unused)`, protectedWhy(note)!, [op.id]);
+					if (!note) result.skipped.push(`split ${memoryLabel(op.id)}: the note is gone`);
+					else if (protectedWhy(note) || note[0].author === "user")
+						hold(
+							`split ${memoryLabel(op.id)} into ${op.parts.length} notes`,
+							protectedWhy(note) ?? `${memoryLabel(op.id)} is user-written`,
+							[op.id],
+						);
 					else {
-						store.retire(op.id, `unused for ${DECAY_DAYS}+ days`, now);
-						result.applied.push(`archived ${memoryLabel(op.id)} (unused)`);
+						const parts = op.parts.map((part) =>
+							store.addMerged(
+								{
+									scope: note[0].scope,
+									kind: part.kind ?? note[0].kind,
+									title: part.title,
+									body: part.body,
+									keywords: cleanKeywords(part.keywords),
+									author: AUTHOR,
+								},
+								now,
+							),
+						);
+						store.retire(op.id, `split into ${parts.map((part) => memoryLabel(part.id)).join(", ")}`, now);
+						result.applied.push(
+							`split ${memoryLabel(op.id)} into ${parts.map((part) => memoryLabel(part.id)).join(", ")}`,
+						);
 					}
 					break;
 				}

@@ -74,9 +74,10 @@ describe("reservation gate: a wrapper line with no resolvable command", () => {
 		const reader = await peer.gate('for id in $(ls); do sort "$id" x; done');
 		expect(reader?.reason).toContain('(`sort`). Why: `sort` is given `"$id"`');
 		expect(reader?.reason).not.toContain("inline code");
-		// Arithmetic on a value the line does not show is refused (bash evaluates it as an expression that can run a command);
-		// it is not called inline code.
-		const unknown = await peer.gate("echo $(( $(cat n)-S ))");
+		// Arithmetic on a value the line does not show is the permission policy's to judge; the gate holds it back only when
+		// the line names a reserved path, and names the arithmetic, not inline code.
+		expect(await peer.gate("echo $(( $(cat n)-S ))")).toBeUndefined();
+		const unknown = await peer.gate("echo $(( $(cat n)-S )); wc -l src/a.ts");
 		expect(unknown).toMatchObject({ block: true });
 		expect(unknown?.reason).toContain("names a variable whose value the line does not show");
 		expect(unknown?.reason).not.toContain("inline code");

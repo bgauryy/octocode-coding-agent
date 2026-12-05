@@ -28,7 +28,6 @@ const TERMINAL_ROW_CUSTOM_TYPES: readonly string[] = [
 	"octocode-backlog-line",
 	"octocode-notice-line",
 	"octocode-memory-pass",
-	"octocode-compaction-note",
 ];
 
 const field = (data: unknown, name: string): unknown =>

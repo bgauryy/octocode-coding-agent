@@ -133,7 +133,7 @@ export function registerTurnLine(api: FeatureSetup): void {
 		if (end.workedMs + end.waitedMs < MIN_TURN_MS && tools === 0 && dropped === 0) return;
 		const open =
 			end.phase.state === "stopped" ? end.phase.open : end.phase.state === "failed" ? (end.phase.open ?? []) : [];
-		api.session.appendEntry(TURN_LINE_TYPE, {
+		const totals = {
 			ms: end.workedMs,
 			...(end.waitedMs >= MIN_WAITED_MS ? { waitedMs: end.waitedMs } : {}),
 			...(open.length ? { open } : {}),
@@ -143,7 +143,9 @@ export function registerTurnLine(api: FeatureSetup): void {
 			...(cost > 0 ? { cost } : {}),
 			...(unpriced ? { unpriced } : {}),
 			...(cache ? { cache } : {}),
-		});
+		};
+		// The line is composed here once; a client that cannot import this module (the terminal UI) draws `text`.
+		api.session.appendEntry(TURN_LINE_TYPE, { ...totals, text: turnLineText(totals) });
 		gate.ackDropped(dropped);
 	});
 }

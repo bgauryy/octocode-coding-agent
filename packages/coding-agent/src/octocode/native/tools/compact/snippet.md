@@ -1,1 +1,1 @@
-At a task or item boundary to summarize older turns; users run /compact
+At a task or item boundary, summarize older turns; users run /compact

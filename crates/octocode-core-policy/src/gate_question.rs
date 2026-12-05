@@ -16,7 +16,7 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 /// The tools whose `command` the shell guards read (`permission/shell.ts` `SHELL_TOOLS`).
-fn is_shell_tool(tool: &str) -> bool {
+pub(crate) fn is_shell_tool(tool: &str) -> bool {
     matches!(tool, "bash" | "powershell")
 }
 
@@ -200,10 +200,10 @@ fn plan_tool(tool: &str, input: &Value, facts: &PlanToolFacts) -> Result<GateAns
     blocked()
 }
 
-/// A shell command under a permission mode (`permission/shell/write-targets.ts`, `file-access.ts`, `gate/classify.ts`):
-/// refused when it writes Octocode's state or a curated memory file, in every mode; otherwise the answer says what the
-/// command is (its action class and whether it is destructive), which classes its write targets add and whether a target
-/// the check cannot place forces an ask, and `ask` when the mode asks about all that and no grant covers it.
+/// A shell command under a permission mode (`shell/modes.rs`): refused when it writes Octocode's state or a curated memory
+/// file, in every mode; otherwise the answer says what the command is (its action class and whether it is destructive),
+/// which classes its places and the source policy's add, which of them ask in the mode, whether a target the check cannot
+/// place forces an ask, and `ask` when the mode asks about all that and no grant covers it.
 fn shell_mode(tool: &str, input: &Value, facts: &ShellModeFacts) -> Result<GateAnswer, String> {
     if !is_shell_tool(tool) {
         return Err(format!("shell-mode decides a shell tool, not `{tool}`"));
@@ -290,6 +290,12 @@ pub fn decide(question_json: &str) -> Result<String, String> {
         GateQuestion::PlanTool { tool, input, facts } => plan_tool(&tool, &input, &facts)?,
         GateQuestion::ShellMode { tool, input, facts } => shell_mode(&tool, &input, &facts)?,
         GateQuestion::RoleShell { tool, input, facts } => role_shell(&tool, &input, &facts)?,
+        GateQuestion::CredentialRead { tool, input, facts } => {
+            crate::credential::credential_read(&tool, &input, &facts)
+        }
+        GateQuestion::McpCall { tool, input, facts } => {
+            crate::mcp_call::mcp_call(&tool, &input, &facts)
+        }
     };
     serde_json::to_string(&answer).map_err(|error| error.to_string())
 }

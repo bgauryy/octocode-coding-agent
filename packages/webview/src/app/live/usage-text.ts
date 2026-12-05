@@ -31,7 +31,7 @@ export function sigmaTitle(usage: ApplicationUsage): string {
 }
 
 /** A token count as the footer writes it: `950`, `1.2k`, `115k`, `1M`. */
-function windowTokens(count: number): string {
+export function windowTokens(count: number): string {
 	const short = (value: number, unit: string) =>
 		value < 100 ? `${value.toFixed(1).replace(/\.0$/, "")}${unit}` : `${Math.round(value)}${unit}`;
 	if (count < 1_000) return String(count);
@@ -41,13 +41,13 @@ function windowTokens(count: number): string {
 /**
  * How full the context window is, as the footer's gauge reads it: `Context 41% of 115k` (`<1%` for use that rounds to
  * zero), warning from half the window, danger past 80 % of where Octocode compacts (80 % of the window without it).
- * Undefined when the host does not know.
+ * A known capacity can be displayed before the host has a usage measurement.
  */
 export function contextText(usage?: ApplicationUsage): { text: string; tone?: "warning" | "danger" } | undefined {
 	const percent = usage?.contextPercent;
-	if (percent === undefined) return undefined;
-	const shown = Math.round(percent);
 	const window = usage?.contextWindow;
+	if (percent === undefined) return window ? { text: `Context window ${windowTokens(window)} tokens` } : undefined;
+	const shown = Math.round(percent);
 	const alarm = window && usage.compactAt ? ((usage.compactAt * 0.8) / window) * 100 : 80;
 	return {
 		text: `Context ${percent > 0 && shown === 0 ? "<1" : shown}%${window ? ` of ${windowTokens(window)}` : ""}`,

@@ -12,7 +12,7 @@ import { dropCandidates, listCandidates, pendingCandidates, queueCandidates } fr
 import { isQuarantined } from "./candidate-tags.ts";
 import type { MemoryOp } from "./consolidate.ts";
 import { fixItemOf } from "./defects.ts";
-import { acceptedToolField } from "./stale.ts";
+import { acceptedToolField, unconfirmedFor } from "./stale.ts";
 import { MEMORY_LINE_MAX_CHARS, memoryLineKey } from "./format.ts";
 import { claimConsolidationWhenReady, type ConsolidationClaim } from "./lease.ts";
 import {
@@ -81,6 +81,7 @@ function codeOps(
 	file: PassFile,
 	candidates: readonly Memory[],
 	sensors: Pick<ConsolidationDeps, "repeats" | "fixed" | "toolFields">,
+	now: number,
 ): MemoryOp[] {
 	const { repeats } = sensors;
 	const ops: MemoryOp[] = [];
@@ -103,6 +104,8 @@ function codeOps(
 		if (gone) ops.push({ op: "flag", target: line.text, reason: `names ${gone}, which no longer exists` });
 		const accepted = acceptedToolField(line.text, tools);
 		if (accepted) ops.push({ op: "flag", target: line.text, reason: `${accepted} now` });
+		const unconfirmed = unconfirmedFor(line.date, now);
+		if (unconfirmed) ops.push({ op: "flag", target: line.text, reason: unconfirmed });
 		// A candidate that says the same as a line confirms it: the date moves on, the higher source stays.
 		if (restated.has(memoryLineKey(line.text)))
 			ops.push({ op: "add", section: line.section, text: line.text, source: "agent" });
@@ -205,7 +208,7 @@ export async function consolidateDue(
 		const quarantined = all.filter(isQuarantined).map((memory) => memory.title);
 		const outcomes: PassFileOutcome[] = [];
 		for (const file of files) {
-			const ops = [...codeOps(file, pending, deps), ...(modelOps.get(file.ref.scope) ?? [])];
+			const ops = [...codeOps(file, pending, deps, now), ...(modelOps.get(file.ref.scope) ?? [])];
 			if (ops.length === 0) continue;
 			const { outcome, held } = await applyPassOps(
 				{ store: deps.store, repeats: deps.repeats, env: deps.env, now },

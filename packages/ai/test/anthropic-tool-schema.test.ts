@@ -134,7 +134,8 @@ describe("Anthropic non-strict tool conversion", () => {
 			{ name: "one", description: "One", parameters: legacy },
 			{ name: "two", description: "Two", parameters: plain },
 		] as Tool[]);
-		expect(withDefinitions.input_schema).toMatchObject({ definitions: legacy.definitions, required: [] });
-		expect(without.input_schema).toEqual({ type: "object", properties: plain.properties, required: [] });
+		expect(withDefinitions.input_schema).toMatchObject({ definitions: legacy.definitions });
+		expect(withDefinitions.input_schema).not.toHaveProperty("required");
+		expect(without.input_schema).toEqual({ type: "object", properties: plain.properties });
 	});
 });

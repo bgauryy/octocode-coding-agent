@@ -10,8 +10,9 @@ import { tmp } from "./helpers.ts";
 
 /**
  * A write path spelled with a variable is checked on its expansion when the line fixes it (an assignment or loop word in
- * the same line, `$HOME`, `~`): outside every reservation the command runs. A path the line cannot fix (an unset
- * variable, a substitution, a glob) stays refused, and so does an expansion into a reserved path.
+ * the same line, `$HOME`, `~`): outside every reservation the command runs. A word the line cannot fix (an unset
+ * variable, a substitution, a glob) is judged by the paths the line names: it runs while it names no reserved path. An
+ * expansion into a reserved path is refused, and so is a setting that swaps the program (`HOME=-o`).
  */
 const ALLOWED = [
 	"for c in a b; do rg x . > .octocode/agent/tmp/test-$c.log; done",
@@ -22,13 +23,15 @@ const ALLOWED = [
 	'D=docs; for f in a b; do cat "$D/$f.md" > "$D/$f.out"; done',
 	"rg x $HOME/notes",
 	"rg x ~/notes",
+	"sort -- $UNSET list",
 ];
+/** A word the gate cannot expand that may become a reader's writing option (`sort -o`) names no path: refused whatever it names. */
 const KEPT: Array<[string, string]> = [
+	["HOME=-o; sort $HOME list", "HOME"],
 	["sort $UNSET list", "$UNSET"],
 	["for f in $(ls); do sort $f list > out.txt; done", "$f"],
 	["for f in *.md; do sort $f list > out.txt; done", "$f"],
 	["for c in a b; do rg x $c.md; c=-o; sort $c list; done", "$c"],
-	["HOME=-o; sort $HOME list", "HOME"],
 ];
 const RESERVED = [
 	"for c in a b; do rg x . > src/$c.ts; done",
@@ -36,6 +39,9 @@ const RESERVED = [
 	"for c in a b; do sed -i s/x/y/ src/$c.ts; done",
 	"D=src; touch $D/a.ts",
 	"F=--output=src/a.ts; git log $F",
+	"sort $UNSET src/a.ts",
+	"for f in *.md; do sort $f src/a.ts > out.txt; done",
+	"for c in a b; do c=-o; sort $c src/a.ts list; done",
 ];
 
 beforeAll(() => shellParserReady());

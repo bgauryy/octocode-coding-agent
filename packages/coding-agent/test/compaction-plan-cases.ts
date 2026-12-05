@@ -1,11 +1,13 @@
 /**
- * Case matrices of the context decisions (`context-room`, `compaction-trigger`, `compaction-cut`):
+ * Case matrices of the context decisions (`context-room`, `compaction-trigger` with and without pacing, `compaction-cut`):
  * `compaction-plan-fixtures.test.ts` turns each into facts and pins the plan the Rust decision returns.
  * The cut cases are seeded random sessions: every entry kind, omitted and replaced messages, context edits that
  * replace or omit, compactions, and budgets from nothing to more than the session holds.
  */
 import type { AgentMessage } from "@octocodeai/octocode-agent-core";
+import type { CompactionPacingFacts } from "@octocodeai/octocode-ai";
 import type { ProjectedSessionEntry, SessionEntry } from "../src/core/session-manager.ts";
+import { type PacingEvent, type PacingState, pacingFacts } from "../src/octocode/compaction/pacing-state.ts";
 
 const REPLY_ROOM_TOKENS = 8192 + 4096;
 
@@ -65,6 +67,66 @@ export function compactionTriggerCases(): TriggerCase[] {
 								});
 							}
 	return cases;
+}
+
+export interface PacingCase {
+	name: string;
+	state: PacingState;
+	event?: PacingEvent;
+	measure: { contextWindow: number; reserveTokens: number; triggerTokens?: number; contextTokens?: number };
+}
+
+const PACING_EVENTS: (PacingEvent | undefined)[] = [
+	undefined,
+	{ kind: "compacted", manual: false, item: false },
+	{ kind: "compacted", manual: true, item: false },
+	{ kind: "compacted", manual: false, item: true },
+	{ kind: "compacted", manual: true, item: true },
+	{ kind: "recovery-measured", automatic: true },
+	{ kind: "recovery-measured", automatic: false },
+];
+
+/** Measurements around the recovery band: 0.8 of a 180 000 threshold (200 000 window) is 144 000, of 50 000 is 40 000. */
+const PACING_MEASURES: PacingCase["measure"][] = [
+	{ contextWindow: 0, reserveTokens: 16_384, contextTokens: 1_000 },
+	{ contextWindow: 200_000, reserveTokens: 16_384 },
+	{ contextWindow: 200_000, reserveTokens: 16_384, contextTokens: 144_000 },
+	{ contextWindow: 200_000, reserveTokens: 16_384, contextTokens: 144_001 },
+	{ contextWindow: 200_000, reserveTokens: 16_384, triggerTokens: 50_000, contextTokens: 40_000 },
+	{ contextWindow: 200_000, reserveTokens: 16_384, triggerTokens: 50_000, contextTokens: 40_001 },
+];
+
+/** Every pacing state the breaker can reach (turns since the last compaction, refill streak, poor recovery) x event x measurement. */
+export function compactionPacingCases(): PacingCase[] {
+	const states: PacingState[] = [{ streak: 0, poorRecovery: false }];
+	for (const turnsSinceCompaction of [0, 1, 2, 3, 4, 6])
+		for (const streak of [0, 1, 2, 3, 4])
+			for (const poorRecovery of [false, true]) states.push({ turnsSinceCompaction, streak, poorRecovery });
+	const cases: PacingCase[] = [];
+	for (const state of states)
+		for (const event of PACING_EVENTS)
+			for (const measure of PACING_MEASURES)
+				cases.push({
+					name: `pacing since=${state.turnsSinceCompaction} streak=${state.streak} poor=${state.poorRecovery} event=${event ? JSON.stringify(event) : "none"} window=${measure.contextWindow} trigger=${measure.triggerTokens} tokens=${measure.contextTokens}`,
+					state,
+					...(event === undefined ? {} : { event }),
+					measure,
+				});
+	return cases;
+}
+
+/** The trigger facts a pacing case sends (`compactionTrigger` with the pacing facts of `pacing-state.ts`). */
+export function pacingTriggerFacts(c: PacingCase): TriggerCase["facts"] & { pacing: CompactionPacingFacts } {
+	const { contextWindow, reserveTokens, triggerTokens, contextTokens } = c.measure;
+	return {
+		enabled: true,
+		contextWindow,
+		reserveTokens,
+		...(triggerTokens === undefined ? {} : { triggerTokens }),
+		replyRoomTokens: REPLY_ROOM_TOKENS,
+		contextTokens: contextTokens ?? 0,
+		pacing: pacingFacts(c.state, contextTokens !== undefined, c.event),
+	};
 }
 
 export interface CutCase {

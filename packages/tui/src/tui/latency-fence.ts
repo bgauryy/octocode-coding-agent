@@ -1,5 +1,5 @@
 import { performance } from "node:perf_hooks";
-import { animationClock } from "../tokens/clock.ts";
+import { animationClock } from "@octocodeai/octocode-common/terminal-colors";
 
 /** Device status report request: the terminal answers `CSI 0 n` once it has parsed every byte written before it. */
 export const FENCE_PROBE = "\x1b[5n";

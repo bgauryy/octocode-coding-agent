@@ -1,1 +1,1 @@
-To load skills that match your work
+Load skills that match your work

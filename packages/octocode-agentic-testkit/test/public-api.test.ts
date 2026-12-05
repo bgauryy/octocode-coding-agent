@@ -128,6 +128,7 @@ const ROOT = [
 	"guardReason",
 	"harnessToolErrors",
 	"hashOf",
+	"inspectLifecycle",
 	"judge",
 	"judgePanel",
 	"live",
@@ -205,6 +206,7 @@ const SUBPATHS: Record<string, string[]> = {
 	],
 	"./reporter": ["agentReport", "default", "formatAgentReport"],
 	"./tiers": ["forwardOf", "resolveTier"],
+	"./lifecycle": ["inspectLifecycle"],
 	"./adapters/reference": ["referenceAdapter"],
 	"./adapters/claude-code": [
 		"CLAUDE_CODE_LIMITS",

@@ -435,17 +435,65 @@ pub struct Message {
     pub stop_reason: Option<String>,
     pub error_message: Option<String>,
     pub error_kind: Option<ErrorKind>,
+    /// A failed attempt the session sent again: kept with its error, not the turn's outcome.
+    pub retried: Option<bool>,
     pub usage: Option<Value>,
     pub tool_call_id: Option<String>,
     pub custom_type: Option<String>,
     /// Host policy for context-only custom messages; a client must not display `false`.
     pub display: Option<bool>,
     pub details: Option<Value>,
+    /// Who sent a user or custom message; its `text` is the body without the model's source header.
+    pub origin: Option<Origin>,
+    /// What a custom message is called on screen; the host decides (`customTypeLabel`, or the context row's name).
+    pub label: Option<String>,
+    /// `context`: injected or host-written context, not conversation; drawn as one dim row.
+    pub collapse: Option<String>,
+    /// How a notice ended (`error` or `warning`), from its producer's data; a toned notice is never folded into a group.
+    pub tone: Option<String>,
     /// A custom message as the host's registered renderer drew it: SGR rows, drawn in place of the default `[label]` box.
     pub rendered: Option<Vec<String>>,
 }
 
+/// Who sent a message: `system:monitor` is kind `system`, id `monitor`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Origin {
+    pub kind: String,
+    pub id: String,
+}
+
+/// A notice the host itself wrote (a custom message whose origin is `system`, `hook`, `job` or `timer`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostNotice {
+    /// Who wrote it, as the header names it: `monitor`, `team`, `job`.
+    pub name: String,
+    /// A failure or an alert: never folded into a group, so it stays on screen.
+    pub failure: bool,
+}
+
 impl Message {
+    /// The notice this custom message is, when the host drew it as a notice row (`collapse: "notice"`).
+    pub fn host_notice(&self) -> Option<HostNotice> {
+        if self.role != "custom" || self.collapse.as_deref() != Some("notice") {
+            return None;
+        }
+        let name = self
+            .origin
+            .as_ref()
+            .map(|origin| {
+                if origin.kind == "system" && !origin.id.is_empty() {
+                    &origin.id
+                } else {
+                    &origin.kind
+                }
+            })
+            .or(self.label.as_ref())?;
+        Some(HostNotice {
+            name: name.clone(),
+            failure: self.tone.is_some(),
+        })
+    }
+
     /// Whether a client may show this message (`display: false` must not be shown).
     pub fn is_displayed(&self) -> bool {
         self.display != Some(false)
@@ -586,12 +634,11 @@ string_enum! {
 const TERMINAL_ROW_ACTIVITY_KINDS: [&str; 3] = ["notice", "bash_execution_update", "octocode-wake"];
 
 /// `TERMINAL_ROW_CUSTOM_TYPES`: `custom` entries whose line is written for the user.
-const TERMINAL_ROW_CUSTOM_TYPES: [&str; 5] = [
+const TERMINAL_ROW_CUSTOM_TYPES: [&str; 4] = [
     "octocode-turn",
     "octocode-backlog-line",
     "octocode-notice-line",
     "octocode-memory-pass",
-    "octocode-compaction-note",
 ];
 
 impl Activity {
@@ -615,6 +662,27 @@ impl Activity {
                 .is_some_and(|custom| TERMINAL_ROW_CUSTOM_TYPES.contains(&custom)),
             _ => false,
         }
+    }
+
+    /// The `customType` of a `custom` activity.
+    pub fn custom_type(&self) -> Option<&str> {
+        self.data
+            .as_ref()
+            .and_then(|data| data.get("customType"))
+            .and_then(Value::as_str)
+    }
+
+    /// Whether the row stacks with its neighbours as one system block: a terminal row that is a line of text (not a
+    /// job's `Worked …` summary, not a user shell's live output).
+    pub fn is_system_line(&self) -> bool {
+        self.is_terminal_row()
+            && self.kind != "bash_execution_update"
+            && self.custom_type() != Some("octocode-turn")
+    }
+
+    /// Whether the same line twice in a row collapses into one with a count: a system line that is not a wake batch.
+    pub fn collapses_repeats(&self) -> bool {
+        self.is_system_line() && self.kind != "octocode-wake"
     }
 
     /// `applicationNotice`: the notice an activity repeats (`kind == "notice"`), else `None`.
@@ -744,11 +812,15 @@ pub struct NoFields {}
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct PhaseBlocked {
     pub title: String,
+    /// The phase in the words a line shows, without a countdown (host-composed).
+    pub words: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 pub struct PhaseWorking {
     pub activity: Option<String>,
+    /// The phase in the words a line shows, without a countdown (host-composed).
+    pub words: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
@@ -765,11 +837,15 @@ pub struct PhaseWaiting {
     pub external: u32,
     /// The agents and bash jobs behind the counts, as short names.
     pub names: Option<PhaseNames>,
+    /// The phase in the words a line shows, without a countdown (host-composed).
+    pub words: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 pub struct PhaseResuming {
     pub label: Option<String>,
+    /// The phase in the words a line shows, without a countdown (host-composed).
+    pub words: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -779,17 +855,23 @@ pub struct PhaseScheduled {
     pub id: String,
     pub due_at: Option<f64>,
     pub label: Option<String>,
+    /// The phase in the words a line shows, without a countdown (host-composed).
+    pub words: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 pub struct PhaseStopped {
     pub open: Vec<String>,
+    /// The phase in the words a line shows, without a countdown (host-composed).
+    pub words: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct PhaseFailed {
     pub error: String,
     pub open: Option<Vec<String>>,
+    /// The phase in the words a line shows, without a countdown (host-composed).
+    pub words: Option<String>,
 }
 
 tagged_union! {
@@ -809,6 +891,21 @@ tagged_union! {
 }
 
 impl Phase {
+    /// The words the host composed for this phase (`phaseWords`); `None` for a phase with none.
+    pub fn words(&self) -> Option<&str> {
+        match self {
+            Self::Blocked(phase) => phase.words.as_deref(),
+            Self::Working(phase) => phase.words.as_deref(),
+            Self::Waiting(phase) => phase.words.as_deref(),
+            Self::Resuming(phase) => phase.words.as_deref(),
+            Self::Scheduled(phase) => phase.words.as_deref(),
+            Self::Stopped(phase) => phase.words.as_deref(),
+            Self::Failed(phase) => phase.words.as_deref(),
+            Self::Done(_) | Self::Idle(_) | Self::Unknown { .. } => None,
+        }
+        .filter(|words| !words.is_empty())
+    }
+
     /// `isPendingApplicationPhase`: no run is active but work or a wake will continue the job.
     pub fn is_pending(&self) -> bool {
         matches!(
@@ -982,6 +1079,8 @@ pub struct Snapshot {
     pub status_detail: Option<String>,
     /// When `status` ends on its own (ms since the epoch).
     pub status_until: Option<f64>,
+    /// With `status: retrying`: which retry it is.
+    pub status_retry: Option<SessionRetry>,
     /// With `status: compacting`: the compaction's reason and progress.
     pub status_compaction: Option<SessionCompaction>,
     pub awaiting: Option<Awaiting>,
@@ -1106,8 +1205,23 @@ pub struct StatusEvent {
     pub status: SessionStatus,
     pub detail: Option<String>,
     pub until: Option<f64>,
+    /// With `retrying`: which retry it is.
+    pub retry: Option<SessionRetry>,
     /// With `compacting`: the compaction's reason and progress.
     pub compaction: Option<SessionCompaction>,
+}
+
+/// `SessionRetrySchema`: which retry a `retrying` status is.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct SessionRetry {
+    /// `attempt` | `offline` | `cooldown`.
+    pub kind: String,
+    /// `attempt`: the next attempt; `offline`: the failures so far.
+    pub attempt: Option<u32>,
+    /// `attempt`: the most attempts (0 when unbounded).
+    pub max: Option<u32>,
+    /// The retry's name as a row shows it (`Retrying (2/5)`); Rust appends only the live countdown.
+    pub label: Option<String>,
 }
 
 /// `SessionCompactionSchema`: a running compaction's reason and, once its summary streams, how long it has run and

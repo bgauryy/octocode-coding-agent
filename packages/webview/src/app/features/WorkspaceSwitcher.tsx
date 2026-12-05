@@ -65,49 +65,62 @@ export function WorkspaceSwitchProvider({
 	const [ready, setReady] = useState(false);
 	const [writable, setWritable] = useState(false);
 	const [problem, setProblem] = useState<string>();
+	const [loadProblem, setLoadProblem] = useState<string>();
 	const [observed, setObserved] = useState<string>();
 	const current = scopeCurrent ?? observed;
 	const reloading = useRef<AbortController>(undefined);
 	useEffect(() => () => reloading.current?.abort(), []);
 
+	const load = useCallback(
+		(initialize: boolean) => {
+			reloading.current?.abort();
+			const own = new AbortController();
+			reloading.current = own;
+			Promise.all([
+				api.repos(own.signal),
+				initialize
+					? Promise.all([readWebPrefs(access, own.signal), api.access(own.signal).then((value) => value.writable)])
+					: undefined,
+			]).then(
+				([list, preferences]) => {
+					if (own.signal.aborted) return;
+					setRepos(list.repos);
+					setLoadProblem(undefined);
+					if (preferences) {
+						setPrefs(preferences[0].workspaces);
+						setWritable(preferences[1]);
+						setReady(true);
+					}
+				},
+				(error: unknown) => !own.signal.aborted && setLoadProblem(message(error)),
+			);
+			return () => own.abort();
+		},
+		[api, access],
+	);
+	useEffect(() => load(true), [load]);
 	const reload = useCallback(() => {
-		reloading.current?.abort();
-		const own = new AbortController();
-		reloading.current = own;
-		api.repos(own.signal).then(
-			(value) => !own.signal.aborted && setRepos(value.repos),
-			(error: unknown) => !own.signal.aborted && setProblem(message(error)),
-		);
-	}, [api]);
+		load(!ready);
+	}, [load, ready]);
 
-	useEffect(() => {
-		const own = new AbortController();
-		Promise.all([
-			api.repos(own.signal),
-			readWebPrefs(access),
-			api.access(own.signal).then(
-				(value) => value.writable,
-				() => false,
-			),
-		]).then(
-			([list, stored, canSave]) => {
-				if (own.signal.aborted) return;
-				setRepos(list.repos);
-				setPrefs(stored.workspaces);
-				setWritable(canSave);
-				setReady(true);
-			},
-			(error: unknown) => !own.signal.aborted && setProblem(message(error)),
-		);
-		return () => own.abort();
-	}, [api, access]);
-
+	const saveQueue = useRef(Promise.resolve());
+	const saveRevision = useRef(0);
 	const save = useCallback(
 		(patch: Partial<WebWorkspacesPrefs>) => {
-			writeWebPrefs(access, { workspaces: patch }).then(
-				(saved) => setPrefs(saved.workspaces),
-				(error: unknown) => setProblem(message(error)),
-			);
+			const revision = ++saveRevision.current;
+			// Preserve the order of pin edits and recent-workspace writes, including the host's final state.
+			saveQueue.current = saveQueue.current
+				.then(() => writeWebPrefs(access, { workspaces: patch }))
+				.then(
+					(saved) => {
+						if (revision !== saveRevision.current) return;
+						setPrefs(saved.workspaces);
+						setProblem(undefined);
+					},
+					(error: unknown) => {
+						if (revision === saveRevision.current) setProblem(message(error));
+					},
+				);
 		},
 		[access],
 	);
@@ -126,7 +139,7 @@ export function WorkspaceSwitchProvider({
 			current,
 			repos,
 			prefs,
-			problem,
+			problem: loadProblem ?? problem,
 			switchTo: (id, newTab = false) => {
 				const url = workspaceUrl(id, location.hash);
 				if (newTab) {
@@ -144,7 +157,7 @@ export function WorkspaceSwitchProvider({
 			reload,
 			observe: setObserved,
 		}),
-		[current, repos, prefs, problem, writable, save, reload],
+		[current, repos, prefs, problem, loadProblem, writable, save, reload],
 	);
 	return <WorkspaceSwitchContext.Provider value={value}>{children}</WorkspaceSwitchContext.Provider>;
 }

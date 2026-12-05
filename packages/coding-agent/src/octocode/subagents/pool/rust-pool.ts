@@ -11,12 +11,6 @@ import { childRunInputs } from "./run-limits.ts";
 import { runSession } from "./run-session.ts";
 import type { RustCacheFacts, RustPoolExecutorOptions, SubagentExecutor } from "./rust-pool-types.ts";
 
-/** `fn`, called once: every later call gets the first call's promise. */
-function once<T>(fn: () => Promise<T>): () => Promise<T> {
-	let first: Promise<T> | undefined;
-	return () => (first ??= fn());
-}
-
 /** One pooled child while it runs: its session, and what its runs in the runtime tell the pool. */
 interface ActiveChild {
 	readonly run: ChildRun;
@@ -77,11 +71,11 @@ export class RustPoolExecutor implements SubagentExecutor {
 		this.#active.set(runId, { run, host, runs });
 		try {
 			run.onSpawn?.(process.pid);
-			// The child booted at once; its task waits for its turn (`ready`: the stagger gate). A gate that fails fails the run
-			// here, and the supervisor, which asks again, gets the same answer.
-			const ready = run.ready && once(run.ready);
-			if (!run.signal?.aborted && ready) await ready();
-			return await host.supervise(history, ready ? { ...run, ready } : run);
+			// The launcher's wait for a sibling's cache entry (`ready`) is not applied to a pooled run, neither here nor by the
+			// supervisor: the runtime holds its first request itself (`prefixStagger` of its start request), so a child waits
+			// at one gate, not two.
+			const { ready: _launcherWait, ...pooled } = run;
+			return await host.supervise(history, pooled);
 		} finally {
 			this.#active.delete(runId);
 			// `exited` frees the run's start slot: a dispose that throws must not keep it.

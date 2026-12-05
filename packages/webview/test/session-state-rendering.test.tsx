@@ -34,6 +34,7 @@ it("labels the feed and run indicator as cached while reconnecting, never as liv
 	expect(screen.queryByText(/^Live/)).toBeNull();
 	expect(screen.getByText("last known")).toBeInTheDocument();
 	expect(screen.getByText("Running · last known")).toBeInTheDocument();
+	expect(screen.getByText("Running · last known").querySelector(".mark-running")).toBeNull();
 });
 
 it("says the feed is disconnected once the access has expired", async () => {
@@ -346,4 +347,13 @@ it("marks a tool group by its outcome: stopped when nothing ran, and failures st
 	});
 	expect(summary().querySelector(".mark-running")).not.toBeNull();
 	expect(summary()).toHaveTextContent("Running · 1/2 done · 1 failed");
+	await userEvent.click(screen.getByRole("button", { name: "Pause feed" }));
+	expect(summary().querySelector(".mark-running")).toBeNull();
+	expect(summary()).toHaveTextContent("Last reported · 1/2 done · 1 failed");
+	expect(document.querySelector(".tool-group .elapsed")).toBeNull();
+	await userEvent.click(screen.getByRole("button", { name: "Resume live updates" }));
+	expect(summary().querySelector(".mark-running")).not.toBeNull();
+	view.disconnect();
+	expect(summary().querySelector(".mark-running")).toBeNull();
+	expect(document.querySelector(".tool-group .elapsed")).toBeNull();
 });

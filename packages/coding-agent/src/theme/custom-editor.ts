@@ -2,6 +2,7 @@ import {
 	Editor,
 	type EditorOptions,
 	type EditorTheme,
+	isKeyRepeat,
 	type Keybinding,
 	markPromptRows,
 	matchesKey,
@@ -149,6 +150,14 @@ export class CustomEditor extends Editor {
 		return !appKeys.some((action) => this.keybindings.matches(char, action));
 	}
 
+	/** Whether `data` is a key the app acts on here: not Ctrl+D with text (delete) nor Ctrl+P/N in an open list (move). */
+	private isAppKey(data: string): boolean {
+		if (this.isShowingAutocomplete() && (matchesKey(data, "ctrl+p") || matchesKey(data, "ctrl+n"))) return false;
+		const appKeys: Keybinding[] = ["app.clipboard.pasteImage", "app.interrupt", ...this.actionHandlers.keys()];
+		if (this.getText().length === 0) appKeys.push("app.exit");
+		return appKeys.some((action) => this.keybindings.matches(data, action));
+	}
+
 	private takesQuestionMark(): boolean {
 		return this.onEmptyQuestion !== undefined && this.getText().length === 0;
 	}
@@ -205,6 +214,8 @@ export class CustomEditor extends Editor {
 			super.handleInput(pasted);
 			return;
 		}
+		// A held key repeats: an app key (interrupt, Ctrl+C, exit, any action) acts once, never again per repeat.
+		if (isKeyRepeat(data) && this.isAppKey(data)) return;
 		if (this.keybindings.matches(data, "app.clipboard.pasteImage")) {
 			this.onPasteImage?.();
 			return;

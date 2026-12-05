@@ -154,19 +154,17 @@ describe("mcp tool", () => {
 		await expect(run({ intent: "stop", server: "docs" })).rejects.toThrow("cannot be stopped here");
 	});
 
-	it.each([
-		["status", "use list"],
-		["connect", "use restart"],
-		["add", "/mcp or `octocode mcp add`"],
-		["remove", "/mcp or `octocode mcp remove`"],
-	])("names the replacement for the removed %s intent, before and after argument preparation", async (intent, hint) => {
-		const { run, tool, operations } = setup();
-		const message = new RegExp(`"${intent}" was removed: .*${hint.replace(/[`/]/g, "\\$&")}`);
-		await expect(run({ intent, server: "docs" })).rejects.toThrow(message);
-		expect(() => tool.prepareArguments?.({ intent, server: "docs" })).toThrow(message);
-		expect(operations.restart).not.toHaveBeenCalled();
-		expect(operations.stop).not.toHaveBeenCalled();
-	});
+	it.each(["status", "connect", "add", "remove", "invented"])(
+		"rejects unsupported intent %s without dispatching a server operation",
+		async (intent) => {
+			const { run, operations } = setup();
+			await expect(run({ intent, server: "docs" })).rejects.toThrow(
+				`Unknown intent "${intent}". Use one of: list, tools, resources, read, restart, stop.`,
+			);
+			expect(operations.restart).not.toHaveBeenCalled();
+			expect(operations.stop).not.toHaveBeenCalled();
+		},
+	);
 });
 
 describe("mcp tool contract", () => {

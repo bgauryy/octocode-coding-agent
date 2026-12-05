@@ -24,6 +24,13 @@ interface Link {
 	to: string;
 }
 
+/** Synchronous calls between two turns of the event loop: a large install holds the screen and input no longer. */
+const STEPS_PER_TURN = 200;
+let steps = 0;
+const breathe = async (): Promise<void> => {
+	if (++steps % STEPS_PER_TURN === 0) await new Promise<void>((resolve) => setImmediate(resolve));
+};
+
 const present = (file: string): boolean => lstatSync(file, { throwIfNoEntry: false }) !== undefined;
 
 /** Links `target` at `at`; a directory link is a junction on Windows, which needs no privilege there. */
@@ -36,13 +43,14 @@ const link = (target: string, at: string): void =>
  * (`.yarn-state.yml`, `.modules.yaml`, which `yarn run` reads) and is copied; another dot folder is a tool cache
  * (`.vite`, `.cache`) and left out. So an install or a cache in the worktree writes its own copy, never the source's.
  */
-function mirror(from: string, to: string, links: Link[]): void {
+async function mirror(from: string, to: string, links: Link[]): Promise<void> {
 	mkdirSync(to);
 	for (const entry of readdirSync(from, { withFileTypes: true })) {
+		await breathe();
 		const source = path.join(from, entry.name);
 		const target = path.join(to, entry.name);
 		if (entry.isSymbolicLink()) links.push({ from: source, to: target });
-		else if (entry.isDirectory() && mirrored(entry.name)) mirror(source, target, links);
+		else if (entry.isDirectory() && mirrored(entry.name)) await mirror(source, target, links);
 		else if (!entry.name.startsWith(".")) link(source, target);
 		else if (entry.isFile()) copyFileSync(source, target);
 	}
@@ -106,12 +114,13 @@ export async function linkDependencies(source: string, destination: string): Pro
 			result.skipped.push({ path: folder, reason: "outside the worktree" });
 		else if (present(to)) result.skipped.push({ path: folder, reason: "already exists" });
 		else {
-			mirror(path.join(source, folder), to, links);
+			await mirror(path.join(source, folder), to, links);
 			made.push(folder);
 		}
 	}
 	const missing: string[] = [];
 	for (const { from, to } of links) {
+		await breathe();
 		const target = worktreeTarget(from, realSource, destination);
 		if (target === undefined) missing.push(path.relative(destination, to));
 		else link(target, to);

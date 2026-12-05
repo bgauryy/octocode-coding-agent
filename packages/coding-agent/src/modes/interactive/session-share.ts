@@ -16,7 +16,7 @@ import type { EditorSlot } from "./interactive-mode/dialog-slot.ts";
 import type { StatusText } from "./interactive-mode/types.ts";
 
 /** A running upload as the screen shows it. */
-export interface ShareProgress {
+interface ShareProgress {
 	/** The person cancelled it, or another dialog took its place. */
 	cancelled(): boolean;
 	release(): void;

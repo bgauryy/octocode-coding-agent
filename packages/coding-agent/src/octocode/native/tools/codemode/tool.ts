@@ -180,7 +180,7 @@ export function registerCodemode(
 			effect: { kind: "read" },
 			promptSnippet: renderPrompt("tools/codemode/snippet.md"),
 			description:
-				"JavaScript with async `fs.read|readJson|list|exists` (workspace), `await tools.<name>(args)` (full names, `ALL_TOOLS`), `print`, `json(r)` (unwrap MCP), `paged(name,args,max)` (follow `next`), `describe(name)`/`search(words)` (schemas), `blocks()`. For loops, fan-out, filtering; one call: the tool; builds: `bash`.",
+				"JavaScript with async `fs.read|readJson|list|exists` (workspace), `await tools.<name>(args)` (full names, `ALL_TOOLS`), `print`, `json(r)` (unwrap MCP), `paged(name,args,max)` (follow `next`), `describe(name)`/`search(words)` (schemas), `blocks()`. For loops, fan-out, filtering; one call: use the tool; builds: `bash`.",
 			parameters,
 			async execute(_id, params, signal, _onUpdate, ctx) {
 				const { code: body, timeout_ms, use, save_as, description: blockNote, input } = params;

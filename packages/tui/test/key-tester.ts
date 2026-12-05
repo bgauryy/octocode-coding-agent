@@ -3,7 +3,7 @@ import { matchesKey } from "../src/keys/match.ts";
 import { ProcessTerminal } from "../src/terminal.ts";
 import type { Component, TUI } from "../src/tui.ts";
 import { TuiMainScreen } from "../src/tui-main-screen.ts";
-import { truncateToWidth } from "../src/utils/truncate.ts";
+import { truncateToWidth } from "@octocodeai/octocode-common/terminal-width";
 
 /**
  * Simple key code logger component

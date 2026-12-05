@@ -72,12 +72,7 @@ export function SettingsPanel({
 				/>
 			)}
 			{save && typeof setting("requestsPerMinute").default === "number" && (
-				<RequestLimitEditor
-					key={`limit-${workspace?.id ?? ""}`}
-					setting={setting("requestsPerMinute")}
-					save={save}
-					workspace={workspace}
-				/>
+				<RequestLimitEditor setting={setting("requestsPerMinute")} save={save} />
 			)}
 		</section>
 	);

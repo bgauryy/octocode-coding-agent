@@ -11,7 +11,7 @@ import type { ConfigAuditEntry } from "../../../../db/src/api.ts";
 import { setProviderHiddenModels } from "../../core/provider-models.ts";
 import { SettingsManager } from "../../core/settings-manager.ts";
 import { buildConfigSnapshot, type ConfigStatusOptions } from "./config-status.ts";
-import { ConfigWriteError } from "./config-write.ts";
+import { auditedWrite, ConfigWriteError } from "./config-write.ts";
 import { createProviderFromTemplate, isTemplateProviderCommand } from "./template-provider-write.ts";
 import { applyCustomProviderChange, isCustomProviderCommand } from "./custom-provider-write.ts";
 
@@ -98,20 +98,5 @@ export async function writeConfigProvider(
 		...("enabled" in command ? { afterKind: command.enabled ? "on" : "off" } : {}),
 		outcome: "failed",
 	};
-	try {
-		await apply(command, options);
-		entry.outcome = "ok";
-	} catch (error) {
-		if (error instanceof ConfigWriteError) {
-			entry.outcome = error.status >= 500 ? "failed" : "refused";
-			entry.errorCode = error.code;
-		} else entry.errorCode = "write";
-		throw error;
-	} finally {
-		try {
-			options.audit?.(entry);
-		} catch {
-			// The audit is best effort: a missing database must not undo or hide a change that was made.
-		}
-	}
+	await auditedWrite(entry, options.audit, () => apply(command, options));
 }

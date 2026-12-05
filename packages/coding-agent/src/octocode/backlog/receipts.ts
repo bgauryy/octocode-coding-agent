@@ -3,6 +3,9 @@ import type { Completion } from "@octocodeai/octocode-contracts/backlogs";
 import { isRecord } from "@octocodeai/octocode-contracts/guards";
 import { currentMutationRevision, mutationEpoch } from "../files/feedback/revisions.ts";
 import { receiptId } from "../files/bash/verification.ts";
+import { isChangeTool } from "../../core/tools/tool-names.ts";
+import { JOB_TYPE } from "../shared/messages.ts";
+import { clip } from "../shared/text.ts";
 
 export type CompletionReceipt = NonNullable<Completion["receipt"]>;
 
@@ -24,15 +27,25 @@ export type ReceiptLookup = (ref: string) => CompletionReceipt;
 export interface Entry {
 	type: string;
 	message?: unknown;
+	customType?: string;
+	details?: unknown;
 }
 
 const STATES = new Set(["running", "finished", "failed", "stopped"]);
 
-/** The receipt a saved `bash` result holds in `details.verification`, or undefined when it holds none. */
-function receiptOf(entry: Entry): Record<string, unknown> | undefined {
+/** The `details` of a saved `bash` result, or of a background job's exit report (a check that ran or moved to the background finishes there). */
+function bashDetails(entry: Entry): Record<string, unknown> | undefined {
+	if (entry.type === "custom_message")
+		return entry.customType === JOB_TYPE && isRecord(entry.details) ? entry.details : undefined;
 	const message = entry.type === "message" && isRecord(entry.message) ? entry.message : undefined;
-	if (message?.role !== "toolResult" || message.toolName !== "bash" || !isRecord(message.details)) return undefined;
-	const receipt = message.details.verification;
+	return message?.role === "toolResult" && message.toolName === "bash" && isRecord(message.details)
+		? message.details
+		: undefined;
+}
+
+/** The receipt a saved `bash` result or job exit report holds in `details.verification`, or undefined when it holds none. */
+function receiptOf(entry: Entry): Record<string, unknown> | undefined {
+	const receipt = bashDetails(entry)?.verification;
 	return isRecord(receipt) &&
 		typeof receipt.command === "string" &&
 		typeof receipt.sessionId === "string" &&
@@ -70,6 +83,18 @@ function facts(receipt: Record<string, unknown>): CompletionReceipt {
 	};
 }
 
+/** The command of the newest background job that finished with exit 0 but carries no receipt (it ran without `verify: true`), if any. */
+function unrecordedPassingJob(entries: readonly Entry[]): string | undefined {
+	let command: string | undefined;
+	for (const entry of entries) {
+		if (receiptOf(entry)) continue;
+		const details = bashDetails(entry);
+		if (entry.type === "custom_message" && details?.ok === true && typeof details.command === "string")
+			command = details.command;
+	}
+	return command;
+}
+
 /** A lookup over `entries`, the saved entries of this session's branch; a newer result of the same receipt wins. */
 export function receiptLookup(entries: () => readonly Entry[]): ReceiptLookup {
 	return (ref) => {
@@ -80,12 +105,17 @@ export function receiptLookup(entries: () => readonly Entry[]): ReceiptLookup {
 			if (!receipt) continue;
 			if (wanted === LATEST_RECEIPT || receiptId(receipt as never) === wanted) found = receipt;
 		}
-		if (!found)
+		if (!found) {
+			const unrecorded = wanted === LATEST_RECEIPT ? unrecordedPassingJob(entries()) : undefined;
+			const ran = unrecorded
+				? ` Its background job \`${clip(unrecorded, 120)}\` passed but ran without \`verify: true\`, so no receipt exists for it.`
+				: "";
 			throw new Error(
 				wanted === LATEST_RECEIPT
-					? "completion.receipt: this session has no bash result with a receipt; run the check with verify: true first."
+					? `completion.receipt: this session has no bash result with a receipt. Only a bash call with \`verify: true\` records one (in the foreground or background); a check run without it records none.${ran} Rerun the passing check with \`verify: true\` (background is fine) and cite "latest", or complete without \`receipt\` (text-only evidence).`
 					: `completion.receipt ${wanted} is not a receipt of this session: use the id a verify: true bash result printed, or "${LATEST_RECEIPT}".`,
 			);
+		}
 		return facts(found);
 	};
 }
@@ -128,7 +158,7 @@ export function editsSincePassingCheck(entries: readonly Entry[]): { files: stri
 			continue;
 		}
 		const message = entry.type === "message" && isRecord(entry.message) ? entry.message : undefined;
-		if (message?.role !== "toolResult" || message.toolName !== "file" || !isRecord(message.details)) continue;
+		if (message?.role !== "toolResult" || !isChangeTool(message.toolName) || !isRecord(message.details)) continue;
 		const outcomes = message.details.outcomes;
 		if (!Array.isArray(outcomes)) continue;
 		for (const outcome of outcomes)

@@ -57,6 +57,7 @@ function loggingTool(
 	log: string[],
 	concurrency?: AgentTool["concurrency"],
 	executionMode?: AgentTool["executionMode"],
+	beforeEnd?: (value: string) => Promise<void>,
 ): AgentTool<typeof schema, undefined> {
 	return {
 		name,
@@ -67,6 +68,7 @@ function loggingTool(
 		...(executionMode ? { executionMode } : {}),
 		async execute(_id, params) {
 			log.push(`start:${params.value}`);
+			await beforeEnd?.(params.value);
 			await sleep(params.ms ?? 0);
 			log.push(`end:${params.value}`);
 			return { content: [{ type: "text", text: params.value }], details: undefined };
@@ -115,7 +117,14 @@ async function runBatch(calls: Call[], tools: AgentTool<any>[], config: Partial<
 describe("per-call shared/exclusive scheduling", () => {
 	it("orders a mixed batch: shared calls overlap, an exclusive call waits for every earlier call and holds every later one", async () => {
 		const log: string[] = [];
-		const tools = [loggingTool("read", log), loggingTool("edit", log, "exclusive")];
+		const secondStarted = Promise.withResolvers<void>();
+		const tools = [
+			loggingTool("read", log, undefined, undefined, async (value) => {
+				if (value === "r2") secondStarted.resolve();
+				if (value === "r1") await secondStarted.promise;
+			}),
+			loggingTool("edit", log, "exclusive"),
+		];
 		const { results } = await runBatch(
 			[
 				{ tool: "read", value: "r1", ms: 30 },

@@ -3,7 +3,7 @@
 //! (UTF-16 code units, as JavaScript measures), tool merges that drop the previous result when a new one arrives.
 //! Anything inconsistent requests a resync instead of guessing.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -20,12 +20,15 @@ use crate::store::editor::paste::large_marker;
 
 use super::editor::EditorSlice;
 use super::overlay::{OverlayAction, OverlayKind};
-use super::status::{CompactionInfo, CompactionReason, Widget, WidgetPlacement, Working};
+use super::status::{
+    CompactionInfo, CompactionReason, StatusSlice, Widget, WidgetPlacement, Working,
+};
 use super::transcript::{CellBody, CellId, NoticeLevel, Report, TranscriptAction};
 use super::{Action, Draft, Effect, Link, Purpose, Store};
 
 /// Applies one host frame.
 pub fn apply(store: &mut Store, frame: HostFrame) -> Vec<Effect> {
+    store.session.host_heard = Some(store.now);
     clear_decode_fault(store, &frame);
     match frame {
         HostFrame::Snapshot(frame) => apply_snapshot(store, *frame),
@@ -65,6 +68,8 @@ pub fn apply(store: &mut Store, frame: HostFrame) -> Vec<Effect> {
             store.status.queue_view.apply(frame);
             Vec::new()
         }
+        // A beat only: `apply` stamped the time it arrived.
+        HostFrame::HostTick(_) => Vec::new(),
         // WIRE.md 4.8: written unchanged between frames, when it is a notification escape and nothing else.
         HostFrame::Notify(frame) => {
             if crate::text::escape::is_notification(&frame.sequence) {
@@ -118,6 +123,9 @@ pub fn decode_failed(store: &mut Store, error: &DecodeError) -> Vec<Effect> {
         .frame_type
         .clone()
         .unwrap_or_else(|| "unparsable".to_string());
+    store.debug.record("frame.undecodable", || {
+        vec![("type", kind.clone()), ("error", error.to_string())]
+    });
     match store.session.decode_faults.get_mut(&kind) {
         Some(reported) => {
             if !*reported {
@@ -180,6 +188,9 @@ fn clear_decode_fault(store: &mut Store, frame: &HostFrame) {
         }
         HostFrame::HostQueue(_) => {
             faults.remove("host.queue");
+        }
+        HostFrame::HostTick(_) => {
+            faults.remove("host.tick");
         }
         HostFrame::Notify(_) => {
             faults.remove("notify");
@@ -272,6 +283,64 @@ fn observe_thinking(store: &mut Store, messages: &[Message]) {
     }
 }
 
+/// The failed assistant replies the host set aside from the model context: a retry (or a fallback, or a recovery)
+/// omits the failed reply by a context edit, which a resumed or reset session replays as a `context_edit` activity
+/// with `operation: omit`. Each marks the newest reply no younger than the edit (host `at` and message `timestamp`
+/// share the host's clock) when that reply ended in an error, so it reads `Retried after error:` as it did live.
+fn replayed_retries(messages: &[Message], activities: &[crate::protocol::Activity]) -> Vec<String> {
+    let session =
+        |activity: &&crate::protocol::Activity| activity.source == ActivitySource::Session;
+    let target = |activity: &crate::protocol::Activity| {
+        activity
+            .data
+            .as_ref()
+            .and_then(|data| data.get("targetId"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    };
+    // A retry cancelled before it ran (`octocode-retry-cancelled`) names the entry its edit set aside.
+    let cancelled: HashSet<String> = activities
+        .iter()
+        .filter(session)
+        .filter(|activity| {
+            activity
+                .data
+                .as_ref()
+                .and_then(|data| data.get("customType"))
+                .and_then(Value::as_str)
+                == Some("octocode-retry-cancelled")
+        })
+        .filter_map(target)
+        .collect();
+    activities
+        .iter()
+        .filter(session)
+        .filter(|activity| activity.kind == "context_edit")
+        .filter(|activity| !target(activity).is_some_and(|id| cancelled.contains(&id)))
+        .filter(|activity| {
+            activity
+                .data
+                .as_ref()
+                .and_then(|data| data.get("operation"))
+                .and_then(Value::as_str)
+                == Some("omit")
+        })
+        .filter_map(|activity| {
+            messages
+                .iter()
+                .filter(|message| message.role == "assistant")
+                .filter(|message| message.timestamp.is_some_and(|at| at <= activity.at))
+                .max_by(|a, b| {
+                    a.timestamp
+                        .unwrap_or(0.0)
+                        .total_cmp(&b.timestamp.unwrap_or(0.0))
+                })
+                .filter(|message| message.stop_reason.as_deref() == Some("error"))
+                .map(|message| message.id.clone())
+        })
+        .collect()
+}
+
 fn wire_cells(
     messages: Vec<Message>,
     tools: Vec<Tool>,
@@ -339,6 +408,13 @@ fn apply_snapshot(store: &mut Store, frame: SnapshotFrame) -> Vec<Effect> {
         store
             .requests
             .forget(|purpose| matches!(purpose, Purpose::AssetRead(_)));
+        // What the old session's features and run put on screen goes with it; the new session sets its own. The first
+        // snapshot has no old session: what the host sent before it is kept.
+        if !store.session.session_id.is_empty() {
+            clear_session_indicators(&mut store.status);
+            store.overlay.close_ui_dialogs();
+            store.extension.drop_completions();
+        }
     }
     let session = &mut store.session;
     if session.link != Link::Demo {
@@ -358,6 +434,7 @@ fn apply_snapshot(store: &mut Store, frame: SnapshotFrame) -> Vec<Effect> {
     session.status = snapshot.status.unwrap_or_default();
     session.status_detail = snapshot.status_detail;
     session.status_until = snapshot.status_until;
+    session.status_retry = snapshot.status_retry;
     store.status.compaction = compaction_info(&store.session.status, snapshot.status_compaction);
     let session = &mut store.session;
     session.awaiting = snapshot.awaiting;
@@ -368,12 +445,14 @@ fn apply_snapshot(store: &mut Store, frame: SnapshotFrame) -> Vec<Effect> {
     session.capabilities = snapshot.capabilities;
     sync_working(store);
     observe_thinking(store, &snapshot.messages);
+    let retried = replayed_retries(&snapshot.messages, &snapshot.activities);
     store.transcript.replace_wire(wire_cells(
         snapshot.messages,
         snapshot.tools,
         snapshot.activities,
         snapshot.errors,
     ));
+    store.transcript.mark_replayed_retries(retried);
     store.transcript.retire_shell_output();
     super::history::on_window(
         &mut store.transcript,
@@ -384,11 +463,28 @@ fn apply_snapshot(store: &mut Store, frame: SnapshotFrame) -> Vec<Effect> {
     super::history::asset_requests(store)
 }
 
+/// Drops what one session's features and run showed: widgets, queue marker, held and restoring messages, the
+/// compaction label and the working message, indicator and interval.
+fn clear_session_indicators(status: &mut StatusSlice) {
+    status.widgets = Default::default();
+    status.queue_view = Default::default();
+    status.held = None;
+    status.restoring = None;
+    status.compaction = None;
+    status.working_message = None;
+    status.working_frames = None;
+    status.working_interval = None;
+}
+
 /// Keeps `status.working` in step with the session's run.
 fn sync_working(store: &mut Store) {
     let session = &store.session;
     if !session.streaming {
-        store.status.working = None;
+        // The run's own working message and indicator end with it; the next run sets its own.
+        if store.status.working.take().is_some() {
+            store.status.working_message = None;
+            store.status.working_frames = None;
+        }
         return;
     }
     let same_run = store
@@ -476,12 +572,14 @@ fn apply_event(store: &mut Store, event: ApplicationEvent) -> Result<Vec<Effect>
         ApplicationEvent::SessionActivity(event) => apply_activity(store, event.activity),
         ApplicationEvent::SessionReset(event) => {
             observe_thinking(store, &event.messages);
+            let retried = replayed_retries(&event.messages, &event.activities);
             store.transcript.replace_wire(wire_cells(
                 event.messages,
                 event.tools,
                 event.activities,
                 event.errors,
             ));
+            store.transcript.mark_replayed_retries(retried);
             store.transcript.retire_shell_output();
             super::history::on_window(
                 &mut store.transcript,
@@ -561,6 +659,7 @@ fn apply_event(store: &mut Store, event: ApplicationEvent) -> Result<Vec<Effect>
             store.session.status = event.status;
             store.session.status_detail = event.detail.filter(|detail| !detail.is_empty());
             store.session.status_until = event.until;
+            store.session.status_retry = event.retry;
         }
         // The phase, the title and the footer read it; the dialog itself comes as `ui.request` (`crates/octocode-tui/WIRE.md` 4.1).
         ApplicationEvent::SessionAwaiting(event) => store.session.awaiting = event.awaiting,
@@ -689,11 +788,16 @@ fn running_shell(activity: &Activity) -> Option<Message> {
         stop_reason: None,
         error_message: None,
         error_kind: None,
+        retried: None,
         usage: None,
         tool_call_id: None,
         custom_type: None,
         display: None,
         details: Some(details),
+        origin: None,
+        label: None,
+        collapse: None,
+        tone: None,
         rendered: None,
     })
 }
@@ -1016,6 +1120,11 @@ fn notice_level(kind: Option<&str>) -> NoticeLevel {
 fn apply_ui_request(store: &mut Store, request: UiRequest) -> Vec<Effect> {
     match request {
         UiRequest::Notify(notify) => {
+            let level = notice_level(notify.notify_type.as_deref());
+            if notify.link.is_none() && store.transcript.repeats_wire_notice(level, &notify.message)
+            {
+                return Vec::new();
+            }
             store.transcript.push_owned_notice(
                 notice_level(notify.notify_type.as_deref()),
                 notify.message,

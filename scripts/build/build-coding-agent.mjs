@@ -147,6 +147,15 @@ const ARCHIVE_INDEX_WORKER = {
 	entry: join(src, "octocode", "history", "index", "worker-entry.ts"),
 };
 
+/**
+ * The directory watchers' thread (`packages/common/src/dir-watch.ts` starts it by this name beside the bundle): closing a
+ * native watcher blocks its thread on macOS, so every watcher lives on this one. Built-ins only, so it stays tiny.
+ */
+const DIR_WATCH_WORKER = {
+	name: "dir-watch-worker",
+	entry: join(repoRoot, "packages", "common", "src", "dir-watch-worker.ts"),
+};
+
 /** The one bundle file and its launchers, which turn on the compile cache before loading it, and the writer's worker. */
 async function buildBundle() {
 	const unresolved = new Set();
@@ -168,6 +177,12 @@ async function buildBundle() {
 		unresolved,
 	);
 	if (indexWorker.length !== 1) throw new Error(`Expected one archive index worker file, got ${indexWorker.length}`);
+	const watchWorker = await bundle(
+		{ [DIR_WATCH_WORKER.name]: DIR_WATCH_WORKER.entry },
+		{ dir: bundleDir, entryFileNames: "[name].js", codeSplitting: false },
+		unresolved,
+	);
+	if (watchWorker.length !== 1) throw new Error(`Expected one directory watch worker file, got ${watchWorker.length}`);
 	const fast = [];
 	for (const command of FAST_COMMANDS) {
 		const name = command.file.replace(/\.js$/, "");
@@ -179,7 +194,7 @@ async function buildBundle() {
 		if (files.length !== 1) throw new Error(`Expected one ${command.file}, got ${files.length}`);
 		fast.push(...files);
 	}
-	for (const chunk of [...worker, ...indexWorker, ...fast]) {
+	for (const chunk of [...worker, ...indexWorker, ...watchWorker, ...fast]) {
 		const foreign = workerForeignModules(Object.keys(chunk.modules));
 		if (foreign.length > 0)
 			throw new Error(
@@ -194,7 +209,7 @@ async function buildBundle() {
 		);
 
 	// `@opencode-ai/models/snapshot` carries the whole model list (about 7.5 MB); the catalog reads models.dev at run time instead.
-	const snapshot = [...chunks, ...worker, ...indexWorker, ...fast]
+	const snapshot = [...chunks, ...worker, ...indexWorker, ...watchWorker, ...fast]
 		.flatMap((chunk) => chunk.moduleIds)
 		.filter((id) => /[\\/]@opencode-ai[\\/]models[\\/]dist[\\/]snapshot/.test(id));
 	if (snapshot.length > 0)
@@ -209,20 +224,20 @@ async function buildBundle() {
 		writeFileSync(join(bundleDir, file), launcherSource(run, commands));
 		chmodSync(join(bundleDir, file), 0o755);
 	}
-	const code = [...chunks, ...worker, ...indexWorker, ...fast].map((chunk) => chunk.fileName);
+	const code = [...chunks, ...worker, ...indexWorker, ...watchWorker, ...fast].map((chunk) => chunk.fileName);
 	const unlisted = code.filter((file) => !BUNDLE_CODE_FILES.has(file));
 	if (unlisted.length > 0) throw new Error(`Bundle code files missing from BUNDLE_CODE_FILES: ${unlisted.join(", ")}`);
 
 	mkdirSync(join(dist, "licenses"), { recursive: true });
 	const notices = renderThirdPartyNotices(
-		[...chunks, ...worker, ...indexWorker, ...fast].flatMap((chunk) => chunk.moduleIds),
+		[...chunks, ...worker, ...indexWorker, ...watchWorker, ...fast].flatMap((chunk) => chunk.moduleIds),
 		repoRoot,
 	);
 	writeFileSync(join(dist, "licenses", "THIRD_PARTY_NOTICES.md"), notices.text);
 	const size = (Buffer.byteLength(chunks[0].code) / (1024 * 1024)).toFixed(1);
 	const workerSize = (Buffer.byteLength(worker[0].code) / 1024).toFixed(0);
 	const fastSizes = fast.map((chunk) => `${chunk.fileName} (${(Buffer.byteLength(chunk.code) / 1024).toFixed(0)} KiB)`);
-	return `${relative(repoRoot, join(bundleDir, chunks[0].fileName))} (${size} MiB, ${notices.count} third-party packages), ${worker[0].fileName} (${workerSize} KiB), ${indexWorker[0].fileName}, ${fastSizes.join(", ")}`;
+	return `${relative(repoRoot, join(bundleDir, chunks[0].fileName))} (${size} MiB, ${notices.count} third-party packages), ${worker[0].fileName} (${workerSize} KiB), ${indexWorker[0].fileName}, ${watchWorker[0].fileName}, ${fastSizes.join(", ")}`;
 }
 
 /** Files the bundle reads by path at run time, and the licenses of code compiled into it. */

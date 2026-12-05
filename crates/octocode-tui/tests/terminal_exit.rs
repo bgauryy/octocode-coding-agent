@@ -143,6 +143,43 @@ mod pty {
         assert_eq!(status.code(), Some(1), "the terminal went away: {status:?}");
     }
 
+    /// A stop from outside (`kill -STOP`, a debugger) and the continue after it: the shell may have drawn on the screen
+    /// and reset the line discipline meanwhile, so the client re-enters its modes and repaints in full.
+    #[test]
+    fn an_outside_stop_and_continue_repaints_the_screen() {
+        let _serial = SERIAL
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (master, slave) = pty();
+        let mut child = demo(&slave);
+        drop(slave);
+        let stop = Arc::new(AtomicBool::new(false));
+        let (read, reader) = drain(&master, &stop);
+        wait_for_output(&read);
+        let idle = read.load(Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(read.load(Ordering::Relaxed), idle, "the demo idles");
+        let pid = i32::try_from(child.id()).unwrap_or_else(|error| panic!("{error}"));
+        // SAFETY: `kill` with the child's pid and a valid signal has no memory-safety preconditions.
+        assert_eq!(unsafe { libc::kill(pid, libc::SIGSTOP) }, 0);
+        std::thread::sleep(Duration::from_millis(100));
+        // SAFETY: as above.
+        assert_eq!(unsafe { libc::kill(pid, libc::SIGCONT) }, 0);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while read.load(Ordering::Relaxed) < idle + 200 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let repainted = read.load(Ordering::Relaxed) - idle;
+        let _ = child.kill();
+        let _ = child.wait();
+        stop.store(true, Ordering::Relaxed);
+        let _ = reader.join();
+        assert!(
+            repainted >= 200,
+            "only {repainted} bytes after the continue"
+        );
+    }
+
     #[test]
     fn sigterm_ends_the_client_even_when_its_output_is_stuck() {
         let _serial = SERIAL

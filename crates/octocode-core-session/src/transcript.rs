@@ -7,7 +7,7 @@ use octocode_core_contracts::session::{CURRENT_SESSION_VERSION, SessionEntry, Se
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -302,16 +302,23 @@ impl LoadedSession {
     }
 }
 
-/// Load and decode a v3 `.jsonl` session file written by either TypeScript or Rust.
+/// Load and decode a v3 `.jsonl` session file written by either TypeScript or Rust. Lines are read one at a time, so
+/// only one raw line is held beside the decoded entries; a line that is not UTF-8 fails the load.
 pub fn load_session_file(path: &Path) -> Result<LoadedSession, String> {
-    let raw = fs::read_to_string(path)
-        .map_err(|err| format!("Failed reading session file {}: {err}", path.display()))?;
+    let read_failed =
+        |err: std::io::Error| format!("Failed reading session file {}: {err}", path.display());
+    let mut reader = BufReader::new(fs::File::open(path).map_err(read_failed)?);
     let mut codec = SessionCodec::new();
     let mut header: Option<SessionHeader> = None;
     let mut entries = Vec::new();
     let mut leaf_id: Option<String> = None;
+    let mut line = String::new();
 
-    for line in raw.lines() {
+    loop {
+        line.clear();
+        if reader.read_line(&mut line).map_err(read_failed)? == 0 {
+            break;
+        }
         let trimmed = line.trim();
         if trimmed.is_empty() || json_exceeds_depth(trimmed, MAX_JSON_DEPTH) {
             continue;

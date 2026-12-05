@@ -1,5 +1,6 @@
+import type { AgentMessage } from "@octocodeai/octocode-agent-core";
 import type { ApplicationEvent } from "@octocodeai/octocode-contracts";
-import type { AgentSessionEvent } from "../../agent-session/types.ts";
+import { RETRY_CANCELLED_ENTRY, type AgentSessionEvent } from "../../agent-session/types.ts";
 import { cloneDisplay } from "../normalize.ts";
 import type { ApplicationSession } from "../session-port.ts";
 import { type ApplicationStateStore, initialApplicationState } from "../state.ts";
@@ -29,6 +30,11 @@ export interface SessionSyncParts {
 	syncFacts(): void;
 }
 
+const stampOf = (message: unknown): number | undefined => (message as { timestamp?: number }).timestamp;
+/** A message's identity across copies: the session file and the context may hold equal objects. */
+const identity = (message: unknown): string =>
+	`${(message as { role?: string }).role}:${stampOf(message)}:${JSON.stringify((message as { content?: unknown }).content)}`;
+
 /**
  * How the service's projection keeps up with the session it serves: built from the session's messages and branch,
  * extended by messages nothing announced, and rebuilt (a `session.reset` and a stream `resync`) when the session was
@@ -49,7 +55,7 @@ export class SessionSync {
 	hydrate(initial = false): void {
 		const { transcript } = this.parts;
 		transcript.batch(() => {
-			for (const message of this.parts.session().messages ?? []) {
+			for (const message of this.shown()) {
 				if (this.parts.disposed()) break;
 				this.parts.safely(() =>
 					initial
@@ -58,6 +64,47 @@ export class SessionSync {
 				);
 			}
 		});
+	}
+
+	/**
+	 * The session's messages plus the failed attempts a context edit set aside from the model context (a retry, a
+	 * fallback or a recovery omits the failed reply and its tool results, `omitRecoveryAttempt`). They stay in the
+	 * transcript with their error, each before the first message that is younger than its entry. Other omitted
+	 * messages stay out: the edit meant them to leave the conversation.
+	 */
+	private shown(): readonly AgentMessage[] {
+		const session = this.parts.session();
+		const messages = session.messages ?? [];
+		const branch = session.sessionManager?.getBranch() ?? [];
+		const omitted = new Set<string>();
+		const cancelled = new Set<unknown>();
+		for (const entry of branch) {
+			if (entry.type === "context_edit" && entry.replacement === null) omitted.add(entry.targetId);
+			else if (entry.type === "custom" && entry.customType === RETRY_CANCELLED_ENTRY) cancelled.add(entry.data);
+		}
+		const failedCalls = new Set<string>();
+		const dropped: { message: AgentMessage; at: number }[] = [];
+		for (const entry of branch) {
+			if (entry.type !== "message" || !omitted.has(entry.id)) continue;
+			const { message } = entry;
+			if (message.role === "assistant" && message.stopReason === "error") {
+				for (const block of message.content) if (block.type === "toolCall") failedCalls.add(block.id);
+			} else if (!(message.role === "toolResult" && failedCalls.has(message.toolCallId))) continue;
+			// A retry cancelled before it ran leaves its attempt as the failure it was; otherwise the attempt reads as retried.
+			dropped.push({
+				message: cancelled.has(entry.id) ? message : Object.assign({}, message, { retried: true }),
+				at: stampOf(message) ?? (Date.parse(entry.timestamp) || 0),
+			});
+		}
+		if (dropped.length === 0) return messages;
+		const seen = new Set(messages.map(identity));
+		const result: AgentMessage[] = [...messages];
+		for (const { message, at } of dropped) {
+			if (seen.has(identity(message))) continue;
+			const index = result.findIndex((m) => (stampOf(m) ?? 0) > at);
+			result.splice(index < 0 ? result.length : index, 0, message);
+		}
+		return result;
 	}
 
 	/** The activities the session's branch holds. */

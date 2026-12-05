@@ -1335,6 +1335,34 @@ mod tests {
     }
 
     #[test]
+    fn palette_tokens_from_the_host_are_drawn_as_palette_indices_and_never_blend() {
+        let host = crate::protocol::HostTheme {
+            name: "ansi".to_string(),
+            colors: Token::ALL
+                .iter()
+                .map(|token| (token.name().to_string(), "#112233".to_string()))
+                .collect(),
+            indexed: [("accent".to_string(), 13_u8), ("border".to_string(), 8_u8)]
+                .into_iter()
+                .collect(),
+            ..Default::default()
+        };
+        let Ok(theme) = Theme::from_host(&host, ColorMode::TrueColor) else {
+            panic!("the host theme loads");
+        };
+        // The index wins over the hex fallback; a token without one keeps its hex.
+        assert_eq!(theme.fg(Token::Accent), Color::Indexed(13));
+        assert_eq!(theme.fg(Token::Border), Color::Indexed(8));
+        assert_eq!(theme.fg(Token::Text), Color::Rgb(0x11, 0x22, 0x33));
+        // A palette colour follows the terminal's palette, which a fixed mix would override.
+        assert!(theme.selected_gradient().is_none());
+        assert!(theme.rule_gradient().is_none());
+        // 256 colours keep the index; 16 colours map it.
+        let basic = Theme::from_host(&host, ColorMode::Ansi16).unwrap_or_default_for_test();
+        assert_eq!(basic.fg(Token::Accent), Color::LightMagenta);
+    }
+
+    #[test]
     fn a_theme_without_an_appearance_follows_the_terminal_report() {
         // No background reported: the light/dark report decides, then dark.
         let theme = all_default_theme(json!({ "terminal": { "appearance": "light" } }));

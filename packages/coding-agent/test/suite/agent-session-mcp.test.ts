@@ -536,13 +536,12 @@ describe("AgentSession MCP integration", () => {
 		// The provider declaration stays thin: the block, not the declaration, carries the full contract.
 		expect(declaredTool(harness, "mcp__docs__search")).toMatchObject({
 			description: "Search the docs.",
-			parameters: { type: "object", properties: { query: { type: "string" } }, additionalProperties: true },
+			parameters: { type: "object", properties: { query: { type: "string" } } },
 		});
 		// Open, with the server's types and required fields only: the result schema stays in the block.
 		expect(declaredTool(harness, "mcp__docs__search")?.parameters).toEqual({
 			type: "object",
 			properties: { query: { type: "string" } },
-			additionalProperties: true,
 			required: ["query"],
 		});
 	});
@@ -578,7 +577,7 @@ describe("AgentSession MCP integration", () => {
 		const search = declarations.find((t) => t.name === "mcp__docs__search");
 		expect(search).toMatchObject({
 			description: "Search exactly.",
-			parameters: { type: "object", properties: { query: { type: "string" } }, additionalProperties: true },
+			parameters: { type: "object", properties: { query: { type: "string" } } },
 		});
 		expect(JSON.stringify(search)).not.toContain("FINAL_DESCRIPTION");
 		expect(declarations.map((t) => t.name)).not.toContain("mcp__docs__fail");
@@ -614,7 +613,7 @@ describe("AgentSession MCP integration", () => {
 		// The declaration keeps the first sentence and top-level field types; the full schema is only validated.
 		expect(declarations.find((t) => t.name === "mcp__docs__search")).toMatchObject({
 			description: "Search exactly.",
-			parameters: { type: "object", properties: { query: { type: "string" } }, additionalProperties: true },
+			parameters: { type: "object", properties: { query: { type: "string" } } },
 		});
 		expect(declarations.map((t) => t.name)).not.toContain("mcp__docs__fail");
 		expect(declarations.map((t) => t.name)).not.toContain("mcp__docs__shot");
@@ -831,7 +830,7 @@ describe("AgentSession MCP integration", () => {
 		expect(section).not.toContain("tool_search");
 		expect(declaredTool(harness, "mcp__slow__search")).toMatchObject({
 			description: "Search the docs.",
-			parameters: { additionalProperties: true },
+			parameters: { type: "object" },
 		});
 	});
 

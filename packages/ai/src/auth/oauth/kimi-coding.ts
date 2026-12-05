@@ -11,6 +11,7 @@ import { MAX_AUTH_ERROR_BODY_CHARS, summarizeErrorBody } from "../../utils/error
 import { sleep } from "../../utils/sleep.ts";
 import type { OAuthAuth, OAuthCredential, ProviderAuthInteraction } from "../types.ts";
 import { describeResponseFields, pollOAuthDeviceCodeFlow, readJson, trustedHttpUrl } from "./device-code.ts";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 const CLIENT_ID = "17e5f671-d194-4dfb-9706-5516cb48c098";
 const DEFAULT_OAUTH_HOST = "https://auth.kimi.com";
@@ -157,7 +158,7 @@ async function pollForToken(
 				try {
 					return { status: "complete", value: parseTokenResponse(json, "poll") };
 				} catch (error) {
-					return { status: "failed", message: error instanceof Error ? error.message : String(error) };
+					return { status: "failed", message: errorMessage(error) };
 				}
 			}
 

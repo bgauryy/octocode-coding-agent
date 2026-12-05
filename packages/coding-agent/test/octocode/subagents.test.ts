@@ -242,7 +242,7 @@ describe("subagents", () => {
 			name: "researcher",
 			description: "Reads code",
 			prompt: "Be precise.",
-			tools: "read,grep,bash,file,agent,coordinate,sendMessage,notify,archive,memory,skill,mcp,mcp__*",
+			tools: "read,grep,bash,file,edit,agent,coordinate,sendMessage,notify,archive,memory,skill,mcp,mcp__*",
 			hash: expect.stringMatching(/^[0-9a-f]{16}$/),
 		});
 		const args = buildAgentArgs(profile, "anthropic/claude", SESSION);
@@ -258,7 +258,7 @@ describe("subagents", () => {
 			"--model",
 			"anthropic/claude",
 			"--tools",
-			"read,grep,bash,file,agent,coordinate,sendMessage,notify,archive,memory,skill,mcp,mcp__*",
+			"read,grep,bash,file,edit,agent,coordinate,sendMessage,notify,archive,memory,skill,mcp,mcp__*",
 		]);
 		expect(args).not.toContain("--append-system-prompt");
 	});
@@ -309,6 +309,7 @@ describe("subagents", () => {
 			[
 				"bash",
 				"file",
+				"edit",
 				"agent",
 				"coordinate",
 				"sendMessage",

@@ -122,6 +122,15 @@ impl Outgoing {
     }
 }
 
+/// The text around the cursor when ctrl+v was pressed: a file list from the clipboard is spaced from a word on either
+/// side and, in a `!` draft (`shell`), quoted on one line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PasteContext {
+    pub shell: bool,
+    pub before: Option<char>,
+    pub after: Option<char>,
+}
+
 /// Every input to `reduce`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
@@ -166,6 +175,9 @@ pub enum Action {
     Copy(String),
     /// The clipboard effect finished.
     Copied(Result<(), String>),
+    /// Ctrl+V: read the clipboard (files, an image or text) off the event loop; the result comes back as editor
+    /// actions or an error notice.
+    PasteClipboard(PasteContext),
     /// `$EDITOR` returned (the new text) or failed.
     ExternalEditorDone(Result<String, String>),
     /// Open `$EDITOR` on the editor's text.

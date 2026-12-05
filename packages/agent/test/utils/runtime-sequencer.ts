@@ -17,6 +17,7 @@ import type {
 
 import { EarlyDriver } from "./runtime-sequencer-early.ts";
 import { ToolBatches } from "./runtime-sequencer-batch.ts";
+import { runFailureMessage } from "../../src/agent/run-failure.ts";
 
 export type Handler<P extends RuntimePortName> = RuntimePortHandlers[P];
 export type Req<P extends RuntimePortName> = Parameters<Handler<P>>[0];
@@ -32,7 +33,18 @@ export interface PortCallLog {
 export function createInMemorySequencer(log: PortCallLog[] = []): AgentRuntime {
 	return {
 		async run(spec, handlers, signal) {
-			await new Sequencer(spec, handlers, signal, log).run();
+			const sequencer = new Sequencer(spec, handlers, signal, log);
+			try {
+				await sequencer.run();
+			} catch (error) {
+				// Mirror Rust's terminal reporting; the host no longer supplies a second error sequence.
+				try {
+					await sequencer.endWithFailure(error);
+				} catch {
+					// The port retained a listener's original error, including a rejected failure report.
+				}
+				throw error;
+			}
 		},
 	};
 }
@@ -43,6 +55,7 @@ export class Sequencer {
 	readonly signal: AbortSignal;
 	private readonly log: PortCallLog[];
 	private readonly tools: ToolBatches;
+	private ended = false;
 
 	constructor(spec: RuntimeRunSpec, handlers: RuntimePortHandlers, signal: AbortSignal, log: PortCallLog[]) {
 		this.spec = spec;
@@ -63,7 +76,17 @@ export class Sequencer {
 	}
 
 	event(event: AgentEvent): Promise<unknown> {
+		if (event.type === "agent_end") this.ended = true;
 		return this.call("event", { event, ack: true });
+	}
+
+	async endWithFailure(error: unknown): Promise<void> {
+		if (this.ended) return;
+		const message = runFailureMessage(this.spec.model, error, this.signal.aborted);
+		await this.event({ type: "message_start", message });
+		await this.event({ type: "message_end", message });
+		await this.event({ type: "turn_end", message, toolResults: [] });
+		await this.event({ type: "agent_end", messages: [message] });
 	}
 
 	private async end(): Promise<void> {

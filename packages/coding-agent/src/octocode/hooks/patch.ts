@@ -1,6 +1,6 @@
 import type { JsonObject } from "@octocodeai/octocode-ai";
 import { parsePatch } from "../tool-input/codex-patch/patch.ts";
-import { validatePatchPath } from "../tool-input/file-input.ts";
+import { typedChange, validatePatchPath } from "../tool-input/file-input.ts";
 import { errorMessage, isRecord } from "@octocodeai/octocode-contracts/guards";
 import { canonicalPath } from "@octocodeai/octocode-common/canonical-path";
 import { resolveToolPath } from "../shared/home.ts";
@@ -56,8 +56,9 @@ export function projectCodexPatch(input: Record<string, unknown>, snapshots?: Pa
 				const key = canonicalPath(resolveToolPath(snapshots.cwd, query.path));
 				targets.set(key, (targets.get(key) ?? 0) + 1);
 			}
-	for (const query of input.queries) {
-		if (!isRecord(query)) throw new Error("Invalid file query for patch projection");
+	for (const sent of input.queries) {
+		if (!isRecord(sent)) throw new Error("Invalid file query for patch projection");
+		const query = typedChange(sent);
 		const path = patchPath(query.path);
 		if (query.type === "edit") {
 			// Later queries on the same file see the earlier ones' result, which one Update section per query cannot express.

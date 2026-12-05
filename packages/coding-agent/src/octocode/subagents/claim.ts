@@ -14,6 +14,7 @@ export {
 } from "./concurrency.ts";
 import type { Slots } from "./slots.ts";
 export { Slots } from "./slots.ts";
+import { CLI_MODEL_API } from "../shared/cli-model-api.ts";
 import { modelAvailableToChild, modelEnabled, sessionOnlyProvider } from "./task-model-visibility.ts";
 import type { FeatureSetup, FeatureContext } from "../../core/features/index.ts";
 import type { ReportStatus } from "../native/prompts/report.ts";
@@ -174,6 +175,14 @@ function childAccountError(model: { provider: string; id: string }): Error {
 	);
 }
 
+/** The runner a main-session CLI or ACP route's provider (`codex-cli`, `claude-code`) stands for, else a generic pointer. */
+function cliRouteError(model: { provider: string; id: string }): Error {
+	const runner = model.provider.endsWith("-cli") ? model.provider.slice(0, -"-cli".length) : model.provider;
+	return new Error(
+		`${model.provider}/${model.id} is a main-session CLI route: a child on it gets no Octocode tools. Use \`runner: ${runner}\` to run the task in that CLI.`,
+	);
+}
+
 /** The models a child process can authenticate for; naming a session-only provider explicitly is refused with the reason. */
 function childAvailable(registry: FeatureContext["modelRegistry"] | undefined, explicit: string | undefined) {
 	if (!registry) return [];
@@ -181,6 +190,7 @@ function childAvailable(registry: FeatureContext["modelRegistry"] | undefined, e
 	if (provider && sessionOnlyProvider(registry, provider)) throw sessionOnlyError(provider);
 	const all = registry.getAvailable();
 	const requested = routedModel(explicit, all);
+	if (requested && (requested as { api?: string }).api === CLI_MODEL_API) throw cliRouteError(requested);
 	if (requested && !modelAvailableToChild(registry, requested)) throw childAccountError(requested);
 	return all.filter((model) => modelAvailableToChild(registry, model));
 }

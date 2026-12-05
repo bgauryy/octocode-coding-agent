@@ -1,6 +1,8 @@
 //! What sed's words say and what its script writes. Ports `shell/sed-script.ts`.
 
 use super::forms::Word;
+use regex::Regex;
+use std::sync::LazyLock;
 
 #[derive(Default)]
 struct SedWords {
@@ -330,6 +332,25 @@ fn sed_script_writes(script: &str) -> SedWrites {
     }
 }
 
+static ARITHMETIC: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"\$\(\([^()$`\\]*\)\)").ok());
+
+/// A sed script word spelled only from text and `$((…))` arithmetic (`"$((n+1))p"`), with each arithmetic read as `0`:
+/// a number cannot start a command, so the commands the script holds are the ones the line spells. `None` when the
+/// word holds any other expansion, quote or escape.
+pub(crate) fn arithmetic_script(raw: &str) -> Option<String> {
+    let inner = raw
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+        .unwrap_or(raw);
+    let re = ARITHMETIC.as_ref()?;
+    if !re.is_match(inner) {
+        return None;
+    }
+    let plain = re.replace_all(inner, "0");
+    (!plain.contains(['$', '`', '\\', '"', '\'', '(', ')'])).then(|| plain.into_owned())
+}
+
 /// The files sed writes by its script, from its words after `sed`.
 pub(crate) fn sed_writes(words: &[Word]) -> SedWrites {
     let found = sed_words(words);
@@ -373,6 +394,18 @@ mod tests {
         assert_eq!(sed_writes(&w(&["s/a/b/w log"])).writes, vec!["log"]);
         assert!(sed_writes(&w(&["s/a/b/e"])).unread.is_some());
         assert!(sed_writes(&w(&["-n", "1,5p", "f"])).writes.is_empty());
+    }
+
+    #[test]
+    fn arithmetic_in_a_script_is_a_number() {
+        assert_eq!(arithmetic_script("\"$((n+1))p\"").as_deref(), Some("0p"));
+        assert_eq!(
+            arithmetic_script("$((1+1)),$((2*3))p").as_deref(),
+            Some("0,0p")
+        );
+        assert_eq!(arithmetic_script("\"$(cmd)p\""), None);
+        assert_eq!(arithmetic_script("\"$x$((1))p\""), None);
+        assert_eq!(arithmetic_script("1,5p"), None);
     }
 
     #[test]

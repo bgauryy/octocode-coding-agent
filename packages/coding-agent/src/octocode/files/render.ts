@@ -1,3 +1,4 @@
+import { diffStats } from "../shared/file-outcomes.ts";
 import { fileChanges } from "../tool-input/file-input.ts";
 import { Box, type Component, Text } from "@octocodeai/octocode-tui";
 import { sanitizeTerminalText } from "@octocodeai/octocode-common/sanitize";
@@ -13,7 +14,7 @@ import { formatDuration } from "../shared/format.ts";
 import { stateMark } from "../../theme/status.ts";
 import { isRecord } from "@octocodeai/octocode-contracts/guards";
 import { parseJobMessage, readJobEnd } from "./bash-jobs/message.ts";
-import { bashOutcome, diffStats, querySize, type BashDetails, type QueryOutcome } from "./outcome.ts";
+import { bashOutcome, querySize, type BashDetails, type QueryOutcome } from "./outcome.ts";
 
 /**
  * How the files tools draw: `Bash(cmd)` / `⎿  exit 0 · 12 lines` and the last lines, `File(edit a.ts)` /

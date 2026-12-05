@@ -1,0 +1,2539 @@
+[
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__docs__search",
+			"input": {
+				"q": "x"
+			},
+			"facts": {
+				"cwd": "{ROOT}/work",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": false
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [],
+			"cookies": [],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__docs__read",
+			"input": {
+				"q": "x"
+			},
+			"facts": {
+				"cwd": "{ROOT}/work",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": true
+			}
+		},
+		"recorded": {
+			"action": "mcp.read",
+			"control": [],
+			"cookies": [],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__docs__drop",
+			"input": {},
+			"facts": {
+				"cwd": "{ROOT}/work",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": true,
+				"declaredRead": false
+			}
+		},
+		"recorded": {
+			"action": "mcp.destructive",
+			"control": [],
+			"cookies": [],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__docs__read",
+			"input": {},
+			"facts": {
+				"cwd": "{ROOT}/work",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": true,
+				"declaredRead": true
+			}
+		},
+		"recorded": {
+			"action": "mcp.destructive",
+			"control": [],
+			"cookies": [],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__open",
+			"input": {
+				"url": "https://example.com"
+			},
+			"facts": {
+				"cwd": "{ROOT}/work",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "open",
+					"cdp": [],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [],
+			"cookies": [],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__cdp",
+			"input": {},
+			"facts": {
+				"cwd": "{ROOT}/work",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "cdp",
+					"cdp": [],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [],
+			"cookies": [
+				"Raw CDP, which can execute arbitrary browser code or access cookies"
+			],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__cdp",
+			"input": {
+				"method": "Page.navigate",
+				"params": {
+					"url": "https://a"
+				}
+			},
+			"facts": {
+				"cwd": "{ROOT}/work",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "cdp",
+					"cdp": [
+						{
+							"method": "Page.navigate",
+							"params": {
+								"url": "https://a"
+							}
+						}
+					],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [],
+			"cookies": [
+				"Raw CDP (Page.navigate), which can execute arbitrary browser code or access cookies"
+			],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__cdp",
+			"input": {
+				"method": "Browser.setDownloadBehavior",
+				"params": {
+					"behavior": "allow",
+					"downloadPath": "/tmp/d"
+				}
+			},
+			"facts": {
+				"cwd": "{ROOT}/work",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "cdp",
+					"cdp": [
+						{
+							"method": "Browser.setDownloadBehavior",
+							"params": {
+								"behavior": "allow",
+								"downloadPath": "/tmp/d"
+							}
+						}
+					],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [
+				"CDP Browser.setDownloadBehavior, which lets Chrome save downloads to /tmp/d"
+			],
+			"cookies": [
+				"Raw CDP (Browser.setDownloadBehavior), which can execute arbitrary browser code or access cookies"
+			],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__cdp",
+			"input": {
+				"method": "Browser.setDownloadBehavior",
+				"params": {
+					"behavior": "deny"
+				}
+			},
+			"facts": {
+				"cwd": "{ROOT}/work",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "cdp",
+					"cdp": [
+						{
+							"method": "Browser.setDownloadBehavior",
+							"params": {
+								"behavior": "deny"
+							}
+						}
+					],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [],
+			"cookies": [
+				"Raw CDP (Browser.setDownloadBehavior), which can execute arbitrary browser code or access cookies"
+			],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__cdp",
+			"input": {
+				"method": "Page.setDownloadBehavior",
+				"params": {
+					"behavior": "default"
+				}
+			},
+			"facts": {
+				"cwd": "{ROOT}/work",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "cdp",
+					"cdp": [
+						{
+							"method": "Page.setDownloadBehavior",
+							"params": {
+								"behavior": "default"
+							}
+						}
+					],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [],
+			"cookies": [
+				"Raw CDP (Page.setDownloadBehavior), which can execute arbitrary browser code or access cookies"
+			],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__cdp",
+			"input": {
+				"method": "Page.setDownloadBehavior",
+				"params": {}
+			},
+			"facts": {
+				"cwd": "{ROOT}/work",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "cdp",
+					"cdp": [
+						{
+							"method": "Page.setDownloadBehavior",
+							"params": {}
+						}
+					],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [
+				"CDP Page.setDownloadBehavior, which lets Chrome save downloads to its download folder"
+			],
+			"cookies": [
+				"Raw CDP (Page.setDownloadBehavior), which can execute arbitrary browser code or access cookies"
+			],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__cdp",
+			"input": {
+				"method": "Target.sendMessageToTarget",
+				"params": {
+					"message": "{}"
+				}
+			},
+			"facts": {
+				"cwd": "{ROOT}/work",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "cdp",
+					"cdp": [
+						{
+							"method": "Target.sendMessageToTarget",
+							"params": {
+								"message": "{}"
+							}
+						}
+					],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [
+				"CDP Target.sendMessageToTarget, which sends a command the check cannot see"
+			],
+			"cookies": [
+				"Raw CDP (Target.sendMessageToTarget), which can execute arbitrary browser code or access cookies"
+			],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__cdp",
+			"input": {
+				"method": "DOM.setFileInputFiles",
+				"params": {
+					"files": [
+						"sub/in.txt",
+						"{ROOT}/out.txt"
+					]
+				}
+			},
+			"facts": {
+				"cwd": "{ROOT}/work",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "cdp",
+					"cdp": [
+						{
+							"method": "DOM.setFileInputFiles",
+							"params": {
+								"files": [
+									"sub/in.txt",
+									"{ROOT}/out.txt"
+								]
+							}
+						}
+					],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [],
+			"cookies": [
+				"Raw CDP (DOM.setFileInputFiles), which can execute arbitrary browser code or access cookies"
+			],
+			"outside": [
+				"{ROOT}/out.txt"
+			]
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__cdp",
+			"input": {
+				"method": "DOM.setFileInputFiles",
+				"params": {
+					"files": "link.txt|sub/in.txt| ../out.txt "
+				}
+			},
+			"facts": {
+				"cwd": "{ROOT}/work",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "cdp",
+					"cdp": [
+						{
+							"method": "DOM.setFileInputFiles",
+							"params": {
+								"files": "link.txt|sub/in.txt| ../out.txt "
+							}
+						}
+					],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [],
+			"cookies": [
+				"Raw CDP (DOM.setFileInputFiles), which can execute arbitrary browser code or access cookies"
+			],
+			"outside": [
+				"{ROOT}/out.txt"
+			]
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__cdp",
+			"input": {
+				"method": "DOM.setFileInputFiles",
+				"params": {
+					"files": 3
+				}
+			},
+			"facts": {
+				"cwd": "{ROOT}/work",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "cdp",
+					"cdp": [
+						{
+							"method": "DOM.setFileInputFiles",
+							"params": {
+								"files": 3
+							}
+						}
+					],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [],
+			"cookies": [
+				"Raw CDP (DOM.setFileInputFiles), which can execute arbitrary browser code or access cookies"
+			],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__act",
+			"input": {
+				"action": "click",
+				"selector": "#a"
+			},
+			"facts": {
+				"cwd": "{ROOT}/work",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "act",
+					"cdp": [],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [],
+			"cookies": [],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__plan",
+			"input": {
+				"plan": {
+					"steps": [
+						{
+							"op": "act",
+							"action": "upload",
+							"value": [
+								"sub/in.txt",
+								"../out.txt",
+								"../out.txt"
+							]
+						},
+						{
+							"op": "evaluate",
+							"expression": "1"
+						},
+						{
+							"op": "cdp",
+							"method": "Runtime.evaluate",
+							"params": {}
+						},
+						{
+							"op": "goto",
+							"url": "https://a"
+						}
+					]
+				}
+			},
+			"facts": {
+				"cwd": "{ROOT}/work",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "plan",
+					"cdp": [
+						{
+							"method": "Runtime.evaluate",
+							"params": {}
+						}
+					],
+					"acts": [
+						{
+							"op": "act",
+							"action": "upload",
+							"value": [
+								"sub/in.txt",
+								"../out.txt",
+								"../out.txt"
+							]
+						}
+					],
+					"scripts": [
+						"an evaluate step"
+					],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [
+				"A custom page script (an evaluate step), which runs arbitrary code in the page"
+			],
+			"cookies": [
+				"Raw CDP (Runtime.evaluate), which can execute arbitrary browser code or access cookies"
+			],
+			"outside": [
+				"{ROOT}/out.txt"
+			]
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__plan",
+			"input": {
+				"plan": {
+					"steps": [
+						{
+							"op": "act",
+							"action": "upload",
+							"value": "{ROOT}/out.txt"
+						}
+					]
+				}
+			},
+			"facts": {
+				"cwd": "{ROOT}/work",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "plan",
+					"cdp": [],
+					"acts": [
+						{
+							"op": "act",
+							"action": "upload",
+							"value": "{ROOT}/out.txt"
+						}
+					],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [],
+			"cookies": [],
+			"outside": [
+				"{ROOT}/out.txt"
+			]
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__connect",
+			"input": {
+				"attach": true
+			},
+			"facts": {
+				"cwd": "{ROOT}/work",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "connect",
+					"cdp": [],
+					"acts": [],
+					"scripts": [],
+					"attach": true
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [
+				"Attaching to a browser you already run, with its logged-in pages and cookies"
+			],
+			"cookies": [],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__connect",
+			"input": {
+				"launch": {
+					"chromePath": "/Applications/Other.app"
+				}
+			},
+			"facts": {
+				"cwd": "{ROOT}/work",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "connect",
+					"cdp": [],
+					"acts": [],
+					"scripts": [],
+					"chromePath": "/Applications/Other.app",
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [
+				"Starting /Applications/Other.app as the browser (launch.chromePath)"
+			],
+			"cookies": [],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__connect",
+			"input": {
+				"launch": {
+					"chromePath": ""
+				}
+			},
+			"facts": {
+				"cwd": "{ROOT}/work",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "connect",
+					"cdp": [],
+					"acts": [],
+					"scripts": [],
+					"chromePath": "",
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [
+				"Starting a program as the browser (launch.chromePath)"
+			],
+			"cookies": [],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__connect",
+			"input": {
+				"launch": {
+					"chromePath": 3
+				},
+				"attach": false
+			},
+			"facts": {
+				"cwd": "{ROOT}/work",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "connect",
+					"cdp": [],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [],
+			"cookies": [],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__flow",
+			"input": {
+				"params": {
+					"trigger": "x"
+				}
+			},
+			"facts": {
+				"cwd": "{ROOT}/work",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "flow",
+					"cdp": [],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [],
+			"cookies": [],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__flow",
+			"input": {
+				"flow": "login",
+				"params": {
+					"url": "https://a"
+				}
+			},
+			"facts": {
+				"cwd": "{ROOT}/work",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "flow",
+					"cdp": [],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [],
+			"cookies": [],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__docs__search",
+			"input": {
+				"q": "x"
+			},
+			"facts": {
+				"cwd": "{ROOT}/work/sub",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": false
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [],
+			"cookies": [],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__docs__read",
+			"input": {
+				"q": "x"
+			},
+			"facts": {
+				"cwd": "{ROOT}/work/sub",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": true
+			}
+		},
+		"recorded": {
+			"action": "mcp.read",
+			"control": [],
+			"cookies": [],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__docs__drop",
+			"input": {},
+			"facts": {
+				"cwd": "{ROOT}/work/sub",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": true,
+				"declaredRead": false
+			}
+		},
+		"recorded": {
+			"action": "mcp.destructive",
+			"control": [],
+			"cookies": [],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__docs__read",
+			"input": {},
+			"facts": {
+				"cwd": "{ROOT}/work/sub",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": true,
+				"declaredRead": true
+			}
+		},
+		"recorded": {
+			"action": "mcp.destructive",
+			"control": [],
+			"cookies": [],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__open",
+			"input": {
+				"url": "https://example.com"
+			},
+			"facts": {
+				"cwd": "{ROOT}/work/sub",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "open",
+					"cdp": [],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [],
+			"cookies": [],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__cdp",
+			"input": {},
+			"facts": {
+				"cwd": "{ROOT}/work/sub",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "cdp",
+					"cdp": [],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [],
+			"cookies": [
+				"Raw CDP, which can execute arbitrary browser code or access cookies"
+			],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__cdp",
+			"input": {
+				"method": "Page.navigate",
+				"params": {
+					"url": "https://a"
+				}
+			},
+			"facts": {
+				"cwd": "{ROOT}/work/sub",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "cdp",
+					"cdp": [
+						{
+							"method": "Page.navigate",
+							"params": {
+								"url": "https://a"
+							}
+						}
+					],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [],
+			"cookies": [
+				"Raw CDP (Page.navigate), which can execute arbitrary browser code or access cookies"
+			],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__cdp",
+			"input": {
+				"method": "Browser.setDownloadBehavior",
+				"params": {
+					"behavior": "allow",
+					"downloadPath": "/tmp/d"
+				}
+			},
+			"facts": {
+				"cwd": "{ROOT}/work/sub",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "cdp",
+					"cdp": [
+						{
+							"method": "Browser.setDownloadBehavior",
+							"params": {
+								"behavior": "allow",
+								"downloadPath": "/tmp/d"
+							}
+						}
+					],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [
+				"CDP Browser.setDownloadBehavior, which lets Chrome save downloads to /tmp/d"
+			],
+			"cookies": [
+				"Raw CDP (Browser.setDownloadBehavior), which can execute arbitrary browser code or access cookies"
+			],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__cdp",
+			"input": {
+				"method": "Browser.setDownloadBehavior",
+				"params": {
+					"behavior": "deny"
+				}
+			},
+			"facts": {
+				"cwd": "{ROOT}/work/sub",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "cdp",
+					"cdp": [
+						{
+							"method": "Browser.setDownloadBehavior",
+							"params": {
+								"behavior": "deny"
+							}
+						}
+					],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [],
+			"cookies": [
+				"Raw CDP (Browser.setDownloadBehavior), which can execute arbitrary browser code or access cookies"
+			],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__cdp",
+			"input": {
+				"method": "Page.setDownloadBehavior",
+				"params": {
+					"behavior": "default"
+				}
+			},
+			"facts": {
+				"cwd": "{ROOT}/work/sub",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "cdp",
+					"cdp": [
+						{
+							"method": "Page.setDownloadBehavior",
+							"params": {
+								"behavior": "default"
+							}
+						}
+					],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [],
+			"cookies": [
+				"Raw CDP (Page.setDownloadBehavior), which can execute arbitrary browser code or access cookies"
+			],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__cdp",
+			"input": {
+				"method": "Page.setDownloadBehavior",
+				"params": {}
+			},
+			"facts": {
+				"cwd": "{ROOT}/work/sub",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "cdp",
+					"cdp": [
+						{
+							"method": "Page.setDownloadBehavior",
+							"params": {}
+						}
+					],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [
+				"CDP Page.setDownloadBehavior, which lets Chrome save downloads to its download folder"
+			],
+			"cookies": [
+				"Raw CDP (Page.setDownloadBehavior), which can execute arbitrary browser code or access cookies"
+			],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__cdp",
+			"input": {
+				"method": "Target.sendMessageToTarget",
+				"params": {
+					"message": "{}"
+				}
+			},
+			"facts": {
+				"cwd": "{ROOT}/work/sub",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "cdp",
+					"cdp": [
+						{
+							"method": "Target.sendMessageToTarget",
+							"params": {
+								"message": "{}"
+							}
+						}
+					],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [
+				"CDP Target.sendMessageToTarget, which sends a command the check cannot see"
+			],
+			"cookies": [
+				"Raw CDP (Target.sendMessageToTarget), which can execute arbitrary browser code or access cookies"
+			],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__cdp",
+			"input": {
+				"method": "DOM.setFileInputFiles",
+				"params": {
+					"files": [
+						"sub/in.txt",
+						"{ROOT}/out.txt"
+					]
+				}
+			},
+			"facts": {
+				"cwd": "{ROOT}/work/sub",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "cdp",
+					"cdp": [
+						{
+							"method": "DOM.setFileInputFiles",
+							"params": {
+								"files": [
+									"sub/in.txt",
+									"{ROOT}/out.txt"
+								]
+							}
+						}
+					],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [],
+			"cookies": [
+				"Raw CDP (DOM.setFileInputFiles), which can execute arbitrary browser code or access cookies"
+			],
+			"outside": [
+				"{ROOT}/out.txt"
+			]
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__cdp",
+			"input": {
+				"method": "DOM.setFileInputFiles",
+				"params": {
+					"files": "link.txt|sub/in.txt| ../out.txt "
+				}
+			},
+			"facts": {
+				"cwd": "{ROOT}/work/sub",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "cdp",
+					"cdp": [
+						{
+							"method": "DOM.setFileInputFiles",
+							"params": {
+								"files": "link.txt|sub/in.txt| ../out.txt "
+							}
+						}
+					],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [],
+			"cookies": [
+				"Raw CDP (DOM.setFileInputFiles), which can execute arbitrary browser code or access cookies"
+			],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__cdp",
+			"input": {
+				"method": "DOM.setFileInputFiles",
+				"params": {
+					"files": 3
+				}
+			},
+			"facts": {
+				"cwd": "{ROOT}/work/sub",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "cdp",
+					"cdp": [
+						{
+							"method": "DOM.setFileInputFiles",
+							"params": {
+								"files": 3
+							}
+						}
+					],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [],
+			"cookies": [
+				"Raw CDP (DOM.setFileInputFiles), which can execute arbitrary browser code or access cookies"
+			],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__act",
+			"input": {
+				"action": "click",
+				"selector": "#a"
+			},
+			"facts": {
+				"cwd": "{ROOT}/work/sub",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "act",
+					"cdp": [],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [],
+			"cookies": [],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__plan",
+			"input": {
+				"plan": {
+					"steps": [
+						{
+							"op": "act",
+							"action": "upload",
+							"value": [
+								"sub/in.txt",
+								"../out.txt",
+								"../out.txt"
+							]
+						},
+						{
+							"op": "evaluate",
+							"expression": "1"
+						},
+						{
+							"op": "cdp",
+							"method": "Runtime.evaluate",
+							"params": {}
+						},
+						{
+							"op": "goto",
+							"url": "https://a"
+						}
+					]
+				}
+			},
+			"facts": {
+				"cwd": "{ROOT}/work/sub",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "plan",
+					"cdp": [
+						{
+							"method": "Runtime.evaluate",
+							"params": {}
+						}
+					],
+					"acts": [
+						{
+							"op": "act",
+							"action": "upload",
+							"value": [
+								"sub/in.txt",
+								"../out.txt",
+								"../out.txt"
+							]
+						}
+					],
+					"scripts": [
+						"an evaluate step"
+					],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [
+				"A custom page script (an evaluate step), which runs arbitrary code in the page"
+			],
+			"cookies": [
+				"Raw CDP (Runtime.evaluate), which can execute arbitrary browser code or access cookies"
+			],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__plan",
+			"input": {
+				"plan": {
+					"steps": [
+						{
+							"op": "act",
+							"action": "upload",
+							"value": "{ROOT}/out.txt"
+						}
+					]
+				}
+			},
+			"facts": {
+				"cwd": "{ROOT}/work/sub",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "plan",
+					"cdp": [],
+					"acts": [
+						{
+							"op": "act",
+							"action": "upload",
+							"value": "{ROOT}/out.txt"
+						}
+					],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [],
+			"cookies": [],
+			"outside": [
+				"{ROOT}/out.txt"
+			]
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__connect",
+			"input": {
+				"attach": true
+			},
+			"facts": {
+				"cwd": "{ROOT}/work/sub",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "connect",
+					"cdp": [],
+					"acts": [],
+					"scripts": [],
+					"attach": true
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [
+				"Attaching to a browser you already run, with its logged-in pages and cookies"
+			],
+			"cookies": [],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__connect",
+			"input": {
+				"launch": {
+					"chromePath": "/Applications/Other.app"
+				}
+			},
+			"facts": {
+				"cwd": "{ROOT}/work/sub",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "connect",
+					"cdp": [],
+					"acts": [],
+					"scripts": [],
+					"chromePath": "/Applications/Other.app",
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [
+				"Starting /Applications/Other.app as the browser (launch.chromePath)"
+			],
+			"cookies": [],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__connect",
+			"input": {
+				"launch": {
+					"chromePath": ""
+				}
+			},
+			"facts": {
+				"cwd": "{ROOT}/work/sub",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "connect",
+					"cdp": [],
+					"acts": [],
+					"scripts": [],
+					"chromePath": "",
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [
+				"Starting a program as the browser (launch.chromePath)"
+			],
+			"cookies": [],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__connect",
+			"input": {
+				"launch": {
+					"chromePath": 3
+				},
+				"attach": false
+			},
+			"facts": {
+				"cwd": "{ROOT}/work/sub",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "connect",
+					"cdp": [],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [],
+			"cookies": [],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__flow",
+			"input": {
+				"params": {
+					"trigger": "x"
+				}
+			},
+			"facts": {
+				"cwd": "{ROOT}/work/sub",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "flow",
+					"cdp": [],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [],
+			"cookies": [],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__flow",
+			"input": {
+				"flow": "login",
+				"params": {
+					"url": "https://a"
+				}
+			},
+			"facts": {
+				"cwd": "{ROOT}/work/sub",
+				"workspace": "{ROOT}/work",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "flow",
+					"cdp": [],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [],
+			"cookies": [],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__docs__search",
+			"input": {
+				"q": "x"
+			},
+			"facts": {
+				"cwd": "{ROOT}/nows",
+				"workspace": "{ROOT}/nows",
+				"destructiveHint": false,
+				"declaredRead": false
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [],
+			"cookies": [],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__docs__read",
+			"input": {
+				"q": "x"
+			},
+			"facts": {
+				"cwd": "{ROOT}/nows",
+				"workspace": "{ROOT}/nows",
+				"destructiveHint": false,
+				"declaredRead": true
+			}
+		},
+		"recorded": {
+			"action": "mcp.read",
+			"control": [],
+			"cookies": [],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__docs__drop",
+			"input": {},
+			"facts": {
+				"cwd": "{ROOT}/nows",
+				"workspace": "{ROOT}/nows",
+				"destructiveHint": true,
+				"declaredRead": false
+			}
+		},
+		"recorded": {
+			"action": "mcp.destructive",
+			"control": [],
+			"cookies": [],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__docs__read",
+			"input": {},
+			"facts": {
+				"cwd": "{ROOT}/nows",
+				"workspace": "{ROOT}/nows",
+				"destructiveHint": true,
+				"declaredRead": true
+			}
+		},
+		"recorded": {
+			"action": "mcp.destructive",
+			"control": [],
+			"cookies": [],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__open",
+			"input": {
+				"url": "https://example.com"
+			},
+			"facts": {
+				"cwd": "{ROOT}/nows",
+				"workspace": "{ROOT}/nows",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "open",
+					"cdp": [],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [],
+			"cookies": [],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__cdp",
+			"input": {},
+			"facts": {
+				"cwd": "{ROOT}/nows",
+				"workspace": "{ROOT}/nows",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "cdp",
+					"cdp": [],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [],
+			"cookies": [
+				"Raw CDP, which can execute arbitrary browser code or access cookies"
+			],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__cdp",
+			"input": {
+				"method": "Page.navigate",
+				"params": {
+					"url": "https://a"
+				}
+			},
+			"facts": {
+				"cwd": "{ROOT}/nows",
+				"workspace": "{ROOT}/nows",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "cdp",
+					"cdp": [
+						{
+							"method": "Page.navigate",
+							"params": {
+								"url": "https://a"
+							}
+						}
+					],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [],
+			"cookies": [
+				"Raw CDP (Page.navigate), which can execute arbitrary browser code or access cookies"
+			],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__cdp",
+			"input": {
+				"method": "Browser.setDownloadBehavior",
+				"params": {
+					"behavior": "allow",
+					"downloadPath": "/tmp/d"
+				}
+			},
+			"facts": {
+				"cwd": "{ROOT}/nows",
+				"workspace": "{ROOT}/nows",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "cdp",
+					"cdp": [
+						{
+							"method": "Browser.setDownloadBehavior",
+							"params": {
+								"behavior": "allow",
+								"downloadPath": "/tmp/d"
+							}
+						}
+					],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [
+				"CDP Browser.setDownloadBehavior, which lets Chrome save downloads to /tmp/d"
+			],
+			"cookies": [
+				"Raw CDP (Browser.setDownloadBehavior), which can execute arbitrary browser code or access cookies"
+			],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__cdp",
+			"input": {
+				"method": "Browser.setDownloadBehavior",
+				"params": {
+					"behavior": "deny"
+				}
+			},
+			"facts": {
+				"cwd": "{ROOT}/nows",
+				"workspace": "{ROOT}/nows",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "cdp",
+					"cdp": [
+						{
+							"method": "Browser.setDownloadBehavior",
+							"params": {
+								"behavior": "deny"
+							}
+						}
+					],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [],
+			"cookies": [
+				"Raw CDP (Browser.setDownloadBehavior), which can execute arbitrary browser code or access cookies"
+			],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__cdp",
+			"input": {
+				"method": "Page.setDownloadBehavior",
+				"params": {
+					"behavior": "default"
+				}
+			},
+			"facts": {
+				"cwd": "{ROOT}/nows",
+				"workspace": "{ROOT}/nows",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "cdp",
+					"cdp": [
+						{
+							"method": "Page.setDownloadBehavior",
+							"params": {
+								"behavior": "default"
+							}
+						}
+					],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [],
+			"cookies": [
+				"Raw CDP (Page.setDownloadBehavior), which can execute arbitrary browser code or access cookies"
+			],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__cdp",
+			"input": {
+				"method": "Page.setDownloadBehavior",
+				"params": {}
+			},
+			"facts": {
+				"cwd": "{ROOT}/nows",
+				"workspace": "{ROOT}/nows",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "cdp",
+					"cdp": [
+						{
+							"method": "Page.setDownloadBehavior",
+							"params": {}
+						}
+					],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [
+				"CDP Page.setDownloadBehavior, which lets Chrome save downloads to its download folder"
+			],
+			"cookies": [
+				"Raw CDP (Page.setDownloadBehavior), which can execute arbitrary browser code or access cookies"
+			],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__cdp",
+			"input": {
+				"method": "Target.sendMessageToTarget",
+				"params": {
+					"message": "{}"
+				}
+			},
+			"facts": {
+				"cwd": "{ROOT}/nows",
+				"workspace": "{ROOT}/nows",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "cdp",
+					"cdp": [
+						{
+							"method": "Target.sendMessageToTarget",
+							"params": {
+								"message": "{}"
+							}
+						}
+					],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [
+				"CDP Target.sendMessageToTarget, which sends a command the check cannot see"
+			],
+			"cookies": [
+				"Raw CDP (Target.sendMessageToTarget), which can execute arbitrary browser code or access cookies"
+			],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__cdp",
+			"input": {
+				"method": "DOM.setFileInputFiles",
+				"params": {
+					"files": [
+						"sub/in.txt",
+						"{ROOT}/out.txt"
+					]
+				}
+			},
+			"facts": {
+				"cwd": "{ROOT}/nows",
+				"workspace": "{ROOT}/nows",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "cdp",
+					"cdp": [
+						{
+							"method": "DOM.setFileInputFiles",
+							"params": {
+								"files": [
+									"sub/in.txt",
+									"{ROOT}/out.txt"
+								]
+							}
+						}
+					],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [],
+			"cookies": [
+				"Raw CDP (DOM.setFileInputFiles), which can execute arbitrary browser code or access cookies"
+			],
+			"outside": [
+				"{ROOT}/out.txt"
+			]
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__cdp",
+			"input": {
+				"method": "DOM.setFileInputFiles",
+				"params": {
+					"files": "link.txt|sub/in.txt| ../out.txt "
+				}
+			},
+			"facts": {
+				"cwd": "{ROOT}/nows",
+				"workspace": "{ROOT}/nows",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "cdp",
+					"cdp": [
+						{
+							"method": "DOM.setFileInputFiles",
+							"params": {
+								"files": "link.txt|sub/in.txt| ../out.txt "
+							}
+						}
+					],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [],
+			"cookies": [
+				"Raw CDP (DOM.setFileInputFiles), which can execute arbitrary browser code or access cookies"
+			],
+			"outside": [
+				"{ROOT}/out.txt"
+			]
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__cdp",
+			"input": {
+				"method": "DOM.setFileInputFiles",
+				"params": {
+					"files": 3
+				}
+			},
+			"facts": {
+				"cwd": "{ROOT}/nows",
+				"workspace": "{ROOT}/nows",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "cdp",
+					"cdp": [
+						{
+							"method": "DOM.setFileInputFiles",
+							"params": {
+								"files": 3
+							}
+						}
+					],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [],
+			"cookies": [
+				"Raw CDP (DOM.setFileInputFiles), which can execute arbitrary browser code or access cookies"
+			],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__act",
+			"input": {
+				"action": "click",
+				"selector": "#a"
+			},
+			"facts": {
+				"cwd": "{ROOT}/nows",
+				"workspace": "{ROOT}/nows",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "act",
+					"cdp": [],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [],
+			"cookies": [],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__plan",
+			"input": {
+				"plan": {
+					"steps": [
+						{
+							"op": "act",
+							"action": "upload",
+							"value": [
+								"sub/in.txt",
+								"../out.txt",
+								"../out.txt"
+							]
+						},
+						{
+							"op": "evaluate",
+							"expression": "1"
+						},
+						{
+							"op": "cdp",
+							"method": "Runtime.evaluate",
+							"params": {}
+						},
+						{
+							"op": "goto",
+							"url": "https://a"
+						}
+					]
+				}
+			},
+			"facts": {
+				"cwd": "{ROOT}/nows",
+				"workspace": "{ROOT}/nows",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "plan",
+					"cdp": [
+						{
+							"method": "Runtime.evaluate",
+							"params": {}
+						}
+					],
+					"acts": [
+						{
+							"op": "act",
+							"action": "upload",
+							"value": [
+								"sub/in.txt",
+								"../out.txt",
+								"../out.txt"
+							]
+						}
+					],
+					"scripts": [
+						"an evaluate step"
+					],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [
+				"A custom page script (an evaluate step), which runs arbitrary code in the page"
+			],
+			"cookies": [
+				"Raw CDP (Runtime.evaluate), which can execute arbitrary browser code or access cookies"
+			],
+			"outside": [
+				"{ROOT}/out.txt"
+			]
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__plan",
+			"input": {
+				"plan": {
+					"steps": [
+						{
+							"op": "act",
+							"action": "upload",
+							"value": "{ROOT}/out.txt"
+						}
+					]
+				}
+			},
+			"facts": {
+				"cwd": "{ROOT}/nows",
+				"workspace": "{ROOT}/nows",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "plan",
+					"cdp": [],
+					"acts": [
+						{
+							"op": "act",
+							"action": "upload",
+							"value": "{ROOT}/out.txt"
+						}
+					],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [],
+			"cookies": [],
+			"outside": [
+				"{ROOT}/out.txt"
+			]
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__connect",
+			"input": {
+				"attach": true
+			},
+			"facts": {
+				"cwd": "{ROOT}/nows",
+				"workspace": "{ROOT}/nows",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "connect",
+					"cdp": [],
+					"acts": [],
+					"scripts": [],
+					"attach": true
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [
+				"Attaching to a browser you already run, with its logged-in pages and cookies"
+			],
+			"cookies": [],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__connect",
+			"input": {
+				"launch": {
+					"chromePath": "/Applications/Other.app"
+				}
+			},
+			"facts": {
+				"cwd": "{ROOT}/nows",
+				"workspace": "{ROOT}/nows",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "connect",
+					"cdp": [],
+					"acts": [],
+					"scripts": [],
+					"chromePath": "/Applications/Other.app",
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [
+				"Starting /Applications/Other.app as the browser (launch.chromePath)"
+			],
+			"cookies": [],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__connect",
+			"input": {
+				"launch": {
+					"chromePath": ""
+				}
+			},
+			"facts": {
+				"cwd": "{ROOT}/nows",
+				"workspace": "{ROOT}/nows",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "connect",
+					"cdp": [],
+					"acts": [],
+					"scripts": [],
+					"chromePath": "",
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [
+				"Starting a program as the browser (launch.chromePath)"
+			],
+			"cookies": [],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__connect",
+			"input": {
+				"launch": {
+					"chromePath": 3
+				},
+				"attach": false
+			},
+			"facts": {
+				"cwd": "{ROOT}/nows",
+				"workspace": "{ROOT}/nows",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "connect",
+					"cdp": [],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [],
+			"cookies": [],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__flow",
+			"input": {
+				"params": {
+					"trigger": "x"
+				}
+			},
+			"facts": {
+				"cwd": "{ROOT}/nows",
+				"workspace": "{ROOT}/nows",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "flow",
+					"cdp": [],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [],
+			"cookies": [],
+			"outside": []
+		}
+	},
+	{
+		"question": {
+			"family": "mcp-call",
+			"tool": "mcp__browser__flow",
+			"input": {
+				"flow": "login",
+				"params": {
+					"url": "https://a"
+				}
+			},
+			"facts": {
+				"cwd": "{ROOT}/nows",
+				"workspace": "{ROOT}/nows",
+				"destructiveHint": false,
+				"declaredRead": false,
+				"browser": {
+					"tool": "flow",
+					"cdp": [],
+					"acts": [],
+					"scripts": [],
+					"attach": false
+				}
+			}
+		},
+		"recorded": {
+			"action": "mcp.write",
+			"control": [],
+			"cookies": [],
+			"outside": []
+		}
+	}
+]

@@ -18,7 +18,7 @@ import {
 	PendingMessageQueue,
 	reduceAgentState,
 } from "./agent/state.ts";
-import { type ActiveRun, reportRunFailure, settleAbandonedTools } from "./agent/run-end.ts";
+import { type ActiveRun, settleAbandonedTools } from "./agent/run-end.ts";
 import { getDefaultStreamFn } from "./stream-fn.ts";
 import type {
 	AgentEvent,
@@ -334,11 +334,13 @@ export abstract class Agent {
 		} catch (error) {
 			run.loopFailed = true;
 			try {
-				if (run.ended) this._state.errorMessage = error instanceof Error ? error.message : String(error);
-				else await reportRunFailure(this._state.model, error, abortController.signal.aborted, emit);
+				this._state.errorMessage = error instanceof Error ? error.message : String(error);
+				// The runtime owns failure events. If their delivery failed before agent_end, propagate it without
+				// attempting the same report again from the host.
+				if (!run.ended) throw error;
 			} finally {
 				// Stop the run's other work (parallel tools still running) before going idle, even when reporting failed; the
-				// failure is reported first, as a failed run, not an aborted one. Calls that honour the abort end before idle.
+				// runtime has already attempted its failure report. Calls that honour the abort end before idle.
 				abortController.abort();
 				await settleAbandonedTools(run.abandoned);
 				run.abandoned.length = 0;
@@ -366,6 +368,7 @@ export abstract class Agent {
 	 */
 	protected async processEvents(event: AgentEvent, run: ActiveRun): Promise<void> {
 		if (this.activeRun !== run) throw new Error("Agent listener invoked outside active run");
+		if (run.ended) throw new Error("Agent event emitted after agent_end");
 		reduceAgentState(this._state, event);
 		if (event.type === "agent_end") run.ended = true;
 		await deliverAgentEvent(this.listeners, event, run.abortController.signal, this.onListenerError);

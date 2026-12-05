@@ -1,1 +1,1 @@
-(FYI, no reply owed)
+(FYI: send no mail and write no text unless it changes your plan)

@@ -60,6 +60,22 @@ describe("octocode-agent adapter", () => {
 		await session.close();
 		expect(existsSync(run.home)).toBe(false);
 	});
+
+	it("lets a custom provider use the local gateway without a credential", async () => {
+		const session = await octocodeAgentAdapter({
+			bundle: fakeBundle(),
+			provider: { id: "local", api: "anthropic-messages", model: { id: "scripted" } },
+		}).start({ gatewayUrl: "http://127.0.0.1:1234" });
+		try {
+			const run = await session.run("hello");
+			expect(run.exitCode).toBe(0);
+			const provider = JSON.parse(run.events[0].models as string).providers.local;
+			expect(provider.apiKey).toBe("no-key");
+			expect(provider.baseUrl).toBe("http://127.0.0.1:1234");
+		} finally {
+			await session.close();
+		}
+	});
 });
 
 describe("reference adapter", () => {

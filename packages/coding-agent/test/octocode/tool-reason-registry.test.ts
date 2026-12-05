@@ -75,8 +75,8 @@ describe("the required reason on every core tool", () => {
 		const reasoned = tools.filter(({ name }) => takesCallReason(name));
 		expect(missingReason(reasoned)).toEqual([]);
 		expect(reasonNotFirst(reasoned)).toEqual([]);
-		// Only the top-level slot is the model's; a nested one is declared where the tool reads it per item (`file` queries).
-		expect(nestedReasonSlots(reasoned)).toEqual(["file"]);
+		// Only the top-level slot is the model's; a nested one is declared where the tool reads it per item (`file` and `edit` queries).
+		expect(nestedReasonSlots(reasoned)).toEqual(["edit", "file"]);
 		for (const { name, parameters } of reasoned) {
 			// The shared schema carries no description (the policy says once what to write); only a tool that declares
 			// its own `reason` (to read it in `execute`) adds one.

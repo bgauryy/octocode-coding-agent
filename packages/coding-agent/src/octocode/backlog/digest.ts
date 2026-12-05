@@ -13,8 +13,6 @@ export const BACKLOG_DIGEST_TYPE = "backlog-digest";
 const MAX_ONGOING = 3;
 const MAX_TOP = 3;
 const TITLE_CHARS = 48;
-/** Open items read to find the most urgent; the board lists urgent ones first within a state, so this is enough. */
-const SCAN = 30;
 
 /**
  * A short orientation for a fresh session: the open work this session holds or another session left behind (holder
@@ -25,7 +23,7 @@ function backlogDigest(store: BacklogStore, session: string): string | undefined
 	store.releaseEnded({ id: session });
 	const { todo, backlog: proposed, ongoing: running } = store.counts().items;
 	if (todo + proposed + running === 0) return undefined;
-	const items = store.list({ states: ["ongoing"], limit: SCAN }).items;
+	const items = store.list({ states: ["ongoing"] }).items;
 	const stale = store.marks(items, session);
 	const mine = items.filter((item) => item.assignee === session);
 	const abandoned = items.filter((item) => stale.get(item.ref)?.stale);
@@ -40,7 +38,7 @@ function backlogDigest(store: BacklogStore, session: string): string | undefined
 	const elsewhere = items.length - named.length;
 	if (elsewhere > 0) shown.push(`${elsewhere} held by live sessions`);
 	// Ready items first (no open prerequisite), then by priority; a waiting one says so.
-	const urgent = store.list({ states: ["todo", "backlog"], maxPriority: 1, limit: SCAN }).items;
+	const urgent = store.list({ states: ["todo", "backlog"], maxPriority: 1 }).items;
 	const marks = store.marks(urgent, session);
 	const waiting = (item: { ref: string }) => (marks.get(item.ref)?.blockedBy?.length ? 1 : 0);
 	const top = urgent

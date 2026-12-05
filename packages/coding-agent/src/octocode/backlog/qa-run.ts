@@ -4,7 +4,7 @@ import type { Item } from "./item.ts";
 import { qaItemContext } from "./qa-context.ts";
 import {
 	applyReview,
-	capRefusal,
+	capNote,
 	linkedPullRequest,
 	type QaCoverage,
 	qaCoverage,
@@ -73,8 +73,8 @@ const capped = (item: Item): boolean => (item.review?.round ?? 0) >= QA_ROUND_CA
 /**
  * The QA step of `done`, before the completion is written: for an item the gate covers (`qaCoverage`), a reviewer reads
  * the reported completion. Returns the note to record with the completion (the verdict, or why none ran), or the reason
- * no review ran; throws, after noting the findings, when the reviewer sends the item back, and before any review once
- * `QA_ROUND_CAP` reviews of this claim sent it back. While the review runs the item stays ongoing, held by the holder,
+ * no review ran; throws, after noting the findings, when the reviewer sends the item back. Once `QA_ROUND_CAP` reviews
+ * of this claim sent it back, no review runs: the item completes with the last findings recorded as open. While the review runs the item stays ongoing, held by the holder,
  * and carries the review marker (`isUnderReview`), cleared on the verdict; the reviewer child carries no item.
  */
 export async function reviewBeforeDone(
@@ -90,7 +90,7 @@ export async function reviewBeforeDone(
 ): Promise<DoneReview> {
 	const coverage = qaDecision(item, completion, mode);
 	if (!coverage.review) return { reason: coverage.reason };
-	if (capped(item)) throw new Error(capRefusal(item.ref, QA_ROUND_CAP, previousFindings(backlog, item)));
+	if (capped(item)) return { note: capNote(QA_ROUND_CAP, previousFindings(backlog, item)) };
 	options.reviewing?.();
 	const round = await backlog.store.startReview(item, signal);
 	let verdict: string | undefined;

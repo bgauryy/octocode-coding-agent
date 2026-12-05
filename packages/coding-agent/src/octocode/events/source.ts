@@ -89,9 +89,6 @@ export function renderSourceHeader(source: Source): string {
 	});
 }
 
-/** Whether `line` starts like a source header. */
-export const isSourceHeader = (line: string): boolean => line.startsWith("[src ");
-
 const SRC_LINE = /^([ \t]*)\[src /gm;
 const FENCE_LINE = /^([ \t]*)(<<<)?(untrusted-)/gm;
 

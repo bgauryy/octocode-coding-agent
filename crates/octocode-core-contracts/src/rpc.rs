@@ -52,9 +52,8 @@ pub struct StartRunRequest {
     /// sends every request).
     pub endpoint: ModelEndpointConfig,
     /// The model the `model.stream` port runs for a host-backed run, as the host's model registry names it (`api` is
-    /// the host's api id, which can be one `endpoint.api` cannot spell). Absent: derived from `endpoint`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub host_model: Option<ModelRef>,
+    /// the host's api id).
+    pub host_model: ModelRef,
     /// Thinking level passed to the `model.stream` port of a host-backed run; absent: the model's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking: Option<String>,
@@ -288,8 +287,6 @@ pub enum PoolEvent {
         #[serde(rename = "runId")]
         run_id: String,
         text: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        outcome: Option<String>,
         usage: TokenUsage,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
@@ -298,6 +295,9 @@ pub enum PoolEvent {
         exposed: bool,
         #[serde(default)]
         cancelled: bool,
+        /// The pool's running and pending children were at their limits: the run was refused before it started.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        overloaded: bool,
         #[serde(
             rename = "sessionFile",
             default,

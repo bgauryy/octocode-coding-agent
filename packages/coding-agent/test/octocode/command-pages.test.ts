@@ -123,6 +123,7 @@ const memory = (id: number, title: string, extra: Partial<Memory> = {}): Memory 
 	updatedAt: Date.now(),
 	lastUsed: null,
 	useCount: 2,
+	readCount: 0,
 	...extra,
 });
 

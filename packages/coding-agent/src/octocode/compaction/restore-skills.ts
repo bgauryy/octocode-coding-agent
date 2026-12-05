@@ -34,9 +34,9 @@ export { RESTORED_SKILLS_TYPE };
 /** At most this many skill bodies come back... */
 export const RESTORE_SKILLS = 2;
 /** ...each within this many tokens (by `CHARS_PER_TOKEN`)... */
-export const RESTORE_SKILL_TOKENS = 5_000;
+export const RESTORE_SKILL_TOKENS = 3_000;
 /** ...all within this many... */
-export const RESTORE_SKILLS_TOKENS = 10_000;
+export const RESTORE_SKILLS_TOKENS = 6_000;
 /** ...and within this share of the model's context window. */
 const RESTORE_SKILLS_SHARE = 0.05;
 /** A body cut below this many characters helps no one: the skill is left to its pointer. */

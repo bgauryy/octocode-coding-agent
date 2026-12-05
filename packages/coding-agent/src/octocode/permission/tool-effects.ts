@@ -1,4 +1,4 @@
-import { FILE_TOOL_EFFECT } from "../tool-input/file-input.ts";
+import { EDIT_TOOL_EFFECT, FILE_TOOL_EFFECT } from "../tool-input/file-input.ts";
 import type { ToolDefinition, ToolEffect } from "../../core/features/types.ts";
 
 /**
@@ -7,23 +7,24 @@ import type { ToolDefinition, ToolEffect } from "../../core/features/types.ts";
  * new mutating tool is covered by declaring its effect and not by editing a list of names here.
  */
 /**
- * Pi's single-file tools, `write` and `edit` with a `path` argument, as extensions written for Pi register them without
- * declaring an effect. A call without a readable path is undefined, so a guard treats every argument as consequential.
+ * Pi's single-file `write` with a `path` argument, as extensions written for Pi register it without declaring an
+ * effect. A call without a readable path is undefined, so a guard treats every argument as consequential.
  */
-const singleFileEffect = (type: "write" | "edit"): ToolEffect => ({
+const singleWriteEffect: ToolEffect = {
 	kind: "write",
 	changes: (input) =>
-		typeof input.path === "string" && input.path ? [{ path: input.path, type, detail: input }] : undefined,
-});
+		typeof input.path === "string" && input.path ? [{ path: input.path, type: "write", detail: input }] : undefined,
+};
 
 /**
- * The `file` tool starts declared, so guards that run on a bare call (no session, no registration) still see its paths;
- * so do Pi's `write` and `edit`, which an extension may register under those names with no effect of its own.
+ * The `file` and `edit` tools start declared, so guards that run on a bare call (no session, no registration) still see
+ * their paths; so does Pi's `write`, which an extension may register under that name with no effect of its own. The
+ * `edit` effect also reads Pi's single-file `edit` shape (`{path}`).
  */
 const declared = new Map<string, ToolEffect>([
 	["file", FILE_TOOL_EFFECT],
-	["write", singleFileEffect("write")],
-	["edit", singleFileEffect("edit")],
+	["edit", EDIT_TOOL_EFFECT],
+	["write", singleWriteEffect],
 ]);
 
 /** Records the effect `tool` declares, if any, and returns the tool. */

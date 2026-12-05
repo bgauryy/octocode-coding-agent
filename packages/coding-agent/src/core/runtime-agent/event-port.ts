@@ -113,11 +113,9 @@ export async function deliverRuntimeEvent(run: RunState, request: HostRequest<"e
 		try {
 			return await deliver(run, request);
 		} catch (error) {
-			// The runtime stops waiting for a streaming delta once the run is cancelled: a listener that fails then
-			// would be lost with its reply, so the run fails with it when it ends.
-			const type = (request.event as { type?: string }).type;
-			if (run.signal.aborted && (type === "message_update" || type === "tool_execution_update"))
-				run.listenerFailure ??= { error };
+			// Preserve the host's error, including a listener that rejects the runtime's failure report. The wire
+			// carries only its message, and a cancelled stream may settle before its reply is read.
+			run.listenerFailure = { error };
 			throw error;
 		}
 	}
@@ -126,8 +124,16 @@ export async function deliverRuntimeEvent(run: RunState, request: HostRequest<"e
 	});
 }
 
+/** A `message_update` the runtime sent without `message`: the streaming message is its delta's `partial`. */
+function withStreamingMessage(event: AgentEvent): AgentEvent {
+	if (event.type !== "message_update" || (event as { message?: AgentMessage }).message !== undefined) return event;
+	const partial = (event.assistantMessageEvent as { partial?: AgentMessage }).partial;
+	return partial ? { ...event, message: { ...partial } } : event;
+}
+
 async function deliver(run: RunState, request: HostRequest<"event">): Promise<void> {
-	const event = request.event as AgentEvent | { type: "tool_call_discarded"; toolCallId: string };
+	const raw = request.event as AgentEvent | { type: "tool_call_discarded"; toolCallId: string };
+	const event = raw.type === "tool_call_discarded" ? raw : withStreamingMessage(raw);
 	if (event.type === "tool_call_discarded") {
 		// A call that started early and was dropped before the batch took it: its policy hears of it.
 		run.reportDiscarded(event.toolCallId);

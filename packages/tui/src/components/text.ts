@@ -1,9 +1,13 @@
 import type { Component } from "../tui.ts";
 import { renderChanged, trackRenderChanges } from "../tui/render-signal.ts";
-import { visibleWidth } from "../utils/width.ts";
+import {
+	visibleWidth,
+	rowContinuation,
+	WRAP_JOIN_MARK,
+	WRAP_SPACE_MARK,
+	wrapTextWithAnsi,
+} from "@octocodeai/octocode-common/terminal-width";
 import { sliceByColumn } from "../utils/columns.ts";
-import { rowContinuation, WRAP_JOIN_MARK, WRAP_SPACE_MARK } from "../utils/row-marks.ts";
-import { wrapTextWithAnsi } from "../utils/wrap.ts";
 import { fitHorizontalPadding, frameContentLines } from "../utils.ts";
 
 /**

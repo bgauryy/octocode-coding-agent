@@ -1,7 +1,9 @@
-import { getActiveOsc8Close } from "../utils/ansi-tracker.ts";
-import { truncateToWidth } from "../utils/truncate.ts";
-import { visibleWidth } from "../utils/width.ts";
-import { wrapTextWithAnsi } from "../utils/wrap.ts";
+import {
+	getActiveOsc8Close,
+	truncateToWidth,
+	visibleWidth,
+	wrapTextWithAnsi,
+} from "@octocodeai/octocode-common/terminal-width";
 
 /** Starts a wrapped cell's continuation line. */
 export const WRAP_MARK = "↳ ";

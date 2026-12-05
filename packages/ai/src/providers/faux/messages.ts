@@ -2,6 +2,7 @@ import type { AssistantMessage, DeferredHandle, Model, TextContent, ThinkingCont
 import { createEmptyUsage } from "../../utils/assistant-message.ts";
 import { redactProviderText } from "../../utils/error-body.ts";
 import type { FauxContentBlock } from "./types.ts";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 export const DEFAULT_API = "faux";
 export const DEFAULT_PROVIDER = "faux";
@@ -108,7 +109,7 @@ export function createErrorMessage(error: unknown, api: string, provider: string
 		model: modelId,
 		usage: createEmptyUsage(),
 		stopReason: "error",
-		errorMessage: redactProviderText(error instanceof Error ? error.message : String(error)),
+		errorMessage: redactProviderText(errorMessage(error)),
 		timestamp: Date.now(),
 	};
 }

@@ -30,8 +30,11 @@ it("shows nothing and follows the end while the reader is at the page bottom", (
 	expect(window.scrollTo).toHaveBeenCalledWith({ top: 2000, behavior: "auto" });
 });
 
-it("counts new entries while scrolled up and jumps to the end on click", async () => {
+it.each([false, true])("counts new entries and honors reduced motion (%s) on jump", async (reduceMotion) => {
 	page(0);
+	vi.stubGlobal("matchMedia", (query: string) => ({
+		matches: reduceMotion && query === "(prefers-reduced-motion: reduce)",
+	}));
 	const { rerender } = render(<Feed items={["a"]} />);
 	act(() => {
 		window.dispatchEvent(new Event("scroll"));
@@ -39,7 +42,7 @@ it("counts new entries while scrolled up and jumps to the end on click", async (
 	rerender(<Feed items={["a", "b", "c"]} />);
 	expect(screen.getByRole("button", { name: "2 new" })).toBeInTheDocument();
 	await userEvent.click(screen.getByRole("button", { name: "2 new" }));
-	expect(window.scrollTo).toHaveBeenCalledWith({ top: 2000, behavior: "smooth" });
+	expect(window.scrollTo).toHaveBeenLastCalledWith({ top: 2000, behavior: reduceMotion ? "auto" : "smooth" });
 	expect(screen.queryByRole("button")).toBeNull();
 });
 

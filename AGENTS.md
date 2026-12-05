@@ -23,7 +23,7 @@ Rust (`crates/`) is the core and is required: `yarn build` builds it and `yarn t
 | `octocode-core-contracts` | Mirror of TS wire, session and RPC types |
 | `octocode-core-napi` | In-process addon, `target/release/octocode-core.node` |
 | `octocode-core-loop`, `-ai`, `-tools`, `-policy`, `-session` | Agent loop and pooled subagents, streaming, tools, permission guards, JSONL and SQLite |
-| `octocode-tui` | Ratatui terminal UI (`OCTOCODE_TUI=rust` until it replaces the Node UI) |
+| `octocode-tui` | Ratatui terminal UI, the default (`OCTOCODE_TUI=node` selects the Node UI) |
 
 ## Owners
 

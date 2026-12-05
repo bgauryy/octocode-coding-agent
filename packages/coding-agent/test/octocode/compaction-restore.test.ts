@@ -284,7 +284,10 @@ describe("file restore after compaction", () => {
 		const junk = (count: number) => Array.from({ length: count }, (_, i) => path.join(dir, `missing${count}-${i}.txt`));
 		const good = path.join(dir, "good.txt");
 		fs.writeFileSync(good, "kept\n");
-		expect(restoreFiles(plain(...junk(RESTORE_MAX_SKIPPED), good), new Set(), dir)).toBeUndefined();
+		// Past the limit nothing more is read back; the file is still named, so the agent knows to read it.
+		const given = restoreFiles(plain(...junk(RESTORE_MAX_SKIPPED), good), new Set(), dir);
+		expect(given?.files ?? []).toEqual([]);
+		expect(given?.listed).toEqual(["good.txt"]);
 		expect(restoreFiles(plain(...junk(RESTORE_MAX_SKIPPED - 1), good), new Set(), dir)!.files).toHaveLength(1);
 		const held = Array.from({ length: RESTORE_MAX_SKIPPED + 3 }, (_, i) => path.join(dir, `held${i}.txt`));
 		for (const file of held) fs.writeFileSync(file, "held\n");
@@ -507,7 +510,10 @@ describe("file restore after compaction", () => {
 		const files = Array.from({ length: 3 }, (_, i) => path.join(dir, `f${i}.txt`));
 		for (const file of files) fs.writeFileSync(file, "x".repeat(3_000));
 		expect(restoreFiles(plain(...files), new Set(), dir, 7_000)!.files).toHaveLength(2);
-		expect(restoreFiles(plain(...files), new Set(), dir, RESTORE_MIN_FILE_CHARS - 1)).toBeUndefined();
+		// Below the per-file minimum no text comes back; the files are only named.
+		const named = restoreFiles(plain(...files), new Set(), dir, RESTORE_MIN_FILE_CHARS - 1);
+		expect(named?.files ?? []).toEqual([]);
+		expect(named?.content ?? "").not.toContain("<file");
 		expect(windowBudget(32_000, 16_384, RESTORE_SHARE, RESTORE_TOTAL_CHARS)).toBe(
 			Math.floor((32_000 - 16_384) * CHARS_PER_TOKEN * RESTORE_SHARE),
 		);

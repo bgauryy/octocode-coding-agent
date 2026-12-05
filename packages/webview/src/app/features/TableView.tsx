@@ -55,7 +55,10 @@ export function TableView({ index: full, params, setParams }: ViewProps) {
 				/>
 				<FilterSelect
 					label="State"
-					options={index.states.map((value) => ({ value, label: STATE_TITLES[value] }))}
+					options={[
+						...index.states.map((value) => ({ value, label: STATE_TITLES[value] })),
+						...(params.closed === "show" ? [{ value: "closed", label: "Closed" }] : []),
+					]}
 					value={state}
 					onChange={(value) => update({ state: value })}
 				/>

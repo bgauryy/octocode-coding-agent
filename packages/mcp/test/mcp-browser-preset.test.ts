@@ -27,7 +27,7 @@ describe("browser MCP preset", () => {
 		const launch = browserLaunch(cwd);
 		expect(launch.command).toBe(process.execPath);
 		expect(launch.cwd).toBe(cwd);
-		expect(launch.args).toEqual([browserMcpEntry()]);
+		expect(launch.args).toEqual([browserMcpEntry(), "--mcp", "--browser-lifetime=host"]);
 		expect(existsSync(launch.args[0])).toBe(true);
 	});
 
@@ -41,16 +41,17 @@ describe("browser MCP preset", () => {
 		expect(entry).toMatchObject({ name: BROWSER_SERVER, scope: "default", config: { exposure: "onDemand" } });
 		expect(entry.config.defaultActive).toBeUndefined();
 		expect(preset.prepareLaunch!(entry, "/work", true).config).toMatchObject({
-			args: [browserMcpEntry()],
+			args: [browserMcpEntry(), "--mcp", "--browser-lifetime=host"],
 			cwd: "/work",
 		});
 		const user = { ...entry, scope: "global" as const, config: { command: "my-chrome" } };
 		expect(preset.prepareLaunch!(user, "/work", true)).toBe(user);
 	});
 
-	it("is not enabled when OCTOCODE_MCP_BROWSER=0, and leaves the Octocode preset and a user server alone", () => {
-		const env = { OCTOCODE_MCP_BROWSER: "0" };
-		expect(presetEntries([browserPreset({})])[0].config.enabled).toBe(true);
+	it("is off unless OCTOCODE_MCP_BROWSER=1, and leaves the Octocode preset and a user server alone", () => {
+		const env = {};
+		expect(presetEntries([browserPreset({ OCTOCODE_MCP_BROWSER: "1" })])[0].config.enabled).toBe(true);
+		expect(presetEntries([browserPreset({ OCTOCODE_MCP_BROWSER: "0" })])[0].config.enabled).toBe(false);
 		const defaults = presetEntries([defaultPreset(env), browserPreset(env)]);
 		expect(defaults.map(({ name, config }) => [name, config.enabled])).toEqual([
 			["octocode", true],
@@ -87,7 +88,7 @@ describe("browser MCP preset", () => {
 	});
 
 	it("starts for the main agent's default selection (its tools are on demand)", async () => {
-		const host = mcpHost({ presets: [browserPreset()], cwd: tmp() });
+		const host = mcpHost({ presets: [browserPreset({ OCTOCODE_MCP_BROWSER: "1" })], cwd: tmp() });
 		hosts.push(host);
 		// The main agent's selection: tools active by default only.
 		host.api.tools.selects = (_prefix: string, activeByDefault: boolean) => activeByDefault;
@@ -100,7 +101,11 @@ describe("browser MCP preset", () => {
 	});
 
 	it("lists the real server's tools and returns schema evidence the model can read", async () => {
-		const host = mcpHost({ presets: [browserPreset()], cwd: tmp(), presentation: "compact" });
+		const host = mcpHost({
+			presets: [browserPreset({ OCTOCODE_MCP_BROWSER: "1" })],
+			cwd: tmp(),
+			presentation: "compact",
+		});
 		hosts.push(host);
 		// The browser subagent's selection names mcp__browser__*, which activates the tools that are off by default.
 		host.api.tools.getActive = () =>

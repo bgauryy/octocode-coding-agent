@@ -1,5 +1,7 @@
 //! In-process `napi-rs` addon exposing the Rust core layers (policy, session, pool, fs/archive, process/codec) to Node.
 
+pub mod edit_engine;
+pub mod file_guard;
 pub mod fs_index;
 pub mod proc_codec;
 pub mod session_io;
@@ -10,8 +12,7 @@ use napi_derive::napi;
 use octocode_core_ai::cancellation::Cancellation;
 use octocode_core_contracts::host::HostPort;
 use octocode_core_contracts::rpc::{PoolCommand, PoolEvent};
-use octocode_core_loop::pool::AgentPool;
-use octocode_core_policy::file_guard::{FileGuard, FileMutationMode, KnownContent, LineRange};
+use octocode_core_loop::pool::{AgentPool, DEFAULT_MAX_PENDING};
 use octocode_core_session::sqlite_mux::{AgentEventRow, AgentPresenceRow, SqlitePoolStore};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -32,142 +33,6 @@ fn to_u64(value: i64, what: &str) -> napi::Result<u64> {
 #[must_use]
 pub fn version() -> String {
     env!("CARGO_PKG_VERSION").to_owned()
-}
-
-/// Outcome of `FileGuardHandle.inspectMutation`.
-#[napi(object)]
-pub struct MutationInspectionJs {
-    pub canonical_path: String,
-    pub exists: bool,
-    pub stale: bool,
-    pub unread: bool,
-    /// SHA-256 of the current bytes (absent when the file does not exist).
-    pub current_sha256: Option<String>,
-}
-
-/// Per-agent read-before-write guard.
-#[napi]
-pub struct FileGuardHandle {
-    inner: FileGuard,
-}
-
-#[napi]
-impl FileGuardHandle {
-    #[napi(constructor)]
-    pub fn new(cwd: String) -> Self {
-        Self {
-            inner: FileGuard::new(cwd),
-        }
-    }
-
-    #[napi(getter)]
-    pub fn cwd(&self) -> String {
-        self.inner.cwd().to_string_lossy().into_owned()
-    }
-
-    #[napi(getter)]
-    pub fn reader_name(&self) -> String {
-        self.inner.reader_name().to_owned()
-    }
-
-    #[napi]
-    pub fn set_reader_name(&mut self, name: String) {
-        self.inner.set_reader_name(name);
-    }
-
-    /// Record a read. `sha256`/`size` describe known content; `fromLine`/`toLine` a partial range.
-    #[napi]
-    pub fn record_read(
-        &mut self,
-        path: String,
-        sha256: Option<String>,
-        size: Option<i64>,
-        partial: Option<bool>,
-        from_line: Option<u32>,
-        to_line: Option<u32>,
-    ) -> napi::Result<()> {
-        let known = known_content(sha256, size)?;
-        let lines = match (from_line, to_line) {
-            (Some(from), Some(to)) => Some(LineRange {
-                from: from as usize,
-                to: to as usize,
-            }),
-            (None, None) => None,
-            _ => return Err(err("fromLine and toLine must be given together")),
-        };
-        self.inner
-            .record_read(Path::new(&path), known, partial.unwrap_or(false), lines);
-        Ok(())
-    }
-
-    #[napi]
-    pub fn record_edit(
-        &mut self,
-        path: String,
-        sha256: Option<String>,
-        size: Option<i64>,
-        line_delta: Option<i32>,
-    ) -> napi::Result<()> {
-        let known = known_content(sha256, size)?;
-        self.inner.record_edit(
-            Path::new(&path),
-            known,
-            line_delta.and_then(|d| isize::try_from(d).ok()),
-        );
-        Ok(())
-    }
-
-    #[napi]
-    pub fn forget(&mut self, path: String) {
-        self.inner.forget(Path::new(&path));
-    }
-
-    #[napi]
-    pub fn mark_dropped_from_context(&mut self, path: String) {
-        self.inner.mark_dropped_from_context(Path::new(&path));
-    }
-
-    /// Check a mutation (`mode`: "edit" | "write" | "delete"); throws with the refusal text.
-    #[napi]
-    pub fn inspect_mutation(
-        &self,
-        path: String,
-        mode: String,
-        display: Option<String>,
-    ) -> napi::Result<MutationInspectionJs> {
-        let mode = match mode.as_str() {
-            "edit" => FileMutationMode::Edit,
-            "write" => FileMutationMode::Write,
-            "delete" => FileMutationMode::Delete,
-            other => return Err(err(format!("unknown mutation mode: {other}"))),
-        };
-        let display = display.unwrap_or_else(|| path.clone());
-        let inspection = self
-            .inner
-            .inspect_mutation(Path::new(&path), mode, &display)
-            .map_err(err)?;
-        Ok(MutationInspectionJs {
-            canonical_path: inspection.canonical_path.to_string_lossy().into_owned(),
-            exists: inspection.exists,
-            stale: inspection.stale,
-            unread: inspection.unread,
-            current_sha256: inspection
-                .current_bytes
-                .as_deref()
-                .map(octocode_core_policy::file_guard::sha256_hex),
-        })
-    }
-}
-
-fn known_content(sha256: Option<String>, size: Option<i64>) -> napi::Result<Option<KnownContent>> {
-    match (sha256, size) {
-        (Some(sha256), Some(size)) => Ok(Some(KnownContent {
-            sha256,
-            size: to_u64(size, "size")?,
-        })),
-        (None, None) => Ok(None),
-        _ => Err(err("sha256 and size must be given together")),
-    }
 }
 
 /// Agent presence row.
@@ -348,14 +213,32 @@ pub fn gate_decide(question_json: String) -> napi::Result<String> {
     octocode_core_policy::gate_question::decide(&question_json).map_err(err)
 }
 
+/// The change-notice rule: `ChangeNoticeFacts` JSON (buffered changes to held paths, their writers, waits and the
+/// debounce state) in, `ChangeNoticePlan` JSON out. Pure and synchronous.
+#[napi]
+pub fn change_notice_plan(facts_json: String) -> napi::Result<String> {
+    let facts: octocode_core_contracts::change_notice::ChangeNoticeFacts =
+        serde_json::from_str(&facts_json)
+            .map_err(|e| err(format!("invalid change-notice facts: {e}")))?;
+    let plan = octocode_core_loop::change_notice::plan(&facts);
+    serde_json::to_string(&plan).map_err(|e| err(e.to_string()))
+}
+
 #[napi]
 impl NapiPoolHandle {
     #[napi(constructor)]
-    pub fn new(max_concurrency: Option<u32>, shell_concurrency: Option<u32>) -> napi::Result<Self> {
+    pub fn new(
+        max_concurrency: Option<u32>,
+        shell_concurrency: Option<u32>,
+        max_pending: Option<u32>,
+    ) -> napi::Result<Self> {
         let (tx, rx) = mpsc::unbounded_channel();
         let max = max_concurrency.map_or(8, |v| v as usize);
         let shell = shell_concurrency.map_or(4, |v| v as usize);
-        let pool = AgentPool::new(max, shell, tx).map_err(err)?;
+        let pending = max_pending.map_or(DEFAULT_MAX_PENDING, |v| v as usize);
+        let pool = AgentPool::new(max, shell, tx)
+            .map_err(err)?
+            .with_max_pending(pending);
         Ok(Self {
             pool,
             events: Arc::new(tokio::sync::Mutex::new(rx)),
@@ -385,6 +268,18 @@ impl NapiPoolHandle {
     #[napi(getter)]
     pub fn running_runs(&self) -> u32 {
         u32::try_from(self.pool.running_runs()).unwrap_or(u32::MAX)
+    }
+
+    /// Children that may wait for a permit beyond those running; the next one settles `overloaded`.
+    #[napi(getter)]
+    pub fn max_pending(&self) -> u32 {
+        u32::try_from(self.pool.max_pending()).unwrap_or(u32::MAX)
+    }
+
+    /// Children admitted and not settled, running or pending.
+    #[napi(getter)]
+    pub fn admitted_children(&self) -> u32 {
+        u32::try_from(self.pool.admitted_children()).unwrap_or(u32::MAX)
     }
 
     /// Start a run from a `StartRunRequest` JSON object string.

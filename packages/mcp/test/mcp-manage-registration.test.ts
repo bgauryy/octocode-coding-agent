@@ -40,9 +40,9 @@ it("lists registered servers and refuses the removed add and remove intents with
 		const listed = await run({ intent: "list" });
 		expect(listed.details).toMatchObject({ servers: [{ name: "notes" }] });
 		await expect(run({ intent: "add", server: "x", config: { command: "new-server" } })).rejects.toThrow(
-			"/mcp or `octocode mcp add`",
+			'Unknown intent "add"',
 		);
-		await expect(run({ intent: "remove", server: "notes" })).rejects.toThrow("/mcp or `octocode mcp remove`");
+		await expect(run({ intent: "remove", server: "notes" })).rejects.toThrow('Unknown intent "remove"');
 		expect(runtime.mcpServers.list()).toEqual([
 			{ name: "notes", config: { command: "other-owner" }, source: "<other>" },
 		]);

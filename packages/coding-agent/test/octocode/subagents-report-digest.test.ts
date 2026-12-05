@@ -23,4 +23,11 @@ describe("reportDigest", () => {
 		expect(reportDigest(text, undefined)).toBe(text);
 		expect(reportDigest(text, file)).toBe(text);
 	});
+	it("keeps trailing Checks and Deferred lines with the coordinator lines", () => {
+		const tail = "Checks: vitest 12 passed, exit 0\nDeferred: row 3 needs the Rust crate\nFor coordinator: merge it";
+		const text = `outcome line\n${"word ".repeat(2000)}\n${tail}\n${pointer}`;
+		const digest = reportDigest(text, file);
+		expect(digest).toContain(tail);
+		expect(digest.endsWith(pointer)).toBe(true);
+	});
 });

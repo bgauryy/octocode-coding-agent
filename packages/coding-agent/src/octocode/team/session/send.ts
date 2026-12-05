@@ -229,7 +229,12 @@ export async function sendMessage(
 	const starting = to === "all" ? (host.starting?.() ?? []).filter((id) => id !== from && !known.has(id)) : [];
 	// A message is FYI unless the sender says it needs an answer: a default that asked for answers made two agents wake each other forever.
 	const replyRequired = options.replyRequired ?? false;
-	const wakes = outside(from) || (options.wake ?? (to !== "all" && effectiveReplyTo === undefined));
+	// An FYI to a peer waits for its next turn; only a message between a coordinator and its child starts one by default.
+	const family =
+		Array.isArray(targets) &&
+		targets.length > 0 &&
+		targets.every((target) => target.parentId === from || target.id === host.parentId());
+	const wakes = outside(from) || (options.wake ?? (family && to !== "all" && effectiveReplyTo === undefined));
 	const hookFlags = {
 		replyRequired,
 		wake: wakes || replyRequired,

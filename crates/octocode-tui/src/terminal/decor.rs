@@ -61,20 +61,11 @@ impl TerminalDecor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::ActivityLight;
+    use crate::protocol::{Phase, PhaseBlocked, PhaseWaiting};
     use crate::store::Store;
-
-    fn light(tone: &str, label: &str) -> ActivityLight {
-        ActivityLight {
-            tone: tone.to_string(),
-            state: tone.to_string(),
-            label: label.to_string(),
-        }
-    }
 
     fn working_store() -> Store {
         let mut store = Store::default();
-        store.session.footer.state.activity = Some(light("working", "working"));
         store.session.streaming = true;
         store
     }
@@ -114,7 +105,6 @@ mod tests {
         assert!(decor.next_in(start + Duration::from_millis(20)).is_some());
 
         store.session.streaming = false;
-        store.session.footer.state.activity = None;
         let ended = decor
             .update(
                 store.session.terminal_progress(),
@@ -137,7 +127,10 @@ mod tests {
                 .update(store.session.terminal_progress(), start)
                 .is_some_and(|bytes| bytes.contains("9;4;3"))
         );
-        store.session.footer.state.activity = Some(light("waiting", "needs you"));
+        store.session.phase = Some(Phase::Blocked(PhaseBlocked {
+            title: "question".to_string(),
+            words: None,
+        }));
         let waiting = decor
             .update(
                 store.session.terminal_progress(),
@@ -146,7 +139,7 @@ mod tests {
             .unwrap_or_default();
         assert!(waiting.ends_with("\x1b]9;4;0\x07"));
         store.session.streaming = false;
-        store.session.footer.state.activity = Some(light("working", "background"));
+        store.session.phase = Some(Phase::Waiting(PhaseWaiting::default()));
         let background = decor
             .update(
                 store.session.terminal_progress(),

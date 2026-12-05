@@ -4,11 +4,11 @@ import {
 	COMPACT_RESUME_TYPE,
 	CompactRequests,
 } from "../../src/octocode/native/tools/compact/tool.ts";
-import { ThrashBreaker } from "../../src/octocode/compaction/pacing.ts";
+import { CompactionPacing } from "../../src/octocode/compaction/pacing-state.ts";
 
 /** One requested compaction that settles, with `compact` ending as `outcome`; returns what the session was sent. */
 function settle(hasUI: boolean, outcome: "complete" | "fail") {
-	const requests = new CompactRequests(new ThrashBreaker());
+	const requests = new CompactRequests(new CompactionPacing());
 	requests.request("keep the marker");
 	const sendMessage = vi.fn();
 	const compact = vi.fn((options: { onComplete: () => void; onError: (error: Error) => void }) =>

@@ -5,6 +5,7 @@ import { resolveToolPath } from "../shared/home.ts";
 import { recordedLocalReads } from "../shared/local-reads.ts";
 import { isRecord } from "@octocodeai/octocode-contracts/guards";
 import { parts, type ContextEntry } from "./images.ts";
+import { isChangeTool } from "../../core/tools/tool-names.ts";
 
 type Preparation = SessionBeforeCompactEvent["preparation"];
 
@@ -30,7 +31,7 @@ export function addFileToolOps(
 	}
 	for (const message of messages) {
 		for (const part of parts(message)) {
-			if (!isRecord(part) || part.type !== "toolCall" || part.name !== "file") continue;
+			if (!isRecord(part) || part.type !== "toolCall" || !isChangeTool(part.name)) continue;
 			const result = typeof part.id === "string" ? results.get(part.id) : undefined;
 			if (!result) continue;
 			for (const outcome of appliedFileOutcomes(result.details)) preparation.fileOps.edited.add(outcome.path);

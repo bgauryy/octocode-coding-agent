@@ -168,6 +168,7 @@ export function findPackageProblems(packageDirectory) {
 		"dist/bundle/octocode.js",
 		"dist/bundle/db-writer-worker.js",
 		"dist/bundle/archive-index-worker.js",
+		"dist/bundle/dir-watch-worker.js",
 		"dist/licenses/THIRD_PARTY_NOTICES.md",
 		...SANDBOX_VENDOR_FILES.map((file) => `dist/bundle/vendor/${file}`),
 	]) {

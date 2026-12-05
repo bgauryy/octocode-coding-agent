@@ -296,11 +296,12 @@ export function budgetOutcome(
 	};
 }
 
-/** A budget-stopped outcome with the stop facts (last activity, changed files) its report carries; any other outcome unchanged. */
+/** A budget-stopped or failed outcome with the stop facts (last activity, changed files) its report carries; any other outcome unchanged. */
 export function withStopFacts(
 	outcome: SubagentOutcome,
 	details: RunDetails,
 	team: Pick<Team, "editLog">,
 ): SubagentOutcome {
-	return outcome.budget ? { ...outcome, text: `${outcome.text}${stopFacts(details, team)}` } : outcome;
+	if (outcome.budget) return { ...outcome, text: `${outcome.text}${stopFacts(details, team)}` };
+	return outcome.error ? { ...outcome, text: `${outcome.text}${stopFacts(details, team, true)}` } : outcome;
 }

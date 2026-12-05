@@ -7,6 +7,7 @@
 
 import type { ConfigSettingCommand } from "@octocodeai/octocode-contracts/config";
 import { join } from "node:path";
+import type { ConfigAuditEntry } from "../../../../db/src/api.ts";
 import { closestIds } from "../../configuration/result.ts";
 import { SettingsManager } from "../../core/settings-manager.ts";
 import { resolveFolderTrust } from "../trust/resolve.ts";
@@ -21,6 +22,35 @@ export class ConfigWriteError extends Error {
 		this.name = "ConfigWriteError";
 		this.status = status;
 		this.code = code;
+	}
+}
+
+/**
+ * Runs one audited write. `entry` starts as `failed`; it becomes `ok` when `run` resolves, `refused` or `failed` from a
+ * `ConfigWriteError`'s status, and carries its code (`write` for any other error). The entry is handed to `audit` on
+ * every exit; the audit is best effort, so a missing database never undoes or hides a change that was made.
+ */
+export async function auditedWrite<T>(
+	entry: ConfigAuditEntry,
+	audit: ((entry: ConfigAuditEntry) => void) | undefined,
+	run: () => Promise<T>,
+): Promise<T> {
+	try {
+		const result = await run();
+		entry.outcome = "ok";
+		return result;
+	} catch (error) {
+		if (error instanceof ConfigWriteError) {
+			entry.outcome = error.status >= 500 ? "failed" : "refused";
+			entry.errorCode = error.code;
+		} else entry.errorCode = "write";
+		throw error;
+	} finally {
+		try {
+			audit?.(entry);
+		} catch {
+			// The audit is best effort: a missing database must not undo or hide a change that was made.
+		}
 	}
 }
 

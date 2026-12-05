@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { COMPACT_TOOL, CompactRequests, registerCompactTool } from "../../src/octocode/native/tools/compact/tool.ts";
-import { ThrashBreaker } from "../../src/octocode/compaction/pacing.ts";
+import { CompactionPacing } from "../../src/octocode/compaction/pacing-state.ts";
 import { fakeHost, rendered, theme } from "./fake-host.ts";
 
 const context = (overrides: Record<string, unknown> = {}) => ({
@@ -16,7 +16,7 @@ const context = (overrides: Record<string, unknown> = {}) => ({
 
 function tool() {
 	const fake = fakeHost();
-	registerCompactTool(fake.api, new CompactRequests(new ThrashBreaker()), false);
+	registerCompactTool(fake.api, new CompactRequests(new CompactionPacing()), false);
 	return fake.tools.get(COMPACT_TOOL)!;
 }
 

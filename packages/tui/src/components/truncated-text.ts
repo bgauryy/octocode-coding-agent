@@ -1,6 +1,5 @@
 import type { Component } from "../tui.ts";
-import { visibleWidth } from "../utils/width.ts";
-import { truncateToWidth } from "../utils/truncate.ts";
+import { visibleWidth, truncateToWidth } from "@octocodeai/octocode-common/terminal-width";
 
 /**
  * Text component that truncates to fit viewport width

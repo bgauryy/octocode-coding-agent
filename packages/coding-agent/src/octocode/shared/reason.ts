@@ -15,6 +15,12 @@ import { toolHint } from "../../utils/tool-hint.ts";
 /** The shared `reason` definition; a tool that declares `reason` itself (to read it in `execute`) uses this one. */
 export const reasonSchema = () => Type.String();
 
+/**
+ * The optional `mainGoal` of the change tools: the larger goal a change serves. It is recorded with the file's change
+ * history, so a later reader of the file or a peer told of the change sees why it was made.
+ */
+export const mainGoalSchema = () => Type.String({ description: "Larger goal; kept in history" });
+
 type SchemaShape = {
 	type?: string;
 	properties?: Record<string, unknown>;

@@ -1,13 +1,13 @@
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { isRecord } from "@octocodeai/octocode-contracts/guards";
+import { errorMessage, isRecord } from "@octocodeai/octocode-contracts/guards";
 import { PARENT_PID_ENV } from "@octocodeai/octocode-common/env";
-import { psFieldsSync } from "@octocodeai/octocode-common/process-start";
+import { psFields } from "@octocodeai/octocode-common/process-start";
 
 /**
  * A headless Chrome outlives the browser subagent that opened it, so that a follow-up can reuse it, and a subagent that
- * failed, was stopped or simply did not call `cleanup` leaves it running. Nothing else ends it: the package starts Chrome
- * detached and keeps it "until cleanup". So the record of each Chrome Octocode started names the session it belongs to,
+ * failed, was stopped or simply did not call `cleanup` leaves it running. The preset explicitly gives browser lifetime to the host; MCP shutdown
+ * still stops its engines and workers. The record of each Chrome Octocode started names the session it belongs to,
  * the top session of the process tree (a subagent's parent, else this process), and that session stops the ones it still
  * owns when it shuts down. A visible Chrome stays: it is a window the user may be using. A session killed outright runs
  * no shutdown; `/processes` lists what it left.
@@ -68,9 +68,13 @@ const running = (pid: number): boolean => {
 };
 
 /** Whether `pid` is still the Chrome on this CDP port, not a process that took over its number; unknown counts as no. */
-function isChromeOn(pid: number, port: string): boolean {
-	return psFieldsSync(pid, "command=")?.includes(`--remote-debugging-port=${port}`) ?? false;
+async function isChromeOn(pid: number, port: string): Promise<boolean> {
+	return ((await askPs(pid, "command=")) ?? "").includes(`--remote-debugging-port=${port}`);
 }
+
+/** `ps` of one process without holding the event loop; undefined when it cannot say (no process, a timeout). */
+const askPs = (pid: number, fields: string): Promise<string | undefined> =>
+	psFields(pid, fields).catch(() => undefined);
 
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -80,13 +84,13 @@ async function exited(pid: number, ms: number): Promise<boolean> {
 }
 
 /** Whether `pid` leads its own process group, as a Chrome started detached does, so its renderers and GPU helper share it. */
-function leadsGroup(pid: number): boolean {
-	return psFieldsSync(pid, "pgid=")?.trim() === String(pid);
+async function leadsGroup(pid: number): Promise<boolean> {
+	return (await askPs(pid, "pgid="))?.trim() === String(pid);
 }
 
 /** Ends the Chrome and, when it leads a group, its helpers; waits (bounded) after SIGTERM and again after SIGKILL. */
 async function stopChrome(pid: number): Promise<void> {
-	const target = process.platform !== "win32" && leadsGroup(pid) ? -pid : pid;
+	const target = process.platform !== "win32" && (await leadsGroup(pid)) ? -pid : pid;
 	const signal = (name: NodeJS.Signals): void => {
 		try {
 			process.kill(target, name);
@@ -137,18 +141,22 @@ export async function stopOwnedBrowsers(
 			continue;
 		}
 		const sessionFile = join(browserStateDir(cwd), `cdp-session-${port}.json`);
+		// The browser package may already have cleaned up its session during shutdown.
+		if (!existsSync(sessionFile)) {
+			rmSync(recordFile, { force: true });
+			continue;
+		}
 		const session = readJson(sessionFile);
 		if (session?.headless !== true || session.isolated !== true || typeof session.pid !== "number") continue;
 		try {
-			if (isChromeOn(session.pid, port)) await stopChrome(session.pid);
+			if (await isChromeOn(session.pid, port)) await stopChrome(session.pid);
 			if (typeof session.profileDir === "string") removeProfile(session.profileDir);
+			rmSync(join(browserStateDir(cwd), `cdp-session-meta-${port}.json`), { force: true });
 			rmSync(sessionFile, { force: true });
 			rmSync(recordFile, { force: true });
 		} catch (error) {
 			// Shutdown goes on: the Chrome stays listed in `/processes`, and `cleanup` still reaches it.
-			report(
-				`Could not stop or clean up the headless Chrome on port ${port}: ${error instanceof Error ? error.message : String(error)}`,
-			);
+			report(`Could not stop or clean up the headless Chrome on port ${port}: ${errorMessage(error)}`);
 		}
 	}
 }

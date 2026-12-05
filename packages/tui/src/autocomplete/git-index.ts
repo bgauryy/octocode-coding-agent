@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { hasControlCharacter } from "../utils/chars.ts";
+import { hasControlCharacter } from "@octocodeai/octocode-common/terminal-width";
 import { type FdListEntry, isExcludedPath, normalizeExcludedDirs } from "./fd.ts";
 
 /** Stream NUL-delimited Git paths; cap files and derived directories together before buffering the whole tree. */

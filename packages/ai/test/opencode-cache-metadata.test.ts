@@ -60,7 +60,7 @@ describe("OpenCode prompt-cache metadata (generator)", () => {
 		"%s declares Anthropic's 5m/1h cache lifetimes, which the gateway bills as cache_write_5m and cache_write_1h",
 		(key) => {
 			const model = models.get(key);
-			expect(model?.promptCache).toEqual({ short: 300, long: 3600 });
+			expect(model?.promptCache).toEqual({ short: 300, long: 3600, minTokens: 512 });
 			expect(
 				(model?.compat as { supportsLongCacheRetention?: boolean } | undefined)?.supportsLongCacheRetention,
 			).not.toBe(false);

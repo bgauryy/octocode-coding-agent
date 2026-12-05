@@ -19,7 +19,7 @@ const named = (words: string, names: readonly string[] | undefined) => {
 };
 
 /** What the job waits on, in the words the terminal's live line uses; a timer shows its countdown against `now`. */
-export function jobWords(phase: JobPhase, now: number): string {
+export function jobWords(phase: JobPhase, now?: number): string {
 	switch (phase.state) {
 		case "waiting": {
 			const parts = [
@@ -35,7 +35,7 @@ export function jobWords(phase: JobPhase, now: number): string {
 		case "scheduled": {
 			const what = phase.timers > 1 ? `${phase.timers} timers` : `timer ${phase.id}`;
 			const label = phase.label ? `${phase.label.length > 60 ? `${phase.label.slice(0, 59)}…` : phase.label} · ` : "";
-			return `Waiting for ${label}${what}${phase.dueAt === undefined ? "" : ` · in ${span(Math.max(0, phase.dueAt - now))}`}`;
+			return `Waiting for ${label}${what}${phase.dueAt === undefined || now === undefined ? "" : ` · in ${span(Math.max(0, phase.dueAt - now))}`}`;
 		}
 	}
 }

@@ -1,5 +1,5 @@
 import { bedrockErrorHint } from "../bedrock-converse-stream/errors.ts";
-import { isBedrockInferenceHost } from "../../utils/provider-host.ts";
+import { isBedrockModel } from "../../utils/provider-host.ts";
 import { planOutputLimit } from "./output-limit-plan.ts";
 import {
 	experimental_streamTextLowMemory as streamText,
@@ -242,10 +242,7 @@ export function streamSdk(
 									? "Mistral API error"
 									: undefined,
 						);
-			if (
-				output.stopReason === "error" &&
-				(model.api === "bedrock-converse-stream" || isBedrockInferenceHost(model.baseUrl))
-			)
+			if (output.stopReason === "error" && isBedrockModel(model))
 				output.errorMessage += bedrockErrorHint(output.errorMessage);
 			if (output.errorMessage?.includes("subscription_sharing_usage_limit_exceeded"))
 				output.errorMessage += "\nCheck your ChatGPT usage: https://chatgpt.com/settings/usage";

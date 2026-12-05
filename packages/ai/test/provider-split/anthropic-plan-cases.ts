@@ -21,7 +21,7 @@ import {
 	outputLimitFacts,
 } from "../../src/api/anthropic-messages/policy-facts.ts";
 import type { AnthropicOptions } from "../../src/api/anthropic-messages/types.ts";
-import { getBuiltinModel, getBuiltinModels, getBuiltinProviders } from "../../src/providers/all.ts";
+import { pinnedCatalog } from "./pinned-catalog.ts";
 import type {
 	Api,
 	Message,
@@ -45,8 +45,8 @@ export interface PlanCase<F> {
 	source: () => unknown;
 }
 
-const named = (provider: string, id: string): AnthropicModel =>
-	getBuiltinModel(provider as never, id as never) as AnthropicModel;
+const pinned = pinnedCatalog("anthropic-plan-catalog.json", (all) => all.filter((m) => m.api === "anthropic-messages"));
+const named = (provider: string, id: string): AnthropicModel => pinned.model(provider, id) as AnthropicModel;
 
 /** The models the cache cases run on: long retention on and off, tool markers on and off, a non-Anthropic upstream. */
 const CACHE_MODELS: [string, AnthropicModel][] = [
@@ -181,8 +181,8 @@ const LEVELS: (ThinkingLevel | undefined)[] = [undefined, "minimal", "low", "med
 export function thinkingModels(withLimits: boolean): [string, AnthropicModel][] {
 	const seen = new Set<string>();
 	const models: [string, AnthropicModel][] = [];
-	for (const provider of getBuiltinProviders())
-		for (const model of getBuiltinModels(provider) as Model<Api>[]) {
+	for (const model of pinned.models()) {
+		{
 			if (model.api !== "anthropic-messages") continue;
 			const anthropic = model as AnthropicModel;
 			const key = JSON.stringify([
@@ -200,8 +200,9 @@ export function thinkingModels(withLimits: boolean): [string, AnthropicModel][] 
 			]);
 			if (seen.has(key)) continue;
 			seen.add(key);
-			models.push([`${provider}/${anthropic.id}`, anthropic]);
+			models.push([`${anthropic.provider}/${anthropic.id}`, anthropic]);
 		}
+	}
 	const haiku = named("anthropic", "claude-haiku-4-5");
 	if (!withLimits) return [...models, ["synthetic not reasoning", { ...haiku, reasoning: false }]];
 	models.push(

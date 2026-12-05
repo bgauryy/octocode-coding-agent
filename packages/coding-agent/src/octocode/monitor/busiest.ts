@@ -1,6 +1,12 @@
 import type { MachineProcess } from "../../../../db/src/api.ts";
 import { isProcessTitle } from "../shared/process-title.ts";
-import { isTableNoise, type PsSnapshot, readPsSnapshot } from "../shared/ps-snapshot.ts";
+import {
+	isTableNoise,
+	type PsRetry,
+	type PsSnapshot,
+	readPsSnapshot,
+	readPsSnapshotWithRetry,
+} from "../shared/ps-snapshot.ts";
 
 /** One process of the shared process table with the figures the busiest list ranks by. */
 export interface CpuRow {
@@ -50,12 +56,16 @@ export function busiest(rows: readonly CpuRow[], limit: number): MachineProcess[
 		}));
 }
 
-/** The busiest processes of the shared process table, or none where there is no `ps` (Windows). */
+/**
+ * The busiest processes of the shared process table, or none where there is no `ps` (Windows). A failed `ps` is read
+ * again with backoff; only a failure that persists rejects.
+ */
 export async function readBusiest(
 	limit: number,
 	table: () => Promise<PsSnapshot | undefined> = readPsSnapshot,
+	retry: PsRetry = {},
 ): Promise<MachineProcess[]> {
-	const snapshot = await table();
+	const snapshot = await readPsSnapshotWithRetry(table, retry);
 	if (!snapshot) return [];
 	const rows: CpuRow[] = [];
 	for (const row of snapshot.rows.values()) {

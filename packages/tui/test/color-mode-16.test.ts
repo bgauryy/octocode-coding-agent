@@ -1,6 +1,13 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
-import { backgroundAnsi, foregroundAnsi, indexedColor, oklchColor, rgbColor, styleText } from "../src/colors.ts";
+import {
+	backgroundAnsi,
+	foregroundAnsi,
+	indexedColor,
+	oklchColor,
+	rgbColor,
+	styleText,
+} from "@octocodeai/octocode-common/terminal-colors";
 import { getTerminalColorMode } from "../src/terminal-image/capabilities.ts";
 
 const NO_TRUE_COLOR = { images: null, trueColor: false, hyperlinks: false } as const;

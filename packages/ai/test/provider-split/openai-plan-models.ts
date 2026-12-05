@@ -6,13 +6,21 @@
  */
 import { completionsRequestFacts } from "../../src/api/ai-sdk/completions-facts.ts";
 import { responsesRequestFacts } from "../../src/api/ai-sdk/responses-facts.ts";
-import { getBuiltinModel, getBuiltinModels, getBuiltinProviders } from "../../src/providers/all.ts";
 import type { Api, Model } from "../../src/types.ts";
+import { pinnedCatalog } from "./pinned-catalog.ts";
 
 export type ResponsesModel = Model<"openai-responses" | "azure-openai-responses">;
 export type CompletionsModel = Model<"openai-completions">;
 export type Labeled<M> = [string, M];
 
+const APIS: Api[] = ["openai-responses", "azure-openai-responses", "openai-completions"];
+const NAMED: [string, string][] = [
+	["openai", "gpt-5"],
+	["openai", "gpt-6-luna"],
+	["openrouter", "google/gemini-3.8-flash"],
+	["openrouter", "anthropic/claude-fable-5.1:batch"],
+	["openrouter", "openai/gpt-5"],
+];
 const WIRE = { systemPresent: true, systemText: "", historyTurns: 2, toolNames: ["a"] };
 
 function dedupe<M extends Model<Api>>(models: M[], key: (model: M) => unknown): Labeled<M>[] {
@@ -27,45 +35,65 @@ function dedupe<M extends Model<Api>>(models: M[], key: (model: M) => unknown): 
 	return out;
 }
 
-function builtin<M extends Model<Api>>(api: Api): M[] {
-	return getBuiltinProviders().flatMap((provider) =>
-		(getBuiltinModels(provider) as Model<Api>[]).filter((model) => model.api === api),
-	) as M[];
+/** One live-catalog model per distinct set of decision facts, plus the named base models: what the snapshot holds. */
+function representatives(all: Model<Api>[]): Model<Api>[] {
+	const picked = new Map<string, Model<Api>>();
+	for (const api of APIS) {
+		const live = all.filter((model) => model.api === api);
+		const reps =
+			api === "openai-completions"
+				? dedupe(live as CompletionsModel[], completionsKey)
+				: dedupe(live as ResponsesModel[], responsesKey);
+		for (const [label, model] of reps) picked.set(label, model);
+	}
+	for (const [provider, id] of NAMED) {
+		const named = all.find((model) => model.provider === provider && model.id === id);
+		if (named) picked.set(`${provider}/${id}`, named);
+	}
+	return [...picked.values()];
 }
+
+const catalog = pinnedCatalog("openai-plan-catalog.json", representatives);
+const pinnedModel = catalog.model;
+const builtin = <M extends Model<Api>>(api: Api): M[] => catalog.models().filter((model) => model.api === api) as M[];
+
+const responsesKey = (model: ResponsesModel) => {
+	const { facts } = responsesRequestFacts(model, { apiKey: "sk-test" });
+	return {
+		levels: facts.levels,
+		model: facts.model,
+		sampling: facts.sampling,
+		api: model.api,
+		provider: model.provider,
+	};
+};
+
+const completionsKey = (model: CompletionsModel) => {
+	const { facts } = completionsRequestFacts(model, { apiKey: "k" }, undefined, WIRE);
+	// Output limits and the cache key candidate differ per model without changing a decision.
+	return {
+		...facts,
+		split: undefined,
+		sampling: undefined,
+		wire: undefined,
+		cache: { ...facts.cache, promptCacheKey: undefined },
+		reasoning: facts.reasoning && { ...facts.reasoning, model: { ...facts.reasoning.model, maxTokens: undefined } },
+	};
+};
 
 export function builtinResponsesModels(): Labeled<ResponsesModel>[] {
 	return dedupe(
 		[...builtin<ResponsesModel>("openai-responses"), ...builtin<ResponsesModel>("azure-openai-responses")],
-		(model) => {
-			const { facts } = responsesRequestFacts(model, { apiKey: "sk-test" });
-			return {
-				levels: facts.levels,
-				model: facts.model,
-				sampling: facts.sampling,
-				api: model.api,
-				provider: model.provider,
-			};
-		},
+		responsesKey,
 	);
 }
 
 export function builtinCompletionsModels(): Labeled<CompletionsModel>[] {
-	return dedupe(builtin<CompletionsModel>("openai-completions"), (model) => {
-		const { facts } = completionsRequestFacts(model, { apiKey: "k" }, undefined, WIRE);
-		// Output limits and the cache key candidate differ per model without changing a decision.
-		return {
-			...facts,
-			split: undefined,
-			sampling: undefined,
-			wire: undefined,
-			cache: { ...facts.cache, promptCacheKey: undefined },
-			reasoning: facts.reasoning && { ...facts.reasoning, model: { ...facts.reasoning.model, maxTokens: undefined } },
-		};
-	});
+	return dedupe(builtin<CompletionsModel>("openai-completions"), completionsKey);
 }
 
-const gpt5 = (): ResponsesModel => getBuiltinModel("openai", "gpt-5") as ResponsesModel;
-const luna = (): ResponsesModel => getBuiltinModel("openai", "gpt-6-luna") as ResponsesModel;
+const gpt5 = (): ResponsesModel => pinnedModel("openai", "gpt-5") as ResponsesModel;
+const luna = (): ResponsesModel => pinnedModel("openai", "gpt-6-luna") as ResponsesModel;
 const azure = (): ResponsesModel => builtin<ResponsesModel>("azure-openai-responses").find((m) => m.reasoning)!;
 
 type Patch<M> = [string, Partial<M> | ((model: M) => M)];
@@ -146,8 +174,9 @@ export function syntheticResponsesModels(): Labeled<ResponsesModel>[] {
 	];
 }
 
-const base = (): CompletionsModel => getBuiltinModel("openrouter", "google/gemini-3.8-flash");
-const claude = (): CompletionsModel => getBuiltinModel("openrouter", "anthropic/claude-fable-5.1:batch");
+const base = (): CompletionsModel => pinnedModel("openrouter", "google/gemini-3.8-flash") as CompletionsModel;
+const claude = (): CompletionsModel =>
+	pinnedModel("openrouter", "anthropic/claude-fable-5.1:batch") as CompletionsModel;
 const openaiHost = (): CompletionsModel => ({
 	...base(),
 	provider: "custom",
@@ -232,7 +261,7 @@ export function syntheticCompletionsModels(): Labeled<CompletionsModel>[] {
 		[
 			"synthetic host off effort",
 			compat(
-				getBuiltinModel("openrouter", "openai/gpt-5"),
+				pinnedModel("openrouter", "openai/gpt-5") as CompletionsModel,
 				{ thinkingFormat: "openai" },
 				{ thinkingLevelMap: undefined },
 			),

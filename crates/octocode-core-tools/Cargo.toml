@@ -8,25 +8,21 @@ license.workspace = true
 repository.workspace = true
 autobins = false
 autotests = false
-description = "Native Rust tools: atomic file mutations + Codex apply_patch, fast read/search, and contained bash with ShellSemaphore"
+description = "The file tool's engine (edit matching, new bytes, result text) behind the file guard, and the pool's process limit"
 
 [lib]
 doctest = false
 
 [dependencies]
-octocode-core-ai = { path = "../octocode-core-ai" }
-octocode-core-contracts = { path = "../octocode-core-contracts" }
 octocode-core-policy = { path = "../octocode-core-policy" }
-ignore = { workspace = true }
-libc = { workspace = true }
-regex = { workspace = true }
-serde = { workspace = true }
-serde_json = { workspace = true }
-tokio = { workspace = true, features = ["fs", "io-util", "macros", "process", "rt", "sync", "time"] }
+icu_normalizer = { workspace = true }
+unicode-segmentation = { workspace = true }
+tokio = { workspace = true, features = ["sync"] }
 
 [dev-dependencies]
+serde_json = { workspace = true }
 tempfile = { workspace = true }
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
+tokio = { workspace = true, features = ["macros", "rt"] }
 
 [lints]
 workspace = true

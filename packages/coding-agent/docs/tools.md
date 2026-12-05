@@ -35,7 +35,8 @@ flowchart LR
 | Tool            | Category   | Does                                                                 | Exposure                                     |
 | --------------- | ---------- | -------------------------------------------------------------------- | -------------------------------------------- |
 | `bash`          | Work       | Runs shell commands; long ones become background jobs                | always declared                              |
-| `file`          | Work       | Edits, writes and deletes files; applies Codex patches               | always declared                              |
+| `edit`          | Work       | Exact replacements in existing files                                 | always declared                              |
+| `file`          | Work       | Writes and deletes files; applies Codex patches                      | always declared                              |
 | `web`           | Work       | Searches the web or fetches one public URL                           | always declared                              |
 | `codemode`      | Work       | Runs a JavaScript script that reads workspace files and calls tools  | deferred; main session, macOS and Linux      |
 | `backlog`       | Track      | Reads, claims, notes and finishes the item being worked              | always declared (child: when handed an item) |
@@ -54,7 +55,7 @@ flowchart LR
 
 "Exposure" is how the tool reaches the model. With the default `mcpExposure: "usage"`, `web` and the work tools are always declared in full. The deferred tools (`archive`, `models`, `backlogPlan`, `configuration`, `memory`, `notify`) show a thin declaration first; the full schema arrives when the tool is used. On a transport that can add tools after the cached prompt, `archive`, `models` and `configuration` are on demand instead: the prompt names them and the first call declares them. See [deferred and on-demand tools](#deferred-and-on-demand-tools).
 
-Names that are no longer tools (`read`, `edit`, `write` and others) are listed under [removed tools](#removed-tools).
+Names that are no longer tools (`read`, `write` and others) are listed under [removed tools](#removed-tools).
 
 ## Tool selection and exposure
 
@@ -75,7 +76,7 @@ Tool descriptions own each tool's arguments. Rules that span tools:
 
 ### Deferred and on-demand tools
 
-Native tools are not MCP servers: ACP client MCP configuration exposes server tools to the session, not native tools to remote callers. Octocode MCP is the default server; [MCP](mcp.md) shows how to enable or disable it and the other servers, [MCP reference](mcp-reference.md) covers exposure, presentation (`mcpPresentation`) and assignment. By default (`mcpExposure: "usage"`) an MCP tool, `web`, `archive`, `models`, `backlogPlan`, `memory`, `notify` and `codemode` are deferred, however often sessions use them: the model gets the tool's whole description, its field names and types (an MCP tool also those of its objects and lists), the few values a field allows, list bounds and required fields; the full schema arrives when the tool is used (a rejected call returns it, the `mcp` tool reads a deferred tool's text, with `server: "native"` for a native tool, and supporting models get the full declaration added after the first call or read).
+Native tools are not MCP servers: ACP client MCP configuration exposes server tools to the session, not native tools to remote callers. Octocode MCP is the default server; [MCP](mcp.md) shows how to enable or disable it and the other servers, [MCP reference](mcp-reference.md) covers exposure, presentation (`mcpPresentation`) and assignment. By default (`mcpExposure: "usage"`) an MCP tool, `archive`, `models`, `backlogPlan`, `configuration`, `memory`, `notify` and `codemode` are deferred, however often sessions use them: the model gets the tool's whole description, its field names and types (an MCP tool also those of its objects and lists), the few values a field allows, list bounds and required fields; the full schema arrives when the tool is used (a rejected call returns it, the `mcp` tool reads a deferred tool's text, without `server` for native tools, and supporting models get the full declaration added after the first call or read).
 
 Where the model can add a tool after the cached prompt (Anthropic and OpenAI models that support it), some tools are on demand instead: every FreeLlama tool, the native `archive`, `models` and `configuration` (and `memory` in a subagent). The prompt lists each by name and a one-sentence trigger, and its first call or a read with the `mcp` tool declares it from the next request on, without touching the cached prompt; elsewhere they stay deferred.
 
@@ -92,7 +93,7 @@ These names are not registered; drop them from `--tools`, `defaultTools` and hoo
 | Removed                      | Use instead                                                                               |
 | ---------------------------- | ----------------------------------------------------------------------------------------- |
 | `read`, `ls`, `find`, `grep` | Octocode MCP local tools, or `bash` when the server is off                                |
-| `edit`, `write`              | `file`                                                                                    |
+| `write`                      | `file`                                                                                    |
 | `powershell`                 | `bash` with `type: "powershell"`                                                          |
 | `externalAgent`              | `agent` with `runner` (vendor CLI task); `sendMessage` (an Octocode peer)                 |
 | `agentModels`                | `models`                                                                                  |
@@ -106,14 +107,14 @@ Removed spellings: the Claude-style tool-name aliases of `bash`; `notify` `delay
 
 Every call passes [permissions](permissions.md) first. The class a tool falls in decides what each mode does.
 
-| Class                | Tools                             | Asks in `manual` / `workspace` / `full`                            |
-| -------------------- | --------------------------------- | ------------------------------------------------------------------ |
-| `shell`              | `bash`                            | asks / allows / allows (destructive commands ask outside `full`)   |
-| `file.workspace`     | `file` inside the repository      | asks / allows / allows                                             |
-| `file.outside`       | `file` outside the workspace      | asks / asks / allows                                               |
-| `web`, `net.private` | `web` fetch (search is not gated) | `web`: asks / allows / allows; `net.private`: asks / asks / allows |
-| `mcp.*`              | MCP tools                         | see [MCP tools](permissions.md#mcp-tools)                          |
-| `agent.spawn`        | `agent`                           | asks / allows / allows                                             |
+| Class                | Tools                                | Asks in `manual` / `workspace` / `full`                            |
+| -------------------- | ------------------------------------ | ------------------------------------------------------------------ |
+| `shell`              | `bash`                               | asks / allows / allows (destructive commands ask outside `full`)   |
+| `file.workspace`     | `file`, `edit` inside the repository | asks / allows / allows                                             |
+| `file.outside`       | `file`, `edit` outside the workspace | asks / asks / allows                                               |
+| `web`, `net.private` | `web` fetch (search is not gated)    | `web`: asks / allows / allows; `net.private`: asks / asks / allows |
+| `mcp.*`              | MCP tools                            | see [MCP tools](permissions.md#mcp-tools)                          |
+| `agent.spawn`        | `agent`                              | asks / allows / allows                                             |
 
 The table is the mode table in [permissions](permissions.md#modes). Invariants refuse in every mode: cloud metadata addresses, Octocode's state folder, another agent's reserved paths, read-only roles. `backlog`, `compact`, `render`, `askUser`, `skill`, `models` and `archive` change nothing outside Octocode's own state and have no class of their own.
 
@@ -129,12 +130,12 @@ stateDiagram-v2
   note right of Planning: host stops turn, shell, jobs, children, external prompts and hooks first; a failed stop keeps the old state
 ```
 
-| Planning        | Behavior                                                                                                                                                                                                                                                                                                                                |
-| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Allowed         | Octocode local research, `web`, `archive`, `memory` reads (`search`, `get`, `list`), `askUser`, `skill`, `mcp` `list`/`tools`/`restart` (not `stop`), foreground shell commands made only of read-only programs (`ls`, `cat`, `rg`, `git log`, `git diff`, `git status`...) that the quick scan and the bash parse both judge read-only |
-| Blocked         | A heredoc, `$((…))`, `[[ ]]`, a reader given `$X` or a glob before `--`; redirects, `git branch -D`, installs, builds, test runners, interpreters, background jobs; file changes; debugger and browser operations; delegation and messages; unknown or external MCP tools even when annotated read-only                                 |
-| Hooks, children | Executable compatibility hooks pause; children and external agents are stopped on entry and cannot be launched                                                                                                                                                                                                                          |
-| Revisions       | Stored on the session branch; resume and tree navigation restore them; after compaction the current revision (clipped to 8,000 characters) returns as a hidden follow-up; approval checks the current revision                                                                                                                          |
+| Planning        | Behavior                                                                                                                                                                                                                                                                                                                                                   |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Allowed         | Octocode local research, `web`, `archive`, `memory` reads (`search`, `get`, `list`), `askUser`, `skill`, `mcp` `list`/`tools`/`read`/`resources`/`restart` (not `stop`), foreground shell commands made only of read-only programs (`ls`, `cat`, `rg`, `git log`, `git diff`, `git status`...) that the quick scan and the bash parse both judge read-only |
+| Blocked         | A heredoc, `$((…))`, `[[ ]]`, a reader given `$X` or a glob before `--`; redirects, `git branch -D`, installs, builds, test runners, interpreters, background jobs; file changes; debugger and browser operations; delegation and messages; unknown or external MCP tools even when annotated read-only                                                    |
+| Hooks, children | Executable compatibility hooks pause; children and external agents are stopped on entry and cannot be launched                                                                                                                                                                                                                                             |
+| Revisions       | Stored on the session branch; resume and tree navigation restore them; after compaction the current revision (clipped to 8,000 characters) returns as a hidden follow-up; approval checks the current revision                                                                                                                                             |
 
 This is a host execution policy, not an OS sandbox.
 
@@ -155,7 +156,7 @@ Runs a command in the configured shell. Builds, tests, git and platform CLIs go 
 | `verify`          | Records a verification receipt for the current edits; later edits make it stale                                                    |
 | `sandbox`         | `false`: run outside the [shell sandbox](sandbox.md) after it refused; asks the user                                               |
 
-**When the agent uses it:** to build, test, run git, inspect the machine, or start a server. It reads saved output by line ranges instead of rerunning a command. It edits source with `file`, not `sed -i`.
+**When the agent uses it:** to build, test, run git, inspect the machine, or start a server. It reads saved output by line ranges instead of rerunning a command. It edits source with `edit` or `file`, not `sed -i`.
 
 **Gates:** the `shell` class. The shell sandbox, when on, wraps commands; `sandbox: false` is refused when `sandbox.allowUnsandboxed` is false. Writes into reserved paths, Octocode's state folder and `MEMORY.md` files are refused. Provider keys are not passed to the shell unless `bash.inheritProviderKeys` is set. Writing a file by shell makes older `verify` receipts stale.
 
@@ -229,41 +230,66 @@ flowchart TD
 - A call without a session to report to (a command run outside one) waits for its work.
 - The 15 seconds are fixed; no setting changes them. Do not poll a `task-N`: its end is the notice.
 
-A few tools stay exclusive on purpose: `file` (a read after an edit in the same message must see the edit), `bash` commands that change files, and `backlog` writes (two writes would race on one store).
+A few tools stay exclusive on purpose: `file` and `edit` (a read after a change in the same message must see it; they also run one at a time with each other), `bash` commands that change files, and `backlog` writes (two writes would race on one store).
 
-## file
+## edit
 
-Creates, edits and deletes files. There is no read operation: reads go through `bash` or the Octocode MCP read tools.
+Replaces exact text in existing files. It shares `file`'s engine: the same read guard, gates, review dialog, checkpoints and [mutation guarantees](#file-mutation-guarantees).
 
-| Field     | Meaning                                                                                    |
-| --------- | ------------------------------------------------------------------------------------------ |
-| `queries` | List of changes. Each has `type`, `path`, optional `reason`, and the operands for its type |
-| `patch`   | One Codex `apply_patch` text, instead of `queries`                                         |
+| Field      | Meaning                                                                                                                    |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `mainGoal` | Optional. The user's larger goal the change serves; kept in the [file change history](#file-change-history)                |
+| `queries`  | List of files to change. Each has `path`, `edits`, optional `reason`                                                       |
+| `edits`    | List of `{ oldText, newText }`, matched against the file before the call; optional `replaceAll`, `line` and `sourceSha256` |
 
-A change has `type` `edit`, `write` or `delete`:
+A call may also be one file itself (`{ path, edits }`); it is wrapped into `queries`. `oldText` must be unique in the file unless `replaceAll` is set. `line` plus `sourceSha256` anchors an edit to a line of a file the agent read completely; stale or partial identity is refused. The result ends with the new `sourceSha256`.
 
-| Type     | Operands                                                                                                                |
-| -------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `edit`   | `edits`: list of `{ oldText, newText }`, matched against the original; optional `replaceAll`, `line` and `sourceSha256` |
-| `write`  | `content` (the whole file), or `fromAttachment` (a SHA-256 from received team mail)                                     |
-| `delete` | none; `/rewind` restores it                                                                                             |
+**When the agent uses it:** every change to part of an existing file. It first finds where the change goes (the symbol, its definition and callers, through search or LSP tools) and reads the deciding lines, then anchors each replacement with a unique `oldText` or a `line` and `sourceSha256`. A batch of changes is one call.
 
-A call may also be one change itself (`{ type, path, edits }`); it is wrapped into `queries`. `oldText` must be unique unless `replaceAll` is set. `line` plus `sourceSha256` anchors an edit to a line of a file the agent read completely; stale or partial identity is refused. The result ends with the new `sourceSha256`.
-
-**When the agent uses it:** every source edit. A batch of changes is one call.
-
-**Gates:** `file.workspace` and `file.outside`. In `manual` the review dialog is the ask: each change can be accepted, rejected with a note, or accepted for the session. A file that changed on disk after it was read is refused. Reserved paths, protected files and Octocode's state folder are refused. Output-cut placeholders (such as `... N lines elided`) are refused in new text. `file` runs alone in its message so a later read sees the edit. Checkpoints back `/rewind`. See [mutation guarantees](#file-mutation-guarantees).
+**Gates:** as `file`. Hooks see each query as Claude `Edit` or `MultiEdit`; a `file` matcher also matches `edit` calls.
 
 ```json
 {
-	"queries": [{ "type": "edit", "path": "src/a.ts", "edits": [{ "oldText": "let x = 1", "newText": "let x = 2" }] }],
-	"reason": "Change the default"
+	"queries": [{ "path": "src/a.ts", "edits": [{ "oldText": "let x = 1", "newText": "let x = 2" }] }],
+	"reason": "Change the default",
+	"mainGoal": "Make the default configurable"
+}
+```
+
+## file
+
+Creates, replaces and deletes whole files, or applies a Codex patch. Exact replacements go through [`edit`](#edit). There is no read operation: reads go through `bash` or the Octocode MCP read tools.
+
+| Field      | Meaning                                                                                                     |
+| ---------- | ----------------------------------------------------------------------------------------------------------- |
+| `mainGoal` | Optional. The user's larger goal the change serves; kept in the [file change history](#file-change-history) |
+| `queries`  | List of changes. Each has `type`, `path`, optional `reason`, and the operands for its type                  |
+| `patch`    | One Codex `apply_patch` text, instead of `queries`                                                          |
+
+A change has `type` `write` or `delete`:
+
+| Type     | Operands                                                                            |
+| -------- | ----------------------------------------------------------------------------------- |
+| `write`  | `content` (the whole file), or `fromAttachment` (a SHA-256 from received team mail) |
+| `delete` | none; `/rewind` restores it                                                         |
+
+A call may also be one change itself (`{ type, path, content }`); it is wrapped into `queries`. A query with `type: "edit"` is refused with the equivalent `edit` call.
+
+**When the agent uses it:** new files, whole-file rewrites, deletions and multi-file patches. A batch of changes is one call.
+
+**Gates:** `file.workspace` and `file.outside`. In `manual` the review dialog is the ask: each change can be accepted, rejected with a note, or accepted for the session. A file that changed on disk after it was read is refused. Reserved paths, protected files and Octocode's state folder are refused. Output-cut placeholders (such as `... N lines elided`) are refused in new text. `file` runs alone in its message so a later read sees the change. Checkpoints back `/rewind`. See [mutation guarantees](#file-mutation-guarantees).
+
+```json
+{
+	"queries": [{ "type": "write", "path": "src/b.ts", "content": "export const x = 2;\n" }],
+	"reason": "Add the module",
+	"mainGoal": "Split the config loader out"
 }
 ```
 
 ### Reading before editing
 
-`file` refuses to overwrite an existing file the model has not read completely, and a file changed since its read must be read again.
+`file` refuses to overwrite an existing file the model has not read completely, and a file changed since its read must be read again. `edit` needs no complete read: each `oldText` proves the text it replaces.
 
 Follow a reader's returned continuation to collect the remaining pages. Pages count toward the same complete read while the file stays unchanged. A changed file or expired continuation needs a fresh read.
 
@@ -276,9 +302,20 @@ A second whole read of a file that has not changed since the model's last whole 
 
 A complete read appends the whole-source SHA-256; an edit may anchor on a line with `edits: [{ line, sourceSha256, oldText, newText }]`, and stale or partial identity is refused. After an edit or write of a completely read file, the result line ends with the new `sourceSha256`, so the next anchored edit needs no new read. The digest from the read also stays valid across the agent's own later edits: the line moves with lines added or removed above it, and a line those edits replaced, or any change made outside the agent, needs a new read. The guard remembers reads for the live session only: read again after resume or compaction. Relative and absolute paths count alike. Image decoding is not part of source reads; attach the image or use an image-capable MCP tool.
 
+### File change history
+
+`edit` and `file` calls can include `mainGoal`, the user's larger goal, beside `reason`. It is optional metadata kept with the file change history.
+
+Every file a call changed is recorded for a day with who changed it (the agent's name), when, the tool, the call's `reason` (or the query's own), `mainGoal`, the backlog item the agent held, the session and the lines added and removed. The record is shared by every agent of the workspace, so it is also how `coordinate changes` knows who wrote a file. It is shown in two places:
+
+- **Reading a file.** When a read shows a file that has recorded changes, one line follows the result with up to the three newest: `[src/a.ts changed: 2m ago swift-orca "cap the retry"; 1h ago calm-owl "rename helper"]`.
+- **Change notices.** When a file you hold changes under you, the notice quotes the writer's reason: `src/a.ts (B12) by swift-orca ("cap the retry")`. A change nobody recorded (an editor, git, another process) still reads "by the user or another process".
+
+A change made by a shell command is recorded with the agent and time, without a reason.
+
 ### File mutation guarantees
 
-`file` edits, writes and deletes check the current content under a cross-process filesystem lock (symlink aliases resolved) and replace files atomically (temporary file and rename).
+`edit` replacements and `file` writes, deletes and patches check the current content under a cross-process filesystem lock (symlink aliases resolved) and replace files atomically (temporary file and rename).
 
 | Guarantee    | Detail                                                                                                                                                                                                                                                          |
 | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -295,7 +332,7 @@ File edit and write previews bound the search for a minimal line diff. A large r
 
 #### Canonical patch mode
 
-`file` takes either native `queries` or a Codex `patch` string, never both (a patch call may include `reasoning`); no second file tool exists.
+`file` takes either native `queries` or a Codex `patch` string, never both (a patch call may include `reasoning`).
 
 | Topic       | Behavior                                                                                                                                                                                                                                             |
 | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -367,7 +404,7 @@ The built-in tool for MCP and deferred native tools. It does not call server too
 | Field    | Meaning                                                                                                                          |
 | -------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `intent` | `list` (servers, status, errors), `tools` (tools of a server, or one tool's full schema), `resources`, `read`, `restart`, `stop` |
-| `server` | Required for server operations. Omit for `list`. `native` inspects a native tool                                                 |
+| `server` | Required for server operations. Omit for `list` or native tool discovery                                                         |
 | `tool`   | `tools`: the tool name to get its schema                                                                                         |
 | `uri`    | `read`: resource URI                                                                                                             |
 
@@ -376,7 +413,7 @@ The built-in tool for MCP and deferred native tools. It does not call server too
 **Gates:** MCP tool calls follow the [MCP rules](permissions.md#mcp-tools). See [MCP](mcp.md) and the [MCP reference](mcp-reference.md).
 
 ```json
-{ "intent": "tools", "server": "native", "tool": "backlogPlan", "reason": "Read the schema" }
+{ "intent": "tools", "tool": "backlogPlan", "reason": "Read the schema" }
 ```
 
 ### How arguments reach a server

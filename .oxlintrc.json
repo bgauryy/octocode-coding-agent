@@ -164,6 +164,19 @@
 			}
 		},
 		{
+			// Developer CLIs print their reports; the lab is a standalone JavaScript package with large single-purpose modules.
+			"files": ["packages/octocode-agentic-simulator/tools/**"],
+			"rules": {
+				"no-console": "off"
+			}
+		},
+		{
+			"files": ["packages/octocode-agentic-simulator/**"],
+			"rules": {
+				"max-lines": "off"
+			}
+		},
+		{
 			"files": ["packages/webview/src/**", "packages/webview/test/**"],
 			"plugins": ["eslint", "typescript", "unicorn", "oxc", "import", "react", "jsx-a11y"],
 			"env": {

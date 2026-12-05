@@ -43,7 +43,7 @@ function savedReference(text: string, save: SaveText): string {
 interface UserMessagesBudget {
 	total: number;
 	perMessage: number;
-	/** The oldest message, a subagent's task, is the last to be evicted. */
+	/** The first message, a subagent's task (or the reference that holds it), is the last to be evicted, in every compaction. */
 	keepOldest?: boolean;
 }
 
@@ -67,7 +67,7 @@ export function userMessagesSection(
 		const note = omitted > 0 ? `\nEarlier user messages not kept here: ${omitted}${where}.` : "";
 		return `\n\n${USER_HEADING}${note}\n${messages.map((text) => `<user-message>\n${text}\n</user-message>`).join("\n")}`;
 	};
-	const pinned = budget.keepOldest === true && omittedBefore === 0 && all[0].length <= budget.perMessage ? 1 : 0;
+	const pinned = budget.keepOldest === true && all[0].length <= budget.perMessage ? 1 : 0;
 	const whole = render(all, omittedBefore);
 	if (whole.length <= budget.total && all.every((message) => message.length <= budget.perMessage)) return whole;
 	if (save === null) {
@@ -83,7 +83,7 @@ export function userMessagesSection(
 	const kept = all.map((message) => (message.length > budget.perMessage ? savedReference(message, save) : message));
 	const pointed = render(kept, omittedBefore);
 	if (pointed.length <= budget.total) return pointed;
-	const savedPinned = budget.keepOldest === true && omittedBefore === 0 && kept[0].length <= budget.perMessage ? 1 : 0;
+	const savedPinned = budget.keepOldest === true && kept[0].length <= budget.perMessage ? 1 : 0;
 	const reference = savedReference(whole, save);
 	const oldest =
 		render([...kept.slice(0, savedPinned), reference], omittedBefore).length <= budget.total

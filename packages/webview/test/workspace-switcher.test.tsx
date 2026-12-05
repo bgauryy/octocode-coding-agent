@@ -3,7 +3,11 @@ import type { DaemonRepo } from "@octocodeai/octocode-contracts/daemon";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandPalette } from "../src/app/features/CommandPalette.tsx";
-import { WorkspaceSwitcher, WorkspaceSwitchProvider } from "../src/app/features/WorkspaceSwitcher.tsx";
+import {
+	useWorkspaceSwitch,
+	WorkspaceSwitcher,
+	WorkspaceSwitchProvider,
+} from "../src/app/features/WorkspaceSwitcher.tsx";
 import { workspaceSections } from "../src/app/features/workspace-list.ts";
 
 const repo = (id: string, name: string, extra: Partial<DaemonRepo> = {}): DaemonRepo => ({
@@ -21,6 +25,10 @@ const repos: DaemonRepo[] = [
 	repo("ws-cur", "current"),
 ];
 const prefs = { recent: ["ws-beta", "ws-cur"], pinned: ["ws-pin"] };
+
+function LoadProblem() {
+	return <output aria-label="Workspace loading problem">{useWorkspaceSwitch()?.problem}</output>;
+}
 
 describe("workspaceSections", () => {
 	it("lists pinned, then recent, then the rest with worktrees under their main checkout", () => {
@@ -189,6 +197,90 @@ describe("WorkspaceSwitcher", () => {
 		daemon();
 		mount();
 		await waitFor(() => expect(saved).toEqual([{ recent: ["ws-cur", "ws-beta"] }]));
+	});
+
+	it("recovers the initial workspace load on reopening and restores saved preferences", async () => {
+		daemon();
+		fetchMock.mockRejectedValueOnce(new Error("Workspace list unavailable"));
+		mount(
+			<>
+				<WorkspaceSwitcher name="current" />
+				<LoadProblem />
+			</>,
+		);
+		await waitFor(() =>
+			expect(screen.getByLabelText("Workspace loading problem")).toHaveTextContent("Workspace list unavailable"),
+		);
+		fireEvent.click(screen.getByRole("button", { name: /Switch workspace/ }));
+		await waitFor(() => expect(optionNames()).toEqual(["pinned-one", "current", "beta", "octo", "octo › feature"]));
+		expect(screen.getByLabelText("Workspace loading problem")).toBeEmptyDOMElement();
+		await waitFor(() => expect(saved).toEqual([{ recent: ["ws-cur", "ws-beta"] }]));
+	});
+
+	it("preserves visit-only pins and their save warning when the workspace list refreshes", async () => {
+		daemon({ writable: false });
+		mount();
+		fireEvent.click(screen.getByRole("button", { name: /Switch workspace/ }));
+		await waitFor(() => expect(optionNames()).toHaveLength(5));
+		fireEvent.click(screen.getByRole("button", { name: "Pin beta" }));
+		expect(screen.getByText("This link cannot save pins; they last until the page closes.")).toBeInTheDocument();
+		press("Escape");
+		fireEvent.click(screen.getByRole("button", { name: /Switch workspace/ }));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Unpin beta" })).toBeInTheDocument());
+		expect(screen.getByText("This link cannot save pins; they last until the page closes.")).toBeInTheDocument();
+		expect(saved).toEqual([]);
+	});
+
+	it("retries an unavailable access check instead of remembering it as a read-only link", async () => {
+		daemon();
+		const handler = fetchMock.getMockImplementation()!;
+		let attempts = 0;
+		fetchMock.mockImplementation((input, init) => {
+			if (String(input) === "/api/access" && ++attempts === 1)
+				return Promise.resolve(Response.json({ error: "Access temporarily unavailable" }, { status: 503 }));
+			return handler(input, init);
+		});
+		mount(
+			<>
+				<WorkspaceSwitcher name="current" />
+				<LoadProblem />
+			</>,
+		);
+		await waitFor(() =>
+			expect(screen.getByLabelText("Workspace loading problem")).toHaveTextContent("Access temporarily unavailable"),
+		);
+		fireEvent.click(screen.getByRole("button", { name: /Switch workspace/ }));
+		await waitFor(() => expect(saved).toEqual([{ recent: ["ws-cur", "ws-beta"] }]));
+		expect(attempts).toBe(2);
+		expect(screen.getByLabelText("Workspace loading problem")).toBeEmptyDOMElement();
+	});
+
+	it("saves rapid pin edits in order without replacing the newer selection with an older reply", async () => {
+		daemon();
+		mount();
+		await waitFor(() => expect(saved).toHaveLength(1));
+		fireEvent.click(screen.getByRole("button", { name: /Switch workspace/ }));
+		await waitFor(() => expect(optionNames()).toHaveLength(5));
+		const handler = fetchMock.getMockImplementation()!;
+		let finish!: () => void;
+		const held = new Promise<void>((resolve) => {
+			finish = resolve;
+		});
+		fetchMock.mockImplementationOnce(async (input, init) => {
+			await held;
+			return handler(input, init);
+		});
+		fireEvent.click(screen.getByRole("button", { name: "Pin beta" }));
+		const writes = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "POST");
+		await waitFor(() => expect(writes()).toHaveLength(2));
+		fireEvent.click(screen.getByRole("button", { name: "Pin octo" }));
+		expect(screen.getByRole("button", { name: "Unpin beta" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Unpin octo" })).toBeInTheDocument();
+		expect(writes()).toHaveLength(2);
+		await act(async () => finish());
+		await waitFor(() => expect(saved.at(-1)).toEqual({ pinned: ["ws-main", "ws-beta", "ws-pin"] }));
+		expect(screen.getByRole("button", { name: "Unpin beta" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Unpin octo" })).toBeInTheDocument();
 	});
 
 	it("records nothing with a read-only token", async () => {

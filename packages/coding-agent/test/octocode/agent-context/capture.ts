@@ -46,7 +46,12 @@ import { bundledSkillDirs } from "../../../src/octocode/skills.ts";
 import { subagentProcessEnv, type Identity } from "../../../src/octocode/subagents/process/env.ts";
 import { buildAgentArgs } from "../../../src/octocode/subagents/process/session.ts";
 import { childInUseTools } from "../../../src/octocode/subagents/core-tools.ts";
-import { GENERAL_PROFILE, loadProfiles, type AgentProfile } from "../../../src/octocode/subagents/profiles.ts";
+import {
+	GENERAL_PROFILE,
+	loadProfiles,
+	profileSelectsBrowser,
+	type AgentProfile,
+} from "../../../src/octocode/subagents/profiles.ts";
 import { taskSkillPlan, taskSkillText, withRoleSkills } from "../../../src/octocode/subagents/task-skills.ts";
 import { resolveTaskServers } from "../../../src/octocode/subagents/task-servers.ts";
 import { childTaskInput } from "../../../src/octocode/subagents/task-text.ts";
@@ -170,10 +175,11 @@ export function fixture(served = false): Fixture {
 	return fx;
 }
 
-/** The environment of a fresh Octocode process: nothing of the developer's own OCTOCODE_* settings or session. */
+/** The environment of a fresh Octocode process: nothing of the developer's own OCTOCODE_* settings, debug flag or session. */
 export function baseEnv(fx: Fixture): NodeJS.ProcessEnv {
 	const env: NodeJS.ProcessEnv = {};
-	for (const [key, value] of Object.entries(process.env)) if (!key.startsWith("OCTOCODE_")) env[key] = value;
+	for (const [key, value] of Object.entries(process.env))
+		if (!key.startsWith("OCTOCODE_") && key !== "DEBUG") env[key] = value;
 	return {
 		...env,
 		// The Driver's daemon socket lives under the real HOME: the opt-in desktop capture keeps it.
@@ -535,7 +541,8 @@ export async function prepareChild(
 		if (serversFile) fs.writeFileSync(serversFile, serversText!, { mode: 0o600 });
 		const env = subagentProcessEnv(
 			profile,
-			baseEnv(fx),
+			// The browser server is off until the user enables it: a role that selects its tools is captured with it on.
+			{ ...baseEnv(fx), ...(profileSelectsBrowser(profile) ? { OCTOCODE_MCP_BROWSER: "1" } : {}) },
 			identity,
 			undefined,
 			rolePromptFile,

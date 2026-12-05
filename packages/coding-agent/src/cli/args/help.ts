@@ -4,7 +4,7 @@
 
 import { cliStyle } from "../../utils/cli-style.ts";
 import { APP_NAME, CONFIG_DIR_NAME, ENV_AGENT_DIR, ENV_SESSION_DIR } from "../../config.ts";
-import { flagHelpRows, HELP_COLUMN } from "./flags.ts";
+import { flagHelpRows, HELP_COLUMN } from "./flag-help.ts";
 
 const COMMANDS: ReadonlyArray<readonly [string, string]> = [
 	["install <source> [-l]", "Install a package (skills, prompts, themes) and add it to settings"],
@@ -90,7 +90,8 @@ const ENVIRONMENT: ReadonlyArray<readonly [string, string]> = [
 
 const TOOL_NAMES: ReadonlyArray<readonly [string, string]> = [
 	["bash", "Execute commands (type: bash or powershell)"],
-	["file", "Guarded file edits, writes and deletions"],
+	["file", "Guarded file writes, deletions and patches"],
+	["edit", "Guarded exact replacements in files"],
 	["backlog", "Work a backlog item: read, claim, note, finish, close"],
 	["backlogPlan", "Add, edit and list backlog items"],
 	["archive", "Recall session history, compaction summaries and lifecycle events"],

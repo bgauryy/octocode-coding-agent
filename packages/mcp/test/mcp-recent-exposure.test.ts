@@ -66,7 +66,6 @@ describe("mcpExposure recent", () => {
 		expect(cold.shout().parameters).toEqual({
 			type: "object",
 			properties: { text: { type: "string" } },
-			additionalProperties: true,
 			required: ["text"],
 		});
 		expect(text(await cold.h.call("mcp__docs__shout", { text: "hi" }))).toContain("HI");
@@ -84,7 +83,7 @@ describe("mcpExposure recent", () => {
 		const first = await session(at);
 		await first.h.call("mcp__docs__shout", { text: "hi" });
 		expect((await first.h.prompt()).mcps).toContain("\n- shout\n");
-		expect(first.shout().parameters.additionalProperties).toBe(true);
+		expect(first.shout().validationParameters).toBeDefined();
 
 		const next = await session(at);
 		expect(next.mcps).not.toContain("\n- shout\n");

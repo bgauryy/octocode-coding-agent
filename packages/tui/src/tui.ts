@@ -32,7 +32,7 @@ import { appendRenderErrorLog, type RenderErrorListener, withRenderIsolation } f
 import { RenderScheduler } from "./tui/render-scheduler.ts";
 import { TerminalQueries } from "./tui/terminal-queries.ts";
 import type { TUI, TuiMode, TuiStopOptions } from "./tui/types.ts";
-import { clearWidthCache } from "./utils/width.ts";
+import { clearWidthCache } from "@octocodeai/octocode-common/terminal-width";
 
 export * from "./tui/exports.ts";
 

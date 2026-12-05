@@ -176,6 +176,39 @@ pub fn initial_frames() -> Vec<Value> {
     ]
 }
 
+/// The demo's frames with the sample transcript repeated `copies` times (two messages and three tools a copy, each with
+/// its own ids and order): a long session for measurements.
+#[cfg(test)]
+pub fn long_session_frames(copies: usize) -> Vec<Value> {
+    let (messages, tools) = sample_transcript();
+    let mut all_messages = Vec::new();
+    let mut all_tools = Vec::new();
+    for copy in 0..copies {
+        let order = |value: &Value| value["order"].as_u64().unwrap_or(0) + 5 * copy as u64;
+        for message in messages.as_array().into_iter().flatten() {
+            let mut message = message.clone();
+            message["order"] = json!(order(&message));
+            message["id"] = json!(format!("{}-{copy}", message["id"].as_str().unwrap_or("m")));
+            all_messages.push(message);
+        }
+        for tool in tools.as_array().into_iter().flatten() {
+            let mut tool = tool.clone();
+            tool["order"] = json!(order(&tool));
+            tool["toolCallId"] = json!(format!(
+                "{}-{copy}",
+                tool["toolCallId"].as_str().unwrap_or("t")
+            ));
+            all_tools.push(tool);
+        }
+    }
+    let mut frames = initial_frames();
+    if let Some(snapshot) = frames.last_mut() {
+        snapshot["snapshot"]["messages"] = Value::Array(all_messages);
+        snapshot["snapshot"]["tools"] = Value::Array(all_tools);
+    }
+    frames
+}
+
 struct DemoHost {
     sequence: u64,
     order: u64,

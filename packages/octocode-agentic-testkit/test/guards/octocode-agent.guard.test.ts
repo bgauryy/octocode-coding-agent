@@ -91,10 +91,10 @@ describe("octocode-agent guards (scripted gateway, real bundle)", () => {
 		expect(JSON.stringify(gw.trace.requests[2].messages)).toContain("RESULT-42");
 	});
 
-	it("subagent flow: the agent tool (type task) starts a child whose report returns to main", async (ctx) => {
+	it("subagent flow: the agent tool starts a lean child whose report returns to main", async (ctx) => {
 		requireBundle(ctx);
 		// The harness sends no per-agent header: the gateway infers the child from the spawn call's task text and
-		// routes its requests to the `task` script. The child is also the session without the main-only `backlog` tool.
+		// routes its requests to the `lean` script. The child is also the session without the main-only `backlog` tool.
 		const isChild = (tools: string[]): boolean => !tools.includes("backlog");
 		const responder: Responder = scripts({
 			main: [
@@ -102,18 +102,23 @@ describe("octocode-agent guards (scripted gateway, real bundle)", () => {
 					toolCalls: [
 						{
 							name: "agent",
-							args: { type: "task", reason: "guard", goal: "Check a thing", task: "Reply CHILD-REPORT-7" },
+							args: {
+								profile: "lean",
+								model: "testkit/scripted",
+								reason: "guard",
+								goal: "Check a thing",
+								task: "Reply CHILD-REPORT-7",
+							},
 						},
 					],
 				},
 				{ text: "main finished" },
 			],
-			task: [{ text: "done. CHILD-REPORT-7" }],
+			lean: [{ text: "done. CHILD-REPORT-7" }],
 		});
 		const gw = await gateway({ responder });
 		const run = await runOctocodeAgent({ gatewayUrl: gw.url, prompt: "delegate a check", timeoutMs: 80_000 });
 		expect(run.exitCode).toBe(0);
-		expect(run.stderr).toMatch(/agent\.spawn × 1/);
 		const reqs = gw.trace.requests;
 		const child = reqs.filter((r) => isChild(r.tools));
 		const main = reqs.filter((r) => !isChild(r.tools));
@@ -127,10 +132,10 @@ describe("octocode-agent guards (scripted gateway, real bundle)", () => {
 		expect(gw.trace.of("answer").at(-1)?.data).toBe("main finished");
 		expect(gw.errors).toEqual([]);
 		// The lineage agrees with the tool-set heuristic, and the flow matchers work on the real harness.
-		expect(gw.trace.agent("task").requests.every((r) => isChild(r.tools))).toBe(true);
+		expect(gw.trace.agent("lean").requests.every((r) => isChild(r.tools))).toBe(true);
 		expect(gw.trace.agent("main").requests.every((r) => !isChild(r.tools))).toBe(true);
-		expect(gw.trace).toHaveSpawned("task", { times: 1 });
-		expect(gw.trace).toHaveHandedOff("main", "task");
+		expect(gw.trace).toHaveSpawned("lean", { times: 1 });
+		expect(gw.trace).toHaveHandedOff("main", "lean");
 		expect(gw.trace).toHaveNoOrphanAgents();
 	});
 });

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { PERMISSION_ENV, READ_ONLY_ENV, SUBAGENT_ENV } from "@octocodeai/octocode-common/env";
-import { browserMcpEscalations } from "../../src/octocode/permission/browser-mcp-escalations.ts";
+import { browserFindings } from "../../src/octocode/permission/browser-escalation.ts";
 import { Permission } from "../../src/octocode/permission/ask.ts";
 import { permissionGate } from "../../src/octocode/permission/gate.ts";
 import { readOnlyRoleRefusal } from "../../src/octocode/permission/read-only-role.ts";
@@ -51,9 +51,9 @@ describe("opaque browser programs", () => {
 		async ({ tool, input }) => {
 			const request = await browserMcpRequest(`mcp__browser__${tool}`, input);
 			expect(approvals(request)).toContain("browser.cookies");
-			expect(browserMcpEscalations(`mcp__browser__${tool}`, input).some((entry) => entry.kind === "cookies")).toBe(
-				true,
-			);
+			expect(
+				browserFindings(`mcp__browser__${tool}`, input, process.cwd()).some((entry) => entry.kind === "cookies"),
+			).toBe(true);
 		},
 	);
 
@@ -116,7 +116,7 @@ describe("opaque browser programs", () => {
 			["group", { action: "list" }],
 			["open", { url: "https://example.com/", headless: true }],
 		] as const) {
-			expect(browserMcpEscalations(`mcp__browser__${tool}`, input), tool).toEqual([]);
+			expect(browserFindings(`mcp__browser__${tool}`, input, process.cwd()), tool).toEqual([]);
 		}
 	});
 

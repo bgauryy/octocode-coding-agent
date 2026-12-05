@@ -1,6 +1,6 @@
 import assert from "node:assert";
 import { afterEach, describe, it, mock } from "node:test";
-import { animationClock } from "../src/tokens/clock.ts";
+import { animationClock } from "@octocodeai/octocode-common/terminal-colors";
 import { TITLE_FRAME_MS, TitlePainter } from "../src/terminal/title-painter.ts";
 
 describe("busy title animation", () => {

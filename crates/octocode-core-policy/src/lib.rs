@@ -11,9 +11,11 @@
 )]
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 
+mod credential;
 pub mod file_guard;
 mod fold_name;
 pub mod gate_question;
+mod mcp_call;
 pub mod paths;
 pub mod provenance;
 pub mod read_only;
@@ -25,129 +27,9 @@ mod decision_corpus;
 
 #[cfg(test)]
 mod tests {
-    use crate::file_guard::{FileGuard, FileMutationMode, KnownContent, LineRange, sha256_hex};
     use crate::scrubber::scrub_secrets;
     use serde_json::json;
-    use std::fs;
     use tempfile::tempdir;
-
-    #[test]
-    fn file_guard_isolates_siblings_and_enforces_partial_line_coverage() {
-        let dir = tempdir().unwrap();
-        let target = dir.path().join("sample.ts");
-        let content = "line1\nline2\nline3\nline4\n";
-        fs::write(&target, content).unwrap();
-
-        let mut guard_a = FileGuard::new(dir.path());
-        let guard_b = FileGuard::new(dir.path());
-
-        // Partial read of lines 1..=2 allows Edit, but blocks full Write!
-        guard_a.record_read(
-            &target,
-            Some(KnownContent {
-                sha256: sha256_hex(content.as_bytes()),
-                size: content.len() as u64,
-            }),
-            true,
-            Some(LineRange { from: 1, to: 2 }),
-        );
-        let write_err = guard_a
-            .inspect_mutation(&target, FileMutationMode::Write, "sample.ts")
-            .unwrap_err();
-        assert!(write_err.contains("lines 3-4"));
-
-        // Sibling B has NOT read sample.ts -> Write refused on B even after A reads whole file!
-        guard_a.record_read(
-            &target,
-            Some(KnownContent {
-                sha256: sha256_hex(content.as_bytes()),
-                size: content.len() as u64,
-            }),
-            true,
-            Some(LineRange { from: 3, to: 4 }),
-        );
-        assert!(
-            guard_a
-                .inspect_mutation(&target, FileMutationMode::Write, "sample.ts")
-                .is_ok()
-        );
-        let b_err = guard_b
-            .inspect_mutation(&target, FileMutationMode::Write, "sample.ts")
-            .unwrap_err();
-        assert!(b_err.contains("was not read in this session"));
-    }
-
-    #[test]
-    fn file_guard_enforces_allowed_write_roots_including_symlinks_and_parent_traversal() {
-        let base = tempdir().unwrap();
-        let wt = base.path().join("wt");
-        let sibling = base.path().join("wt-evil");
-        let outside = base.path().join("outside");
-        let scratch = base.path().join("scratch");
-        fs::create_dir_all(&wt).unwrap();
-        fs::create_dir_all(&sibling).unwrap();
-        fs::create_dir_all(&outside).unwrap();
-        fs::create_dir_all(&scratch).unwrap();
-
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(&outside, wt.join("escape-link")).unwrap();
-
-        let guard = FileGuard::new(&wt).with_allowed_write_roots([&wt, &scratch]);
-
-        assert!(
-            guard
-                .inspect_mutation(
-                    &wt.join("src/new.rs"),
-                    FileMutationMode::Write,
-                    "src/new.rs"
-                )
-                .is_ok()
-        );
-        assert!(
-            guard
-                .inspect_mutation(&scratch.join("note.md"), FileMutationMode::Write, "note.md")
-                .is_ok()
-        );
-
-        let err_parent = guard
-            .inspect_mutation(
-                std::path::Path::new("../outside/secret.txt"),
-                FileMutationMode::Write,
-                "../outside/secret.txt",
-            )
-            .unwrap_err();
-        assert!(err_parent.contains("Refused write outside isolated worktree root"));
-
-        let err_nested = guard
-            .inspect_mutation(
-                std::path::Path::new("nonexistent/../../outside/secret.txt"),
-                FileMutationMode::Write,
-                "nonexistent/../../outside/secret.txt",
-            )
-            .unwrap_err();
-        assert!(err_nested.contains("Refused write outside isolated worktree root"));
-
-        let err_sibling = guard
-            .inspect_mutation(
-                &sibling.join("evil.txt"),
-                FileMutationMode::Write,
-                "wt-evil/evil.txt",
-            )
-            .unwrap_err();
-        assert!(err_sibling.contains("Refused write outside isolated worktree root"));
-
-        #[cfg(unix)]
-        {
-            let err_symlink = guard
-                .inspect_mutation(
-                    std::path::Path::new("escape-link/pwn.txt"),
-                    FileMutationMode::Write,
-                    "escape-link/pwn.txt",
-                )
-                .unwrap_err();
-            assert!(err_symlink.contains("Refused write outside isolated worktree root"));
-        }
-    }
 
     #[test]
     fn scrubs_api_keys_and_bearer_headers() {
@@ -229,6 +111,33 @@ mod tests {
                 check_read_only_call("bash", &json!({ "command": cmd }), dir.path(), &[]),
                 None,
                 "expected read-only shell allow for: {cmd}"
+            );
+        }
+    }
+
+    #[test]
+    fn read_only_edit_tool_checks_each_query_path_like_file() {
+        use crate::read_only::check_read_only_call;
+
+        let dir = tempdir().unwrap();
+        let scratch = dir.path().join(".octocode/agent/temp/agents/me");
+        std::fs::create_dir_all(&scratch).unwrap();
+        let edits = json!([{ "oldText": "a", "newText": "b" }]);
+        for tool in ["file", "edit"] {
+            let source = json!({ "queries": [{ "path": "src/a.ts", "edits": edits }] });
+            assert!(
+                check_read_only_call(tool, &source, dir.path(), &[]).is_some(),
+                "{tool} into the tree must be refused"
+            );
+            let note = scratch.join("notes.md").to_string_lossy().into_owned();
+            let own = json!({ "queries": [{ "path": note, "edits": edits }] });
+            assert_eq!(
+                check_read_only_call(tool, &own, dir.path(), &[]),
+                None,
+                "{tool} into scratch"
+            );
+            assert!(
+                check_read_only_call(tool, &json!({ "queries": [] }), dir.path(), &[]).is_some()
             );
         }
     }

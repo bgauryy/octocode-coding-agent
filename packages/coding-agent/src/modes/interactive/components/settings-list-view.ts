@@ -3,6 +3,7 @@ import {
 	ListView,
 	type SettingItem,
 	truncateToWidth,
+	matchesKey,
 	type TuiMouseEvent,
 	type TuiMouseEventResult,
 	visibleWidth,
@@ -131,7 +132,7 @@ export class SettingsListView implements Component {
 			this.submenu.handleInput?.(data);
 			return;
 		}
-		if (data === " " && !this.list.getQuery()) {
+		if (matchesKey(data, "space") && !this.list.getQuery()) {
 			const item = this.list.getSelectedItem();
 			if (item) this.activate(item);
 			return;

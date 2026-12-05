@@ -5,6 +5,35 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { watchFileChanges } from "../src/watch-file.ts";
 
+// These tests are about when `watchFileChanges` re-arms, polls and backstops, and they drive the native watcher itself
+// (spies, a silent one, an error): so they run it over a watcher made on this thread. The shared pool and its worker are
+// tested in dir-watch.test.ts.
+vi.mock("../src/dir-watch.ts", async () => {
+	const { default: nodeFs } = await import("node:fs");
+	return {
+		watchDirectory: (
+			directory: string,
+			listener: (kind: string, name: string | null) => void,
+			options: { onError?: () => void } = {},
+		) => {
+			const watcher = nodeFs.watch(directory, { persistent: false }, (kind, name) =>
+				listener(kind, name === null ? null : String(name)),
+			);
+			watcher.on("error", () => {
+				try {
+					watcher.close();
+				} catch {
+					// Already closed.
+				}
+				options.onError?.();
+			});
+			return () => watcher.close();
+		},
+	};
+});
+
+/** How long a native event is waited for: the FSEvents daemon takes seconds to deliver when it is starved. */
+const NATIVE_MS = 20_000;
 const dirs: string[] = [];
 const stops: Array<() => void> = [];
 function tempDir(): string {
@@ -23,32 +52,67 @@ function replace(file: string, content: string): void {
 	const temp = `${file}.tmp-${Math.random().toString(36).slice(2)}`;
 	fs.writeFileSync(temp, content);
 	fs.renameSync(temp, file);
+	fake?.fire(temp);
+	fake?.fire(file);
+}
+function write(file: string, content: string): void {
+	fs.writeFileSync(file, content);
+	fake?.fire(file);
 }
 
+/**
+ * A native watcher the test drives: `fs.watch` is replaced, and `fire` reports a change of a file's name to the watchers
+ * of its folder at once, as the operating system would after a write. What is checked (when `watchFileChanges` calls back,
+ * re-arms, polls) then does not depend on how fast the system's file-event daemon is. Where the test makes the change
+ * with `write` or `replace`, the event follows it.
+ */
+function driveNative() {
+	const live = new Set<{ directory: string; listener: (kind: string, name: string) => void }>();
+	const native = vi.spyOn(fs, "watch").mockImplementation(((directory: string, ...rest: unknown[]) => {
+		fs.statSync(directory);
+		const entry = {
+			directory,
+			listener: rest.find((arg) => typeof arg === "function") as (k: string, n: string) => void,
+		};
+		live.add(entry);
+		return Object.assign(new EventEmitter(), { close: () => void live.delete(entry) });
+	}) as unknown as typeof fs.watch);
+	return {
+		native,
+		fire(file: string) {
+			for (const { directory, listener } of [...live])
+				if (path.dirname(file) === directory) listener("rename", path.basename(file));
+		},
+	};
+}
+let fake: ReturnType<typeof driveNative> | undefined;
+
 afterEach(() => {
+	fake = undefined;
 	vi.restoreAllMocks();
 	for (const stop of stops.splice(0)) stop();
 	vi.useRealTimers();
 	for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
-describe("watchFileChanges", () => {
+describe("watchFileChanges", { timeout: NATIVE_MS + 10_000 }, () => {
 	it("sees a write and then repeated atomic replacements without polling, and stops when closed", async () => {
 		const dir = tempDir();
 		const file = path.join(dir, "auth.json");
 		fs.writeFileSync(file, "{}");
+		fake = driveNative();
 		const polls = vi.spyOn(fs.promises, "stat");
 		const onChange = watch(file);
 		await settle();
 		onChange.mockClear();
 
-		fs.writeFileSync(file, '{"a":1}');
-		await vi.waitFor(() => expect(onChange).toHaveBeenCalled(), { timeout: 3000 });
+		write(file, '{"a":1}');
+		await vi.waitFor(() => expect(onChange).toHaveBeenCalled(), { timeout: NATIVE_MS });
 		// Each replacement swaps the inode: a watcher on the file itself would go deaf after the first one.
 		for (const content of ['{"b":1}', '{"c":1}']) {
 			onChange.mockClear();
 			replace(file, content);
-			await vi.waitFor(() => expect(onChange).toHaveBeenCalled(), { timeout: 3000 });
+			await vi.waitFor(() => expect(onChange).toHaveBeenCalled(), { timeout: NATIVE_MS });
 		}
 		expect(polls).not.toHaveBeenCalled();
 
@@ -59,18 +123,31 @@ describe("watchFileChanges", () => {
 		expect(onChange).not.toHaveBeenCalled();
 	});
 
-	it("ignores other files in the folder and calls once per burst", async () => {
+	// The one test on the operating system's own events: it checks only that a change arrives.
+	it("receives a real change from the operating system (smoke)", async () => {
 		const dir = tempDir();
-		const file = path.join(dir, "settings.json");
+		const file = path.join(dir, "auth.json");
 		fs.writeFileSync(file, "{}");
 		const onChange = watch(file);
 		await settle();
 		onChange.mockClear();
-		fs.writeFileSync(path.join(dir, "other.json"), "{}");
+		replace(file, '{"real":true}');
+		await vi.waitFor(() => expect(onChange).toHaveBeenCalled(), { timeout: NATIVE_MS });
+	});
+
+	it("ignores other files in the folder and calls once per burst", async () => {
+		const dir = tempDir();
+		const file = path.join(dir, "settings.json");
+		fs.writeFileSync(file, "{}");
+		fake = driveNative();
+		const onChange = watch(file);
+		await settle();
+		onChange.mockClear();
+		write(path.join(dir, "other.json"), "{}");
 		await settle();
 		expect(onChange).not.toHaveBeenCalled();
 		replace(file, '{"x":1}');
-		await vi.waitFor(() => expect(onChange).toHaveBeenCalled(), { timeout: 3000 });
+		await vi.waitFor(() => expect(onChange).toHaveBeenCalled(), { timeout: NATIVE_MS });
 		await settle();
 		expect(onChange).toHaveBeenCalledOnce();
 	});
@@ -78,18 +155,19 @@ describe("watchFileChanges", () => {
 	it("polls while the folder is missing, then sees the file and re-arms the native watcher", async () => {
 		const dir = path.join(tempDir(), "agent");
 		const file = path.join(dir, "auth.json");
-		const native = vi.spyOn(fs, "watch");
+		fake = driveNative();
+		const native = fake.native;
 		const polls = vi.spyOn(fs.promises, "stat");
 		const onChange = watch(file, { intervalMs: 20 });
 		fs.mkdirSync(dir);
 		replace(file, "{}");
-		await vi.waitFor(() => expect(onChange).toHaveBeenCalled(), { timeout: 3000 });
+		await vi.waitFor(() => expect(onChange).toHaveBeenCalled(), { timeout: NATIVE_MS });
 		// The native watcher took over: polling stopped, and a later replacement is still seen.
-		await vi.waitFor(() => expect(native).toHaveBeenCalledTimes(2), { timeout: 3000 });
+		await vi.waitFor(() => expect(native).toHaveBeenCalledTimes(2), { timeout: NATIVE_MS });
 		const pollCount = polls.mock.calls.length;
 		onChange.mockClear();
 		replace(file, '{"a":1}');
-		await vi.waitFor(() => expect(onChange).toHaveBeenCalled(), { timeout: 3000 });
+		await vi.waitFor(() => expect(onChange).toHaveBeenCalled(), { timeout: NATIVE_MS });
 		expect(polls).toHaveBeenCalledTimes(pollCount);
 	});
 
@@ -102,13 +180,14 @@ describe("watchFileChanges", () => {
 			fs.writeFileSync(file, "{}");
 			return fs.statSync(file);
 		});
-		const native = vi.spyOn(fs, "watch");
+		fake = driveNative();
+		const native = fake.native;
 		const onChange = watch(file, { intervalMs: 20, poll });
-		await vi.waitFor(() => expect(onChange).toHaveBeenCalledOnce(), { timeout: 3000 });
+		await vi.waitFor(() => expect(onChange).toHaveBeenCalledOnce(), { timeout: NATIVE_MS });
 		expect(native).toHaveBeenCalledTimes(poll ? 0 : 2);
 		onChange.mockClear();
 		replace(file, '{"native":true}');
-		await vi.waitFor(() => expect(onChange).toHaveBeenCalledOnce(), { timeout: 3000 });
+		await vi.waitFor(() => expect(onChange).toHaveBeenCalledOnce(), { timeout: NATIVE_MS });
 	});
 
 	it("keeps one stat in flight and ignores its completion after closing", async () => {
@@ -154,7 +233,7 @@ describe("watchFileChanges", () => {
 		await settle(100);
 		onChange.mockClear();
 		replace(file, "ref: refs/heads/next-branch\n");
-		await vi.waitFor(() => expect(onChange).toHaveBeenCalled(), { timeout: 3000 });
+		await vi.waitFor(() => expect(onChange).toHaveBeenCalled(), { timeout: NATIVE_MS });
 		expect(native).not.toHaveBeenCalled();
 	});
 
@@ -176,7 +255,7 @@ describe("watchFileChanges", () => {
 		await settle();
 		onChange.mockClear();
 		replace(file, '{"changed":true}');
-		await vi.waitFor(() => expect(onChange).toHaveBeenCalled(), { timeout: 3000 });
+		await vi.waitFor(() => expect(onChange).toHaveBeenCalled(), { timeout: NATIVE_MS });
 		expect(watchers).toHaveLength(1);
 	});
 	describe("backstop for a silent native watcher", () => {
@@ -217,16 +296,25 @@ describe("watchFileChanges", () => {
 		});
 
 		it("stays idle while native events arrive more often than the backstop interval", async () => {
+			vi.useFakeTimers();
 			const file = path.join(tempDir(), "settings.json");
 			fs.writeFileSync(file, "{}");
+			let deliver: (kind: string, name: string) => void = () => undefined;
+			vi.spyOn(fs, "watch").mockImplementation(((_dir: string, _options: unknown, listener: typeof deliver) => {
+				deliver = listener;
+				return Object.assign(new EventEmitter(), { close: vi.fn() });
+			}) as unknown as typeof fs.watch);
 			const polls = vi.spyOn(fs.promises, "stat");
 			const onChange = watch(file, { backstopMs: 400 });
 			for (let n = 0; n < 6; n++) {
-				replace(file, `{"n":${n}}`);
-				await settle(120);
+				deliver("rename", "settings.json");
+				await vi.advanceTimersByTimeAsync(120);
 			}
 			expect(onChange).toHaveBeenCalled();
 			expect(polls).not.toHaveBeenCalled();
+			// Silence for a whole interval: the backstop takes over.
+			await vi.advanceTimersByTimeAsync(500);
+			expect(polls).toHaveBeenCalled();
 		});
 
 		it("stops the backstop when closed", async () => {

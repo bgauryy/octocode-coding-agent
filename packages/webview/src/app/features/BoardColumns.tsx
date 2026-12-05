@@ -10,7 +10,7 @@ import { QuickAdd } from "./QuickAdd.tsx";
 
 const COLUMN_HINTS: Record<BoardColumnKey, string> = {
 	backlog: "Ideas and upcoming work",
-	todo: "Prioritized and ready to pick up",
+	todo: "Accepted work awaiting implementation",
 	ongoing: "Work currently underway",
 	qa: "Waiting for an independent review",
 	done: "Finished work and recorded results",

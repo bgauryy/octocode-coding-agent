@@ -188,6 +188,13 @@ const TRIGGERS: Record<HookEvent, { child?: true; start?: true; raise(s: Session
 	Stop: { raise: (s) => s.fire("agent_before_settle", settle("completed")) },
 	StopFailure: { raise: (s) => s.fire("agent_before_settle", settle("error")) },
 	Notification: { raise: (s) => s.hooks.notification({ type: "idle_prompt", message: "idle" }, s.ctx) },
+	PathChanged: {
+		raise: (s) =>
+			s.hooks.pathChanged(
+				{ path: "src/a.ts", actor: "outside", kind: "changed", relation: "held", held_path: "src/a.ts" },
+				s.ctx,
+			),
+	},
 	PreMessageSend: { raise: (s) => s.hooks.messageSend({ ...MESSAGE, direction: "outbound" }, s.ctx) },
 	PostMessageReceive: { raise: (s) => s.hooks.messageReceive({ ...MESSAGE, direction: "inbound" }, s.ctx) },
 };

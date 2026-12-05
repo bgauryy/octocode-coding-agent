@@ -18,8 +18,12 @@ export type { PeerBindSession, PeerLease, PeerLeaseOptions } from "./peer-lease-
  * performs bounded `vendorSession` auto-bind/renewal into existing schema-verified databases with read-only fallback.
  */
 export const PEER_APPLICATION_ID = 1329678147;
-export const PEER_SCHEMA_VERSION = 9;
-export const PEER_SCHEMA_VERSIONS: readonly number[] = [7, 8, PEER_SCHEMA_VERSION];
+/** The `user_version` the package creates, and the package release that creates it (a contract test follows both). */
+export const PEER_SCHEMA_VERSION = 1;
+export const PEER_PACKAGE_VERSION = "0.1.0";
+/** Older databases with the same application_id and the same lease and session columns. */
+const PEER_LEGACY_SCHEMA_VERSIONS = [7, 8, 9];
+export const PEER_SCHEMA_VERSIONS: readonly number[] = [PEER_SCHEMA_VERSION, ...PEER_LEGACY_SCHEMA_VERSIONS];
 export const PEER_AUTOBIND_ENV = "OCTOCODE_PEER_AUTOBIND";
 const PEER_SESSION_TTL_MS = 300_000;
 const PEER_BIND_RENEW_MS = 60_000;
@@ -149,22 +153,23 @@ class PeerDatabase {
 				workspace,
 				scope,
 			);
-			const cols = db.prepare("PRAGMA table_info(sessions)").all() as Array<{ name: string }>;
-			const hasStatus = cols.some((col) => col.name === "status");
-			const sql = hasStatus
-				? `INSERT INTO sessions (id, workspace, name, vendor, vendorSession, expiresAt, status)
-           VALUES (?1, ?2, ?3, 'pi', ?4, ?5, 'available')
-           ON CONFLICT(id) DO UPDATE SET name = excluded.name, vendorSession = excluded.vendorSession, expiresAt = excluded.expiresAt`
-				: `INSERT INTO sessions (id, workspace, name, vendor, vendorSession, expiresAt)
-           VALUES (?1, ?2, ?3, 'pi', ?4, ?5)
-           ON CONFLICT(id) DO UPDATE SET name = excluded.name, vendorSession = excluded.vendorSession, expiresAt = excluded.expiresAt`;
-			db.prepare(sql).run(
-				`octocode:${vendorSession}`.slice(0, 256),
-				workspace,
-				(session.name.trim() || "octocode").slice(0, 256),
-				vendorSession,
-				now + PEER_SESSION_TTL_MS,
-			);
+			const id = `octocode:${vendorSession}`.slice(0, 256);
+			const name = (session.name.trim() || "octocode").slice(0, 256);
+			const expiresAt = now + PEER_SESSION_TTL_MS;
+			// Renew by UPDATE: the package's `sessions_no_replace` trigger rejects an INSERT of an existing id, upsert included.
+			const renewed = db
+				.prepare("UPDATE sessions SET name = ?2, vendorSession = ?3, expiresAt = ?4 WHERE id = ?1")
+				.run(id, name, vendorSession, expiresAt);
+			if (Number(renewed.changes) === 0) {
+				const cols = db.prepare("PRAGMA table_info(sessions)").all() as Array<{ name: string }>;
+				const hasStatus = cols.some((col) => col.name === "status");
+				const sql = hasStatus
+					? `INSERT INTO sessions (id, workspace, name, vendor, vendorSession, expiresAt, status)
+           VALUES (?1, ?2, ?3, 'pi', ?4, ?5, 'available')`
+					: `INSERT INTO sessions (id, workspace, name, vendor, vendorSession, expiresAt)
+           VALUES (?1, ?2, ?3, 'pi', ?4, ?5)`;
+				db.prepare(sql).run(id, workspace, name, vendorSession, expiresAt);
+			}
 			db.exec("COMMIT");
 			inTx = false;
 			this.boundSession = vendorSession;
@@ -234,7 +239,7 @@ class PeerDatabase {
 				db.close();
 				this.fail(
 					now,
-					`has application_id ${id} and schema version ${version}; this reads versions ${PEER_SCHEMA_VERSIONS.join(", ")}`,
+					`has application_id ${id} and schema version ${version}; this reads versions ${PEER_SCHEMA_VERSIONS.join(", ")} (octocode-agents-communication ${PEER_PACKAGE_VERSION} creates version ${PEER_SCHEMA_VERSION})`,
 				);
 				return undefined;
 			}

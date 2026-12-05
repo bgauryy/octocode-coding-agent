@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { escapeRegExp } from "../utils/regexp.ts";
-import { hasControlCharacter } from "../utils/chars.ts";
+import { hasControlCharacter } from "@octocodeai/octocode-common/terminal-width";
 import { toDisplayPath } from "./path-prefix.ts";
 
 function buildFdPathQuery(query: string): string {

@@ -2,8 +2,7 @@ import { type ReactNode, useEffect, useRef } from "react";
 import { cx } from "../ui/primitives.tsx";
 
 /**
- * A button that opens a panel: a native `details`, closed by Escape (focus returns to the button), by a click outside,
- * and after a click on an element marked `data-menu-item`. The panel's children stay mounted while it is closed.
+ * A native disclosure. Escape restores focus to its summary. Leaving the panel or choosing a menu action dismisses it.
  */
 export function Popover({
 	summary,
@@ -22,24 +21,30 @@ export function Popover({
 }) {
 	const ref = useRef<HTMLDetailsElement>(null);
 	useEffect(() => {
-		const close = (event: Event) => {
+		const outside = (event: PointerEvent) => {
 			const menu = ref.current;
-			if (!menu?.open) return;
-			if (event.type === "keydown") {
-				if ((event as KeyboardEvent).key !== "Escape") return;
-				menu.querySelector("summary")?.focus();
-			} else if (event.target instanceof Node && menu.contains(event.target)) return;
-			menu.open = false;
+			if (menu?.open && event.target instanceof Node && !menu.contains(event.target)) menu.open = false;
 		};
-		document.addEventListener("pointerdown", close);
-		document.addEventListener("keydown", close);
-		return () => {
-			document.removeEventListener("pointerdown", close);
-			document.removeEventListener("keydown", close);
-		};
+		document.addEventListener("pointerdown", outside);
+		return () => document.removeEventListener("pointerdown", outside);
 	}, []);
 	return (
-		<details className="menu-pop" ref={ref}>
+		// oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape from the summary or any panel control dismisses this native disclosure.
+		<details
+			className="menu-pop"
+			ref={ref}
+			onKeyDown={(event) => {
+				const menu = event.currentTarget;
+				if (!menu.open || event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
+				event.preventDefault();
+				menu.open = false;
+				menu.querySelector("summary")?.focus();
+			}}
+			onBlur={(event) => {
+				if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget))
+					event.currentTarget.open = false;
+			}}
+		>
 			<summary className={cx("btn", className)} aria-label={label} title={title}>
 				{summary}
 			</summary>

@@ -13,6 +13,7 @@ import {
 	streamIdleError,
 } from "./stream-idle.ts";
 import { iterateSseMessages, throwOnSseErrorEvent } from "../../utils/server-sent-events.ts";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 class ResponseHookError extends Error {
 	constructor(cause: unknown) {
@@ -168,7 +169,7 @@ async function sendSdkRequest(
 			cleanup();
 			if (combined.signal?.aborted || APICallError.isInstance(error)) throw error;
 			throw new APICallError({
-				message: error instanceof Error ? error.message : String(error),
+				message: errorMessage(error),
 				cause: error,
 				url,
 				requestBodyValues: undefined,

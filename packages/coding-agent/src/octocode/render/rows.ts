@@ -2,7 +2,7 @@ import { animationClock, MOTION } from "@octocodeai/octocode-tui";
 import type { TSchema } from "typebox";
 import type { ToolDefinition } from "../../core/features/index.ts";
 import { formatDuration } from "../shared/format.ts";
-import { exclusive, takeTiming } from "../shared/locks.ts";
+import { type ExclusiveLock, exclusive, takeTiming } from "../shared/locks.ts";
 import { asRecord, isRecord } from "@octocodeai/octocode-contracts/guards";
 import type { Phase, RenderContext, ToolRow } from "./types.ts";
 
@@ -132,15 +132,15 @@ export function timed<A extends unknown[], R>(execute: (...args: A) => Promise<R
 /**
  * `api.tools.register(timedTool({ ... }))`: the tool with its `execute` wrapped by `timed`. Prefer this to
  * `execute: timed(...)`, which loses the parameter types Octocode's generic `registerTool` would infer. `exclusive` adds the
- * one-call-at-a-time lock of `exclusive()`; its wait is included in `queuedMs`.
+ * one-call-at-a-time lock of `exclusive()`, its own or one it shares with other tools; its wait is included in `queuedMs`.
  */
 export function timedTool<TParams extends TSchema, TDetails, TState>(
 	tool: ToolDefinition<TParams, TDetails, TState>,
-	options: { exclusive?: boolean } = {},
+	options: { exclusive?: boolean | ExclusiveLock } = {},
 ): ToolDefinition<TParams, TDetails, TState> {
 	const execute = timed(tool.execute.bind(tool));
 	if (!options.exclusive) return { ...tool, execute };
-	const queued = exclusive(execute);
+	const queued = exclusive(execute, options.exclusive === true ? undefined : options.exclusive);
 	// Octocode's duration counts the lock wait (it times `execute`), so the live clock starts before the lock too.
 	return {
 		...tool,

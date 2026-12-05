@@ -18,7 +18,7 @@ import { registerKittyImageMetadata } from "../src/terminal-image/kitty-metadata
 import { encodeKitty, hyperlink } from "../src/terminal-image.ts";
 import { renderFakeCursor, type TuiMouseEvent } from "../src/tui.ts";
 import { TuiAltScreen } from "../src/tui-alt-screen.ts";
-import { visibleWidth } from "../src/utils/width.ts";
+import { visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 import { stripTerminalSequences } from "../src/utils.ts";
 import { VirtualTerminal } from "./virtual-terminal.ts";
 

@@ -70,7 +70,15 @@ export function ShowClosedToggle({
 			size="sm"
 			className="toggle"
 			aria-pressed={showsClosed(params)}
-			onClick={() => setParams(compact({ ...params, closed: showsClosed(params) ? "" : "show" }))}
+			onClick={() =>
+				setParams(
+					compact({
+						...params,
+						closed: showsClosed(params) ? "" : "show",
+						state: params.state === "closed" ? "" : params.state,
+					}),
+				)
+			}
 		>
 			Show closed
 		</Button>

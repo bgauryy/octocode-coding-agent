@@ -1,11 +1,12 @@
 import { Type } from "typebox";
 import type { ToolDefinition } from "../../../src/core/features/index.ts";
 import type { Recording } from "./recording.ts";
+import { replayToolName } from "./names.ts";
 
 /**
- * Stand-ins for every tool the recording calls, under the recorded names. They replace the session's own tools of the
- * same name (SDK tools win over built-in and native ones), so a replayed `bash` or `file` call never runs a command or
- * writes a file: each returns the recorded result for its call id, or an error result when the recording has none.
+ * Stand-ins for every recorded tool, under an isolated name. Historical arguments need not match today's native
+ * schemas (for example, edits formerly belonged to `file`). The model uses the same alias; call IDs, arguments and
+ * results stay intact. Each invocation returns its recorded result and never runs a command or writes a file.
  */
 
 export interface ReplayToolObservations {
@@ -22,7 +23,7 @@ export interface ReplayToolObservations {
 export function replayTools(recording: Recording): { tools: ToolDefinition[]; seen: ReplayToolObservations } {
 	const seen: ReplayToolObservations = { replayed: 0, notRecorded: [], byName: new Map(), ran: new Set() };
 	const tools = recording.toolNames.map((name): ToolDefinition => ({
-		name,
+		name: replayToolName(name),
 		label: name,
 		description: `Replays the recorded result of the ${name} tool.`,
 		// Recorded arguments come from tools with other schemas: accept any object, check nothing.

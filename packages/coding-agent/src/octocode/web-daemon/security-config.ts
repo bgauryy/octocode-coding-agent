@@ -1,6 +1,7 @@
 import { clipText } from "@octocodeai/octocode-common/clip";
 import { type SecurityAction, type SecurityItem, type SecurityList } from "@octocodeai/octocode-contracts/config";
 import { decideOne, refreshed, SecurityCommandError } from "../guard/actions.ts";
+import { defaultRunHostParent } from "../subagents/run-host/default-parent.ts";
 import { collectReviews } from "./security-collect.ts";
 import { renderChanges } from "../guard/diff.ts";
 import { isWithheld } from "../guard/registry.ts";
@@ -45,7 +46,11 @@ function itemOf(review: Review): SecurityItem {
 }
 
 async function load(options: SecurityOptions): Promise<{ reviews: Review[]; trusted: boolean }> {
-	const found = await collectReviews(options.cwd ?? options.agentDir, options.agentDir);
+	const found = await collectReviews(
+		options.cwd ?? options.agentDir,
+		options.agentDir,
+		(await defaultRunHostParent()).nativeFeatures,
+	);
 	return { reviews: refreshed(found.reviews, options.guard), trusted: found.trusted };
 }
 

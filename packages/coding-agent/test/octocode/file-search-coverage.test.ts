@@ -8,7 +8,7 @@ import { FileGuard } from "../../src/octocode/files/tool/guard.ts";
 import { snapshotLocalReads } from "../../src/octocode/shared/local-reads.ts";
 import { fakeCtx, fakeHost, fakePermission } from "./fake-host.ts";
 import { RESEARCH, useResearchRoles } from "./fake-research-roles.ts";
-import { tmp } from "./helpers.ts";
+import { changeTool, tmp } from "./helpers.ts";
 
 useResearchRoles();
 
@@ -69,9 +69,13 @@ function setup() {
 	/** One change through the file tool; a refusal throws its message, which this returns as the outcome. */
 	const change = async (query: Record<string, unknown>): Promise<{ details: { outcomes: Outcome[] } }> => {
 		try {
-			return (await files.tools
-				.get("file")
-				.execute("change", { reason: "r", queries: [{ path: "src.txt", ...query }] }, undefined, undefined, ctx)) as {
+			return (await changeTool(files.tools).execute(
+				"change",
+				{ reason: "r", queries: [{ path: "src.txt", ...query }] },
+				undefined,
+				undefined,
+				ctx,
+			)) as {
 				details: { outcomes: Outcome[] };
 			};
 		} catch (error) {

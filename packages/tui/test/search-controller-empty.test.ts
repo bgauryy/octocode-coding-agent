@@ -4,7 +4,7 @@ import { ScrollView } from "../src/components/scroll-view.ts";
 import { Text } from "../src/components/text.ts";
 import { getScrollViewBox, renderLayoutFrame } from "../src/layout.ts";
 import { Container } from "../src/tui/container.ts";
-import { markFolded } from "../src/utils/row-marks.ts";
+import { markFolded } from "@octocodeai/octocode-common/terminal-width";
 import { AltScreenSearchController } from "../src/tui-alt-screen/search-controller.ts";
 import { AltScreenSearchComponent, findAltScreenSearchMatches } from "../src/tui-alt-screen/search-index.ts";
 

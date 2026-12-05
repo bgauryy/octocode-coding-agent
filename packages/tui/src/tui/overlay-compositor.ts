@@ -1,5 +1,5 @@
 import { sliceByColumn } from "../utils/columns.ts";
-import { visibleWidth } from "../utils/width.ts";
+import { visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 import { dispatchMouseEvent, type TuiMouseDispatchResult, type TuiMouseEvent } from "./component.ts";
 import { compositeTuiLine } from "./composite.ts";
 import type { FocusManager } from "./focus-manager.ts";

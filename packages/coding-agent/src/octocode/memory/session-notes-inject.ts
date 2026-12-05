@@ -1,5 +1,6 @@
 import { renderPrompt } from "../../core/prompt-template.ts";
-import { type Injection, MEMORY_HEADER, MEMORY_HEADER_AGAIN, quotedLine } from "./inject.ts";
+import { type Injection, MEMORY_HEADER, MEMORY_HEADER_AGAIN } from "./inject.ts";
+import { quotedLine } from "./quoted-line.ts";
 import { NOTE_CHARS, sessionBudget } from "./limits.ts";
 import { noteLabel, notesOutOfContext, type NoteFold, type SessionNote } from "./session-notes.ts";
 

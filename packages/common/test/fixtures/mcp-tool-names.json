@@ -1,0 +1,11 @@
+[
+	{ "name": "mcp__octocode__localSearch", "server": "octocode", "tool": "localSearch" },
+	{ "name": "mcp__my_server__get_file", "server": "my_server", "tool": "get_file" },
+	{ "name": "mcp__plugin_tools_db__query", "server": "plugin_tools_db", "tool": "query" },
+	{ "name": "mcp__srv__tool__with__pairs", "server": "srv", "tool": "tool__with__pairs" },
+	{ "name": "bash", "server": null, "tool": null },
+	{ "name": "mcp", "server": null, "tool": null },
+	{ "name": "mcp__octocode", "server": null, "tool": null },
+	{ "name": "mcp__octocode__", "server": null, "tool": null },
+	{ "name": "mcp____tool", "server": null, "tool": null }
+]

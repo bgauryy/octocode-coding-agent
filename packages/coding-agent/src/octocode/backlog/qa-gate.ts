@@ -146,12 +146,12 @@ function refusal(ref: string, review: QaVerdictReview, round: QaRound | undefine
 	const found = `${review.verdict.findings.length ? `\n${bullets(review.verdict.findings)}` : ""}${contextLines(review.verdict)}`;
 	const cost = `(${review.model}, $${review.cost.toFixed(4)})`;
 	// The send-back note bumped the item's version: a retry with the version read before the review would be refused as
-	// stale. `backlog` does not declare `version` (`tool-schema.ts`), so the refusal never asks for one: it says to leave it out.
-	const now = version === undefined ? "" : ` Retry without a version (the item is now at version ${version}).`;
+	// stale. Refresh the item so the retry uses the current goal, findings and declared version.
+	const now = version === undefined ? "" : ` Read the updated item before retrying (it is now at version ${version}).`;
 	const left = round
 		? round.n < round.cap
 			? ` This was QA round ${round.n} of ${round.cap}.`
-			: ` This was QA round ${round.n} of ${round.cap}: the next done starts no review; ask the user to decide.`
+			: ` This was QA round ${round.n} of ${round.cap}: fix what you agree with; the next done completes without a review and records these findings as open.`
 		: "";
 	const what = verdict === "Changes required" ? "QA found changes required" : "QA could not verify it";
 	return `${ref} was not completed: ${what} ${cost}: ${review.verdict.summary}${found}\nThe item stays ongoing: fix these, then mark it done again.${left}${now}`;
@@ -164,12 +164,12 @@ export interface QaRound {
 }
 
 /**
- * The refusal of a `done` once QA sent the item back `cap` times in this claim: no further automatic review runs; the
- * user decides (completes it on the board or `/backlog`, or says what to change).
+ * The note of a `done` once QA sent the item back `cap` times in this claim: no further review runs, and the item
+ * completes on the holder's word with the last review's findings kept as open, for the user to see on the board.
  */
-export function capRefusal(ref: string, cap: number, findings: readonly string[]): string {
-	const open = findings.length ? `\nOpen findings of the last review:\n${bullets(findings)}` : "";
-	return `${ref} was not completed: QA sent ${ref} back ${cap} times in this claim, the cap of automatic reviews. Stop retrying: ask the user to decide. They can complete it on the board or with /backlog, or say what to change.${open}`;
+export function capNote(cap: number, findings: readonly string[]): string {
+	const open = findings.length ? ` Open findings of the last review:\n${bullets(findings)}` : "";
+	return `QA: done past the review cap (${cap} reviews sent it back in this claim); no further review ran.${open}`;
 }
 
 /** The note of a review owed because no reviewer could start: says the cause and what happens next. */

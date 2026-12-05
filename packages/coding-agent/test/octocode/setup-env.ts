@@ -5,17 +5,26 @@ import { vi } from "vitest";
 import { testCompileCacheDir } from "../helpers/compile-cache.ts";
 import { keepWorkerTitle } from "../helpers/worker-title.ts";
 import { registerRustModelPlanner } from "../../src/core/rust-core/model-planner.ts";
+import { registerTestRunHostParent } from "../helpers/run-host-parent.ts";
 
 keepWorkerTitle();
+registerTestRunHostParent();
 
 // Tests that call `packages/ai` without building a model runtime still need model policy decided: the app registers the
 // Rust planner when it creates a runtime (`core/model-runtime/create.ts`), so the suite registers the same one.
 registerRustModelPlanner();
 
 // A suite started from inside Octocode (or one of its subagents) inherits that session's OCTOCODE_* identity and settings: start from none, so results never depend on who ran the tests.
-// The run's own test markers (`OCTOCODE_TEST_*`, `vitest.tmp.global.ts`) stay: they guard the real agent database in every process a test starts.
+// The run's own test markers (`OCTOCODE_TEST_*`, `vitest.tmp.global.ts`) and explicit E2E selections stay: the former
+// guard the real agent database, and the latter select the documented browser and full-soak cases.
 for (const name of Object.keys(process.env))
-	if (name.startsWith("OCTOCODE_") && !name.startsWith("OCTOCODE_TEST_")) delete process.env[name];
+	if (
+		name.startsWith("OCTOCODE_") &&
+		!name.startsWith("OCTOCODE_TEST_") &&
+		name !== "OCTOCODE_E2E_CHROME" &&
+		name !== "OCTOCODE_E2E_SOAK"
+	)
+		delete process.env[name];
 
 // Tests must never touch the user's real home: ~/.octocode (its agent database is shared with every running Octocode), the
 // skills and host configuration discovered under it. A test that blanks OCTOCODE_HOME falls back to <HOME>/.octocode/octocodecode,

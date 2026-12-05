@@ -1,7 +1,7 @@
 import { CombinedAutocompleteProvider } from "@octocodeai/octocode-tui";
 import { describe, expect, it } from "vitest";
 import { menuCommands } from "../src/modes/interactive/interactive-mode/command-menu.ts";
-import { BUILTIN_SLASH_COMMANDS, COMMAND_ALIASES } from "../src/core/slash-commands.ts";
+import { BUILTIN_SLASH_COMMANDS, COMMAND_ALIASES, MENU_HIDDEN_COMMANDS } from "../src/core/slash-commands.ts";
 
 // Skills whose names fuzzy-match the aliases and hidden names below (`todos` → octocode-roast), as installed skills do.
 const SKILLS = ["octocode-roast", "octocode-local-research", "resume-external-harness", "octocode-clean-agentic-code"];
@@ -20,6 +20,32 @@ const suggest = async (text: string) => {
 	const result = await provider.getSuggestions([text], 0, text.length, { signal: new AbortController().signal });
 	return result?.items ?? [];
 };
+
+/** Feature commands that stay runnable but have no row (`remote`, `api`): registered at runtime beside the builtins. */
+const HIDDEN_FEATURES = [...MENU_HIDDEN_COMMANDS.keys()];
+
+describe("commands merged into another's row", () => {
+	const rows = (extra: string[]) =>
+		menuCommands([
+			...BUILTIN_SLASH_COMMANDS.map(({ name, description }) => ({ name, description })),
+			...["jobs", "web", ...extra].map((name) => ({ name, description: `${name} command` })),
+		]);
+
+	it("hides /remote and /api behind /web, /cron behind /jobs and /realm behind /agents", () => {
+		const names = rows(HIDDEN_FEATURES).map((command) => command.name);
+		for (const hidden of ["remote", "api", "cron", "realm"]) expect(names, hidden).not.toContain(hidden);
+		for (const shown of ["web", "jobs", "agents"]) expect(names, shown).toContain(shown);
+		const description = (name: string) => rows(HIDDEN_FEATURES).find((command) => command.name === name)?.description;
+		expect(description("web")).toContain("also /remote /api");
+		expect(description("jobs")).toContain("also /cron");
+		expect(description("agents")).toContain("also /realm");
+	});
+
+	it("keeps each hidden name a command of its own, so typing it still runs it", () => {
+		for (const name of ["cron", "realm"]) expect(BUILTIN_SLASH_COMMANDS.some((c) => c.name === name)).toBe(true);
+		for (const name of HIDDEN_FEATURES) expect(COMMAND_ALIASES.has(name), name).toBe(false);
+	});
+});
 
 describe("slash menu aliases", () => {
 	it("resolves `configuration` and `config` to the visible `settings`", () => {

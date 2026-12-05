@@ -39,6 +39,7 @@ interface Call {
 
 type Item =
 	| { type: "text"; text: string }
+	| { type: "thought"; text: string }
 	| { type: "call"; call: Call }
 	| { type: "end"; reply?: ExternalReply; error?: unknown };
 
@@ -121,6 +122,7 @@ export class AcpModelSession {
 			const item = await this.next(signal);
 			if (item === "aborted") return this.abort(out);
 			if (item.type === "text") out.delta(item.text);
+			else if (item.type === "thought") out.thought(item.text);
 			else if (item.type === "call") {
 				for (const call of [item.call, ...this.takeCalls()]) {
 					this.handed.set(call.id, call);
@@ -243,6 +245,8 @@ export class AcpModelSession {
 			if (!current()) return;
 			if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text")
 				this.push({ type: "text", text: update.content.text });
+			else if (update.sessionUpdate === "agent_thought_chunk" && update.content.type === "text")
+				this.push({ type: "thought", text: update.content.text });
 			else if (update.sessionUpdate === "usage_update") {
 				this.used = update.used;
 				if (Number.isFinite(update.size) && update.size > 0) this.capacity = update.size;

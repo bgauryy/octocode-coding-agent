@@ -61,6 +61,8 @@ pub struct History {
     draft: Option<Snapshot>,
     /// Where the cursor sat right after the last recall.
     recall_cursor: Option<usize>,
+    /// The newest entry is a cleared draft (`add_cleared`), not a submission.
+    cleared_head: bool,
 }
 
 impl History {
@@ -78,6 +80,30 @@ impl History {
         }
         self.entries.insert(0, entry);
         self.entries.truncate(HISTORY_LIMIT);
+        self.cleared_head = false;
+    }
+
+    /// Records a draft Ctrl+C cleared, so Up brings it back. Cleared drafts share one slot: a newer one replaces the
+    /// last cleared draft while no submission came after it, so clearing never pushes submitted prompts out.
+    pub fn add_cleared(&mut self, entry: HistoryEntry) {
+        if entry.text.trim().is_empty() {
+            return;
+        }
+        if self.cleared_head && !self.entries.is_empty() {
+            self.entries.remove(0);
+        }
+        // The newest prompt again: it is already there, and stays a submission.
+        let repeated = self
+            .entries
+            .first()
+            .is_some_and(|head| head.expanded() == entry.expanded());
+        self.add(entry);
+        self.cleared_head = !repeated;
+    }
+
+    /// The draft browsing saved (the text typed before the first Up), taken; `None` when not browsing.
+    pub fn take_draft(&mut self) -> Option<Snapshot> {
+        self.draft.take()
     }
 
     /// Whether an earlier prompt is on screen.

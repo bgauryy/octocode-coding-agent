@@ -638,11 +638,16 @@ fn combine(complete: Message, preview: Message) -> Message {
         stop_reason: preview.stop_reason.or(complete.stop_reason),
         error_message: preview.error_message.or(complete.error_message),
         error_kind: preview.error_kind.or(complete.error_kind),
+        retried: preview.retried.or(complete.retried),
         usage: preview.usage.or(complete.usage),
         tool_call_id: preview.tool_call_id.or(complete.tool_call_id),
         custom_type: preview.custom_type.or(complete.custom_type),
         display: preview.display.or(complete.display),
         details: preview.details.or(complete.details),
+        origin: complete.origin.or(preview.origin),
+        label: complete.label.or(preview.label),
+        collapse: complete.collapse.or(preview.collapse),
+        tone: complete.tone.or(preview.tone),
         rendered: complete.rendered.or(preview.rendered),
     }
 }

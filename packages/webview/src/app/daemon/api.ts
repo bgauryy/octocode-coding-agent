@@ -141,8 +141,8 @@ export function createDaemonApi(access: string, route: (path: string) => string 
 					...(Array.isArray(value.warnings) ? { warnings: value.warnings as string[] } : {}),
 				};
 			}),
-		config: (repoId?: string): Promise<ConfigSnapshot> =>
-			requestJson(withRepo(route(DAEMON_ROUTES.config), repoId), { headers }, "Could not load settings").then(
+		config: (repoId?: string, signal?: AbortSignal): Promise<ConfigSnapshot> =>
+			requestJson(withRepo(route(DAEMON_ROUTES.config), repoId), { headers, signal }, "Could not load settings").then(
 				configSnapshot,
 			),
 		/** Sets, replaces or clears one provider key. The key travels only in this request body; the answer is the fresh snapshot, which never holds it. */

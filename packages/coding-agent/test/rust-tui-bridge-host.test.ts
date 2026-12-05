@@ -8,6 +8,7 @@ import { type RustTuiOutcome, runRustTuiMode } from "../src/modes/rust-tui/index
 import { setItemLinkHandler } from "../src/octocode/shared/item-ref.ts";
 import { type PageChoice, showCommandPage } from "../src/octocode/shared/page.ts";
 import { generateSystemThemeColors } from "../src/theme/system-theme.ts";
+import { theme } from "../src/theme/theme.ts";
 import { setTerminalColors } from "../src/theme/theme-terminal.ts";
 import { createPeer, helloFrame, lastQueue, type PeerClient } from "./rust-tui-bridge-peer.ts";
 import { createBridgeRuntime, fauxReply } from "./rust-tui-bridge-runtime.ts";
@@ -257,6 +258,33 @@ describe("the bridge's host frames", () => {
 		const next = await client.wait((frame) => frame.type === "host.meta", since);
 		expect(next.type === "host.meta" && next.theme.colors.accent?.toLowerCase()).toBe(nodeAccent(deeper));
 		expect(next.type === "host.meta" && next.theme.colors).not.toEqual(first?.colors);
+		await finish(client, outcome);
+	}, 60_000);
+});
+
+describe("the host's own theme", () => {
+	it("follows the terminal's colours, so host-drawn messages are drawn in the theme the client shows", async () => {
+		const palette = Array.from({ length: 16 }, (_, index) => `#${(index * 16).toString(16).padStart(2, "0")}3050`);
+		const reported = { foreground: "#d8d8d8", background: "#102030", palette };
+		const { client, outcome } = await start();
+		client.send(helloFrame({ terminal: { appearance: "dark", colors: reported } }));
+		await client.wait((frame) => frame.type === "snapshot");
+		await client.request({ type: "theme.set", name: "system", preview: true });
+		const before = theme.fg("accent", "x");
+
+		const since = client.frames.length;
+		client.send({
+			type: "terminal.appearance",
+			appearance: "dark",
+			colors: {
+				...reported,
+				background: "#000814",
+				foreground: "#fefefe",
+				palette: palette.map((c) => c.replace("30", "a0")),
+			},
+		});
+		await client.wait((frame) => frame.type === "host.meta", since);
+		expect(theme.fg("accent", "x")).not.toBe(before);
 		await finish(client, outcome);
 	}, 60_000);
 });

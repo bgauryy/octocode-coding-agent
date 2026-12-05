@@ -1,1 +1,1 @@
-Read earlier sessions and compactions; profile context, cache and latency; UI lag
+Read earlier sessions and compactions; profile context, cache, latency, UI lag

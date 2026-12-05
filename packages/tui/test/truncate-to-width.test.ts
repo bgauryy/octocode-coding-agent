@@ -1,7 +1,6 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
-import { visibleWidth } from "../src/utils/width.ts";
-import { truncateToWidth } from "../src/utils/truncate.ts";
+import { visibleWidth, truncateToWidth } from "@octocodeai/octocode-common/terminal-width";
 import { normalizeTerminalOutput } from "../src/utils.ts";
 
 describe("truncateToWidth", () => {

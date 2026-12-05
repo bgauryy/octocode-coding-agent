@@ -28,7 +28,7 @@ export interface ChildRun {
 	limits?: WatchdogLimits;
 	/** The parent session the child's dialogs, approvals, budget and progress reach. */
 	host?: RelayHost;
-	/** Resolves when the task may be sent (`stagger.ts`); the child boots at once either way. */
+	/** Resolves when the task may be sent (`stagger.ts`); the child boots at once either way. Only a process child awaits it: a pooled run waits at the runtime's gate (`prefixStagger`). */
 	ready?: () => Promise<void>;
 	/** The child's process exited or failed to start (each start of a retried one): `stagger.ts` stops holding its siblings for it. */
 	exited?: () => void;

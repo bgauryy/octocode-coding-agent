@@ -5,7 +5,7 @@ import { registerFileTool } from "../../src/octocode/native/tools/file/tool.ts";
 import { FileGuard } from "../../src/octocode/files/tool/guard.ts";
 import { sha256 } from "@octocodeai/octocode-common/atomic-file";
 import { fakeCtx, fakeHost, fakePermission } from "./fake-host.ts";
-import { tmp } from "./helpers.ts";
+import { changeTool, tmp } from "./helpers.ts";
 
 function setup(content: string) {
 	const cwd = fs.realpathSync(tmp());
@@ -16,15 +16,13 @@ function setup(content: string) {
 	const { api, tools } = fakeHost();
 	registerFileTool(api, guard, fakePermission());
 	const edit = (edits: Array<{ oldText: string; newText: string }>) =>
-		tools
-			.get("file")
-			.execute(
-				"c",
-				{ reason: "r", queries: [{ path: "a.ts", type: "edit", edits }] },
-				undefined,
-				undefined,
-				fakeCtx({ cwd }),
-			);
+		changeTool(tools).execute(
+			"c",
+			{ reason: "r", queries: [{ path: "a.ts", type: "edit", edits }] },
+			undefined,
+			undefined,
+			fakeCtx({ cwd }),
+		);
 	return { file, edit };
 }
 

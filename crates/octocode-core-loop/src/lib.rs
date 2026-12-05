@@ -11,6 +11,7 @@
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 
 pub mod cache_ledger;
+pub mod change_notice;
 pub mod host_ports;
 mod host_turns;
 pub mod pool;
@@ -24,6 +25,8 @@ mod host_cache_tests;
 #[cfg(test)]
 mod host_poll_tests;
 #[cfg(test)]
+mod host_process_tests;
+#[cfg(test)]
 mod host_result_tests;
 #[cfg(test)]
 mod host_stagger_tests;
@@ -35,34 +38,14 @@ mod host_turn_tests;
 #[cfg(test)]
 mod tests {
     use crate::pool::AgentPool;
-    use crate::session_loop::{NOT_HOST_BACKED, parse_leading_outcome};
-    use octocode_core_contracts::messages::{ModelEndpointConfig, ProviderWireApi};
+    use crate::session_loop::NOT_HOST_BACKED;
+    use octocode_core_contracts::host::ModelRef;
+    use octocode_core_contracts::messages::ModelEndpointConfig;
     use octocode_core_contracts::rpc::{
         LoopTexts, PoolCommand, PoolEvent, RunCapabilityLease, StartRunRequest,
     };
     use std::collections::BTreeMap;
     use tokio::sync::mpsc;
-
-    #[test]
-    fn the_leading_outcome_is_the_first_status_word() {
-        assert_eq!(
-            parse_leading_outcome("done\nAll set."),
-            Some("done".to_owned())
-        );
-        assert_eq!(
-            parse_leading_outcome("blocked: waiting"),
-            Some("blocked".to_owned())
-        );
-        assert_eq!(
-            parse_leading_outcome("partial - half"),
-            Some("partial".to_owned())
-        );
-        assert_eq!(
-            parse_leading_outcome("\n  failed\ncrashed"),
-            Some("failed".to_owned())
-        );
-        assert_eq!(parse_leading_outcome("findings\nsummary"), None);
-    }
 
     /// Every run is host-backed: a start request without `hostTurns` settles at once with an error and runs nothing.
     #[tokio::test]
@@ -81,8 +64,6 @@ mod tests {
                     ..RunCapabilityLease::default()
                 },
                 endpoint: ModelEndpointConfig {
-                    api: ProviderWireApi::AnthropicMessages,
-                    url: "http://127.0.0.1:1/unused".to_owned(),
                     model: "m".to_owned(),
                     provider: "faux".to_owned(),
                     headers: BTreeMap::new(),
@@ -91,7 +72,11 @@ mod tests {
                     prompt_cache_key: None,
                     cache_retention: None,
                 },
-                host_model: None,
+                host_model: ModelRef {
+                    provider: "faux".to_owned(),
+                    id: "m".to_owned(),
+                    api: "faux".to_owned(),
+                },
                 thinking: None,
                 session_id: None,
                 prefix_stagger: None,

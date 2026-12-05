@@ -219,6 +219,8 @@ describe("compaction-prewarm", () => {
 		await s.start();
 		await s.compact();
 		expect(s.prewarmRule()).toMatchObject({ alerts: 1, subject: "no prewarm" });
+		// Nothing the user can act on: the ledger records it, the transcript stays quiet.
+		expect(s.notes).toEqual([]);
 	});
 
 	it("re-arms with each successful compaction: one alert per cycle", async () => {
@@ -233,7 +235,7 @@ describe("compaction-prewarm", () => {
 		await flush();
 		s.discard();
 		expect(s.prewarmRule().alerts).toBe(3);
-		expect(s.notes).toHaveLength(3);
+		expect(s.notes).toHaveLength(1);
 	});
 
 	it("records in the ledger without a UI", async () => {

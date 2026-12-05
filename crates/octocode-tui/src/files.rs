@@ -8,6 +8,8 @@
 //! `refresh_due`; the popup reads them from the store. Path arguments (`argumentKind: "path"`) and Tab completion read one directory with `suggest_paths`
 //! (`file-suggestions.ts` `getFileSuggestions`); paths outside the workspace use `walk_scope`.
 
+pub mod slow;
+
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -368,24 +370,17 @@ pub fn suggest_paths(base: &Path, home: &str, prefix: &str) -> Vec<PathSuggestio
         };
         (dir, file)
     };
-    let Ok(read) = std::fs::read_dir(&search_dir) else {
+    let Some(entries) = read_directory(&search_dir) else {
         return Vec::new();
     };
     let wanted = search_prefix.to_lowercase();
     let mut out = Vec::new();
-    for entry in read.flatten().take(5000) {
-        let name = entry.file_name().to_string_lossy().into_owned();
+    for (name, is_dir) in entries.iter() {
         if !name.to_lowercase().starts_with(&wanted) || name.chars().any(char::is_control) {
             continue;
         }
-        let is_dir = entry
-            .file_type()
-            .map(|kind| {
-                kind.is_dir()
-                    || (kind.is_symlink()
-                        && std::fs::metadata(entry.path()).is_ok_and(|meta| meta.is_dir()))
-            })
-            .unwrap_or(false);
+        let name = name.clone();
+        let is_dir = *is_dir;
         let relative = relative_path(raw, &name);
         let relative = to_display_path(&relative);
         let path_value = if is_dir {
@@ -406,6 +401,55 @@ pub fn suggest_paths(base: &Path, home: &str, prefix: &str) -> Vec<PathSuggestio
             .then_with(|| a.label.cmp(&b.label))
     });
     out
+}
+
+/// The entries of a directory (name, is a directory; at most 5000), read off the event loop: `None` while a slow
+/// read has not landed, and for an unreadable directory.
+fn read_directory(dir: &str) -> Option<std::sync::Arc<Vec<(String, bool)>>> {
+    static LISTINGS: slow::Shared<Option<std::sync::Arc<Vec<(String, bool)>>>> =
+        std::sync::LazyLock::new(slow::Slow::new);
+    let owned = dir.to_owned();
+    LISTINGS
+        .get_within(dir, slow::WAIT, move || {
+            let read = std::fs::read_dir(&owned).ok()?;
+            let entries = read
+                .flatten()
+                .take(5000)
+                .map(|entry| {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    let is_dir = entry
+                        .file_type()
+                        .map(|kind| {
+                            kind.is_dir()
+                                || (kind.is_symlink()
+                                    && std::fs::metadata(entry.path())
+                                        .is_ok_and(|meta| meta.is_dir()))
+                        })
+                        .unwrap_or(false);
+                    (name, is_dir)
+                })
+                .collect();
+            Some(std::sync::Arc::new(entries))
+        })
+        .flatten()
+}
+
+/// Whether `path` is a directory; `None` while the answer is not in (a hung mount).
+pub fn is_directory(path: &Path) -> Option<bool> {
+    static ANSWERS: slow::Shared<bool> = std::sync::LazyLock::new(slow::Slow::new);
+    let owned = path.to_path_buf();
+    ANSWERS.get_within(&path.to_string_lossy(), slow::WAIT, move || owned.is_dir())
+}
+
+/// `walk_scope` off the event loop: `None` while the walk has not landed.
+pub fn walk_scope_within(dir: &Path, deep: bool) -> Option<Vec<String>> {
+    static WALKS: slow::Shared<Vec<String>> = std::sync::LazyLock::new(slow::Slow::new);
+    let owned = dir.to_path_buf();
+    WALKS.get_within(
+        &format!("{deep}:{}", dir.display()),
+        slow::WAIT,
+        move || walk_scope(&owned, deep),
+    )
 }
 
 /// What the completed entry reads as, given the typed prefix.

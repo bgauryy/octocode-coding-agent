@@ -279,9 +279,9 @@ describe("MemoryStore", () => {
 	it("falls back to LIKE-style scoring without FTS5, same weights and scope", () => {
 		const db = freshDb({ fts: false });
 		const store = new MemoryStore(db, "repo-a");
-		const body = add(store, { title: "Alpha", body: "mentions widget once" });
+		const body = add(store, { title: "Alpha", body: "mentions widget once", keywords: "misc" });
 		const keywords = add(store, { title: "Beta", keywords: "widget" });
-		const title = add(store, { title: "Widget factory" });
+		const title = add(store, { title: "Widget factory", keywords: "misc" });
 		add(new MemoryStore(db, "repo-b"), { title: "Widget elsewhere" });
 		expect(store.search('Widget "*').map((hit) => hit.id)).toEqual([title.id, keywords.id, body.id]);
 		expect(store.search("nothing-matches")).toEqual([]);
@@ -325,8 +325,9 @@ describe("memory injection selection", () => {
 		const wal = add(store, {
 			title: "WAL mode",
 			body: "write ahead logging keeps readers going while one writer commits",
+			keywords: "misc",
 		});
-		add(store, { title: "TS layering", body: "src folders depend downward only" });
+		add(store, { title: "TS layering", body: "src folders depend downward only", keywords: "misc" });
 		const inject = (query: string) => selectInjection(store, { query, scope: "all", seen: new Set(), topK: 5 })?.ids;
 		expect(inject("write a haiku about autumn")).toBeUndefined();
 		expect(inject("rename variable foo in utils.ts")).toBeUndefined();

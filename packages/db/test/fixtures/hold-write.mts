@@ -7,7 +7,8 @@ const agent = openDatabase({ file, mirrorFile: `${file}.mirror`, archiveDir: pat
 try {
 	agent.transaction(() => {
 		process.stdout.write("held\n");
-		const deadline = Date.now() + 5_000;
+		// A safety valve for a test that never releases; longer than the patient admission wait (PATIENT_BUSY_MS).
+		const deadline = Date.now() + 30_000;
 		while (!fs.existsSync(release)) {
 			if (Date.now() > deadline) throw new Error("Write-lock fixture deadline");
 			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);

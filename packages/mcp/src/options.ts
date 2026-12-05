@@ -42,6 +42,6 @@ export interface McpFeatureOptions {
 	deferRoles?: readonly McpDeferRole[];
 	/** The tools in use for `mcpExposure: "recent"` (`recentToolKey`). Default: a child's coordinator's set, else the record in the agent directory. */
 	recentTools?: ReadonlySet<string>;
-	/** The host's deferred native tools, which the `mcp` tool reads with `server: "native"`. Default: none. */
+	/** The host's deferred native tools, which the `mcp` tool reads without `server`. Default: none. */
 	nativeTools?: McpNativeTools;
 }

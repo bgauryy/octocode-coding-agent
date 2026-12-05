@@ -31,10 +31,12 @@ const BADGE_TONES: Record<Tone, BadgeTone> = {
 const ResultCardContent = memo(function ResultCardContent({
 	event,
 	compact,
+	live,
 	showModel = true,
 }: {
 	event: FeedEvent;
 	compact?: boolean;
+	live: boolean;
 	showModel?: boolean;
 }) {
 	const { api } = useLive();
@@ -64,16 +66,30 @@ const ResultCardContent = memo(function ResultCardContent({
 	});
 	const message = expansion.value ?? event.message;
 	const card = activityCard({ ...event, message });
-	const streaming = card.status === "streaming";
+	const streaming = live && card.status === "streaming";
+	const recorded = !live && card.ui === "running";
 	const mail = message?.customType === MAIL_MESSAGE_TYPE ? mailViews(message.details) : undefined;
 	const usage = message?.usage && replyUsageText(message.usage);
 	return (
-		<article className={cx("result-card", `tone-${card.tone}`, compact && "is-compact", streaming && "is-streaming")}>
+		<article
+			className={cx(
+				"result-card",
+				`tone-${card.tone}`,
+				compact && "is-compact",
+				streaming && "is-streaming",
+				!live && "is-recorded",
+			)}
+		>
 			<div className="result-meta">
-				<Badge tone={BADGE_TONES[card.tone]} icon={card.ui && <StateMark state={card.ui} size={12} />}>
+				<Badge
+					tone={BADGE_TONES[card.tone]}
+					icon={card.ui && <StateMark state={recorded ? "pending" : card.ui} size={12} />}
+				>
 					{card.label}
 				</Badge>
-				{card.status === "running" && event.type.startsWith("tool.") ? (
+				{recorded ? (
+					<span className="muted">{card.status ? `Last reported: ${card.status}` : "Recorded progress"}</span>
+				) : card.status === "running" && event.type.startsWith("tool.") ? (
 					<span className="muted">
 						<Elapsed since={event.at} prefix="running · " />
 					</span>
@@ -158,16 +174,19 @@ const ResultCardContent = memo(function ResultCardContent({
 export const ResultCard = memo(function ResultCard({
 	event,
 	compact,
+	live = false,
 	showModel,
 }: {
 	event: FeedEvent;
 	compact?: boolean;
+	/** A fresh, updating feed can animate ongoing work. A history page only has the recorded event. */
+	live?: boolean;
 	/** False when the previous message in the feed came from the same model. Defaults to true. */
 	showModel?: boolean;
 }) {
 	return (
 		<ErrorBoundary label="This result">
-			<ResultCardContent event={event} compact={compact} showModel={showModel} />
+			<ResultCardContent event={event} compact={compact} live={live} showModel={showModel} />
 		</ErrorBoundary>
 	);
 });

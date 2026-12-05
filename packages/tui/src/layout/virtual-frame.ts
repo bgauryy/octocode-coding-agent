@@ -7,7 +7,7 @@
 
 import type { ContentSettler, ScrollLayoutNode } from "../layout-node.ts";
 import { bindRenderIsolation, renderIsolated } from "../tui/render-isolation.ts";
-import { withSoftWrapMarks } from "../utils/row-marks.ts";
+import { withSoftWrapMarks } from "@octocodeai/octocode-common/terminal-width";
 import { intersect, type LayoutContext } from "./context.ts";
 import type { LayoutBox, LayoutRect } from "./types.ts";
 import type { VirtualDocument } from "./virtual-document.ts";

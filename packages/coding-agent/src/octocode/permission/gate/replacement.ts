@@ -1,6 +1,5 @@
 import { type JsonObject, validateToolArguments, type Tool } from "@octocodeai/octocode-ai";
 import { rewriteClaudeBash } from "../../tool-input/claude-bash.ts";
-import { shellTargetAccess } from "../file-access.ts";
 import { isolatedTreeRefusal } from "../isolated-tree.ts";
 import { readOnlyRoleRefusal } from "../read-only-role.ts";
 import { shellMode, shellRefusal } from "../shell-mode.ts";
@@ -12,7 +11,7 @@ import type { PrepareReplacement } from "../ask/types.ts";
 import type { GateVerdict } from "../judge.ts";
 import type { PermissionRequest } from "../request.ts";
 import type { AllowedSource, CheckContext } from "../provenance/ignorable.ts";
-import { credentialAsk, credentialHit } from "../credential-store.ts";
+import { credentialCheck } from "../credential-store.ts";
 import { isGranted } from "../provenance/grant.ts";
 import { classify } from "./classify.ts";
 
@@ -80,9 +79,7 @@ export function prepareReplacement(deps: ReplacementDeps): PrepareReplacement {
 		const candidateHit = provenance.check(candidate, ctx, allowedSource);
 		const nextInvocation = captureToolInvocation(candidate.toolCallId, candidate.toolName, validated, active);
 		if (!nextInvocation) throw new Error("Cannot capture replacement invocation");
-		const credential = credentialAsk(credentialHit(candidate.toolName, validated, ctx.cwd), (grant) =>
-			isGranted(permission, grant),
-		);
+		const credential = credentialCheck(candidate.toolName, validated, ctx.cwd, (grant) => isGranted(permission, grant));
 		const reservedAsk =
 			reservation?.ask && !(reservation.askGrant && isGranted(permission, reservation.askGrant))
 				? reservation
@@ -122,13 +119,7 @@ export function prepareReplacement(deps: ReplacementDeps): PrepareReplacement {
 					(source?.decision === "ask" && approvedSource?.decision !== "ask")
 				)
 					throw new Error(source.message ?? "Replacement refused by current source policy");
-				for (const target of source?.shellTargets ?? []) {
-					const access = shellTargetAccess(target, ctx.cwd);
-					if (access.refusal) throw new Error(access.refusal);
-				}
-				const refused = shellRefusal(
-					shellMode(nextInvocation, ctx.cwd, "bypass", source?.shellTargets) ?? { decision: "allow" },
-				);
+				const refused = shellRefusal(shellMode(nextInvocation, ctx.cwd, "bypass", source) ?? { decision: "allow" });
 				if (refused) throw new Error(refused);
 				if (!active() || ctx.signal?.aborted) throw new Error("PermissionRequest replacement cancelled");
 				if (signal.aborted) throw new Error("PermissionRequest replacement cancelled");

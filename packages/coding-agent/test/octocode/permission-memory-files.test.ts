@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ToolCallEvent } from "../../src/core/features/index.ts";
 import { PERMISSION_ENV } from "@octocodeai/octocode-common/env";
 import { Permission } from "../../src/octocode/permission/ask.ts";
-import { runsLater, shellTargetAccess } from "../../src/octocode/permission/file-access.ts";
+import { runsLater } from "../../src/octocode/permission/file-access.ts";
+import { shellMode, shellRefusal } from "../../src/octocode/permission/shell-mode.ts";
 import { permissionGate } from "../../src/octocode/permission/gate.ts";
 import { shellParserReady } from "../../src/octocode/permission/shell/mutation.ts";
 import { browserMcpRequest } from "../../src/octocode/web/browser-mcp.ts";
@@ -66,9 +67,10 @@ describe("bash and the MEMORY.md files", () => {
 		await shellParserReady();
 		const { ctx, gate } = setup("workspace");
 		expect(await gate(bash(`cat ${MEMORY}`), ctx)).toBeUndefined();
-		expect(
-			shellTargetAccess({ kind: "read", raw: MEMORY, path: MEMORY, position: 0 }, ctx.cwd).refusal,
-		).toBeUndefined();
+		const read = shellMode({ toolName: "bash", input: { command: `cat ${MEMORY}` } }, ctx.cwd, "workspace", {
+			shellTargets: [{ kind: "read", raw: MEMORY, path: MEMORY, position: 0, allowed: false }],
+		});
+		expect(read && shellRefusal(read)).toBeUndefined();
 	});
 
 	it("counts the file as loaded by later sessions", () => {

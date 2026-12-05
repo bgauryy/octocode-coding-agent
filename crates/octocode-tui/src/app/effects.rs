@@ -71,6 +71,16 @@ impl EffectRunner {
                     let _ = actions.send(Action::FilesIndexed { root, files });
                 });
             }
+            Effect::PasteClipboard(context) => {
+                // The clipboard read, PNG encode and temp-file write can take long (a large image, a slow pasteboard
+                // owner): never on the event loop.
+                let actions = self.actions.clone();
+                tokio::task::spawn_blocking(move || {
+                    for action in crate::ui::editor::clipboard_paste(&context) {
+                        let _ = actions.send(action);
+                    }
+                });
+            }
             other => return Some(other),
         }
         None

@@ -1,3 +1,4 @@
+import { DIFF_REPORT } from "../../../core/session-ops/outcomes.ts";
 import { getApplicationPort } from "../../../core/application/index.ts";
 import { renderContextReport } from "../../../core/agent-session/context-report.ts";
 import { sideQuestionsFor } from "../../../core/agent-session/side-questions.ts";
@@ -70,7 +71,7 @@ export async function handleWorkflowCommand(host: Host, name: string, args: stri
 			}
 		}
 	} else if (name === "diff") {
-		const block = appendReport(host, "Repository diff", "Reading repository changes…");
+		const block = appendReport(host, DIFF_REPORT.title, DIFF_REPORT.reading);
 		try {
 			const diff = await port.invoke("getRepositoryDiff", args || undefined);
 			// Fences sized to the content: a diff that itself contains ``` cannot close the block early. An empty section is

@@ -357,9 +357,9 @@ describe("Native features through the SDK", () => {
 		await run("edit", [
 			calls(fauxToolCall("mcp__octocode__localFetch", { queries: [{ path: path.join(cwd, "app.ts") }] })),
 			calls(
-				nativeCall("file", {
+				nativeCall("edit", {
 					reason: "Bump the answer",
-					queries: [{ reason: "bump", type: "edit", path: "app.ts", edits: [{ oldText: "41", newText: "42" }] }],
+					queries: [{ reason: "bump", path: "app.ts", edits: [{ oldText: "41", newText: "42" }] }],
 				}),
 			),
 			say("done"),

@@ -5,7 +5,7 @@ import { registerFileTool } from "../../src/octocode/native/tools/file/tool.ts";
 import { FileGuard } from "../../src/octocode/files/tool/guard.ts";
 import { sha256 } from "@octocodeai/octocode-common/atomic-file";
 import { fakeCtx, fakePermission, fakeHost } from "./fake-host.ts";
-import { tmp } from "./helpers.ts";
+import { changeTool, tmp } from "./helpers.ts";
 
 /** A file that is not UTF-8 (Latin-1 here) must not be rewritten through a UTF-8 decode that replaces its other bytes. */
 describe("file tool: content that is not UTF-8", () => {
@@ -20,8 +20,7 @@ describe("file tool: content that is not UTF-8", () => {
 		guard.record(file, { sha256: sha256(original), size: original.length });
 		const { api, tools } = fakeHost();
 		registerFileTool(api, guard, fakePermission());
-		const text = await tools
-			.get("file")
+		const text = await changeTool(tools)
 			.execute("change", input, undefined, undefined, fakeCtx({ cwd }))
 			.then(
 				(result: { content: Array<{ text?: string }> }) => result.content.map((part) => part.text ?? "").join("\n"),

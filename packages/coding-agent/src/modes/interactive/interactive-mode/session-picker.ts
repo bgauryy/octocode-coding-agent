@@ -1,4 +1,5 @@
 import { type SessionInfo, type SessionListProgress, SessionManager } from "../../../core/session-manager.ts";
+import { listByScope } from "../../../core/session-ops/session-list.ts";
 import type { SessionPickerOptions } from "../../../core/session-picker.ts";
 import { SessionSelectorComponent } from "../components/session-selector.ts";
 import type { InteractiveModeHost } from "./host.ts";
@@ -32,19 +33,12 @@ export async function pickSession(
 		(tui, _theme, keybindings, done) =>
 			new SessionSelectorComponent(
 				async (onProgress, signal) => {
-					const infos = await SessionManager.list(
-						manager.getCwd(),
-						manager.getSessionDir(),
-						tracking(onProgress),
-						signal,
-					);
+					const infos = await listByScope(manager, "current", tracking(onProgress), signal);
 					remember(infos);
 					return only(infos);
 				},
 				async (onProgress, signal) => {
-					const infos = manager.usesDefaultSessionDir()
-						? await SessionManager.listAll(tracking(onProgress), signal)
-						: await SessionManager.listAll(manager.getSessionDir(), tracking(onProgress), signal);
+					const infos = await listByScope(manager, "all", tracking(onProgress), signal);
 					remember(infos);
 					return only(infos);
 				},

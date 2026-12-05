@@ -209,6 +209,11 @@ export const HOOK_CATALOG = {
 		behavior: "Background observer; cannot block. Explicit Claude `async: true` can defer context.",
 		profiles: { octocode: native, claude: claude(OBSERVER) },
 	},
+	PathChanged: {
+		behavior:
+			"Background observer: a path the session reserved or holds through an item, or one beside or imported by it, changed under another agent, the user or another process; cannot block.",
+		profiles: { octocode: native },
+	},
 	PreMessageSend: {
 		behavior: "Octocode message gate; can deny or ask before sending.",
 		gate: true,

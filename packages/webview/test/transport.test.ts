@@ -52,7 +52,14 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 function connection() {
-	const observer = { application: vi.fn(), workspace: vi.fn(), profiler: vi.fn(), backlogs: vi.fn(), status: vi.fn() };
+	const observer = {
+		ready: vi.fn(),
+		application: vi.fn(),
+		workspace: vi.fn(),
+		profiler: vi.fn(),
+		backlogs: vi.fn(),
+		status: vi.fn(),
+	};
 	const client = new BrowserConnection("secret", observer);
 	client.open();
 	return { client, observer, socket: Socket.instances[0] };
@@ -148,6 +155,27 @@ it("opens one socket at a time and reports connected only after an authenticated
 	client.open();
 	vi.advanceTimersByTime(500);
 	expect(Socket.instances).toHaveLength(2);
+	client.close();
+});
+
+it("waits for the session cursor before accepting commands on a reconnected board", async () => {
+	const { client, socket } = connection();
+	const fetch = vi.fn(async () => Response.json({ receipt: { id: "stop", status: "accepted" } }));
+	vi.stubGlobal("fetch", fetch);
+	const command = { id: "stop", sessionId: "session-a", action: "abort" as const, runId: "run" };
+	socket.receive(frame(4, { type: "snapshot", snapshot }));
+	socket.close(1006);
+	await expect(client.execute(command)).rejects.toThrow("refreshing");
+	vi.advanceTimersByTime(500);
+	const next = Socket.instances[1];
+	next.receive({ type: "snapshot", data: { generatedAt: 1, items: [] } });
+	expect(client.connected).toBe(false);
+	await expect(client.execute(command)).rejects.toThrow("refreshing");
+	expect(fetch).not.toHaveBeenCalled();
+	next.receive(frame(4, { type: "resumed" }));
+	expect(client.connected).toBe(true);
+	await expect(client.execute(command)).resolves.toEqual({ id: "stop", status: "accepted" });
+	expect(fetch).toHaveBeenCalledOnce();
 	client.close();
 });
 

@@ -1,6 +1,12 @@
-import { animationClock, spinnerFrame } from "../tokens/clock.ts";
+import {
+	animationClock,
+	spinnerFrame,
+	ELLIPSIS,
+	GLYPH,
+	MOTION,
+	SPINNER,
+} from "@octocodeai/octocode-common/terminal-colors";
 import { isScreenReaderMode } from "../tokens/screen-reader.ts";
-import { ELLIPSIS, GLYPH, MOTION, SPINNER } from "../tokens/design.ts";
 import { trackRenderChanges } from "../tui/render-signal.ts";
 import type { TUI } from "../tui.ts";
 import { Text } from "./text.ts";

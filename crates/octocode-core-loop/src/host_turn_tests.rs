@@ -162,7 +162,12 @@ async fn streamed_chunks_become_message_start_update_and_end_events() {
     );
     let update = &event_payloads(&sim.tl, "message_update")[0];
     assert_eq!(update["assistantMessageEvent"]["type"], "text_delta");
-    assert_eq!(update["message"]["content"][0]["text"], "He");
+    assert_eq!(
+        update["assistantMessageEvent"]["partial"]["content"][0]["text"],
+        "He"
+    );
+    // The streaming message is the delta's own `partial`: it crosses the bridge once.
+    assert!(update.get("message").is_none(), "{update}");
     assert_eq!(
         sim.tl.count("ev:message_start:assistant"),
         1,
@@ -676,7 +681,7 @@ pub(crate) fn host_start_request(
     turns: HostTurns,
 ) -> octocode_core_contracts::rpc::StartRunRequest {
     use octocode_core_contracts::host::ModelRef;
-    use octocode_core_contracts::messages::{ModelEndpointConfig, ProviderWireApi};
+    use octocode_core_contracts::messages::ModelEndpointConfig;
     use octocode_core_contracts::rpc::{RunCapabilityLease, StartRunRequest};
     use std::collections::BTreeMap;
     StartRunRequest {
@@ -690,8 +695,6 @@ pub(crate) fn host_start_request(
             ..RunCapabilityLease::default()
         },
         endpoint: ModelEndpointConfig {
-            api: ProviderWireApi::AnthropicMessages,
-            url: "http://127.0.0.1:1/unused".to_owned(),
             model: "model-x".to_owned(),
             provider: "faux".to_owned(),
             headers: BTreeMap::new(),
@@ -700,11 +703,11 @@ pub(crate) fn host_start_request(
             prompt_cache_key: None,
             cache_retention: None,
         },
-        host_model: Some(ModelRef {
+        host_model: ModelRef {
             provider: "faux".to_owned(),
             id: "model-x".to_owned(),
             api: "faux".to_owned(),
-        }),
+        },
         thinking: None,
         session_id: None,
         prefix_stagger: None,
@@ -938,4 +941,143 @@ async fn running_runs_counts_the_runs_holding_a_permit_while_active_runs_counts_
     while next_asking(&mut rx).await != waiting {}
     assert!(pool.running_runs() <= 2);
     pool.handle_command(PoolCommand::Shutdown);
+}
+
+/// Per run: settle count, cancelled, overloaded, requests.
+type Settles = std::collections::BTreeMap<String, (u32, bool, bool, u32)>;
+
+/// One running and one pending child fill the pool: the next child is refused as overloaded before it allocates or
+/// requests anything, a cancelled pending child sends no request, the main session still runs, every accepted run
+/// settles once and the admitted count returns to zero after shutdown.
+#[tokio::test]
+async fn a_full_pool_refuses_the_next_child_as_overloaded_and_keeps_the_main_lane() {
+    use crate::pool::AgentPool;
+    use octocode_core_contracts::host::HostReply;
+    use octocode_core_contracts::rpc::{PoolCommand, PoolEvent, RunLane};
+    use tokio::sync::mpsc;
+
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let pool = AgentPool::new(1, 1, tx).unwrap().with_max_pending(1);
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().to_string_lossy().into_owned();
+    let start = |id: &str, lane: RunLane| {
+        let mut request = host_start_request(id, &cwd, Sim::host_turns(vec![user("go")]));
+        request.lane = lane;
+        pool.handle_command(PoolCommand::StartRun {
+            run: Box::new(request),
+        });
+    };
+    let mut settled = Settles::new();
+    let mut asking: Vec<String> = Vec::new();
+    // Answers every port but the model, whose calls stay open; records each settle.
+    let mut pump = async |pool: &AgentPool,
+                          settled: &mut Settles,
+                          asking: &mut Vec<String>,
+                          until: &dyn Fn(&Settles, &[String]) -> bool| {
+        while !until(settled, asking) {
+            let event = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+                .await
+                .expect("the pool stalled")
+                .unwrap();
+            match event {
+                PoolEvent::HostCall(call) if call.port == HostPort::ModelStream => {
+                    asking.push(call.run_id);
+                }
+                PoolEvent::HostCall(call) => {
+                    let reply = match call.port {
+                        HostPort::TurnBegin => json!({ "proceed": true }),
+                        HostPort::TurnFinish => json!({ "continue": true }),
+                        _ => json!({}),
+                    };
+                    pool.handle_command(PoolCommand::HostReply(HostReply {
+                        call_id: call.call_id,
+                        result: Ok(reply),
+                    }));
+                }
+                PoolEvent::RunSettled {
+                    run_id,
+                    requests,
+                    cancelled,
+                    overloaded,
+                    ..
+                } => {
+                    let entry = settled.entry(run_id).or_insert((0, false, false, 0));
+                    entry.0 += 1;
+                    entry.1 = cancelled;
+                    entry.2 = overloaded;
+                    entry.3 = requests;
+                }
+                _ => {}
+            }
+        }
+    };
+
+    start("a", RunLane::default());
+    pump(&pool, &mut settled, &mut asking, &|_, asking| {
+        asking.contains(&"a".to_owned())
+    })
+    .await;
+    start("b", RunLane::default());
+    start("c", RunLane::default());
+    pump(&pool, &mut settled, &mut asking, &|settled, _| {
+        settled.contains_key("c")
+    })
+    .await;
+    assert_eq!(
+        settled["c"],
+        (1, false, true, 0),
+        "the third child is refused as overloaded"
+    );
+    assert_eq!(pool.admitted_children(), 2);
+
+    start("main", RunLane::Main);
+    pump(&pool, &mut settled, &mut asking, &|_, asking| {
+        asking.contains(&"main".to_owned())
+    })
+    .await;
+
+    pool.handle_command(PoolCommand::CancelRun {
+        run_id: "b".to_owned(),
+        user_stop: false,
+    });
+    pump(&pool, &mut settled, &mut asking, &|settled, _| {
+        settled.contains_key("b")
+    })
+    .await;
+    assert_eq!(
+        settled["b"],
+        (1, true, false, 0),
+        "a cancelled pending child sends nothing"
+    );
+    assert!(!asking.contains(&"b".to_owned()));
+
+    // The freed pending slot admits the next child.
+    start("d", RunLane::default());
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!settled.contains_key("d"));
+    assert_eq!(pool.admitted_children(), 2);
+
+    pool.handle_command(PoolCommand::Shutdown);
+    pump(&pool, &mut settled, &mut asking, &|settled, _| {
+        ["a", "d", "main"]
+            .iter()
+            .all(|id| settled.contains_key(*id))
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    while let Ok(event) = rx.try_recv() {
+        if let PoolEvent::RunSettled { run_id, .. } = event {
+            settled.entry(run_id).or_insert((0, false, false, 0)).0 += 1;
+        }
+    }
+    for (id, (count, ..)) in &settled {
+        assert_eq!(*count, 1, "{id} settled {count} times");
+    }
+    assert!(!settled["main"].2 && !settled["a"].2 && !settled["d"].2);
+    assert_eq!(
+        pool.admitted_children(),
+        0,
+        "capacity returns after shutdown"
+    );
+    assert_eq!(pool.active_runs(), 0);
 }

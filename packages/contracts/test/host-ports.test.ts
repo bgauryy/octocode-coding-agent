@@ -188,6 +188,7 @@ const FIXTURES: Record<string, unknown[]> = {
 			result: { content: [{ type: "text", text: "blocked by a hook" }], isError: true, terminate: true },
 			halt: true,
 		}),
+		reply("c-15", { run: "shared", launchesProcess: true, abortGraceMs: 2000 }),
 	],
 	"reply.error": [
 		{

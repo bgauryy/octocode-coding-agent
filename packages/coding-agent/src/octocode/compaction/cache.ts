@@ -24,6 +24,11 @@ export { idleContinuation };
 
 /** Declared lifetimes; a model that opts out (`promptCache: false`) has none and resolves to no cache tiers. */
 type PromptCache = Exclude<NonNullable<Model<Api>["promptCache"]>, false>;
+
+/** Whether a model's declared `promptCache` states a lifetime; a catalog minimum alone (`minTokens`) does not. */
+const declaresLifetime = (promptCache: Model<Api>["promptCache"]): boolean =>
+	promptCache !== undefined &&
+	(promptCache === false || promptCache.short !== undefined || promptCache.long !== undefined);
 type CacheModel = Pick<Model<Api>, "provider" | "id" | "api" | "promptCache" | "compat">;
 
 /**
@@ -98,7 +103,7 @@ export class PromptCacheLifetimes {
 	of(model: CacheModel | undefined, env?: ProviderEnv): PromptCache | undefined {
 		if (!model) return undefined;
 		const key = keyOf(model);
-		if (this.caching.has(key) && (!model.promptCache || this.supplied.has(key)))
+		if (this.caching.has(key) && (!declaresLifetime(model.promptCache) || this.supplied.has(key)))
 			return inferredPromptCache(model, !this.shortOnly.has(key));
 		const { mechanism, lifetimes, longInstructionsOnly } = resolveModelCapabilities(model as Model<Api>, env).cache;
 		if (mechanism === "none" || Object.keys(lifetimes).length === 0) return undefined;
@@ -126,7 +131,7 @@ export class PromptCacheLifetimes {
 		// An upstream that is not Anthropic's (a gateway serving OpenAI or Gemini) has no Anthropic cache entries to infer.
 		if (resolveModelCapabilities(model).cache.mechanism !== "markers") return;
 		const key = keyOf(model);
-		if (model.promptCache && !this.supplied.has(key)) return;
+		if (declaresLifetime(model.promptCache) && !this.supplied.has(key)) return;
 		const learnedShort =
 			env[CACHE_RETENTION_ENV] === "long" &&
 			Number(usage.cacheWrite) > 0 &&
@@ -141,12 +146,20 @@ export class PromptCacheLifetimes {
 		const inferred = (entry: Model<Api>) =>
 			entry.api === "anthropic-messages" &&
 			this.caching.has(keyOf(entry)) &&
-			(!entry.promptCache || this.supplied.has(keyOf(entry)));
+			(!declaresLifetime(entry.promptCache) || this.supplied.has(keyOf(entry)));
 		try {
 			api.providers.register(model.provider, {
 				models: models.map((entry) =>
 					inferred(entry)
-						? { ...entry, promptCache: inferredPromptCache(entry, !this.shortOnly.has(keyOf(entry))) }
+						? {
+								...entry,
+								promptCache: {
+									...inferredPromptCache(entry, !this.shortOnly.has(keyOf(entry))),
+									...(entry.promptCache && entry.promptCache.minTokens !== undefined
+										? { minTokens: entry.promptCache.minTokens }
+										: {}),
+								},
+							}
 						: entry,
 				),
 			});

@@ -1,5 +1,6 @@
 import { reapOrphanGroups, recordProcessGroup } from "@octocodeai/octocode-common/process-group-records";
 import { hostServerRecordsDir } from "../../host.ts";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 /**
  * Owner records of stdio server groups: a server's `npx`/`uvx` tree survives an Octocode that died without closing it
@@ -10,7 +11,7 @@ import { hostServerRecordsDir } from "../../host.ts";
 const reaped = new Map<string, Promise<void>>();
 
 function warn(what: string, error: unknown): void {
-	process.emitWarning(`MCP stdio ${what}: ${error instanceof Error ? error.message : String(error)}`);
+	process.emitWarning(`MCP stdio ${what}: ${errorMessage(error)}`);
 }
 
 /** Reaps the dead owners' groups once per folder and process; a failure is reported and never blocks the start. */

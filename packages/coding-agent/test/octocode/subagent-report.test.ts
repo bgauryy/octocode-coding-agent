@@ -271,53 +271,14 @@ describe("incremental subagent reports", () => {
 });
 
 describe("a report that names no outcome", () => {
-	const ASK =
-		"Your report does not start with an outcome word. Reply with one word and nothing else: done, partial, blocked or failed. Use the word that fits the report you just gave. Do not repeat the report. Do not call a tool.";
-
-	const headed = () => {
+	it("leaves the outcome unknown, with the report unchanged and no question to the child", () => {
 		const report = new ReportTracker();
 		report.incoming("user");
 		report.answer("## Summary\nThe parser is migrated.", "stop");
-		return report;
-	};
-
-	it("is asked for its outcome word once, and the answer sets the outcome without changing the report", () => {
-		const report = headed();
-		expect(report.lacksOutcome).toBe(true);
-		const before = report.result();
-		expect(before.outcome).toBeUndefined();
-		expect(report.askOutcome()).toBe(ASK);
-		expect(report.lacksOutcome).toBe(false);
-		report.incoming("user");
-		// A tool call on the way to the answer is not the answer.
-		report.answer("Checking.", "toolUse");
-		report.answer("Blocked.", "stop");
-		const after = report.result();
-		expect(after).toMatchObject({ outcome: "blocked", outcomeSource: "asked", answered: true });
-		expect(after.text).toBe(before.text);
-		expect(after.reportArtifact).toEqual(before.reportArtifact);
-		expect(after.error).toBeUndefined();
-		expect(report.lacksOutcome).toBe(false);
-	});
-
-	it.each([
-		["a second answer without the word", "## Outcome\nIt went well.", "stop"],
-		["an answer that failed", undefined, "error"],
-		["an answer cut at the output limit", "done", "length"],
-	])("records partial after %s", (_name, text, stopReason) => {
-		const report = headed();
-		report.askOutcome();
-		report.incoming("user");
-		report.answer(text, stopReason, stopReason === "error" ? "provider down" : undefined);
-		expect(report.result()).toMatchObject({ outcome: "partial", outcomeSource: "asked", answered: true });
-		expect(report.result().error).toBeUndefined();
+		expect(report.result()).toMatchObject({ answered: true });
+		expect(report.result().outcome).toBeUndefined();
 		expect(report.result().text).toBe("## Summary\nThe parser is migrated.");
-	});
-
-	it("records partial when the child never answers the question", () => {
-		const report = headed();
-		report.askOutcome();
-		expect(report.result()).toMatchObject({ outcome: "partial", outcomeSource: "asked" });
+		expect(report.result().error).toBeUndefined();
 	});
 
 	it("keeps a structured result the report delivered", () => {
@@ -331,25 +292,24 @@ describe("a report that names no outcome", () => {
 		report.answer('## Result\nStructured result:\n```json\n{"verdict":"ok"}\n```', "stop");
 		const valid = report.result().structured;
 		expect(valid?.status).toBe("valid");
-		report.askOutcome();
-		report.incoming("user");
-		report.answer("done", "stop");
-		expect(report.result()).toMatchObject({ outcome: "done", outcomeSource: "asked", structured: valid });
+		expect(report.result()).toMatchObject({ structured: valid });
+		expect(report.result().outcome).toBeUndefined();
 	});
 
 	it.each([
-		["names its outcome", (report: ReportTracker) => report.answer("done: migrated", "stop")],
-		["has not answered", (report: ReportTracker) => report.answer("Reading.", "toolUse")],
-		["failed", (report: ReportTracker) => report.answer("## Summary", "length")],
+		["names its outcome", (report: ReportTracker) => report.answer("done: migrated", "stop"), "done"],
+		["has not answered", (report: ReportTracker) => report.answer("Reading.", "toolUse"), undefined],
+		["failed", (report: ReportTracker) => report.answer("## Summary", "length"), undefined],
 		[
 			"is only a waiting line",
 			(report: ReportTracker) => report.answer("Waiting for the build job to finish.", "stop", undefined, true),
+			undefined,
 		],
-	])("asks nothing of a report that %s", (_name, answer) => {
+	])("a report that %s has the outcome it names, else none", (_name, answer, outcome) => {
 		const report = new ReportTracker();
 		report.incoming("user");
 		answer(report);
-		expect(report.lacksOutcome).toBe(false);
+		expect(report.result().outcome).toBe(outcome);
 	});
 });
 

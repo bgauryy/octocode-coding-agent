@@ -21,3 +21,4 @@ export * from "./warnings.ts";
 export * from "./terminal-client.ts";
 export * from "./host-ports.ts";
 export * from "./gate-question.ts";
+export * from "./rpc-panel.ts";

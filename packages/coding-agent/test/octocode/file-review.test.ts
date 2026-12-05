@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { askReview, describeChange } from "../../src/octocode/files/review.ts";
 import { registerFileTool } from "../../src/octocode/native/tools/file/tool.ts";
 import { fakeCtx, fakePermission, fakeHost, asSetup } from "./fake-host.ts";
-import { tmp } from "./helpers.ts";
+import { captureChangeTool, changeTool, tmp } from "./helpers.ts";
 import { FileGuard } from "../../src/octocode/files/tool/guard.ts";
 
 function ui(answers: {
@@ -159,7 +159,7 @@ describe("file change review", () => {
 		const fake = fakeHost();
 		const permission = fakePermission("manual");
 		registerFileTool(fake.api, new FileGuard(), permission);
-		const tool = fake.tools.get("file")!;
+		const tool = changeTool(fake.tools);
 		const ctx = fakeCtx({ cwd });
 		let reviewSignal: AbortSignal | undefined;
 		let dismiss!: () => void;
@@ -198,6 +198,7 @@ describe("file change review", () => {
 	it("is the manual mode's file ask: applies only the accepted changes of a batch and tells the model about the rest", async () => {
 		const cwd = tmp();
 		fs.writeFileSync(path.join(cwd, "a.ts"), "const a = 1;\n");
+		fs.writeFileSync(path.join(cwd, "b.ts"), "const b = 1;\n");
 		let tool:
 			| {
 					execute: (...args: unknown[]) => Promise<{ content: { text: string }[] }>;
@@ -209,7 +210,7 @@ describe("file change review", () => {
 		registerFileTool(
 			asSetup({
 				registerTool: (definition: never) => {
-					tool = definition;
+					tool = captureChangeTool(tool as never, definition);
 					return tool;
 				},
 				on: () => undefined,
@@ -219,13 +220,8 @@ describe("file change review", () => {
 		);
 		const batch = {
 			queries: [
-				{
-					type: "edit",
-					path: "a.ts",
-					reason: "bump",
-					edits: [{ oldText: "1", newText: "2" }],
-				},
-				{ type: "write", path: "b.ts", reason: "add", content: "x" },
+				{ path: "a.ts", reason: "bump", edits: [{ oldText: "1", newText: "2" }] },
+				{ path: "b.ts", reason: "bump b", edits: [{ oldText: "1", newText: "3" }] },
 			],
 		};
 		const dialog = ui({
@@ -235,10 +231,10 @@ describe("file change review", () => {
 		const ctx = { cwd, hasUI: true, ui: (dialog.ctx as { ui: unknown }).ui };
 		const result = await tool!.execute("1", batch, undefined, undefined, ctx);
 		expect(result.content[0].text).toContain("1. OK edit a.ts");
-		expect(result.content[0].text).toContain("2. FAILED write b.ts: Rejected by the user");
+		expect(result.content[0].text).toContain("2. FAILED edit b.ts: Rejected by the user");
 		expect(result.content[0].text).toContain("User's note: Use the existing helper");
 		expect(fs.readFileSync(path.join(cwd, "a.ts"), "utf8")).toBe("const a = 2;\n");
-		expect(fs.existsSync(path.join(cwd, "b.ts"))).toBe(false);
+		expect(fs.readFileSync(path.join(cwd, "b.ts"), "utf8")).toBe("const b = 1;\n");
 		// Rejecting everything is an error the model must not retry around; workspace mode skips the dialog entirely.
 		await expect(
 			tool!.execute("2", batch, undefined, undefined, {
@@ -291,7 +287,7 @@ describe("file change review", () => {
 				hasUI: false,
 			}),
 		).rejects.toThrow(/the file change .*needs the user's approval \(manual mode\) and no one can be asked here/);
-		expect(fs.existsSync(path.join(cwd, "b.ts"))).toBe(false);
+		expect(fs.readFileSync(path.join(cwd, "b.ts"), "utf8")).toBe("const b = 1;\n");
 		permission.setMode("workspace", fakeCtx({ cwd }));
 		const silent = ui({});
 		await tool!.execute(

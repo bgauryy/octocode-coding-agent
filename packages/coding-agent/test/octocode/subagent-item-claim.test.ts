@@ -81,6 +81,18 @@ describe("agent task `item` for an item this session does not hold", () => {
 		}
 	});
 
+	it("does not return a claim it did not make when the item was claimed by this session after the check", async () => {
+		const { ctx, backlog } = session();
+		backlog.store.add({ goal: "g", why: "w", title: "raced", state: "todo", createdBy: "user" });
+		const link = itemLink(ctx, "B1")!;
+		backlog.store.update("B1", { state: "ongoing" }, { id: "session-test" });
+		await link.claim();
+		const lines = await link.attach(undefined, "w1", undefined, undefined, false, true);
+		expect(lines).not.toContain("Returned B1");
+		expect(lines).not.toContain("Claimed B1");
+		expect(backlog.store.get("B1")).toMatchObject({ state: "ongoing", assignee: "session-test" });
+	});
+
 	it("keeps a stopped child's item this session held before the delegation, or another owner took since", async () => {
 		const { ctx, backlog } = session();
 		backlog.store.add({ goal: "g", why: "w", title: "held", state: "todo", createdBy: "user" });

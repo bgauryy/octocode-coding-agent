@@ -51,7 +51,7 @@ export function agentName(taken: Iterable<string> = [], random: () => number = M
  */
 const GOAL_SHOWN_CHARS = 48;
 const GOAL_EXAMPLE = "audit auth token refresh";
-export const GOAL_DESCRIPTION = `Panel verb phrase; ~${GOAL_SHOWN_CHARS} characters fit`;
+export const GOAL_DESCRIPTION = `Verb phrase, ~${GOAL_SHOWN_CHARS} chars`;
 
 /** The goal as it is stored and shown: terminal escapes removed and whitespace collapsed. Only a missing goal is refused. */
 export function checkGoal(input: unknown): string {

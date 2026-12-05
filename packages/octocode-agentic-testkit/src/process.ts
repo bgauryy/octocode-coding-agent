@@ -43,33 +43,69 @@ export async function runProcess(command: string, args: string[], o: ProcessOpti
 	}
 }
 
+/** Process groups of runs still going. Each run has its own group, so a signal to this process's group never reaches them. */
+const liveGroups = new Set<number>();
+let reaperInstalled = false;
+
+function killGroup(pid: number): void {
+	try {
+		process.kill(-pid, "SIGKILL");
+	} catch {
+		// already gone
+	}
+}
+
+/**
+ * Kills every live run when this process ends, by exit or by SIGTERM, SIGINT or SIGHUP, so a stopped test runner leaves no
+ * harness process behind. A signal handler replaces Node's default exit, so it exits with the signal's conventional code.
+ */
+function installReaper(): void {
+	if (reaperInstalled) return;
+	reaperInstalled = true;
+	const reap = (): void => {
+		for (const pid of liveGroups) killGroup(pid);
+		liveGroups.clear();
+	};
+	process.on("exit", reap);
+	for (const [signal, code] of [
+		["SIGTERM", 143],
+		["SIGINT", 130],
+		["SIGHUP", 129],
+	] as const)
+		process.once(signal, () => {
+			reap();
+			process.exit(code);
+		});
+}
+
 function spawnRun(command: string, args: string[], o: ProcessOptions): Promise<ProcessRun> {
 	const started = Date.now();
+	installReaper();
 	return new Promise((done, fail) => {
 		const child = spawn(command, args, { cwd: o.cwd, stdio: ["ignore", "pipe", "pipe"], detached: true, env: o.env });
+		if (child.pid !== undefined) liveGroups.add(child.pid);
 		let stdout = "";
 		let stderr = "";
 		let timedOut = false;
 		child.stdout.on("data", (c: Buffer) => (stdout += c.toString("utf8")));
 		child.stderr.on("data", (c: Buffer) => (stderr += c.toString("utf8")));
-		const killGroup = (): void => {
-			try {
-				process.kill(-child.pid!, "SIGKILL");
-			} catch {
-				// already gone
-			}
+		const end = (): void => {
+			if (child.pid === undefined) return;
+			killGroup(child.pid);
+			liveGroups.delete(child.pid);
 		};
 		const timer = setTimeout(() => {
 			timedOut = true;
-			killGroup();
+			end();
 		}, o.timeoutMs);
 		child.on("error", (e) => {
 			clearTimeout(timer);
+			end();
 			fail(e);
 		});
 		child.on("close", (exitCode, signal) => {
 			clearTimeout(timer);
-			killGroup();
+			end();
 			const events: Record<string, unknown>[] = [];
 			for (const line of stdout.split("\n")) {
 				try {

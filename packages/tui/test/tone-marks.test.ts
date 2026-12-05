@@ -1,6 +1,6 @@
 import assert from "node:assert";
 import { afterEach, describe, it } from "node:test";
-import { GLYPH, setEmojiMarks, TONE, titleMark } from "../src/tokens/design.ts";
+import { GLYPH, setEmojiMarks, TONE, titleMark } from "@octocodeai/octocode-common/terminal-colors";
 
 const cells = (text: string) => [...text].length;
 

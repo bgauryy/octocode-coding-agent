@@ -36,13 +36,8 @@ export async function runChosenRustTui(
 	options: Pick<RustTuiOptions, "createFolderTrustAsker" | "verbose"> & { tuiMode?: "fullscreen" | "regular" } = {},
 ): Promise<StartupInputs> {
 	if (process.env.OCTOCODE_TUI_INLINE)
-		warn("OCTOCODE_TUI_INLINE is ignored: the Rust terminal UI always uses the full screen.");
-	const unavailable = rustTuiUnavailable({
-		platform: process.platform,
-		binary,
-		named: namedRustTuiBinary(),
-		tuiMode: options.tuiMode ?? runtime.session.settingsManager.getTuiMode(),
-	});
+		warn("OCTOCODE_TUI_INLINE is ignored: use --tui-mode regular or the tuiMode setting.");
+	const unavailable = rustTuiUnavailable({ platform: process.platform, binary, named: namedRustTuiBinary() });
 	if (unavailable !== undefined || binary === undefined)
 		return withFallbackWarning(inputs, unavailable ?? "The Rust terminal UI is not built.");
 	const { runRustTuiMode } = await import("./index.ts");
@@ -54,6 +49,7 @@ export async function runChosenRustTui(
 		...inputs,
 		createFolderTrustAsker: options.createFolderTrustAsker,
 		verbose: options.verbose,
+		tuiMode: options.tuiMode ?? runtime.session.settingsManager.getTuiMode(),
 	});
 	if (outcome.kind === "exited") process.exit(outcome.code);
 	return withFallbackWarning(outcome.inputs, outcome.reason);

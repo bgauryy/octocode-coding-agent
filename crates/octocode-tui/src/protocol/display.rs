@@ -7,6 +7,10 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::application::Asset;
+use crate::text::width::expand_tabs;
+
+/// The tab stop every output row is expanded to (`text::wrap`, the coloured shell path).
+const TAB_WIDTH: usize = 4;
 
 string_enum! {
     /// `UiStateSchema`: a row's lifecycle mark.
@@ -255,11 +259,14 @@ pub fn clip(text: &str, max: usize) -> String {
     clip_text(first.trim(), max)
 }
 
-/// `bodyLines`: output as display rows: terminal controls stripped, tabs widened to three spaces, blank rows at both
+/// `bodyLines`: output as display rows: terminal controls stripped, tabs widened to the next tab stop of four columns, blank rows at both
 /// ends dropped.
 pub fn body_lines(text: &str) -> Vec<String> {
-    let clean = sanitize_terminal_text(text).replace('\t', "   ");
-    let mut rows: Vec<String> = clean.split('\n').map(str::to_string).collect();
+    let clean = sanitize_terminal_text(text);
+    let mut rows: Vec<String> = clean
+        .split('\n')
+        .map(|row| expand_tabs(row, TAB_WIDTH).into_owned())
+        .collect();
     while rows.last().is_some_and(|row| row.trim().is_empty()) {
         rows.pop();
     }
@@ -513,6 +520,17 @@ mod tests {
     fn body_lines_trim_blank_rows_and_widen_tabs() {
         assert_eq!(body_lines("\n\na\t1\n\nb\n\n"), vec!["a   1", "", "b"]);
         assert!(body_lines("\n \n").is_empty());
+    }
+
+    #[test]
+    fn body_lines_tabs_reach_the_next_tab_stop_of_four() {
+        // Columns line up the way the plain wrap path (`text::wrap`) and the coloured shell path draw them.
+        assert_eq!(
+            body_lines("abcd\te\nab\tc\n\tx"),
+            vec!["abcd    e", "ab  c", "    x"]
+        );
+        // A wide character counts two columns.
+        assert_eq!(body_lines("日本\tx"), vec!["日本    x"]);
     }
 
     #[test]

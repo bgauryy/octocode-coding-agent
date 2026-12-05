@@ -2,8 +2,7 @@ import assert from "node:assert";
 import { hostname } from "node:os";
 import { describe, it } from "node:test";
 import { linkPath } from "../src/utils/link-path.ts";
-import { truncateToWidth } from "../src/utils/truncate.ts";
-import { visibleWidth } from "../src/utils/width.ts";
+import { truncateToWidth, visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 
 const OPEN = /\x1b\]8;[^;]*;([^\x1b]*)\x1b\\/g;
 const CLOSE = "\x1b]8;;\x1b\\";

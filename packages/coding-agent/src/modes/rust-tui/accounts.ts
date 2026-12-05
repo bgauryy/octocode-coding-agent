@@ -174,7 +174,7 @@ async function signIn(
  * The provider manager's host for the client: its dialogs are the client's, its notices go to the transcript, and the
  * pages it builds are shown as `page` requests.
  */
-export function providerHost(bridge: Bridge): ProviderManagerHost {
+function providerHost(bridge: Bridge): ProviderManagerHost {
 	const unavailable = () => {
 		throw new Error("This screen is drawn by the Node terminal UI only.");
 	};

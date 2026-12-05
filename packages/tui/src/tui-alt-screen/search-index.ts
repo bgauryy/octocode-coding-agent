@@ -2,8 +2,7 @@ import { Input } from "../components/input.ts";
 import { getKeybindings } from "../keybindings.ts";
 import { formatKeyText } from "../keys/display.ts";
 import type { Component, Focusable } from "../tui.ts";
-import { truncateToWidth } from "../utils/truncate.ts";
-import { visibleWidth } from "../utils/width.ts";
+import { truncateToWidth, visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 import { SearchCorpus } from "./search-corpus.ts";
 import { type AltScreenSearchMatch, SearchMatcher } from "./search-matches.ts";
 

@@ -1,15 +1,16 @@
 import {
+	getImageDimensions,
 	getImageTranscoder,
+	getPngDimensions,
 	type ImageTranscoder,
 	onImageTranscoderChange,
 	setImageTranscoder,
 } from "@octocodeai/octocode-common/terminal-capabilities";
 import type { ImageDimensions } from "../terminal-image/types.ts";
-import { getImageDimensions, getPngDimensions } from "../terminal-image/dimensions.ts";
 import { getCapabilities, getCellDimensions } from "../terminal-image/capabilities.ts";
 import { allocateImageId, imageFallback, renderImage } from "../terminal-image.ts";
 import type { Component } from "../tui.ts";
-import { truncateToWidth } from "../utils/truncate.ts";
+import { truncateToWidth } from "@octocodeai/octocode-common/terminal-width";
 
 // The converter for non-PNG images on Kitty-protocol terminals has one owner (`setImageTranscoder` in
 // `@octocodeai/octocode-common/terminal-capabilities`); a replacement drops what the old one converted.

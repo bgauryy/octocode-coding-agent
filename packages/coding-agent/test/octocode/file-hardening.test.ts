@@ -8,7 +8,7 @@ import { Team } from "../../src/octocode/team/session.ts";
 import { registerCollab } from "../../src/octocode/native/tools/coordinate/tool.ts";
 import { sha256 } from "@octocodeai/octocode-common/atomic-file";
 import { fakeCtx, fakeHost, fakePermission } from "./fake-host.ts";
-import { tmp } from "./helpers.ts";
+import { changeToolName, tmp } from "./helpers.ts";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -21,10 +21,10 @@ function setup(content: string, name = "a.ts") {
 	guard.record(file, { sha256: sha256(content), size: Buffer.byteLength(content) });
 	const { api, tools } = fakeHost();
 	registerFileTool(api, guard, fakePermission());
-	const run = (query: Record<string, unknown>) =>
-		tools
-			.get("file")
-			.execute("c", { reason: "r", queries: [{ path: name, ...query }] }, undefined, undefined, fakeCtx({ cwd }));
+	const run = (query: Record<string, unknown>) => {
+		const args = { reason: "r", queries: [{ path: name, ...query }] };
+		return tools.get(changeToolName(args)).execute("c", args, undefined, undefined, fakeCtx({ cwd }));
+	};
 	return { cwd, file, guard, run };
 }
 

@@ -64,7 +64,10 @@ export function calculateCost(model: AnyModel, usage: Usage, now: Date | number 
 	const shortWrite = Math.max(0, usage.cacheWrite - longWrite - extendedWrite);
 	usage.cost.input = (rates.input / 1000000) * usage.input;
 	usage.cost.output = (rates.output / 1000000) * usage.output;
-	usage.cost.cacheRead = (rates.cacheRead / 1000000) * usage.cacheRead;
+	// A model that lists no cache-read price (implicit-caching hosts) has no published discount: cached tokens cost what
+	// uncached ones do rather than nothing.
+	const readRate = rates.cacheRead > 0 ? rates.cacheRead : rates.input;
+	usage.cost.cacheRead = (readRate / 1000000) * usage.cacheRead;
 	usage.cost.cacheWrite =
 		(rates.cacheWrite * shortWrite + longRate * longWrite + extendedRate * extendedWrite) / 1000000;
 	usage.cost.total = usage.cost.input + usage.cost.output + usage.cost.cacheRead + usage.cost.cacheWrite;

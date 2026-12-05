@@ -2,7 +2,7 @@ import type { ScrollView } from "../components/scroll-view.ts";
 import type { LayoutFrame } from "../layout/types.ts";
 import { getScrollViewsAt } from "../layout.ts";
 import type { TuiMouseDispatchResult, TuiMouseEvent } from "../tui.ts";
-import { animationClock } from "../tokens/clock.ts";
+import { animationClock } from "@octocodeai/octocode-common/terminal-colors";
 import type { WheelScrollAccelerator } from "../wheel-scroll.ts";
 import { FOCUS_IN, FOCUS_OUT } from "../terminal/sequences.ts";
 import { ALT_WHEEL_SCROLL_MULTIPLIER } from "./constants.ts";

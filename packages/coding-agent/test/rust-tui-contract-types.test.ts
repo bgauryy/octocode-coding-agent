@@ -62,9 +62,22 @@ const historyBack = (value: TerminalResponseData<"history">): ApplicationHistory
 const assetPayload = (value: ApplicationAssetPayload): TerminalResponseData<"asset.read"> => value;
 const sessionExtras = (value: SessionExtras): Static<typeof TerminalSessionExtrasSchema> => value;
 const sessionRemoval = (value: SessionRemoval): Static<typeof TerminalSessionRemovalSchema> => value;
-/** `reported` is a set and `live` a read-only list on the host; both travel as arrays. */
+/**
+ * `reported` is a set and `live` a read-only list on the host; both travel as arrays. The folder, home, session name,
+ * busy flag and activity light are not footer state on the wire: `host.meta` and the client own them.
+ */
 const footerState = (state: FooterState): TerminalFooterState => {
-	const { reported, live, ...rest } = state;
+	const {
+		reported,
+		live,
+		cwd: _cwd,
+		home: _home,
+		sessionName: _name,
+		running: _running,
+		activity: _activity,
+		activitySince: _since,
+		...rest
+	} = state;
 	return { ...rest, ...(reported ? { reported: [...reported] } : {}), ...(live ? { live: [...live] } : {}) };
 };
 /** A row's `allMessagesText` stays on the host; dates travel as ISO strings. */

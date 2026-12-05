@@ -37,8 +37,9 @@ export function rewriteFileQuery(
 
 		const edits = multiple ? updated.edits : [updated];
 		if (!Array.isArray(edits)) throw new Error("Rewritten edits must be an array");
+		// An `edit` tool query: it names no type, and gets none here.
 		query = {
-			type: previous.type,
+			...(previous.type !== undefined ? { type: previous.type } : {}),
 			path: file,
 			reason: previous.reason,
 			edits: edits.map((edit) => {

@@ -298,11 +298,13 @@ describe("Agent & loop reliability and de-rigidification (TDD)", () => {
 	it("starts undeclared shared tools early via resolveUndeclaredTool and skips onDiscarded for deferred calls", async () => {
 		const log: string[] = [];
 		const discarded: string[] = [];
+		const started = Promise.withResolvers<void>();
 		const undeclaredRead = makeTool(
 			"undeclared_read",
 			async (_id, params) => {
 				const val = (params as { value?: string }).value ?? "";
 				log.push(`start:${val}`);
+				if (val === "a") started.resolve();
 				return { content: [{ type: "text", text: val }], details: {} };
 			},
 			"shared",
@@ -339,7 +341,7 @@ describe("Agent & loop reliability and de-rigidification (TDD)", () => {
 					partial.content.push(callB);
 					s.push({ type: "toolcall_start", contentIndex: 1, partial });
 					s.push({ type: "toolcall_end", contentIndex: 1, toolCall: callB, partial });
-					await new Promise((r) => setTimeout(r, 15));
+					await started.promise;
 					log.push("stream:end");
 					s.push({ type: "done", reason: "toolUse", message: assistantMessage([callA, callB], "toolUse") });
 				})();

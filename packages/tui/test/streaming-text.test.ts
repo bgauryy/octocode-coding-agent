@@ -2,8 +2,7 @@ import assert from "node:assert";
 import { describe, it } from "node:test";
 import { StreamingText } from "../src/components/markdown/streaming-text.ts";
 import { getSelectionText } from "../src/tui-alt-screen/selection.ts";
-import { withSoftWrapMarks } from "../src/utils/row-marks.ts";
-import { visibleWidth } from "../src/utils/width.ts";
+import { withSoftWrapMarks, visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 
 const SOURCE = [
 	"## Plan with **bold** and `code`",

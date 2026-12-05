@@ -418,12 +418,19 @@ fn an_unfinished_closing_fence_does_not_add_a_row() {
 }
 
 #[test]
-fn mermaid_and_latex_fences_draw_as_code() {
+fn unparsable_mermaid_and_latex_fences_draw_as_code() {
     assert_eq!(
         rows("```mermaid\ngraph TD\n```", 40),
         ["  mermaid", "  graph TD"]
     );
     assert_eq!(rows("$x^2$", 40), ["$x^2$"]);
+}
+
+#[test]
+fn parsable_mermaid_fence_draws_a_diagram_not_code() {
+    let drawn = rows("```mermaid\ngraph TD\n A --> B\n```", 40);
+    assert!(drawn.iter().any(|l| l.contains('┌')), "{drawn:?}");
+    assert!(!drawn.iter().any(|l| l.contains("graph TD")), "{drawn:?}");
 }
 
 #[test]

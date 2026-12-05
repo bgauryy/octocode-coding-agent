@@ -103,8 +103,10 @@ export function registerTurnSetup(
 		// state or the declared tools, so that text is the same before and after the server connects. By default only the
 		// browser subagent selects it.
 		const browserServer = servers.find((server) => server.name === BROWSER_SERVER);
+		// The browser server is opt-in: with it off, no profile can browse, so none is named for delegation.
+		const browserMayRun = browserServer !== undefined && mcpServerMayRun(browserServer);
 		const browserMcp =
-			(browserServer !== undefined && mcpServerMayRun(browserServer) && browserServer.state !== "unselected") ||
+			(browserMayRun && browserServer.state !== "unselected") ||
 			selected.some((name) => browserMcpTool(name) !== undefined);
 		// Only enablement and selection count, never connection state, so a server that is still connecting, or that
 		// failed or stopped later, keeps the same policy bytes and the cached prefix. The `mcp_status` section carries the
@@ -146,7 +148,7 @@ export function registerTurnSetup(
 				large: routes.large,
 			},
 			browserProfiles:
-				!options.isSubagent && selected.includes("agent") && !browserMcp
+				!options.isSubagent && selected.includes("agent") && browserMayRun && !browserMcp
 					? profiles.filter(profileSelectsBrowser).map(({ name }) => name)
 					: [],
 			desktopProfiles:

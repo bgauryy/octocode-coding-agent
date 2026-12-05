@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import type { ConfigSnapshot } from "@octocodeai/octocode-contracts/config";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DaemonShell } from "../src/app/daemon/DaemonShell.tsx";
@@ -147,6 +147,33 @@ describe("DaemonShell", () => {
 		expect(screen.getByText("Needs you").closest(".badge")?.querySelector(".mark-waiting")).not.toBeNull();
 		expect(screen.getByText("Working").closest(".badge")?.querySelector(".mark-running")).not.toBeNull();
 		expect(requests.every((request) => request.auth === "Bearer tok")).toBe(true);
+	});
+
+	it("polls only while Sessions is open and aborts its pending request when switching to Settings", async () => {
+		location.hash = "#settings";
+		const pending = Promise.withResolvers<Response>();
+		const signals: (AbortSignal | null | undefined)[] = [];
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (url: string, init?: RequestInit) => {
+				if (url === "/api/sessions") {
+					signals.push(init?.signal);
+					return pending.promise;
+				}
+				return Response.json(config);
+			}),
+		);
+		render(<DaemonShell access="tok" />);
+		await screen.findByText("OpenAI");
+		expect(signals).toHaveLength(0);
+		location.hash = "#sessions";
+		await screen.findByLabelText("Loading sessions");
+		expect(signals).toHaveLength(1);
+		location.hash = "#settings";
+		await screen.findByText("OpenAI");
+		expect(signals[0]?.aborted).toBe(true);
+		await act(async () => pending.resolve(Response.json(sessions)));
+		expect(screen.queryByRole("link", { name: /^Open octo-repo session / })).toBeNull();
 	});
 
 	it("mounts the read-only Settings view from the daemon's configuration route", async () => {

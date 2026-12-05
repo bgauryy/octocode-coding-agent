@@ -5,7 +5,7 @@ import { Bridge } from "../src/modes/rust-tui/bridge.ts";
 import { BridgeFooter } from "../src/modes/rust-tui/footer.ts";
 import { type RustTuiOutcome, runRustTuiMode } from "../src/modes/rust-tui/index.ts";
 import { createPeer, helloFrame } from "./rust-tui-bridge-peer.ts";
-import { createBridgeRuntime } from "./rust-tui-bridge-runtime.ts";
+import { createBridgeRuntime, fauxReply } from "./rust-tui-bridge-runtime.ts";
 
 /** Numbers the client decodes into Rust unsigned integers stay in range whatever the user's settings say. */
 
@@ -29,7 +29,7 @@ async function start() {
 		client.die("SIGKILL");
 		await Promise.race([outcome.catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 5000))]);
 	});
-	return { client, outcome };
+	return { client, outcome, env };
 }
 
 describe("bounded wire numbers", () => {
@@ -47,6 +47,24 @@ describe("bounded wire numbers", () => {
 		expect(await outcome).toMatchObject({ kind: "exited" });
 	}, 60_000);
 
+	it("reads host.meta's startup facts once: a resend after the first reply says the same", async () => {
+		const { client, outcome, env } = await start();
+		client.send(helloFrame());
+		await client.wait((frame) => frame.type === "snapshot");
+		const first = client.frames.find((frame) => frame.type === "host.meta");
+		expect(first).toMatchObject({ startup: { hasMessages: false }, cwd: env.runtime.cwd });
+		env.faux.setResponses([fauxReply("hi")]);
+		await client.request({ type: "submit", text: "hello", intent: "send" });
+		await env.runtime.session.waitForIdle();
+		expect(env.runtime.session.messages.length).toBeGreaterThan(0);
+		const since = client.frames.length;
+		await client.request({ type: "settings.set", key: "terminal.imageWidthCells", value: 40 });
+		const next = client.frames.slice(since).filter((frame) => frame.type === "host.meta");
+		expect(next.at(-1)).toMatchObject({ startup: { hasMessages: false } });
+		client.exit(0);
+		expect(await outcome).toMatchObject({ kind: "exited" });
+	}, 60_000);
+
 	it("rounds and clamps footer numbers before they leave", () => {
 		const published: TerminalHostFrame[] = [];
 		const footer = new BridgeFooter(process.cwd(), (frame) => published.push(frame));
@@ -56,13 +74,38 @@ describe("bounded wire numbers", () => {
 			context: { percent: 12.5, window: 200000.9, compactAt: 160000.4 },
 			planBilled: { replies: 3.2, cost: 1 },
 			compactions: 2.5,
-			cwd: "/x",
 		});
-		const state = footer.current;
+		const state = (published.at(-1) as Extract<TerminalHostFrame, { type: "host.footer" }>).state;
 		expect(state.context).toEqual({ percent: 12.5, window: 200000, compactAt: 160000 });
 		expect(state.usage).toMatchObject({ input: 10, cacheRead: 0, output: Number.MAX_SAFE_INTEGER });
 		expect(state.planBilled?.replies).toBe(3);
 		expect(state.compactions).toBe(2);
+	});
+
+	it("sends the footer values the client draws: alarm point, cached share, Σ runs and the chip's short form", () => {
+		const footer = new BridgeFooter(process.cwd(), () => {});
+		cleanups.push(() => footer.dispose());
+		footer.setState({
+			usage: { input: 120000, cacheRead: 80000, output: 9000, cost: 1.24, unpriced: false },
+			context: { percent: 34, window: 200000, compactAt: 100000 },
+			planBilled: { replies: 1, cost: 3.1 },
+			chip: { icon: "⏵⏵", mode: "full", counters: "", key: "shift+tab" },
+		});
+		const state = footer.frame().state;
+		expect(state.contextAlarmAt).toBeCloseTo(45);
+		expect(state.cachedPercent).toBe(67);
+		expect(state.sigma?.map((run) => run.text).join("")).toBe("Σ ~$3.10 plan");
+		expect(state.chip).toMatchObject({ short: "⏵⏵ full", tone: "warning" });
+	});
+
+	it("keeps the default alarm point for a model with no window", () => {
+		const footer = new BridgeFooter(process.cwd(), () => {});
+		cleanups.push(() => footer.dispose());
+		footer.setState({
+			usage: { input: 0, cacheRead: 0, output: 0, cost: 0, unpriced: false },
+			context: { percent: 10, window: 0, compactAt: 100000 },
+		});
+		expect(footer.frame().state.contextAlarmAt).toBe(81);
 	});
 
 	it("turns non-finite token totals into valid counts", () => {
@@ -70,15 +113,56 @@ describe("bounded wire numbers", () => {
 		cleanups.push(() => footer.dispose());
 		footer.setState({
 			usage: { input: Number.POSITIVE_INFINITY, cacheRead: Number.NaN, output: 1, cost: 0, unpriced: false },
-			cwd: "/x",
 		});
-		expect(footer.current.usage).toMatchObject({ input: Number.MAX_SAFE_INTEGER, cacheRead: 0, output: 1 });
+		expect(footer.frame().state.usage).toMatchObject({ input: Number.MAX_SAFE_INTEGER, cacheRead: 0, output: 1 });
 	});
 
 	it("throws under test on a footer state the schema refuses", () => {
 		const footer = new BridgeFooter(process.cwd(), () => {});
 		cleanups.push(() => footer.dispose());
-		expect(() => footer.setState({ usage: "none", cwd: "/x" })).toThrow();
+		expect(() => footer.setState({ usage: "none" })).toThrow();
+	});
+
+	it("keeps the folder, home, name and activity out of the footer state: host.meta owns them", () => {
+		const published: TerminalHostFrame[] = [];
+		const names: Array<string | undefined> = [];
+		const footer = new BridgeFooter(
+			process.cwd(),
+			(frame) => published.push(frame),
+			(name) => names.push(name),
+		);
+		cleanups.push(() => footer.dispose());
+		footer.setState({
+			usage: { input: 1, cacheRead: 0, output: 1, cost: 0, unpriced: false },
+			cwd: "/x",
+			home: "/h",
+			sessionName: "named",
+			running: true,
+			activity: { tone: "working", state: "running", label: "working" },
+			activitySince: 5,
+		});
+		const state = (published.at(-1) as Extract<TerminalHostFrame, { type: "host.footer" }>).state;
+		expect(Object.keys(state)).toEqual(["usage"]);
+		expect(names).toEqual(["named"]);
+		expect(Object.isFrozen(state)).toBe(true);
+	});
+
+	it("publishes nothing for a new session until its feature publishes: never an empty footer", () => {
+		const published: TerminalHostFrame[] = [];
+		const footer = new BridgeFooter(process.cwd(), (frame) => published.push(frame));
+		cleanups.push(() => footer.dispose());
+		footer.setState({ usage: { input: 9, cacheRead: 0, output: 1, cost: 0, unpriced: false } });
+		const before = published.length;
+		footer.data.clearFeatureStatuses();
+		footer.data.setFeatureStatus("a", "one");
+		const marker = published.length;
+		expect(marker).toBeGreaterThanOrEqual(before);
+		// A rebind swaps the state to the empty one, but no frame carries it.
+		footer.rebind({ scopedModels: [], modelRuntime: { getAvailableSnapshot: () => [] } } as never, process.cwd());
+		footer.data.setFeatureStatus("b", "two");
+		expect(published.length).toBe(marker);
+		footer.setState({ usage: { input: 2, cacheRead: 0, output: 1, cost: 0, unpriced: false } });
+		expect(published.length).toBe(marker + 1);
 	});
 
 	it("throws under test on an invalid frame written to the client", async () => {
@@ -91,6 +175,7 @@ describe("bounded wire numbers", () => {
 			hello: Promise.resolve(helloFrame()),
 			exited: new Promise<number | null>(() => {}),
 			closed: false,
+			signal: new AbortController().signal,
 			kill: () => {},
 		};
 		const bridge = new Bridge(env.runtime, client, helloFrame());

@@ -39,8 +39,10 @@ import { setProcessInputOrigin } from "../../core/input-origin.ts";
 import { createSessionControls } from "./rpc-mode/session-controls.ts";
 import { armShutdownDeadline } from "./shutdown-deadline.ts";
 import { rpcInput } from "./rpc-input.ts";
+import { createRpcPanels } from "./rpc-mode/panels.ts";
 import { createSessionUI, type PendingUiRequests } from "./rpc-mode/ui-context.ts";
 import type { RpcCommand, RpcExtensionUIRequest, RpcExtensionUIResponse, RpcResponse } from "./rpc-types.ts";
+import { parseRpcPanelClientFrame } from "@octocodeai/octocode-contracts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 interface RpcModeOptions {
@@ -48,6 +50,8 @@ interface RpcModeOptions {
 	noDialogs?: boolean;
 	/** `--rpc-ask`: the client declared it answers `ask` requests; only then does the session's UI offer `ask`. */
 	rpcAsk?: boolean;
+	/** `--rpc-panels`: the client draws `ui.custom` panels and sends their keys; otherwise `custom` returns nothing. */
+	rpcPanels?: boolean;
 	/** `--rpc-lean-events`: each message and tool result is sent whole once (`json-event-lean.ts`). */
 	leanEvents?: boolean;
 }
@@ -83,6 +87,7 @@ export async function runRpcMode(runtimeHost: AgentSessionRuntime, options: RpcM
 
 	// Pending feature UI requests waiting for response
 	const pendingUiRequests: PendingUiRequests = new Map();
+	const panels = createRpcPanels(output);
 
 	// Shutdown request flag
 	let shutdownRequested = false;
@@ -114,7 +119,10 @@ export async function runRpcMode(runtimeHost: AgentSessionRuntime, options: RpcM
 		await session.bindFeatures({
 			uiContext: options.noDialogs
 				? undefined
-				: createSessionUI(output, pendingUiRequests, { ask: options.rpcAsk === true }),
+				: createSessionUI(output, pendingUiRequests, {
+						ask: options.rpcAsk === true,
+						panels: options.rpcPanels ? panels : undefined,
+					}),
 			mode: "rpc",
 			commandContextActions: {
 				...headlessCommandActions(() => session),
@@ -157,6 +165,7 @@ export async function runRpcMode(runtimeHost: AgentSessionRuntime, options: RpcM
 		for (const [id, request] of pendingUiRequests)
 			request.resolve({ type: "extension_ui_response", id, cancelled: true });
 		pendingUiRequests.clear();
+		panels.reset();
 		// Keep signal cleanup active while disposal waits: a parent-gone signal or second signal must still reap children.
 		unsubscribe?.();
 		unsubscribeBackpressure?.();
@@ -200,6 +209,20 @@ export async function runRpcMode(runtimeHost: AgentSessionRuntime, options: RpcM
 			if (pending) {
 				pendingUiRequests.delete(response.id);
 				pending.resolve(response);
+			}
+			return;
+		}
+
+		if (typeof parsed === "object" && parsed !== null && "type" in parsed && parsed.type === "extension_ui_panel") {
+			const frame = parseRpcPanelClientFrame((parsed as { frame?: unknown }).frame);
+			if (!frame) {
+				output(error(undefined, "extension_ui_panel", "Invalid panel frame."));
+				return;
+			}
+			try {
+				await panels.handle(frame);
+			} catch (panelError: unknown) {
+				output(error(undefined, "extension_ui_panel", errorMessage(panelError)));
 			}
 			return;
 		}

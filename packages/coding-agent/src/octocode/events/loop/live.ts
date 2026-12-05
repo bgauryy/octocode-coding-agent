@@ -98,6 +98,11 @@ export class LiveLoop<C> implements SessionSignals {
 		if (this.handoff) await this.joinHandoffs();
 	}
 
+	/** Holds every delivery until the returned release is called: the user is being asked something (`EventLoop.hold`). */
+	hold(): () => void {
+		return this.loop.hold();
+	}
+
 	/** Q0 (Stop, a permission answer): runs `act` now, whatever the state, window or lock; no queue changes. */
 	preempt<T>(act: () => T): T {
 		return this.loop.preempt(act);

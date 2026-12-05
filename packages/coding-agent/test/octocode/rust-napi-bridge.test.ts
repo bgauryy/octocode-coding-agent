@@ -112,4 +112,34 @@ describe.runIf(Boolean(addon))("rust napi addon in-process", () => {
 		expect(pool.activeRuns).toBe(0);
 		pool.shutdown();
 	});
+
+	it("NapiPoolHandle refuses a child past its running and pending limits as overloaded, never the main lane", () => {
+		const pool = new (addon?.NapiPoolHandle ?? Object)(1, 1, 0) as NonNullable<
+			typeof addon
+		>["NapiPoolHandle"]["prototype"];
+		expect(pool.maxPending).toBe(0);
+		const start = (runId: string, lane?: "main") =>
+			pool.startRun(
+				JSON.stringify({
+					runId,
+					lease: { runId, agentId: "a", cwd: dir, hooks: "off" },
+					endpoint: { model: "m", provider: "faux" },
+					hostModel: { provider: "faux", id: "m", api: "faux" },
+					hostTurns: { input: [] },
+					...(lane ? { lane } : {}),
+				}),
+			);
+		start("first");
+		start("second");
+		start("main", "main");
+		const settled = pool
+			.drainEvents()
+			.map((e: string) => JSON.parse(e))
+			.filter((e: { type: string }) => e.type === "run_settled");
+		expect(settled).toHaveLength(1);
+		expect(settled[0]).toMatchObject({ runId: "second", overloaded: true, requests: 0, cancelled: false });
+		expect(settled[0].error).toMatch(/pool is full/);
+		expect(pool.admittedChildren).toBe(1);
+		pool.shutdown();
+	});
 });

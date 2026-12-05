@@ -35,7 +35,7 @@ function synthetic(): Model<Api>[] {
 	for (const reasoning of [false, true])
 		for (const map of maps)
 			models.push({ ...base, id: `synthetic-${models.length}`, reasoning, ...(map ? { thinkingLevelMap: map } : {}) });
-	models.push({ ...base, id: "synthetic-none", api: "openai-completions", reasoning: true, compat: {} } as Model<Api>);
+	models.push({ ...base, id: "synthetic-none", api: "openai-completions", reasoning: true, compat: {} });
 	return models;
 }
 

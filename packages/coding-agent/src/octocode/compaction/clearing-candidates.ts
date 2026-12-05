@@ -6,6 +6,7 @@ import { shortPath } from "../../utils/display-path.ts";
 import { saveContentCopy } from "../shared/spill.ts";
 import { clearableBash } from "./clearable-bash.ts";
 import { fileInputText, PLACEHOLDER_START } from "./clearing-view.ts";
+import { isChangeTool } from "../../core/tools/tool-names.ts";
 
 /** What clearing may replace (`clearing.ts` decides when): old results of tools that can be fetched again, and the payloads of old `file` changes. */
 
@@ -113,7 +114,7 @@ export function fileInputs(messages: readonly MessageRef[]): Candidate[] {
 		if (
 			isRecord(message) &&
 			message.role === "toolResult" &&
-			message.toolName === "file" &&
+			isChangeTool(message.toolName) &&
 			message.isError !== true &&
 			typeof message.toolCallId === "string"
 		)
@@ -121,10 +122,13 @@ export function fileInputs(messages: readonly MessageRef[]): Candidate[] {
 	return messages.flatMap(({ message }, index): Candidate[] => {
 		if (!isRecord(message) || message.role !== "assistant" || !Array.isArray(message.content)) return [];
 		return message.content.flatMap((part): Candidate[] => {
-			if (!isRecord(part) || part.type !== "toolCall" || part.name !== "file" || typeof part.id !== "string") return [];
+			if (!isRecord(part) || part.type !== "toolCall" || !isChangeTool(part.name) || typeof part.id !== "string")
+				return [];
 			if (!applied.has(part.id)) return [];
 			const text = fileInputText(part.arguments);
-			return text.length >= FILE_INPUT_MIN_CHARS ? [{ id: part.id, tool: "file", kind: "input", text, index }] : [];
+			return text.length >= FILE_INPUT_MIN_CHARS
+				? [{ id: part.id, tool: String(part.name), kind: "input", text, index }]
+				: [];
 		});
 	});
 }

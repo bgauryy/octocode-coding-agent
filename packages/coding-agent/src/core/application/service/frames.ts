@@ -179,7 +179,9 @@ export function createFrameQueue(
 			resolve({ value: frame, done: false });
 			return;
 		}
-		const size = encodeApplicationFrame(frame).length;
+		// A snapshot is the connection's whole state, not backlog behind a slow reader: its size never counts against the
+		// bound, or a long session's snapshot could never reach a page and every reconnect would end in a resync.
+		const size = frame.type === "snapshot" ? 0 : encodeApplicationFrame(frame).length;
 		if (queue.length >= 200 || bytes + size > 262144) {
 			const compacted = compactQueuedDeltas([...queue, { frame, size }]);
 			if (compacted.queue.length <= 200 && compacted.bytes <= 262144) {

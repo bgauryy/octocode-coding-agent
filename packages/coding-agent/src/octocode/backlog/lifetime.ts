@@ -1,5 +1,6 @@
+import { backlog } from "../../../../db/src/api.ts";
 import { isUnderReview } from "./review-marker.ts";
-import { BacklogError, type Actor, type BacklogStore, type Item } from "./store.ts";
+import { BacklogError, type Actor, type BacklogStore } from "./store.ts";
 
 /** The note a graceful exit leaves on each item it returns; the same text is how a resume recognises it. */
 const exitNote = (session: string) => `Returned to todo: holder ${session} ended. Resuming ${session} restores it.`;
@@ -7,9 +8,6 @@ const exitNote = (session: string) => `Returned to todo: holder ${session} ended
 /** Prefix of the note `store.releaseEnded` writes when returning a dead holder's idle claim to todo. */
 const endedReleasePrefix = (session: string) =>
 	`Returned to todo: holder ${session} ended and the claim sat idle for over `;
-
-/** Todo items read, most recently updated first, to find what an exit released: a released item has not been touched since. */
-const RESTORE_SCAN = 200;
 
 /**
  * A session that ends gracefully (not a reload, which continues) returns its own ongoing items to todo, except those a
@@ -33,29 +31,22 @@ export function releaseOwn(store: BacklogStore, actor: Actor, now: number = Date
 	return released;
 }
 
-/** Whether nothing touched `item` after `session` ended and its claim was returned (gracefully or by dead-holder release). */
-function untouchedSinceExit(store: BacklogStore, item: Item, session: string): boolean {
-	const latest = store.notes(item, 1)[0];
-	const fromSessionExit =
-		latest?.text === exitNote(session) || (latest?.text.startsWith(endedReleasePrefix(session)) ?? false);
-	return item.state === "todo" && fromSessionExit && latest.at === item.updatedAt;
-}
-
 /**
  * The session started again (a resume, or a continued start): the items its exit released and nobody touched since go
  * back to ongoing for it. An item touched or claimed by anyone else stays as it is. Returns the refs restored.
  */
 export function restoreOwn(store: BacklogStore, actor: Actor): string[] {
 	const restored: string[] = [];
-	for (const item of store.list({ states: ["todo"], sort: "updated", limit: RESTORE_SCAN }).items) {
-		if (!untouchedSinceExit(store, item, actor.id)) continue;
+	const items = backlog.releasedItems(store.agent.db, store.repo, exitNote(actor.id), endedReleasePrefix(actor.id));
+	for (const item of items) {
+		const ref = `B${item.seq}`;
 		try {
 			store.update(
-				item.ref,
+				ref,
 				{ state: "ongoing", note: `Restored: holder ${actor.id} resumed.`, version: item.version },
 				actor,
 			);
-			restored.push(item.ref);
+			restored.push(ref);
 		} catch (error) {
 			if (!(error instanceof BacklogError)) throw error;
 		}

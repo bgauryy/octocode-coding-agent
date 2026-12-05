@@ -54,13 +54,13 @@ it("runs a guard when the matcher cannot judge the call (command substitution)",
 	expect(await call("bash", { command: "echo $(rm -rf /)" })).toMatchObject({ block: true });
 });
 
-it("filters file calls per query by path", async () => {
+it("filters edit calls per query by path", async () => {
 	const { call } = await setup({ if: "Edit(*.env)" });
 	const edit = (file: string) => ({
 		queries: [{ type: "edit", path: file, edits: [{ oldText: "a", newText: "b" }] }],
 	});
-	expect(await call("file", edit("prod.env"))).toMatchObject({ block: true });
-	expect(await call("file", edit("main.ts"))).toBeUndefined();
+	expect(await call("edit", edit("prod.env"))).toMatchObject({ block: true });
+	expect(await call("edit", edit("main.ts"))).toBeUndefined();
 });
 
 it.each([{ onFailure: "block" }, { failClosed: true }, {}])(

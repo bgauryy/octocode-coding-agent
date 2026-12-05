@@ -10,6 +10,7 @@ import { getAgentDir } from "../config.ts";
 import { configDiscovery, discoveryInput } from "./discovery/service.ts";
 import { KeybindingValueSchema } from "./key-id-schema.ts";
 import { readJsonFile } from "@octocodeai/octocode-common/json";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 export function useWindowsKeybindings(
 	platform: NodeJS.Platform = process.platform,
@@ -270,9 +271,7 @@ export function keybindingProblems(agentDir: string = getAgentDir()): Keybinding
 		try {
 			parsed = readJsonFile(path);
 		} catch (error) {
-			return [
-				{ path, problem: `not loaded: invalid JSON (${error instanceof Error ? error.message : String(error)})` },
-			];
+			return [{ path, problem: `not loaded: invalid JSON (${errorMessage(error)})` }];
 		}
 		if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
 			return [{ path, problem: "not loaded: expected an object of action ids and keys" }];

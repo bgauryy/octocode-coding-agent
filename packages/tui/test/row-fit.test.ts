@@ -1,9 +1,8 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
 import { fitRows, type RowColumn, WRAP_MARK } from "../src/components/row-fit.ts";
-import { padToWidth } from "../src/utils/truncate.ts";
+import { padToWidth, visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 import { stripTerminalSequences } from "../src/utils.ts";
-import { visibleWidth } from "../src/utils/width.ts";
 
 const columns: RowColumn[] = [{ priority: 100 }, { priority: 90, flex: true }, { priority: 70 }, { priority: 30 }];
 const rows = [

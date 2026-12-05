@@ -21,6 +21,43 @@ export function itemTitles(db: DatabaseSync, repo: string): Array<{ seq: number;
 	);
 }
 
+/** Completed items whose latest completion owes QA, oldest first; historical mentions are not review debt. */
+export function owedReviewSeqs(db: DatabaseSync, repo: string): number[] {
+	return allRows<{ seq: number }>(
+		keptStatement(
+			db,
+			`SELECT b.seq FROM backlog b
+			WHERE b.workspace_id = ? AND b.state = 'done' AND b.closed IS NULL
+			AND (SELECT json_extract(c.payload, '$.qa') FROM backlog_completions c WHERE c.item = b.id ORDER BY c.id DESC LIMIT 1) = 'owed'
+			ORDER BY COALESCE(b.done_at, 0), b.id`,
+		),
+		repo,
+	).map((row) => num(row.seq));
+}
+
+/** Todo items untouched since a matching release note, with the version needed to restore each claim safely. */
+export function releasedItems(
+	db: DatabaseSync,
+	repo: string,
+	note: string,
+	prefix: string,
+): Array<{ seq: number; version: number }> {
+	return allRows<{ seq: number; version: number }>(
+		keptStatement(
+			db,
+			`SELECT b.seq, b.version FROM backlog b
+			JOIN backlog_notes n ON n.id = (SELECT id FROM backlog_notes WHERE item = b.id ORDER BY at DESC, id DESC LIMIT 1)
+			WHERE b.workspace_id = ? AND b.state = 'todo' AND n.at = b.updated_at
+			AND (n.text = ? OR substr(n.text, 1, length(?)) = ?)
+			ORDER BY b.updated_at DESC, b.seq DESC`,
+		),
+		repo,
+		note,
+		prefix,
+		prefix,
+	);
+}
+
 /** Every item's row id, type, state, whether it is closed and its parent's row id: the least the counts need (an epic's state comes from its children). */
 export function countHeads(
 	db: DatabaseSync,

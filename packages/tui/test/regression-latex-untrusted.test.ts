@@ -2,7 +2,7 @@ import assert from "node:assert";
 import { describe, it } from "node:test";
 import { Markdown } from "../src/components/markdown.ts";
 import { renderLatex } from "../src/latex.ts";
-import { stripRowMarks } from "../src/utils/row-marks.ts";
+import { stripRowMarks } from "@octocodeai/octocode-common/terminal-width";
 import { defaultMarkdownTheme } from "./test-themes.ts";
 
 function renderMarkdown(text: string): string {

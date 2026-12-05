@@ -1,11 +1,10 @@
 import { fuzzyFilter } from "../fuzzy.ts";
 import { getKeybindings } from "../keybindings.ts";
 import { matchesKey } from "../keys/match.ts";
-import { GLYPH } from "../tokens/design.ts";
+import { GLYPH } from "@octocodeai/octocode-common/terminal-colors";
 import type { Component, Focusable, TuiMouseEvent, TuiMouseEventResult } from "../tui.ts";
 import { CURSOR_MARKER } from "../tui/cursor.ts";
-import { truncateToWidth } from "../utils/truncate.ts";
-import { graphemeSegments, visibleWidth } from "../utils/width.ts";
+import { truncateToWidth, graphemeSegments, visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 
 const PASTE_START = "\x1b[200~";
 const PASTE_END = "\x1b[201~";

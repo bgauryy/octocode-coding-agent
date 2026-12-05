@@ -211,12 +211,13 @@ describe("terminal host frames", () => {
 			{ ...meta, settings: { ...settings, contextMenus: true } },
 			{ ...meta, settings: { ...settings, interaction: { ...settings.interaction, rightClickPaste: false } } },
 			{ type: "report", id: "btw-1", title: "Side question", markdown: "x", done: true },
-			{ type: "host.footer", branch: null, statuses: [], providerCount: 1, state: { cwd: "/w", usage: footerUsage } },
+			{ type: "host.footer", branch: null, statuses: [], providerCount: 1, state: { usage: footerUsage } },
+			{ type: "host.footer", branch: null, statuses: [], state: { cwd: "/w", usage: footerUsage } },
 			request({ method: "setStatus", statusKey: "k", statusText: "v" }),
 			request({ method: "busy", message: "Working", cancellable: true }),
 		];
 		for (const frame of refused) expect(parseTerminalHostFrame(frame), JSON.stringify(frame)).toBeUndefined();
-		const footer = { type: "host.footer", branch: null, statuses: [], state: { cwd: "/w", usage: footerUsage } };
+		const footer = { type: "host.footer", branch: null, statuses: [], state: { usage: footerUsage } };
 		expect(parseTerminalHostFrame(footer)).toBeDefined();
 	});
 

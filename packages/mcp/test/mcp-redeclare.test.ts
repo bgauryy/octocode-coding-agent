@@ -157,14 +157,14 @@ describe("a deferred tool after its first call", () => {
 		const block = await s.mcps();
 		const thin = s.declaration();
 		expect(block).toContain("\n- shout\n");
-		expect(thin.parameters).toMatchObject({ additionalProperties: true });
+		expect(s.h.tools.get(SHOUT)?.validationParameters).toBeDefined();
 
 		await s.called();
 		// The block of the prompt is the same text; only the declaration changed, to the server's own schema.
 		expect(await s.mcps()).toBe(block);
 		const full = s.declaration();
 		expect(full.parameters).toMatchObject({ required: ["text"] });
-		expect(full.parameters).not.toHaveProperty("additionalProperties", true);
+		expect(s.h.tools.get(SHOUT)?.validationParameters).toBeUndefined();
 		expect(full.description).toBe(thin.description);
 
 		// A later call changes nothing more: the definition is added once.
@@ -179,9 +179,7 @@ describe("a deferred tool after its first call", () => {
 		// The cached prefix: the request's tool list and instruction blocks are byte-identical.
 		expect(JSON.stringify(after.tools)).toBe(JSON.stringify(before.tools));
 		expect(JSON.stringify(after.system)).toBe(JSON.stringify(before.system));
-		expect(before.tools?.find((tool) => tool.name === SHOUT)?.input_schema).toMatchObject({
-			additionalProperties: true,
-		});
+		expect(before.tools?.find((tool) => tool.name === SHOUT)?.input_schema).toMatchObject({});
 		expect(additions(before)).toEqual([]);
 		const added = additions(after);
 		expect(added).toHaveLength(1);

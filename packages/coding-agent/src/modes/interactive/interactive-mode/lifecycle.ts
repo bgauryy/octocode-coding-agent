@@ -69,6 +69,8 @@ export const EXIT_PRESS_WINDOW_MS = 1000;
  * does not stop never holds the user in.
  */
 export function handleCtrlC(host: LifecycleHost): void {
+	// An open list or pending request closes first, as with Esc: the text stays and this is no exit press.
+	if (host.defaultEditor.dismissAutocomplete()) return;
 	const now = Date.now();
 	const state = host.uiStore.getState();
 	if (now - selectInterruptAt(state) < EXIT_PRESS_WINDOW_MS) {
@@ -77,11 +79,17 @@ export function handleCtrlC(host: LifecycleHost): void {
 		return;
 	}
 	const { session } = host;
+	let note = `${keyText("app.clear")} again to exit`;
 	// The Esc handler in force knows what is running (a compaction swaps in its own).
 	if (session.isStreaming || session.isBashRunning || session.isCompacting) host.defaultEditor.onEscape?.();
-	else host.clearEditor();
+	else {
+		// The draft goes to prompt history (`clearEditor`), so the note says how to get it back.
+		if (host.defaultEditor.getText().trim() !== "")
+			note = `cleared · ${keyText("tui.editor.cursorUp")} restores · ${note}`;
+		host.clearEditor();
+	}
 	state.noteInterrupt(now);
-	showPromptNote(`${keyText("app.clear")} again to exit`, EXIT_PRESS_WINDOW_MS);
+	showPromptNote(note, EXIT_PRESS_WINDOW_MS);
 }
 
 export function handleCtrlD(host: LifecycleHost): void {

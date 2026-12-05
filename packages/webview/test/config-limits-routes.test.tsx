@@ -41,6 +41,17 @@ describe("request limit", () => {
 		expect(await form.findByRole("status")).toHaveTextContent("Saved to global settings");
 	});
 
+	it("offers the machine-wide limit on a trusted workspace while retaining its settings context", async () => {
+		const workspace = { ...base, workspace: { repo: "octo", trusted: true } };
+		const save = vi.fn(async () => workspace);
+		render(<ConfigView repoId="r1" load={async () => workspace} save={save} />);
+		const form = within(await screen.findByRole("form", { name: "Change requestsPerMinute" }));
+		expect(form.queryByRole("combobox")).toBeNull();
+		expect(form.getByText("Global settings")).toBeInTheDocument();
+		await userEvent.click(form.getByRole("button", { name: "Clear" }));
+		expect(save).toHaveBeenCalledWith({ key: "requestsPerMinute", value: null, scope: "global", repoId: "r1" });
+	});
+
 	it("clears the value and has no editor when writes are not allowed", async () => {
 		const save = vi.fn(async (_command: ConfigSettingCommand): Promise<ConfigSnapshot> => base);
 		const view = render(<ConfigView load={async () => base} save={save} />);

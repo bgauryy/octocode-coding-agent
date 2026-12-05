@@ -31,7 +31,7 @@ afterEach(async (context) => {
 const lastResult = () => endpoint.requests.at(-1)?.toolResults.at(-1) ?? "";
 
 describe("the removed steps tool and timer through a real session", () => {
-	it("refuses a call to the removed steps tool in one sentence that names what replaces it, and the run goes on", async () => {
+	it("refuses a call to the removed steps tool with the unknown-tool reply, and the run goes on", async () => {
 		const box = sandbox(endpoint);
 		const run = box.start([
 			"-p",
@@ -41,9 +41,8 @@ describe("the removed steps tool and timer through a real session", () => {
 		expect(code, `${run.stdout()}\n${run.stderr()}`).toBe(0);
 		expect(endpoint.requests).toHaveLength(2);
 		expect(endpoint.requests[0].tools, "steps must not be declared").not.toContain("steps");
-		expect(lastResult()).toBe(
-			"Tool steps not found: it was removed. Keep the steps of an item in its plan (backlogPlan edit) and record progress with backlog note.",
-		);
+		expect(lastResult()).toBe("Tool steps not found");
+		expect(run.stdout()).toContain("went on without steps");
 	});
 
 	it("wakes the session when a timer fires and sends the note to the model", async () => {

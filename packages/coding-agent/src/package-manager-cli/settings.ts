@@ -2,6 +2,7 @@ import { cliStyle } from "../utils/cli-style.ts";
 import { SettingsManager } from "../core/settings-manager.ts";
 import { grantFolderWhenReady } from "../octocode/trust/grants.ts";
 import { resolveFolderTrust } from "../octocode/trust/resolve.ts";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 export function reportSettingsErrors(settingsManager: SettingsManager, context: string): void {
 	const errors = settingsManager.drainErrors();
@@ -48,9 +49,7 @@ export async function createCommandSettingsManager(options: {
 			await grantFolderWhenReady(options.cwd, "folder", { source: "flag", surface: "print" });
 			trusted = resolveFolderTrust(options.cwd).state === "trusted";
 		} catch (error) {
-			projectTrustWarnings.push(
-				`Could not record trust for ${options.cwd}: ${error instanceof Error ? error.message : String(error)}`,
-			);
+			projectTrustWarnings.push(`Could not record trust for ${options.cwd}: ${errorMessage(error)}`);
 		}
 	}
 	return {

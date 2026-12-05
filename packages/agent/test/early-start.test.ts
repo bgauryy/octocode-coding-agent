@@ -95,6 +95,7 @@ async function run(
 	log: string[],
 	earlyStart: EarlyToolStart | undefined,
 	config: Partial<AgentLoopConfig> = {},
+	beforeStreamEnd?: () => Promise<void>,
 ) {
 	let turn = 0;
 	const stream = agentLoop(
@@ -124,6 +125,7 @@ async function run(
 						mock.push({ type: "text_end", contentIndex: index, content: block.text, partial });
 					}
 				}
+				await beforeStreamEnd?.();
 				await sleep(15);
 				log.push("stream:end");
 				const final = message(blocks, stopReason);
@@ -147,12 +149,23 @@ const always: EarlyToolStart = { mayStart: () => true };
 describe("early tool starts while the assistant message streams", () => {
 	it("starts a settled shared call before the message ends, and keeps today's event order", async () => {
 		const log: string[] = [];
+		const started = Promise.withResolvers<void>();
+		const shared = tool("read", log);
+		const execute = shared.execute;
+		shared.execute = async (...args) => {
+			const result = await execute(...args);
+			if (args[1].value === "b") started.resolve();
+			return result;
+		};
 		const { events, results } = await run(
 			[call("a"), call("b"), { type: "text", text: "t" }],
 			"toolUse",
-			[tool("read", log)],
+			[shared],
 			log,
 			always,
+			{},
+			// Hold the model open until the settled calls start; native scheduling need not finish in a 15 ms pause.
+			() => started.promise,
 		);
 		expect(log.indexOf("start:a")).toBeLessThan(log.indexOf("stream:end"));
 		expect(log.indexOf("start:b")).toBeLessThan(log.indexOf("stream:end"));
@@ -191,6 +204,8 @@ describe("early tool starts while the assistant message streams", () => {
 	it("runs no call of a truncated message to completion, and fails every call with the output-limit error", async () => {
 		const log: string[] = [];
 		const discarded: string[] = [];
+		const preparing = Promise.withResolvers<void>();
+		const seen: string[] = [];
 		const { results } = await run(
 			[call("a"), call("b"), call("cut")],
 			"length",
@@ -198,15 +213,18 @@ describe("early tool starts while the assistant message streams", () => {
 			log,
 			{ mayStart: () => true, onDiscarded: (id) => discarded.push(id) },
 			{
-				beforeToolCall: async () => {
-					await sleep(40);
-					return undefined;
+				beforeToolCall: async ({ toolCall }, signal) => {
+					seen.push(toolCall.id);
+					preparing.resolve();
+					await new Promise<void>((resolve) => signal?.addEventListener("abort", () => resolve(), { once: true }));
 				},
 			},
+			() => preparing.promise,
 		);
 		expect(log.filter((line) => line.startsWith("end:"))).toEqual([]);
 		expect(log).not.toContain("start:cut");
-		expect(discarded).toEqual(["call-a", "call-b"]);
+		expect(seen).toEqual(["call-a"]);
+		expect(discarded).toEqual(seen);
 		expect(results.map((result) => result.toolCallId)).toEqual(["call-a", "call-b", "call-cut"]);
 		for (const result of results) {
 			expect(result.isError).toBe(true);

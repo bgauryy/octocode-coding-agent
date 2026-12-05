@@ -421,6 +421,69 @@ mod tests {
         assert_eq!(later.redraw, Redraw::In(crate::app::timing::RESIZE_BURST));
     }
 
+    fn key_event(code: KeyCode, modifiers: KeyModifiers, kind: KeyEventKind) -> Event {
+        Event::Key(KeyEvent::new_with_kind(code, modifiers, kind))
+    }
+
+    /// A held Ctrl+C, Esc or Ctrl+D (kitty repeat events) acts once: the autorepeat is not a deliberate second press,
+    /// so it never exits or opens the double-Esc picker.
+    #[test]
+    fn held_exit_and_escape_keys_act_once() {
+        let mut timing = InputTiming::default();
+        let mut store = Store::new();
+        store.session.meta.settings.double_escape_action = "tree".to_string();
+        let mut view = ViewState::new();
+        let now = Instant::now();
+        let mut feed = |event: Event, view: &mut ViewState, at: Duration| {
+            handle_event(event, view, &mut timing, &store, now + at).actions
+        };
+        let ctrl_c = |kind| key_event(KeyCode::Char('c'), KeyModifiers::CONTROL, kind);
+        let first = feed(ctrl_c(KeyEventKind::Press), &mut view, Duration::ZERO);
+        assert!(!first.contains(&Action::Quit));
+        let held = feed(
+            ctrl_c(KeyEventKind::Repeat),
+            &mut view,
+            Duration::from_millis(400),
+        );
+        assert!(!held.contains(&Action::Quit), "{held:?}");
+        // A real second press within the window still exits.
+        let second = feed(
+            ctrl_c(KeyEventKind::Press),
+            &mut view,
+            Duration::from_millis(500),
+        );
+        assert!(second.contains(&Action::Quit));
+
+        let mut view = ViewState::new();
+        let esc = |kind| key_event(KeyCode::Esc, KeyModifiers::NONE, kind);
+        feed(esc(KeyEventKind::Press), &mut view, Duration::from_secs(5));
+        let held = feed(
+            esc(KeyEventKind::Repeat),
+            &mut view,
+            Duration::from_millis(5_100),
+        );
+        assert!(
+            !held.contains(&Action::Overlay(crate::store::OverlayAction::Open(
+                crate::store::OverlayKind::TreePicker
+            ))),
+            "{held:?}"
+        );
+
+        let ctrl_d = |kind| key_event(KeyCode::Char('d'), KeyModifiers::CONTROL, kind);
+        let held = feed(
+            ctrl_d(KeyEventKind::Repeat),
+            &mut view,
+            Duration::from_secs(10),
+        );
+        assert!(!held.contains(&Action::Quit), "{held:?}");
+        let pressed = feed(
+            ctrl_d(KeyEventKind::Press),
+            &mut view,
+            Duration::from_secs(10),
+        );
+        assert!(pressed.contains(&Action::Quit));
+    }
+
     #[test]
     fn focus_loss_drops_hover_and_the_menu() {
         let mut timing = InputTiming::default();

@@ -251,6 +251,8 @@ export function normalizeApplicationMessage(value: unknown, id: string, assets: 
 						: "completed",
 	};
 	applyMessageFields(source, message);
+	// A failed attempt the session sent again is not the turn's outcome.
+	if (message.retried && message.status === "failed") message.status = "completed";
 	const serialized = JSON.stringify(message);
 	if (serialized.length > inlineMessageLimit(content, complete)) {
 		// The slim form keeps the small identity fields views place and label the message by (a tool result's
@@ -268,6 +270,7 @@ export function normalizeApplicationMessage(value: unknown, id: string, assets: 
 				? { errorMessage: message.errorMessage }
 				: {}),
 			...(message.errorKind ? { errorKind: message.errorKind } : {}),
+			...(message.retried ? { retried: true } : {}),
 			text: "[Full message available]",
 			content: [
 				{ id: `${id}:full`, type: "unsupported", providerType: "large-message", text: "Full message available" },

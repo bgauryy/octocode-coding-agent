@@ -33,6 +33,8 @@ export interface Prepared {
 	outcomes: Map<number, ProfileRequestOutcomes>;
 	/** Misses `core/cache-stats.ts` counts, keyed by the assistant entry's position. */
 	misses: Map<number, CacheMiss>;
+	/** The catalog the parse priced misses with; it also gives each model's minimum cacheable prompt. */
+	models?: ModelPriceSource;
 }
 
 /**
@@ -176,6 +178,7 @@ function emptyPrepared(models?: ModelPriceSource): Prepared {
 		previous: [],
 		outcomes: new Map(),
 		misses: new Map(),
+		models,
 	};
 	preparedCursors.set(prepared, {
 		latest: new Map(),
@@ -229,7 +232,7 @@ export function appendPrepared(base: Prepared, added: Entry[]): Prepared {
 		if (message && miss) misses.set(position, miss);
 	}
 
-	const next: Prepared = { entries, byId, requests, previous, misses, outcomes };
+	const next: Prepared = { entries, byId, requests, previous, misses, outcomes, models: cursor.models };
 	preparedCursors.set(next, { latest, filed, missStateAfter, models: cursor.models });
 	// Only the latest generation continues appending; earlier ones fall back to full prepare if ever branched.
 	preparedCursors.delete(base);

@@ -1,3 +1,4 @@
+import { contextKey, requestChains } from "./context-scope.ts";
 import { cacheForm, canonicalize, hashOf, textOf, type CapturedRequest, type Trace } from "./trace.ts";
 
 export interface PrefixBreak {
@@ -7,6 +8,9 @@ export interface PrefixBreak {
 	messageIndex: number;
 	reason: "tools-changed" | "message-rewritten" | "model-changed";
 }
+
+const servedTools = (request: CapturedRequest): unknown =>
+	(request.raw as { tools?: unknown } | undefined)?.tools ?? request.tools;
 
 /**
  * Cache precondition: each request of an agent starts with the previous request's messages, tools and model
@@ -19,10 +23,11 @@ export function prefixBreaks(
 	// Providers cache on exact bytes: compare unmasked text unless the caller opts out.
 	const canon = (v: unknown): string => canonicalize(v, { raw: opts.raw !== false });
 	const breaks: PrefixBreak[] = [];
-	const byAgent = new Map<string, CapturedRequest[]>();
-	for (const r of trace.requests) byAgent.set(r.agent, [...(byAgent.get(r.agent) ?? []), r]);
-	const compactedAgents = new Set(trace.of("compaction").map((e) => e.agent));
-	for (const [agent, reqs] of byAgent) {
+	const compacted = new Set(trace.of("compaction").map(contextKey));
+	const excused = new Set<string>();
+	for (const reqs of requestChains(trace)) {
+		const agent = reqs[0].agent;
+		const key = contextKey(reqs[0]);
 		for (let i = 1; i < reqs.length; i++) {
 			const prev = reqs[i - 1];
 			const cur = reqs[i];
@@ -30,23 +35,22 @@ export function prefixBreaks(
 				breaks.push({ agent, request: cur.index, messageIndex: 0, reason: "model-changed" });
 				continue;
 			}
-			if (canon(prev.tools) !== canon(cur.tools)) {
+			if (canon(prev.tools) !== canon(cur.tools) || canon(servedTools(prev)) !== canon(servedTools(cur))) {
 				breaks.push({ agent, request: cur.index, messageIndex: 0, reason: "tools-changed" });
 				continue;
 			}
 			const at = prev.messages.findIndex(
 				(m, k) => cur.messages[k] === undefined || canon(cacheForm(m)) !== canon(cacheForm(cur.messages[k])),
 			);
-			if (at !== -1) breaks.push({ agent, request: cur.index, messageIndex: at, reason: "message-rewritten" });
+			if (at === -1) continue;
+			if (opts.allowAfterCompaction && compacted.has(key) && !excused.has(key)) {
+				excused.add(key);
+				continue;
+			}
+			breaks.push({ agent, request: cur.index, messageIndex: at, reason: "message-rewritten" });
 		}
 	}
-	if (!opts.allowAfterCompaction) return breaks;
-	const seen = new Set<string>();
-	return breaks.filter((b) => {
-		if (!compactedAgents.has(b.agent) || seen.has(b.agent) || b.reason !== "message-rewritten") return true;
-		seen.add(b.agent);
-		return false;
-	});
+	return breaks;
 }
 
 export interface DuplicateBlock {
@@ -92,32 +96,36 @@ export interface CacheBreak {
 export interface CacheBreakOptions {
 	/** Prompts below this size are not cached by providers, so a cold read there is no break. Default 1024. */
 	minPromptTokens?: number;
-	/** Each compaction of an agent excuses one cold read of that agent (the earliest unexcused one). Default true. */
+	/** Each compaction excuses one cold read in its agent/span (the earliest unexcused one). Default true. */
 	allowAfterCompaction?: boolean;
 	agent?: string;
 }
 
 /**
- * Cold reads after warm-up, from the usage each request reports: per agent, every request after its first whose prompt
+ * Cold reads after warm-up, from the usage each request reports: per agent/span, every request after its first whose prompt
  * reaches `minPromptTokens` and reads no cached token. Requests and harness events carry no shared order, so as in
- * `prefixBreaks` a compaction is tied to its agent, not to a request: N compactions excuse that agent's first N breaks.
+ * `prefixBreaks` a compaction is tied to its agent/span, not to a request: N compactions excuse its first N breaks.
  */
 export function cacheBreaks(trace: Trace, opts: CacheBreakOptions = {}): CacheBreak[] {
 	const min = opts.minPromptTokens ?? 1024;
 	const excused = new Map<string, number>();
 	if (opts.allowAfterCompaction !== false)
-		for (const e of trace.of("compaction")) excused.set(e.agent, (excused.get(e.agent) ?? 0) + 1);
+		for (const e of trace.of("compaction")) {
+			const key = contextKey(e);
+			excused.set(key, (excused.get(key) ?? 0) + 1);
+		}
 	const seen = new Set<string>();
 	const breaks: CacheBreak[] = [];
 	for (const r of trace.requests) {
 		if (opts.agent !== undefined && r.agent !== opts.agent) continue;
-		const first = !seen.has(r.agent);
-		seen.add(r.agent);
+		const key = contextKey(r);
+		const first = !seen.has(key);
+		seen.add(key);
 		const u = r.usage;
 		if (first || !u || u.promptTokens < min || u.cachedTokens > 0) continue;
-		const left = excused.get(r.agent) ?? 0;
+		const left = excused.get(key) ?? 0;
 		if (left > 0) {
-			excused.set(r.agent, left - 1);
+			excused.set(key, left - 1);
 			continue;
 		}
 		breaks.push({ agent: r.agent, request: r.index, promptTokens: u.promptTokens, estimated: u.estimated });

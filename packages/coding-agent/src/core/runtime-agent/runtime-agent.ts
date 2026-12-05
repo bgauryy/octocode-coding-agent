@@ -56,6 +56,8 @@ export class RuntimeAgent extends Agent {
 			const run = new RunState(spec, prompts, context, config, this.streamFunction, signal, emit);
 			try {
 				await this.runtime.run(spec, portHandlers(run), signal);
+			} catch (error) {
+				throw run.listenerFailure?.error ?? error;
 			} finally {
 				// Input the host drained and the run never committed goes back into the queues.
 				restoreUnreadInput(run);

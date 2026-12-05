@@ -1,4 +1,4 @@
-import { autocompleteBoundaryRegex, autocompleteSeparatorRegex } from "../utils/chars.ts";
+import { autocompleteBoundaryRegex, autocompleteSeparatorRegex } from "@octocodeai/octocode-common/terminal-width";
 
 const PATH_DELIMITERS = new Set([" ", "\t", '"', "'", "="]);
 export const tokenStartRegex = new RegExp(`${autocompleteBoundaryRegex.source}$`, "u");

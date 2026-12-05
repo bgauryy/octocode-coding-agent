@@ -10,6 +10,7 @@ import type {
 	ConfigResult,
 	ConfigVerb,
 } from "./types.ts";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 export interface ConfigCatalog {
 	/** Every entry the adapters list, narrowed by `filter`, ordered by kind then id. */
@@ -84,9 +85,7 @@ export function createConfigCatalog(ctx: ConfigContext, adapters: readonly Confi
 						: "MCP servers checked: no change (applies now).",
 				];
 			} catch (error) {
-				return [
-					`The switches are saved, but the MCP reload failed (${error instanceof Error ? error.message : String(error)}); run /reload.`,
-				];
+				return [`The switches are saved, but the MCP reload failed (${errorMessage(error)}); run /reload.`];
 			}
 		},
 		async preview(op) {

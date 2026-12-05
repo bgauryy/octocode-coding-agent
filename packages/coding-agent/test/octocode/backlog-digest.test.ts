@@ -63,12 +63,17 @@ describe("backlog session-start digest", () => {
 			op: "add",
 			items: [{ ...READY, title: "Waiting urgent", state: "todo", priority: "p0", dependsOn: ["B1"] }],
 		});
+		for (let i = 0; i < 31; i++)
+			await t.backlog({
+				op: "add",
+				items: [{ ...READY, title: `Blocked ${i}`, state: "todo", priority: "p0", dependsOn: ["B1"] }],
+			});
 		await t.start("startup");
 		const content = (await t.prompt())?.message.content ?? "";
 		const top = content.slice(content.indexOf("Top open"));
 		expect(top.indexOf("Prerequisite")).toBeGreaterThan(-1);
-		expect(top.indexOf("Prerequisite")).toBeLessThan(top.indexOf("Waiting urgent"));
-		expect(top).toMatch(/Waiting urgent"[^;]*\(blocked\)/);
+		expect(top.indexOf("Prerequisite")).toBeLessThan(top.indexOf("Blocked"));
+		expect(top).toMatch(/Blocked \d+"[^;]*\(blocked\)/);
 		expect(top).not.toMatch(/Prerequisite"[^;]*\(blocked\)/);
 	});
 

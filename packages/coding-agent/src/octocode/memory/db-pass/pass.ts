@@ -7,7 +7,7 @@ import type { MemoryFileRef } from "../../permission/memory-files.ts";
 import type { MemoryStore } from "../store.ts";
 import { applyDbOps } from "./apply.ts";
 import { parseDbOps } from "./ops.ts";
-import { dbPassPrompt, isEmpty, select, shownOf } from "./select.ts";
+import { archiveUnused, dbPassPrompt, isEmpty, select, shownOf } from "./select.ts";
 
 /**
  * The consolidation pass over the notes database: due once a day per repository on the daily pass's lease, and on
@@ -72,10 +72,14 @@ export async function consolidateDatabase(
 		if (ctx.hasUI && trigger !== "review") notify(ctx.ui, text, failed ? "warning" : "info");
 	};
 	try {
-		const selection = select(store, now);
+		const archived = archiveUnused(store, now);
+		const selection = select(store);
 		if (isEmpty(selection)) {
 			finished = true;
-			return { ran: true, text: "Memory database: nothing to consolidate." };
+			if (archived.length === 0) return { ran: true, text: "Memory database: nothing to consolidate." };
+			const text = `Memory database: ${archived.join("; ")}.`;
+			record({ applied: archived }, text, false);
+			return { ran: true, text };
 		}
 		const reply = await askSmallModel(deps.api, ctx, deps.small, {
 			kind: "memory_db_consolidation",
@@ -87,8 +91,8 @@ export async function consolidateDatabase(
 		const failed = (error: string, spent: boolean): DbPassOutcome => {
 			// A reply that was paid for counts as the day's pass; a failed call is tried again at the next trigger.
 			finished = spent;
-			const text = `Memory database consolidation: ${error}; notes unchanged.`;
-			if (!deps.signal?.aborted) record({ error }, text, true);
+			const text = `Memory database consolidation: ${error}; ${archived.length > 0 ? `${archived.join("; ")}; other notes unchanged` : "notes unchanged"}.`;
+			if (!deps.signal?.aborted) record({ error, applied: archived }, text, true);
 			return { ran: true, error, text };
 		};
 		if ("error" in reply) return failed(`the model call failed (${reply.error})`, false);
@@ -101,6 +105,7 @@ export async function consolidateDatabase(
 		const result = applyDbOps(store, ops, now);
 		finished = true;
 		const parts = [
+			...archived,
 			...result.applied,
 			...(result.queued.length > 0
 				? [`${result.queued.length} change(s) to pinned or global notes queued for /memory review`]
@@ -109,7 +114,7 @@ export async function consolidateDatabase(
 		];
 		const text = parts.length > 0 ? `Memory database: ${parts.join("; ")}.` : "Memory database: no changes needed.";
 		record(
-			{ model: reply.model, applied: result.applied, queued: result.queued, skipped: result.skipped },
+			{ model: reply.model, applied: [...archived, ...result.applied], queued: result.queued, skipped: result.skipped },
 			text,
 			false,
 		);

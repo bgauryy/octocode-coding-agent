@@ -173,6 +173,35 @@ export function onlyAllowedReaders(parsed: ParsedShell | undefined): boolean {
 	return parsed.commands.every((command) => checked(command, functions, splitting));
 }
 
+/** A redirection whose file the line does not spell out (`> "$F"`, `>> $(x)`, `> *.log`): it may write anywhere. Duplications (`2>&1`) are not files. */
+const computedRedirect = (redirect: string): boolean => {
+	const target = /^\s*(?:\d+|&)?(?:>>?|>\||&>>?|<>)\s*(.*)$/.exec(redirect)?.[1];
+	return target !== undefined && !/^&\d*-?$/.test(target) && /[$`*?[]/.test(target);
+};
+
+/**
+ * Whether a line the reservation gate cannot read for its writes may still be judged by the paths it names: what it runs
+ * that no parse reads (a script, arithmetic on an unknown value, which the permission policy judges) cannot reach a
+ * reserved file without the line spelling it or a glob of it matching it, and every other command meets the write check.
+ * Not so when the parse marks a command opaque: a reader given a computed word that may become its writing option
+ * (`sort $X in` with `X='-o held'` names no path), unless it is an allowed reader on its own (`rg x $dir`); a setting
+ * that swaps the program run; or code or a program hidden from the parse (`bash -c "$X"`, `xargs rm`, `$X a b`). Nor
+ * when a redirection's file is computed or the line has no parse.
+ */
+export function pathScopable(parsed: ParsedShell | undefined | null): boolean {
+	if (!parsed || parsed.commands.length === 0) return false;
+	const functions = new Set(parsed.functions);
+	const splitting = splitsArguments(parsed.commands);
+	return parsed.commands.every(
+		(command) =>
+			// A redirection is judged below and by the write check, so the reader is judged without its own.
+			(command.opaque !== true ||
+				command.hiddenArithmetic === true ||
+				allowedReader({ ...command, redirects: [] }, functions, splitting)) &&
+			!command.redirects.some(computedRedirect),
+	);
+}
+
 /**
  * The synthetic hidden-arithmetic command stands for arithmetic on a variable whose value the line does not show: bash
  * evaluates that value, and a subscript in it runs a command (`n='a[$(cmd)]'; echo $((n))`). It is never a reader.

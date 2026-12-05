@@ -28,6 +28,9 @@ export function createRunOutcome(): RunOutcome {
 	return { status: "completed", usage: createUsageTotals() };
 }
 
+/** A recovery can name its failure before aborting the pending provider request. */
+const recoveryFailures = new WeakSet<RunOutcome>();
+
 /**
  * Folds one finished assistant message in: a later good message supersedes an earlier failure, as a retry does.
  * `failureText` names a provider failure for people (`SessionRetry.failureText`); without it the report shows the bare error.
@@ -39,11 +42,13 @@ export function recordRunMessage(
 ): void {
 	addUsageToTotals(outcome.usage, message.usage);
 	const { stopReason } = message;
+	const recoveryReason = stopReason === "aborted" && recoveryFailures.has(outcome) ? outcome.errorMessage : undefined;
+	if (stopReason !== "aborted") recoveryFailures.delete(outcome);
 	outcome.failureText = undefined;
 	if (stopReason === "error" || stopReason === "aborted") {
 		outcome.status = stopReason === "error" ? "failed" : "aborted";
 		outcome.stopReason = stopReason;
-		outcome.errorMessage = message.errorMessage;
+		outcome.errorMessage = recoveryReason ?? message.errorMessage;
 		if (stopReason === "error" && failureText) outcome.failureText = failureText(message);
 	} else if (stopReason === "length") {
 		outcome.status = "truncated";
@@ -60,6 +65,7 @@ export function recordRunMessage(
 export function recordRunFailure(outcome: RunOutcome, errorMessage: string): void {
 	// A cut-off response is still what the run produced; its failed recovery does not make it a provider failure.
 	if (outcome.status === "truncated") return;
+	recoveryFailures.add(outcome);
 	outcome.status = "failed";
 	outcome.stopReason ??= "error";
 	outcome.errorMessage = errorMessage;

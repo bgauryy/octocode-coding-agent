@@ -18,15 +18,20 @@ function changedFiles(team: Pick<Team, "editLog">, id: string, since: number, no
 /**
  * What a stopped run had done when it stopped, for its stop report: its last activity line and the files it changed
  * (`team/edits.ts`), so the parent can tell how far it got without opening its transcript. Empty when there is neither.
+ * `onlyChanges` (a run that failed): just the changed files, and nothing when it changed none.
  */
-export function stopFacts(details: RunDetails, team: Pick<Team, "editLog">): string {
-	const last = details.activity.at(-1);
+export function stopFacts(details: RunDetails, team: Pick<Team, "editLog">, onlyChanges = false): string {
+	const last = onlyChanges ? undefined : details.activity.at(-1);
 	const files = changedFiles(team, details.id, details.startedAt);
 	const shown = files.slice(0, FILES_SHOWN).join(", ");
 	const more = files.length > FILES_SHOWN ? ` and ${files.length - FILES_SHOWN} more` : "";
 	return [
 		last ? `Last activity: ${last}` : "",
-		files.length > 0 ? `Changed files (${files.length}): ${shown}${more}` : "Changed files: none recorded",
+		files.length > 0
+			? `Changed files (${files.length}): ${shown}${more}`
+			: onlyChanges
+				? ""
+				: "Changed files: none recorded",
 	]
 		.filter(Boolean)
 		.map((line) => `\n${line}`)

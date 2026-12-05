@@ -3,15 +3,13 @@ import { type Mutation, plan, write, harnessPath } from "../../octocode/harness-
 import type { HarnessScopeDocument } from "../../octocode/shared/harness-document.ts";
 import { applied, refused } from "../result.ts";
 import type { ConfigChange, ConfigContext, ConfigOp, ConfigPreview, ConfigRefused, ConfigResult } from "../types.ts";
+import { isRecord } from "@octocodeai/octocode-contracts/guards";
 
 /** Where in the document an id points: `agent:<id>` is `agents.<id>`, `harness-config:<section>.<key>` a tool set or default. */
 export type DocumentTarget = { kind: "agent"; id: string } | { kind: "field"; section: string; key: string };
 
-const isObject = (value: unknown): value is Record<string, unknown> =>
-	typeof value === "object" && value !== null && !Array.isArray(value);
-
 function leaves(value: unknown, prefix: string, out: Map<string, unknown>): void {
-	if (isObject(value))
+	if (isRecord(value))
 		for (const [key, inner] of Object.entries(value)) leaves(inner, prefix ? `${prefix}.${key}` : key, out);
 	else out.set(prefix, value);
 }
@@ -34,7 +32,7 @@ const pathOf = (target: DocumentTarget): string[] =>
 function assign(root: Record<string, unknown>, path: readonly string[], value: unknown): void {
 	let node = root;
 	for (const part of path.slice(0, -1)) {
-		if (!isObject(node[part])) node[part] = {};
+		if (!isRecord(node[part])) node[part] = {};
 		node = node[part] as Record<string, unknown>;
 	}
 	node[path[path.length - 1]] = value;
@@ -44,7 +42,7 @@ function remove(root: Record<string, unknown>, path: readonly string[]): void {
 	const chain: Record<string, unknown>[] = [root];
 	for (const part of path.slice(0, -1)) {
 		const next = chain[chain.length - 1][part];
-		if (!isObject(next)) return;
+		if (!isRecord(next)) return;
 		chain.push(next);
 	}
 	delete chain[chain.length - 1][path[path.length - 1]];

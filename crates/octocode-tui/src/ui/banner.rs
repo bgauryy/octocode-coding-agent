@@ -1248,6 +1248,7 @@ mod tests {
     fn decodes_the_startup_backlog_from_host_meta() {
         let meta: HostMeta = serde_json::from_value(serde_json::json!({
             "version": "1.3.0",
+            "cwd": "/w",
             "startup": { "reason": "startup", "hasMessages": false, "backlog": {
                 "items": { "backlog": 44, "todo": 6, "ongoing": 3, "done": 100 },
                 "epics": { "todo": 2, "done": 20 }, "closed": 7 } }

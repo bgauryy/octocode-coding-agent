@@ -51,7 +51,7 @@ describe("isolated subagents and /agents merge", () => {
 		expect(s.ctx.ui.notes.at(-1)!.type).toBe("error");
 
 		// Background isolated runs report the outcome in their message: child.txt is already merged, so nothing changed.
-		await s.run({ task: "edit in background", isolate: "worktree", background: true });
+		await s.run({ task: "named echo edit in background", isolate: "worktree", background: true });
 		await vi.waitFor(() => expect(s.sent.at(-1)?.message.content).toMatch(/reported done[\s\S]*changed no files/));
 		await expect(s.run({ task: "fail isolated", isolate: "worktree" })).rejects.toThrow(
 			/Subagent failed \(startup\): exited with code 3/,

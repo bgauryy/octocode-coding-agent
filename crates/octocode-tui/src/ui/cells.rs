@@ -8,7 +8,11 @@ pub mod assistant;
 pub mod bash;
 pub mod columns;
 pub mod diff;
+#[cfg(test)]
+mod inventory;
 pub mod notice;
+#[cfg(test)]
+mod probes;
 pub mod roles;
 pub mod summary;
 pub mod thinking;
@@ -125,6 +129,33 @@ impl CellLayout {
     pub fn push_region(&mut self, region: CellRegion) {
         self.regions.push(region);
     }
+}
+
+/// Whether the transcript puts a blank row between `prev` and `next`: always, except between two system rows
+/// (notices and the lines the host writes for the user), which stack as one block. The one owner of the rule for scroll math, drawing and the plain-text outputs.
+pub fn gap_after(prev: &Cell, next: &Cell) -> bool {
+    !(is_notice(prev) && is_notice(next))
+}
+
+/// Whether `cell` is a system row, the kind that stacks without blank rows between: a notice, or an activity row that
+/// is a line of text (a backlog change, a memory pass, a wake, a warning the host raised).
+pub fn is_notice(cell: &Cell) -> bool {
+    match &cell.body {
+        CellBody::Notice(_) => true,
+        CellBody::Activity(activity) => activity.is_system_line(),
+        _ => false,
+    }
+}
+
+/// [`gap_after`] for every cell of `cells`; the last has no next cell and keeps the default.
+pub fn gaps(cells: &[&Cell]) -> Vec<bool> {
+    (0..cells.len())
+        .map(|idx| {
+            cells
+                .get(idx + 1)
+                .is_none_or(|next| gap_after(cells[idx], next))
+        })
+        .collect()
 }
 
 /// A cell as the transcript draws it: [`layout`] without its leading `Spacer(1)` row. The transcript puts one blank row

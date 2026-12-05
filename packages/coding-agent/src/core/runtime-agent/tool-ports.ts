@@ -96,20 +96,21 @@ export async function toolPrepare(
 	context: PortCallContext<"tool.prepare">,
 ): Promise<Prepare> {
 	const early = request.early;
+	const signal = AbortSignal.any([run.signal, context.signal]);
 	const toolCall = findCall(run, request.toolCallId);
-	const earlier = early ? undefined : run.earlyBlocked.get(toolCall.id);
-	if (earlier) {
-		// The call ended in preparation while its message streamed: its hooks ran then and are not run again.
-		if (earlier.halt) run.halted = true;
-		run.outcomes.set(toolCall.id, { toolCall, result: fromHostResult(earlier.result!), isError: true });
-		return earlier;
-	}
 	const assistantMessage = messageFor(run, early);
 	if (!early && assistantMessage.stopReason === "length") {
 		// A message cut by the output limit may hold incomplete arguments: none of its calls is safe to run.
 		const result = createErrorToolResult(describeTruncatedToolCall(toolCall, assistantMessage));
 		run.outcomes.set(toolCall.id, { toolCall, result, isError: true });
 		return { run: "blocked", result: toHostResult(result, true) };
+	}
+	const earlier = early ? undefined : run.earlyBlocked.get(toolCall.id);
+	if (earlier) {
+		// A clean message keeps an early preparation's result. A truncated message always uses the limit error above.
+		if (earlier.halt) run.halted = true;
+		run.outcomes.set(toolCall.id, { toolCall, result: fromHostResult(earlier.result!), isError: true });
+		return earlier;
 	}
 	// An early call the runtime drops before its batch reaches it is reported discarded, once its hook may have seen it.
 	if (early) {
@@ -137,7 +138,14 @@ export async function toolPrepare(
 			return notEarly(toolCall);
 		}
 		try {
-			preparation = await prepareEarlyToolCall(run.context, assistantMessage, toolCall, run.config, run.signal);
+			const config = { ...run.config };
+			if (run.config.beforeToolCall) {
+				config.beforeToolCall = (...args) => {
+					run.earlyPolicySeen.add(toolCall.id);
+					return run.config.beforeToolCall!(...args);
+				};
+			}
+			preparation = await prepareEarlyToolCall(run.context, assistantMessage, toolCall, config, signal);
 		} finally {
 			settle("open");
 		}
@@ -148,7 +156,7 @@ export async function toolPrepare(
 		}
 		if (!preparation.sawBeforeToolCall) run.withdrawn.add(toolCall.id);
 	} else {
-		preparation = await prepareToolCall(run.context, assistantMessage, toolCall, run.config, run.signal);
+		preparation = await prepareToolCall(run.context, assistantMessage, toolCall, run.config, signal);
 	}
 	if (preparation.kind === "immediate") {
 		const blocked: Prepare = {
@@ -176,6 +184,7 @@ export async function toolPrepare(
 		input: preparation.args,
 		...(early ? { mayStartEarly: true } : {}),
 		...(preparation.tool.abortGraceMs === undefined ? {} : { abortGraceMs: preparation.tool.abortGraceMs }),
+		...(preparation.tool.launchesProcess === true ? { launchesProcess: true } : {}),
 	};
 }
 

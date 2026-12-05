@@ -66,6 +66,8 @@ export const TerminalExtensionClientFrameSchemas = [
 	frame("panel.key", { id: Type.String({ minLength: 1, maxLength: 128 }), data: Type.String({ maxLength: 64 }) }),
 	/** The cells the panel body has; the host renders at that width and answers with `panel.lines`. */
 	frame("panel.size", { id: Type.String({ minLength: 1, maxLength: 128 }), width: u16(1), height: u16(1) }),
+	/** The terminal's size in cells, on start and whenever it changes: the host renders component widgets at it. */
+	frame("terminal.size", { columns: u16(1), rows: u16(1) }),
 	/** A key press while `input.watch` is on. */
 	frame("input.key", { data: Type.String({ maxLength: 64 }) }),
 	/** The prompt text and the cursor (a UTF-16 index) after a change, while `editor.watch.change` is on. */

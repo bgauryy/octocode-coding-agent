@@ -61,6 +61,11 @@
 			"types": "./dist/daemon.d.ts",
 			"import": "./dist/daemon.js"
 		},
+		"./change-notice": {
+			"source": "./src/change-notice.ts",
+			"types": "./dist/change-notice.d.ts",
+			"import": "./dist/change-notice.js"
+		},
 		"./config": {
 			"source": "./src/config.ts",
 			"types": "./dist/config.d.ts",

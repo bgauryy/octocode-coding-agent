@@ -164,7 +164,7 @@ See [packages](packages.md), [skills](skills.md), [plugins](plugins.md) and [hoo
 | `terminal.surfaceFills` | boolean | `false` | Paint user messages and notice panels with a quiet tint blended into the terminal background instead of the theme's panel colors. |
 | `terminal.toolBands` | boolean | `false` | Tint each tool row with a quiet band blended from its state color into the terminal background. Themes that declare their own tool backgrounds keep them. |
 | `terminal.emojiMarks` | boolean | `false` | Use the emoji marks (🐚 🦀 🦈 beside notices, 🦑 in the terminal title) instead of the width-safe glyphs. Emoji width varies by terminal. |
-| `terminal.rustTuiExtras` | boolean | `false` | Rust terminal UI (OCTOCODE_TUI=rust): right-click menus, middle click, the horizontal wheel and sixel images (with OCTOCODE_IMAGE_PROTOCOL=sixel). The Node terminal UI has none of them. |
+| `terminal.rustTuiExtras` | boolean | `false` | Rust terminal UI: right-click menus, middle click, the horizontal wheel and sixel images (with OCTOCODE_IMAGE_PROTOCOL=sixel). The Node terminal UI has none of them. |
 | `terminal.hyperlinks` | `boolean \| "auto"` |  | OSC 8 hyperlinks: `true`, `false` or `auto`. `OCTOCODE_HYPERLINKS` overrides detection. |
 | `terminal.images` | `"kitty" \| "iterm2" \| "auto" \| false` |  | Inline image protocol: `"kitty"`, `"iterm2"`, `"auto"` or `false`. See [terminal images](configuration.md#terminal-images). |
 | `terminal.trueColor` | `boolean \| "auto"` |  | Truecolor output: `true`, `false` or `auto`. `OCTOCODE_TRUE_COLOR` overrides detection. |
@@ -292,6 +292,8 @@ See [packages](packages.md), [skills](skills.md), [plugins](plugins.md) and [hoo
 | `backlog.compactOnDone` | number | `0.5` | Floor on the share of the room before automatic compaction that the history (the context less the system prompt and tool declarations) must have reached before `backlog done` may compact the main session's context; it limits how often this runs, and a cost check limits losses: the compaction runs only when the requests the session still expects for its own open items repay the summary. The summary keeps the finished items in focus. `0` turns it off. Subagents never compact this way. |
 | `team` | object |  |  |
 | `team.autoBindPeerStore` | boolean | `true` | Register interactive Octocode sessions in an existing agents-communication database (`communication.sqlite`) with `vendorSession` set to this session's id so external peers recognise Octocode's leases without a manual bind. Off: read peer leases only and warn when unbound. |
+| `team.changeNotices` | boolean | `true` | Tell an agent, in one line at its next step, when a path it reserved or a path of an item it holds is changed by another agent, the user or another process, and fire the `PathChanged` hook. At most once per file a minute; its own edits never count. Off: nothing is watched. |
+| `team.relatedChangeNotices` | boolean | `true` | With `team.changeNotices`, also tell changes beside a held file (same folder) and in the files it imports or that import it, in one lower-priority line. Off: only held paths. |
 | `limits` | object |  | Bounds on context, repetition, requests and spend. Every key is optional and falls back to the built-in value for the model in use. |
 | `limits.compaction` | object |  |  |
 | `limits.compaction.trigger` | number |  | Context size at which automatic compaction starts: a share of the working window (0.1 to 1) or a token count (above 1). It can only compact earlier than the built-in point. |

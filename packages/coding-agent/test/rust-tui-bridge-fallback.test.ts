@@ -43,8 +43,47 @@ describe("the Rust terminal UI fallback", () => {
 		// No model is no reason: the client opens the provider page.
 		expect(rustTuiUnavailable({ platform: "darwin", binary: "/bin/x" })).toBeUndefined();
 		expect(rustTuiUnavailable({ platform: "linux", binary: "/bin/x" })).toBeUndefined();
-		expect(rustTuiUnavailable({ platform: "linux", binary: "/bin/x", tuiMode: "regular" })).toMatch(/regular/);
 	});
+
+	it("starts the Rust client in regular mode, drawing on the main screen (--inline), not the Node UI", async () => {
+		const env = await runtime();
+		const peer = createPeer();
+		cleanups.push(peer.close);
+		// The process ends when the client exits on its own: stop there instead.
+		const exit = vi.spyOn(process, "exit").mockImplementation(((code: number) => {
+			throw new Error(`process.exit(${code})`);
+		}) as never);
+		const started = runChosenRustTui(env.runtime, peer.binary, {}, { tuiMode: "regular" });
+		const client = await peer.connected;
+		cleanups.push(() => client.die("SIGKILL"));
+		client.send(helloFrame());
+		await client.wait((frame) => frame.type === "snapshot");
+		// The peer reports its arguments by the time the session is up.
+		expect(client.argv).toContain("--inline");
+		client.exit(0);
+		// The client ran the session and exited: the process ends, and the Node UI never starts.
+		await expect(started).rejects.toThrow("process.exit(0)");
+		expect(exit).toHaveBeenCalledWith(0);
+	}, 60_000);
+
+	it("keeps the full screen when the mode is fullscreen", async () => {
+		const env = await runtime();
+		const peer = createPeer();
+		cleanups.push(peer.close);
+		const outcome = runRustTuiMode(env.runtime, {
+			binary: peer.binary,
+			consoleLogFile: join(env.dir, "log"),
+			tuiMode: "fullscreen",
+		});
+		const client = await peer.connected;
+		cleanups.push(() => client.die("SIGKILL"));
+		client.send(helloFrame());
+		await client.wait((frame) => frame.type === "snapshot");
+		expect(client.argv).toContain("--ipc-fd");
+		expect(client.argv).not.toContain("--inline");
+		client.exit(0);
+		expect(await outcome).toMatchObject({ kind: "exited" });
+	}, 60_000);
 
 	it("does not fall back to the checkout's build when OCTOCODE_RUST_TUI_BIN names a missing file", async () => {
 		const env = await runtime();

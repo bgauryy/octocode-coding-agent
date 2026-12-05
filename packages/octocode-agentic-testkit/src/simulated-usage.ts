@@ -5,7 +5,7 @@ export const DEFAULT_CHARS_PER_TOKEN = 4;
 
 /**
  * Scripted usage: what a provider would count for a request the gateway answers itself, at `charsPerToken` over the
- * canonical request, with prompt-cache reads from the longest prefix an earlier request of the same agent and model
+ * canonical request, with prompt-cache reads from the longest prefix an earlier request of the same agent, span and model
  * shared. Marked `estimated`.
  */
 export function simulateUsage(
@@ -23,7 +23,14 @@ export function simulateUsage(
 	const total = toolsCanon.length + canon.reduce((n, c) => n + c.length, 0);
 	let best = 0;
 	for (const prev of trace.requests) {
-		if (prev === req || prev.index >= req.index || prev.agent !== req.agent || prev.model !== req.model) continue;
+		if (
+			prev === req ||
+			prev.index >= req.index ||
+			prev.agent !== req.agent ||
+			prev.span !== req.span ||
+			prev.model !== req.model
+		)
+			continue;
 		if (canonicalize((prev.raw as { tools?: unknown }).tools ?? [], raw) !== toolsCanon) continue;
 		let chars = 0;
 		for (let k = 0; k < prev.messages.length && k < canon.length; k++) {

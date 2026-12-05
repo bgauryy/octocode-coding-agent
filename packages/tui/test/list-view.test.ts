@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { ListView, type ListViewOptions } from "../src/components/list-view.ts";
 import type { TuiMouseEvent } from "../src/tui.ts";
 import { stripTerminalSequences } from "../src/utils.ts";
-import { visibleWidth } from "../src/utils/width.ts";
+import { visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 
 const plain = (text: string) => text;
 const theme = { cursor: plain, position: plain, empty: plain };

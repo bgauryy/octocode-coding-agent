@@ -3,18 +3,8 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { getPackageDir } from "../../config.ts";
 
-/** Wire protocols the runtime's model endpoint names; mirrors `ProviderWireApi` in `crates/octocode-core-contracts/src/messages.rs`. */
-export type ProviderWireApi =
-	| "openai-completions"
-	| "openai-responses"
-	| "anthropic-messages"
-	| "google-gemini"
-	| "google-generative-ai";
-
 /** The model endpoint of a run; mirrors `ModelEndpointConfig` in the contracts crate. */
 export interface RustModelEndpointConfig {
-	readonly api: ProviderWireApi;
-	readonly url: string;
 	readonly model: string;
 	readonly provider?: string;
 	readonly headers?: Readonly<Record<string, string>>;
@@ -33,34 +23,76 @@ export interface RustTokenUsage {
 	readonly totalTokens: number;
 }
 
-interface MutationInspection {
-	canonicalPath: string;
-	exists: boolean;
-	stale: boolean;
-	unread: boolean;
-	/** SHA-256 of the current bytes; absent when the file does not exist. */
-	currentSha256?: string;
+/** A change the file tool makes to one file. */
+export type FileMutationMode = "edit" | "write" | "delete";
+
+/** An inclusive, 1-based range of lines; `last` absent or `Infinity` when it ran to the end of the file. */
+export interface GuardLineRange {
+	readonly first: number;
+	readonly last?: number;
 }
 
-type FileMutationMode = "edit" | "write" | "delete";
+/** A digest and byte size the caller already knows. */
+export interface GuardKnownContent {
+	readonly sha256: string;
+	readonly size: number;
+}
 
-interface FileGuardHandle {
-	readonly cwd: string;
-	readonly readerName: string;
-	setReaderName(name: string): void;
-	recordRead(
-		path: string,
-		sha256?: string | null,
-		size?: number | null,
-		partial?: boolean | null,
-		fromLine?: number | null,
-		toLine?: number | null,
-	): void;
-	recordEdit(path: string, sha256?: string | null, size?: number | null, lineDelta?: number | null): void;
-	forget(path: string): void;
-	markDroppedFromContext(path: string): void;
-	/** Throws with the refusal text when the mutation is not allowed. */
-	inspectMutation(path: string, mode: FileMutationMode, display?: string | null): MutationInspection;
+/** The reader the guard's refusals name: `bash`, or an MCP server's reader tool. */
+interface GuardReader {
+	readonly name: string;
+	readonly mcp: boolean;
+}
+
+/** What the guard found by stat alone; mirrors `Inspection` in `octocode-core-policy` `file_guard.rs`. */
+export interface GuardInspection {
+	readonly refusal?: string;
+	/** The file's stat now; absent when it does not exist. */
+	readonly current?: {
+		readonly mtimeMs: number;
+		readonly ctimeMs: number;
+		readonly size: number;
+		readonly ino: number;
+		readonly mode: number;
+	};
+	/** The digest the file's bytes must still have, if known. */
+	readonly expected?: string;
+	/** A write only: the lines the reads showed, when they did not show the whole file. */
+	readonly lines?: readonly GuardLineRange[];
+	/** An edit only: the file changed since the read, so each oldText is checked against its content. */
+	readonly stale?: true;
+	/** An edit only, with `stale`: the file was never read. */
+	readonly unread?: true;
+	/** Who last changed the file, as a sentence with a leading space. */
+	readonly by?: string;
+}
+
+/** One agent session's file guard (`crates/octocode-core-napi/src/file_guard.rs`). */
+export interface FileGuardHandle {
+	setReader(reader: GuardReader): void;
+	record(file: string, known?: GuardKnownContent, partial?: boolean, lines?: GuardLineRange): void;
+	/** After the file tool's own edit; `before` and `after` link it into the line map anchored edits follow. */
+	edited(file: string, known?: GuardKnownContent, lineDelta?: number, before?: Buffer, after?: string): void;
+	stale(file: string): void;
+	forget(file: string): void;
+	restore(inContext: { file: string; at: number; partial?: boolean; lines?: readonly GuardLineRange[] }[]): void;
+	wholeReadDigest(file: string): string | null | undefined;
+	ownLine(file: string, digest: string, line: number): number | null | undefined;
+	/** `reserved`: another agent's reservation refusal, which wins; `modifiedBy` is asked only when the file moved. */
+	inspect(
+		file: string,
+		mode: FileMutationMode,
+		display: string,
+		reserved?: string,
+		modifiedBy?: () => string | undefined,
+	): GuardInspection;
+	check(
+		file: string,
+		mode: FileMutationMode,
+		display: string,
+		reserved?: string,
+		modifiedBy?: () => string | undefined,
+	): string | null | undefined;
 }
 
 interface AgentPresence {
@@ -96,6 +128,10 @@ export interface NapiPoolHandle {
 	readonly runningRuns: number;
 	/** The shell commands the runtime's own tools may run at once, across all runs. */
 	readonly shellConcurrency: number;
+	/** Children that may wait for a permit beyond those running; the next one settles `overloaded`. */
+	readonly maxPending: number;
+	/** Children admitted and not settled, running or pending; the main session's run is not counted. */
+	readonly admittedChildren: number;
 	/** `StartRunRequest` as a JSON string. */
 	startRun(runJson: string): void;
 	cancelRun(runId: string, userStop?: boolean | null): void;
@@ -175,6 +211,8 @@ export interface RustCoreNapiAddon {
 	NapiSessionCodec: new () => NapiSessionCodec;
 	/** Replaces the credential values session lines are redacted of. */
 	setSessionSecretValues(values: string[]): void;
+	/** An entry (JSON text) with credentials removed by the rules the session writer applies. */
+	redactSessionEntry(entry: string): string;
 	appendSessionText(path: string, text: string, mode: AppendMode): AppendResult;
 	/** Creates a file that must not exist yet with `text` as its content (owner-readable only), synced. */
 	createSessionFile(path: string, text: string): AppendResult;
@@ -185,9 +223,47 @@ export interface RustCoreNapiAddon {
 	sessionSyncRecovered(path: string): void;
 	/** Syncs every session file with appends not yet synced, on the calling thread. */
 	syncPendingSessions(): void;
-	FileGuardHandle: new (cwd: string) => FileGuardHandle;
+	FileGuardHandle: new () => FileGuardHandle;
+	/** The content check of bytes read for a change (`data`, digest `checked`) against the guard's inspection. */
+	fileJudgeChange(
+		display: string,
+		mode: FileMutationMode,
+		inspection: GuardInspection,
+		reader: GuardReader,
+		data?: Buffer,
+		checked?: string | null,
+	): { changed: boolean; refusal?: string | null };
+	/** Why an edit's anchors no longer fit `content`; nothing when each still matches. */
+	fileLostAnchor(
+		display: string,
+		edits: readonly { oldText: string; replaceAll?: boolean }[],
+		content: string,
+		reader: GuardReader,
+		by?: string,
+		unread?: boolean,
+	): string | null | undefined;
+	fileStaleRefusal(display: string, reader: GuardReader, by?: string): string;
+	/** The edit engine (`crates/octocode-core-napi/src/edit_engine.rs`): the edits applied, or the refusal in `error`. */
+	fileApplyEdits(
+		content: string,
+		edits: readonly { oldText: string; newText: string; replaceAll?: boolean }[],
+		path: string,
+	): {
+		newContent?: string | null;
+		replacements?: { editIndex: number; matchIndex: number; matchLength: number; newText: string }[] | null;
+		error?: string | null;
+	};
+	fileApplyToOriginal(
+		original: string,
+		replacements: readonly { editIndex: number; matchIndex: number; matchLength: number; newText: string }[],
+	): string;
+	fileFindAllOccurrences(content: string, oldText: string): number[];
 	SqliteMuxHandle: new (path?: string | null) => SqliteMuxHandle;
-	NapiPoolHandle: new (maxConcurrency?: number | null, shellConcurrency?: number | null) => NapiPoolHandle;
+	NapiPoolHandle: new (
+		maxConcurrency?: number | null,
+		shellConcurrency?: number | null,
+		maxPending?: number | null,
+	) => NapiPoolHandle;
 	listWorkspaceFiles(root: string, maxEntries?: number | null): Promise<string[]>;
 	scanSessionFiles(dir: string, sinceMs?: number | null, limit?: number | null): Promise<FileEntry[]>;
 	searchFilesLiteral(root: string, needle: string, maxHits?: number | null): Promise<SearchHit[]>;
@@ -199,6 +275,8 @@ export interface RustCoreNapiAddon {
 	modelPlan(kind: string, factsJson: string): string;
 	/** One permission decision: a `GateQuestion` as JSON in, a `GateAnswer` as JSON out. Pure; throws on a question that does not fit. */
 	gateDecide(questionJson: string): string;
+	/** The change-notice rule: `ChangeNoticeFacts` JSON in, `ChangeNoticePlan` JSON out. Pure; throws on facts that do not fit. */
+	changeNoticePlan(factsJson: string): string;
 	parseSessionJsonl(content: string): string[];
 	countSessionEntries(content: string): number;
 }

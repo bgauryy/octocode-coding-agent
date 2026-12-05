@@ -6,7 +6,7 @@
 
 import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { isRecord } from "@octocodeai/octocode-contracts/guards";
+import { errorMessage, isRecord } from "@octocodeai/octocode-contracts/guards";
 import { ACP_MCP_MANIFEST_ENV, ACP_WORKER_ENV, envFlag } from "@octocodeai/octocode-common/env";
 import { mcpNamespace } from "@octocodeai/octocode-common/mcp-names";
 import type { McpFeatureApi } from "./host/types.ts";
@@ -131,7 +131,7 @@ export function registerAcpClientMcpServers(api: McpFeatureApi, env: NodeJS.Proc
 		for (const [name, config] of configs) api.mcpServers.register(name, config);
 		api.bus.on("session_start", () => report({ ready: true }));
 	} catch (error) {
-		const message = error instanceof Error ? error.message : String(error);
+		const message = errorMessage(error);
 		process.stderr.write(`ACP client MCP servers unavailable: ${message}\n`);
 		try {
 			report({ error: message });

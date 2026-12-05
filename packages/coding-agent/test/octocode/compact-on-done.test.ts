@@ -11,7 +11,8 @@ import { registerBacklog } from "../../src/octocode/backlog/index.ts";
 import { BACKLOG_DONE_CHANNEL, type BacklogDone } from "../../src/octocode/shared/agent-chain.ts";
 import { CompactRequests, registerCompactTool, COMPACT_TOOL } from "../../src/octocode/native/tools/compact/tool.ts";
 import { registerCompactOnDone } from "../../src/octocode/compaction/on-done.ts";
-import { ThrashBreaker, THRASH_STREAK } from "../../src/octocode/compaction/pacing.ts";
+import { CompactionPacing } from "../../src/octocode/compaction/pacing-state.ts";
+import { compacted, THRASH_STREAK, tripped } from "./compaction-pacing-helpers.ts";
 import { registerCompaction } from "../../src/octocode/compaction/register.ts";
 import { RESTORED_FILES_TYPE } from "../../src/octocode/files/reads.ts";
 import { Subcommands } from "../../src/octocode/shared/commands.ts";
@@ -297,7 +298,7 @@ describe("the gain gate", () => {
 		const fake = fakeHost({});
 		const bus = channels();
 		(fake.api as { channels: unknown }).channels = bus;
-		const requests = new CompactRequests(new ThrashBreaker());
+		const requests = new CompactRequests(new CompactionPacing());
 		const onDone = registerCompactOnDone(fake.api, requests, false, () => false);
 		const ctx = host().ctx;
 		bus.emit(BACKLOG_DONE_CHANNEL, DONE);
@@ -324,32 +325,32 @@ describe("the gain gate", () => {
 
 describe("the refill breaker", () => {
 	it("does not count compactions at finished items as refills", () => {
-		const breaker = new ThrashBreaker();
+		const breaker = new CompactionPacing();
 		for (let n = 0; n < THRASH_STREAK + 2; n++) {
-			breaker.compacted(false, true);
+			compacted(breaker, false, true);
 			breaker.turnEnded();
 		}
-		expect(breaker.tripped()).toBe(false);
+		expect(tripped(breaker)).toBe(false);
 		// The same quick compactions as thresholds would have tripped it.
-		const refilled = new ThrashBreaker();
+		const refilled = new CompactionPacing();
 		for (let n = 0; n < THRASH_STREAK + 1; n++) {
-			refilled.compacted(false);
+			compacted(refilled);
 			refilled.turnEnded();
 		}
-		expect(refilled.tripped()).toBe(true);
+		expect(tripped(refilled)).toBe(true);
 	});
 
 	it("keeps a streak of real refills while an item compaction restarts the cooldown", () => {
-		const breaker = new ThrashBreaker();
-		breaker.compacted(false);
+		const breaker = new CompactionPacing();
+		compacted(breaker);
 		breaker.turnEnded();
-		breaker.compacted(false);
+		compacted(breaker);
 		breaker.turnEnded();
-		breaker.compacted(false, true);
+		compacted(breaker, false, true);
 		expect(breaker.turnsSinceCompaction).toBe(0);
 		breaker.turnEnded();
-		breaker.compacted(false);
-		expect(breaker.tripped()).toBe(false);
+		compacted(breaker);
+		expect(tripped(breaker)).toBe(false);
 	});
 });
 

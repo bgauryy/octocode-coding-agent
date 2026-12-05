@@ -72,6 +72,11 @@ fn resolve(base: &Path, rel: &Path) -> PathBuf {
     out
 }
 
+/// `path.join(dir, rel)` for an absolute `dir`: joined, with `.`, `..` and repeated separators collapsed.
+pub(crate) fn join(dir: &Path, rel: &str) -> PathBuf {
+    resolve(dir, Path::new(rel))
+}
+
 fn dirname(path: &Path) -> PathBuf {
     path.parent().unwrap_or(path).to_path_buf()
 }
@@ -193,7 +198,7 @@ pub fn held_path(workspace: &str, raw: &str) -> PathBuf {
 
 /// Where the symlink `path` points, as written in the link, or `None` when it is not a symlink.
 fn link_target(path: &Path) -> Option<PathBuf> {
-    let meta = fs::symlink_metadata(path).ok()?;
+    let meta = look::symlink_metadata(path).ok()?;
     meta.file_type()
         .is_symlink()
         .then(|| fs::read_link(path).ok())
@@ -268,8 +273,9 @@ fn canonical_hops(file: &Path, hops: u32) -> PathBuf {
     };
     let mut rest: Vec<OsString> = Vec::new();
     let mut dir = absolute.clone();
+    let mut skipped = false;
     loop {
-        if let Ok(real) = fs::canonicalize(&dir) {
+        if let Ok(real) = look::canonicalize(&dir) {
             return rest.iter().rev().fold(real, |mut out, part| {
                 out.push(part);
                 out
@@ -286,6 +292,17 @@ fn canonical_hops(file: &Path, hops: u32) -> PathBuf {
             let next = followed(&target, &dirname(&dir), &tail);
             return canonical_hops(Path::new(&next), hops - 1);
         }
+        if !skipped {
+            skipped = true;
+            if let Some(present) = deepest_present_ancestor(&dir) {
+                // Everything below the first missing component is missing too: one failed look-up, not one per level.
+                while dir != present {
+                    rest.push(dir.file_name().map(OsString::from).unwrap_or_default());
+                    dir = dirname(&dir);
+                }
+                continue;
+            }
+        }
         let parent = dirname(&dir);
         if parent == dir {
             return absolute;
@@ -293,6 +310,56 @@ fn canonical_hops(file: &Path, hops: u32) -> PathBuf {
         rest.push(dir.file_name().map(OsString::from).unwrap_or_default());
         dir = parent;
     }
+}
+
+/// The look-ups on the disk, counted in tests: each is a system call per path component, slow on an automounted volume.
+mod look {
+    use std::fs;
+    use std::io;
+    use std::path::{Path, PathBuf};
+
+    #[cfg(test)]
+    thread_local!(pub(super) static COUNT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
+
+    pub(super) fn canonicalize(path: &Path) -> io::Result<PathBuf> {
+        #[cfg(test)]
+        COUNT.with(|count| count.set(count.get() + 1));
+        fs::canonicalize(path)
+    }
+
+    pub(super) fn symlink_metadata(path: &Path) -> io::Result<fs::Metadata> {
+        #[cfg(test)]
+        COUNT.with(|count| count.set(count.get() + 1));
+        fs::symlink_metadata(path)
+    }
+}
+
+/// The longest ancestor of `dir` (`dir` itself excluded) that a `lstat` finds, when `dir` is missing and the missing
+/// part starts below it: a binary search, since once a prefix is missing every longer one is. A look-up that fails for
+/// another reason than "not found" (a link loop, no permission) gives `None`, and the caller walks up level by level.
+/// On a volume where a missing folder is slow to report (an automounted `/home`), this is one miss, not one per level.
+fn deepest_present_ancestor(dir: &Path) -> Option<PathBuf> {
+    let mut chain: Vec<&Path> = dir.ancestors().collect();
+    chain.reverse();
+    // chain[0] is the root (or a drive); chain[last] is `dir`, which the caller found missing.
+    let (mut present, mut missing) = (0, chain.len() - 1);
+    if missing <= 1 {
+        return None;
+    }
+    // A link that dangles is found by `lstat` though it resolves to nothing: the level-by-level walk follows it.
+    match look::symlink_metadata(dir) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        _ => return None,
+    }
+    while missing - present > 1 {
+        let mid = present + (missing - present) / 2;
+        match look::symlink_metadata(chain[mid]) {
+            Ok(_) => present = mid,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => missing = mid,
+            Err(_) => return None,
+        }
+    }
+    Some(chain[present].to_path_buf())
 }
 
 /// Whether `file` is `dir` or under it, both resolved lexically (no symlink is followed here): `isWithin` in
@@ -312,6 +379,43 @@ mod tests {
 
     fn real(dir: &tempfile::TempDir) -> PathBuf {
         fs::canonicalize(dir.path()).unwrap()
+    }
+
+    fn lookups(file: &Path) -> (PathBuf, u32) {
+        look::COUNT.with(|count| count.set(0));
+        let real = canonical_path(file);
+        (real, look::COUNT.with(std::cell::Cell::get))
+    }
+
+    #[test]
+    fn a_missing_tail_costs_a_few_look_ups_not_two_per_level() {
+        let dir = tempdir().unwrap();
+        let root = real(&dir);
+        let deep = root.join("a/b/c/d/e/f/g/h/x.txt");
+        let (resolved, count) = lookups(&deep);
+        assert_eq!(resolved, deep);
+        assert!(
+            count <= 8,
+            "{count} look-ups for a path 8 levels below a folder that exists"
+        );
+    }
+
+    #[test]
+    fn a_dangling_link_among_missing_levels_is_still_followed() {
+        let dir = tempdir().unwrap();
+        let root = real(&dir);
+        fs::create_dir_all(root.join("out")).unwrap();
+        symlink(root.join("out/new"), root.join("dangling")).unwrap();
+        assert_eq!(canonical_path(&root.join("dangling")), root.join("out/new"));
+        assert_eq!(
+            canonical_path(&root.join("dangling/more/x")),
+            root.join("out/new/more/x")
+        );
+        symlink(root.join("out/gone/deeper"), root.join("far")).unwrap();
+        assert_eq!(
+            canonical_path(&root.join("far/x")),
+            root.join("out/gone/deeper/x")
+        );
     }
 
     #[test]

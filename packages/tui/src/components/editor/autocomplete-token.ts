@@ -1,6 +1,6 @@
-import { animationClock } from "../../tokens/clock.ts";
+import { animationClock } from "@octocodeai/octocode-common/terminal-colors";
 import type { AutocompleteItem } from "../../autocomplete/types.ts";
-import { isWhitespaceChar } from "../../utils/chars.ts";
+import { isWhitespaceChar } from "@octocodeai/octocode-common/terminal-width";
 import { DEFAULT_AUTOCOMPLETE_TRIGGER_CHARACTERS, type TokenPattern } from "./autocomplete-patterns.ts";
 import type { SelectListOptions } from "../select-list.ts";
 import type { EditorState } from "./types.ts";

@@ -23,10 +23,12 @@ const SYSTEM_NOTICE = "[src system:";
 export type Step =
 	| { text: string }
 	/** `promptTokens` is the prompt size the reply reports, so a test can show a full context without filling one. */
-	| { tool: string; args?: Record<string, unknown>; promptTokens?: number }
+	| { tool: string; args?: Record<string, unknown>; promptTokens?: number; afterMessage?: string }
 	/** Never answers, so a test can hold a process inside a request. */
 	| { hang: true };
 
+/** Ends the current turn until a real incoming report makes an afterMessage step ready; it does not consume that step. */
+export const WAITING_FOR_SCRIPT_MESSAGE = "Waiting for the scripted child report.";
 const SUMMARY_TEXT = "scripted summary";
 /** What the endpoint answers once the conversation holds its summary: the turn that resumes from a compaction. */
 export const RESUMED_TEXT = "resumed from the summary";
@@ -95,7 +97,12 @@ export async function startEndpoint(): Promise<Endpoint> {
 				steps = JSON.parse(Buffer.from(source, "base64").toString()) as Step[];
 				break;
 			}
-			const step = index < 0 ? 0 : messages.slice(index + 1).filter((message) => message.role === "assistant").length;
+			const step =
+				index < 0
+					? 0
+					: messages
+							.slice(index + 1)
+							.filter((message) => message.role === "assistant" && text(message) !== WAITING_FOR_SCRIPT_MESSAGE).length;
 			requests.push({
 				at: Date.now(),
 				script: source,
@@ -123,7 +130,13 @@ export async function startEndpoint(): Promise<Endpoint> {
 			});
 			const results = messages.filter((message) => message.role === "tool").map(text);
 			const child =
-				results.join("\n").match(/(?:Subagent|Started|Queued) (\S+) (?:finished|reported|failed|\()/)?.[1] ?? "none";
+				results.join("\n").match(/(?:Subagent|Started|Queued) (\S+) (?:finished|reported|failed|\()/)?.[1] ??
+				results
+					.join("\n")
+					.match(
+						/^(\S+) \([^\n)]+\) (?:is still running after \d+s|asked a question), so it continues in the background;/m,
+					)?.[1] ??
+				"none";
 			// A compaction summary is the session's own request, and the turn after one has lost count of the script's steps.
 			const lastUser = text(messages.findLast((message) => message.role === "user") ?? {});
 			const summarized = messages.some((message) => text(message).includes(SUMMARY_TEXT));
@@ -133,7 +146,13 @@ export async function startEndpoint(): Promise<Endpoint> {
 					: summarized
 						? { text: RESUMED_TEXT }
 						: steps[Math.min(step, steps.length - 1)];
-			const current = JSON.parse(JSON.stringify(scripted).replaceAll("{{CHILD}}", child)) as Step;
+			const ready =
+				!("afterMessage" in scripted) ||
+				!scripted.afterMessage ||
+				messages.some((message) => text(message).includes(scripted.afterMessage!));
+			const current = ready
+				? (JSON.parse(JSON.stringify(scripted).replaceAll("{{CHILD}}", child)) as Step)
+				: { text: WAITING_FOR_SCRIPT_MESSAGE };
 			response.writeHead(200, { "content-type": "text/event-stream" });
 			if ("hang" in current) return;
 			const promptTokens = ("promptTokens" in current && current.promptTokens) || 100;

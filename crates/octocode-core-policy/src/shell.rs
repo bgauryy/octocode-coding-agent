@@ -32,7 +32,8 @@ mod writers;
 pub(crate) use environment::with_environment;
 pub(crate) use git_state::{discards_work, git_state_mutation, is_worktree_add};
 pub(crate) use isolated::{Isolation, ShellRefusal};
-pub(crate) use modes::{Refusal as ShellRefusalKind, shell_mode};
+pub(crate) use modes::{Refusal as ShellRefusalKind, encoded_powershell, shell_mode};
+pub(crate) use mutation::home_spelling;
 pub(crate) use readers::read_only_command;
 pub(crate) use role::{RoleShellRefusal, bash_refusal, role_shell_refusal};
 
@@ -68,19 +69,15 @@ fn until_command(input: &Value) -> Option<&str> {
 pub(crate) fn plan_native_read(tool_name: &str, input: &Value) -> bool {
     let lists = &tables::LISTS.plan_mode;
     let op = input.get("op");
-    let reading = |ops: &[&str]| {
+    let reads = |ops: &[String]| {
         op.and_then(Value::as_str)
-            .is_some_and(|op| ops.contains(&op))
+            .is_some_and(|op| ops.iter().any(|read| read == op))
     };
     match tool_name {
-        "archive" => op.is_none() || reading(&["list", "search", "get"]),
-        "memory" => reading(&["list", "search", "get"]),
+        // An `archive` call without an operation lists.
+        "archive" => op.is_none() || lists.read_ops.get(tool_name).is_some_and(|ops| reads(ops)),
         name => {
-            lists.reads.contains(name)
-                || lists.backlog_reads.get(name).is_some_and(|ops| {
-                    op.and_then(Value::as_str)
-                        .is_some_and(|op| ops.iter().any(|read| read == op))
-                })
+            lists.reads.contains(name) || lists.read_ops.get(name).is_some_and(|ops| reads(ops))
         }
     }
 }

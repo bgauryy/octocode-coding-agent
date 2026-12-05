@@ -112,6 +112,12 @@ pub struct GlyphSet {
     pub spinner: &'static [&'static str],
     pub tone_problem: &'static str,
     pub title: &'static str,
+    /// The search field's mark (`⌕`).
+    pub search: &'static str,
+    /// The text caret drawn at the end of a typed query (`▏`).
+    pub caret: &'static str,
+    /// Joins the ends of a range: `1–5/20`.
+    pub range_dash: &'static str,
 }
 
 impl GlyphSet {
@@ -141,6 +147,9 @@ impl GlyphSet {
             spinner: &SPINNER,
             tone_problem: "◆",
             title: "◈",
+            search: "⌕",
+            caret: "▏",
+            range_dash: "–",
         }
     }
 
@@ -170,6 +179,9 @@ impl GlyphSet {
             spinner: &SPINNER_ASCII,
             tone_problem: "!",
             title: "*",
+            search: "?",
+            caret: "|",
+            range_dash: "-",
         }
     }
 
@@ -214,7 +226,8 @@ const ASCII: u8 = 2;
 static CHARSET: AtomicU8 = AtomicU8::new(UNSET);
 
 /// The active mark set. Like `design.ts`, it is decided once per process from the terminal's locale
-/// (`LC_ALL`, `LC_CTYPE`, `LANG`), which the client inherits from the host; `set_ascii` overrides it.
+/// (`LC_ALL`, `LC_CTYPE`, `LANG`), which the client inherits from the host. Under `cfg(test)` it is always the Unicode set; a test that needs the ASCII
+/// marks passes `GlyphSet::ascii()` to the function under test.
 pub fn set() -> &'static GlyphSet {
     static UNICODE_SET: GlyphSet = GlyphSet::unicode();
     static ASCII_SET: GlyphSet = GlyphSet::ascii();

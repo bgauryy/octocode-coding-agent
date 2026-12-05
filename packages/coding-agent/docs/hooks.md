@@ -191,6 +191,7 @@ Every event in the catalog ([hook-events](hook-events.md) lists which profile ac
 | `TaskCreated`, `TaskCompleted`, `BacklogChange` | Change kind (`TaskCreated`: none)                                              | [Backlog fields](#backlog-events-in-the-octocode-profile)                                                                     | `TaskCompleted` blocks the write; the others observe                                                                                                                   |
 | `MonitorAlert`                                  | Rule id                                                                        | [Monitor fields](#monitor-alerts-in-the-octocode-profile)                                                                     | None                                                                                                                                                                   |
 | `AgentQueued`, `AgentOn`, `AgentOff`            | Role; role; end reason                                                         | [Presence fields](#agent-presence-in-the-octocode-profile)                                                                    | None                                                                                                                                                                   |
+| `PathChanged`                                   | `path`                                                                         | [Path change fields](#path-changes-in-the-octocode-profile)                                                                   | None; runs in the background                                                                                                                                           |
 
 ### Message hooks
 
@@ -227,7 +228,7 @@ A Claude handler's `if` holds one permission rule, written as in [Claude permiss
 | `rm -rf x`, `cd build && rm -rf x` (each subcommand is checked) | Runs                                                                                                            |
 | `ls`, `echo rm`                                                 | Skipped                                                                                                         |
 | A command the rule cannot judge, such as `echo $(rm -rf /)`     | Runs: a guard is never skipped silently                                                                         |
-| `file` calls with `Edit(*.env)`                                 | Judged per query: runs for `prod.env`, not for `main.ts`                                                        |
+| `file` or `edit` calls with `Edit(*.env)`                       | Judged per query: runs for `prod.env`, not for `main.ts`                                                        |
 | Events                                                          | PreToolUse, PostToolUse, PostToolUseFailure, PermissionRequest                                                  |
 | Handler types                                                   | Command, prompt, HTTP and MCP                                                                                   |
 | A rule that does not parse, or `if` on another event            | The handler is skipped with a diagnostic; it never denies calls, even with `failClosed` or `onFailure: "block"` |
@@ -238,11 +239,11 @@ A call any PreToolUse hook would see (after `if`) never starts early ([early too
 
 Source-profile PreToolUse `updatedInput` replaces Bash and generic tool arguments after validation against the tool's schema; Codex requires `permissionDecision: "allow"` with a rewrite. Reservations and permissions are rechecked on the changed arguments, and `allow` never bypasses policy. Conflicting rewrites, invalid arguments and rewrites of a user-typed shell command refuse the call.
 
-| Tool     | Rewrite behavior                                                                                                                                                                                                                                                                                                               |
-| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Bash     | Claude timeout in milliseconds maps to native seconds, `run_in_background` to `background`; advisory `description` is kept; a nonempty replacement drops omitted options; negative timeouts are rejected. Codex `tool_input` is only `command`; a rewrite changes that string and keeps native timeout and background options. |
-| `file`   | Claude Write, Edit and MultiEdit projections reverse into native queries and the whole batch is validated; `replace_all` maps to `edits[].replaceAll`. Codex patch rewrites use [canonical patch mode](tools.md#canonical-patch-mode).                                                                                         |
-| `notify` | A wait on `check.result` reaches PreToolUse as the `bash` call its command runs (`Bash` matcher; deny or ask apply, a rewrite is refused). A wait without one keeps its own name.                                                                                                                                              |
+| Tool           | Rewrite behavior                                                                                                                                                                                                                                                                                                               |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Bash           | Claude timeout in milliseconds maps to native seconds, `run_in_background` to `background`; advisory `description` is kept; a nonempty replacement drops omitted options; negative timeouts are rejected. Codex `tool_input` is only `command`; a rewrite changes that string and keeps native timeout and background options. |
+| `file`, `edit` | Claude Write, Edit and MultiEdit projections reverse into native queries and the whole batch is validated; `replace_all` maps to `edits[].replaceAll`. Codex patch rewrites use [canonical patch mode](tools.md#canonical-patch-mode).                                                                                         |
+| `notify`       | A wait on `check.result` reaches PreToolUse as the `bash` call its command runs (`Bash` matcher; deny or ask apply, a rewrite is refused). A wait without one keeps its own name.                                                                                                                                              |
 
 Host timeout defaults and background lifetime stay native.
 
@@ -384,6 +385,23 @@ Both expose `prompt` and ignore the matcher. Exit 2 or a JSON block prevents sub
 | `monitor_alert`      | The machine monitor tripped a machine rule (`load`, `memory`, `swap`, `gpu`); sent only by the one process holding the sampler, with `title` `Octocode: …` and `message` the reading ([monitoring](monitoring.md#machine-monitor)) |
 
 Each fires once per occurrence, never per turn.
+
+### Path changes in the Octocode profile
+
+`PathChanged` runs in the background and cannot block. It fires when a path the session holds changes under someone else: a path it reserved with `coordinate lock`, or a path of a backlog item it holds. The agent reads the same change as one line at its next step. The matcher tests `path`.
+
+| Field       | Value                                                                                                     |
+| ----------- | --------------------------------------------------------------------------------------------------------- |
+| `path`      | The changed file, relative to the workspace                                                               |
+| `actor`     | `agent` (another agent's recorded edit) or `outside` (the user, an editor, git, a formatter, any process) |
+| `agent`     | The other agent's name, with `actor: agent`                                                               |
+| `kind`      | `changed`, `created` or `removed`                                                                         |
+| `relation`  | `held` (the path itself), `parent` (beside a held file), `import` (imported by or importing a held file)  |
+| `held_path` | The held path it relates to                                                                               |
+| `item`      | The backlog item the held path belongs to, when it came from one                                          |
+| `during`    | The session's own command that was running and whose writes cannot be parsed: the change may be its own   |
+
+Changes stay quiet when they are the session's own, and while the session waits on that path or agent with `notify` (`path.unlocked`, `peer.landed`). A change is the session's own when the edit log names the session, or when no other agent recorded it and one of the session's own writes that targets that path was running: a `file` or `edit` call on that path, or a `bash` command whose parsed writes name it. A command whose writes cannot be parsed (`git checkout`, `npm install`, inline code, an unresolved `> $FILE`) may write anywhere: a change no agent recorded while it runs is still told, and the notice asks the session whether its command wrote it: `while your <command> ran (did it write this? if not, someone else did)`. The hook gets `during`. While the session's own `PathChanged` hook runs, a change no agent recorded counts as the session's own, so a notice never sets off another. One path fires at most once a minute: a change inside that minute is told when the minute ends. A change outside every watched folder is seen only when an agent's recorded edit imports a held file. `team.changeNotices` and `team.relatedChangeNotices` turn the notices and the related ones off ([settings](settings.md)).
 
 ### Hooks in subagents
 

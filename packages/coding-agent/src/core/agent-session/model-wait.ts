@@ -32,6 +32,11 @@ export function cooldownWaitText(provider: string): string {
 	return `Waiting out ${provider} rate limit`;
 }
 
+/** The retry's name in a status row: `Retrying (2/5)`, or `Retrying (2)` when the number of attempts is unbounded. */
+export function retryLabel(attempt: number, maxAttempts: number): string {
+	return maxAttempts > 0 ? `Retrying (${attempt}/${maxAttempts})` : `Retrying (${attempt})`;
+}
+
 /** The line that names the retry; when it starts travels beside it, so a client can count down. */
 export function retryText(attempt: number, maxAttempts: number): string {
 	return maxAttempts > 0 ? `Retry ${attempt} of ${maxAttempts}` : `Retry ${attempt}`;

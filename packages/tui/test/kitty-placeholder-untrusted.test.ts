@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { isImageLine, renderImage } from "../src/terminal-image.ts";
 import { resetCapabilitiesCache, setCapabilities, setCellDimensions } from "../src/terminal-image/capabilities.ts";
 import { clipLineToWidth } from "../src/tui/clip.ts";
-import { visibleWidth } from "../src/utils/width.ts";
+import { visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 
 const PLACEHOLDER = "\u{10eeee}";
 const TMUX_KITTY = { images: "kitty", trueColor: true, hyperlinks: true, kittyPlaceholders: true } as const;

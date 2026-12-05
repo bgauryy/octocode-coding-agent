@@ -22,9 +22,9 @@ function agentsCommand(api: Parameters<Subcommands["register"]>[0], control: Age
 	commands.register(api);
 }
 
-function member(dbFile: string, cwd: string) {
+function member(dbFile: string, cwd: string, env: NodeJS.ProcessEnv = {}) {
 	const fake = fakeHost();
-	const team = new Team(fake.api, { OCTOCODE_AGENT_DB: dbFile });
+	const team = new Team(fake.api, { OCTOCODE_AGENT_DB: dbFile, ...env });
 	// As index.ts wires it: the permission layer's bash parse names the paths a command writes.
 	const { reservationGate } = registerCollab(fake.api, team, {
 		shellWrites: async (command) => {
@@ -100,6 +100,36 @@ describe("team tools on a fake Octocode", () => {
 		await b.emit("session_start", {}, b.ctx);
 		return { a, b, cwd };
 	}
+
+	it("tells the parent when a child locks paths beyond those reserved for it", async () => {
+		const cwd = tmp();
+		const db = path.join(tmp(), "team.sqlite");
+		const parent = member(db, cwd);
+		started.push(parent);
+		await parent.emit("session_start", {}, parent.ctx);
+		const child = member(db, cwd, {
+			OCTOCODE_AGENT_ID: "kid-1",
+			OCTOCODE_PARENT_ID: parent.team.id!,
+			OCTOCODE_RESERVED_PATHS: JSON.stringify(["src/", "docs/a.md"]),
+		});
+		started.push(child);
+		await child.emit("session_start", {}, child.ctx);
+		const send = vi.spyOn(child.team, "send");
+		const coordinate = child.tools.get("coordinate");
+		// Inside the reservation: nothing to tell.
+		expect(text(await run(coordinate, { action: "lock", paths: ["src/x.ts", "docs/a.md"] }, child.ctx))).not.toContain(
+			"coordinator was told",
+		);
+		expect(send).not.toHaveBeenCalled();
+		// Beyond it: the parent is told which path.
+		const beyond = text(await run(coordinate, { action: "lock", paths: ["src/y.ts", "lib/z.ts"] }, child.ctx));
+		expect(beyond).toContain("coordinator was told");
+		expect(send).toHaveBeenCalledTimes(1);
+		expect(send.mock.calls[0]?.[0]).toBe("parent");
+		expect(send.mock.calls[0]?.[1]).toContain("lib/z.ts");
+		expect(send.mock.calls[0]?.[1]).not.toContain("src/y.ts");
+		await expect(send.mock.results[0]?.value).resolves.toMatchObject({ sent: [parent.team.id] });
+	});
 
 	it("joins, lists, locks, blocks a peer edit, unlocks and leaves", async () => {
 		const { a, b } = await pair();

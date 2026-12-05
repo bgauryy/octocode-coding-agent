@@ -1,34 +1,42 @@
 import { recordCompactionNote } from "./record.ts";
 import type { FeatureContext, SetupPick, SessionCompactEvent } from "../../core/features/index.ts";
-import { autoCompactAt, compactionThinking } from "../shared/tokens.ts";
+import { builtInCompactionSettings } from "../../core/compaction/settings.ts";
+import { compactionThinking } from "../shared/tokens.ts";
 import { limitsFor } from "./limits.ts";
-import { contextTokens, recoveredBelowBand, toolDefinitionChars, type ThrashBreaker } from "./pacing.ts";
+import { contextTokens, toolDefinitionChars } from "./context-size.ts";
+import type { CompactionPacing, PacingMeasure } from "./pacing-state.ts";
 
 /**
- * Whether the context after a compaction sits within the recovery band of the model's trigger. A model without a window
- * or a context of unknown size counts as recovered: the check then refuses nothing.
+ * What the recovery band measures the context after a compaction against: the model's window and compaction settings,
+ * and the context's size now. A model without a window or a context of unknown size counts as recovered.
  */
-export function leftInRecoveryBand(
+export function pacingMeasure(
 	api: Parameters<typeof limitsFor>[0] &
 		Parameters<typeof compactionThinking>[0] &
 		SetupPick<"tools", "getActive" | "getAll">,
 	ctx: Pick<FeatureContext, "model" | "getContextUsage" | "getSystemPrompt" | "sessionManager">,
-): boolean {
+): PacingMeasure {
 	const model = ctx.model;
-	if (!model || !(model.contextWindow > 0)) return true;
-	const trigger = autoCompactAt(model, compactionThinking(api), limitsFor(api, model).compaction);
-	return recoveredBelowBand(contextTokens(ctx, toolDefinitionChars(api)), trigger);
+	if (!model || !(model.contextWindow > 0)) return { contextWindow: 0, settings: { reserveTokens: 0 } };
+	const settings = builtInCompactionSettings(model, compactionThinking(api), limitsFor(api, model).compaction);
+	const tokens = contextTokens(ctx, toolDefinitionChars(api));
+	return {
+		contextWindow: model.contextWindow,
+		settings,
+		...(tokens === undefined ? {} : { contextTokens: tokens }),
+	};
 }
 
 /** Measures recovery at the next context boundary, when held contributions have entered the projection. */
 export function recordRecoveredContext(
-	api: Parameters<typeof leftInRecoveryBand>[0] & SetupPick<"session", "appendEntry">,
-	ctx: Parameters<typeof leftInRecoveryBand>[1],
+	api: Parameters<typeof pacingMeasure>[0] & SetupPick<"session", "appendEntry">,
+	ctx: Parameters<typeof pacingMeasure>[1],
 	recovery: { entry: SessionCompactEvent["compactionEntry"]; automatic: boolean },
-	thrash: ThrashBreaker,
+	pacing: CompactionPacing,
 ): void {
+	const measure = pacingMeasure(api, ctx);
+	pacing.record({ kind: "recovery-measured", automatic: recovery.automatic }, measure);
 	const after = contextTokens(ctx, toolDefinitionChars(api));
-	if (recovery.automatic) thrash.recoveryMeasured(leftInRecoveryBand(api, ctx));
 	recordCompactionNote(api, "recovery-context", "first projected context after recovery", {
 		compactionId: recovery.entry.id,
 		tokensBefore: recovery.entry.tokensBefore,

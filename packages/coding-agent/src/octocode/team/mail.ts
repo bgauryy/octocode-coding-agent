@@ -23,6 +23,9 @@ const mailEvent = (message: Message): AgentEvent => ({
 });
 
 /** Puts team mail and team notices in front of this agent's model, one Octocode custom message each (`MailDetails`). */
+/** When a team notice is read: at the next step of a run, or with the next turn. */
+export type NoticeWhen = "next-step" | "next-turn";
+
 export class Mail {
 	/** Raised when a question from the coordinator reached a running session (`deliver`). */
 	private readonly questions = new Asked();
@@ -88,12 +91,15 @@ export class Mail {
 		this.lastProvenancePrune = now;
 	}
 
-	/** A team notice for this agent, read at its next step; never starts a turn. False when the session cannot take it. */
-	notice(text: string, onRejected?: () => void, onAccepted?: () => void): boolean {
+	/**
+	 * A team notice for this agent; never starts a turn. It is read at the next step (`next-step`) or queued with the next
+	 * turn's input (`next-turn`), when it explains itself. False when the session cannot take it.
+	 */
+	notice(text: string, onRejected?: () => void, onAccepted?: () => void, when: NoticeWhen = "next-step"): boolean {
 		return this.inject(
 			text,
 			{ messages: [{ from: "team", text, at: Date.now() }] },
-			{ triggerTurn: false, deliverAs: "steer" },
+			{ triggerTurn: false, deliverAs: when === "next-turn" ? "nextTurn" : "steer" },
 			onRejected,
 			onAccepted,
 			[],
@@ -267,7 +273,7 @@ export class Mail {
 	private inject(
 		content: string | ((stopped: boolean) => string),
 		details: MailDetails,
-		options: { triggerTurn?: boolean; deliverAs: "steer" },
+		options: { triggerTurn?: boolean; deliverAs: "steer" | "nextTurn" },
 		onRejected?: () => void,
 		onAccepted?: () => void,
 		wakes: readonly AgentEvent[] = [],

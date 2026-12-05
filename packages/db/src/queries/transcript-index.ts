@@ -1,3 +1,5 @@
+import { isRecord } from "@octocodeai/octocode-contracts/guards";
+
 /**
  * What the transcript index files for one stored entry line (`transcript-search.ts`): the text its readers search, the
  * tool names, and the paths it names, each truncated so one entry stays small. A message's text, the tool calls an
@@ -28,11 +30,10 @@ const PATH_SCAN_CHARS = 20_000;
 /**
  * A file name with an extension, or a slash-separated path: `harness-document.ts`, `packages/mcp/`, `./a/b.c`. Spaces
  * end a path, so a quoted path with spaces yields its parts, which the unicode61 tokenizer would split anyway.
+ * The lookbehinds keep a match from restarting inside a word-character run, which would make a long unbroken token
+ * quadratic.
  */
-const PATH = /(?:[\w@~.+-]+\/)+[\w@.+-]*|[\w@+-]+(?:\.[A-Za-z][\w+-]{0,9})+/g;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-	typeof value === "object" && value !== null && !Array.isArray(value);
+const PATH = /(?<![\w@~.+-])(?:[\w@~.+-]+\/)+[\w@.+-]*|(?<![\w@+-])[\w@+-]+(?:\.[A-Za-z][\w+-]{0,9})+/g;
 
 /** `text` cut to its head, and for a result its tail too, so a long output keeps both ends. */
 function clip(text: string, tail: boolean): string {

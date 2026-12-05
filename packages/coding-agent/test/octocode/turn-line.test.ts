@@ -46,7 +46,9 @@ describe("turn line", () => {
 	}
 
 	it("appends one entry, outside the model's context, when a run took 3 s or used a tool", async () => {
-		expect((await run(62_000, 5)).entries).toEqual([{ customType: TURN_LINE_TYPE, data: { ms: 62_000, tools: 5 } }]);
+		expect((await run(62_000, 5)).entries).toEqual([
+			{ customType: TURN_LINE_TYPE, data: { ms: 62_000, tools: 5, text: "✻ Worked 1m02s · 5 tools" } },
+		]);
 		expect((await run(1_000, 2)).entries).toHaveLength(1);
 		expect((await run(3_000, 0)).entries).toHaveLength(1);
 	});
@@ -126,7 +128,17 @@ describe("turn line", () => {
 		await fake.emit("agent_settled", { aborted: false }, ctx);
 		// cache: 300 of the main replies' 1000 prompt tokens.
 		expect(fake.entries).toEqual([
-			{ customType: TURN_LINE_TYPE, data: { ms: 20_000, tools: 3, agents: 2, cost: 4.25, cache: 30 } },
+			{
+				customType: TURN_LINE_TYPE,
+				data: {
+					ms: 20_000,
+					tools: 3,
+					agents: 2,
+					cost: 4.25,
+					cache: 30,
+					text: "✻ Worked 20s · 3 tools · 2 agents · ≈$4.25 · cache 30%",
+				},
+			},
 		]);
 	});
 
@@ -144,7 +156,7 @@ describe("turn line", () => {
 		vi.advanceTimersByTime(4_000);
 		pending = false;
 		await fake.emit("agent_settled", { aborted: false }, ctx);
-		expect(fake.entries).toEqual([{ customType: TURN_LINE_TYPE, data: { ms: 8_000, tools: 0 } }]);
+		expect(fake.entries).toEqual([{ customType: TURN_LINE_TYPE, data: { ms: 8_000, tools: 0, text: "✻ Worked 8s" } }]);
 		pending = true;
 		await fake.emit("agent_start", {}, ctx);
 		vi.advanceTimersByTime(4_000);

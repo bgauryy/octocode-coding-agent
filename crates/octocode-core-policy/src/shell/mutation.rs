@@ -3,6 +3,7 @@
 //! `find -exec` runs, and scripts passed to `sh -c` or `eval`. A policy for read-only roles, not a sandbox. Ports
 //! `shell/mutation.ts` and `shell/mutation-types.ts`.
 
+use super::arithmetic::hidden_arithmetic;
 use super::ast::parse_bash;
 use super::awk::awk_effect;
 use super::cwd::{Dirs, RELATIVE_AFTER_CD, following_bare_cd, under_directory};
@@ -18,7 +19,7 @@ use super::git_forms::{git_ref_move, git_role_global, git_unread};
 use super::git_programs::program_setting;
 use super::loops::unroll_loops;
 use super::readers::{input_may_write, read_only_command, reader_writing_options};
-use super::sed::{sed_files, sed_in_place, sed_writes};
+use super::sed::{arithmetic_script, sed_files, sed_in_place, sed_writes};
 use super::syntax::{Command, Kind, executables, parse_syntax};
 use super::tables::TABLES;
 use super::words::{base, wrapped_command};
@@ -37,12 +38,17 @@ pub(crate) struct ShellMutation {
     pub(crate) unread_areas: Vec<String>,
     pub(crate) databases: Vec<String>,
     pub(crate) uncertain: bool,
+    /// Some uncertainty is a write whose place the line may spell (a computed target, a runner, a moved directory), not
+    /// only a reader's script the guard cannot read (`sed -n "$l,$((l+3))p" f`).
+    pub(crate) uncertain_target: bool,
     pub(crate) uncertain_because: Option<String>,
     pub(crate) after_directory_change: bool,
     pub(crate) after_unjoined_cd: bool,
     pub(crate) awk_unread: Option<String>,
     pub(crate) program_swap: Option<String>,
     pub(crate) unparsed: bool,
+    /// An arithmetic context of the line names a variable whose value the line does not show (it may run code).
+    hidden_arithmetic: bool,
     /// Git commands that move a ref every worktree of the repository shares (`git branch -f`, `git update-ref`).
     pub(crate) ref_moves: Vec<String>,
 }
@@ -57,6 +63,13 @@ enum Into {
 }
 
 fn unsure(found: &mut ShellMutation, because: String) {
+    found.uncertain = true;
+    found.uncertain_target = true;
+    found.uncertain_because.get_or_insert(because);
+}
+
+/// A reader's script the guard cannot read: uncertain, though no write target is spelled in the line for it.
+fn unsure_script(found: &mut ShellMutation, because: String) {
     found.uncertain = true;
     found.uncertain_because.get_or_insert(because);
 }
@@ -99,6 +112,7 @@ fn place(found: &mut ShellMutation, file: &str, dirs: &Dirs, moved: bool, into: 
         }
     } else if moved && !is_absolute(file) && !file.starts_with('~') {
         found.uncertain = true;
+        found.uncertain_target = true;
         found.after_directory_change = true;
         return;
     } else {
@@ -402,11 +416,35 @@ fn inspect_program(
             changes(found, "sed -i", &[]);
             take(found, &sed_files(&rest));
         }
-        let script = sed_writes(&rest);
+        // A word that is only text and `$((…))` arithmetic (`sed -n "$((n+1))p" f`) reads as its text with numbers.
+        let mut counted = false;
+        let spelled: Vec<Word> = rest
+            .iter()
+            .enumerate()
+            .map(|(i, word)| {
+                if word.is_some() {
+                    return word.clone();
+                }
+                let plain = (!found.hidden_arithmetic).then_some(()).and_then(|()| {
+                    command
+                        .tokens
+                        .get(at + 1 + i)
+                        .and_then(|token| arithmetic_script(&token.raw))
+                });
+                counted |= plain.is_some();
+                plain
+            })
+            .collect();
+        let mut script = sed_writes(&spelled);
+        // A number can stand in for no file name: a `w` or `s///w` naming one is not what the line writes.
+        if counted && !script.writes.is_empty() {
+            script.writes.clear();
+            script.unread = Some("names a file by arithmetic".to_owned());
+        }
         let writes: Vec<Word> = script.writes.into_iter().map(Some).collect();
         take(found, &writes);
         if let Some(unread) = script.unread {
-            unsure(found, format!("sed's script {unread}"));
+            unsure_script(found, format!("sed's script {unread}"));
         }
     } else if name == "perl"
         && options
@@ -665,6 +703,8 @@ pub(crate) fn shell_mutation(command: &str, depth: usize) -> ShellMutation {
     if let Some(Some(swap)) = parse_bash(command, |ast, root| program_swap(ast, root, true)) {
         found.program_swap = Some(swap);
     }
+    found.hidden_arithmetic =
+        parse_bash(command, |ast, root| hidden_arithmetic(ast, root).is_some()) != Some(false);
     let moved = syntax.commands.iter().any(|part| part.moves_directory);
     for target in &syntax.targets {
         if target.kind != Kind::Write || target.policy_only {
@@ -681,6 +721,7 @@ pub(crate) fn shell_mutation(command: &str, depth: usize) -> ShellMutation {
             place(&mut found, &home, &target.dirs, moved, Into::Writes);
         } else if target.path.is_none() || (target.uncertain.is_some() && !followed) {
             found.uncertain = true;
+            found.uncertain_target = true;
             if relative {
                 found.after_directory_change = true;
             } else {

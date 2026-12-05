@@ -235,7 +235,8 @@ describe("a failed attempt the session retries", () => {
 			fauxAssistantMessage("recovered"),
 		]);
 		const port = getApplicationPort(harness.session);
-		const failures = () => port.getSnapshot().messages.filter((m) => m.status === "failed" || m.errorMessage);
+		const failures = () =>
+			port.getSnapshot().messages.filter((m) => !m.retried && (m.status === "failed" || m.errorMessage));
 		let duringBackoff: Promise<number> | undefined;
 		harness.session.subscribe((event) => {
 			if (event.type === "auto_retry_start")
@@ -244,6 +245,8 @@ describe("a failed attempt the session retries", () => {
 		await harness.session.prompt("go");
 		// The web draws the snapshot: while the retry waits, the attempt it repeats is already gone from it.
 		expect(await duringBackoff).toBe(0);
+		// The attempt stays in the snapshot, marked as retried, for a client that draws it with its error.
+		expect(port.getSnapshot().messages.filter((m) => m.retried && m.errorMessage)).toHaveLength(1);
 
 		const { host, text } = fixture();
 		host.renderSessionEntries(harness.session.sessionManager.buildContextEntries());

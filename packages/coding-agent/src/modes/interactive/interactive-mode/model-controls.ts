@@ -3,6 +3,7 @@
  * keyboard cycling, and the notice for a saved Claude subscription token.
  */
 
+import { DEFAULT_MODEL } from "../../../core/session-ops/outcomes.ts";
 import { isBedrockCandidate, preflightBedrockSelection } from "../../../core/bedrock-model-access.ts";
 import type { ThinkingLevel } from "@octocodeai/octocode-agent-core";
 import type { Model } from "@octocodeai/octocode-ai/compat";
@@ -21,8 +22,11 @@ import { claudeSubscriptionRefusal } from "./provider-actions.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { providerAccessLabel } from "../../../core/provider-label.ts";
 
-/** Interactive-mode members used by the model and thinking controls. */
-type ModelControlsHost = Pick<
+/**
+ * What the model and thinking controls ask of their host: the Node UI's `InteractiveModeHost` satisfies it, and the
+ * Rust UI's host builds it from its client bridge. The editor border colour is the Node editor's only.
+ */
+export type ModelControlsPort = Pick<
 	InteractiveModeHost,
 	| "findExactModelMatch"
 	| "maybeWarnAboutAnthropicSubscriptionAuth"
@@ -30,35 +34,36 @@ type ModelControlsHost = Pick<
 	| "settingsManager"
 	| "showConfirmDialog"
 	| "showError"
-	| "showSelectorDialog"
 	| "showModelSelector"
 	| "showSelector"
 	| "showStatus"
 	| "showWarning"
-	| "ui"
-	| "uiStore"
 	| "updateAvailableProviderCount"
-	| "updateEditorBorderColor"
->;
+> & {
+	ui: Pick<InteractiveModeHost["ui"], "requestRender">;
+	updateEditorBorderColor?: () => void;
+};
 
-export function cycleThinkingLevel(host: ModelControlsHost): void {
+type ModelControlsHost = ModelControlsPort & Pick<InteractiveModeHost, "uiStore">;
+
+export function cycleThinkingLevel(host: ModelControlsPort): void {
 	const newLevel = getApplicationPort(host.session).invoke("cycleThinkingLevel");
 	if (newLevel === undefined) {
 		host.showStatus("Current model does not support thinking");
 	} else {
-		host.updateEditorBorderColor();
+		host.updateEditorBorderColor?.();
 		host.showStatus(`Thinking level: ${newLevel}`);
 	}
 }
 
-export async function cycleModel(host: ModelControlsHost, direction: "forward" | "backward"): Promise<void> {
+export async function cycleModel(host: ModelControlsPort, direction: "forward" | "backward"): Promise<void> {
 	try {
 		const result = await getApplicationPort(host.session).invoke("cycleModel", direction);
 		if (result === undefined) {
 			const msg = host.session.scopedModels.length > 0 ? "Only one model in scope" : "Only one model available";
 			host.showStatus(msg);
 		} else {
-			host.updateEditorBorderColor();
+			host.updateEditorBorderColor?.();
 			const thinkingStr =
 				result.model.reasoning && result.thinkingLevel !== "off" ? ` (thinking: ${result.thinkingLevel})` : "";
 			host.showStatus(`Switched to ${result.model.name || result.model.id}${thinkingStr}`);
@@ -70,7 +75,7 @@ export async function cycleModel(host: ModelControlsHost, direction: "forward" |
 }
 
 /** Opens the effort picker without a level; resolves when it closes. */
-export async function handleThinkingCommand(host: ModelControlsHost, searchTerm?: string): Promise<void> {
+export async function handleThinkingCommand(host: ModelControlsPort, searchTerm?: string): Promise<void> {
 	const { session } = host;
 	const availableLevels = session.getAvailableThinkingLevels();
 	if (availableLevels.length === 0) {
@@ -101,10 +106,10 @@ export async function handleThinkingCommand(host: ModelControlsHost, searchTerm?
 	selectThinkingLevel(host, level, false);
 }
 
-function selectThinkingLevel(host: ModelControlsHost, level: ThinkingLevel, persist: boolean): void {
+function selectThinkingLevel(host: ModelControlsPort, level: ThinkingLevel, persist: boolean): void {
 	try {
 		getApplicationPort(host.session).invoke("setThinkingLevel", level, { persist });
-		host.updateEditorBorderColor();
+		host.updateEditorBorderColor?.();
 		const effective = host.session.thinkingLevel;
 		const clamped = effective !== level ? ` (this model runs at ${effective})` : "";
 		host.showStatus(`${persist ? "Default thinking level" : "Thinking level"}: ${level}${clamped}`);
@@ -113,7 +118,7 @@ function selectThinkingLevel(host: ModelControlsHost, level: ThinkingLevel, pers
 	}
 }
 
-function showThinkingSelector(host: ModelControlsHost): Promise<void> {
+function showThinkingSelector(host: ModelControlsPort): Promise<void> {
 	return host.showSelector((done) => {
 		const selectLevel = (level: ThinkingLevel, persist: boolean) => {
 			selectThinkingLevel(host, level, persist);
@@ -134,7 +139,7 @@ function showThinkingSelector(host: ModelControlsHost): Promise<void> {
 	});
 }
 
-export async function handleModelCommand(host: ModelControlsHost, searchTerm?: string): Promise<void> {
+export async function handleModelCommand(host: ModelControlsPort, searchTerm?: string): Promise<void> {
 	if (!searchTerm) {
 		void host.showModelSelector();
 		return;
@@ -167,8 +172,8 @@ export async function handleModelCommand(host: ModelControlsHost, searchTerm?: s
 				persist: setDefault,
 				scope: setDefault ? "global" : undefined,
 			});
-			host.updateEditorBorderColor();
-			host.showStatus(setDefault ? `Default model: ${model.id}` : `Model: ${model.id}`);
+			host.updateEditorBorderColor?.();
+			host.showStatus(setDefault ? DEFAULT_MODEL(model.id) : `Model: ${model.id}`);
 			if (rewrite) host.showWarning(rewrite);
 			void host.maybeWarnAboutAnthropicSubscriptionAuth(model);
 		} catch (error) {
@@ -182,7 +187,7 @@ export async function handleModelCommand(host: ModelControlsHost, searchTerm?: s
 }
 
 export async function findExactModelMatch(
-	host: ModelControlsHost,
+	host: ModelControlsPort,
 	searchTerm: string,
 ): Promise<Model<any> | undefined> {
 	const cachedModels =
@@ -244,7 +249,7 @@ export async function maybeWarnAboutAnthropicSubscriptionAuth(
 	host.showWarning(refusal);
 }
 
-export function showModelsSelector(host: ModelControlsHost): Promise<void> {
+export function showModelsSelector(host: ModelControlsPort): Promise<void> {
 	let availableModels = [...host.session.modelRuntime.getAvailableSnapshot()];
 	let availableModelIds = new Set(availableModels.map((model) => `${model.provider}/${model.id}`));
 	const configuredPatterns = host.settingsManager.getEnabledModels();

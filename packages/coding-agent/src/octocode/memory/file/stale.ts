@@ -1,7 +1,24 @@
 /**
  * Code-only sensors for a MEMORY.md line that may no longer hold: a tool field the line says the tool refuses, which the
- * tool now takes. A hit only marks the line `recheck`; it never removes it.
+ * tool now takes, or a confirmation date older than the staleness window. A hit only marks the line `recheck`; it never
+ * removes it.
  */
+
+/** Days after its last confirmation a line is marked for a recheck. */
+export const STALE_AFTER_DAYS = 90;
+
+/** `unconfirmed for 120 days` when `date` (`YYYY-MM-DD`) is more than `days` before `now`; undefined for a fresh or undated line. */
+export function unconfirmedFor(
+	date: string | undefined,
+	now: number,
+	days: number = STALE_AFTER_DAYS,
+): string | undefined {
+	if (!date) return undefined;
+	const at = Date.parse(`${date}T00:00:00Z`);
+	if (Number.isNaN(at)) return undefined;
+	const age = Math.floor((now - at) / 86_400_000);
+	return age > days ? `not confirmed for ${age} days` : undefined;
+}
 
 /** The names of every property in a tool's parameter schema, nested ones included. */
 function propertyNames(schema: unknown, into: Set<string> = new Set()): Set<string> {

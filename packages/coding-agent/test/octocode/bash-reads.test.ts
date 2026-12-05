@@ -5,7 +5,7 @@ import { bashReads } from "../../src/octocode/files/bash-reads.ts";
 import { shellParserReady } from "../../src/octocode/permission/shell/mutation.ts";
 import { registerFileTool } from "../../src/octocode/native/tools/file/tool.ts";
 import { fakeCtx, fakePermission, asSetup } from "./fake-host.ts";
-import { tmp } from "./helpers.ts";
+import { captureChangeTool, tmp } from "./helpers.ts";
 import { BASH_READER, FileGuard, mcpReader } from "../../src/octocode/files/tool/guard.ts";
 
 /** A role-configured research server's reader; the guard names it without its argument syntax. */
@@ -129,7 +129,7 @@ describe("the file tool and plain bash prints", () => {
 		const handlers = new Map<string, (event: unknown, ctx: unknown) => Promise<void>>();
 		registerFileTool(
 			asSetup({
-				registerTool: (t: typeof tool) => (tool = t),
+				registerTool: (t: typeof tool) => (tool = captureChangeTool(tool, t)),
 				on: (name: string, handler: never) => handlers.set(name, handler),
 			}) as never,
 			guard,

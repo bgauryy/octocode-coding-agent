@@ -1,9 +1,10 @@
 import { type ComponentType, type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useModal } from "../hooks.ts";
 import type { BacklogIndex } from "../model/backlog.ts";
 import type { IconProps } from "../ui/icons.tsx";
-import { SearchIcon } from "../ui/icons.tsx";
-import { cx, Kbd, StatusIcon } from "../ui/primitives.tsx";
+import { CloseIcon, SearchIcon } from "../ui/icons.tsx";
+import { cx, IconButton, Kbd, StatusIcon } from "../ui/primitives.tsx";
 import { useWorkspaceSwitch, workspaceCommands } from "./WorkspaceSwitcher.tsx";
 
 export interface PaletteCommand {
@@ -96,7 +97,8 @@ export function CommandPalette({ commands, onClose }: { commands: readonly Palet
 
 	function run(command: PaletteCommand | undefined) {
 		if (!command) return;
-		onClose();
+		// A command can immediately focus a control in the workspace. Commit its removal from the inert layer first.
+		flushSync(onClose);
 		command.run();
 	}
 	function onKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
@@ -135,7 +137,7 @@ export function CommandPalette({ commands, onClose }: { commands: readonly Palet
 						autoComplete="off"
 						spellCheck={false}
 					/>
-					<Kbd>Esc</Kbd>
+					<IconButton label="Close command palette" icon={<CloseIcon />} onClick={onClose} />
 				</div>
 				{/* oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a combobox popup of rich options; a native select cannot hold icons or follow aria-activedescendant. */}
 				<div className="palette-list" id={listId} role="listbox" aria-label="Results">
@@ -157,7 +159,7 @@ export function CommandPalette({ commands, onClose }: { commands: readonly Palet
 									tabIndex={-1}
 									aria-selected={selected}
 									className={cx("palette-option", selected && "is-active")}
-									onMouseMove={() => setActive(results.indexOf(command))}
+									onMouseMove={() => setActive(position)}
 									onClick={() => run(command)}
 								>
 									<span className="palette-icon">{command.icon}</span>
@@ -167,8 +169,10 @@ export function CommandPalette({ commands, onClose }: { commands: readonly Palet
 							</div>
 						);
 					})}
-					{!results.length && <p className="palette-empty">No results for “{query}”</p>}
 				</div>
+				<output className={results.length ? "visually-hidden" : "palette-empty"}>
+					{results.length ? "" : `No results for “${query}”`}
+				</output>
 				<div className="palette-footer" aria-hidden="true">
 					<span>
 						<Kbd>↑</Kbd>
@@ -178,7 +182,7 @@ export function CommandPalette({ commands, onClose }: { commands: readonly Palet
 						<Kbd>↵</Kbd> open
 					</span>
 					<span>
-						<Kbd>/</Kbd> search view
+						<Kbd>Esc</Kbd> close
 					</span>
 				</div>
 			</dialog>

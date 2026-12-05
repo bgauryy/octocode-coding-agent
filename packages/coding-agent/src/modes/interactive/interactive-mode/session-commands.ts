@@ -3,6 +3,7 @@
  * after a reload and the trust selector. /export, /import and /share live in `session-file-commands.ts`.
  */
 
+import { NEW_SESSION, RELOAD, RENAME } from "../../../core/session-ops/outcomes.ts";
 import { validateCompactionInstructions } from "../../../core/compaction/manual-options.ts";
 import { explainNothingToCompact } from "../../../core/compaction/nothing-to-compact.ts";
 import { Container, copiedAmount, copiedMessage, Spacer, ThemedText, TuiAltScreen } from "@octocodeai/octocode-tui";
@@ -61,11 +62,11 @@ type SessionCommandsHost = Pick<
 
 export async function handleReloadCommand(host: SessionCommandsHost): Promise<void> {
 	if (host.session.isStreaming) {
-		host.showWarning("Wait for the current response to finish before reloading.");
+		host.showWarning(RELOAD.streaming);
 		return;
 	}
 	if (host.session.isCompacting) {
-		host.showWarning("Wait for compaction to finish before reloading.");
+		host.showWarning(RELOAD.compacting);
 		return;
 	}
 
@@ -128,14 +129,14 @@ export async function handleReloadCommand(host: SessionCommandsHost): Promise<vo
 		if (modelsJsonError) {
 			host.showError(`models.json error: ${modelsJsonError}`);
 		}
-		host.showStatus("Reloaded keybindings, features, skills, prompts, themes, and context files");
+		host.showStatus(RELOAD.done);
 		dismissReloadBox();
 		reloadBoxDismissed = true;
 	} catch (error) {
 		if (!reloadBoxDismissed) {
 			dismissReloadBox();
 		}
-		host.showError(`Reload failed: ${errorMessage(error)}`);
+		host.showError(RELOAD.failed(error));
 	}
 }
 
@@ -189,9 +190,9 @@ export function handleNameCommand(host: SessionCommandsHost, text: string): void
 		const currentName = host.sessionManager.getSessionName();
 		if (currentName) {
 			host.chatContainer.addChild(new Spacer(1));
-			host.chatContainer.addChild(new ThemedText(() => theme.fg("dim", `Session name: ${currentName}`), 1, 0));
+			host.chatContainer.addChild(new ThemedText(() => theme.fg("dim", RENAME.shown(currentName)), 1, 0));
 		} else {
-			host.showWarning("Usage: /rename <name>");
+			host.showWarning(RENAME.usage);
 		}
 		host.ui.requestRender();
 		return;
@@ -200,12 +201,12 @@ export function handleNameCommand(host: SessionCommandsHost, text: string): void
 	getApplicationPort(host.session).invoke("setSessionName", name);
 	const sessionName = host.sessionManager.getSessionName();
 	if (sessionName !== name) {
-		host.showWarning(`Session name was normalized from ${JSON.stringify(name)} to ${JSON.stringify(sessionName)}`);
+		host.showWarning(RENAME.normalized(name, sessionName));
 	}
 	host.chatContainer.addChild(new Spacer(1));
 	const displayName = sessionName ?? name;
-	const kept = unsaved(host.sessionManager) ? " · kept once the session has a message" : "";
-	host.chatContainer.addChild(new ThemedText(() => theme.fg("dim", `Session name set: ${displayName}${kept}`), 1, 0));
+	const set = RENAME.set(displayName, unsaved(host.sessionManager));
+	host.chatContainer.addChild(new ThemedText(() => theme.fg("dim", set), 1, 0));
 	host.ui.requestRender();
 }
 
@@ -217,16 +218,13 @@ export async function handleClearCommand(host: SessionCommandsHost, previousName
 		: undefined;
 	try {
 		const result = await host.runtimeHost.newSession(previousName ? { previousName } : undefined);
-		if (result.cancelled) return showCancelled(host, "New session cancelled.");
+		if (result.cancelled) return showCancelled(host, NEW_SESSION.cancelled);
 		host.chatContainer.addChild(new Spacer(1));
-		const started = dropped
-			? `New session started · the previous one had no messages, so "${dropped}" was not saved`
-			: "New session started";
+		const started = NEW_SESSION.started(dropped);
 		host.chatContainer.addChild(noticeLine("success", started, host.uiStore.getState().view.outputPad));
 		host.ui.requestRender();
 	} catch (error: unknown) {
-		if (error instanceof SessionNameError)
-			return host.showWarning(`${error.message} Usage: /new [name-for-the-current-session]`);
+		if (error instanceof SessionNameError) return host.showWarning(NEW_SESSION.nameUsage(error.message));
 		await host.handleFatalRuntimeError("Failed to create session", error);
 	}
 }

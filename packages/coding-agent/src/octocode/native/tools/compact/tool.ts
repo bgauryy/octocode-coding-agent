@@ -8,17 +8,15 @@ import { errorMessage, isRecord } from "@octocodeai/octocode-contracts/guards";
 import { timedTool } from "../../../render/rows.ts";
 import { isStaleSessionError, textResult } from "../../../shared/util.ts";
 import { type CompactDetails, compactHeader, compactResult } from "../../../compaction/compact-render.ts";
-import type { ThrashBreaker } from "../../../compaction/pacing.ts";
+import type { CompactionPacing } from "../../../compaction/pacing-state.ts";
 
 /**
  * The main agent's own compaction request. The tool only queues it: `compact()` aborts the running session first, so
  * it runs once the run settles, and a hidden message then resumes the task from the summary. It counts as automatic for
- * the thrash breaker, and is refused right after a compaction or when thrashing. Subagents do not get it: a child's run
- * settling is its report.
+ * the thrash breaker, and is refused within 2 turns of a compaction or when thrashing (the Rust pacing plan decides).
+ * Subagents do not get it: a child's run settling is its report.
  */
 export const COMPACT_TOOL = "compact";
-/** A request this few turns after the previous compaction is refused (an automatic one may still refill). */
-const COMPACT_COOLDOWN_TURNS = 2;
 export const COMPACT_RESUME_TYPE = "octocode-compact-resume";
 
 export const COMPACT_RESUME_TEXT = renderPrompt("notices/compaction/compact-done.md");
@@ -55,14 +53,14 @@ interface Pending {
 }
 
 export class CompactRequests {
-	readonly #thrash: ThrashBreaker;
+	readonly #thrash: CompactionPacing;
 	#pending: Pending | undefined;
 	#active: Pending | undefined;
 	#compactions = 0;
 	/** Set by `registerCompactTool`: subagents never have the tool. */
 	toolRegistered = false;
 
-	constructor(thrash: ThrashBreaker) {
+	constructor(thrash: CompactionPacing) {
 		this.#thrash = thrash;
 	}
 
@@ -86,11 +84,10 @@ export class CompactRequests {
 
 	/** The refusal for a request now, if any. */
 	refusal(): string | undefined {
-		const thrash = this.#thrash;
-		if (thrash.tripped(true)) return refusalText("thrash");
-		const since = thrash.turnsSinceCompaction;
-		if (since !== undefined && since < COMPACT_COOLDOWN_TURNS)
-			return refusalText("cooldown", { thisTurn: since === 0 }, true);
+		const refusal = this.#thrash.plan().compactTool;
+		if (refusal === "thrash") return refusalText("thrash");
+		if (refusal === "cooldown")
+			return refusalText("cooldown", { thisTurn: this.#thrash.turnsSinceCompaction === 0 }, true);
 		return undefined;
 	}
 
@@ -158,9 +155,7 @@ export function registerCompactTool(api: FeatureSetup, requests: CompactRequests
 			description: renderPrompt("tools/compact/description.md"),
 			parameters: Type.Object({
 				// No schema bound (tool schemas carry none, `schema-shape.test`): the length is applied in `execute`.
-				focus: Type.Optional(
-					Type.String({ description: "What you need next: next step, open questions, files in work" }),
-				),
+				focus: Type.Optional(Type.String({ description: "Needed next: step, open questions, files" })),
 			}),
 			async execute(_toolCallId, params, signal) {
 				signal?.throwIfAborted();

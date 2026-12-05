@@ -46,7 +46,13 @@ export interface AddedColumn {
 }
 
 /**
- * Columns added to `backlog` after both file kinds' versions shipped. They only add (nullable, no rewrite), so builds
+ * `memories.read_count`: how often the model read the whole note (`get`), as `use_count` counts every time it was
+ * handed over, recall included. A note recalled often and never read ranks lower.
+ */
+const MEMORY_READ_COUNT_COLUMN = "read_count INTEGER NOT NULL DEFAULT 0";
+
+/**
+ * Columns added to `backlog`, `memories` and `edits` after both file kinds' versions shipped. They only add (nullable, no rewrite), so builds
  * that predate them read and write the file as before; `prepareSchema` adds any that a current file lacks at open, and
  * `SCHEMA` creates them in a new file.
  */
@@ -55,6 +61,13 @@ export const BACKLOG_ADDED_COLUMNS: readonly AddedColumn[] = [
 	{ table: "backlog", column: "qa_started_at", definition: BACKLOG_QA_STARTED_COLUMN },
 	{ table: "backlog", column: "qa_round", definition: BACKLOG_QA_ROUND_COLUMN },
 	{ table: "backlog", column: "qa_verdict", definition: BACKLOG_QA_VERDICT_COLUMN },
+	{ table: "memories", column: "read_count", definition: MEMORY_READ_COUNT_COLUMN },
+	{ table: "edits", column: "reason", definition: "reason TEXT" },
+	{ table: "edits", column: "main_goal", definition: "main_goal TEXT" },
+	{ table: "edits", column: "item", definition: "item TEXT" },
+	{ table: "edits", column: "session", definition: "session TEXT" },
+	{ table: "edits", column: "added", definition: "added INTEGER" },
+	{ table: "edits", column: "removed", definition: "removed INTEGER" },
 ];
 
 /** The listed columns whose table exists and lacks them: what `addColumns` would add. */

@@ -16,7 +16,8 @@ import { headlessFileTool } from "./permission-file-harness.ts";
 import { fakeCtx, fakeHost } from "./fake-host.ts";
 import { tmp } from "./helpers.ts";
 import { classify } from "../../src/octocode/permission/gate/classify.ts";
-import { runsLater, shellTargetAccess, stateFolderRefusal } from "../../src/octocode/permission/file-access.ts";
+import { runsLater, stateFolderRefusal } from "../../src/octocode/permission/file-access.ts";
+import { shellDetail, shellMode } from "../../src/octocode/permission/shell-mode.ts";
 import { browserMcpRequest } from "../../src/octocode/web/browser-mcp.ts";
 import { globalPaths } from "../../src/storage/state-paths.ts";
 import { isWithin } from "@octocodeai/octocode-common/paths";
@@ -613,13 +614,16 @@ describe("permission gate", () => {
 		const project = path.join(home, "proj");
 		await shellParserReady();
 		// A shell read is outside the workspace in ~ (a `read.outside` target), and inside it for a project folder under home.
-		const readOf = (command: string, cwd: string) =>
-			bashSyntax(command)
+		const readOf = (command: string, cwd: string) => {
+			const shellTargets = bashSyntax(command)
 				.targets.filter((target) => target.kind === "read")
-				.map((target) => shellTargetAccess(target, cwd).action);
+				.map((target) => ({ ...target, allowed: false }));
+			const answer = shellMode({ toolName: "bash", input: { command } }, cwd, "workspace", { shellTargets });
+			return answer && shellDetail(answer).classes;
+		};
 		expect(readOf("cat notes.txt", home)).toEqual(["read.outside"]);
 		expect(readOf(`cat ${path.join(home, ".ssh", "id_rsa")}`, home)).toEqual(["read.outside"]);
-		expect(readOf("cat a.txt", project)).toEqual([undefined]);
+		expect(readOf("cat a.txt", project)).toEqual([]);
 		// The `file` tool asks for a change in ~, and a project folder under home is still its own workspace.
 		const inHome = headlessFileTool("workspace", home);
 		expect(await inHome.write("notes.txt")).toMatch(/outside any workspace \(the home folder is not one\)/);

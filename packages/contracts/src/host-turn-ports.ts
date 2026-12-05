@@ -41,6 +41,8 @@ export type HostTurns = Static<typeof HostTurnsSchema>;
  * An agent event, host-shaped (`message_start`, `tool_execution_end`, `turn_end`, ...). With `ack` the runtime waits
  * for the reply before it goes on: the host replies once every listener has handled the event. Without it the reply
  * may come at once. `message_update` and `tool_execution_update` are sent without `ack` once the run is cancelled.
+ * A `message_update` whose `assistantMessageEvent` carries a `partial` omits `message`: the streaming message is that
+ * `partial`, so it crosses the bridge once per delta.
  */
 export const EventRequest = Type.Object({ event: Json(), ack: Type.Boolean() }, closed);
 export const EventReply = Type.Object({}, closed);

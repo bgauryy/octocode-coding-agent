@@ -2,7 +2,8 @@ import { charsPerToken } from "@octocodeai/octocode-ai/utils/estimate";
 import type { ProfileFinding } from "@octocodeai/octocode-contracts/profiler";
 import { asRecord } from "@octocodeai/octocode-contracts/guards";
 import { cacheLifetimeMs } from "./cache-lifetime.ts";
-import { deriveRequests, minCacheableTokens } from "./derive.ts";
+import { minCacheableTokens } from "../../core/cache-stats.ts";
+import { deriveRequests } from "./derive.ts";
 import { num, str, promptTokens, type Prepared } from "./entries.ts";
 import { requestLayers, toolDefinitions } from "./layers.ts";
 import type { Lane } from "./timeline.ts";
@@ -165,7 +166,12 @@ function tooShortFinding(lane: Lane, prepared: Prepared): ProfileFinding[] {
 		if (
 			num(usage.cacheRead) ||
 			num(usage.cacheWrite) ||
-			prompt >= minCacheableTokens(str(messageAt(prepared, k).model, ""))
+			prompt >=
+				minCacheableTokens(
+					prepared.models,
+					str(messageAt(prepared, k).provider, ""),
+					str(messageAt(prepared, k).model, ""),
+				)
 		)
 			continue;
 		count++;

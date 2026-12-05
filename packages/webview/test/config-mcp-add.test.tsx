@@ -181,7 +181,7 @@ describe("Add MCP form", () => {
 		await open();
 		fill("Name", "old-draft");
 		rerender(view("a"));
-		await waitFor(() => expect(load).toHaveBeenCalledWith("a"));
+		await waitFor(() => expect(load).toHaveBeenCalledWith("a", expect.any(AbortSignal)));
 		await waitFor(() => expect(screen.queryByLabelText("Name")).toBeNull());
 		expect(addMcp).not.toHaveBeenCalled();
 	});

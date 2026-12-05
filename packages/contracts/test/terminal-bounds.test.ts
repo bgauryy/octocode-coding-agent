@@ -52,7 +52,6 @@ const footer = {
 	context: { percent: 10.5, window: 200000, compactAt: 160000 },
 	planBilled: { replies: 2, cost: 0.1 },
 	compactions: 1,
-	cwd: "/work",
 };
 
 describe("terminal wire integer bounds", () => {

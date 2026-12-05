@@ -577,6 +577,9 @@ pub struct ToolPrepareReply {
     /// How long the tool may run on after a cancel before it is abandoned.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub abort_grace_ms: Option<u64>,
+    /// The call starts a program: it holds a shell permit from after its barrier until `tool.execute` replies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launches_process: Option<bool>,
 }
 
 // ---------------------------------------------------------------------------------------------------------------

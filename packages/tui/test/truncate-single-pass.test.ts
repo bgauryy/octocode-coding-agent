@@ -1,9 +1,13 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
 import { extractAnsiCode } from "../src/utils/ansi-codes.ts";
-import { getActiveOsc8Close } from "../src/utils/ansi-tracker.ts";
-import { truncateToWidth } from "../src/utils/truncate.ts";
-import { graphemeSegmenter, graphemeWidth, visibleWidth } from "../src/utils/width.ts";
+import {
+	getActiveOsc8Close,
+	truncateToWidth,
+	graphemeSegmenter,
+	graphemeWidth,
+	visibleWidth,
+} from "@octocodeai/octocode-common/terminal-width";
 
 /** The segment-every-grapheme truncation the single pass replaced, kept as the reference for its output. */
 function reference(text: string, maxWidth: number, ellipsis = "…"): string {

@@ -10,7 +10,7 @@ import { sha256 } from "@octocodeai/octocode-common/atomic-file";
 import { Subcommands } from "../../src/octocode/shared/commands.ts";
 import { sessionDir } from "../../src/octocode/shared/home.ts";
 import { fakePermission, asSetup } from "./fake-host.ts";
-import { tmp } from "./helpers.ts";
+import { captureChangeTool, tmp } from "./helpers.ts";
 
 /** One change through the checkpoint protocol the file tool uses. */
 async function change(checkpoints: Checkpoints, file: string, apply: () => void): Promise<void> {
@@ -498,7 +498,7 @@ function host(cwd: string, sessionId = "session/1", header?: { parentSession?: s
 	const api = asSetup({
 		on: (name: string, handler: (event: unknown, ctx: unknown) => Promise<unknown>) => handlers.set(name, handler),
 		registerTool: (definition: typeof tool) => {
-			tool = definition;
+			tool = captureChangeTool(tool, definition);
 			return tool;
 		},
 		sendMessage: (message: (typeof sent)[number]["message"], options: unknown) => sent.push({ message, options }),

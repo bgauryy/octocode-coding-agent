@@ -344,23 +344,24 @@ describe("the review marker and QA rounds", () => {
 		const t = setup();
 		await t.open();
 		t.queue(verdict("Changes required", ["src/a.ts:4 drops the error"]), verdict("Ready"));
-		await expect(t.call({ op: "done", id: "B1", completion: DONE })).rejects.toThrow(/round 1 of 3/);
+		await expect(t.call({ op: "done", id: "B1", completion: DONE })).rejects.toThrow(
+			new RegExp(`round 1 of ${QA_ROUND_CAP}`),
+		);
 		await t.call({ op: "done", id: "B1", completion: DONE });
 		expect(t.requests[0].previous).toBeUndefined();
 		expect(t.requests[1].previous).toEqual(["src/a.ts:4 drops the error"]);
 	});
 
-	it(`stops after ${QA_ROUND_CAP} send-backs in one claim: no further review, the holder hands it to the user`, async () => {
+	it(`after ${QA_ROUND_CAP} send-backs in one claim, done completes without a review and keeps the findings open`, async () => {
 		const t = setup();
 		await t.open();
 		t.answer(verdict("Changes required", ["still wrong"]));
 		for (let round = 1; round <= QA_ROUND_CAP; round++)
 			await expect(t.call({ op: "done", id: "B1", completion: DONE })).rejects.toThrow(/not completed/);
-		await expect(t.call({ op: "done", id: "B1", completion: DONE })).rejects.toThrow(
-			/QA sent B1 back 3 times.*ask the user[^]*still wrong/s,
-		);
+		const reply = await t.call({ op: "done", id: "B1", completion: DONE });
+		expect(reply).toMatch(/past the review cap[^]*still wrong/);
 		expect(t.requests).toHaveLength(QA_ROUND_CAP);
-		expect(t.store().get("B1")!.state).toBe("ongoing");
+		expect(t.store().get("B1")!.state).toBe("done");
 	});
 });
 

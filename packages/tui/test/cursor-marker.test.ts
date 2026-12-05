@@ -5,7 +5,7 @@ import { extractCursorPosition } from "../src/tui/cursor.ts";
 import { type Component, CURSOR_MARKER, FAKE_CURSOR_START, renderFakeCursor } from "../src/tui.ts";
 import { TuiAltScreen } from "../src/tui-alt-screen.ts";
 import { TuiMainScreen } from "../src/tui-main-screen.ts";
-import { visibleWidth } from "../src/utils/width.ts";
+import { visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 import { VirtualTerminal } from "./virtual-terminal.ts";
 
 class RecordingTerminal extends VirtualTerminal {

@@ -272,7 +272,6 @@ export class ChildSupervisor {
 	}
 
 	private perform(effect: ChildEffect): void {
-		const { commands } = this.options;
 		const leave = () => this.options.leave();
 		const { state, report, budget } = this;
 		switch (effect.kind) {
@@ -301,9 +300,6 @@ export class ChildSupervisor {
 					}, INTERRUPT_FOLLOW_UP_MS);
 					return;
 				}
-				// A report that names no outcome: the child is asked for the word once and leaves after that answer.
-				if (!effect.aborted && this.unrequested())
-					if (report.lacksOutcome && commands.prompt(report.askOutcome())) return;
 				this.run.host?.budgets?.remove(this.run.identity.id, budget);
 				this.onSettled();
 				return leave();

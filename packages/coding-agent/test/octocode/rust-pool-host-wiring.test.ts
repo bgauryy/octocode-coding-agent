@@ -89,6 +89,32 @@ async function startRun(
 }
 
 describe("the runtime's host channel for one run", () => {
+	it("keeps a replacement pool alive when the previous pool emits late frames and closes", () => {
+		const runtime = new SharedRuntime(() => ({ maxConcurrency: 2, shellConcurrency: 2 }));
+		runtime.ensure();
+		const oldEvents = fake.state.emit!;
+		const oldOwner = { frame: vi.fn(), closed: vi.fn() };
+		runtime.claim("old", oldOwner);
+		runtime.shutdown();
+		const replacement = runtime.ensure();
+		const newEvents = fake.state.emit!;
+		const newOwner = { frame: vi.fn(), closed: vi.fn() };
+		runtime.claim("new", newOwner);
+		oldEvents(JSON.stringify({ type: "host_cancel", callId: "stale-call" }));
+		oldEvents(JSON.stringify({ type: "run_settled", runId: "new" }));
+		oldEvents(null);
+		expect(oldOwner.frame).toHaveBeenCalledTimes(1);
+		expect(oldOwner.closed).toHaveBeenCalledTimes(1);
+		expect(newOwner.frame).not.toHaveBeenCalled();
+		expect(newOwner.closed).not.toHaveBeenCalled();
+		expect(runtime.handle).toBe(replacement);
+		newEvents(JSON.stringify({ type: "run_settled", runId: "new" }));
+		expect(newOwner.frame).toHaveBeenCalledTimes(1);
+		runtime.shutdown();
+		newEvents(null);
+		expect(newOwner.closed).toHaveBeenCalledTimes(1);
+	});
+
 	it("runs a host call in the context active when the run started, replies through the pool, and drops the context at settle", async () => {
 		const als = new AsyncLocalStorage<string>();
 		const replies = (): Array<Record<string, unknown>> => fake.state.sent.filter((c) => c.type === "host_reply");

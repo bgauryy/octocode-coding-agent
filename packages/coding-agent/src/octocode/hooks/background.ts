@@ -1,4 +1,3 @@
-import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import type { FeatureSetup } from "../../core/features/index.ts";
 import { parseJson } from "../shared/util.ts";
 import { visibleControls } from "@octocodeai/octocode-common/sanitize";
@@ -10,7 +9,7 @@ import { sendHookFeedback } from "../wake/senders.ts";
 import { validateCodexOutput } from "./codex-output.ts";
 import { limitCodexContext } from "./context-limit.ts";
 import { STOP_CONTINUE_CAP, STOP_CONTINUE_RUN_CAP } from "./register/types.ts";
-import { asRecord, isRecord } from "@octocodeai/octocode-contracts/guards";
+import { asRecord, errorMessage, isRecord } from "@octocodeai/octocode-contracts/guards";
 
 /** Concurrent background hook processes allowed per session across all protocols; extras queue in arrival order. */
 const MAX_BACKGROUND_HOOKS = 8;

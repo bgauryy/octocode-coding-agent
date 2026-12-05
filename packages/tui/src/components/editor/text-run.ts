@@ -1,5 +1,9 @@
 import { getKeybindings, type Keybinding } from "../../keybindings.ts";
-import { autocompleteSeparatorRegex, cjkBreakRegex, isWhitespaceChar } from "../../utils/chars.ts";
+import {
+	autocompleteSeparatorRegex,
+	cjkBreakRegex,
+	isWhitespaceChar,
+} from "@octocodeai/octocode-common/terminal-width";
 import { autocompleteAfterTyping, inCompletionContext, typingTriggersAutocomplete } from "./editing.ts";
 import { handleEditorInput } from "./input.ts";
 import type { EditorModel } from "./model.ts";

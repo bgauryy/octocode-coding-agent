@@ -331,6 +331,7 @@ async function runSessionUnguarded(
 		await runRpcMode(runtime, {
 			noDialogs: parsed.noDialogs,
 			rpcAsk: parsed.rpcAsk,
+			rpcPanels: parsed.rpcPanels,
 			leanEvents: parsed.rpcLeanEvents,
 		});
 	} else if (appMode === "interactive") {

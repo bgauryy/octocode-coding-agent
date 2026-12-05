@@ -1,6 +1,6 @@
 import { compositeTuiLine } from "../tui/composite.ts";
 import { renderIsolated } from "../tui/render-isolation.ts";
-import { visibleWidth } from "../utils/width.ts";
+import { visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 import { allocateStackSizes, Stack, type StackChild, type StackOptions, visibleStackEntries } from "./stack.ts";
 
 export class HStack extends Stack {

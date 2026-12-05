@@ -60,11 +60,12 @@ export function modelDetails(
 ): string {
 	const rate = (value: number) => (Number.isFinite(value) && value >= 0 ? `$${value}` : "unknown");
 	const cost = activeRates(model.cost, now);
-	const cache = model.promptCache
+	const lifetimes = model.promptCache
 		? Object.entries(model.promptCache)
+				.filter(([tier]) => tier === "short" || tier === "long")
 				.map(([tier, seconds]) => `${tier} ${seconds}s`)
-				.join(", ")
-		: "lifetime unspecified";
+		: [];
+	const cache = lifetimes.length > 0 ? lifetimes.join(", ") : "lifetime unspecified";
 	const cap = contextCapNote(model);
 	return [
 		`ID: ${plainText(model.provider)}/${plainText(model.id)}`,

@@ -1,3 +1,4 @@
+import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { onlyAllowedReaders } from "../../src/octocode/team/reservation-readers.ts";
@@ -114,17 +115,17 @@ const SAMPLES: ReadonlyArray<readonly [number, string, "pass" | "refused" | "ask
 		'find ~/.cursor/projects -maxdepth 3 | head; A="$HOME/Library/Application Support/Cursor/User"; ls "$A" 2>&1 | head; ls "$A/workspaceStorage" 2>/dev/null | wc -l; for d in "$A"/workspaceStorage/*; do [ -f "$d/workspace.json" ] && rg -q octocodecode "$d/workspace.json" && { echo "$d"; cat "$d/workspace.json"; echo; }; done 2>/dev/null | head -10; ls -la "$A/globalStorage/state.vscdb" 2>&1',
 		"pass",
 	],
-	// 7: `n=$(grep -n … | cut -d: -f1)` is not provably a number (a `file:line` prefix would be a file name), so `$((n+1))` could evaluate text: refused
+	// 7: `n=$(grep -n … | cut -d: -f1)` is not provably a number, so `$((n+1))` could evaluate text; the line names no reserved path: runs
 	[
 		7,
 		'cd /Users/dev/code/octocodecode/.octocode/tmp && for f in bash-reservation-readers file-replace-all file-search-coverage files.test permission-hook-cancel-cleanup; do n=$(grep -n "FAIL  test/octocode/$f" decisions-native.log | head -1 | cut -d: -f1); echo "== $f"; sed -n "$((n+1)),$((n+4))p" decisions-native.log; done; n=$(grep -n "FAIL  test/octocode/e2e-commands" decisions-e2e.log | head -1 | cut -d: -f1); sed -n "$((n+1)),$((n+22))p" decisions-e2e.log',
-		"refused",
+		"pass",
 	],
-	// 8: `awk -v s=$s` takes a computed value and `sed -n "${s},$((e-1))p"` a computed script (could hold `w file`): deliberate
+	// 8: `awk -v s=$s` takes a computed value and `sed -n "${s},$((e-1))p"` a computed script; the line names no reserved path: runs
 	[
 		8,
 		"cd packages/coding-agent/docs; s=$(rg -n '^### Chain agents' native-features.md | cut -d: -f1); e=$(awk -v s=$s 'NR>s && /^##/ {print NR; exit}' native-features.md); sed -n \"${s},$((e-1))p\" native-features.md",
-		"refused",
+		"pass",
 	],
 	[
 		9,
@@ -155,7 +156,7 @@ const SAMPLES: ReadonlyArray<readonly [number, string, "pass" | "refused" | "ask
 	[
 		14,
 		"cd /Users/dev/code/octocodecode; for f in $(fd -i extension packages -E node_modules -E dist -E webview | grep -v '/src/'); do b=$(basename $f .test.ts); rg -l --hidden -g '!node_modules' -g '!.octocode/**' -g '!.claude/**' -g '!*.log' -F \"$b\" . | grep -v \"^./$f$\" | sed \"s|^|$b <- |\"; done",
-		"refused",
+		"pass",
 	],
 	[
 		15,
@@ -176,7 +177,7 @@ const SAMPLES: ReadonlyArray<readonly [number, string, "pass" | "refused" | "ask
 	[
 		18,
 		'P=packages/coding-agent; F="$P/src/octocode/render/built-in-renderers.ts $P/src/modes/interactive/interactive-mode/display.ts $P/src/core/export-html/tool-rows.ts $P/src/octocode/ui/export-rows-install.ts $P/src/core/agent-session/reports.ts $P/test/tool-transcript-widths.test.ts $P/test/tool-purpose-block.test.ts $P/test/tool-purpose-metadata.test.ts $P/test/suite/regressions/mcp-tool-renderers.test.ts $P/test/bash-tool-row-state.test.ts $P/test/tool-execution-component.test.ts $P/test/fixtures/tui-design-qa-transcript.ts $P/test/octocode/bash-render-paths.test.ts $P/test/octocode/output-highlighting.test.ts"; yarn oxfmt $F 2>&1 | tail -1; yarn oxlint $F 2>&1 | tail -2; rg -n "tool-execution/built-in" --glob \'!**/node_modules/**\' packages docs scripts *.md 2>/dev/null | head; node scripts/check-package-boundaries.mjs; echo "boundaries exit $?"; node scripts/sdk-reachability.mjs 2>&1 | tail -5; echo "sdk exit $?"',
-		"refused",
+		"ask",
 	],
 	[
 		19,
@@ -209,7 +210,7 @@ const SAMPLES: ReadonlyArray<readonly [number, string, "pass" | "refused" | "ask
 	[
 		24,
 		"cd .octocode/roast; rg -n 'G5' REPORT.md | head -3; n=$(rg -n '^#+ .*G5|\\*\\*G5' REPORT.md | head -1 | cut -d: -f1); sed -n \"${n},$((n+10))p\" REPORT.md | cut -c1-1500; cd ../../packages/coding-agent/src; rg -n 'export function promptCacheTtlMs' -A25 --type ts . ../../ai/src | head -40",
-		"refused",
+		"pass",
 	],
 	[
 		25,
@@ -241,13 +242,8 @@ const SAMPLES: ReadonlyArray<readonly [number, string, "pass" | "refused" | "ask
 
 /** The construct each refused sample's reason names (the gate reports the first stage it cannot check). */
 const REFUSED_FOR: Record<number, string> = {
-	7: "the arithmetic `$((n+1))` names a variable whose value the line does not show",
 	3: "`OCTOCODE_HOME` is a variable",
-	8: "`awk -v s=$s",
-	14: '`rg` is given `"$b"`',
-	18: "`rg` is given `*.md`",
 	20: "`git` is given `packages/coding-agent/src/octocode/native/$d`",
-	24: '`sed -n "${n},$((n+10))p" REPORT.md` is not a read-only command',
 };
 
 /** An input or error redirect whose target is computed by code: refused, whether or not the inner command reads. */
@@ -419,6 +415,8 @@ describe("the reservation gate while a peer holds src/a.ts", () => {
 	async function peerOfHolder() {
 		const db = path.join(tmp(), "team.sqlite");
 		const cwd = tmp();
+		// The folder sample 12 changes into, as in the checkout it ran in: its globs expand there, not in the workspace's parents.
+		mkdirSync(path.join(cwd, "packages/coding-agent/src/octocode/native/prompts"), { recursive: true });
 		const member = async () => {
 			const fake = fakeHost();
 			const team = new Team(fake.api, { OCTOCODE_AGENT_DB: db });
@@ -458,28 +456,42 @@ describe("the reservation gate while a peer holds src/a.ts", () => {
 		// A refusal names the construct that stopped it, not just the wording around it.
 		if (expected === "refused") expect(verdict?.reason).toContain(REFUSED_FOR[_sample]);
 	});
-	it("refuses computed redirect targets through the gate", async () => {
+	/**
+	 * Lines the gate cannot read for their writes are path-scoped: they run while they name no reserved path, and the same
+	 * line naming it (its hidden command touching it, or a word of it) is refused. A computed output target, a hidden
+	 * program (`xargs`) and `((n))` stay refused whatever they name.
+	 */
+	const naming = (command: string) =>
+		command.includes("PWN") ? command.replaceAll("PWN", "src/a.ts") : `${command}; wc -l src/a.ts`;
+	const ALWAYS_REFUSED = new Set([
+		"wc -l 2>$(touch PWN)",
+		"wc -l 2>$(ls)",
+		"((n)); sed -n 1p f.ts",
+		"rg -l x . | xargs sed -n 1p",
+		"rg -l x . | xargs awk '{print}'",
+	]);
+	async function pathScoped(lines: readonly string[], prefix: string) {
 		const peer = await peerOfHolder();
-		for (const command of COMPUTED_REDIRECT) {
-			const verdict = await peer.gate(`rg -n x $dir; ${command}`);
-			expect(verdict?.block || verdict?.ask, command).toBeTruthy();
+		for (const command of lines) {
+			const plain = await peer.gate(`${prefix}${command}`);
+			if (ALWAYS_REFUSED.has(command)) expect(plain, command).toMatchObject({ block: true });
+			else expect(plain, command).toBeUndefined();
+			const held = await peer.gate(`${prefix}${naming(command)}`);
+			expect(held?.block || held?.ask, naming(command)).toBeTruthy();
 		}
+	}
+	it("judges computed redirect targets through the gate by the paths they name", async () => {
+		await pathScoped(COMPUTED_REDIRECT, "rg -n x $dir; ");
+		const peer = await peerOfHolder();
 		for (const command of PLAIN_REDIRECT) expect(await peer.gate(command), command).toBeUndefined();
 	});
-	it("refuses arithmetic on an unknown value through the gate", async () => {
+	it("judges arithmetic on an unknown value through the gate by the paths it names", async () => {
+		await pathScoped(ARITHMETIC_EXEC, "");
 		const peer = await peerOfHolder();
-		for (const command of ARITHMETIC_EXEC) {
-			const verdict = await peer.gate(command);
-			expect(verdict?.block || verdict?.ask, command).toBeTruthy();
-		}
 		for (const command of ARITHMETIC_SAFE) expect(await peer.gate(command), command).toBeUndefined();
 	});
-	it("refuses the splitting words behind an opaque prefix", async () => {
-		const peer = await peerOfHolder();
-		for (const command of SPLITTING) {
-			const verdict = await peer.gate(`rg -n x $dir; ${command}`);
-			expect(verdict?.block || verdict?.ask, command).toBeTruthy();
-		}
+	it("judges the splitting words behind an opaque prefix by the paths they name", async () => {
+		await pathScoped(SPLITTING, "rg -n x $dir; ");
 	});
 	it("refuses the write forms", async () => {
 		const peer = await peerOfHolder();

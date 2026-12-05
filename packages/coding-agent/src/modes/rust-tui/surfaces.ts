@@ -13,8 +13,12 @@ import { formatMissingSessionCwdPrompt, type MissingSessionCwdError } from "../.
 import { changelogMarkdown } from "../../utils/changelog.ts";
 import { headlessCommandActions } from "../headless-actions.ts";
 import { formatResumeNotice } from "../interactive/interactive-mode/resume-notice.ts";
-import { handleImportCommand } from "../interactive/interactive-mode/session-file-commands.ts";
-import { handleResumeSession, offerForkOfTornSession } from "../interactive/interactive-mode/session-navigation.ts";
+import { handleImportCommand, type ImportCommandPort } from "../interactive/interactive-mode/session-file-commands.ts";
+import {
+	handleResumeSession,
+	offerForkOfTornSession,
+	type ResumeSessionPort,
+} from "../interactive/interactive-mode/session-navigation.ts";
 import { createSessionControls } from "../rpc/rpc-mode/session-controls.ts";
 import type { AgentSession } from "../../core/agent-session.ts";
 import type { AgentSessionRuntime } from "../../core/agent-session-runtime.ts";
@@ -40,6 +44,11 @@ export interface BridgeSurface {
 type Outcome = TerminalSubmitOutcome;
 
 /** The session's answer to "Session cwd not found": the folder the client confirms, or none. */
+/** A fatal runtime error in a command the Rust UI serves is the command's refusal: the client shows it. */
+const rethrowFatal = async (prefix: string, error: unknown): Promise<never> => {
+	throw new Error(`${prefix}: ${errorMessage(error)}`);
+};
+
 const missingCwd = (bridge: BridgeSurface) => async (error: MissingSessionCwdError) =>
 	(await bridge.ui.ui.confirm("Session cwd not found", formatMissingSessionCwdPrompt(error.issue)))
 		? error.issue.fallbackCwd
@@ -70,7 +79,7 @@ export async function importSession(bridge: BridgeSurface, text: string): Promis
 	const said: Array<{ level: "info" | "warning" | "error"; text: string }> = [];
 	const confirm = (title: string, message: string) => bridge.ui.ui.confirm(title, message);
 	// The Node command reaches its host through these members only; the client asks and shows them instead.
-	const host = {
+	const host: ImportCommandPort = {
 		runtimeHost: bridge.runtime,
 		showConfirmDialog: confirm,
 		showStatus: (message: string) => said.push({ level: "info", text: message }),
@@ -78,10 +87,8 @@ export async function importSession(bridge: BridgeSurface, text: string): Promis
 		showError: (message: string) => said.push({ level: "error", text: message }),
 		clearStatusIndicator: () => {},
 		promptForMissingSessionCwd: missingCwd(bridge),
-		handleFatalRuntimeError: async (prefix: string, error: unknown): Promise<never> => {
-			throw new Error(`${prefix}: ${errorMessage(error)}`);
-		},
-	} as unknown as Parameters<typeof handleImportCommand>[0];
+		handleFatalRuntimeError: rethrowFatal,
+	};
 	try {
 		await bridge.expect("resume", () => handleImportCommand(host, text));
 	} catch (error) {
@@ -100,7 +107,7 @@ export async function importSession(bridge: BridgeSurface, text: string): Promis
  */
 export function bridgeCommandActions(bridge: BridgeSurface): CommandActions {
 	const controls = createSessionControls(bridge.runtime, false);
-	const resumeHost = {
+	const resumeHost: ResumeSessionPort = {
 		get sessionManager() {
 			return bridge.session.sessionManager;
 		},
@@ -113,10 +120,8 @@ export function bridgeCommandActions(bridge: BridgeSurface): CommandActions {
 		showWarning: (message: string) => bridge.notice(message, "warning"),
 		clearStatusIndicator: () => {},
 		promptForMissingSessionCwd: missingCwd(bridge),
-		handleFatalRuntimeError: async (prefix: string, error: unknown): Promise<never> => {
-			throw new Error(`${prefix}: ${errorMessage(error)}`);
-		},
-	} as unknown as Parameters<typeof handleResumeSession>[0];
+		handleFatalRuntimeError: rethrowFatal,
+	};
 	return {
 		...headlessCommandActions(() => bridge.session),
 		reload: async () => {

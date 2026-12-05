@@ -11,9 +11,11 @@ import {
 	visibleWidth,
 } from "@octocodeai/octocode-tui";
 import { sanitizeTerminalText } from "@octocodeai/octocode-common/sanitize";
+import { displayOf } from "@octocodeai/octocode-common/text";
 import type { MessageRenderer } from "../../../core/features/types.ts";
 import { type CustomMessage, customTypeLabel } from "../../../core/messages.ts";
 import { getMarkdownTheme, theme } from "../../../theme/theme.ts";
+import { contextKindOf, contextRow } from "../../../octocode/ui/context-row.ts";
 import { LongResponse } from "./long-response.ts";
 import { surfaceFill } from "../../../theme/bands.ts";
 
@@ -103,6 +105,20 @@ export class CustomMessageComponent extends Container {
 			}
 		}
 
+		// Context the host injected or wrote: one dim row, the text on expand.
+		const context = contextKindOf(this.message.customType, this.message.content);
+		if (context && !this.rendererFailed) {
+			const row = contextRow(
+				context.label,
+				this.message,
+				{ expanded: this._expanded, outputPad: this.outputPad, collapse: context.collapse },
+				theme,
+			);
+			this.addChild(new Spacer(1));
+			this.addChild(new LongResponse(row, this._expanded, (expanded) => this.setExpanded(expanded)));
+			return;
+		}
+
 		// Default rendering: one blank row above the box, none below, so stacked blocks keep one blank row between them.
 		this.addChild(new Spacer(1));
 		this.addChild(new LongResponse(this.box, this._expanded, (expanded) => this.setExpanded(expanded)));
@@ -118,7 +134,8 @@ export class CustomMessageComponent extends Container {
 						.filter((c): c is TextContent => c.type === "text")
 						.map((c) => c.text)
 						.join("\n");
-		const body = sanitizeTerminalText(text).trim();
+		// The header names the sender for the model; a person reads the text.
+		const body = displayOf(sanitizeTerminalText(text).trim()).body.trim();
 		const oneLine = !this.rendererFailed && body !== "" && !body.includes("\n");
 		this.box.addChild(new Text(oneLine ? `${label} ${this.inlineMarkdown(body)}` : label, 0, 0));
 		if (oneLine) return;

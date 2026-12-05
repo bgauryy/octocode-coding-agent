@@ -82,7 +82,6 @@ describe("native tool deferral", () => {
 				op: { type: "string", enum: ["search", "fetch"] },
 				queries: { type: "array" },
 			},
-			additionalProperties: true,
 			required: ["reason", "op"],
 		});
 		expect(thin.validationParameters).toBe(full.parameters);

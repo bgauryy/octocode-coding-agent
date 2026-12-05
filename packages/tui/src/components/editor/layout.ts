@@ -1,5 +1,5 @@
-import { ELLIPSIS } from "../../tokens/design.ts";
-import { visibleWidth } from "../../utils/width.ts";
+import { ELLIPSIS } from "@octocodeai/octocode-common/terminal-colors";
+import { visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 import { sliceByColumn } from "../../utils/columns.ts";
 import type { EditorState, LayoutLine } from "./types.ts";
 import type { TextChunk } from "./word-wrap.ts";

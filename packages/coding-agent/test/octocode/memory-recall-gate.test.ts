@@ -35,8 +35,6 @@ function seedCommon(store: MemoryStore, words: string[]): void {
 const recall = (store: MemoryStore, query: string, extra: { goal?: string; pinned?: boolean } = {}) =>
 	selectInjection(store, { query, scope: "all", seen: new Set(), topK: 5, pinned: false, ...extra });
 
-const titlesOf = (store: MemoryStore, ids: number[] | undefined) => (ids ?? []).map((id) => store.get(id)?.title ?? "");
-
 describe("recall gate", () => {
 	it("1. recalls nothing for a vague prompt whose words are common in the corpus", () => {
 		withStore((store) => {

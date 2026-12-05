@@ -13,6 +13,7 @@ import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import type { AgentSession } from "../../core/agent-session.ts";
 import type { AgentSessionRuntime } from "../../core/agent-session-runtime.ts";
 import { drainDbWriters } from "../../storage/database.ts";
+import { foregroundChildActive } from "../../utils/foreground-child.ts";
 import type { InteractiveModeOptions } from "../interactive/interactive-mode/types.ts";
 import { formatResumeCommand } from "../interactive/interactive-mode/helpers.ts";
 import { armShutdownDeadline } from "../rpc/shutdown-deadline.ts";
@@ -41,6 +42,8 @@ export interface RustTuiOptions
 	consoleLogFile?: string;
 	/** A file the client records what it drops to (`--debug-log`); off when unset. */
 	debugLog?: string;
+	/** `regular` draws on the main screen and its scrollback (`--inline`); the full screen otherwise. */
+	tuiMode?: "fullscreen" | "regular";
 	/** The client's spawn options (its hello deadline, its environment). */
 	spawn?: SpawnClientOptions;
 	/**
@@ -147,6 +150,7 @@ export async function runRustTuiMode(runtime: AgentSessionRuntime, options: Rust
 		const args = [
 			...(wantsImages(settings) ? ["--images"] : []),
 			...(options.debugLog ? ["--debug-log", options.debugLog] : []),
+			...(options.tuiMode === "regular" ? ["--inline"] : []),
 		];
 		client = spawnClient(options.binary, args, options.spawn);
 	} catch (error) {
@@ -170,11 +174,26 @@ export async function runRustTuiMode(runtime: AgentSessionRuntime, options: Rust
 	let bridge: Bridge | undefined;
 	let release = () => {};
 	let signalled: Promise<void> | undefined;
-	const removeSignals = handleTerminationSignals((signal, code) => {
-		// A second signal while the first shutdown waits ends the process at once, as in RPC mode.
-		if (signalled) return exit(code);
-		signalled = shutdownOnSignal({ runtime, client, exited, bridge, signal, code, graceMs: termGraceMs, exit });
-	});
+	/** A SIGINT was handed to the client: its exit by that signal ends the session as the signal would. */
+	let interrupted = false;
+	const removeSignals = handleTerminationSignals(
+		(signal, code) => {
+			// A second signal while the first shutdown waits ends the process at once, as in RPC mode.
+			if (signalled) return exit(code);
+			signalled = shutdownOnSignal({ runtime, client, exited, bridge, signal, code, graceMs: termGraceMs, exit });
+		},
+		(signal) => {
+			// A Ctrl+C reaches this process only while the terminal is in cooked mode (the client in raw mode reads it as
+			// a key), so a program on the terminal owns it: a child the host started, or the client's own editor run. The
+			// client decides: it ignores SIGINT while an editor holds the terminal and ends with 130 otherwise.
+			if (signal !== "SIGINT" || signalled || !bridge) return true;
+			if (!foregroundChildActive()) {
+				interrupted = true;
+				client.kill("SIGINT");
+			}
+			return false;
+		},
+	);
 	try {
 		let hello: TerminalHello;
 		try {
@@ -292,6 +311,18 @@ export async function runRustTuiMode(runtime: AgentSessionRuntime, options: Rust
 		const requested = live.shutdownRequested;
 		// Open dialogs close with their defaults; nothing reaches the client from here on.
 		release();
+		// The client ended by the SIGINT it was handed (130, or the signal itself before its handlers ran).
+		if (!signalled && interrupted && (code === 130 || code === null))
+			signalled = shutdownOnSignal({
+				runtime,
+				client,
+				exited,
+				bridge,
+				signal: "SIGINT",
+				code: 130,
+				graceMs: termGraceMs,
+				exit,
+			});
 		// The signal's shutdown disposes the runtime and exits the process with the signal's code.
 		if (signalled) {
 			await signalled;

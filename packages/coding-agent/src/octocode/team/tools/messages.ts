@@ -256,7 +256,7 @@ export function registerSendMessageTool(
 			promptSnippet: renderPrompt("tools/send-message/snippet.md"),
 			// A session that starts no children is told only what it can do: reach its parent and teammates.
 			description: canInterrupt
-				? "Queue steering, questions or evidence to teammates; unread departures are reported. A message resumes your finished non-isolated child (not a runner's) or a lingering one (yours, or siblings via your coordinator)."
+				? "Queue steering, questions or evidence to teammates; unread departures are reported. A message resumes your finished non-isolated child (not a runner's) or a lingering one (siblings': via your coordinator)."
 				: "Queue questions or evidence to parent or teammates; runner mail waits.",
 			promptGuidelines: renderPrompt("tools/send-message/guidelines.md").split("\n"),
 			parameters: Type.Object({
@@ -264,14 +264,14 @@ export function registerSendMessageTool(
 					Type.Array(Type.String(), {
 						// Only a top-level session has `peers`; a subagent reaches its own session tree (`resolveTarget`).
 						description: peers
-							? 'Agent id, role, "parent" (exact ids cross trees), Octocode process name or "all" (your tree), one or several; "coordinator" from a linked worktree: the main checkout; omit with replyTo'
+							? 'Agent id, role, process name, "parent" or "all" (your tree); exact ids cross trees; "coordinator" in a linked worktree: main checkout; omit with replyTo'
 							: 'Agent id, role, "parent" (relays beyond) or "all", one or several; omit with replyTo',
 					}),
 				),
 				message: Type.Optional(Type.String()),
 				item: Type.Optional(
 					Type.String({
-						description: "Backlog item for the running child `to` (claimed if unclaimed)",
+						description: "Backlog item for child `to` (claimed if free)",
 					}),
 				),
 				attach: Type.Optional(
@@ -286,7 +286,7 @@ export function registerSendMessageTool(
 				),
 				replyRequired: Type.Optional(
 					Type.Boolean({
-						description: "true: ask for an answer, waking recipients; else FYI",
+						description: "true: wake recipients for an answer; else FYI",
 					}),
 				),
 				callback: Type.Optional(
@@ -314,12 +314,12 @@ export function registerSendMessageTool(
 				),
 				delivery: Type.Optional(
 					StringEnum(canInterrupt ? DELIVERIES : DELIVERIES.filter((each) => each !== "interrupt"), {
-						description: `wake (default): wakes an idle named agent; next: read at its next step${canInterrupt ? "; interrupt: stop its current step" : ""}. Not wake with to: all`,
+						description: `wake (default for parent, child): wake an idle agent; next (default for peers): read at its next step${canInterrupt ? "; interrupt: stop its step" : ""}. Not wake with to: all`,
 					}),
 				),
 				replyTo: Type.Optional(
 					Type.Integer({
-						description: "Message # answered: wakes the asker, closes its ask",
+						description: "Message # answered; closes its ask",
 					}),
 				),
 			}),

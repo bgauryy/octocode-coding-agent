@@ -112,6 +112,16 @@ describe("which delegated items the stall check watches", () => {
 		expect(stalledAt(watched)).toEqual(["B1:quick-wren", "B2:quick-wren"]);
 	});
 
+	it("counts a child's start as progress: a child started minutes ago is not silent since the item's old update", () => {
+		const watched = sources({
+			served: [["cozy-flounder", "B422"]],
+			item: (ref) => ({ ref, state: "ongoing", updatedAt: now - 110 * MIN }),
+			startedAt: () => now - 3 * MIN,
+		});
+		expect(stalledAt(watched)).toEqual([]);
+		expect(stalledAt({ ...watched, startedAt: () => now - 30 * MIN })).toEqual(["B422:cozy-flounder"]);
+	});
+
 	it("counts a running job for the item as progress", () => {
 		const watched = sources({ served: [["quick-wren", "B1"]], jobs: new Set(["B1"]) });
 		expect(stallSubjects(watched, now)).toEqual([{ ref: "B1", agent: "quick-wren", lastProgressAt: now }]);

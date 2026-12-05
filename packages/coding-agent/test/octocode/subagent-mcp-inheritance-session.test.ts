@@ -205,7 +205,7 @@ it("refuses a server add from the model's mcp tool, so nothing reaches the child
 		// Definitions change through `/mcp` or `octocode mcp`; the model's tool refuses before asking the user.
 		const added = f.session.messages.findLast((m) => m.role === "toolResult");
 		expect(added?.isError, JSON.stringify(added)).toBe(true);
-		expect(JSON.stringify(added)).toContain('The mcp intent \\"add\\" was removed');
+		expect(JSON.stringify(added)).toContain("intent: expected one of");
 		expect(f.confirmations).toHaveLength(0);
 
 		f.delegate();

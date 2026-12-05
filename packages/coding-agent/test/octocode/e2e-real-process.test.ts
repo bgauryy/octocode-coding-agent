@@ -316,11 +316,14 @@ describe("what a script reads from a headless run", () => {
 describe("isolate and merge", () => {
 	it("an isolated child's write stays in its worktree until coordinate merge lands it", async () => {
 		const { project, start } = fresh();
-		const child: Step[] = [{ tool: "bash", args: { command: "echo isolated > isolated.txt" } }, { text: "child done" }];
+		const child: Step[] = [
+			{ tool: "bash", args: { command: "echo isolated > isolated.txt" } },
+			{ text: "done: isolated-child-finished" },
+		];
 		const parent: Step[] = [
 			{ tool: "agent", args: { isolate: "worktree", goal: "write in a worktree", task: script(child) } },
 			{ tool: "bash", args: { command: "ls" } },
-			{ tool: "coordinate", args: { action: "merge", id: "{{CHILD}}" } },
+			{ tool: "coordinate", args: { action: "merge", id: "{{CHILD}}" }, afterMessage: "done: isolated-child-finished" },
 			{ tool: "bash", args: { command: "ls" } },
 			{ text: "parent done" },
 		];

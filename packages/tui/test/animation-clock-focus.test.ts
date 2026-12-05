@@ -1,6 +1,6 @@
 import assert from "node:assert";
 import { afterEach, describe, it, mock } from "node:test";
-import { animationClock } from "../src/tokens/clock.ts";
+import { animationClock } from "@octocodeai/octocode-common/terminal-colors";
 
 function advance(ms: number, step = 20): void {
 	for (let done = 0; done < ms; done += step) mock.timers.tick(step);

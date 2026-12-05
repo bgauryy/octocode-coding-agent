@@ -3,6 +3,7 @@ import { evaluateSourcePolicy } from "../../permission/source-policy.ts";
 import { parseSourcePolicy, type SourcePolicy } from "../../permission/source-policy/rules.ts";
 import { fileChanges } from "../../tool-input/file-input.ts";
 import type { HookHandler } from "../contracts.ts";
+import { isChangeTool } from "../../../core/tools/tool-names.ts";
 
 /** Events where Claude Code evaluates a handler's `if` (it also lists PermissionDenied, which this runtime does not emit). */
 export const IF_EVENTS: readonly string[] = ["PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionRequest"];
@@ -37,7 +38,8 @@ export function ifFilter(
 		active: true,
 		toolCallId: "",
 		toolName,
-		input: toolName === "file" && index !== undefined ? { queries: fileChanges(input).slice(index, index + 1) } : input,
+		input:
+			isChangeTool(toolName) && index !== undefined ? { queries: fileChanges(input).slice(index, index + 1) } : input,
 	};
 	return (hook) => {
 		if (hook.if === undefined) return true;

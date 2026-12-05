@@ -8,6 +8,7 @@ import {
 	type ResizeImageWorkerResponse,
 	resizeImageInProcess,
 } from "./image-resize-core.ts";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 export type { ImageResizeOptions, ResizedImage } from "./image-resize-core.ts";
 
@@ -139,7 +140,7 @@ export async function resizeImage(
 		stats.worker += 1;
 		return result;
 	} catch (error) {
-		stats.lastWorkerError = error instanceof Error ? error.message : String(error);
+		stats.lastWorkerError = errorMessage(error);
 		if (inputBytes.byteLength > IN_PROCESS_RESIZE_LIMIT) {
 			stats.inProcessRefused += 1;
 			return null;

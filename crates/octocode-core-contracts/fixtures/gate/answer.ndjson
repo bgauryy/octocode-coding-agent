@@ -1,4 +1,8 @@
 {"decision":"allow"}
+{"decision":"allow","code":"mcp.call","params":{"action":"mcp.read"}}
+{"decision":"ask","code":"mcp.call","params":{"action":"mcp.write"},"findings":[{"kind":"cookies","form":"cdp","subject":"DOM.setFileInputFiles"},{"kind":"control","form":"cdp-download","subject":"Browser.setDownloadBehavior","detail":"/tmp"},{"kind":"upload","form":"upload","subject":"/etc/hosts"}]}
+{"decision":"ask","code":"credential.read","params":{"found":"~/.aws/credentials"}}
+{"decision":"ask","code":"credential.vendor","params":{"found":"~/.codex/auth.json","store":"codex"}}
 {"decision":"refuse","code":"git.shared-state","params":{"what":"git stash"}}
 {"decision":"refuse","code":"git.worktree-add","params":{"what":"git worktree add","by":"subagent"}}
 {"decision":"refuse","code":"git.worktree-add","params":{"what":"git worktree add","by":"orchestrator"},"needs":"orchestrator"}
@@ -11,4 +15,4 @@
 {"decision":"refuse","code":"shell.state-folder","params":{"shown":"x","real":"/work/repo/.octocode/agent/sessions/x"}}
 {"decision":"refuse","code":"role.shell","params":{"kind":"write","subject":"src/a.ts","unjoined":"false"}}
 {"decision":"refuse","code":"shell.memory-file","params":{"shown":"MEMORY.md","subagent":"false"}}
-{"decision":"ask","code":"shell.mode","shell":{"action":"shell","destructive":false,"classes":["file.outside"],"reasons":["shell.target"],"dynamic":true,"protected":false,"targets":["../outside/x","dynamic file target"]}}
+{"decision":"ask","code":"shell.mode","shell":{"action":"shell","destructive":false,"classes":["read.outside","file.outside"],"asks":["read.outside","file.outside"],"reasons":["shell.target"],"places":[{"kind":"write","raw":"$OUT"},{"kind":"write","raw":"out.txt"},{"kind":"read","raw":"/etc/hosts"},{"kind":"write","raw":"../outside/x"}]}}

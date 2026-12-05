@@ -75,6 +75,79 @@ const ITEM = { type: "bug", priority: "p1", state: "todo", goal: "The crash is g
 const COMPLETION = { summary: "fixed it", verification: "passed: ran the repro", files: ["src/a.ts"] };
 
 describe("an owed QA rerun of another session's item", () => {
+	it("records a Ready review across sessions without changing completion ownership", async () => {
+		const { reviewer } = scriptedReviewer({ B1: [{ unavailable: "down" }, ready] });
+		const { session, store } = workspace(reviewer);
+		const holder = session("session-holder");
+		const other = session("session-other");
+		await holder({ op: "add", items: [{ title: "Crash on save", ...ITEM }] });
+		await holder({ op: "claim", id: "B1" });
+		expect(await holder({ op: "done", id: "B1", completion: COMPLETION })).toBe(true);
+		const original = store().get("B1")!.completions.at(-1)!;
+		await other({ op: "add", items: [{ title: "Another fix", ...ITEM }] });
+		await other({ op: "claim", id: "B2" });
+		expect(await other({ op: "done", id: "B2", completion: COMPLETION })).toBe(true);
+		const completed = store().get("B1")!;
+		expect(completed.completions).toHaveLength(2);
+		expect(completed.completions.at(-1)).toMatchObject({
+			actor: original.actor,
+			summary: original.summary,
+			verification: original.verification,
+			replaces: original.id,
+		});
+		expect(completed.completions.at(-1)?.qa).toBeUndefined();
+		expect(completed.assignee).toBe("session-holder");
+		expect(store().audit("B1").at(-1)?.actor.id).toBe("session-other");
+	});
+
+	it.each([ready, changes])(
+		"leaves an item changed during owed review untouched ($verdict.verdict)",
+		async (outcome) => {
+			let attempts = 0;
+			const { session, store } = workspace(async (request) => {
+				if (request.ref !== "B1") return ready;
+				if (++attempts === 1) return { unavailable: "down" };
+				store().update("B1", { title: "Changed while reviewing" }, { id: "session-holder" });
+				return outcome;
+			});
+			const holder = session("session-holder");
+			const other = session("session-other");
+			await holder({ op: "add", items: [{ title: "Crash on save", ...ITEM }] });
+			await holder({ op: "claim", id: "B1" });
+			await holder({ op: "done", id: "B1", completion: COMPLETION });
+			const before = store().get("B1")!;
+			await other({ op: "add", items: [{ title: "Another fix", ...ITEM }] });
+			await other({ op: "claim", id: "B2" });
+			expect(await other({ op: "done", id: "B2", completion: COMPLETION })).toBe(true);
+			expect(store().get("B1")).toMatchObject({
+				state: "done",
+				title: "Changed while reviewing",
+				version: before.version + 1,
+				completions: before.completions,
+			});
+		},
+	);
+
+	it("finds actual review debt beyond historical text matches", async () => {
+		const { reviewer, reviewed } = scriptedReviewer({ B1: [{ unavailable: "down" }, ready] });
+		const { session, store } = workspace(reviewer);
+		const holder = session("session-holder");
+		expect(await holder({ op: "add", items: [{ title: "Crash on save", ...ITEM }] })).toBe(true);
+		expect(await holder({ op: "claim", id: "B1" })).toBe(true);
+		expect(await holder({ op: "done", id: "B1", completion: COMPLETION })).toBe(true);
+		const backlog = store();
+		backlog.agent.db
+			.prepare(
+				"WITH RECURSIVE n(i) AS (SELECT 2 UNION ALL SELECT i + 1 FROM n WHERE i < 502) INSERT INTO backlog (workspace_id, seq, title, state, priority, created_by, created_at, updated_at) SELECT ?, i, 'QA owed historical discussion', 'done', 0, 'user', 1, 1 FROM n",
+			)
+			.run(backlog.repo);
+		expect(await holder({ op: "add", items: [{ title: "Another fix", ...ITEM }] })).toBe(true);
+		expect(await holder({ op: "claim", id: "B503" })).toBe(true);
+		expect(await holder({ op: "done", id: "B503", completion: COMPLETION })).toBe(true);
+		expect(reviewed).toEqual(["B1", "B503", "B1"]);
+		expect(store().get("B1")?.completions.at(-1)?.qa).toBeUndefined();
+	});
+
 	it("does not hand the item to the session whose done ran the rerun, nor block that done", async () => {
 		const { reviewer, reviewed } = scriptedReviewer({
 			B1: [{ unavailable: "the reviewer could not start: down" }, changes],

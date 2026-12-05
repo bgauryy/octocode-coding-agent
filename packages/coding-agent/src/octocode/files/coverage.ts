@@ -69,12 +69,3 @@ export function firstGap(ranges: readonly LineRange[], count: number): number | 
 	}
 	return next > count ? undefined : next;
 }
-
-/** `1–2000, 2501–3000`, or `part` when the lines are unknown. */
-export function describeRanges(ranges: readonly LineRange[]): string {
-	return ranges.length === 0
-		? "only part"
-		: ranges
-				.map(([first, last]) => (Number.isFinite(last) ? `lines ${first}–${last}` : `lines ${first} to the end`))
-				.join(", ");
-}

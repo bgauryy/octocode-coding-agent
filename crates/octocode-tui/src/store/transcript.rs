@@ -104,6 +104,25 @@ impl Cell {
         }
     }
 
+    /// What makes two system rows the same line: an activity row that collapses repeats, by kind and text.
+    fn repeat_key(&self) -> Option<(&str, &str)> {
+        match &self.body {
+            CellBody::Activity(activity) if activity.collapses_repeats() => {
+                Some((activity.kind.as_str(), activity.text.as_str()))
+            }
+            _ => None,
+        }
+    }
+
+    /// Who wrote this cell when it is a host notice that may fold into a group: not a failure, and drawn.
+    fn group_member(&self) -> Option<String> {
+        if !self.is_visible() {
+            return None;
+        }
+        let notice = self.message()?.host_notice()?;
+        (!notice.failure).then_some(notice.name)
+    }
+
     pub fn message(&self) -> Option<&Message> {
         match &self.body {
             CellBody::Message(message) => Some(message),
@@ -216,9 +235,131 @@ impl TranscriptSlice {
         self.cells.len()
     }
 
-    /// Cells that draw something.
+    /// Cells that draw something. A system row that repeats the one drawn just before it (hidden cells between them
+    /// do not count) is folded into that row, which shows the count (`repeat_count`).
     pub fn visible(&self) -> impl Iterator<Item = &Cell> {
-        self.cells.iter().filter(|cell| cell.is_visible())
+        let mut previous: Option<(&str, &str)> = None;
+        let mut in_group = false;
+        self.cells.iter().filter(move |cell| {
+            if !cell.is_visible() {
+                return false;
+            }
+            let key = cell.repeat_key();
+            let repeat = key.is_some() && key == previous;
+            previous = key;
+            // A host notice right after another folds into that group's first row (`notice_group`).
+            let member = cell.group_member().is_some();
+            let folded = member && in_group;
+            in_group = member;
+            !repeat && !folded
+        })
+    }
+
+    /// The names of the host notices the row `id` stands for when it opens a run of two or more (itself first, in order,
+    /// each kept once); empty when `id` is not the head of such a run.
+    pub fn notice_group(&self, id: &CellId) -> Vec<String> {
+        let Some(index) = self.index_of(id) else {
+            return Vec::new();
+        };
+        let Some(first) = self.cells.get(index).and_then(Cell::group_member) else {
+            return Vec::new();
+        };
+        let before = self.cells[..index]
+            .iter()
+            .rev()
+            .find(|cell| cell.is_visible())
+            .and_then(Cell::group_member);
+        if before.is_some() {
+            return Vec::new();
+        }
+        let mut names = vec![first];
+        for name in self.cells[index + 1..]
+            .iter()
+            .filter(|cell| cell.is_visible())
+            .map_while(Cell::group_member)
+        {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        // A run of one is the notice itself.
+        let run = self.group_run(index);
+        if run < 2 { Vec::new() } else { names }
+    }
+
+    /// The cells of the run of host notices that opens at `index`.
+    pub fn group_run(&self, index: usize) -> usize {
+        self.cells[index..]
+            .iter()
+            .filter(|cell| cell.is_visible())
+            .take_while(|cell| cell.group_member().is_some())
+            .count()
+    }
+
+    /// The cells of the run that opens at the row `id`, in order.
+    pub fn group_cells(&self, id: &CellId) -> Vec<&Cell> {
+        let Some(index) = self.index_of(id) else {
+            return Vec::new();
+        };
+        self.cells[index..]
+            .iter()
+            .filter(|cell| cell.is_visible())
+            .take_while(|cell| cell.group_member().is_some())
+            .collect()
+    }
+
+    /// Marks the first row of the host-notice run that holds `index` as changed: its group row moved.
+    fn touch_notice_head(&mut self, index: usize) {
+        if self.cells.get(index).and_then(Cell::group_member).is_none() {
+            return;
+        }
+        let head = self.cells[..=index]
+            .iter()
+            .enumerate()
+            .rev()
+            .filter(|(_, cell)| cell.is_visible())
+            .take_while(|(_, cell)| cell.group_member().is_some())
+            .last()
+            .map(|(at, _)| at);
+        if let Some(head) = head.filter(|head| *head != index) {
+            let rev = self.bump();
+            self.cells[head].rev = rev;
+        }
+    }
+
+    /// How many times the system row `id` is drawn in a row: 1 for a line seen once, more when the identical rows
+    /// that follow it were folded into it.
+    pub fn repeat_count(&self, id: &CellId) -> usize {
+        let Some(index) = self.index_of(id) else {
+            return 1;
+        };
+        let Some(key) = self.cells.get(index).and_then(Cell::repeat_key) else {
+            return 1;
+        };
+        1 + self.cells[index + 1..]
+            .iter()
+            .filter(|cell| cell.is_visible())
+            .take_while(|cell| cell.repeat_key() == Some(key))
+            .count()
+    }
+
+    /// Marks the first row of the run of identical system rows that holds `index` as changed: its count moved.
+    fn touch_run_head(&mut self, index: usize) {
+        let Some(key) = self.cells.get(index).and_then(Cell::repeat_key) else {
+            return;
+        };
+        let head = self.cells[..index]
+            .iter()
+            .enumerate()
+            .rev()
+            .filter(|(_, cell)| cell.is_visible())
+            .take_while(|(_, cell)| cell.repeat_key() == Some(key))
+            .last()
+            .map(|(at, _)| at);
+        if let Some(head) = head {
+            let rev = self.bump();
+            self.cells[head].rev = rev;
+        }
     }
 
     pub fn index_of(&self, id: &CellId) -> Option<usize> {
@@ -357,6 +498,8 @@ impl TranscriptSlice {
                     cell.body = body;
                     cell.rev = rev;
                 }
+                self.touch_run_head(index);
+                self.touch_notice_head(index);
                 return;
             }
             let toggled = self.cells.get(index).is_some_and(|cell| cell.toggled);
@@ -408,6 +551,8 @@ impl TranscriptSlice {
             .partition_point(|existing| existing.key <= cell.key);
         self.cells.insert(position, cell);
         self.reindex_from(position);
+        self.touch_run_head(position);
+        self.touch_notice_head(position);
     }
 
     fn reindex_from(&mut self, from: usize) {
@@ -444,6 +589,8 @@ impl TranscriptSlice {
     /// bodies, what was asked for, retried replies, thinking runs shown or hidden by a click). A reset or a new
     /// snapshot of the same session keeps them: its cells still refer to them.
     pub fn clear_session(&mut self) {
+        // Another session's cells may share ids with these: no layout of the old session stays valid.
+        self.layout_epoch += 1;
         self.assets.clear();
         self.retried.clear();
         self.thinking_runs.clear();
@@ -463,16 +610,35 @@ impl TranscriptSlice {
 
     /// Replaces every wire cell (snapshot, reset); local notices stay.
     pub fn replace_wire(&mut self, cells: Vec<(CellId, Option<u64>, CellBody)>) {
-        let locals: Vec<Cell> = self
-            .cells
-            .drain(..)
-            .filter(|cell| matches!(cell.id, CellId::Local(_)))
-            .collect();
+        // A cell the snapshot leaves as it was keeps its `rev`, so its cached layout stays valid.
+        let mut old: HashMap<CellId, Cell> = HashMap::with_capacity(self.cells.len());
+        let mut locals: Vec<Cell> = Vec::new();
+        for cell in self.cells.drain(..) {
+            if matches!(cell.id, CellId::Local(_)) {
+                locals.push(cell);
+            } else {
+                old.insert(cell.id.clone(), cell);
+            }
+        }
         self.index.clear();
         self.max_order = None;
+        // A notice the host said while it started is in the snapshot as an activity too: the local one stays alone.
+        let links = &self.notice_links;
+        let cells: Vec<_> = cells
+            .into_iter()
+            .filter(|(_, _, body)| match body {
+                CellBody::Activity(activity) => {
+                    !notice_repeated(locals.iter().rev().take(8), links, activity)
+                }
+                _ => true,
+            })
+            .collect();
         for (id, order, body) in cells {
             let key = self.key_for_order(order);
-            let rev = self.bump();
+            let rev = match old.get(&id) {
+                Some(before) if !before.toggled && before.body == body => before.rev,
+                _ => self.bump(),
+            };
             self.cells.push(Cell {
                 id,
                 key,
@@ -623,6 +789,15 @@ impl TranscriptSlice {
         self.reindex_from(position);
     }
 
+    /// Replies a replayed session set aside for a retry now read as retried; a reply whose mark changed lays out again.
+    pub fn mark_replayed_retries(&mut self, ids: Vec<String>) {
+        for id in ids {
+            if self.retried.insert(id.clone()) {
+                self.update(&CellId::Message(id), |_| ());
+            }
+        }
+    }
+
     /// A retry starts (`retried: true`): the newest assistant reply is the attempt that failed, and it reads as retried
     /// from now on; a retry cancelled before it ran (`false`) takes that back (`markRetriedAttempt`).
     pub fn mark_retried(&mut self, retried: bool) {
@@ -719,28 +894,58 @@ impl TranscriptSlice {
     /// drops the `session.activity` notice with the same text and level that follows): a live `notice` activity whose
     /// text and level match one of the latest local notices.
     pub fn repeats_local_notice(&self, activity: &Activity) -> bool {
-        if activity.source != crate::protocol::ActivitySource::Live {
-            return false;
-        }
-        let level = match activity.notice_level() {
-            None => return false,
-            Some(crate::protocol::NoticeLevelWire::Warning) => NoticeLevel::Warning,
-            Some(crate::protocol::NoticeLevelWire::Error) => NoticeLevel::Error,
-            Some(_) => NoticeLevel::Info,
-        };
+        notice_repeated(
+            self.cells.iter().rev().take(8),
+            &self.notice_links,
+            activity,
+        )
+    }
+
+    /// Whether a live `notice` activity of the wire (a snapshot's) already shows `text` at `level`: the notice
+    /// `ui.request notify` brings after the snapshot is the same one.
+    pub fn repeats_wire_notice(&self, level: NoticeLevel, text: &str) -> bool {
         self.cells.iter().rev().take(8).any(|cell| {
-            let CellBody::Notice(notice) = &cell.body else {
+            let CellBody::Activity(activity) = &cell.body else {
                 return false;
             };
-            // A notice's link label is not part of the message the activity repeats.
-            let message = self
-                .notice_links
-                .get(&cell.id)
-                .and_then(|(label, _)| notice.text.strip_suffix(label.as_str()))
-                .unwrap_or(&notice.text);
-            notice.level == level && message == activity.text
+            activity.source == crate::protocol::ActivitySource::Live
+                && activity.notice_level().map(notice_level_of) == Some(level)
+                && activity.text == text
         })
     }
+}
+
+fn notice_level_of(level: crate::protocol::NoticeLevelWire) -> NoticeLevel {
+    match level {
+        crate::protocol::NoticeLevelWire::Warning => NoticeLevel::Warning,
+        crate::protocol::NoticeLevelWire::Error => NoticeLevel::Error,
+        _ => NoticeLevel::Info,
+    }
+}
+
+/// Whether one of `cells` is a local notice that `activity` (a live `notice`) repeats.
+fn notice_repeated<'a>(
+    mut cells: impl Iterator<Item = &'a Cell>,
+    links: &HashMap<CellId, (String, Option<String>)>,
+    activity: &Activity,
+) -> bool {
+    if activity.source != crate::protocol::ActivitySource::Live {
+        return false;
+    }
+    let Some(level) = activity.notice_level().map(notice_level_of) else {
+        return false;
+    };
+    cells.any(|cell| {
+        let CellBody::Notice(notice) = &cell.body else {
+            return false;
+        };
+        // A notice's link label is not part of the message the activity repeats.
+        let message = links
+            .get(&cell.id)
+            .and_then(|(label, _)| notice.text.strip_suffix(label.as_str()))
+            .unwrap_or(&notice.text);
+        notice.level == level && message == activity.text
+    })
 }
 
 /// `statusLink`'s check: an http(s) URL with something after the scheme and no spaces or control characters.
@@ -900,6 +1105,42 @@ mod tests {
         slice.update(&b, |cell| cell.toggled = true);
         assert_eq!(slice.get(&a).map(|cell| cell.rev), before_a);
         assert_ne!(slice.get(&b).map(|cell| cell.rev), before_b);
+    }
+
+    #[test]
+    fn a_snapshot_keeps_the_layout_of_cells_it_leaves_unchanged() {
+        let mut slice = TranscriptSlice::default();
+        let (a, b) = (
+            CellId::Message("a".to_string()),
+            CellId::Message("b".to_string()),
+        );
+        slice.replace_wire(vec![
+            (a.clone(), Some(0), notice("a")),
+            (b.clone(), Some(1), notice("b")),
+        ]);
+        let before = |slice: &TranscriptSlice, id: &CellId| slice.get(id).map(|cell| cell.rev);
+        let (a0, b0) = (before(&slice, &a), before(&slice, &b));
+        slice.replace_wire(vec![
+            (a.clone(), Some(0), notice("a")),
+            (b.clone(), Some(1), notice("changed")),
+        ]);
+        assert_eq!(
+            before(&slice, &a),
+            a0,
+            "an unchanged cell keeps its rev, so its cached layout holds"
+        );
+        assert_ne!(before(&slice, &b), b0, "a changed cell lays out again");
+        slice.update(&a, |cell| cell.toggled = true);
+        let toggled = before(&slice, &a);
+        slice.replace_wire(vec![
+            (a.clone(), Some(0), notice("a")),
+            (b.clone(), Some(1), notice("changed")),
+        ]);
+        assert_ne!(
+            before(&slice, &a),
+            toggled,
+            "a snapshot resets a toggled cell, which lays out again"
+        );
     }
 
     #[test]

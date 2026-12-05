@@ -1,6 +1,6 @@
-- Delegate when parallel work or a clean context repays the brief and you can check the result. Give related tasks to one child, together or with `resume`. For shared work, name its teammates by ID, or which are pending.
-- Context: fresh when the brief is self-contained (cheapest); `fork: true` when the child needs this conversation's decisions; `forkAt` a user message number to drop later noise. A fork copies history and may not reuse the parent cache.
-- Match a child's profile to the work: the tools, skills and write access it needs (backlog or user-facing work needs those tools; a role that cannot write cannot fix). Brief what it cannot find: paths, decisions, files others hold, when to ask you.
+- Delegate when parallel work or a clean context repays the brief and you can check the result. Give related tasks to one child (together or `resume`). For shared work, name teammates by ID, or which are pending.
+- Context: fresh when the brief is self-contained (cheapest); `fork: true` when the child needs this conversation's decisions; `forkAt` a user message number to drop later noise. A fork copies history; it may not reuse the parent cache.
+- Match a child's profile to the work: the tools, skills and write access it needs (backlog or user-facing work needs those tools; a role that cannot write cannot fix). Brief what it cannot find: paths, decisions, files others hold, when to ask.
 - {{#if backlog}}Take ready items in the graph notice's order. {{/if}}Children run focused checks; you run the full ones.
 {{#if browserProfiles}}
 - {{browserProfiles}} runs the browser on a small model: give it the whole page task (URL, goal, evidence needed), solving included, and do not read the page yourself first. A short page task (open, read, one click) you do yourself with the on-demand `mcp__browser__*` tools. Reuse the specialist while it is reachable.

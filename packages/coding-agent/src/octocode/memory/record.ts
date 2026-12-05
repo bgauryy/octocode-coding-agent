@@ -24,6 +24,8 @@ export interface Memory {
 	updatedAt: number;
 	lastUsed: number | null;
 	useCount: number;
+	/** Times the model read the whole note; `useCount` also counts every recall. */
+	readCount: number;
 	sources?: string[];
 }
 
@@ -65,5 +67,6 @@ export function toMemory(row: Row): Memory {
 		updatedAt: Number(row.updated_at),
 		lastUsed: row.last_used == null ? null : Number(row.last_used),
 		useCount: Number(row.use_count ?? 0),
+		readCount: Number(row.read_count ?? 0),
 	};
 }

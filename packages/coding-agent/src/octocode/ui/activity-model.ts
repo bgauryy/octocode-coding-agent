@@ -1,11 +1,13 @@
 import { fileChanges } from "../tool-input/file-input.ts";
 import { visibleWidth } from "@octocodeai/octocode-tui";
+import { parseMcpToolName } from "@octocodeai/octocode-common/mcp-names";
 import { redactSecrets, sanitizeTerminalText } from "@octocodeai/octocode-common/sanitize";
 import { clipColumns, queryTarget } from "../shared/text.ts";
 import { asRecord, isRecord } from "@octocodeai/octocode-contracts/guards";
 import { Thought } from "../render/thought.ts";
 import { firstLine } from "../shared/util.ts";
 import { toolHint } from "../../utils/tool-hint.ts";
+import { isChangeTool } from "../../core/tools/tool-names.ts";
 
 /** What the model is doing between tool runs. */
 type Phase = "idle" | "model" | "thinking" | "writing" | "calling";
@@ -31,7 +33,7 @@ const BATCH_NAMES = 2;
 
 /** `mcp__<server>__search` → `search`: the server prefix only costs width. */
 export function shortToolName(name: string): string {
-	return name.replace(/^mcp__[^_]+(?:_[^_]+)*?__/, "");
+	return parseMcpToolName(name)?.tool ?? name;
 }
 
 /** Text for the working line and the shared team database: no terminal controls, one line, no URL credentials or secrets. */
@@ -46,8 +48,11 @@ function safeText(text: string): string {
 export function callTarget(name: string, args: unknown): { hint: string; more: number } {
 	const input = asRecord(args);
 	if (shortToolName(name) === "agent" && typeof input.goal === "string") return { hint: safeText(input.goal), more: 0 };
-	const queries =
-		name === "file" ? fileChanges(input) : Array.isArray(input.queries) ? input.queries.filter(isRecord) : [];
+	const queries = isChangeTool(name)
+		? fileChanges(input)
+		: Array.isArray(input.queries)
+			? input.queries.filter(isRecord)
+			: [];
 	if (queries.length > 0) return { hint: safeText(queryTarget(queries[0])), more: queries.length - 1 };
 	return { hint: safeText(toolHint(args)), more: 0 };
 }

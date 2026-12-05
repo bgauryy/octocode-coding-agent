@@ -12,7 +12,7 @@
 		"zod": "4.6.7"
 	},
 	"peerDependencies": {
-		"@modelcontextprotocol/server": "2.3.1"
+		"@modelcontextprotocol/server": "2.4.0"
 	},
 	"peerDependenciesMeta": {
 		"@modelcontextprotocol/server": {

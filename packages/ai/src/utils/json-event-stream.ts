@@ -11,6 +11,7 @@ import type { ProviderRequestOptions } from "../types.ts";
 import { raceWithAbortSignal } from "./abort.ts";
 import { redactProviderText } from "./error-body.ts";
 import { iterateSseMessages, throwOnSseErrorEvent } from "./server-sent-events.ts";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 /**
  * Responses retain a whole-stream deadline; Completions end it after successful response headers.
@@ -128,7 +129,7 @@ async function* iterateJsonEvents(
 		} catch (error) {
 			// Name the API and quote the frame, with credentials removed, so the failure can be traced to its source.
 			const name = event.event ? ` ${event.event}` : "";
-			const message = error instanceof Error ? error.message : String(error);
+			const message = errorMessage(error);
 			throw new Error(`Could not parse ${label} SSE event${name}: ${message}; data=${redactProviderText(event.data)}`, {
 				cause: error,
 			});

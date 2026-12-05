@@ -28,7 +28,7 @@
  */
 
 // Host-free scanner from common, so the SDK does not load the interactive tui package.
-import { incompleteAnsiStart, stripTerminalSequences } from "@octocodeai/octocode-common/ansi";
+import { incompleteAnsiStart, stripAnsi } from "@octocodeai/octocode-common/ansi";
 
 // Longest unfinished sequence held back while streaming. Longer ones are processed as-is.
 const MAX_PENDING_ANSI_LENGTH = 256;
@@ -45,9 +45,4 @@ export function splitIncompleteAnsiSuffix(value: string): { complete: string; pe
 	return { complete: value.slice(0, splitAt), pending: value.slice(splitAt) };
 }
 
-export function stripAnsi(value: string): string {
-	if (typeof value !== "string") {
-		throw new TypeError(`Expected a \`string\`, got \`${typeof value}\``);
-	}
-	return stripTerminalSequences(value);
-}
+export { stripAnsi };

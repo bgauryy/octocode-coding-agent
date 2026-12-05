@@ -34,8 +34,14 @@ interface ConfigurationParams {
 const parameters = Type.Object({
 	op: StringEnum(OPS),
 	id: Type.Optional(Type.String({ description: "settings key or kind:name; list: filter" })),
-	value: Type.Optional(Type.Unknown()),
-	scope: Type.Optional(StringEnum(["global", "workspace"])),
+	value: Type.Optional(
+		Type.Unknown({ description: "set/add: value matching the entry type; get the entry first to inspect its schema" }),
+	),
+	scope: Type.Optional(
+		StringEnum(["global", "workspace"], {
+			description: "Write destination; default global. workspace applies to this project.",
+		}),
+	),
 });
 
 /** The settings file of a scope, for the approval text. */

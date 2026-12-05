@@ -8,7 +8,12 @@
 	},
 	"planMode": {
 		"reads": ["askUser", "render", "skill", "web"],
-		"backlogReads": { "backlog": ["get"], "backlogPlan": ["list", "stat"] },
+		"readOps": {
+			"archive": ["get", "list", "search"],
+			"backlog": ["get"],
+			"backlogPlan": ["list", "stat"],
+			"memory": ["get", "list", "search"]
+		},
 		"mcpManage": { "tool": "mcp", "reads": ["list", "read", "resources", "restart", "tools"] }
 	}
 }

@@ -2,9 +2,7 @@ import { fuzzyFilter } from "../fuzzy.ts";
 import { getKeybindings } from "../keybindings.ts";
 import { formatKeyText } from "../keys/display.ts";
 import type { Component, TuiMouseEvent, TuiMouseEventResult } from "../tui.ts";
-import { wrapTextWithAnsi } from "../utils/wrap.ts";
-import { visibleWidth } from "../utils/width.ts";
-import { truncateToWidth } from "../utils/truncate.ts";
+import { wrapTextWithAnsi, visibleWidth, truncateToWidth } from "@octocodeai/octocode-common/terminal-width";
 import { Input } from "./input.ts";
 
 export interface SettingItem {

@@ -25,7 +25,8 @@ use ratatui::text::{Line, Span};
 use crate::keymap::{KeyContext, cmd};
 use crate::protocol::RpcCommand;
 use crate::store::{
-    Action, EditorAction, EditorMode, NoticeLevel, Outgoing, OverlayAction, OverlayKind, Store,
+    Action, EditorAction, EditorMode, NoticeLevel, Outgoing, OverlayAction, OverlayKind,
+    PasteContext, Store,
 };
 use crate::text::str_width;
 use crate::theme::Token;
@@ -211,8 +212,13 @@ impl Editor {
     fn exit_note(ctx: &Ctx<'_>, view: &ViewState) -> Option<String> {
         let at = view.last_ctrl_c?;
         (ctx.now.saturating_duration_since(at) < EXIT_PRESS_WINDOW).then(|| {
+            let restore = if view.ctrl_c_cleared {
+                "cleared · ↑ restores · "
+            } else {
+                ""
+            };
             format!(
-                "{} again to exit",
+                "{restore}{} again to exit",
                 ctx.store.keymap.shortcut_text(cmd::CLEAR)
             )
         })
@@ -583,10 +589,15 @@ fn ctrl_c(view: &mut ViewState, store: &Store, now: Instant) -> KeyOutcome {
         return KeyOutcome::action(Action::Quit);
     }
     view.last_ctrl_c = Some(now);
+    view.ctrl_c_cleared = false;
     match abort_actions(view, store, now) {
         Some(actions) => KeyOutcome::Consumed(actions),
         None if store.editor.is_empty() => KeyOutcome::consumed(),
-        None => KeyOutcome::action(Action::Editor(EditorAction::Clear)),
+        // The store records the cleared draft in history (`EditorAction::Clear`).
+        None => {
+            view.ctrl_c_cleared = true;
+            KeyOutcome::action(Action::Editor(EditorAction::Clear))
+        }
     }
 }
 
@@ -623,11 +634,6 @@ fn submit(view: &mut ViewState, store: &Store, now: Instant, follow_up: bool) ->
 }
 
 /// Editor keys. Typed characters insert; editor commands map through `editor::keymap`.
-pub fn handle_key(view: &mut ViewState, key: &KeyEvent, store: &Store) -> KeyOutcome {
-    handle_key_at(view, key, store, Instant::now())
-}
-
-/// [`handle_key`] at a given time (the escape and Ctrl+C windows, the paste burst).
 pub fn handle_key_at(
     view: &mut ViewState,
     key: &KeyEvent,
@@ -709,7 +715,9 @@ pub fn handle_key_at(
                 view.editor.jump = Some(command == cmd::JUMP_FORWARD);
                 KeyOutcome::consumed()
             }
-            cmd::PASTE_IMAGE => KeyOutcome::Consumed(clipboard_paste(store)),
+            cmd::PASTE_IMAGE => {
+                KeyOutcome::Consumed(vec![Action::PasteClipboard(paste_context(store))])
+            }
             // Ctrl+D on an empty editor exits (global); with text it deletes forward.
             cmd::DELETE_FORWARD if editor.is_empty() => KeyOutcome::Pass,
             // Alt+Up: the last queued message back in the editor.
@@ -823,10 +831,23 @@ fn file_paths_text(
     Ok(format!("{lead}{joined}{trail}"))
 }
 
-/// Ctrl+V: file paths on the clipboard (a Finder copy) are inserted as text; else an image goes to a private temp
-/// file whose path is inserted (the host attaches it when the prompt is sent); else the clipboard text is inserted
-/// (`handleClipboardPaste`). The temp file is always a PNG: the clipboard hands over decoded pixels.
-fn clipboard_paste(store: &Store) -> Vec<Action> {
+/// The text around the cursor that a ctrl+v file list is spaced from.
+fn paste_context(store: &Store) -> PasteContext {
+    let buffer = &store.editor.buffer;
+    let text = buffer.text();
+    let cursor = buffer.cursor().min(text.len());
+    PasteContext {
+        shell: store.editor.mode() != EditorMode::Prompt,
+        before: text[..cursor].chars().next_back().filter(|ch| *ch != '\n'),
+        after: text[cursor..].chars().next().filter(|ch| *ch != '\n'),
+    }
+}
+
+/// Ctrl+V, on a blocking task (`Effect::PasteClipboard`): file paths on the clipboard (a Finder copy) are inserted as
+/// text; else an image goes to a private temp file whose path is inserted (the host attaches it when the prompt is
+/// sent); else the clipboard text is inserted (`handleClipboardPaste`). The temp file is always a PNG: the clipboard
+/// hands over decoded pixels.
+pub fn clipboard_paste(context: &PasteContext) -> Vec<Action> {
     let failed = |error: String| {
         vec![Action::Notice {
             level: NoticeLevel::Error,
@@ -844,13 +865,7 @@ fn clipboard_paste(store: &Store) -> Vec<Action> {
             .iter()
             .map(|path| path.display().to_string())
             .collect();
-        let buffer = &store.editor.buffer;
-        let text = buffer.text();
-        let cursor = buffer.cursor().min(text.len());
-        let before = text[..cursor].chars().next_back().filter(|ch| *ch != '\n');
-        let after = text[cursor..].chars().next().filter(|ch| *ch != '\n');
-        let shell = store.editor.mode() != EditorMode::Prompt;
-        return match file_paths_text(&paths, shell, before, after) {
+        return match file_paths_text(&paths, context.shell, context.before, context.after) {
             Ok(text) => vec![Action::Editor(EditorAction::InsertStr(text))],
             Err(error) => failed(error),
         };
@@ -1232,6 +1247,7 @@ mod tests {
                 bash: 0,
                 external: 0,
                 names: None,
+                words: Some("Waiting on 2 agents".to_string()),
             },
         ));
         let top = &rows(&fixture.render(60))[0];
@@ -1371,6 +1387,36 @@ mod tests {
         );
     }
 
+    /// Ctrl+C on a draft clears it and says how to get it back; on an empty editor only the exit note shows.
+    #[test]
+    fn ctrl_c_on_a_draft_says_up_restores_it() {
+        let mut fixture = Fixture::new(30);
+        fixture.text("line one\nline two");
+        fixture.key(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert!(fixture.store.editor.is_empty());
+        let screen = rows(&fixture.render(60));
+        assert!(
+            screen
+                .iter()
+                .any(|row| row.contains(" cleared · ↑ restores · ctrl+c again to exit ")),
+            "{screen:?}"
+        );
+        fixture.view.last_ctrl_c = None;
+        fixture.key(KeyCode::Up, KeyModifiers::NONE);
+        assert_eq!(fixture.store.editor.text(), "line one\nline two");
+        fixture.apply(vec![Action::Editor(EditorAction::Clear)]);
+        fixture.view.last_ctrl_c = None;
+        let actions = fixture.key(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert!(actions.is_empty(), "{actions:?}");
+        let screen = rows(&fixture.render(60));
+        assert!(
+            screen
+                .iter()
+                .any(|row| row.contains(" ctrl+c again to exit ") && !row.contains("cleared")),
+            "{screen:?}"
+        );
+    }
+
     #[test]
     fn the_exit_note_takes_the_bottom_rule_for_a_second() {
         let mut fixture = Fixture::new(30);
@@ -1438,6 +1484,28 @@ mod tests {
             Ok("/a/b.png")
         );
         assert!(file_paths_text(&["/a\u{1b}b".to_string()], false, None, None).is_err());
+    }
+
+    #[test]
+    fn ctrl_v_asks_for_the_clipboard_off_the_event_loop() {
+        let mut fixture = Fixture::new(30);
+        fixture.type_str("ab");
+        fixture.apply(vec![Action::Editor(EditorAction::SetCursor(1))]);
+        let context = PasteContext {
+            shell: false,
+            before: Some('a'),
+            after: Some('b'),
+        };
+        // The key only asks: the clipboard is read where the effect runs, never in the key handler.
+        assert_eq!(
+            fixture.key(KeyCode::Char('v'), KeyModifiers::CONTROL),
+            vec![Action::PasteClipboard(context.clone())]
+        );
+        assert_eq!(fixture.store.editor.buffer.text(), "ab");
+        assert_eq!(
+            crate::store::reduce(&mut fixture.store, Action::PasteClipboard(context.clone())),
+            vec![crate::store::Effect::PasteClipboard(context)]
+        );
     }
 
     #[test]
@@ -1684,7 +1752,10 @@ mod tests {
             let mut fixture = Fixture::new(30);
             fixture.store.session.session_id = "s1".to_string();
             fixture.store.session.phase = Some(crate::protocol::Phase::Working(
-                crate::protocol::PhaseWorking { activity: None },
+                crate::protocol::PhaseWorking {
+                    activity: None,
+                    words: None,
+                },
             ));
             fixture.text("draft");
             let effects = reduce(&mut fixture.store, Action::Interrupt);
@@ -1711,7 +1782,10 @@ mod tests {
             let mut fixture = Fixture::new(30);
             fixture.store.session.session_id = "s1".to_string();
             fixture.store.session.phase = Some(crate::protocol::Phase::Working(
-                crate::protocol::PhaseWorking { activity: None },
+                crate::protocol::PhaseWorking {
+                    activity: None,
+                    words: None,
+                },
             ));
             fixture.text("draft");
             let effects = reduce(&mut fixture.store, Action::Interrupt);

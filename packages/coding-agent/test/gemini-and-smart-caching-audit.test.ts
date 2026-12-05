@@ -1,14 +1,13 @@
 import type { Api, AssistantMessage, Model } from "@octocodeai/octocode-ai";
 import { getBuiltinModel } from "@octocodeai/octocode-ai/providers/all";
 import { describe, expect, it } from "vitest";
-import { cacheMissNoiseFloorTokens, collectCacheMisses } from "../src/core/cache-stats.ts";
+import { collectCacheMisses, minCacheableTokens } from "../src/core/cache-stats.ts";
 import { warmingDecision } from "../src/core/cache-warmer/decision.ts";
 import { price, priceWithCacheRewrite } from "../src/core/cache-warmer/economics.ts";
 import { applyModelsJson } from "../src/core/provider-composer/models.ts";
 import { SessionCodec } from "../src/core/session-manager/codec.ts";
 import { catalogPrices } from "../src/octocode/compaction/clearing-cost.ts";
 import { cacheLifetimeMs } from "../src/octocode/profiler/cache-lifetime.ts";
-import { minCacheableTokens } from "../src/octocode/profiler/derive.ts";
 import { parseTranscript, prepare } from "../src/octocode/profiler/entries.ts";
 import { requestLayers } from "../src/octocode/profiler/layers.ts";
 
@@ -48,53 +47,42 @@ function makeAssistantEntry(
 	};
 }
 
-const emptyModels = { find: () => undefined, getModel: () => undefined };
+/** A catalog whose models list the given prompt-cache minimums by id. */
+const catalogOf = (minimums: Record<string, number>) => ({
+	getModel: (_provider: string, id: string) => ({
+		cost: { input: 1, output: 1, cacheRead: 0.1, cacheWrite: 0 },
+		...(minimums[id] ? { promptCache: { minTokens: minimums[id] } } : {}),
+	}),
+});
+
+const gemini4 = catalogOf({ "gemini-4-carbon": 4096 });
 
 describe("Gemini & smart-caching audit fixes (coding-agent)", () => {
 	describe("Gemini 4 2,050-token trailing window & OpenCode Gemini 4k block noise floor", () => {
-		it("does not flag normal Gemini 4 <=2,050-token trailing window recomputation as a History cache miss", () => {
-			expect(cacheMissNoiseFloorTokens("google", "gemini-4-carbon")).toBe(2050);
-			expect(cacheMissNoiseFloorTokens("gemini-custom", "gemini-4-neon")).toBe(2050);
-			expect(cacheMissNoiseFloorTokens("opencode", "gemini-3.1-pro")).toBe(4096);
-			expect(cacheMissNoiseFloorTokens("anthropic", "claude-sonnet-5-5")).toBe(1024);
+		it("does not flag Gemini 4's trailing-window recomputation as a History cache miss: it is under the model's 4,096 minimum", () => {
+			expect(minCacheableTokens(catalogOf({ "gemini-4-carbon": 4096 }), "google", "gemini-4-carbon")).toBe(4096);
+			expect(minCacheableTokens(catalogOf({}), "anthropic", "claude-sonnet-5-5")).toBe(1024);
 
 			const entries = [
 				makeAssistantEntry("e1", null, "gemini-custom", "gemini-4-carbon", 24_000, 0, 1_000),
 				makeAssistantEntry("e2", "e1", "gemini-custom", "gemini-4-carbon", 3_100, 22_000, 10_000),
 			];
-			const misses = collectCacheMisses(entries, emptyModels);
+			const misses = collectCacheMisses(entries, gemini4);
 			expect(misses.size).toBe(0);
 
 			const jsonl = entries.map((e) => JSON.stringify(e)).join("\n");
-			const prepared = prepare(parseTranscript(jsonl));
+			const prepared = prepare(parseTranscript(jsonl), gemini4);
 			expect(prepared.misses.size).toBe(0);
 		});
 
-		it("still flags real Gemini 4 cache misses above the 2,050-token trailing window", () => {
+		it("still flags real Gemini 4 cache misses above the model's minimum", () => {
 			const entries = [
 				makeAssistantEntry("e1", null, "gemini-custom", "gemini-4-carbon", 24_000, 0, 1_000),
 				makeAssistantEntry("e2", "e1", "gemini-custom", "gemini-4-carbon", 12_000, 15_000, 10_000),
 			];
-			const misses = collectCacheMisses(entries, emptyModels);
+			const misses = collectCacheMisses(entries, gemini4);
 			expect(misses.size).toBe(1);
 			expect([...misses.values()][0]?.missedTokens).toBe(9_000);
-		});
-	});
-
-	describe("minCacheableTokens floors per Google & Anthropic docs", () => {
-		it("uses 4,096 for Gemini 3 & 4, 2,048 for Gemini 2.5, 512 for Claude 5.5, and 1,024 for Claude Sonnet 5", () => {
-			expect(minCacheableTokens("gemini-4-carbon")).toBe(4096);
-			expect(minCacheableTokens("gemini-4-neon")).toBe(4096);
-			expect(minCacheableTokens("gemini-4-hydrogen")).toBe(4096);
-			expect(minCacheableTokens("gemini-4-argon")).toBe(4096);
-			expect(minCacheableTokens("gemini-3.8-flash")).toBe(4096);
-			expect(minCacheableTokens("gemini-3.1-pro-preview")).toBe(4096);
-			expect(minCacheableTokens("gemini-2.5-pro")).toBe(2048);
-			expect(minCacheableTokens("gemini-2.5-flash")).toBe(2048);
-			expect(minCacheableTokens("claude-sonnet-5-5")).toBe(512);
-			expect(minCacheableTokens("claude-haiku-5-5")).toBe(512);
-			expect(minCacheableTokens("claude-sonnet-5")).toBe(1024);
-			expect(minCacheableTokens("gpt-6-sol")).toBe(1024);
 		});
 	});
 
@@ -164,7 +152,7 @@ describe("Gemini & smart-caching audit fixes (coding-agent)", () => {
 						layers: [{ kind: "message", role: "user", index: 0, chars: 10, sha256: "abc", entryKey: "u1" }],
 					},
 				},
-			} as never);
+			});
 			encodeCodec.observe(JSON.parse(first));
 			const second = encodeCodec.line({
 				type: "message",
@@ -178,7 +166,7 @@ describe("Gemini & smart-caching audit fixes (coding-agent)", () => {
 						layers: [{ kind: "message", role: "user", index: 0, chars: 10, sha256: "abc", entryKey: "u2" }],
 					},
 				},
-			} as never);
+			});
 			const decodeCodec = new SessionCodec();
 			decodeCodec.decode(JSON.parse(first));
 			const decodedSecond = decodeCodec.decode(JSON.parse(second));

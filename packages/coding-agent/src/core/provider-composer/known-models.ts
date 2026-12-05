@@ -1,4 +1,4 @@
-import { isBedrockInferenceHost } from "@octocodeai/octocode-ai/utils/provider-host";
+import { isBedrockModel } from "@octocodeai/octocode-ai/utils/provider-host";
 import { type Api, isModelType, type Model, type Provider } from "@octocodeai/octocode-ai";
 
 /**
@@ -96,9 +96,7 @@ function crossApiModel(providers: VendorProviders, api: Api, modelId: string): M
  */
 export function knownModelLookup(builtins: VendorProviders): KnownModelLookup {
 	return (api, modelId, baseUrl) => {
-		const bedrockOpenAI =
-			(api === "openai-completions" || api === "openai-responses") && baseUrl && isBedrockInferenceHost(baseUrl);
-		if (bedrockOpenAI || api === "bedrock-converse-stream") {
+		if (isBedrockModel({ api, baseUrl })) {
 			const provider = builtins.get("amazon-bedrock");
 			const models = provider && chatModels(provider);
 			let match = models?.find((model) => model.id === modelId);

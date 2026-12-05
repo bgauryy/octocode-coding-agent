@@ -5,7 +5,7 @@ import { isImageLine } from "./terminal-image.ts";
 import { renderRowFrame } from "./tui/container-walk.ts";
 import { LayoutRecorder, recordLayout } from "./tui/layout-recorder.ts";
 import { type Component, type TUI, TuiBase, type TuiStopOptions } from "./tui.ts";
-import { clearWidthCache } from "./utils/width.ts";
+import { clearWidthCache } from "@octocodeai/octocode-common/terminal-width";
 import { writeRedrawLog, writeRenderDebugLog } from "./tui-main-screen/debug-logs.ts";
 import { anchorShrunkTranscript } from "./tui-main-screen/collapse.ts";
 import { FrameFinisher } from "./tui-main-screen/frame-finish.ts";

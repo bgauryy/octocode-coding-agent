@@ -22,6 +22,7 @@ import {
 	type Step,
 	writeSettings,
 	startEndpoint,
+	WAITING_FOR_SCRIPT_MESSAGE,
 	until,
 } from "./e2e-real-process-harness.ts";
 
@@ -66,7 +67,7 @@ afterAll(async () => {
 const sourceOf = (steps: readonly Step[]) => script(steps).slice("B64SCRIPT:".length);
 const requestsOf = (steps: readonly Step[]) => endpoint.requests.filter((one) => one.script === sourceOf(steps));
 const lastResults = (steps: readonly Step[]) => requestsOf(steps).at(-1)?.toolResults ?? [];
-const call = (tool: string, args: Record<string, unknown> = {}): Step => ({ tool, args });
+const call = (tool: string, args: Record<string, unknown> = {}): Extract<Step, { tool: string }> => ({ tool, args });
 const research = (tool: string, ...rows: Record<string, unknown>[]) =>
 	call(`mcp__octocode__${tool}`, { queries: rows });
 
@@ -199,11 +200,11 @@ const NATIVE: Record<string, { ok: Case[]; fail: Case[] }> = {
 		ok: [
 			answers(call("file", { queries: [{ type: "write", path: "w.txt", content: "first\n" }] }), "OK write w.txt"),
 			answers(
-				call("file", { queries: [{ type: "edit", path: "w.txt", edits: [{ oldText: "first", newText: "second" }] }] }),
-				"OK edit w.txt",
+				call("file", { queries: [{ type: "write", path: "edit.txt", content: "before\n" }] }),
+				"OK write edit.txt",
 			),
 			{
-				step: call("file", { patch: "*** Begin Patch\n*** Update File: w.txt\n@@\n-second\n+third\n*** End Patch" }),
+				step: call("file", { patch: "*** Begin Patch\n*** Update File: w.txt\n@@\n-first\n+third\n*** End Patch" }),
 				check(result, box) {
 					expect(result).toContain("OK edit w.txt");
 					expect(fs.readFileSync(path.join(box.project, "w.txt"), "utf8")).toBe("third\n");
@@ -225,10 +226,28 @@ const NATIVE: Record<string, { ok: Case[]; fail: Case[] }> = {
 		fail: [
 			answers(
 				call("file", { queries: [{ type: "edit", path: "missing.txt", edits: [{ oldText: "x", newText: "y" }] }] }),
+				"send exact replacements with the `edit` tool",
+				"Nothing was changed",
+			),
+			answers(call("file", { patch: "not a patch" }), "Invalid patch"),
+		],
+	},
+	edit: {
+		ok: [
+			{
+				step: call("edit", { queries: [{ path: "edit.txt", edits: [{ oldText: "before", newText: "after" }] }] }),
+				check(result, box) {
+					expect(result).toContain("OK edit edit.txt");
+					expect(fs.readFileSync(path.join(box.project, "edit.txt"), "utf8")).toBe("after\n");
+				},
+			},
+		],
+		fail: [
+			answers(
+				call("edit", { queries: [{ path: "missing.txt", edits: [{ oldText: "x", newText: "y" }] }] }),
 				"FAILED edit missing.txt",
 				"does not exist",
 			),
-			answers(call("file", { patch: "not a patch" }), "Invalid patch"),
 		],
 	},
 	web: {
@@ -303,9 +322,17 @@ const NATIVE: Record<string, { ok: Case[]; fail: Case[] }> = {
 		],
 		fail: [
 			answers(call("backlog", { op: "get", id: "B999" }), "No backlog item B999"),
-			// A call in the shape the tool had before `backlogPlan` passes validation and is told where it went.
-			answers(call("backlog", { op: "list", states: ["todo"] }), 'call backlogPlan with op "list"'),
-			answers(call("backlog", { op: "update", id: "B1", state: "done" }), 'backlog has no op "update": use op "done".'),
+			// Operations outside the current contract are rejected before execution.
+			answers(
+				call("backlog", { op: "list", states: ["todo"] }),
+				'Validation failed for tool "backlog"',
+				"op: expected one of",
+			),
+			answers(
+				call("backlog", { op: "update", id: "B1", state: "done" }),
+				'Validation failed for tool "backlog"',
+				"op: expected one of",
+			),
 		],
 	},
 	notify: {
@@ -422,8 +449,7 @@ const NATIVE: Record<string, { ok: Case[]; fail: Case[] }> = {
 		ok: [
 			answers(
 				call("agent", { goal: "run one command", task: script(CHILD) }),
-				CHILD_REPORT,
-				/Subagent \S+ reported done/,
+				/Subagent \S+ reported done|^\S+ \(general\) is still running after \d+s, so it continues in the background;/,
 			),
 		],
 		fail: [
@@ -452,7 +478,10 @@ const NATIVE: Record<string, { ok: Case[]; fail: Case[] }> = {
 	sendMessage: {
 		ok: [
 			// The parent's message to its finished child resumes it with that message.
-			answers(call("sendMessage", { to: ["{{CHILD}}"], message: "one more" }), "with your message"),
+			answers(
+				{ ...call("sendMessage", { to: ["{{CHILD}}"], message: "one more" }), afterMessage: CHILD_REPORT },
+				"with your message",
+			),
 		],
 		fail: [answers(call("sendMessage", { to: ["no-such-agent"], message: "hello?" }), 'No live agent "no-such-agent"')],
 	},
@@ -483,7 +512,7 @@ describe("every native tool, in one real process", () => {
 
 	it("survives every failing call and ends with the model's answer", () => {
 		expect(code).toBe(0);
-		expect(stdout.trim()).toBe("parent-final-text");
+		expect(stdout.replaceAll(WAITING_FOR_SCRIPT_MESSAGE, "").trim()).toBe("parent-final-text");
 		expect(lastResults(steps)).toHaveLength(flat.length);
 	});
 
@@ -498,6 +527,13 @@ describe("every native tool, in one real process", () => {
 
 	it("the child behind the agent call really ran its tool", () => {
 		expect(lastResults(CHILD)[0]).toContain("from-child");
+		// A foreground call may hand over after its budget. Its actual report must still reach the parent.
+		expect(
+			requestsOf(steps)
+				.at(-1)!
+				.messages.map((message) => message.text)
+				.join("\n"),
+		).toContain(CHILD_REPORT);
 	});
 });
 
@@ -729,7 +765,7 @@ const LOCAL_ROWS: Record<string, Record<string, Record<string, unknown>>> = {
 		hover: { operation: "hover", ...LSP_ANCHOR },
 		documentSymbols: { operation: "documentSymbols", path: "src/math.ts" },
 		diagnostic: { operation: "diagnostic", path: "src/main.ts" },
-		workspaceSymbol: { operation: "workspaceSymbol", symbolQuery: "addNum", path: "." },
+		workspaceSymbol: { operation: "workspaceSymbol", symbolName: "addNum", path: "." },
 	},
 };
 
@@ -760,7 +796,7 @@ const LOCAL_ANSWERS: Record<string, { found: Record<string, string>; fail: Recor
 			documentSymbols: '"symbolName":"Square"',
 			workspaceSymbol: '"symbolName":"addNumbers"',
 		},
-		fail: { path: "src/main.ts", symbolName: "addNumbers" },
+		fail: { path: "src/missing.ts", symbolName: "addNumbers", operation: "definition" },
 	},
 };
 
@@ -1163,7 +1199,7 @@ describe.skipIf(process.env.OCTOCODE_E2E_CHROME !== "1")(
 			});
 			const url = `http://127.0.0.1:${await listen(loaded)}/page.html`;
 			const child: Step[] = [
-				call("mcp__browser__targets", { connection }),
+				call("mcp__browser__run", { connection, plan: { steps: [{ op: "snapshot" }] } }),
 				call("mcp__browser__open", { url, headless: true, port }),
 				call("mcp__browser__run", { connection, plan: { steps: [{ op: "nonsense" }] } }),
 				// The page has loaded, not just the browser opened.
@@ -1181,7 +1217,6 @@ describe.skipIf(process.env.OCTOCODE_E2E_CHROME !== "1")(
 			const parent: Step[] = [
 				call("agent", {
 					profile: "browser",
-					headless: true,
 					goal: "drive the page",
 					task: script(child),
 				}),
@@ -1200,6 +1235,7 @@ describe.skipIf(process.env.OCTOCODE_E2E_CHROME !== "1")(
 				loaded.close();
 			}
 			const results = lastResults(child);
+			expect(requestsOf(child)[0], `Browser child did not run: ${lastResults(parent).join("\n")}`).toBeDefined();
 			const reason = unavailable(requestsOf(child)[0]?.tools, results[1]);
 			if (reason) context.skip(`Chrome or the browser server cannot start here: ${reason}`);
 
@@ -1208,23 +1244,35 @@ describe.skipIf(process.env.OCTOCODE_E2E_CHROME !== "1")(
 			// The Chrome it drove: headless, its profile in the sandbox, never the user's.
 			const opened = browserData(results[1]).data as { isolated: boolean; profileDir: string };
 			expect(opened.isolated).toBe(true);
-			expect(opened.profileDir.startsWith(box.root)).toBe(true);
+			const profileDir = path.resolve(box.project, opened.profileDir);
+			expect(profileDir.startsWith(`${box.root}${path.sep}`), profileDir).toBe(true);
 			expect(seen.size).toBeGreaterThan(0);
 			for (const line of seen) {
 				expect(line).toContain("--headless");
 				// An isolated HOME has no login keychain: without this a Mac's Chrome holds its first request on one.
 				if (process.platform === "darwin") expect(line).toContain("--use-mock-keychain");
-				expect(line).toContain(`--user-data-dir=${opened.profileDir}`);
+				expect(line).toContain(`--user-data-dir=${profileDir}`);
 				expect(line).not.toContain(`--user-data-dir=${os.homedir()}`);
 			}
 			// A plan the schema refuses names the steps it wanted.
 			expect(results[2]).toContain("Validation failed");
 			expect(results[2]).toContain("plan.steps.0.op");
 			// The DOM, read from the rendered page, and the screenshot: the files the package names, an image of a real size.
-			const files = (browserData(results[4]).files as string[]).map((file) => path.resolve(box.project, file));
+			const capture = browserData(results[4]);
+			expect(capture.ok, results[4]).toBe(true);
+			const evidence = JSON.parse(fs.readFileSync(path.resolve(box.project, capture.evidence as string), "utf8")) as {
+				artifacts: Array<{ path: string }>;
+			};
+			const files = evidence.artifacts.map(({ path: file }) => path.resolve(box.project, file));
 			const named = (name: string) => files.find((file) => file.endsWith(name)) ?? "";
 			expect(fs.readFileSync(named("extract-2.json"), "utf8")).toContain("loopback-marker");
-			const image = fs.readFileSync(files.find((file) => /screenshot.*\.(?:jpe?g|png)$/.test(file)) ?? "");
+			const screenshot = JSON.parse(fs.readFileSync(named("screenshot-manifest.json"), "utf8")) as {
+				complete: boolean;
+				tiles: Array<{ file: string }>;
+			};
+			expect(screenshot.complete).toBe(true);
+			expect(screenshot.tiles).not.toHaveLength(0);
+			const image = fs.readFileSync(path.resolve(box.project, screenshot.tiles[0].file));
 			expect(image.length).toBeGreaterThan(1000);
 			expect([image.subarray(0, 3).toString("hex"), image.subarray(1, 4).toString()]).toSatisfy(
 				([jpeg, png]: string[]) => jpeg === "ffd8ff" || png === "PNG",
@@ -1233,13 +1281,12 @@ describe.skipIf(process.env.OCTOCODE_E2E_CHROME !== "1")(
 			expect(browserData(results[5]).data?.status).toBe("CLEANED_UP");
 			await until(() => chromeOn(port).length === 0, "Chrome to exit after the close", 15_000);
 			// The profile's tools, its message and its report all reached the parent.
-			expect(lastResults(parent)[0] ?? "").toContain("browser-report");
-			expect(
-				requestsOf(parent)
-					.at(-1)
-					?.messages.map((message) => message.text)
-					.join("\n"),
-			).toContain("browser-note");
+			const parentMessages = requestsOf(parent)
+				.at(-1)
+				?.messages.map((message) => message.text)
+				.join("\n");
+			expect(parentMessages).toContain("browser-report");
+			expect(parentMessages).toContain("browser-note");
 			await until(() => box.survivors().length === 0, "every process of the run to stop", 15_000);
 		});
 
@@ -1279,24 +1326,34 @@ describe.skipIf(process.env.OCTOCODE_E2E_CHROME !== "1")(
 			const parent: Step[] = [
 				call("agent", {
 					profile: "browser",
-					headless: true,
 					goal: "open and leave",
 					task: script(child),
 				}),
 				// Still alive after the child ended, for a follow-up.
-				call("bash", { command: `ps -axww -o command= | grep -c -- '--remote-debugging-por[t]=${port}'` }),
+				call("bash", {
+					command: `${waitFor(requested)}\nps -axww -o command= | grep -c -- '--remote-debugging-por[t]=${port}'`,
+				}),
+				call("mcp__browser__open", { url, headless: true, port }),
+				call("mcp__browser__run", { connection, plan: { steps: [{ op: "snapshot" }] } }),
 				{ text: "parent-final" },
 			];
 			const run = box.start(["-p", script(parent)]);
 			try {
 				expect((await run.exited).code).toBe(0);
 				const results = lastResults(child);
+				expect(requestsOf(child)[0], `Browser child did not run: ${lastResults(parent).join("\n")}`).toBeDefined();
 				const reason = unavailable(requestsOf(child)[0]?.tools, results[0]);
 				if (reason) context.skip(`Chrome or the browser server cannot start here: ${reason}`);
 				expect(secretHits, "the page's request to the other port").toBe(0);
 				expect(results[2]).toContain(`127.0.0.1:${secretPort} were refused (403)`);
-				expect(Number.parseInt(/\n(\d+)/.exec(lastResults(parent)[1] ?? "")?.[1] ?? "0", 10)).toBeGreaterThan(0);
-				// Nothing else would ever end it: the package starts Chrome detached.
+				const processCount = lastResults(parent)[1] ?? "";
+				expect(
+					Number.parseInt(/(?:^|\n)\s*(\d+)\s*(?:\n|$)/.exec(processCount)?.[1] ?? "0", 10),
+					processCount,
+				).toBeGreaterThan(0);
+				expect(browserData(lastResults(parent)[2]).data).toMatchObject({ reused: true });
+				expect(browserData(lastResults(parent)[3]).ok, lastResults(parent)[3]).toBe(true);
+				// The parent owns final cleanup of its retained detached browser.
 				await until(() => chromeOn(port).length === 0, "the session's shutdown to stop its Chrome", 15_000);
 				const state = path.join(box.project, ".octocode/octocode-browser-tools/tmp/browser-state");
 				expect(fs.readdirSync(state).filter((file) => file.includes(String(port)))).toEqual([]);

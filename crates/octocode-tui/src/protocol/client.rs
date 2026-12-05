@@ -165,6 +165,10 @@ pub enum ClientFrame {
     /// The cells panel `id`'s body has; the host answers with `panel.lines`. No response.
     #[serde(rename = "panel.size")]
     PanelSize { id: String, width: u16, height: u16 },
+    /// The terminal's size in cells, after `hello` and on every change; the host renders component widgets at it. No
+    /// response.
+    #[serde(rename = "terminal.size")]
+    TerminalSize { columns: u16, rows: u16 },
     /// A key press while `input.watch` is on. No response.
     #[serde(rename = "input.key")]
     InputKey { data: String },
@@ -298,6 +302,7 @@ impl ClientFrame {
             | Self::TerminalAppearance { .. }
             | Self::PanelKey { .. }
             | Self::PanelSize { .. }
+            | Self::TerminalSize { .. }
             | Self::InputKey { .. }
             | Self::EditorChange { .. }
             | Self::EditorComplete { .. } => None,

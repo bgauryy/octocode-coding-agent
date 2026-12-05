@@ -8,7 +8,7 @@
  */
 
 /** Tools every role is given in the same form, declared first and in this order. */
-export const ROLE_INVARIANT_TOOLS = ["bash", "file", "web", "mcp"];
+export const ROLE_INVARIANT_TOOLS = ["bash", "file", "edit", "web", "mcp"];
 
 /**
  * The order role-variant tools are declared in, so request bytes stay as they were before the flag existed. A variant

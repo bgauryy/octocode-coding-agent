@@ -12,6 +12,7 @@ import { grantableSource, sourceGrantKey } from "../provenance/grant.ts";
 import { type Snapshot, takeSnapshot } from "../snapshot.ts";
 import { deniedMessage, DISMISSED, forcingReasons, headlessMessage, withPurpose } from "./text.ts";
 import type { Asker, Dialog, PermissionResolver, PrepareUpdates, ReplacementCheck, Verdict, Decided } from "./types.ts";
+import { isChangeTool } from "../../../core/tools/tool-names.ts";
 
 /** What the check pipeline needs of its `Permission`: live reads of its state, its grants and its audit step. */
 export interface CheckHost {
@@ -36,10 +37,11 @@ export interface CheckHost {
 	decided(request: PermissionRequest, verdict: Decided, note?: string, snapshot?: Snapshot): Decided;
 }
 
-/** A `file` call reduced to the queries at `indices`; undefined when the call is not one or no indices apply. */
+/** A `file` or `edit` call reduced to the queries at `indices`; undefined when the call is not one or no indices apply. */
 export function selectedFileQueries(invocation: ToolInvocation, indices?: number[]): ToolInvocation | undefined {
 	const { input } = invocation;
-	if (!indices || invocation.toolName !== "file" || !isRecord(input) || !Array.isArray(input.queries)) return undefined;
+	if (!indices || !isChangeTool(invocation.toolName) || !isRecord(input) || !Array.isArray(input.queries))
+		return undefined;
 	return { ...invocation, input: { ...input, queries: input.queries.filter((_query, at) => indices.includes(at)) } };
 }
 

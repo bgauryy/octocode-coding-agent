@@ -371,6 +371,7 @@ function recordingClient(): { client: TerminalClient; sent: TerminalHostFrame[] 
 	const sent: TerminalHostFrame[] = [];
 	const client: TerminalClient = {
 		closed: false,
+		signal: new AbortController().signal,
 		send: async (frame) => {
 			sent.push(frame);
 		},

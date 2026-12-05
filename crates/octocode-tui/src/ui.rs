@@ -18,6 +18,7 @@ pub mod cells;
 pub mod component;
 pub mod editor;
 pub mod footer;
+pub mod inline;
 pub mod interact;
 pub mod layers;
 pub mod markdown;
@@ -71,6 +72,10 @@ pub struct ViewState {
     pub cursor: Option<CursorRequest>,
     /// When the last Ctrl+C on an empty editor happened (a second one within a second exits).
     pub last_ctrl_c: Option<Instant>,
+    /// That Ctrl+C cleared a draft into history: the note says Up restores it.
+    pub ctrl_c_cleared: bool,
+    /// Regular mode: what is in the terminal's scrollback; `None` in fullscreen.
+    pub inline: Option<inline::InlineView>,
     next_frame: Option<Duration>,
 }
 
@@ -92,6 +97,8 @@ pub struct DrawReport {
     pub next_frame_in: Option<Duration>,
     /// Hover changed under a resting pointer because regions moved: draw again now.
     pub rehovered: bool,
+    /// Regular mode: the first row in use; the rows above it are empty and not part of the live area.
+    pub top: u16,
 }
 
 /// Lines a lines widget shows (`MAX_WIDGET_LINES`); a longer one ends in `... (widget truncated)`.
@@ -220,7 +227,22 @@ pub fn render_root(
     let above_area = take_bottom(&mut rest, rows_height(&above_rows));
     let working_area = take_bottom(&mut rest, working.desired_height(&ctx, width));
     let queue_area = take_bottom(&mut rest, queue.desired_height(&ctx, width));
-    let main_area = rest;
+    // Regular mode: the live transcript takes only its own rows, right above the chrome.
+    let main_area = if view.inline.is_some() {
+        let body = if store.session.meta.settings.interaction.scrollbar == "always" && width > 1 {
+            width - 1
+        } else {
+            width
+        };
+        let rows = inline::live_rows(&ctx, view, body).min(rest.height);
+        Rect {
+            y: rest.bottom() - rows,
+            height: rows,
+            ..rest
+        }
+    } else {
+        rest
+    };
 
     transcript::Transcript.render(&ctx, main_area, buf, view);
     render_rows(&above_rows, above_area, buf);
@@ -269,9 +291,16 @@ pub fn render_root(
     apply_hover_pass(view, buf, theme);
     tooltip_pass(&ctx, view, buf, now);
 
+    // A dialog draws over the whole area, so all of it is in use.
+    let top = if view.inline.is_some() && view.layers.iter().next().is_none() {
+        main_area.y
+    } else {
+        area.y
+    };
     DrawReport {
         next_frame_in: view.next_frame.take(),
         rehovered,
+        top,
     }
 }
 

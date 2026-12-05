@@ -246,6 +246,9 @@ fn the_turn_and_tool_prepare_fixtures_carry_input_batches_boundaries_and_a_halti
     assert_eq!(blocked.run, ToolRun::Blocked);
     assert_eq!(blocked.halt, Some(true));
     assert_eq!(blocked.result.and_then(|r| r.terminate), Some(true));
+    let process: ToolPrepareReply = serde_json::from_value(prepares[5].clone())?;
+    assert_eq!(process.launches_process, Some(true));
+    assert_eq!(exclusive.launches_process, None);
 
     let begins = replies("reply.turn-begin.ndjson")?;
     let stop: TurnBeginReply = serde_json::from_value(begins[1].clone())?;

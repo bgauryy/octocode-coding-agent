@@ -67,7 +67,6 @@ function settleAll(state: Running, error: Error): void {
 function start(file: string): Running {
 	const state: Running = { file, ready: false, pending: new Map() };
 	const worker = new Worker(entry(), { workerData: { file } });
-	worker.unref();
 	state.worker = worker;
 	worker.on(
 		"message",
@@ -135,6 +134,8 @@ function start(file: string): Running {
 		if (running === state) running = undefined;
 		settleAll(state, new Error("The archive index worker stopped."));
 	});
+	// Adding the first message listener refs the port again. Idle workers must be unref'd after registration.
+	worker.unref();
 	return state;
 }
 
@@ -143,6 +144,7 @@ function send(state: Running, request: IndexRequest): Promise<Scored | undefined
 	const id = nextId++;
 	return new Promise((resolve, reject) => {
 		state.pending.set(id, { request, resolve, reject });
+		state.worker!.ref();
 		state.worker!.postMessage({ id, request });
 	});
 }
@@ -156,12 +158,14 @@ function sendCollect(
 	const id = nextId++;
 	return new Promise((resolve, reject) => {
 		(state.collects ??= new Map()).set(id, { input, cancel, resolve, reject });
+		state.worker!.ref();
 		state.worker!.postMessage({ id, collect: { input, cancel } });
 	});
 }
 
 function scheduleIdle(): void {
 	clearTimeout(idle);
+	if (running?.pending.size === 0 && !running.embeds?.size && !running.collects?.size) running.worker?.unref();
 	idle = setTimeout(() => {
 		if (running?.worker && running.pending.size === 0 && !running.embeds?.size && !running.collects?.size)
 			void closeArchiveIndex();
@@ -238,11 +242,13 @@ export function embedInWorker(
 	return abortable(
 		new Promise<Float32Array[]>((resolve, reject) => {
 			(state.embeds ??= new Map()).set(id, { resolve, reject });
+			state.worker!.ref();
 			state.worker!.postMessage({ id, embed: { model, cacheDir: modelCacheDir(env), texts: [...texts], kind } });
 		}),
 		signal,
 	).catch((error: unknown) => {
 		state.embeds?.delete(id);
+		scheduleIdle();
 		throw error;
 	});
 }

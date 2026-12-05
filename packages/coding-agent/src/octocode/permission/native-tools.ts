@@ -23,6 +23,10 @@ const NATIVE_PERMISSION_OWNERS = new Map([
 	["web", "gate/classify plus Web tool: search, resolved URLs and private hosts"],
 	["file", "File tool: checked mutation transaction and source-policy projection"],
 	[
+		"edit",
+		"Edit tool: the file tool's checked mutation transaction and source-policy projection, for exact replacements",
+	],
+	[
 		"archive",
 		"Archive tool: reads this workspace's session history, compaction summaries and lifecycle records; changes nothing",
 	],

@@ -7,8 +7,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use crate::protocol::{
-    ActivityLight, FooterContext, FooterState, HostFooter, Phase, SessionStatus, StatusEntry,
-    StatusTone,
+    ActivityLight, FooterContext, FooterState, HostFooter, StatusEntry, StatusTone,
 };
 use crate::text::truncate;
 use crate::text::wrap::wrap_text;
@@ -108,6 +107,32 @@ impl Statuses<'_> {
     }
 }
 
+/// What the footer draws: `host.footer`'s state, and the facts that have one owner each elsewhere: the folder, home and
+/// session name are `host.meta`'s, the activity light and the busy flag come from the application state.
+pub struct FooterView {
+    pub state: FooterState,
+    pub light: ActivityLight,
+    /// A run, compaction, retry or pending phase is going on (`SessionSlice::is_busy`).
+    pub busy: bool,
+    pub cwd: String,
+    pub home: Option<String>,
+    pub session_name: Option<String>,
+}
+
+impl std::ops::Deref for FooterView {
+    type Target = FooterState;
+
+    fn deref(&self) -> &FooterState {
+        &self.state
+    }
+}
+
+impl std::ops::DerefMut for FooterView {
+    fn deref_mut(&mut self) -> &mut FooterState {
+        &mut self.state
+    }
+}
+
 fn flag(part: Part, keep: bool) -> Part {
     if keep { part.keep() } else { part }
 }
@@ -115,7 +140,7 @@ fn flag(part: Part, keep: bool) -> Part {
 /// The footer's lines at `width`, pure in the state.
 pub fn build(
     paint: &Paint<'_>,
-    state: &FooterState,
+    state: &FooterView,
     branch: Option<&str>,
     statuses: &[StatusEntry],
     width: u16,
@@ -205,7 +230,7 @@ pub fn build(
 
     // Line 2: identity (left), details (right).
     let identity = vec![
-        parts::identity_part(paint, state, width),
+        parts::identity_part(paint, state, &state.light, width),
         Part::new(
             state
                 .kind
@@ -266,7 +291,7 @@ pub fn build(
         github,
         // The speed of the last run: hidden while the next one works.
         Part::new(
-            if speed.is_empty() || state.running {
+            if speed.is_empty() || state.busy {
                 Vec::new()
             } else {
                 vec![paint.span(Token::Dim, speed)]
@@ -382,51 +407,11 @@ pub fn build(
     lines
 }
 
-/// The activity light the footer shows when the host sent none (`activity` of the application projections).
-pub fn derive_activity(ctx: &Ctx<'_>) -> ActivityLight {
-    let session = &ctx.store.session;
-    let light = |tone: &str, state: &str, label: &str| ActivityLight {
-        tone: tone.to_string(),
-        state: state.to_string(),
-        label: label.to_string(),
-    };
-    if session.awaiting.is_some() || matches!(session.phase, Some(Phase::Blocked(_))) {
-        return light("waiting", "waiting", "needs you");
-    }
-    match session.status {
-        SessionStatus::Compacting => return light("working", "running", "compacting"),
-        SessionStatus::Retrying => return light("working", "running", "retrying"),
-        SessionStatus::Stalled => return light("working", "running", "not answering"),
-        SessionStatus::Idle | SessionStatus::Other(_) => {}
-    }
-    if session.streaming || matches!(session.phase, Some(Phase::Working(_))) {
-        return light("working", "running", "working");
-    }
-    match &session.phase {
-        Some(Phase::Waiting(_)) => light("working", "running", "background"),
-        Some(Phase::Resuming(_)) => light("working", "running", "resuming"),
-        Some(Phase::Scheduled(_)) => light("idle", "pending", "scheduled"),
-        Some(Phase::Failed(_)) => light("error", "failed", "failed"),
-        Some(Phase::Stopped(_)) => light("error", "failed", "stopped"),
-        Some(Phase::Done(_)) => light("idle", "pending", "done"),
-        _ => light("idle", "pending", "idle"),
-    }
-}
-
-/// The footer state with the snapshot's facts filling what `host.footer` has not sent (yet).
-pub fn effective_state(ctx: &Ctx<'_>) -> FooterState {
+/// The footer's facts: the host's state with the snapshot's filling what `host.footer` has not sent (yet).
+pub fn effective_state(ctx: &Ctx<'_>) -> FooterView {
     let session = &ctx.store.session;
     let from_host = session.footer != HostFooter::default();
     let mut state = session.footer.state.clone();
-    if state.cwd.is_empty() {
-        state.cwd = session.meta.cwd.clone();
-    }
-    if state.home.is_none() {
-        state.home = session.meta.home.clone();
-    }
-    if state.session_name.is_none() {
-        state.session_name = session.meta.session_name.clone();
-    }
     if state.model.is_none() {
         state.model = session.model.as_ref().map(|model| model.id.clone());
     }
@@ -435,9 +420,10 @@ pub fn effective_state(ctx: &Ctx<'_>) -> FooterState {
             .model
             .as_ref()
             .and_then(|model| model.thinking_level.as_ref())
-            .map(|level| level.as_str().to_string())
-            .filter(|level| level != "off");
+            .map(|level| level.as_str().to_string());
     }
+    // "off" is no effort to show, whoever said it: the one rule of the footer.
+    state.thinking = state.thinking.filter(|level| level != "off");
     if state.kind.is_none() {
         state.kind = session
             .model
@@ -456,11 +442,14 @@ pub fn effective_state(ctx: &Ctx<'_>) -> FooterState {
         state.usage.cost = usage.metered + usage.plan_estimate;
         state.usage.unpriced = usage.unpriced > 0;
     }
-    if state.activity.is_none() {
-        state.activity = Some(derive_activity(ctx));
+    FooterView {
+        state,
+        light: session.light(),
+        busy: session.is_busy(),
+        cwd: session.meta.cwd.clone(),
+        home: session.meta.home.clone(),
+        session_name: session.meta.session_name.clone(),
     }
-    state.running = state.running || session.streaming;
-    state
 }
 
 /// The statuses the host sent in `host.footer`, without the empty ones.
@@ -523,8 +512,8 @@ mod tests {
         }
     }
 
-    fn state() -> FooterState {
-        FooterState {
+    fn state() -> FooterView {
+        let state = FooterState {
             model: Some("claude-sonnet".to_string()),
             thinking: Some("high".to_string()),
             kind: Some("subscription".to_string()),
@@ -540,23 +529,37 @@ mod tests {
                 cost: 1.24,
                 ..TokenTotals::default()
             },
-            cwd: "/Users/me/code/octo/app".to_string(),
-            home: Some("/Users/me".to_string()),
-            session_name: Some("fix login".to_string()),
             compactions: 1,
-            activity: Some(ActivityLight {
-                tone: "working".to_string(),
-                state: "running".to_string(),
-                label: "working".to_string(),
-            }),
+            context_alarm_at: Some(66.4),
+            cached_percent: Some(67),
+            sigma: ["Σ", " ", "≈$1.24"]
+                .map(|text| crate::protocol::SigmaRun {
+                    text: text.to_string(),
+                    tone: "text".to_string(),
+                })
+                .to_vec(),
             chip: Some(PermissionChip {
                 icon: "⏵⏵".to_string(),
                 mode: "full".to_string(),
                 counters: "12 actions · 2 ⚠".to_string(),
                 key: "shift+tab".to_string(),
+                short: "⏵⏵ full".to_string(),
+                tone: "warning".to_string(),
             }),
             github_token: Some(true),
             ..FooterState::default()
+        };
+        FooterView {
+            state,
+            light: ActivityLight {
+                tone: "working".to_string(),
+                state: "running".to_string(),
+                label: "working".to_string(),
+            },
+            busy: false,
+            cwd: "/Users/me/code/octo/app".to_string(),
+            home: Some("/Users/me".to_string()),
+            session_name: Some("fix login".to_string()),
         }
     }
 
@@ -640,6 +643,33 @@ mod tests {
                     "{width}: {:?}",
                     plain(&line.spans)
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn wide_and_combining_names_never_overflow_a_row() {
+        let theme = Theme::octocode_dark(ColorMode::TrueColor);
+        let names = [
+            "日本語のプロジェクト/アプリ".repeat(4),
+            "👨‍👩‍👧‍👦/👩🏽‍💻/🦀".repeat(6),
+            "cafe\u{301}/nai\u{308}ve\t日本".repeat(5),
+        ];
+        for name in names {
+            let mut view = state();
+            view.cwd = format!("/Users/me/{name}");
+            view.session_name = Some(name.clone());
+            view.state.model = Some(name.clone());
+            let statuses = vec![status("octocode-wide", &name, Some(StatusTone::Warning))];
+            for width in [20u16, 40, 80] {
+                for line in build(&paint(&theme), &view, Some(&name), &statuses, width) {
+                    assert!(
+                        line_width(&line) <= usize::from(width),
+                        "{width}: {} wide: {:?}",
+                        line_width(&line),
+                        plain(&line.spans)
+                    );
+                }
             }
         }
     }
@@ -745,7 +775,7 @@ mod tests {
         let zeta = wide[1].find("zeta on");
         assert!(alpha.is_some() && alpha < zeta, "{wide:?}");
         // The speed of the last run hides while the next one works.
-        state.running = true;
+        state.busy = true;
         let busy = text(&build(&paint(&theme), &state, None, &statuses, 240));
         assert!(!busy[1].contains("tok/s"), "{busy:?}");
         // Narrow: the step in progress goes first, its count stays; the token warning keeps its short form.
@@ -794,6 +824,8 @@ mod tests {
             mode: "manual".to_string(),
             counters: String::new(),
             key: "ctrl+p".to_string(),
+            short: "⏸ manual".to_string(),
+            tone: "muted".to_string(),
         });
         let ctx = Ctx::new(&store, &theme, std::time::Instant::now(), 0.0);
         let rows = text(&footer_lines(&ctx, 120));
@@ -801,6 +833,35 @@ mod tests {
             rows[0].contains("⏸ permission: manual · ctrl+p"),
             "{rows:?}"
         );
+    }
+
+    #[test]
+    fn the_folder_and_name_are_metas_and_the_light_follows_the_session() {
+        let theme = Theme::octocode_dark(ColorMode::TrueColor);
+        let mut store = crate::store::Store::new();
+        store.session.meta.cwd = "/w/app".to_string();
+        store.session.meta.home = Some("/w".to_string());
+        store.session.meta.session_name = Some("named".to_string());
+        let ctx = Ctx::new(&store, &theme, std::time::Instant::now(), 0.0);
+        let view = effective_state(&ctx);
+        assert_eq!(view.cwd, "/w/app");
+        assert_eq!(view.home.as_deref(), Some("/w"));
+        assert_eq!(view.session_name.as_deref(), Some("named"));
+        assert_eq!(view.light.label, "idle");
+        store.session.footer.state.thinking = Some("off".to_string());
+        let ctx = Ctx::new(&store, &theme, std::time::Instant::now(), 0.0);
+        assert_eq!(effective_state(&ctx).thinking, None);
+        store.session.footer.state.thinking = None;
+        assert!(!view.busy);
+        // One busy source: the session's own run state, not a flag the host must remember to clear.
+        store.session.streaming = true;
+        let ctx = Ctx::new(&store, &theme, std::time::Instant::now(), 0.0);
+        let view = effective_state(&ctx);
+        assert_eq!(view.light.state, "running");
+        assert!(view.busy);
+        store.session.streaming = false;
+        let ctx = Ctx::new(&store, &theme, std::time::Instant::now(), 0.0);
+        assert!(!effective_state(&ctx).busy);
     }
 
     #[test]

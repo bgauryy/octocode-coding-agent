@@ -54,7 +54,7 @@ function positionOf(cursor: string | undefined): Position | undefined {
 /** Counts memories as used; a writer that cannot serve now (queue full, closed, busy) loses only the mark, never the read. */
 async function markUsedQuietly(store: MemoryStore, ids: number[]): Promise<void> {
 	try {
-		await store.markUsed(ids);
+		await store.markUsed(ids, Date.now(), true);
 	} catch (error) {
 		if (!storeUnavailable(error)) throw error;
 	}

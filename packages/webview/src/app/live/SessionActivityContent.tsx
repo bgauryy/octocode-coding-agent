@@ -1,8 +1,31 @@
 import type { ApplicationActivity } from "@octocodeai/octocode-contracts";
+import { asRecord } from "@octocodeai/octocode-contracts/guards";
 import { Button } from "../ui/primitives.tsx";
 import { type AssetLoader, useAssetRead } from "./asset-expansion.tsx";
 import { ExpandedText } from "./ContentBlocks.tsx";
 import { JsonDetails } from "./ToolRawData.tsx";
+import { windowTokens } from "./usage-text.ts";
+
+/** Saved compactions carry the outcome directly. A live completion carries it under result. */
+function CompactionDetail({ kind, data }: { kind: string; data: unknown }) {
+	if (kind !== "compaction" && kind !== "compaction_end") return null;
+	const result = asRecord(kind === "compaction_end" ? asRecord(data).result : data);
+	const counts = [
+		["Context before", result.tokensBefore],
+		["Estimated after", result.estimatedTokensAfter],
+	] as const;
+	const entries = counts.flatMap(([label, tokens]) =>
+		typeof tokens === "number" && Number.isFinite(tokens) && tokens >= 0
+			? [
+					<div key={label}>
+						<dt>{label}</dt>
+						<dd>{windowTokens(tokens)} tokens</dd>
+					</div>,
+				]
+			: [],
+	);
+	return entries.length ? <dl className="session-activity-detail">{entries}</dl> : null;
+}
 
 /** Session notices share the same authenticated content reads as messages and tool results. */
 export function SessionActivityContent({
@@ -22,6 +45,7 @@ export function SessionActivityContent({
 	return (
 		<>
 			<ExpandedText text={text} full={activity.fullText ?? (json ? undefined : full)} loadAsset={loadAsset} plain />
+			<CompactionDetail kind={activity.kind} data={data} />
 			{data !== undefined && <JsonDetails label="Details" value={data} />}
 			{json && full && !current && (
 				<Button

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 /**
  * The one owner of what a process acquires and must release on every exit path: process groups it started, paths it
@@ -51,9 +52,7 @@ interface Entry extends Release {
 
 function report(name: string, error: unknown): void {
 	// Written at once: nothing queued (a warning, a log line) is printed once the process is exiting.
-	process.stderr.write(
-		`Octocode could not release ${name} at exit: ${error instanceof Error ? error.message : String(error)}\n`,
-	);
+	process.stderr.write(`Octocode could not release ${name} at exit: ${errorMessage(error)}\n`);
 }
 
 function contains(folder: string, target: string): boolean {

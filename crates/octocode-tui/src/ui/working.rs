@@ -18,11 +18,10 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use crate::keymap::cmd;
-use crate::protocol::{Phase, PhaseWaiting, SessionStatus, UiState};
-use crate::store::status::{CompactionInfo, CompactionReason, TurnSummary};
+use crate::protocol::{Phase, PhaseScheduled, SessionStatus, UiState};
+use crate::store::status::{CompactionInfo, CompactionReason};
 use crate::text::{
-    format_cost, format_duration, format_tokens, plural, spans_width, str_width, truncate,
-    truncate_line,
+    format_duration, format_tokens, spans_width, str_width, truncate, truncate_line,
 };
 use crate::theme::Token;
 use crate::theme::glyphs;
@@ -33,14 +32,10 @@ use crate::ui::modals::list_kit::key_text;
 
 /// `WORKING_LINE_MAX`: the working line's budget.
 const WORKING_LINE_MAX: usize = 240;
+/// Silence from the host, during a run, that reads as a busy host (its beat is about a second).
+const HOST_QUIET: Duration = Duration::from_secs(2);
 /// `CHARS_PER_TOKEN` of the compaction progress estimate.
 const CHARS_PER_TOKEN: f64 = 2.5;
-/// Names a waiting phase lists, and the clip of each.
-const NAMES_SHOWN: usize = 3;
-const NAME_CLIP: usize = 40;
-/// A phase label's clip.
-const LABEL_CLIP: usize = 60;
-
 /// Which indicator a row is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -92,23 +87,6 @@ fn countdown_seconds(until: f64, wall_ms: f64) -> u64 {
     }
 }
 
-/// `Retry 2 of 5` as `Retrying (2/5)`; anything else as the host wrote it.
-fn retry_label(detail: &str) -> String {
-    let mut words = detail.split_whitespace();
-    if let (Some("Retry"), Some(attempt), Some("of"), Some(max), None) = (
-        words.next(),
-        words.next(),
-        words.next(),
-        words.next(),
-        words.next(),
-    ) && attempt.parse::<u32>().is_ok()
-        && max.parse::<u32>().is_ok()
-    {
-        return format!("Retrying ({attempt}/{max})");
-    }
-    detail.to_string()
-}
-
 fn compaction_label(info: Option<&CompactionInfo>) -> String {
     match info.map(|info| info.reason).unwrap_or_default() {
         CompactionReason::Manual => "Compacting context…".to_string(),
@@ -142,79 +120,11 @@ fn clip(text: &str, max: usize) -> String {
     truncate(text, max).into_owned()
 }
 
-/// `named(words, names)`: the words and the first names in parentheses.
-fn named(words: String, names: Option<&Vec<String>>) -> String {
-    let Some(names) = names.filter(|names| !names.is_empty()) else {
-        return words;
-    };
-    let mut shown: Vec<String> = names
-        .iter()
-        .take(NAMES_SHOWN)
-        .map(|name| clip(name.trim().lines().next().unwrap_or(""), NAME_CLIP))
-        .collect();
-    if names.len() > NAMES_SHOWN {
-        shown.push(format!("+{}", names.len() - NAMES_SHOWN));
-    }
-    format!("{words} ({})", shown.join(", "))
-}
-
-fn waiting_words(waiting: &PhaseWaiting) -> String {
-    let names = waiting.names.as_ref();
-    let mut parts: Vec<String> = Vec::new();
-    if waiting.agents > 0 {
-        parts.push(named(
-            plural(waiting.agents, "agent"),
-            names.map(|names| &names.agents),
-        ));
-    }
-    if waiting.queued > 0 {
-        parts.push(format!("{} queued", waiting.queued));
-    }
-    if waiting.bash > 0 {
-        parts.push(named(
-            format!("{} bash", waiting.bash),
-            names.map(|names| &names.bash),
-        ));
-    }
-    if waiting.external > 0 {
-        parts.push(format!("{} external", waiting.external));
-    }
-    format!("Waiting on {}", parts.join(" · "))
-}
-
-/// `phaseWords`: the words of a pending phase, or `None` where the phase has none here.
-fn phase_words(phase: &Phase, wall_ms: f64) -> Option<(String, PhaseMark)> {
+/// The mark of a pending phase: a timer waits (amber), work and a resume run.
+fn phase_mark(phase: &Phase) -> PhaseMark {
     match phase {
-        Phase::Waiting(waiting) => Some((waiting_words(waiting), PhaseMark::Running)),
-        Phase::Resuming(resuming) => Some((
-            match &resuming.label {
-                Some(label) if !label.is_empty() => format!("Resuming: {label}"),
-                _ => "Resuming".to_string(),
-            },
-            PhaseMark::Running,
-        )),
-        Phase::Scheduled(scheduled) => {
-            let what = if scheduled.timers > 1 {
-                format!("{} timers", scheduled.timers)
-            } else {
-                format!("timer {}", scheduled.id)
-            };
-            let label = scheduled
-                .label
-                .as_deref()
-                .filter(|label| !label.is_empty())
-                .map(|label| format!("{} · ", clip(label, LABEL_CLIP)))
-                .unwrap_or_default();
-            let left = scheduled
-                .due_at
-                .map(|due| format!(" · in {}", format_duration(ms_duration(due - wall_ms))))
-                .unwrap_or_default();
-            Some((
-                format!("Waiting for {label}{what}{left}"),
-                PhaseMark::Waiting,
-            ))
-        }
-        _ => None,
+        Phase::Scheduled(_) => PhaseMark::Waiting,
+        _ => PhaseMark::Running,
     }
 }
 
@@ -223,6 +133,15 @@ fn model(ctx: &Ctx<'_>) -> Option<Model> {
     let mut shown = raw_model(ctx)?;
     shown.detail = plain_row(&shown.detail);
     Some(shown)
+}
+
+/// How long the host has been silent, once that is longer than its beat can explain (`host.tick` comes about every
+/// second during a run): the host is busy, the client is not frozen.
+fn host_quiet(ctx: &Ctx<'_>) -> Option<Duration> {
+    let quiet = ctx
+        .now
+        .saturating_duration_since(ctx.store.session.host_heard?);
+    (quiet > HOST_QUIET).then(|| Duration::from_secs(quiet.as_secs()))
 }
 
 fn raw_model(ctx: &Ctx<'_>) -> Option<Model> {
@@ -253,7 +172,13 @@ fn raw_model(ctx: &Ctx<'_>) -> Option<Model> {
             let seconds = session
                 .status_until
                 .map_or(0, |until| countdown_seconds(until, ctx.wall_ms));
-            if detail.starts_with("Retry failed after") {
+            let retry = session.status_retry.as_ref();
+            let kind = retry.map_or("", |retry| retry.kind.as_str());
+            // The host names the retry; a host that sends no label is shown as it wrote the detail.
+            let detail = retry
+                .and_then(|retry| retry.label.clone())
+                .unwrap_or(detail);
+            if kind == "offline" {
                 let again = if seconds > 0 {
                     format!("trying again in {seconds}s")
                 } else {
@@ -268,7 +193,7 @@ fn raw_model(ctx: &Ctx<'_>) -> Option<Model> {
                     ..base
                 });
             }
-            if detail.starts_with("Waiting out") {
+            if kind == "cooldown" {
                 // A rate-limit cool-down replaces the working detail while it lasts.
                 let counted = if seconds > 0 {
                     format!("{detail} ({seconds}s)")
@@ -284,7 +209,7 @@ fn raw_model(ctx: &Ctx<'_>) -> Option<Model> {
             let label = if detail.is_empty() {
                 "Retrying".to_string()
             } else {
-                retry_label(&detail)
+                detail
             };
             let counted = if seconds > 0 {
                 format!("{label} in {seconds}s…")
@@ -317,15 +242,16 @@ fn raw_model(ctx: &Ctx<'_>) -> Option<Model> {
                 None => "Waiting for you".to_string(),
             }
         } else {
-            match &session.phase {
-                Some(Phase::Working(working)) => working
-                    .activity
-                    .clone()
-                    .filter(|activity| !activity.is_empty())
-                    .unwrap_or_else(|| "Working".to_string()),
-                Some(Phase::Blocked(blocked)) => format!("Waiting for you: {}", blocked.title),
-                _ => "Working".to_string(),
-            }
+            session
+                .phase
+                .as_ref()
+                .and_then(Phase::words)
+                .unwrap_or("Working")
+                .to_string()
+        };
+        let detail = match host_quiet(ctx) {
+            Some(quiet) => format!("{detail} · host busy {}", format_duration(quiet)),
+            None => detail,
         };
         return Some(Model {
             detail: clip(&detail, WORKING_LINE_MAX),
@@ -335,14 +261,22 @@ fn raw_model(ctx: &Ctx<'_>) -> Option<Model> {
     }
     // No run of its own: the phase line while the session waits on work, a wake or a timer.
     let phase = session.phase.as_ref().filter(|phase| phase.is_pending())?;
-    let (words, mark) = phase_words(phase, ctx.wall_ms)?;
+    let words = phase.words()?;
+    let mark = phase_mark(phase);
+    let left = match phase {
+        // The host's words carry no countdown: the clock is Rust's own.
+        Phase::Scheduled(PhaseScheduled {
+            due_at: Some(due), ..
+        }) => format!(" · in {}", format_duration(ms_duration(due - ctx.wall_ms))),
+        _ => String::new(),
+    };
     let clock = session
         .job_started_at
         .map(|started| format!(" ({})", format_duration(ms_duration(ctx.wall_ms - started))))
         .unwrap_or_default();
     Some(Model {
         kind: Kind::Phase,
-        detail: format!("{words}{clock}"),
+        detail: format!("{words}{left}{clock}"),
         elapsed: None,
         phase_mark: mark,
         ..base
@@ -553,73 +487,17 @@ fn compose(ctx: &Ctx<'_>, model: &Model, width: usize) -> Line<'static> {
     }
 }
 
-/// `✻ Worked 4m02s · waited 10m49s · 7 tools · 3 agents · ≈$4.12 · cache 61%`: a job's summary line
-/// (`turnLineText`). Parse an `octocode-turn` entry with `TurnSummary::from_entry`.
-pub fn turn_line_text(summary: &TurnSummary) -> String {
-    const MIN_WAITED_MS: f64 = 1_000.0;
-    let cost = format_cost(summary.cost, summary.unpriced);
-    let count = |value: u32, noun: &str| {
-        if value > 0 {
-            plural(value, noun)
-        } else {
-            String::new()
-        }
-    };
-    let parts = [
-        format!("Worked {}", format_duration(ms_duration(summary.worked_ms))),
-        if summary.waited_ms >= MIN_WAITED_MS {
-            format!("waited {}", format_duration(ms_duration(summary.waited_ms)))
-        } else {
-            String::new()
-        },
-        count(summary.tools, "tool"),
-        count(summary.agents, "agent"),
-        if cost == "cost n/a" {
-            String::new()
-        } else {
-            cost
-        },
-        if summary.cache_percent > 0 {
-            format!("cache {}%", summary.cache_percent)
-        } else {
-            String::new()
-        },
-        if summary.dropped_nudges > 0 {
-            format!(
-                "{} nudge{} dropped",
-                summary.dropped_nudges,
-                if summary.dropped_nudges == 1 { "" } else { "s" }
-            )
-        } else {
-            String::new()
-        },
-        if summary.open_items > 0 {
-            format!("{} still open", plural(summary.open_items, "item"))
-        } else {
-            String::new()
-        },
-    ];
-    format!(
-        "{} {}",
-        glyphs::set().turn,
-        parts
-            .into_iter()
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>()
-            .join(glyphs::SEPARATOR)
-    )
-}
-
-/// The turn summary as a styled line: dim, or warning while items stay open.
-pub fn turn_line(ctx: &Ctx<'_>, summary: &TurnSummary, width: usize) -> Line<'static> {
-    let token = if summary.open_items > 0 {
+/// The turn summary line the host composed (`turnLineText`, the `octocode-turn` activity's text): dim, or warning while
+/// items stay open.
+pub fn turn_line(ctx: &Ctx<'_>, text: &str, open_items: bool, width: usize) -> Line<'static> {
+    let token = if open_items {
         Token::Warning
     } else {
         Token::Dim
     };
     let line = Line::from(vec![
         Span::raw(" "),
-        Span::styled(turn_line_text(summary), ctx.theme.style(token)),
+        Span::styled(plain_row(text), ctx.theme.style(token)),
     ]);
     truncate_line(&line, width)
 }
@@ -836,7 +714,7 @@ mod tests {
     use std::time::Instant;
 
     use super::*;
-    use crate::protocol::{PhaseNames, PhaseScheduled, PhaseWorking};
+    use crate::protocol::{PhaseNames, PhaseWaiting, PhaseWorking, SessionRetry};
     use crate::store::Store;
     use crate::store::status::Working;
     use crate::theme::{ColorMode, Theme};
@@ -895,6 +773,7 @@ mod tests {
         let (mut store, now) = working_store(12);
         store.session.phase = Some(Phase::Working(PhaseWorking {
             activity: Some("Reading src/app.ts".to_string()),
+            words: Some("Reading src/app.ts".to_string()),
         }));
         let (rows, height) = draw(&store, now, 80, 400.0, false);
         assert_eq!(height, 0, "the border holds the status");
@@ -908,6 +787,7 @@ mod tests {
         let (mut store, now) = working_store(12);
         store.session.phase = Some(Phase::Working(PhaseWorking {
             activity: Some("Reading src/app.ts".to_string()),
+            words: Some("Reading src/app.ts".to_string()),
         }));
         let theme = theme();
         for wall_ms in [0.0, 400.0, 1000.0, 1600.0] {
@@ -988,6 +868,12 @@ mod tests {
         let mut store = Store::new();
         store.session.status = SessionStatus::Retrying;
         store.session.status_detail = Some("Retry 2 of 5".to_string());
+        store.session.status_retry = Some(SessionRetry {
+            kind: "attempt".to_string(),
+            attempt: Some(9),
+            max: Some(9),
+            label: Some("Retrying (2/5)".to_string()),
+        });
         store.session.status_until = Some(7_000.0);
         let theme = theme();
         let mut ctx = Ctx::new(&store, &theme, Instant::now(), 800.0);
@@ -1004,6 +890,29 @@ mod tests {
         // Passed: nothing more to count.
         ctx.wall_ms = 9_000.0;
         assert_eq!(WorkingRow.next_frame_in(&ctx, &ViewState::new()), None);
+    }
+
+    #[test]
+    fn a_quiet_host_during_a_run_reads_as_busy_not_as_a_frozen_client() {
+        let (mut store, now) = working_store(12);
+        let started = now - Duration::from_secs(12);
+        // Heard from a moment ago: the plain row.
+        store.session.host_heard = Some(now - Duration::from_secs(1));
+        let (rows, _) = draw(&store, now, 80, 0.0, false);
+        assert!(!rows[1].contains("host busy"), "{rows:?}");
+        // Nothing for 12 s while working.
+        store.session.host_heard = Some(started);
+        let (rows, _) = draw(&store, now, 80, 0.0, false);
+        assert!(rows[1].contains("host busy 12s"), "{rows:?}");
+        // Never heard (no host yet): nothing to claim.
+        store.session.host_heard = None;
+        let (rows, _) = draw(&store, now, 80, 0.0, false);
+        assert!(!rows[1].contains("host busy"), "{rows:?}");
+        // Idle sessions show no row, so no label.
+        store.session.streaming = false;
+        store.session.host_heard = Some(started);
+        let (rows, _) = draw(&store, now, 80, 0.0, false);
+        assert!(!rows[1].contains("host busy"), "{rows:?}");
     }
 
     #[test]
@@ -1041,7 +950,8 @@ mod tests {
     fn host_text_is_put_on_one_row_without_controls() {
         let (mut store, now) = working_store(3);
         store.session.phase = Some(Phase::Working(PhaseWorking {
-            activity: Some("Reading \u{1b}[31ma.ts\u{1b}[0m\nthen b.ts".to_string()),
+            activity: None,
+            words: Some("Reading \u{1b}[31ma.ts\u{1b}[0m\nthen b.ts".to_string()),
         }));
         let (rows, _) = draw(&store, now, 80, 0.0, true);
         assert_eq!(rows[1], "⏺ Reading a.ts then b.ts (3s)");
@@ -1064,6 +974,12 @@ mod tests {
         let mut store = Store::new();
         store.session.status = SessionStatus::Retrying;
         store.session.status_detail = Some("Retry 2 of 5".to_string());
+        store.session.status_retry = Some(SessionRetry {
+            kind: "attempt".to_string(),
+            attempt: Some(9),
+            max: Some(9),
+            label: Some("Retrying (2/5)".to_string()),
+        });
         store.session.status_until = Some(7_000.0);
         let theme = theme();
         let mut ctx = Ctx::new(&store, &theme, Instant::now(), 0.0);
@@ -1080,7 +996,8 @@ mod tests {
     fn narrow_rows_drop_the_hint_then_cut_the_detail_never_the_clock() {
         let (mut store, now) = working_store(75);
         store.session.phase = Some(Phase::Working(PhaseWorking {
-            activity: Some("Running 3 tools: file ×2 · bash +1".to_string()),
+            activity: None,
+            words: Some("Running 3 tools: file ×2 · bash +1".to_string()),
         }));
         let wide = draw(&store, now, 80, 400.0, true).0[1].clone();
         assert!(wide.ends_with("(1m15s)"), "{wide:?}");
@@ -1104,6 +1021,8 @@ mod tests {
         }))
         .expect("ui.request");
         crate::store::reduce(&mut store, crate::store::Action::Host(request));
+        // The host spoke at the time the row is drawn: it is not quiet.
+        store.session.host_heard = Some(now);
         let (rows, _) = draw(&store, now, 100, 400.0, true);
         assert!(
             rows[1].contains("Working · no model event for 41s"),
@@ -1140,6 +1059,12 @@ mod tests {
         let mut store = Store::new();
         store.session.status = SessionStatus::Retrying;
         store.session.status_detail = Some("Retry 2 of 5".to_string());
+        store.session.status_retry = Some(SessionRetry {
+            kind: "attempt".to_string(),
+            attempt: Some(9),
+            max: Some(9),
+            label: Some("Retrying (2/5)".to_string()),
+        });
         store.session.status_until = Some(7_000.0);
         let (rows, _) = draw(&store, Instant::now(), 80, 0.0, true);
         assert_eq!(rows[1], "⏺ Retrying (2/5) in 7s… · esc cancel");
@@ -1164,6 +1089,12 @@ mod tests {
         store.session.status = SessionStatus::Retrying;
         store.session.status_detail =
             Some("Retry failed after 3 attempts: fetch failed (ENOTFOUND)".to_string());
+        store.session.status_retry = Some(SessionRetry {
+            kind: "offline".to_string(),
+            attempt: Some(3),
+            max: None,
+            label: Some("Retry failed after 3 attempts: fetch failed (ENOTFOUND)".to_string()),
+        });
         store.session.status_until = Some(42_000.0);
         let (rows, _) = draw(&store, Instant::now(), 120, 0.0, false);
         assert_eq!(
@@ -1177,6 +1108,12 @@ mod tests {
         let (mut store, now) = working_store(5);
         store.session.status = SessionStatus::Retrying;
         store.session.status_detail = Some("Waiting out openai rate limit".to_string());
+        store.session.status_retry = Some(SessionRetry {
+            kind: "cooldown".to_string(),
+            attempt: None,
+            max: None,
+            label: Some("Waiting out openai rate limit".to_string()),
+        });
         store.session.status_until = Some(30_000.0);
         let (rows, _) = draw(&store, now, 100, 0.0, true);
         assert_eq!(rows[1], "⏺ Waiting out openai rate limit (30s) (5s)");
@@ -1212,6 +1149,7 @@ mod tests {
                 agents: vec!["fix report".to_string(), "lock status".to_string()],
                 bash: Vec::new(),
             }),
+            words: Some("Waiting on 4 agents (fix report, lock status) · 1 bash".to_string()),
         }));
         store.session.job_started_at = Some(1_000.0);
         let (rows, height) = phase_rows(&store, 100, 243_000.0, true);
@@ -1228,6 +1166,7 @@ mod tests {
             id: "t1".to_string(),
             due_at: Some(300_000.0),
             label: Some("deploy".to_string()),
+            words: Some("Waiting for deploy · timer t1".to_string()),
         }));
         let (rows, _) = phase_rows(&store, 100, 0.0, false);
         assert!(
@@ -1277,6 +1216,7 @@ mod tests {
             bash: 0,
             external: 0,
             names: None,
+            words: Some("Waiting on 2 agents".to_string()),
         }));
         let theme = theme();
         let ctx = Ctx::new(&store, &theme, Instant::now(), 0.0);
@@ -1290,6 +1230,7 @@ mod tests {
             bash: 0,
             external: 0,
             names: None,
+            words: Some("Waiting on 2 agents".to_string()),
         }));
         let ctx = Ctx::new(&store, &theme, now, 0.0);
         assert!(is_active(&ctx));
@@ -1310,6 +1251,7 @@ mod tests {
         let (mut store, now) = working_store(12);
         store.session.phase = Some(Phase::Working(PhaseWorking {
             activity: Some("Reading src/app.ts".to_string()),
+            words: Some("Reading src/app.ts".to_string()),
         }));
         let theme = theme();
         let ctx = Ctx::new(&store, &theme, now, 400.0);
@@ -1337,6 +1279,7 @@ mod tests {
         let (mut store, now) = working_store(12);
         store.session.phase = Some(Phase::Working(PhaseWorking {
             activity: Some("Reading src/app.ts".to_string()),
+            words: Some("Reading src/app.ts".to_string()),
         }));
         let theme = theme();
         let ctx = Ctx::new(&store, &theme, now, 400.0);
@@ -1373,6 +1316,7 @@ mod tests {
         let (mut store, now) = working_store(1);
         store.session.phase = Some(Phase::Working(PhaseWorking {
             activity: Some("日本語のファイルを読み込んでいます 🦀🦀🦀".to_string()),
+            words: Some("日本語のファイルを読み込んでいます 🦀🦀🦀".to_string()),
         }));
         for width in [10u16, 17, 33, 60] {
             let row = &draw(&store, now, width, 400.0, true).0[1];
@@ -1381,27 +1325,21 @@ mod tests {
     }
 
     #[test]
-    fn turn_summary_text() {
-        let summary = TurnSummary {
-            worked_ms: 242_000.0,
-            waited_ms: 649_000.0,
-            tools: 7,
-            agents: 3,
-            cost: 4.12,
-            cache_percent: 61,
-            dropped_nudges: 2,
-            open_items: 2,
-            ..TurnSummary::default()
+    fn the_turn_line_prints_the_hosts_text_and_warns_while_items_stay_open() {
+        let store = Store::new();
+        let theme = theme();
+        let ctx = Ctx::new(&store, &theme, Instant::now(), 0.0);
+        let text = "✻ Worked 4m02s · 7 tools · 1 item still open";
+        let plain = |line: &Line<'_>| {
+            line.spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect::<String>()
         };
-        assert_eq!(
-            turn_line_text(&summary),
-            "✻ Worked 4m02s · waited 10m49s · 7 tools · 3 agents · ≈$4.12 · cache 61% · 2 nudges dropped · 2 items still open"
-        );
-        let short = TurnSummary {
-            worked_ms: 4_000.0,
-            tools: 1,
-            ..TurnSummary::default()
-        };
-        assert_eq!(turn_line_text(&short), "✻ Worked 4s · 1 tool");
+        let dim = turn_line(&ctx, text, false, 80);
+        assert_eq!(plain(&dim), format!(" {text}"));
+        assert_eq!(dim.spans[1].style, theme.style(Token::Dim));
+        let open = turn_line(&ctx, text, true, 80);
+        assert_eq!(open.spans[1].style, theme.style(Token::Warning));
     }
 }

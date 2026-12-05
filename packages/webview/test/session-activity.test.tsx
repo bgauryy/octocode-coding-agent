@@ -218,6 +218,24 @@ it("loads full activity metadata without treating arbitrary data as a message or
 	expect(screen.queryByRole("button", { name: "Load full details" })).toBeNull();
 });
 
+it.each(["compaction", "compaction_end"])(
+	"shows measured and estimated token counts for %s before opening its raw data",
+	(kind) => {
+		const measurement = { tokensBefore: 120_000, estimatedTokensAfter: 34_000 };
+		const data = kind === "compaction" ? measurement : { result: measurement };
+		const [event] = new ApplicationProjection().update(
+			{
+				...snapshot,
+				activities: [activity("compacted", { kind, text: "Context compacted", data })],
+			},
+			1,
+		);
+		render(<ResultCard event={event} />, { wrapper: Wrapper });
+		expect(screen.getByText("Context before").nextElementSibling).toHaveTextContent("120k tokens");
+		expect(screen.getByText("Estimated after").nextElementSibling).toHaveTextContent("34k tokens");
+	},
+);
+
 it("clears a failed details load when the activity's full details change", async () => {
 	const card = (revision: string) => {
 		const full = { id: "details", mimeType: "application/json", size: 80, revision };

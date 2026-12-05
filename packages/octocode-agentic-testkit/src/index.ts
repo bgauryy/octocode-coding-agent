@@ -1,5 +1,6 @@
 export * from "./trace.ts";
 export * from "./context.ts";
+export * from "./lifecycle.ts";
 export * from "./measure.ts";
 export * from "./gateway.ts";
 export type { Reply, StopReason } from "./reply.ts";

@@ -1,13 +1,13 @@
-import { type FSWatcher, existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { watchFileChanges } from "@octocodeai/octocode-common/watch-file";
-import { closeWatcher, FS_WATCH_RETRY_DELAY_MS, watchWithErrorHandler } from "../utils/fs-watch.ts";
+import { closeWatcher, FS_WATCH_RETRY_DELAY_MS, type StopWatching, watchWithErrorHandler } from "../utils/fs-watch.ts";
 import {
 	findGitPaths,
 	type GitPaths,
 	readGitStateSignature,
 	resolveBranchWithGitAsync,
-	resolveBranchWithGitSync,
+	cachedBranchWithGit,
 	shouldPollGitHead,
 } from "./footer-data-provider/git.ts";
 import { sameStatus, type StatusEntry, type StatusTone, statusEntry } from "./footer-data-provider/status.ts";
@@ -38,10 +38,10 @@ export class FooterDataProvider {
 	private statusTexts: ReadonlyMap<string, string> | undefined;
 	private cachedBranch: string | null | undefined = undefined;
 	private gitPaths: GitPaths | null | undefined = undefined;
-	private headWatcher: FSWatcher | null = null;
+	private headWatcher: StopWatching | null = null;
 	/** Stat pollers for file systems whose native watches miss changes (WSL); stopped with the watchers. */
 	private pollStops: Array<() => void> = [];
-	private reftableWatcher: FSWatcher | null = null;
+	private reftableWatcher: StopWatching | null = null;
 	private gitWatcherGeneration = 0;
 	private branchChangeCallbacks = new Set<() => void>();
 	private availableProviderCount = 0;
@@ -218,7 +218,11 @@ export class FooterDataProvider {
 			const content = readFileSync(this.gitPaths.headPath, "utf8").trim();
 			if (content.startsWith("ref: refs/heads/")) {
 				const branch = content.slice(16);
-				return branch === ".invalid" ? (resolveBranchWithGitSync(this.gitPaths.repoDir) ?? "detached") : branch;
+				if (branch !== ".invalid") return branch;
+				// The branch is not in HEAD (reftable): git names it, never on this thread. Until it answers, no branch.
+				const named = cachedBranchWithGit(this.gitPaths.repoDir);
+				if (named === undefined) queueMicrotask(() => void this.refreshGitBranchAsync());
+				return named === undefined ? null : (named ?? "detached");
 			}
 			return "detached";
 		} catch {

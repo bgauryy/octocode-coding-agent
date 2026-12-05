@@ -1,4 +1,4 @@
-import { isTableNoise, type PsSnapshot, readPsSnapshot } from "../shared/ps-snapshot.ts";
+import { isTableNoise, type PsSnapshot, readPsSnapshotWithRetry } from "../shared/ps-snapshot.ts";
 
 /** One row of the operating system's process table. */
 export interface ProcessRow {
@@ -19,12 +19,12 @@ export type ProcessTableSource = () => Promise<ProcessRow[] | undefined>;
 
 /**
  * The process rows classification reads (from the shared `readPsSnapshot`), or undefined where the table cannot be read
- * (Windows, no `ps`, a timeout): callers show the process list as unavailable. Tests pass their own `ProcessTableSource`.
+ * (Windows, no `ps`, a failure that persists through the retries): callers show the process list as unavailable. Tests pass their own `ProcessTableSource`.
  */
 export const readProcessTable: ProcessTableSource = async () => {
 	let snapshot: PsSnapshot | undefined;
 	try {
-		snapshot = await readPsSnapshot();
+		snapshot = await readPsSnapshotWithRetry();
 	} catch {
 		return undefined;
 	}

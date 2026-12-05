@@ -11,6 +11,7 @@ import { contextMessages, type MessageRef } from "../shared/context-messages.ts"
 export { appliedFileOutcomes, contextMessages, type MessageRef };
 import { type LineRange, mergeRanges, type ReadView, readView } from "./coverage.ts";
 import { asRecord, isRecord } from "@octocodeai/octocode-contracts/guards";
+import { isChangeTool } from "../../core/tools/tool-names.ts";
 
 /**
  * Which files the model's context shows, read from session messages: the base of the file guard's memory across a
@@ -170,7 +171,7 @@ export function seenFiles(
 		}
 		// A `file` batch in which a query failed is an error result whose details still name the changes it applied.
 		if (!isRecord(message) || message.role !== "toolResult") continue;
-		if (message.isError === true && message.toolName !== "file") continue;
+		if (message.isError === true && !isChangeTool(message.toolName)) continue;
 		const unchangedOf = isRecord(message.details) ? message.details.unchangedOf : undefined;
 		if (cleared.has(String(message.toolCallId)) || (typeof unchangedOf === "string" && !shown.has(unchangedOf)))
 			continue;
@@ -183,7 +184,7 @@ export function seenFiles(
 		const args = tool === "read" ? calls.get(String(message.toolCallId)) : undefined;
 		const view = args ? readView(tool, args, message.content, message.details) : undefined;
 		const offset = args && typeof args.offset === "number" ? args.offset : undefined;
-		const changed = tool === "file" ? changedFiles(message.details, cwd) : [];
+		const changed = isChangeTool(tool) ? changedFiles(message.details, cwd) : [];
 		const files: ChangedFile[] = args ? readPaths(tool, args, cwd).map((file) => ({ file, line: offset })) : changed;
 		const at = typeof message.timestamp === "number" ? message.timestamp : undefined;
 		for (const { file, line, edit } of files) {

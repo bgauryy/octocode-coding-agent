@@ -18,9 +18,10 @@ use super::application::{
 /// `host.meta`: who the host is and the settings the client draws with. Resent whenever any field changes; the
 /// client replaces its copy wholesale.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[serde(rename_all = "camelCase")]
 pub struct HostMeta {
     /// Bridge protocol version (`WIRE.md`).
+    #[serde(default)]
     pub protocol: u32,
     /// Octocode version (`VERSION` from `config.ts`).
     pub version: String,
@@ -30,13 +31,16 @@ pub struct HostMeta {
     pub session_name: Option<String>,
     pub session_file: Option<String>,
     pub theme: Option<HostTheme>,
+    #[serde(default)]
     pub settings: HostSettings,
     pub startup: Option<StartupInfo>,
     /// Resolved keymap: action id -> key ids (`KeybindingsManager.getResolvedBindings()`, arrays normalized).
+    #[serde(default)]
     pub keybindings: BTreeMap<String, Vec<String>>,
     /// `process.platform` of the host (`darwin`, `linux`, `win32`), for key display.
     pub platform: Option<String>,
     /// What the host detected about the terminal (the TS detection rules stay the policy).
+    #[serde(default)]
     pub terminal: HostTerminal,
 }
 
@@ -55,6 +59,9 @@ pub struct HostTheme {
     pub dim: Vec<String>,
     /// Tokens that follow the terminal's own foreground or background (a theme value of `""`).
     pub defaults: Vec<String>,
+    /// Tokens whose theme value is a palette index (0-255): drawn as that index, so the terminal's own palette picks
+    /// the colour, and never blended. `colors` holds the index's xterm colour for them.
+    pub indexed: BTreeMap<String, u8>,
     /// What the host knows of the terminal's appearance (its report or `COLORFGBG`).
     pub terminal: Option<HostThemeTerminal>,
 }
@@ -76,11 +83,13 @@ impl HostTheme {
             .iter()
             .map(|(token, color)| {
                 let value = if self.defaults.iter().any(|name| name == token) {
-                    String::new()
+                    Value::String(String::new())
+                } else if let Some(index) = self.indexed.get(token) {
+                    Value::from(*index)
                 } else {
-                    color.clone()
+                    Value::String(color.clone())
                 };
-                (token.clone(), Value::String(value))
+                (token.clone(), value)
             })
             .collect();
         let mut theme = serde_json::Map::new();
@@ -419,11 +428,25 @@ pub struct PermissionChip {
     pub mode: String,
     pub counters: String,
     pub key: String,
+    /// The narrow form of the mode, composed by the host (`CHIPS[mode].short`).
+    #[serde(default)]
+    pub short: String,
+    /// The mode's theme colour, composed by the host: `accent` | `muted` | `warning`.
+    #[serde(default)]
+    pub tone: String,
+}
+
+/// One styled run of the footer's `Σ` total, composed by the host (`SigmaRun`).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct SigmaRun {
+    pub text: String,
+    /// `text` | `warning` | `muted` | `dim`.
+    pub tone: String,
 }
 
 /// `FooterState` (`octocode/ui/footer/state.ts`) serialized: sets become arrays.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[serde(rename_all = "camelCase")]
 pub struct FooterState {
     pub github_token: Option<bool>,
     pub model: Option<String>,
@@ -432,23 +455,26 @@ pub struct FooterState {
     pub context: Option<FooterContext>,
     pub usage: TokenTotals,
     pub plan_billed: Option<PlanBilled>,
+    #[serde(default)]
     pub reported: Vec<String>,
+    #[serde(default)]
     pub live: Vec<LiveAgent>,
     pub quota: Option<FooterQuota>,
-    pub running: bool,
-    pub activity: Option<ActivityLight>,
-    /// When `activity` last changed state (ms since the epoch), for a done light's settle.
-    pub activity_since: Option<f64>,
+    #[serde(default)]
     pub compactions: u32,
-    pub cwd: String,
-    pub home: Option<String>,
-    pub session_name: Option<String>,
     pub chip: Option<PermissionChip>,
+    /// Where the context gauge turns red, as a percent of the window (host-composed).
+    pub context_alarm_at: Option<f64>,
+    /// The session's cached share of the prompt, in whole percent (host-composed).
+    pub cached_percent: Option<u64>,
+    /// The `Σ` total as styled runs; empty when nothing was spent (host-composed).
+    #[serde(default)]
+    pub sigma: Vec<SigmaRun>,
 }
 
 /// `host.footer`: the footer's data, resent on every change.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[serde(rename_all = "camelCase")]
 pub struct HostFooter {
     /// `FooterDataProvider.getGitBranch()`: `null` outside a repo or on a detached HEAD.
     pub branch: Option<String>,
@@ -530,6 +556,10 @@ pub struct HostQueue {
     pub items: Vec<QueueItem>,
     pub compacting: bool,
 }
+
+/// `host.tick`: a liveness beat while a run is active; it carries nothing.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+pub struct HostTick {}
 
 /// `notify`: a notification escape the host built (`registerNotify`); the client writes it unchanged between frames.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -1174,6 +1204,7 @@ tagged_union! {
         "ui.dismiss" => UiDismiss(UiDismissFrame),
         "response" => Response(ResponseFrame),
         "host.queue" => HostQueue(HostQueue),
+        "host.tick" => HostTick(HostTick),
         "notify" => Notify(NotifyFrame),
         "report" => Report(ReportFrame),
     }

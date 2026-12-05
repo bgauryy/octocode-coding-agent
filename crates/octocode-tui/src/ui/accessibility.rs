@@ -706,6 +706,8 @@ mod tests {
     fn the_working_row_reads_working_at_every_width() {
         // ` working: ` replaces the spinner (`status-indicator.ts:140`); the rest is the row Node composes.
         let mut store = busy_store();
+        // Rows are drawn at set offsets from the start: the host's silence is not what they test.
+        store.session.host_heard = None;
         settings(&mut store, true, false);
         // The working text `setWorkingMessage` (w1) carries; `store/wire.rs` does not reduce that request yet, so the
         // slice the row reads is set directly.

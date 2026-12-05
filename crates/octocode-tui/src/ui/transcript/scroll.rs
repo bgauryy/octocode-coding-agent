@@ -103,14 +103,16 @@ pub struct Pos {
     pub off: i64,
 }
 
-/// Reads the height of cell `idx`, measuring it when it is not known yet.
-pub type Heights<'a> = &'a mut dyn FnMut(usize) -> usize;
+/// Reads the height of cell `idx`, measuring it when it is not known yet, and whether a blank row follows it when
+/// rows follow (`cells::gap_after`).
+pub type Heights<'a> = &'a mut dyn FnMut(usize) -> (usize, bool);
 
 /// Rows cell `idx` takes with the blank row after it (the last cell has none, nor does a cell that draws no rows: a
 /// reply that is only a tool call would leave a second blank row above the tool's card).
 fn span(count: usize, idx: usize, heights: Heights<'_>) -> i64 {
-    let height = i64::try_from(heights(idx)).unwrap_or(i64::MAX / 4);
-    if idx + 1 < count && height > 0 {
+    let (height, gap) = heights(idx);
+    let height = i64::try_from(height).unwrap_or(i64::MAX / 4);
+    if gap && idx + 1 < count && height > 0 {
         height + 1
     } else {
         height
@@ -202,14 +204,18 @@ pub struct Estimate {
 }
 
 impl Estimate {
-    /// `heights[i]` is the best known height of cell `i`.
-    pub fn new(heights: &[usize], header: usize) -> Self {
+    /// `heights[i]` is the best known height of cell `i`; `gaps[i]` whether a blank row follows it.
+    pub fn new(heights: &[usize], gaps: &[bool], header: usize) -> Self {
         let mut prefix = Vec::with_capacity(heights.len() + 1);
         let mut sum = 0usize;
         prefix.push(0);
-        for height in heights {
+        for (height, gap) in heights.iter().zip(gaps) {
             // A cell with no rows has no blank row after it (`span`).
-            sum += if *height > 0 { height + 1 } else { 0 };
+            sum += if *height > 0 {
+                height + usize::from(*gap)
+            } else {
+                0
+            };
             prefix.push(sum);
         }
         Self { prefix, header }
@@ -688,8 +694,8 @@ impl AutoScroll {
 mod tests {
     use super::*;
 
-    fn heights_of(values: &[usize]) -> impl FnMut(usize) -> usize + '_ {
-        move |idx| values[idx]
+    fn heights_of(values: &[usize]) -> impl FnMut(usize) -> (usize, bool) + '_ {
+        move |idx| (values[idx], true)
     }
 
     #[test]
@@ -749,8 +755,20 @@ mod tests {
     }
 
     #[test]
+    fn a_joined_pair_has_no_blank_row_between_in_estimate_and_walk() {
+        let estimate = Estimate::new(&[3, 2, 4], &[false, true, true], 0);
+        assert_eq!(estimate.total(), 3 + 2 + 1 + 4);
+        assert_eq!(estimate.row_of(Pos { idx: 1, off: 0 }), 3);
+        let sizes = [3, 2, 4];
+        let mut heights = |idx: usize| (sizes[idx], idx != 0);
+        let pos = walk(Pos { idx: 0, off: 0 }, 3, 3, 0, &mut heights);
+        assert_eq!(pos, Pos { idx: 1, off: 0 });
+        assert_eq!(end(3, &mut heights), Pos { idx: 2, off: 4 });
+    }
+
+    #[test]
     fn estimates_rows_and_converts_both_ways() {
-        let estimate = Estimate::new(&[3, 2, 4], 1);
+        let estimate = Estimate::new(&[3, 2, 4], &[true; 3], 1);
         assert_eq!(estimate.total(), 1 + 3 + 1 + 2 + 1 + 4);
         let pos = Pos { idx: 1, off: 1 };
         let row = estimate.row_of(pos);

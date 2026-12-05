@@ -38,7 +38,7 @@ import { ScrollToEndIndicator } from "./tui-alt-screen/end-indicator.ts";
 import type { TuiAltScreenOptions } from "./tui-alt-screen/types.ts";
 import { type AltScreenViewportKeysHost, handleViewportKeys } from "./tui-alt-screen/viewport-keys.ts";
 import { ArrowBurstScroll } from "./tui-alt-screen/arrow-burst.ts";
-import { clearWidthCache } from "./utils/width.ts";
+import { clearWidthCache } from "@octocodeai/octocode-common/terminal-width";
 import { WheelScrollAccelerator, type WheelScrollLines } from "./wheel-scroll.ts";
 
 /** Alternate-screen TUI with a scrollable, application-owned viewport. */

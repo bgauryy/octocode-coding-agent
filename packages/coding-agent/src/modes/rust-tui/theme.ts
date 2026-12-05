@@ -1,8 +1,8 @@
 /**
  * The client's theme (`crates/octocode-tui/WIRE.md` §4.2 `host.meta.theme`): the theme setting resolved for the
  * terminal's appearance and colour mode, every token as `#rrggbb`, and what a hex value cannot say on its own: the
- * tokens drawn faint (`dim`, the generated `system` theme's) and the tokens that follow the terminal's own colours
- * (`defaults`, a theme value of `""`). The settings' terminal overrides (true colour, hyperlinks, images) apply first, so the colour mode is the one
+ * tokens drawn faint (`dim`, the generated `system` theme's), the tokens that follow the terminal's own colours
+ * (`defaults`, a theme value of `""`) and the tokens that are palette indices (`indexed`). The settings' terminal overrides (true colour, hyperlinks, images) apply first, so the colour mode is the one
  * the settings ask for. The client resolves nothing itself: it only swaps the `defaults` tokens for the colours its
  * terminal reports.
  */
@@ -85,12 +85,18 @@ function rawTheme(name: string, terminal: Appearance): RawTheme | undefined {
 function themeParts(
 	name: string,
 	terminal: Appearance,
-): Pick<ClientTheme, "name" | "appearance" | "colors" | "dim" | "defaults"> {
+): Pick<ClientTheme, "name" | "appearance" | "colors" | "dim" | "defaults" | "indexed"> {
 	const colors = getResolvedThemeColors(name);
 	const raw = rawTheme(name, terminal);
 	if (!raw) return { name, appearance: getThemeByName(name)?.appearance ?? terminal, colors };
 	const defaults = Object.keys(colors).filter((token) => raw.values[token] === "");
 	// A faint token's resolved colour is already mixed toward the background; the client makes it faint itself.
+	// A palette index goes as the index it is: the terminal's palette picks its colour, which hex would fix.
+	const indexed: Record<string, number> = {};
+	for (const token of Object.keys(colors)) {
+		const value = raw.values[token];
+		if (typeof value === "number") indexed[token] = value;
+	}
 	const dim = raw.dim.filter((token) => token in colors);
 	for (const token of dim) {
 		const value = raw.values[token];
@@ -102,6 +108,7 @@ function themeParts(
 		colors,
 		...(dim.length > 0 ? { dim } : {}),
 		...(defaults.length > 0 ? { defaults } : {}),
+		...(Object.keys(indexed).length > 0 ? { indexed } : {}),
 	};
 }
 

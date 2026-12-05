@@ -1,5 +1,4 @@
-import { isWhitespaceChar, PUNCTUATION_REGEX } from "./utils/chars.ts";
-import { getWordSegmenter } from "./utils/width.ts";
+import { isWhitespaceChar, PUNCTUATION_REGEX, getWordSegmenter } from "@octocodeai/octocode-common/terminal-width";
 
 const wordSegmenter = getWordSegmenter();
 

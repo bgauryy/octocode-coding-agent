@@ -239,6 +239,8 @@ export interface AgentTool<TParameters extends TSchema = TSchema, TDetails = any
 	 * longer than the short default (a command given time to clean up after SIGTERM) and that then returns what it has.
 	 */
 	abortGraceMs?: number;
+	/** The call starts a program: under the Rust runtime it holds one of the pool's shell permits while it runs. */
+	launchesProcess?: boolean;
 }
 
 /** Context snapshot passed into the low-level agent loop. */

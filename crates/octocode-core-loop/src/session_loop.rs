@@ -39,7 +39,6 @@ pub struct SharedRuntimeResources {
 #[derive(Clone, Debug)]
 pub struct SessionLoopSummary {
     pub text: String,
-    pub outcome: Option<String>,
     pub usage: TokenUsage,
     pub requests: u32,
     pub exposed: bool,
@@ -48,17 +47,6 @@ pub struct SessionLoopSummary {
     pub session_file: Option<String>,
     /// Dollars the model requests cost, summed over the requests that reported a cost (a host-backed run reports one).
     pub cost: Option<f64>,
-}
-
-/// Parse the leading subagent status word (`done`, `blocked`, `partial`, `failed`).
-#[must_use]
-pub fn parse_leading_outcome(text: &str) -> Option<String> {
-    let first = text.lines().find(|line| !line.trim().is_empty())?.trim();
-    let token = first
-        .split(|c: char| c.is_whitespace() || c == ':' || c == '-')
-        .next()?
-        .to_ascii_lowercase();
-    matches!(token.as_str(), "done" | "blocked" | "partial" | "failed").then_some(token)
 }
 
 pub(crate) fn is_truncated_stop_reason(stop_reason: &str) -> bool {
@@ -81,6 +69,8 @@ pub struct AgentSessionLoop {
     /// What the provider reported about the prompt cache after each reply; the pool reads it while the run lives.
     cache_ledger: Option<Arc<Mutex<CacheLedger>>>,
     host_turns: Option<HostTurns>,
+    /// Process-launching tool calls take a permit of `shared.shell_semaphore` (on unless the pool turns it off).
+    process_limit: bool,
 }
 
 impl AgentSessionLoop {
@@ -101,7 +91,14 @@ impl AgentSessionLoop {
             host_run: None,
             cache_ledger: None,
             host_turns: None,
+            process_limit: true,
         }
+    }
+
+    /// Whether the run's process-launching tool calls wait for the shared shell limit; the main session's run does
+    /// not, so children's commands never hold back the interactive session.
+    pub const fn set_process_limit(&mut self, on: bool) {
+        self.process_limit = on;
     }
 
     /// The host's turns of the run (needs `set_host_run`): the host keeps the canonical messages and serves each step;
@@ -154,7 +151,6 @@ impl AgentSessionLoop {
             });
             return SessionLoopSummary {
                 text: String::new(),
-                outcome: None,
                 usage: TokenUsage::default(),
                 requests: 0,
                 exposed: false,
@@ -181,6 +177,9 @@ impl AgentSessionLoop {
                     ttl: Duration::from_millis(cfg.ttl_ms),
                     max_wait: Duration::from_millis(cfg.max_wait_ms),
                 }),
+                processes: self
+                    .process_limit
+                    .then(|| self.shared.shell_semaphore.clone()),
             },
             cancel,
             on_event,

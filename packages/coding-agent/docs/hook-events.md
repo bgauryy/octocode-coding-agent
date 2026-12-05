@@ -37,6 +37,7 @@ See [Hooks](hooks.md) for discovery, trust, the input each event receives and th
 | `Stop` | `command` | `command`, `http`, `prompt`, `mcp_tool` (no matcher) | `command`, `mcp_tool` (no matcher) | Can request continuation; explicit source-profile termination takes precedence. |
 | `StopFailure` | — | `command`, `http`, `mcp_tool` | — | Observes final error settlement; output cannot control the run. |
 | `Notification` | `command` | `command`, `http`, `mcp_tool` | — | Background observer; cannot block. Explicit Claude `async: true` can defer context. |
+| `PathChanged` | `command` | — | — | Background observer: a path the session reserved or holds through an item, or one beside or imported by it, changed under another agent, the user or another process; cannot block. |
 | `PreMessageSend` | `command` | — | — | Octocode message gate; can deny or ask before sending. |
 | `PostMessageReceive` | `command` | — | — | Observes delivery; cannot rewrite messages or request a reply. |
 

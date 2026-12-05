@@ -15,7 +15,8 @@ import {
 	registerCompactTool,
 } from "../../src/octocode/native/tools/compact/tool.ts";
 import { contextNoticeText } from "../../src/octocode/monitor/attention/context.ts";
-import { ThrashBreaker, THRASH_STREAK } from "../../src/octocode/compaction/pacing.ts";
+import { CompactionPacing } from "../../src/octocode/compaction/pacing-state.ts";
+import { compacted as compactedPacing, THRASH_STREAK } from "./compaction-pacing-helpers.ts";
 import { registerCompaction } from "../../src/octocode/compaction/register.ts";
 import { fakeHost } from "./fake-host.ts";
 import { tmp } from "./helpers.ts";
@@ -211,13 +212,13 @@ describe("compact tool", () => {
 	});
 
 	it("refuses a thrash-tripped request, and the summary hook cancels one already running", async () => {
-		const breaker = new ThrashBreaker();
+		const breaker = new CompactionPacing();
 		const requests = new CompactRequests(breaker);
-		breaker.compacted(false);
+		compactedPacing(breaker);
 		for (let i = 0; i < THRASH_STREAK; i++) {
 			breaker.turnEnded();
 			breaker.turnEnded();
-			breaker.compacted(false);
+			compactedPacing(breaker);
 		}
 		expect(requests.refusal()).toMatch(/refilled right after each/);
 	});

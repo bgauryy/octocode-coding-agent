@@ -297,7 +297,7 @@ export class AgentSession extends AgentSessionControl implements AgentSessionApi
 		getApplicationPort(this);
 		const command = this.featureHost
 			.getRegisteredCommands()
-			.find((command) => command.name === "plan" && command.sourceInfo.owner === "native");
+			.find((command) => command.role === "plan" && command.sourceInfo.owner === "native");
 		if (!command) throw new Error("Planning controls require native features.");
 		if (!["show", "enter", "leave", "approve"].includes(options.action)) throw new Error("Invalid planning action.");
 		if (options.action === "approve" && (!Number.isSafeInteger(options.revision) || Number(options.revision) < 1))

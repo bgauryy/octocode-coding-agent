@@ -1,7 +1,6 @@
 import type { Component } from "../../tui.ts";
 import { renderChanged, trackRenderChanges } from "../../tui/render-signal.ts";
-import { softWrapSpaceMark } from "../../utils/row-marks.ts";
-import { flattenLines, wrapTextWithAnsi } from "../../utils/wrap.ts";
+import { softWrapSpaceMark, flattenLines, wrapTextWithAnsi } from "@octocodeai/octocode-common/terminal-width";
 import { fitHorizontalPadding, frameContentRows } from "../../utils.ts";
 
 /**

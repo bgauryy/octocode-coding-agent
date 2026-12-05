@@ -27,12 +27,15 @@ function linkedItems(runs: Pick<AgentRuns, "running" | "items" | "handed">): Set
 	return new Set([...servedItems(runs)].map(([, ref]) => ref));
 }
 
-/** The items a running background bash job was started for (its `item`). */
+/** The items a running background bash job was started for (its `item`) and the items a timer wait names (an item-state wait's refs, else its note's). */
 function jobItems(api: FeatureSetup): Set<string> {
 	const served = new Set<string>();
 	for (const row of runningWorkOf(api).all()) {
-		const key = row.kind === "bash" ? itemKey(row.item) : undefined;
-		if (key) served.add(key);
+		const refs = row.kind === "bash" ? [row.item] : row.kind === "timer" ? (row.items ?? []) : [];
+		for (const ref of refs) {
+			const key = itemKey(ref);
+			if (key) served.add(key);
+		}
 	}
 	return served;
 }
@@ -70,7 +73,7 @@ function withAncestors(store: Pick<BacklogStore, "get">, refs: Iterable<string>)
 export function registerIdleItems(
 	api: FeatureSetup,
 	team: Team,
-	runs: Pick<AgentRuns, "running" | "items" | "handed">,
+	runs: Pick<AgentRuns, "running" | "items" | "handed"> & { chain?: { items(): ReadonlySet<string> } },
 	lingering: Pick<Lingering, "onItem">,
 ): () => void {
 	const stopStalls = registerStalledItems(api, team, runs);
@@ -82,7 +85,11 @@ export function registerIdleItems(
 		if (working) {
 			try {
 				const backlog = openBacklog(ctx, { isSubagent: false });
-				const served = withAncestors(backlog.store, [...linkedItems(runs), ...jobItems(api)]);
+				const served = withAncestors(backlog.store, [
+					...linkedItems(runs),
+					...jobItems(api),
+					...(runs.chain?.items() ?? []),
+				]);
 				const graceMs = idleItemGraceMs(api.settings.get());
 				const now = Date.now();
 				idle = heldOngoingItems(backlog)

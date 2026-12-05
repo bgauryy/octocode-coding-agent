@@ -1,17 +1,18 @@
-import { activeRates, type AssistantMessage, type ModelCost } from "@octocodeai/octocode-ai";
+import { activeRates, type AssistantMessage, type ModelCost, type ModelPromptCache } from "@octocodeai/octocode-ai";
 import type { SessionEntry } from "./session-manager.ts";
 
+/** The minimum cacheable prompt for a model whose catalog entry lists none: the 1,024-token blocks providers cache in. */
+export const DEFAULT_MIN_CACHEABLE_TOKENS = 1024;
+
 /**
- * Per-turn misses at or below this are provider cache granularity or trailing-window behavior, not a lost prefix:
- * - Gemini 4 always recomputes a trailing 2,050-token window at the standard input rate when a follow-up turn adds
- *   fewer than 2,050 tokens (https://aistudio.google.com/docs/caching#multi-turn-delta-rule).
- * - OpenCode's Gemini route caches in ~4,096-token blocks.
- * - Other providers use 1,024-token blocks.
+ * The model's minimum cacheable prompt in tokens: the catalog's `promptCache.minTokens`, else
+ * {@link DEFAULT_MIN_CACHEABLE_TOKENS}. A prompt under it is never cached (not a miss), and a per-turn miss at or
+ * below it is provider cache granularity (blocks of this size, or a trailing window the provider always recomputes,
+ * such as Gemini 4's), not a lost prefix.
  */
-export function cacheMissNoiseFloorTokens(provider?: string, model?: string): number {
-	if (/^opencode(-go)?$/i.test(provider ?? "") && /gemini/i.test(model ?? "")) return 4096;
-	if (/gemini-4(?:$|[.-])/i.test(model ?? "")) return 2050;
-	return 1024;
+export function minCacheableTokens(models: ModelPriceSource | undefined, provider?: string, modelId?: string): number {
+	const promptCache = models?.getModel(provider ?? "", modelId ?? "")?.promptCache;
+	return (promptCache && promptCache.minTokens) || DEFAULT_MIN_CACHEABLE_TOKENS;
 }
 
 /** A counted cache miss on a single assistant message. */
@@ -133,7 +134,7 @@ interface CacheWasteTotals {
 
 /** Minimal pricing lookup, satisfied by ModelRuntime. Cost is $/million tokens. */
 export interface ModelPriceSource {
-	getModel(provider: string, modelId: string): { cost: ModelCost } | undefined;
+	getModel(provider: string, modelId: string): { cost: ModelCost; promptCache?: ModelPromptCache | false } | undefined;
 }
 
 /** The model's cache-read price per token at the time `message` was billed, 0 when the model is unknown. */
@@ -190,7 +191,7 @@ function detectMiss(
 	}
 
 	const missedTokens = Math.min(prev.promptTokens, promptTokens) - usage.cacheRead;
-	if (missedTokens <= cacheMissNoiseFloorTokens(message.provider, message.responseModel ?? message.model)) {
+	if (missedTokens <= minCacheableTokens(models, message.provider, message.responseModel ?? message.model)) {
 		return undefined;
 	}
 

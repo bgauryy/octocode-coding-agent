@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { AuthResult } from "@octocodeai/octocode-ai";
-import { isBedrockInferenceHost } from "@octocodeai/octocode-ai/utils/provider-host";
+import { isBedrockInferenceHost, isBedrockModel } from "@octocodeai/octocode-ai/utils/provider-host";
 import { untilAborted } from "@octocodeai/octocode-common/abort";
 import { deadline } from "@octocodeai/octocode-common/deadline";
 import { isOfflineModeEnabled } from "../utils/env-flag.ts";
@@ -24,7 +24,7 @@ const DENIED = new Set([
 ]);
 
 export function isBedrockCandidate(model: Candidate): boolean {
-	return model.provider === "amazon-bedrock" || (model.baseUrl !== undefined && isBedrockInferenceHost(model.baseUrl));
+	return model.provider === "amazon-bedrock" || isBedrockModel(model);
 }
 
 function accessStatus(raw: string, id: string, kind: Kind): string {

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { deriveRequests, prepare, type Entry } from "../../src/octocode/profiler/index.ts";
 import { cacheLifetimeMs } from "../../src/octocode/profiler/cache-lifetime.ts";
-import { minCacheableTokens } from "../../src/octocode/profiler/derive.ts";
 import { deriveInsights } from "../../src/octocode/profiler/insights.ts";
 import type { Lane } from "../../src/octocode/profiler/timeline.ts";
 
@@ -432,53 +431,27 @@ describe("profiler cache edge cases", () => {
 		});
 	});
 
-	describe("minimum cacheable prompt (Anthropic documented minimums)", () => {
-		it.each([
-			["claude-opus-5-5", 512],
-			["claude-sonnet-5-5", 512],
-			["claude-haiku-5-5", 512],
-			["claude-sonnet-5", 1024],
-			["claude-sonnet-4-5-20250929", 1024],
-			["claude-sonnet-4-6", 1024],
-			["claude-opus-4-1", 1024],
-			["claude-opus-4-20250514", 1024],
-			["claude-opus-4-8", 1024],
-			["claude-opus-4-7", 2048],
-			["claude-opus-4-5", 4096],
-			["claude-opus-4-6", 4096],
-			["claude-haiku-4-5", 4096],
-			["us.anthropic.claude-haiku-4-5-20251001-v1:0", 4096],
-			["claude-3-5-haiku-20241022", 2048],
-			["claude-opus-5", 512],
-			["anthropic/claude-opus-5", 512],
-			["claude-fable-5", 512],
-			["anthropic.claude-fable-5-1", 512],
-			["claude-mythos-5", 512],
-			["claude-mythos-5-1", 512],
-			["anthropic/claude-opus-5.5", 512],
-			["claude-mythos-preview", 2048],
-			["anthropic/claude-opus-4.7", 2048],
-			["anthropic/claude-opus-4.5", 4096],
-			["claude-haiku-4.5", 4096],
-			["claude-opus-4.8", 1024],
-			["gpt-5.6", 1024],
-		])("%s caches from %i tokens", (model, tokens) => {
-			expect(minCacheableTokens(model)).toBe(tokens);
-		});
-
+	describe("minimum cacheable prompt (the catalog's promptCache.minTokens)", () => {
+		const minimums: Record<string, number> = { "claude-sonnet-5-5": 512, "claude-haiku-4-5": 4096 };
+		const models = {
+			getModel: (_provider: string, id: string) => ({
+				cost: { input: 1, output: 1, cacheRead: 0.1, cacheWrite: 0 },
+				...(minimums[id] ? { promptCache: { minTokens: minimums[id] } } : {}),
+			}),
+		};
 		it("shows an uncached 800-token Sonnet 5.5 prompt as a miss, and a 3000-token Haiku 4.5 one as too short", () => {
 			const sonnet = new Transcript().start();
 			sonnet.user("hi");
 			sonnet.assistant({ input: 800 });
-			expect(deriveRequests(sonnet.entries, { agentId: "a" })[0].layers.some((l) => l.state === "too-short")).toBe(
-				false,
-			);
+			expect(
+				deriveRequests(sonnet.entries, { agentId: "a", models })[0].layers.some((l) => l.state === "too-short"),
+			).toBe(false);
 			const haiku = new Transcript().start();
 			haiku.user("hi");
 			haiku.assistant({ input: 3000 }, {}, 1000, "claude-haiku-4-5");
-			expect(deriveRequests(haiku.entries, { agentId: "a" })[0].layers.every((l) => l.state === "too-short")).toBe(
-				true,
-			);
+			expect(
+				deriveRequests(haiku.entries, { agentId: "a", models })[0].layers.every((l) => l.state === "too-short"),
+			).toBe(true);
 		});
 	});
 

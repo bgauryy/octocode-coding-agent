@@ -9,6 +9,7 @@ import type {
 	ImagesFunction,
 	ImagesOptions,
 } from "../../types.ts";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 interface OpenRouterImagesProviderModule {
 	generateImages: typeof generateImagesOpenRouterFunction;
@@ -23,7 +24,7 @@ function createLazyLoadErrorImages(model: ImageModel<ImageApi>, error: unknown):
 		model: model.id,
 		output: [],
 		stopReason: "error",
-		errorMessage: redactProviderText(error instanceof Error ? error.message : String(error)),
+		errorMessage: redactProviderText(errorMessage(error)),
 		timestamp: Date.now(),
 	};
 }

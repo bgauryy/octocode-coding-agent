@@ -28,11 +28,18 @@ const hot = (at: number): MachineSample => ({
 	processes: [{ pid: 1, ppid: 0, command: "tsc", cpu: 900, rss: 1, owner: "octocode-agent-main-mine" }],
 });
 
-function setup(title: string, isSubagent = false, settings: Record<string, unknown> = {}) {
+function setup(
+	title: string,
+	isSubagent = false,
+	settings: Record<string, unknown> = {},
+	jobPids: number[] = [],
+	carries?: (jobs: readonly number[], culprits: readonly { pid: number }[]) => Promise<boolean>,
+) {
 	const handlers = new Map<string, (event: unknown, ctx: unknown) => void>();
 	const sent: Array<{ message: { content: string; display: boolean }; options: { triggerTurn?: boolean } }> = [];
 	const status: Array<string | undefined> = [];
 	const notices: string[] = [];
+	const shown: Array<{ text: string; level?: string }> = [];
 	let sampler: MachineSamplerOptions | undefined;
 	const api = {
 		bus: { on: (name: string, handler: (event: unknown, ctx: unknown) => void) => handlers.set(name, handler) },
@@ -45,11 +52,15 @@ function setup(title: string, isSubagent = false, settings: Record<string, unkno
 	};
 	const ctx = {
 		hasUI: true,
-		ui: { setStatus: (_key: string, text?: string) => status.push(text), notify: () => undefined },
+		ui: {
+			setStatus: (_key: string, text?: string) => status.push(text),
+			notify: (text: string, level?: string) => shown.push({ text, level }),
+		},
 	};
 	registerMonitor(api as never, {
 		isSubagent,
-		jobs: () => [],
+		jobs: () => jobPids.map((pid) => ({ id: `j${pid}`, pid, log: "", startedAt: Date.now(), command: "" })),
+		carries: carries as never,
 		notify: (notice) => notices.push(notice.title),
 		db: () => agent.db,
 		title: () => title,
@@ -60,7 +71,7 @@ function setup(title: string, isSubagent = false, settings: Record<string, unkno
 		},
 	});
 	handlers.get("session_start")?.({}, ctx);
-	return { api, sent, status, notices, sampler: () => sampler };
+	return { api, sent, status, notices, shown, sampler: () => sampler };
 }
 
 describe("monitor delivery", () => {
@@ -88,19 +99,41 @@ describe("monitor delivery", () => {
 		expect(recorded).toEqual([{ rule: "load", delivered: true }]);
 	});
 
-	it("gives a child no note unless it owns a culprit, and never runs the rules in it", () => {
+	it("gives a child no note unless it owns a culprit, and never runs the rules in it", async () => {
 		const publisher = setup("octocode-agent-main-mine");
 		const bystander = setup("octocode-agent-implementer-x", true);
-		const owner = setup("octocode-agent-implementer-y", true);
+		const owner = setup("octocode-agent-implementer-y", true, {}, [1], async () => true);
 		const rooted = (title: string) => ({ ...hot(60_000), processes: [{ ...hot(0).processes[0], owner: title }] });
 		publisher.sampler()?.onSample(rooted("octocode-agent-implementer-y"), true);
 		bystander.sampler()?.onSample(rooted("octocode-agent-implementer-y"), false);
 		owner.sampler()?.onSample(rooted("octocode-agent-implementer-y"), false);
+		await new Promise((resolve) => setImmediate(resolve));
 		expect(bystander.sent).toEqual([]);
 		expect(bystander.status).toEqual([]);
 		expect(owner.sent).toHaveLength(1);
 		expect(owner.sent[0].options.triggerTurn).toBe(true);
 		expect(publisher.sent).toEqual([]);
+	});
+
+	it("tells only the pooled sibling whose jobs carry the load, though all share the host's title", async () => {
+		const title = "octocode-agent-main-host";
+		const publisher = setup(title);
+		const asks: number[][] = [];
+		const carrying = (own: number) => async (jobs: readonly number[]) => {
+			asks.push([...jobs]);
+			return jobs.includes(own);
+		};
+		const a = setup(title, true, {}, [100], carrying(100));
+		const b = setup(title, true, {}, [200], carrying(100));
+		const idle = setup(title, true, {}, [], carrying(100));
+		const sample = { ...hot(60_000), processes: [{ ...hot(0).processes[0], pid: 101, ppid: 100, owner: title }] };
+		publisher.sampler()?.onSample(sample, true);
+		for (const child of [a, b, idle]) child.sampler()?.onSample(sample, false);
+		await new Promise((resolve) => setImmediate(resolve));
+		expect(a.sent).toHaveLength(1);
+		expect(a.sent[0].message.content).toContain("Your processes");
+		expect(b.sent).toEqual([]);
+		expect(idle.sent).toEqual([]);
 	});
 
 	it("publishes a tripped threshold once, whichever session reads it", () => {
@@ -139,5 +172,25 @@ describe("monitor delivery", () => {
 				{ rule: "load", value: 1.8, threshold: 1.5 },
 			]),
 		).toBe("swap 92% · load 1.8");
+	});
+
+	it("warns once per failure episode and says once when sampling recovers", () => {
+		const s = setup("octocode-agent-main-mine");
+		const failure = new Error("ps failed: timed out after 2000 ms");
+		for (let i = 0; i < 3; i++) s.sampler()?.onError(failure);
+		expect(s.shown.filter((note) => note.level === "warning")).toHaveLength(1);
+		expect(s.shown[0].text).toContain("timed out after 2000 ms");
+		s.sampler()?.onRecover?.();
+		s.sampler()?.onRecover?.();
+		expect(s.shown.filter((note) => note.level === "info")).toHaveLength(1);
+		s.sampler()?.onError(failure);
+		s.sampler()?.onError(failure);
+		expect(s.shown.filter((note) => note.level === "warning")).toHaveLength(2);
+	});
+
+	it("says nothing on recovery when no failure was shown", () => {
+		const s = setup("octocode-agent-main-mine");
+		s.sampler()?.onRecover?.();
+		expect(s.shown).toEqual([]);
 	});
 });

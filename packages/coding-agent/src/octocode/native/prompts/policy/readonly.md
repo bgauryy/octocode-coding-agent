@@ -5,7 +5,7 @@
 {{#if canSave}}
 - Write reports and evidence only where the table allows{{#if shell}}; bash can unpack archives or save long output there{{/if}}:
 
-| Where | `file` writes{{#if shell}} | bash writes{{/if}} |
+| Where | `file`/`edit` writes{{#if shell}} | bash writes{{/if}} |
 | --- | ---{{#if shell}} | ---{{/if}} |
 | your scratch folder, `.octocode/agent/temp/` (not `temp/sessions`) | any file type{{#if shell}} | yes{{/if}} |
 | `.octocode/agent/tmp/`, a topic's `.octocode/agent/<topic>/tmp/` | any file type{{#if shell}} | yes{{/if}} |

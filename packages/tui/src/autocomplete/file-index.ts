@@ -1,7 +1,7 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { getNativeFileLister } from "@octocodeai/octocode-common/native-file-lister";
-import { hasControlCharacter } from "../utils/chars.ts";
+import { hasControlCharacter } from "@octocodeai/octocode-common/terminal-width";
 import { type FdListEntry, isExcludedPath, normalizeExcludedDirs, streamFdEntries } from "./fd.ts";
 import { buildGitIndex } from "./git-index.ts";
 

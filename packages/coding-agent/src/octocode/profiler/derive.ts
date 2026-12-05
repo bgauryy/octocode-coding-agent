@@ -6,7 +6,7 @@ import type {
 	ProfileUsage,
 } from "@octocodeai/octocode-contracts/profiler";
 import { asRecord } from "@octocodeai/octocode-contracts/guards";
-import { cacheMissLabel, type ModelPriceSource } from "../../core/cache-stats.ts";
+import { cacheMissLabel, minCacheableTokens, type ModelPriceSource } from "../../core/cache-stats.ts";
 import { cacheGroupAt, hasCacheGroup, providerMissReason } from "./cache-group.ts";
 import { cacheLifetimeMs } from "./cache-lifetime.ts";
 import { num, str, prepare, promptTokens, type Entry, type Prepared } from "./entries.ts";
@@ -24,25 +24,6 @@ const MAX_PAGE = 50;
 const MAX_DETAIL_PAGE = 10;
 const MIN_GROUP = 4;
 const KEEP_RECENT = 8;
-
-/**
- * The smallest prompt a provider caches; under it a provider reports zero cache tokens and that is no miss. Anthropic
- * documents it per model (matched also on Bedrock, Vertex and gateway ids, whose versions may use dots): 512 for Opus 5, Fable 5
- * and 5.1, Mythos 5 and 5.1 and the 5.5 family; 2048 for Opus 4.7, Mythos Preview and the Haiku 3 line; 4096 for Opus
- * 4.5, Opus 4.6 and Haiku 4.5; 1024 for the other Claude models. Bedrock ids get Anthropic's table by assumption,
- * not checked against Bedrock's documentation. Other providers use the 1024 their automatic caching documents.
- */
-const MINIMUM_CACHEABLE: Array<[RegExp, number]> = [
-	[/claude-(opus-5|fable-5|mythos-5|(opus|sonnet|haiku)-5[-.]5)/i, 512],
-	[/claude-(opus-4[-.][56]|haiku-4[-.]5)/i, 4096],
-	[/claude-(mythos-preview|opus-4[-.]7|3([-.]5)?-haiku|haiku-3)/i, 2048],
-	[/gemini-[34](?:$|[.-])/i, 4096],
-	[/gemini-2\.5(?:$|[.-])/i, 2048],
-];
-
-export function minCacheableTokens(model: string): number {
-	return MINIMUM_CACHEABLE.find(([pattern]) => pattern.test(model))?.[1] ?? 1024;
-}
 
 export interface DeriveOptions {
 	agentId: string;
@@ -200,7 +181,7 @@ export function deriveRequests(entries: Entry[], opts: DeriveOptions): ProfileRe
 		const tooShort =
 			usage.cacheRead === 0 &&
 			usage.cacheWrite === 0 &&
-			promptTokens(asRecord(message.usage)) < minCacheableTokens(model);
+			promptTokens(asRecord(message.usage)) < minCacheableTokens(prepared.models, str(message.provider, ""), model);
 		const drafts = opts.detail ? current.drafts : compact(current, previous !== undefined);
 		const { layers, starts } = assign(drafts, usage, tooShort);
 		const broke = drafts.findIndex((draft) => draft.broke);

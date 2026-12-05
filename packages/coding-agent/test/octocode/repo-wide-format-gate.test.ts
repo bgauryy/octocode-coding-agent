@@ -72,8 +72,11 @@ describe("the reservation gate for a repo-wide format", () => {
 				reason: expect.stringContaining("yarn oxfmt <files>"),
 			});
 			expect(await who.gate("yarn format")).toMatchObject({ block: true });
-			expect(await who.gate("yarn oxfmt packages/ai/src/a.ts")).toBeUndefined();
+			expect(await who.gate("yarn oxfmt packages/tui/src/a.ts")).toBeUndefined();
 			expect(await who.gate("yarn oxfmt --check")).toBeUndefined();
 		}
+		// Formatting a file inside the lock is the holder's: a peer is refused.
+		expect(await owner.gate("yarn oxfmt packages/ai/src/a.ts")).toBeUndefined();
+		expect(await peer.gate("yarn oxfmt packages/ai/src/a.ts")).toMatchObject({ block: true });
 	});
 });

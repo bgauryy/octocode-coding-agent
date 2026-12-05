@@ -16,6 +16,7 @@ import { requestJson } from "./request.ts";
 import { pageScope, scopedRoute } from "./scope.ts";
 
 interface Observer {
+	ready(boardAt?: number): void;
 	application(stream: ApplicationStream, frame: ApplicationFrame): void;
 	workspace(snapshot: WorkspaceSnapshot): void;
 	profiler(update: ProfileUpdate): void;
@@ -40,7 +41,7 @@ export class BrowserConnection {
 	private socket: WebSocket | undefined;
 	private timer: ReturnType<typeof setTimeout> | undefined;
 	private closed = false;
-	private authenticated = false;
+	private applicationReady = false;
 	/** Connections in a row that closed before delivering a frame. */
 	private silentCloses = 0;
 	/** Connections in a row that closed without ever opening. */
@@ -67,8 +68,9 @@ export class BrowserConnection {
 		this.workspaceId ??= id;
 		return id === this.workspaceId;
 	}
+	/** This socket confirmed its application stream; a board alone cannot resume session controls. */
 	get connected(): boolean {
-		return !this.closed && this.authenticated && this.socket?.readyState === WebSocket.OPEN;
+		return !this.closed && this.applicationReady && this.socket?.readyState === WebSocket.OPEN;
 	}
 
 	open(): void {
@@ -78,18 +80,27 @@ export class BrowserConnection {
 		)
 			return;
 		clearTimeout(this.timer);
-		this.authenticated = false;
+		this.applicationReady = false;
 		const socket = new WebSocket(location.origin.replace(/^http/, "ws") + this.liveRoute);
 		this.socket = socket;
 		let retiring = false;
-		// A resync retires the socket after the server answered; it must not count as a close before any frame.
-		let resynced = false;
 		let opened = false;
 		const retire = (code?: number) => {
 			if (socket !== this.socket || this.closed) return;
 			retiring = true;
-			this.authenticated = false;
+			this.applicationReady = false;
 			socket.close(code);
+		};
+		// Includes a resync reply, which retires the socket after the server has answered.
+		let answered = false;
+		const received = (source: "application" | "workspace" | "profiler" | "board", boardAt?: number) => {
+			const changed = !answered || (source === "application" && !this.applicationReady);
+			answered = true;
+			if (source === "application") this.applicationReady = true;
+			this.delay = 500;
+			// A board or profiler update cannot confirm the cached run on a new socket.
+			if (this.stream.snapshot && !this.applicationReady) return;
+			if (changed || boardAt !== undefined) this.observer.ready(boardAt);
 		};
 		socket.onopen = () => {
 			if (socket !== this.socket || this.closed || retiring) return;
@@ -119,18 +130,25 @@ export class BrowserConnection {
 			} else if (message.type === "application") {
 				const result = this.stream.accept(message.data);
 				if (result === "resync") {
-					resynced = true;
+					answered = true;
 					this.observer.status("Refreshing session state…");
 					retire();
 				} else if (result === "invalid") {
 					this.observer.status("Incompatible session stream. Reopen /web.");
 					retire(1008);
 				} else if (result === "applied") {
-					this.authenticated = true;
-					this.delay = 500;
+					received("application");
 					this.observer.application(this.stream, message.data as ApplicationFrame);
 				} else if (result === "ignored") {
-					this.authenticated = true;
+					// An unchanged replay acknowledges the retained cursor without another snapshot.
+					const frame = message.data as ApplicationFrame;
+					const cursor = this.stream.cursor;
+					if (
+						frame.type === "resumed" &&
+						cursor?.sessionId === frame.cursor.sessionId &&
+						cursor.epoch === frame.cursor.epoch
+					)
+						received("application");
 				}
 			} else if (
 				message.type === "workspace" &&
@@ -141,10 +159,10 @@ export class BrowserConnection {
 				Array.isArray(message.data.receipts) &&
 				Array.isArray(message.data.traffic)
 			) {
-				this.authenticated = true;
+				received("workspace");
 				this.observer.workspace(message.data as unknown as WorkspaceSnapshot);
 			} else if (message.type === "profiler" && isProfileUpdate(message.data)) {
-				this.authenticated = true;
+				received("profiler");
 				this.observer.profiler(message.data);
 			} else if (
 				message.type === "snapshot" &&
@@ -152,19 +170,20 @@ export class BrowserConnection {
 				Array.isArray(message.data.items) &&
 				typeof message.data.generatedAt === "number"
 			) {
-				this.authenticated = true;
-				this.delay = 500;
 				const board = message.data as unknown as Snapshot;
-				if (this.ownBoard(board)) this.observer.backlogs(board);
+				if (this.ownBoard(board)) {
+					received("board", board.generatedAt);
+					this.observer.backlogs(board);
+				}
 			}
 		};
 		socket.onclose = (event) => {
 			if (this.closed || socket !== this.socket) return;
 			// A connection that delivered a frame resets the count; one closed before any frame adds to it.
-			this.silentCloses = this.authenticated || resynced ? 0 : this.silentCloses + 1;
+			this.silentCloses = answered ? 0 : this.silentCloses + 1;
 			this.unreachable = opened ? 0 : this.unreachable + 1;
 			this.socket = undefined;
-			this.authenticated = false;
+			this.applicationReady = false;
 			if (this.unreachable >= UNREACHABLE_LIMIT) {
 				this.observer.status("The workspace server is gone. Reopen the page with /web in a running terminal.");
 				return;
@@ -189,7 +208,8 @@ export class BrowserConnection {
 		if (!this.stream.snapshot || command.sessionId !== this.stream.snapshot.sessionId)
 			throw new Error("Session changed. Reopen the command before sending.");
 		const epoch = this.stream.cursor?.epoch;
-		if (!epoch) throw new Error("Session state is refreshing. Wait for the connection before sending.");
+		if (!epoch || !this.connected)
+			throw new Error("Session state is refreshing. Wait for the connection before sending.");
 		const result = await requestJson(this.applicationRoute, {
 			method: "POST",
 			headers: { ...bearer(this.token), "Content-Type": "application/json" },

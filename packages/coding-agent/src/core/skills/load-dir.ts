@@ -121,7 +121,7 @@ export function loadSkillsFromDirInternal(
 	addIgnoreRules(ig, dir, root, (file, error) =>
 		diagnostics.push({
 			type: "warning",
-			message: `Could not read this ignore file, so the skills it ignores load: ${error instanceof Error ? error.message : String(error)}`,
+			message: `Could not read this ignore file, so the skills it ignores load: ${errorMessage(error)}`,
 			path: file,
 		}),
 	);

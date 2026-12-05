@@ -8,59 +8,44 @@ import type { FeatureSetup, FeatureContext, ToolCallEvent } from "../../../../co
 import type { GateVerdict } from "../../../permission/judge.ts";
 import { reservationPath, resolveToolPath } from "../../../shared/home.ts";
 import { resultBlock, toolHeader } from "../../../render/tool.ts";
-import { storedText } from "@octocodeai/octocode-common/sanitize";
 import { contentText, firstLine, optionalString, textResult } from "../../../shared/util.ts";
 import { childAsks } from "../../../team/asks.ts";
 import { EDIT_RETENTION_MINUTES } from "../../../team/edits.ts";
 import type { ShellParse } from "../../../shared/shell-commands.ts";
 import { registerBreakAttribution } from "../../../team/break-attribution.ts";
+import { registerReadDigest } from "../../../team/read-digest.ts";
 import { confineNode, registerConfinedNote } from "../../../team/node-confine.ts";
-import { lockAdvice } from "../../../team/lock-advice.ts";
 import { plural } from "../../../shared/text.ts";
 import { timedTool, timingOf } from "../../../render/rows.ts";
 import { isRecord } from "@octocodeai/octocode-contracts/guards";
-import { teamWorkspace } from "../../../team/store/workspace.ts";
 import { checkGoal } from "../../../team/identity.ts";
 import { describeMembers } from "../../../team/member-list.ts";
-import type { Member } from "@octocodeai/octocode-contracts/team";
 import { toolEffect } from "../../../permission/tool-effects.ts";
+import { singleFileEdit } from "../../../shared/edit-input.ts";
 import { outsideAgents } from "../../../team/unattributed.ts";
-import { describeChanges, describeConflicts, memberGoals } from "../../../team/routing.ts";
+import { describeChanges } from "../../../team/routing.ts";
 import type { Team } from "../../../team/session.ts";
 import { type ChildBudgets, childStanding, grantRequests } from "../../../team/tools/grant.ts";
 import {
+	formatterRun,
 	INTERPRETER_HELD,
 	NOT_CHECKED_HELD,
 	opaqueRunner,
 	opaqueRunnerAsk,
 	POWERSHELL_HELD,
 } from "../../../team/tools/held-text.ts";
-import { namedReservation } from "../../../team/tools/named-reservation.ts";
-import { onlyAllowedReaders, refusedStage } from "../../../team/reservation-readers.ts";
+import { globReservation, lineReservation, namedReservation } from "../../../team/tools/named-reservation.ts";
+import { onlyAllowedReaders, pathScopable, refusedStage } from "../../../team/reservation-readers.ts";
 import { registerTeamEvents } from "../../../team/tools/events.ts";
 import { type PeerRoute, registerMessageRenderer, registerSendMessageTool } from "../../../team/tools/messages.ts";
 import { registerRecordedSpend } from "../../../team/tools/spend.ts";
-import { type CoordinateParams, coordinateSummary, reshapedLeases } from "./text.ts";
+import type { DescribeWorktrees, MergeAgent, MergeBranch, StopAgent } from "./callbacks.ts";
+import { lockAction } from "./lock.ts";
+import { type CoordinateParams, coordinateSummary } from "./text.ts";
+import { isChangeTool } from "../../../../core/tools/tool-names.ts";
 
 const DEFAULT_CHANGES_WINDOW_MIN = 60;
 const DEFAULT_CHANGES_LIMIT = 20;
-
-type DescribeWorktrees = (
-	cwd: string,
-	deps: { members: () => Member[]; self?: string | undefined },
-) => Promise<string | undefined>;
-type StopAgent = (id: string, by: string) => string | undefined;
-type MergeAgent = (
-	id: string,
-	ctx: FeatureContext,
-	signal?: AbortSignal,
-	discard?: boolean,
-) => Promise<{ ok: boolean; text: string }>;
-type MergeBranch = (
-	branch: string,
-	ctx: FeatureContext,
-	signal?: AbortSignal,
-) => Promise<{ ok: boolean; text: string }>;
 
 /**
  * Registers the team tools and events; returns the reservation gate for the tool-call pipeline (`index.ts`).
@@ -93,6 +78,8 @@ export function registerCollab(
 		shellReadOnly?: (command: string, shell?: "bash" | "powershell") => boolean;
 		/** The simple commands of a bash command line wherever they run (wired by `index.ts` from the permission layer's parser); unset: a tokenizer reads the line, and a parse that fails refuses any command naming an interpreter. */
 		shellCommands?: ShellParse;
+		/** Shell text with here-document data removed; unset: check all raw words conservatively. */
+		shellGlobSource?: (command: string) => string;
 	} = {},
 ): {
 	reservationGate: (event: ToolCallEvent, ctx: FeatureContext) => Promise<GateVerdict | undefined>;
@@ -103,15 +90,27 @@ export function registerCollab(
 	registerTeamEvents(api, team, options.beforeLeave, options.shellChanges);
 	registerRecordedSpend(api, team);
 	registerBreakAttribution(api, team);
+	registerReadDigest(api, team);
 	const markConfined = registerConfinedNote(api);
 	// Reservations are enforced where the edit happens, so a model that forgot to check cannot overwrite a peer's file with
 	// the edit tools, or with a `bash` command whose parse names the path it writes (redirect, `tee`, `rm`, `mv`, `cp`, `sed -i`…).
 	// A command whose targets the parse cannot name (`> $FILE`, a script an interpreter runs, `git checkout .`) is not checked.
-	// The `file` tool checks each of its queries itself (one held path fails one change, not the whole batch); this covers `bash` and every other tool that declares its writes.
+	// The `file` and `edit` tools check each of their queries themselves (one held path fails one change, not the whole batch); this covers `bash` and every other tool that declares its writes,
+	// Pi's single-file `edit` (`{path}`, as an extension registers it) included.
 	// A `..` after a symlink stays in the path (`reservationPath`): the shell reads it past the link, not before it.
 	const refusal = (file: string, cwd: string) => team.reservation(reservationPath(cwd, file), file);
+	const fileReservation = (absolute: string, display: string) => team.reservation(absolute, display);
+	const treeReservation = (absolute: string, display: string) => team.reservation(absolute, display, "tree");
+	const globSource = (command: string) => options.shellGlobSource?.(command) ?? command;
+	// Only the native registration checks each query itself: an extension that replaces `edit` or `file` (user registrations
+	// win over native ones) is gated here on every path its call names.
+	const checksOwnQueries = (name: string) => {
+		if (!isChangeTool(name)) return false;
+		const registered = api.tools.getAll().find((tool) => tool.name === name);
+		return !registered || registered.sourceInfo.owner === "native";
+	};
 	const reservationGate = async (event: ToolCallEvent, ctx: FeatureContext): Promise<GateVerdict | undefined> => {
-		if (event.toolName === "file") return undefined;
+		if (checksOwnQueries(event.toolName) && !singleFileEdit(event.input)) return undefined;
 		const input: Record<string, unknown> = isRecord(event.input) ? { ...event.input } : {};
 		// No parse names the paths a PowerShell command writes: while another agent holds a reservation, only one that reads runs.
 		if (event.toolName === "powershell" || (event.toolName === "bash" && input.type === "powershell")) {
@@ -126,7 +125,8 @@ export function registerCollab(
 		// either, except for Node under `--permission`, whose runtime refuses them (`interpreterRefusal`); a `node` that lacks
 		// only those flags gets them (`confineNode`), and its result says so. Runs only while a reservation is held: the parse is then worth its cost.
 		// Inline code is held back only when its text names a reserved path (`namedReservation`): code that names none cannot reach one.
-		// A command that is no interpreter run but cannot be read either (a computed program, a wrapper) stays refused.
+		// A command that is no interpreter run but cannot be read either (a script, a computed word or glob, a wrapper) follows the
+		// same rule: it is held back only when a word of the line names a reserved path or a glob of it matches one (`lineReservation`).
 		const held = command === undefined ? undefined : team.reservation(undefined, "");
 		if (command !== undefined && held && !options.shellReadOnly?.(command)) {
 			const parse = options.shellCommands;
@@ -139,14 +139,18 @@ export function registerCollab(
 			const unchecked = refusedRun && (!refusedRun.refusal.interpreter ? refusedRun.refusal : refusedRun.unchecked);
 			const named =
 				refusedRun?.refusal.interpreter || !refusedRun
-					? namedReservation(command, ctx.cwd, (absolute, display) => team.reservation(absolute, display))
+					? namedReservation(command, ctx.cwd, fileReservation)
 					: undefined;
 			if (unchecked && !(named && refusedRun?.refusal.interpreter)) {
 				// A line of readers with no write form runs even with a computed word (`rg foo "$dir"`), but still meets the
 				// write check below: a redirection on a group or loop (`{ cat "$f"; } > held`) is not part of the reader parse.
 				const parsed = parse ? await parse(command) : undefined;
-				if (!onlyAllowedReaders(parsed))
-					return { block: true, reason: `${NOT_CHECKED_HELD(refusedStage(parsed) ?? unchecked)} ${held}` };
+				if (!onlyAllowedReaders(parsed)) {
+					const stage = NOT_CHECKED_HELD(refusedStage(parsed) ?? unchecked);
+					if (!pathScopable(parsed)) return { block: true, reason: `${stage} ${held}` };
+					const scoped = await lineReservation(command, ctx.cwd, fileReservation, treeReservation, globSource(command));
+					if (scoped) return { block: true, reason: `${stage} ${scoped}` };
+				}
 			}
 			if (verdict && "refusal" in verdict && named)
 				return { block: true, reason: `${INTERPRETER_HELD(verdict.refusal)} ${named}` };
@@ -155,6 +159,11 @@ export function registerCollab(
 				event.input.command = command;
 				markConfined(event.toolCallId);
 			}
+		}
+		// A formatter rewrites the files it is given (`yarn oxfmt <files>`): held back when one is reserved, else it runs.
+		if (command !== undefined && held && formatterRun(command)) {
+			const formatted = await lineReservation(command, ctx.cwd, fileReservation, treeReservation, globSource(command));
+			if (formatted) return { block: true, reason: formatted };
 		}
 		const outside =
 			command !== undefined && held && opaqueRunner(command) && !options.shellReadOnly?.(command)
@@ -168,6 +177,16 @@ export function registerCollab(
 				: (toolEffect(event.toolName)?.changes?.(input) ?? []).map((change) => change.path);
 		for (const file of files) {
 			const reason = refusal(file, ctx.cwd);
+			if (reason) return { block: true, reason };
+		}
+		// A glob the parse does not place as a write target (`rm -r h?ld`) is checked against what it matches now, on any line that may write.
+		// A line of readers only reads what its globs match (`rg x held/*.ts`), so only a match its reader would take as an option
+		// (`--pre=x`) is held back; that holds for a read-only line too.
+		if (command !== undefined && held) {
+			const readers =
+				!!options.shellReadOnly?.(command) ||
+				(options.shellCommands ? onlyAllowedReaders(await options.shellCommands(command)) : false);
+			const reason = await globReservation(globSource(command), ctx.cwd, fileReservation, treeReservation, readers);
 			if (reason) return { block: true, reason };
 		}
 		return undefined;
@@ -208,7 +227,7 @@ function registerCoordinateTool(
 			label: "Coordinate",
 			promptSnippet: renderPrompt("tools/coordinate/snippet.md"),
 			description:
-				"List teammates and reserve files (blocks conflicting edits and parsed bash writes; while a peer holds a lock, script runs are refused). All git worktrees share a team (`· worktree <dir>`); locks, `changes`, scratch are per worktree.",
+				"List teammates and reserve files (blocks conflicting edits and parsed bash writes; script runs are refused while a peer holds a lock). Worktrees share a team (`· worktree <dir>`); locks, `changes`, scratch are per worktree",
 			promptGuidelines: renderPrompt("tools/coordinate/guidelines.md", { readOnly: readOnlyRole() })
 				.split("\n")
 				.filter(Boolean),
@@ -219,13 +238,13 @@ function registerCoordinateTool(
 						(canStop ? "join: set goal; leave: unregister; " : "") +
 						"lock: reserve; unlock: release (none: all); " +
 						(canStop
-							? "stop: kill child; merge: land child/worktree branch (asks user); discard: drop child change (asks user); grant: add child requests; "
+							? "stop: kill child; merge: land branch (asks user); discard: drop child change (asks user); grant: add requests; "
 							: "") +
 						"changes: recent edits",
 				}),
 				...(canStop
 					? {
-							id: Type.Optional(Type.String({ description: "stop, merge, discard, grant: its id" })),
+							id: Type.Optional(Type.String({ description: "stop/merge/discard/grant: its id" })),
 							branch: Type.Optional(Type.String({ description: "merge: a linked worktree's branch" })),
 							requests: Type.Optional(Type.Integer({ description: "grant: requests to add (positive)" })),
 						}
@@ -254,18 +273,7 @@ function registerCoordinateTool(
 					await team.leave();
 					return textResult("Left the team.");
 				} else if (params.action === "lock") {
-					if (!params.paths?.length) throw new Error("lock needs paths.");
-					const paths = params.paths;
-					const reason = storedText(params.reason, 200) || "editing";
-					const result = await team.patiently(() => team.lock(paths, reason), signal);
-					if (!result.ok) throw new Error(describeConflicts(result.conflicts, now, memberGoals(team.members())));
-					const total = result.held > result.leases.length ? ` You hold ${result.held}.` : "";
-					const mine = team.snapshot().members.find((member) => member.id === team.id)?.locks ?? [];
-					const advice = lockAdvice(teamWorkspace(ctx.cwd), mine);
-					const reserved = `Reserved ${plural(result.leases.length, "path")}`;
-					return textResult(`${reserved}${reshapedLeases(paths, result.leases)}.${total}${advice}`, {
-						summary: reserved,
-					});
+					return lockAction(team, ctx, params, signal, now);
 				} else if (params.action === "unlock") {
 					const released = await team.patiently(() => team.unlock(params.paths), signal);
 					return textResult(`Released ${released} reservation(s).`, {

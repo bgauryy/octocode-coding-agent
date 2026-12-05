@@ -6,8 +6,10 @@ import { keepWorkerTitle } from "./helpers/worker-title.ts";
 
 import "./helpers/no-request-rate.ts";
 import { registerRustModelPlanner } from "../src/core/rust-core/model-planner.ts";
+import { registerTestRunHostParent } from "./helpers/run-host-parent.ts";
 
 keepWorkerTitle();
+registerTestRunHostParent();
 
 // Tests that call `packages/ai` without building a model runtime still need model policy decided: the app registers the
 // Rust planner when it creates a runtime (`core/model-runtime/create.ts`), so the suite registers the same one.

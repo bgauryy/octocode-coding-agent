@@ -212,6 +212,21 @@ it("restores tools from a snapshot, updates progress, and retains retry status",
 	]);
 	expect(stream.snapshot?.status).toBe("retrying");
 });
+it("advances compaction progress during replay and clears it on the next status", () => {
+	const stream = new ApplicationStream();
+	const initial = { reason: "threshold", elapsedMs: 1000, receivedChars: 12 };
+	stream.accept(
+		frame(0, { type: "snapshot", snapshot: { ...snapshot, status: "compacting", statusCompaction: initial } }),
+	);
+	const latest = { ...initial, elapsedMs: 2000, receivedChars: 30 };
+	stream.accept(
+		frame(1, { type: "event", event: { type: "session.status", status: "compacting", compaction: latest } }),
+	);
+	expect(stream.snapshot?.statusCompaction).toEqual(latest);
+	stream.accept(frame(2, { type: "event", event: { type: "session.status", status: "idle" } }));
+	expect(stream.snapshot?.statusCompaction).toBeUndefined();
+});
+
 it("carries a status event's detail and deadline, and drops them with the next status that has none", () => {
 	const stream = new ApplicationStream();
 	stream.accept(frame(0, { type: "snapshot", snapshot }));

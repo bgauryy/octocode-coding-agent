@@ -88,6 +88,88 @@ describe.skipIf(process.platform === "win32")("watchMainThread", () => {
 		}
 	}, 40_000);
 
+	test("records the JavaScript frames of a main thread that is busy in a function, then lets it finish", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "octocode-stall-"));
+		const notePath = join(dir, "stalls.jsonl");
+		try {
+			const ended = await run(
+				`const stop = watchMainThread({ limitMs: 60000, shortMs: 500, beatMs: 100, notePath: ${JSON.stringify(notePath)} });\n` +
+					`function spinHere() { const end = Date.now() + 3000; while (Date.now() < end); }\n` +
+					`setTimeout(() => { spinHere(); }, 300);\n` +
+					`setTimeout(() => { stop(); process.exit(0); }, 7000);`,
+			);
+			expect(ended).toMatchObject({ code: 0, signal: null });
+			const lines = readFileSync(notePath, "utf8")
+				.trim()
+				.split("\n")
+				.map((l) => JSON.parse(l));
+			const stalled = lines.find((l) => l.action === "stalled");
+			expect(stalled.jsStack.split("\n")[0]).toContain("spinHere");
+			expect(stalled.jsStack.length).toBeLessThanOrEqual(4096);
+			// Resumed: the process kept running to its own exit and the beats came back.
+			expect(lines.map((l) => l.action)).toContain("recovered");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	}, 40_000);
+
+	/** The notes a process wrote while `body` (run after the guard started) stalled its main thread. */
+	async function notesOf(body: string, limitMs = 60000) {
+		const dir = mkdtempSync(join(tmpdir(), "octocode-stall-"));
+		const notePath = join(dir, "stalls.jsonl");
+		try {
+			await run(
+				`const stop = watchMainThread({ limitMs: ${limitMs}, shortMs: 500, beatMs: 100, notePath: ${JSON.stringify(notePath)} });\n` +
+					`${body}\nsetTimeout(() => { stop(); process.exit(0); }, 7000);`,
+			);
+			return readFileSync(notePath, "utf8")
+				.trim()
+				.split("\n")
+				.map((l) => JSON.parse(l));
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	}
+
+	test("records the CPU, timer lateness and load that tell a busy thread from a blocked one", async () => {
+		const busy = await notesOf(`setTimeout(() => { const end = Date.now() + 3000; while (Date.now() < end); }, 300);`);
+		const blocked = await notesOf(
+			`setTimeout(() => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000), 300);`,
+		);
+		for (const notes of [busy, blocked])
+			for (const note of notes) {
+				expect(note.load1).toEqual(expect.any(Number));
+				expect(note.cores).toBeGreaterThan(0);
+				expect(note.cpuMs).toEqual(expect.any(Number));
+				expect(note.tickLateMs).toEqual(expect.any(Number));
+			}
+		const busyEnd = busy.find((n) => n.action === "recovered");
+		const blockedEnd = blocked.find((n) => n.action === "recovered");
+		// A loop burns the CPU it blocks for; a wait does not. The watch thread's own timer stays on time in both: only a
+		// starved process or machine makes it late.
+		expect(busyEnd.cpuMs).toBeGreaterThan(busyEnd.blockedMs * 0.5);
+		expect(blockedEnd.cpuMs).toBeLessThan(blockedEnd.blockedMs * 0.3);
+		expect(busyEnd.tickLateMs).toBeLessThan(1000);
+		expect(blockedEnd.tickLateMs).toBeLessThan(1000);
+	}, 60_000);
+
+	test("says why a stalled record carries no native stack", async () => {
+		const notes = await notesOf(`setTimeout(() => { const end = Date.now() + 2000; while (Date.now() < end); }, 300);`);
+		const stalled = notes.find((n) => n.action === "stalled");
+		expect(typeof stalled.stack === "string" || typeof stalled.stackWhy === "string").toBe(true);
+	}, 60_000);
+
+	test("an ended process records its facts and the reason for a missing stack", async () => {
+		const notes = await notesOf(
+			`setTimeout(() => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30000), 300);`,
+			1500,
+		);
+		const ended = notes.find((n) => n.action.startsWith("ended"));
+		expect(ended.cores).toBeGreaterThan(0);
+		expect(ended.cpuMs).toEqual(expect.any(Number));
+		expect(typeof ended.stack === "string" || typeof ended.stackWhy === "string").toBe(true);
+	}, 60_000);
+
 	test("leaves a process alone while its main thread keeps running, and stops when told to", async () => {
 		const ended = await run(
 			`const stop = watchMainThread({ limitMs: 1500 });\nsetTimeout(() => { stop(); process.exit(0); }, 4000);`,

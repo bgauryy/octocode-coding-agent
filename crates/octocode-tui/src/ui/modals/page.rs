@@ -82,10 +82,14 @@ pub fn legend_text(states: &[String]) -> String {
 
 /// `positionLabel` (`page-kit.ts`): `a–b/total`, or `a/total` when one item shows.
 fn position_label(first: usize, last: usize, total: usize) -> String {
+    position_label_in(glyphs::set(), first, last, total)
+}
+
+fn position_label_in(set: &glyphs::GlyphSet, first: usize, last: usize, total: usize) -> String {
     if first == last {
         format!("{first}/{total}")
     } else {
-        format!("{first}–{last}/{total}")
+        format!("{first}{}{last}/{total}", set.range_dash)
     }
 }
 
@@ -603,7 +607,7 @@ impl Component for PageLayer {
                     ),
                     theme.style(Token::Muted),
                 ),
-                Span::styled(" · ", theme.style(Token::Dim)),
+                Span::styled(glyphs::SEPARATOR, theme.style(Token::Dim)),
                 Span::styled(
                     format!(
                         "{}/{}",
@@ -708,7 +712,7 @@ impl Component for PageLayer {
         if windowed && y < bottom {
             if let (Some(first), Some(last)) = (first_row, last_row) {
                 // `ListView`'s foot: `a–b/total`, two columns in.
-                let text = format!("  {}–{}/{}", first + 1, last + 1, plan.rows);
+                let text = format!("  {}", position_label(first + 1, last + 1, plan.rows));
                 buf.set_line(
                     inner.x,
                     y,
@@ -858,6 +862,13 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn range_labels_follow_the_glyph_set() {
+        assert_eq!(position_label_in(&GlyphSet::unicode(), 2, 5, 9), "2–5/9");
+        assert_eq!(position_label_in(&GlyphSet::ascii(), 2, 5, 9), "2-5/9");
+        assert_eq!(position_label_in(&GlyphSet::ascii(), 3, 3, 9), "3/9");
+    }
 
     #[test]
     fn legend_badges_follow_the_glyph_set() {

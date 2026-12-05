@@ -1,6 +1,6 @@
 import type { Api, Model, ThinkingLevel, ThinkingLevelMap } from "../types.ts";
 
-import { isBedrockInferenceHost } from "./provider-host.ts";
+import { isBedrockModel } from "./provider-host.ts";
 
 const KIMI_31 = /^(?:(?:global|us|in)\.)?moonshotai\.kimi-k3\.1$/;
 export const KIMI_K3_MAX_TOKENS = 131072;
@@ -30,18 +30,13 @@ export function bedrockRequestEffort(model: Model<Api>, requested?: ThinkingLeve
 /** The flat effort table of a reasoning model served by Bedrock, or undefined when the model takes none. */
 export function bedrockRequestEffortLevels(model: Model<Api>): ThinkingLevelMap | undefined {
 	const levels = bedrockEffortLevels(model.id);
-	if (
-		!levels ||
-		!model.reasoning ||
-		(model.api !== "bedrock-converse-stream" && !isBedrockInferenceHost(model.baseUrl))
-	)
-		return undefined;
+	if (!levels || !model.reasoning || !isBedrockModel(model)) return undefined;
 	return levels;
 }
 
 /** Kimi K3.1 served by Bedrock Runtime, including geographic/global profiles and custom Bedrock endpoints. */
 export function isBedrockKimi31(model: Model<Api>): boolean {
-	return KIMI_31.test(model.id) && (model.api === "bedrock-converse-stream" || isBedrockInferenceHost(model.baseUrl));
+	return KIMI_31.test(model.id) && isBedrockModel(model);
 }
 
 export function isBedrockNova2(id: string): boolean {

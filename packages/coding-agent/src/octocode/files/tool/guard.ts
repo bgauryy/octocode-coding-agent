@@ -1,77 +1,64 @@
-import { isUtf8 } from "node:buffer";
-import fs from "node:fs";
-import { findAllEditOccurrences, normalizeToLF } from "../../../core/tools/edit-diff.ts";
-import { sha256 } from "@octocodeai/octocode-common/atomic-file";
-import { canonicalPath } from "@octocodeai/octocode-common/canonical-path";
-import { isRecord } from "@octocodeai/octocode-contracts/guards";
-import { describeRanges, firstGap, type LineRange, lineCount, mergeRanges, readView } from "../coverage.ts";
-import { type OwnEdit, OwnEdits } from "./own-edits.ts";
+/**
+ * The file tool's read-before-write guard, run in Rust (`octocode-core-policy` `file_guard.rs`, through the addon). This
+ * binding holds one guard per agent session and supplies the team's two services as callbacks: `reservedBy` (another
+ * agent's reservation, which refuses first) and `modifiedBy` (who last changed a file, for a changed-on-disk refusal).
+ */
+import {
+	type FileGuardHandle,
+	type FileMutationMode,
+	type GuardInspection,
+	type GuardKnownContent,
+	type GuardLineRange,
+	requireRustCoreNapi,
+} from "../../../core/rust-core/napi-bridge.ts";
+import type { LineRange } from "../coverage.ts";
 
-interface Snapshot {
-	mtimeMs: number;
-	ctimeMs: number;
-	size: number;
-	ino: number;
-	mode: number;
-	sha256?: string;
-	/** The read showed a range or a truncated view, not the whole file. */
-	partial?: boolean;
-	/** For a partial view: the lines the reads showed so far (merged); a write needs them to cover the file. */
-	lines?: LineRange[];
-}
-
-/** Content known without reading the file again (e.g. what was just written). */
-interface KnownContent {
-	sha256: string;
-	size: number;
-}
+export { returnedContent } from "./returned-content.ts";
 
 /** What this tool's last write put on disk: the digest and size, and the line count. */
-export interface WrittenContent extends KnownContent {
+export interface WrittenContent extends GuardKnownContent {
 	lines: number;
 }
 
-interface Inspection {
-	refusal?: string;
-	/** The file's stat now; undefined when it does not exist. */
-	current?: Snapshot;
-	/** The digest the file's bytes must still have (known from the read or the last write), if any. */
-	expected?: string;
-	/** A write only: the lines the reads showed, when they did not show the whole file (see `unseenRefusal`). */
-	lines?: readonly LineRange[];
-	/** An edit only: the file changed since the read, so each oldText must be re-validated against its current content. */
-	stale?: true;
-	/** An edit only, with `stale`: the file was never read in this session, so an exact match of every oldText is the proof that its content is known. */
-	unread?: true;
-	/** When the file moved since the read: who last changed it, as a sentence with a leading space (`modifiedBy`). */
-	by?: string;
-}
-
-/**
- * Why an edit's anchors do not fit `content` exactly: the first oldText that is gone or matches more than once, named,
- * with the instruction to read the file again. Undefined when each matches exactly once.
- */
 /** The tool a refusal tells the model to read with, and how to ask that tool for a line range. */
 export interface Reader {
 	name: string;
+	/** An MCP server's reader; refusals name lines rather than its arguments. */
+	mcp: boolean;
 	range(from: number, to: number): string;
 }
+
 /**
  * An MCP server's file reader (the full tool name, `mcp__<server>__<tool>`), named while the research server that holds
  * it is connected. Its argument syntax is the server's own, so refusals name lines, not arguments.
  */
 export function mcpReader(tool: string): Reader {
-	return { name: tool, range: (from, to) => `lines ${from}-${to}` };
+	return { name: tool, mcp: true, range: (from, to) => `lines ${from}-${to}` };
 }
+
 /**
  * The default reader, and the one while no MCP reader is connected: `bash`. Its reads of a file count when they are a
  * plain `cat`, `head`, `tail -n +N` or `sed -n 'A,Bp'` (`files/bash-reads`), as they do beside an MCP reader.
  */
 export const BASH_READER: Reader = {
 	name: "bash",
+	mcp: false,
 	range: (from, to) => `sed -n '${from},${to}p' <file>`,
 };
 
+const wire = (reader: Reader) => ({ name: reader.name, mcp: reader.mcp });
+
+/** What `FileGuard.inspect` found, by stat alone; `lines` as `[first, last]`, `last` `Infinity` for the end. */
+export type Inspection = Omit<GuardInspection, "lines"> & { readonly lines?: readonly LineRange[] };
+
+const toWire = ([first, last]: LineRange): GuardLineRange => (Number.isFinite(last) ? { first, last } : { first });
+const fromWire = ({ first, last }: GuardLineRange): LineRange => [first, last ?? Infinity];
+
+function inspectionIn(found: GuardInspection): Inspection {
+	return found.lines ? { ...found, lines: found.lines.map(fromWire) } : (found as Inspection);
+}
+
+/** Why an edit's anchors no longer fit `content`: the first oldText gone or matching more than once; else undefined. */
 export function lostAnchor(
 	display: string,
 	edits: ReadonlyArray<{ oldText: string; replaceAll?: boolean }>,
@@ -80,321 +67,137 @@ export function lostAnchor(
 	by = "",
 	unread = false,
 ): string | undefined {
-	const normalized = normalizeToLF(content);
-	for (const [index, { oldText, replaceAll }] of edits.entries()) {
-		const anchor = normalizeToLF(oldText);
-		const count = replaceAll
-			? findAllEditOccurrences(normalized, anchor).length
-			: anchor === ""
-				? 0
-				: normalized.split(anchor).length - 1;
-		if (replaceAll ? count > 0 : count === 1) continue;
-		// An unread file is refused as before: the model has to read it (a failed guess is not a changed file).
-		if (unread)
-			return `${unreadRefusal(display, reader)} edits[${index}] oldText ${count === 0 ? "was not found in it" : `matches it ${count} times`}, so the edit was not applied; copy oldText from what you read.`;
-		const shown = JSON.stringify(oldText.length > 60 ? `${oldText.slice(0, 60)}…` : oldText);
-		return `${display} changed on disk since you last read it and edits[${index}] (oldText ${shown}) ${count === 0 ? "is no longer in it" : `now matches ${count} times`}. Read it again with \`${reader.name}\` before editing it.${by}`;
-	}
-	return undefined;
+	const edit = edits.map(({ oldText, replaceAll }) => ({ oldText, ...(replaceAll ? { replaceAll } : {}) }));
+	return requireRustCoreNapi().fileLostAnchor(display, edit, content, wire(reader), by, unread) ?? undefined;
 }
 
+/** The refusal of a write or delete over bytes that changed since the read. */
 export function staleRefusal(display: string, reader: Reader, by = ""): string {
-	return `${display} changed on disk since you last read it. Read it again with \`${reader.name}\` before modifying it.${by}`;
-}
-
-const BASH_PRINT = (file: string): string => `\`sed -n '1,200p' ${file}\``;
-const PIPE_NOTE =
-	"A read piped or redirected, after `||`, or on a line with any command other than `cd`, `echo`, `printf`, `pwd`, `ls`, `true` and `wc` does not count, and neither does one made by a parallel call of this message until that call finishes: read first, then call `file` again in a later message.";
-
-/** The exact call that counts, path filled in, for the declared reader; a plain print in `bash` counts with either reader (`bashReads`). */
-function unreadRefusal(display: string, reader: Reader): string {
-	const unread = `${display} already exists and was not read in this session.`;
-	return reader === BASH_READER
-		? `${unread} Read it first: bash ${BASH_PRINT(display)} (a plain \`cat\` or \`sed -n\` print counts, alone or chained with \`;\` or \`&&\`). ${PIPE_NOTE}`
-		: `${unread} Read it first with \`${reader.name}\`. A plain \`cat\` or \`sed -n\` print in bash also counts. ${PIPE_NOTE} For an edit, search results showing the lines count too.`;
+	return requireRustCoreNapi().fileStaleRefusal(display, wire(reader), by);
 }
 
 /**
- * Why a full write over `data` is refused when the reads showed only `lines`: the first line never seen, and what to do
- * (each reader reaches any line by range, so this never asks for a whole-file read a big file cannot give). Undefined
- * when the reads covered every line.
- */
-function unseenRefusal(display: string, lines: readonly LineRange[], data: Buffer, reader: Reader): string | undefined {
-	const count = lineCount(data);
-	const gap = firstGap(lines, count);
-	if (gap === undefined) return undefined;
-	return `${display}: a write replaces the whole file, but you have seen ${describeRanges(lines)} of its ${count} lines. Read the rest with \`${reader.name}\` (${reader.range(gap, count)}) until every line has been read, or use an edit to change part of it.`;
-}
-
-/**
- * What the bytes about to change say against what the guard knows (`inspection`, from `FileGuard.inspect`): `changed`
- * when they differ from what the read saw, and a refusal when a write or delete follows such a change, or a write
- * replaces lines the reads never showed. An edit over changes is not refused here: its anchors are re-validated.
- * An edit of bytes that are not UTF-8 is refused: the edit engine decodes them as UTF-8, which would rewrite every byte
- * it cannot decode (Latin-1 `é`, UTF-16) as U+FFFD, outside the edited text too.
+ * What the bytes about to change (`data`, digest `checked`) say against `inspection`: `changed` when they differ from
+ * what the read saw, and the refusal of the change if any.
  */
 export function judgeChange(
 	display: string,
-	mode: "edit" | "write" | "delete",
+	mode: FileMutationMode,
 	inspection: Inspection,
 	data: Buffer | undefined,
 	checked: string | null,
 	reader: Reader,
 ): { changed: boolean; refusal?: string } {
-	const { stale, expected, lines } = inspection;
-	if (mode === "edit" && data && !isUtf8(data))
-		return {
-			changed: false,
-			refusal: `${display} is not valid UTF-8, and an edit would rewrite the bytes it cannot decode. Replace it whole with a write, or change it from \`bash\` with a tool that keeps its encoding.`,
-		};
-	const changed = stale === true || (expected !== undefined && expected !== checked);
-	if (changed && mode !== "edit") return { changed, refusal: staleRefusal(display, reader, inspection.by) };
-	const unseen = lines && data ? unseenRefusal(display, lines, data, reader) : undefined;
-	return unseen ? { changed, refusal: unseen } : { changed };
-}
-
-function rereadRefusal(display: string, reader: Reader): string {
-	const again =
-		reader === BASH_READER ? `bash ${BASH_PRINT(display)}` : `\`${reader.name}\` or bash ${BASH_PRINT(display)}`;
-	return `${display}: your earlier read of it is no longer in your context (a compaction dropped it). Read it again first: ${again}. ${PIPE_NOTE}`;
+	const sent: GuardInspection = inspection.lines
+		? { ...inspection, lines: inspection.lines.map(toWire) }
+		: (inspection as GuardInspection);
+	const judged = requireRustCoreNapi().fileJudgeChange(display, mode, sent, wire(reader), data, checked);
+	return judged.refusal ? { changed: judged.changed, refusal: judged.refusal } : { changed: judged.changed };
 }
 
 export class FileGuard {
-	readonly #seen = new Map<string, Snapshot>();
-	/** Files whose read left the context: changing them needs a fresh read first. */
-	readonly #reread = new Set<string>();
-	/** Files whose read is in the context but that were modified after it (known only by time, not by a snapshot). */
-	readonly #changed = new Set<string>();
-	/** Per whole-read file, this tool's own edits since that read, oldest first (anchors on the read's digest stay valid). */
-	readonly #chains = new OwnEdits();
+	readonly #handle: FileGuardHandle;
+	#reader: Reader = BASH_READER;
 	/** Set by the team layer: why another agent's reservation forbids changing `file`, if it does. */
 	reservedBy: ((file: string) => string | undefined) | undefined;
-	/** The reader refusals name: the session switches it to `mcpReader(...)` while the research server's reader is connected. */
-	reader: Reader = BASH_READER;
 	/** Set by the team layer: who last changed `file` (a sentence), from the team's change log, if it can say. */
 	modifiedBy: ((file: string) => string | undefined) | undefined;
 
-	/** What names the file's last changer in a changed-on-disk refusal: a sentence with a leading space, or nothing. */
-	modifierNote(file: string): string {
-		try {
-			const text = this.modifiedBy?.(file);
-			return text ? ` ${text}` : "";
-		} catch {
-			return "";
-		}
+	constructor() {
+		this.#handle = new (requireRustCoreNapi().FileGuardHandle)();
+	}
+
+	/** The reader refusals name: the session switches it to `mcpReader(...)` while the research server's reader is connected. */
+	get reader(): Reader {
+		return this.#reader;
+	}
+
+	set reader(reader: Reader) {
+		this.#reader = reader;
+		this.#handle.setReader(wire(reader));
 	}
 
 	/** A digest only when the current context contains a complete read of this source. */
 	wholeReadDigest(file: string): string | undefined {
-		const real = canonicalPath(file);
-		if (this.#reread.has(real) || this.#changed.has(real)) return undefined;
-		const seen = this.#seen.get(real);
-		return seen?.partial ? undefined : seen?.sha256;
+		return this.#handle.wholeReadDigest(file) ?? undefined;
 	}
 
 	/** Where `line` of the version `digest` is now, through this tool's own edits since; undefined when not in the chain or replaced. */
 	ownLine(file: string, digest: string, line: number): number | undefined {
-		return this.#chains.line(canonicalPath(file), digest, line);
+		return this.#handle.ownLine(file, digest, line) ?? undefined;
 	}
 
 	/**
-	 * Remember the file as read now (stat only). `known`: its content digest when the caller has it (kept if the size
-	 * agrees). `partial`: the read showed a range or a cut view, so a write needs the reads to cover every line (`lines`
-	 * is what this read showed, when known); an edit or a delete does not. Reads of an unchanged file add up: a later
-	 * range joins the earlier ones, and never takes back a whole read.
+	 * Remember the file as read now. `known`: its content digest when the caller has it. `partial`: the read showed a
+	 * range or a cut view (`lines`, when known), so a write needs the reads to cover every line.
 	 */
-	record(file: string, known?: KnownContent, partial = false, lines?: LineRange): void {
-		const real = canonicalPath(file);
-		const stat = statOf(real);
-		this.#reread.delete(real);
-		this.#chains.delete(real);
-		// A read lifts the stale flag, but a range of a file that changed after its recorded read shows only that range of
-		// the current file: the earlier ranges describe other bytes, so they are not carried over.
-		const wasStale = this.#changed.delete(real);
-		if (!stat) {
-			this.#seen.delete(real);
-			return;
-		}
-		const before = this.#seen.get(real);
-		const same =
-			!wasStale &&
-			before !== undefined &&
-			before.mtimeMs === stat.mtimeMs &&
-			before.ctimeMs === stat.ctimeMs &&
-			before.size === stat.size &&
-			before.ino === stat.ino;
-		if (partial && same && !before.partial) return;
-		const covered = partial ? mergeRanges(same ? (before.lines ?? []) : [], lines) : undefined;
-		this.#seen.set(real, {
-			...stat,
-			...(known && known.size === stat.size ? { sha256: known.sha256 } : {}),
-			...(covered ? { partial: true, lines: covered } : {}),
-		});
+	record(file: string, known?: GuardKnownContent, partial = false, lines?: LineRange): void {
+		this.#handle.record(file, known && { sha256: known.sha256, size: known.size }, partial, lines && toWire(lines));
 	}
 
 	/**
-	 * Record the file after this tool's own edit: its content digest is known (`known`), but the agent has seen only what
-	 * its earlier reads showed, so a partial read stays partial. The ranges stay when the edit kept the line count
-	 * (`lineDelta` 0); a different count moved the lines below the edit, so they are dropped and the reads start over.
-	 * A file with no recorded read is not known to be seen at all.
+	 * Record the file after this tool's own edit. `lineDelta`: how the line count moved; `before` (the bytes changed)
+	 * and `after` (the text written) link the edit into the line map anchored edits follow.
 	 */
-	edited(file: string, known: KnownContent | undefined, lineDelta: number | undefined, link?: OwnEdit): void {
-		const real = canonicalPath(file);
-		const before = this.#seen.get(real);
-		const chain = this.#chains.take(real);
-		this.record(real, known);
-		const now = this.#seen.get(real);
-		// The chain continues only over this tool's own edit of the version the guard knows whole.
-		if (link && before && !before.partial && before.sha256 === link.from && now?.sha256 === link.to)
-			this.#chains.extend(real, chain, link);
-		if (!now || (before && !before.partial)) return;
-		this.#seen.set(real, {
-			...now,
-			partial: true,
-			lines: lineDelta === 0 ? (before?.lines ?? []) : [],
-		});
+	edited(
+		file: string,
+		known: GuardKnownContent | undefined,
+		lineDelta: number | undefined,
+		before?: Buffer,
+		after?: string,
+	): void {
+		this.#handle.edited(file, known && { sha256: known.sha256, size: known.size }, lineDelta, before, after);
 	}
 
-	/** The file's bytes changed after its read that the guard records (an edit applied over outside changes): a write or delete needs a fresh read. */
+	/** The file's bytes changed after the read the guard records: a write or delete needs a fresh read. */
 	stale(file: string): void {
-		this.#changed.add(canonicalPath(file));
-		this.#chains.delete(canonicalPath(file));
+		this.#handle.stale(file);
 	}
 
 	/** Forget one file, e.g. after /rewind replaced it: the model must read it again before writing it. */
 	forget(file: string): void {
-		const real = canonicalPath(file);
-		this.#seen.delete(real);
-		this.#changed.delete(real);
-		this.#chains.delete(real);
-		this.#reread.add(real);
+		this.#handle.forget(file);
 	}
 
 	/**
-	 * Rebuild the memory from what the context shows now (see `contextReads`), after a session start (resume, reload,
-	 * fork), compaction or branch switch. A file read earlier but no longer in view must be read again. One in view
-	 * counts as read when it was not modified after the read (`at`, ms); otherwise it is stale.
+	 * Rebuild the memory from what the context shows now (see `contextReads`), after a session start, compaction or
+	 * branch switch: a read no longer in view must be repeated; one in view counts unless the file changed after it.
 	 */
-	restore(
-		inContext: Iterable<{
-			file: string;
-			at: number;
-			partial?: boolean;
-			lines?: readonly LineRange[];
-		}>,
-	): void {
-		for (const real of this.#seen.keys()) this.#reread.add(real);
-		this.#seen.clear();
-		this.#changed.clear();
-		this.#chains.clear();
-		for (const { file, at, partial, lines } of inContext) {
-			const real = canonicalPath(file);
-			const stat = statOf(real);
-			if (!stat) continue;
-			this.#reread.delete(real);
-			if (Math.max(stat.mtimeMs, stat.ctimeMs) <= at)
-				this.#seen.set(real, {
-					...stat,
-					...(partial ? { partial, lines: mergeRanges(lines ?? []) } : {}),
-				});
-			else this.#changed.add(real);
-		}
+	restore(inContext: Iterable<{ file: string; at: number; partial?: boolean; lines?: readonly LineRange[] }>): void {
+		this.#handle.restore(
+			Array.from(inContext, ({ file, at, partial, lines }) => ({
+				file,
+				at,
+				...(partial ? { partial } : {}),
+				...(lines ? { lines: lines.map(toWire) } : {}),
+			})),
+		);
 	}
 
-	/**
-	 * Returns an error message when the mutation must be refused, else undefined. An existing file must have been read
-	 * (or written by this tool) in this session, and not changed on disk or left the context since; a new file is free.
-	 * A write also needs every line of the file read (in one read or several); an edit does not, because its exact match
-	 * proves the edited region was seen (an edit of a file never read is allowed on that proof alone), and a delete needs only proof that the read was of the current file.
-	 * `runQuery` applies the same two steps (`inspect`, then `judgeChange` over the bytes it reads); this runs them for
-	 * callers that only ask (the guard's tests).
-	 */
-	check(file: string, mode: "edit" | "write" | "delete", display: string): string | undefined {
-		const inspection = this.inspect(file, mode, display);
-		if (inspection.refusal) return inspection.refusal;
-		try {
-			const data = inspection.current ? fs.readFileSync(file) : undefined;
-			return judgeChange(display, mode, inspection, data, data ? sha256(data) : null, this.reader).refusal;
-		} catch {
-			return staleRefusal(display, this.reader);
-		}
+	/** The refusal of a change to `file`, if any (`inspect`, then the content check over its bytes now). */
+	check(file: string, mode: FileMutationMode, display: string): string | undefined {
+		return this.#handle.check(file, mode, display, this.reservedBy?.(file), this.#modifier(file)) ?? undefined;
 	}
 
-	/**
-	 * Like check, by stat alone (no read). Also returns the current stat and the digest the file must still have; the
-	 * caller verifies that against the bytes it reads for the change.
-	 */
-	inspect(file: string, mode: "edit" | "write" | "delete", display: string): Inspection {
-		const reserved = this.reservedBy?.(file);
-		if (reserved) return { refusal: reserved };
-		const real = canonicalPath(file);
-		const current = statOf(real);
-		if (!current) return mode === "edit" || mode === "delete" ? { refusal: `${display} does not exist.` } : {};
-		const edit = mode === "edit";
-		// A dropped read is like no read: an edit goes on only when every oldText matches exactly; a write or delete needs the read.
-		if (this.#reread.has(real))
-			return edit ? { current, stale: true, unread: true } : { refusal: rereadRefusal(display, this.reader) };
-		if (this.#changed.has(real)) {
-			const by = this.modifierNote(file);
-			return edit
-				? { current, stale: true, ...(by ? { by } : {}) }
-				: { refusal: staleRefusal(display, this.reader, by) };
-		}
-		const seen = this.#seen.get(real);
-		// An edit of a file never read goes on only when every oldText matches exactly (`lostAnchor`, `unread`): the match shows
-		// the model knows that content. A write or delete has no such proof and needs the read.
-		if (!seen) return edit ? { current, stale: true, unread: true } : { refusal: unreadRefusal(display, this.reader) };
-		// ctime and inode also move on a same-size rewrite that restored the mtime, or a rename over the file. With a
-		// known digest a same-size move is left to the content check (a touch or a no-op rewrite is not a change).
-		const moved =
-			seen.mtimeMs !== current.mtimeMs ||
-			seen.ctimeMs !== current.ctimeMs ||
-			seen.size !== current.size ||
-			seen.ino !== current.ino;
-		const by = moved ? this.modifierNote(file) : "";
-		if (moved && (!seen.sha256 || seen.size !== current.size))
-			return edit
-				? { current, stale: true, ...(by ? { by } : {}) }
-				: { refusal: staleRefusal(display, this.reader, by) };
-		return {
-			current,
-			...(by ? { by } : {}),
-			...(seen.sha256 ? { expected: seen.sha256 } : {}),
-			...(seen.partial && mode === "write" ? { lines: seen.lines ?? [] } : {}),
+	/** Like `check`, by stat alone: also the current stat and the digest the caller's read of the bytes must match. */
+	inspect(file: string, mode: FileMutationMode, display: string): Inspection {
+		return inspectionIn(this.#handle.inspect(file, mode, display, this.reservedBy?.(file), this.#modifier(file)));
+	}
+
+	/** What names the file's last changer in a changed-on-disk refusal: a sentence with a leading space, or nothing. */
+	modifierNote(file: string): string {
+		const text = this.#modifier(file)();
+		return text ? ` ${text}` : "";
+	}
+
+	#modifier(file: string): () => string | undefined {
+		return () => {
+			try {
+				return this.modifiedBy?.(file);
+			} catch {
+				// A change log that cannot say names no one.
+				return undefined;
+			}
 		};
 	}
-}
-
-function statOf(file: string): Snapshot | undefined {
-	try {
-		const stat = fs.statSync(file);
-		return stat.isFile()
-			? {
-					mtimeMs: stat.mtimeMs,
-					ctimeMs: stat.ctimeMs,
-					size: stat.size,
-					ino: stat.ino,
-					mode: stat.mode,
-				}
-			: undefined;
-	} catch {
-		return undefined;
-	}
-}
-
-/**
- * The digest of what an MCP reader returned when that is the whole file verbatim (no offset, limit or truncation), so the
- * guard checks the change against what the model saw rather than what the disk holds a moment later.
- */
-export function returnedContent(
-	toolName: string,
-	input: Record<string, unknown>,
-	content: unknown,
-	details: unknown,
-): KnownContent | undefined {
-	if (readView(toolName, input, content, details)?.whole !== true) return undefined;
-	if (!Array.isArray(content) || content.length !== 1 || !isRecord(content[0]) || content[0].type !== "text")
-		return undefined;
-	const text = content[0].text;
-	return typeof text === "string" ? { sha256: sha256(text), size: Buffer.byteLength(text) } : undefined;
 }

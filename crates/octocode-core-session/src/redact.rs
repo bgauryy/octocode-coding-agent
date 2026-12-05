@@ -213,4 +213,23 @@ mod tests {
         assert_eq!(out["message"]["content"], "key [redacted] and [redacted]");
         assert_eq!(out["thoughtSignature"], entry["thoughtSignature"]);
     }
+
+    /// The table `packages/common/test/fixtures/secret-redaction.json` is recorded from the TypeScript `redactSecrets`
+    /// (`packages/common/src/sanitize.ts`); this redaction must give the same text for every row.
+    #[test]
+    fn redacts_the_shared_credential_table_as_the_typescript_does() {
+        let rows: Vec<serde_json::Value> = serde_json::from_str(include_str!(
+            "../../../packages/common/test/fixtures/secret-redaction.json"
+        ))
+        .unwrap();
+        assert!(rows.len() > 10);
+        for row in &rows {
+            let input = row["input"].as_str().unwrap();
+            assert_eq!(
+                redact_secrets(input),
+                row["expected"].as_str().unwrap(),
+                "{input}"
+            );
+        }
+    }
 }

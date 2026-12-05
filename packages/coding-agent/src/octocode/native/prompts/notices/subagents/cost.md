@@ -1,1 +1,1 @@
-Subagents have now cost {{delegated}} in this session: {{#if once}}more than{{else}}over {{multiple}} times{{/if}} its own {{own}}. Nothing is stopped. Start or continue a subagent only for work that needs one, on the smallest model that settles it.
+Subagents have cost {{delegated}} this session, {{#if once}}more than{{else}}over {{multiple}} times{{/if}} your own {{own}}. Use one only for work that needs it, on the smallest model that settles it.

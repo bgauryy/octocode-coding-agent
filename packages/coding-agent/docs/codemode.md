@@ -10,7 +10,7 @@ It is offered in the main session on macOS, and on Linux with `bwrap` installed.
 | ------------------------------------------ | -------------------------- |
 | One command or one tool call               | `bash` or the tool itself  |
 | Builds, tests, git, installs, servers      | `bash` (jobs, own timeout) |
-| Writing or editing files                   | `file`                     |
+| Writing or editing files                   | `file`, `edit`             |
 | Several independent lookups at once        | `codemode`                 |
 | A loop, filter or join over many results   | `codemode`                 |
 | Reading JSON and printing a few fields     | `codemode` (`fs.readJson`) |

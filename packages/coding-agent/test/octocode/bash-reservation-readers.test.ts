@@ -224,12 +224,17 @@ describe("the reservation gate while a peer holds src/a.ts", () => {
 		expect(refusal?.reason).toContain("src/a.ts");
 	});
 
-	it("keeps the refusal for a computed word beside a file redirection, naming the holder and the path (V15)", async () => {
+	it("refuses a computed word beside a file redirection when the line names the held path, naming the holder and the path (V15)", async () => {
 		const { owner, peer } = await peerOfHolder();
+		// Naming no reserved path, they run: what they write is spelled (`out.txt`) or reached only through a spelled path.
+		for (const command of ['rg foo "$dir" > out.txt', 'rg foo "$dir" | sort -- "$X"'])
+			expect(await peer.gate(command), command).toBeUndefined();
+		// A computed word that may become `sort -o` names no path: refused whatever the line names.
+		expect(await peer.gate('rg foo "$dir" | sort "$X"')).toMatchObject({ block: true });
 		for (const command of [
-			'rg foo "$dir" > out.txt',
+			'rg foo "$dir" src/a.ts > out.txt',
 			'cd "$dir" && rg foo "$X" | xargs rm',
-			'rg foo "$dir" | sort "$X"',
+			'rg foo "$dir" | sort "$X" src/a.ts',
 		]) {
 			const refusal = await peer.gate(command);
 			expect(refusal, command).toMatchObject({ block: true });

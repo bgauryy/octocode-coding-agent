@@ -27,13 +27,6 @@ icu_normalizer = "2"
 ignore = "0.4"
 libc = "0.2"
 regex = "1"
-reqwest = { version = "0.13", default-features = false, features = [
-	"rustls",
-	"gzip",
-	"json",
-	"stream",
-	"system-proxy",
-] }
 rusqlite = { version = "0.41", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "unbounded_depth", "float_roundtrip"] }
@@ -43,8 +36,8 @@ tokio = { version = "1" }
 tokio-util = { version = "0.7", default-features = false }
 tree-sitter = "0.27"
 tree-sitter-bash = "=0.25.0"
+unicode-segmentation = "1.13"
 uuid = { version = "1", features = ["v4", "v7"] }
-wiremock = "0.6"
 
 [workspace.lints.rust]
 dead_code = "deny"

@@ -7,9 +7,14 @@ export const maxOutputTokensParameter = Type.Optional(
 	}),
 );
 
+/** The timeout field's description; `limits` is what a declaration adds about its own bounds. Every declaration ends on the same default. */
+export function bashTimeoutDescription(limits = ""): string {
+	return `Seconds before stop${limits}. Unset: never stopped`;
+}
+
 export const bashSchema = Type.Object({
 	command: Type.String({ description: "Shell command to execute" }),
-	timeout: Type.Optional(Type.Number({ description: "Seconds before stopping; no default timeout" })),
+	timeout: Type.Optional(Type.Number({ description: bashTimeoutDescription() })),
 	maxOutputTokens: maxOutputTokensParameter,
 });
 

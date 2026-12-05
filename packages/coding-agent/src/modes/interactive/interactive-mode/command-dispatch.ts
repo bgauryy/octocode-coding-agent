@@ -1,4 +1,5 @@
 import type { ProviderPart } from "./provider-options.ts";
+import { QUIT, SUBMIT } from "../../../core/session-ops/outcomes.ts";
 import { CATALOG_NEEDS_NATIVE } from "./provider-parts.ts";
 import { handleWorkflowCommand } from "./workflow-commands.ts";
 /**
@@ -96,12 +97,12 @@ export function handleStartupSubmit(host: CommandDispatchHost, text: string): vo
 	}
 	startupSubmits.set(host, text);
 	const cancelKey = interruptKey();
-	host.showStatus(`Sends when startup finishes${cancelKey ? ` · ${cancelKey} cancels` : ""}`);
+	host.showStatus(SUBMIT.startupHold(cancelKey));
 }
 
 /** Esc during startup: drop the queued submit and keep its text in the editor. */
 export function cancelStartupSubmit(host: Pick<CommandDispatchHost, "showStatus">): void {
-	if (startupSubmits.delete(host)) host.showStatus("Not sent: the prompt stays in the editor");
+	if (startupSubmits.delete(host)) host.showStatus(SUBMIT.notSent);
 }
 
 /**
@@ -281,7 +282,7 @@ export async function runBuiltinCommand(host: CommandDispatchHost, name: string,
 			const runner = host.session.featureHost;
 			const guarded = runner?.hasHandlers("session_before_quit");
 			if (guarded ? (await runner?.emit({ type: "session_before_quit" }))?.cancel : false) {
-				host.showStatus("Still running: quit cancelled.");
+				host.showStatus(QUIT.vetoed);
 				return;
 			}
 			if (
@@ -336,8 +337,7 @@ export function setupEditorSubmitHandler(host: CommandDispatchHost): void {
 			const isExcluded = text.startsWith("!!");
 			const command = isExcluded ? text.slice(2).trim() : text.slice(1).trim();
 			if (command) {
-				if (host.session.isBashRunning)
-					return refuseWith(input, text, "A bash command is already running. Press Esc to cancel it first.");
+				if (host.session.isBashRunning) return refuseWith(input, text, SUBMIT.bashRunning);
 				host.editor.addToHistory?.(text);
 				await host.handleBashCommand(command, isExcluded);
 				host.uiStore.getState().setBashMode(false);

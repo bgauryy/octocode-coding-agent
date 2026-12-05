@@ -25,7 +25,7 @@ import { CredentialWriteFailure, RuntimeCredentials } from "../../core/runtime-c
 import type { ConfigAuditEntry } from "../../../../db/src/api.ts";
 import { classify, referenceMatchers } from "./config-status.ts";
 import { endpointOfRequest, savedHost } from "./provider-hosts.ts";
-import { ConfigWriteError } from "./config-write.ts";
+import { auditedWrite, ConfigWriteError } from "./config-write.ts";
 
 export interface CredentialWriteOptions {
 	agentDir: string;
@@ -308,7 +308,7 @@ async function writeCredentialNow(command: ConfigCredentialCommand, options: Cre
 		scope: "global",
 		outcome: "failed",
 	};
-	try {
+	await auditedWrite(entry, options.audit, async () => {
 		const before = await currentKind(options, keychain, command.provider);
 		entry.beforeKind = before;
 		const openStorage = () =>
@@ -323,18 +323,5 @@ async function writeCredentialNow(command: ConfigCredentialCommand, options: Cre
 			}
 			entry.afterKind = "none";
 		}
-		entry.outcome = "ok";
-	} catch (error) {
-		if (error instanceof ConfigWriteError) {
-			entry.outcome = error.status >= 500 ? "failed" : "refused";
-			entry.errorCode = error.code;
-		} else entry.errorCode = "write";
-		throw error;
-	} finally {
-		try {
-			options.audit?.(entry);
-		} catch {
-			// The audit is best effort: a missing database must not undo or hide a change that was made.
-		}
-	}
+	});
 }

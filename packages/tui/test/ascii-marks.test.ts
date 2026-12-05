@@ -1,10 +1,10 @@
 import assert from "node:assert";
 import { execFileSync } from "node:child_process";
 import { describe, it } from "node:test";
-import { isAsciiLocale } from "../src/tokens/charset.ts";
+import { isAsciiLocale } from "@octocodeai/octocode-common/terminal-colors";
 
 const probe = `
-import { GLYPH, LIGHT_GLYPH, SPINNER, TONE, titleMark } from "./src/tokens/design.ts";
+import { GLYPH, LIGHT_GLYPH, SPINNER, TONE, titleMark } from "../common/src/terminal-colors.ts";
 console.log(JSON.stringify([...SPINNER.braille, ...Object.values(GLYPH), ...Object.values(LIGHT_GLYPH), TONE.calm, TONE.caution, TONE.problem, titleMark()]));
 `;
 

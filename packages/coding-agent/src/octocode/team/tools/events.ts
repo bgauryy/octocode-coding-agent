@@ -2,10 +2,13 @@ import { type FeatureSetup, readsMessagesOnly } from "../../../core/features/ind
 import { resolveToolPath } from "../../shared/home.ts";
 import { modelLookup, optionalString, unpricedModel } from "../../shared/util.ts";
 import { errorMessage, isRecord } from "@octocodeai/octocode-contracts/guards";
+import { BACKLOG_ITEM_ENV } from "@octocodeai/octocode-common/env";
+import { diffStats } from "../../shared/file-outcomes.ts";
 import { unjoinedAgent } from "../edits.ts";
 import { modelRoute } from "../identity.ts";
 import type { Team } from "../session.ts";
 import { teamNameToResume } from "../session/rejoin.ts";
+import { isChangeTool } from "../../../core/tools/tool-names.ts";
 
 /** The session events the team follows: its membership, activity, mail delivery and the record of who changed which file. */
 export function registerTeamEvents(
@@ -68,9 +71,15 @@ export function registerTeamEvents(
 	// paths its parse names. A command is only on the start event, so it waits here for the end; a blocked or failed call
 	// ends as an error and records nothing.
 	const commands = new Map<string, string>();
+	// A change tool's `mainGoal` is on its start event only; it is recorded with the files the call changed.
+	const goals = new Map<string, string>();
 	api.bus.on("tool_execution_start", async (event) => {
 		team.onProgress();
 		if (!event.parentToolCallId) team.onToolStart();
+		if (isChangeTool(event.toolName) && isRecord(event.args)) {
+			const goal = optionalString(event.args.mainGoal)?.trim();
+			if (goal) goals.set(event.toolCallId, goal);
+		}
 		if (event.toolName === "bash" && shellChanges && isRecord(event.args) && event.args.type !== "powershell") {
 			const command = optionalString(event.args.command);
 			if (command !== undefined) commands.set(event.toolCallId, command);
@@ -80,8 +89,10 @@ export function registerTeamEvents(
 		team.onProgress();
 		const command = commands.get(event.toolCallId);
 		commands.delete(event.toolCallId);
+		const mainGoal = goals.get(event.toolCallId);
+		goals.delete(event.toolCallId);
 		// A `file` batch in which a query failed is an error result; its outcomes still name the changes it applied.
-		if (event.isError && event.toolName !== "file") return;
+		if (event.isError && !isChangeTool(event.toolName)) return;
 		let written: string[] = [];
 		if (command !== undefined) {
 			try {
@@ -91,20 +102,24 @@ export function registerTeamEvents(
 			}
 		}
 		const outcomes =
-			event.toolName === "file" && isRecord(event.result) && isRecord(event.result.details)
+			isChangeTool(event.toolName) && isRecord(event.result) && isRecord(event.result.details)
 				? event.result.details.outcomes
 				: undefined;
-		const files = Array.isArray(outcomes)
-			? outcomes.flatMap((outcome) =>
-					isRecord(outcome) && outcome.ok === true && typeof outcome.path === "string" ? [outcome.path] : [],
-				)
-			: written;
-		if (files.length === 0) return;
+		const entries = Array.isArray(outcomes) ? outcomeEntries(outcomes) : written.map((file) => ({ file }));
+		if (entries.length === 0) return;
 		try {
-			team.editLog()?.record(
+			const log = team.editLog();
+			const session = ctx.sessionManager.getSessionId();
+			const item = process.env[BACKLOG_ITEM_ENV]?.trim() || log?.itemOf(session, team.id);
+			log?.recordDetailed(
 				team.id ?? unjoinedAgent(),
 				event.toolName,
-				files.map((file) => resolveToolPath(ctx.cwd, file)),
+				entries.map(({ file, ...detail }) => ({
+					file: resolveToolPath(ctx.cwd, file),
+					...detail,
+					...(mainGoal ? { mainGoal } : {}),
+				})),
+				{ ...(item ? { item } : {}), ...(session ? { session } : {}) },
 			);
 		} catch (error) {
 			// The tool result stands; the missing record only makes `coordinate changes` less complete, which the user is told.
@@ -131,5 +146,17 @@ export function registerTeamEvents(
 	});
 	api.bus.on("thinking_level_select", async (event, ctx) => {
 		team.setModel(modelRoute(ctx.model, event.level));
+	});
+}
+
+/** The applied queries of a change tool's outcomes: the file, the query's reason and its added and removed lines. */
+function outcomeEntries(
+	outcomes: unknown[],
+): Array<{ file: string; reason?: string; added?: number; removed?: number }> {
+	return outcomes.flatMap((outcome) => {
+		if (!isRecord(outcome) || outcome.ok !== true || typeof outcome.path !== "string") return [];
+		const reason = optionalString(outcome.reason)?.trim();
+		const stats = typeof outcome.diff === "string" ? diffStats(outcome.diff) : undefined;
+		return [{ file: outcome.path, ...(reason ? { reason } : {}), ...stats }];
 	});
 }

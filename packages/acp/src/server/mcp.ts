@@ -3,6 +3,7 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { type McpServer, RequestError } from "@agentclientprotocol/sdk";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { ACP_MCP_MANIFEST_ENV } from "@octocodeai/octocode-common/env";
 import { mcpNamespace } from "@octocodeai/octocode-common/mcp-names";
 import {
@@ -165,10 +166,7 @@ export async function prepareAcpMcpServers(
 							"ACP MCP registration did not initialize; the worker's MCP host did not register the client servers.",
 							{ cause: error },
 						);
-					throw new Error(
-						`ACP MCP registration state could not be read: ${error instanceof Error ? error.message : String(error)}`,
-						{ cause: error },
-					);
+					throw new Error(`ACP MCP registration state could not be read: ${errorMessage(error)}`, { cause: error });
 				}
 				if (state.ready !== true) throw new Error(state.error ?? "ACP MCP registration failed.");
 			},

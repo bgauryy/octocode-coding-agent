@@ -1,5 +1,6 @@
 import { existsSync, globSync, readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, posix, relative, resolve, sep } from "node:path";
+import { NATIVE_PINNABLE_TOOLS, NATIVE_USAGE_ONLY_TOOLS } from "@octocodeai/octocode-contracts/config";
 import { lexer, type Token, type Tokens, walkTokens } from "marked";
 import { describe, expect, it } from "vitest";
 
@@ -183,5 +184,19 @@ describe("coding-agent documentation", () => {
 		];
 
 		expect(issues).toEqual([]);
+	});
+
+	it("tools.md names the deferred native tools the contracts define and the plan-mode mcp reads the gate allows", () => {
+		const text = readFileSync(resolve(docsRoot, "tools.md"), "utf8");
+		const sentence = /`mcpExposure: "usage"`\) an MCP tool, (.+?) are deferred, however often/.exec(text)?.[1] ?? "";
+		const documented = [...sentence.matchAll(/`(\w+)`/g)].map((match) => match[1]).sort();
+		expect(documented).toEqual([...NATIVE_PINNABLE_TOOLS, ...NATIVE_USAGE_ONLY_TOOLS].sort());
+
+		const lists = JSON.parse(
+			readFileSync(resolve(import.meta.dirname, "../src/octocode/permission/gate-lists.json"), "utf8"),
+		) as { planMode: { mcpManage: { reads: string[] } } };
+		const allowed = text.split("\n").find((line) => line.startsWith("| Allowed ") && line.includes("`mcp`")) ?? "";
+		const mcpReads = allowed.slice(allowed.indexOf("`mcp`"), allowed.indexOf("(not `stop`)"));
+		expect(lists.planMode.mcpManage.reads.filter((read) => !mcpReads.includes(`\`${read}\``))).toEqual([]);
 	});
 });

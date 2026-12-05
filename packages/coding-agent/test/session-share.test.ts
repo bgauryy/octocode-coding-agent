@@ -20,11 +20,7 @@ import { editorSlotFor } from "./interactive-mode-host.ts";
 import { initTheme } from "../src/theme/theme.ts";
 
 /** The Node UI's way to share: the context's `ui` and `editorSlot` carry the progress row. */
-const shareSession = (context: {
-	ui: never;
-	editorSlot: never;
-	showStatus: (message: StatusText) => void;
-}) =>
+const shareSession = (context: { ui: never; editorSlot: never; showStatus: (message: StatusText) => void }) =>
 	shareWithProgress({
 		...(context as object),
 		beginProgress: nodeShareProgress(context.ui, context.editorSlot, context.showStatus),

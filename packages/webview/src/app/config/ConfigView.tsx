@@ -201,7 +201,7 @@ function Workspace({ workspace }: { workspace: ConfigSnapshot["workspace"] }) {
 
 export interface ConfigViewProps {
 	/** The host's snapshot, for the chosen workspace when `repoId` is given. */
-	load: (repoId?: string) => Promise<ConfigSnapshot>;
+	load: (repoId?: string, signal?: AbortSignal) => Promise<ConfigSnapshot>;
 	/** Changes one setting and returns the fresh snapshot. Settings are editable only when this is given and the host says the connection is `writable`. */
 	save?: (command: ConfigSettingCommand) => Promise<ConfigSnapshot>;
 	/** Sets, replaces or clears a provider key and returns the fresh snapshot (for the chosen workspace). Offered only when the host says the connection is `writable`. */
@@ -236,6 +236,10 @@ export interface ConfigViewProps {
  * the host; the page only shows its answer and its refusals.
  */
 export function ConfigView(props: ConfigViewProps) {
+	return <WorkspaceConfig key={props.repoId} {...props} />;
+}
+
+function WorkspaceConfig(props: ConfigViewProps) {
 	const {
 		load,
 		save,
@@ -263,19 +267,17 @@ export function ConfigView(props: ConfigViewProps) {
 	}, [load]);
 
 	useEffect(() => {
-		let current = true;
+		const controller = new AbortController();
 		const loaded = `${attempt}:${repoId ?? ""}`;
-		loader.current(repoId).then(
+		loader.current(repoId, controller.signal).then(
 			(snapshot) => {
-				if (current) setState({ status: "ready", snapshot, key: loaded });
+				if (!controller.signal.aborted) setState({ status: "ready", snapshot, key: loaded });
 			},
 			(error: unknown) => {
-				if (current) setState({ status: "error", message: errorMessage(error), key: loaded });
+				if (!controller.signal.aborted) setState({ status: "error", message: errorMessage(error), key: loaded });
 			},
 		);
-		return () => {
-			current = false;
-		};
+		return () => controller.abort();
 	}, [attempt, repoId]);
 
 	const reload = useCallback(() => setAttempt((count) => count + 1), []);
@@ -284,10 +286,11 @@ export function ConfigView(props: ConfigViewProps) {
 		() =>
 			save &&
 			(async (command) => {
-				const next = await save(command);
+				// Scope chooses the file; repoId makes the host return this workspace's effective settings.
+				const next = await save(repoId ? { ...command, repoId } : command);
 				setState((current) => (current.status === "ready" ? { ...current, snapshot: next } : current));
 			}),
-		[save],
+		[save, repoId],
 	);
 	const saveKey = useMemo<SaveCredential | undefined>(
 		() =>
@@ -360,7 +363,6 @@ export function ConfigView(props: ConfigViewProps) {
 			/>
 			{snapshot.routes && <RoutesPanel routes={snapshot.routes} />}
 			<McpPanel
-				key={repoId ?? "global"}
 				add={snapshot.writable && !refreshing ? addMcp : undefined}
 				status={mcpAddStatus}
 				repoId={repoId}

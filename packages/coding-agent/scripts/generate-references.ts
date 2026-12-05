@@ -164,7 +164,7 @@ const referenceArtifacts: readonly ReferenceArtifact[] = [
 	},
 	{
 		path: "docs/rpc.md",
-		title: "RPC Mode",
+		title: "RPC mode",
 		intro: rpcIntro,
 		sections: [
 			{ heading: "Protocol", body: rpcProtocol },

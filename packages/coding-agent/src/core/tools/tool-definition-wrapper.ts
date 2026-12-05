@@ -25,6 +25,7 @@ export function wrapToolDefinition<TDetails = unknown>(
 		executionMode: definition.executionMode,
 		concurrency: definition.concurrency,
 		abortGraceMs: definition.abortGraceMs,
+		...(definition.effect?.kind === "exec" ? { launchesProcess: true } : {}),
 		execute: async (toolCallId, params, signal, onUpdate, ctx?: ToolContext) => {
 			const base = ctx ?? ctxFactory?.(toolCallId, signal);
 			if (!base) return definition.execute(toolCallId, params, signal, onUpdate, base as unknown as ToolContext);

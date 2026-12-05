@@ -110,6 +110,12 @@ describe("claims follow the session that holds them", () => {
 		await new Promise((resolve) => setTimeout(resolve, 5));
 		await setup("session-b").backlog({ op: "edit", items: [{ id: "B2", priority: "p0" }] });
 		expect(row(2).state).toBe("todo");
+		// Unrelated updates after shutdown must not push this session's claim out of recovery.
+		workspaceDb(path.join(tmp, "repo"))
+			.agent.db.prepare(
+				"WITH RECURSIVE n(i) AS (SELECT 3 UNION ALL SELECT i + 1 FROM n WHERE i < 205) INSERT INTO backlog (workspace_id, seq, title, state, created_by, created_at, updated_at) SELECT ?, i, 'Newer unrelated', 'todo', 'user', ?, ? FROM n",
+			)
+			.run(t.workspace(), Date.now(), Date.now());
 		await t.start("resume");
 		expect(row(1)).toMatchObject({ state: "ongoing", assignee: "session-a" });
 		expect(notesOf(1).at(-1)).toBe("Restored: holder session-a resumed.");

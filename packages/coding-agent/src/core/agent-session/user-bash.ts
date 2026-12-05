@@ -6,11 +6,12 @@
 import type { BashResult } from "../bash-executor.ts";
 import type { FeatureHost } from "../features/index.ts";
 import type { BashOperations } from "../tools/bash.ts";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 /** A `user_bash` handler threw or returned an invalid result. The runner already reported it; nothing ran. */
 export class UserBashHookError extends Error {
 	constructor(cause: unknown) {
-		super(cause instanceof Error ? cause.message : String(cause), { cause });
+		super(errorMessage(cause), { cause });
 		this.name = "UserBashHookError";
 	}
 }

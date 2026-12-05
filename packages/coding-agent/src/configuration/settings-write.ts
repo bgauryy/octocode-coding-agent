@@ -1,6 +1,7 @@
 import { stripBom } from "@octocodeai/octocode-common/text";
 import type { Settings } from "../core/settings-schema.ts";
 import type { ConfigContext } from "./types.ts";
+import { isRecord } from "@octocodeai/octocode-contracts/guards";
 
 export type FileScope = "global" | "project";
 
@@ -13,9 +14,6 @@ export function readPath(settings: unknown, key: string): unknown {
 	}
 	return node;
 }
-
-const isObject = (value: unknown): value is Record<string, unknown> =>
-	typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** `a.b.c = 1` as `{ a: { b: { c: 1 } } }`: the form `SettingsManager.applyOverrides` takes. */
 export function nestPath(key: string, value: unknown): Partial<Settings> {
@@ -49,14 +47,14 @@ export async function updateSettingsKey(
 	// Through the manager's own storage, after the writes it queued: it reads back exactly what this wrote.
 	await ctx.settings.rewriteScope(scope, (current) => {
 		const parsed: unknown = current === undefined ? {} : JSON.parse(stripBom(current));
-		if (!isObject(parsed)) throw new Error(`The ${scope} settings file is not a JSON object.`);
+		if (!isRecord(parsed)) throw new Error(`The ${scope} settings file is not a JSON object.`);
 		const value = compute(readPath(parsed, key));
 		if (current === undefined && value === undefined) return undefined;
 		const parts = key.split(".");
 		const chain: Record<string, unknown>[] = [parsed];
 		for (const part of parts.slice(0, -1)) {
 			const next = chain[chain.length - 1][part];
-			if (isObject(next)) chain.push(next);
+			if (isRecord(next)) chain.push(next);
 			else if (value === undefined) break;
 			else {
 				const created: Record<string, unknown> = {};

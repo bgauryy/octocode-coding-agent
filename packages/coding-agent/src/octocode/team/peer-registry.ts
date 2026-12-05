@@ -51,8 +51,16 @@ function parse(file: string): Entry | undefined {
 	}
 }
 
+/** What the last `databases` call skipped, for diagnostics: entries of gone processes, and unreadable or foreign ones. */
+export interface PeerRegistrySkipped {
+	dead: number;
+	invalid: number;
+}
+
 export class PeerRegistry {
 	private readonly dir: string;
+	/** Dead-process and invalid entries the last `databases` call ignored; Octocode never deletes the package's files. */
+	skipped: PeerRegistrySkipped = { dead: 0, invalid: 0 };
 	constructor(dir: string) {
 		this.dir = dir;
 	}
@@ -63,6 +71,8 @@ export class PeerRegistry {
 	 * refresh and conservatively keeps the entry until it completes. An unreadable or unknown registry lists nothing.
 	 */
 	databases(now: number): string[] {
+		const skipped: PeerRegistrySkipped = { dead: 0, invalid: 0 };
+		this.skipped = skipped;
 		let names: string[];
 		try {
 			names = fs.readdirSync(this.dir).filter((name) => name.endsWith(".json"));
@@ -72,9 +82,13 @@ export class PeerRegistry {
 		const databases = new Set<string>();
 		for (const name of names) {
 			const entry = parse(path.join(this.dir, name));
-			if (!entry) continue;
+			if (!entry) {
+				skipped.invalid++;
+				continue;
+			}
 			if (now - entry.updatedAt <= PEER_REGISTRY_GRACE_MS || liveProcess(entry.pid, entry.started, now))
 				databases.add(entry.database);
+			else skipped.dead++;
 		}
 		return [...databases].sort();
 	}

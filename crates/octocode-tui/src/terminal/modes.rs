@@ -3,8 +3,9 @@
 //!
 //! Mouse: ?1000 (buttons) + ?1002 (drag) + ?1006 (SGR); ?1003 (any motion) is off
 //! at start and turned on only while something reacts to hover, never inside a multiplexer (`caps.any_motion`); a
-//! hover switch while a button is down waits for the release (some terminals drop the drag otherwise). `MouseModes`
-//! is that state machine. ?1007 (alternate scroll) is turned on while capture is off so the wheel still scrolls, and
+//! hover switch or a mode re-assertion while a button is down waits for the release (some terminals, xterm.js among
+//! them, drop the drag otherwise), and a re-assertion writes only the tracking mode in use. `MouseModes` is that state
+//! machine. ?1007 (alternate scroll) is turned on while capture is off so the wheel still scrolls, and
 //! turned off at exit only when this client turned it on (a terminal whose default is on keeps it). Every sequence is
 //! verified against the vt100 parser in the tests below. Source of truth:
 //! `packages/tui/src/tui-alt-screen/{constants,terminal-modes}.ts`.
@@ -133,19 +134,25 @@ pub struct EnterOptions {
     pub keyboard: Option<KeyboardEnhancementFlags>,
     /// Save the shell's title first.
     pub push_title: bool,
+    /// Regular mode: stay on the main screen and leave the mouse to the terminal (no mouse or alternate-scroll mode).
+    pub main_screen: bool,
 }
 
-/// Everything entering the alternate screen writes, in order.
+/// Everything entering writes, in order: the alternate screen first unless `main_screen`.
 pub fn enter_sequence(options: &EnterOptions) -> String {
     let mut out = String::new();
     if options.push_title {
         out.push_str(PUSH_TITLE);
     }
-    out.push_str(&ansi(EnterAlternateScreen));
+    if !options.main_screen {
+        out.push_str(&ansi(EnterAlternateScreen));
+    }
     out.push_str(&ansi(EnableBracketedPaste));
     out.push_str(&ansi(EnableFocusChange));
     out.push_str(&ansi(Autowrap(false)));
-    out.push_str(&mouse_sequence(options.mouse, options.any_motion));
+    if !options.main_screen {
+        out.push_str(&mouse_sequence(options.mouse, options.any_motion));
+    }
     if let Some(flags) = options.keyboard {
         out.push_str(&ansi(PushKeyboardEnhancementFlags(flags)));
     }
@@ -179,6 +186,8 @@ pub struct LeaveOptions {
     pub progress: bool,
     /// This client turned alternate scroll on.
     pub alternate_scroll: bool,
+    /// Regular mode: the alternate screen was never entered, so it is not left (`?1049l` would restore a saved cursor).
+    pub main_screen: bool,
 }
 
 /// What leaving writes. Popping kitty flags, turning modifyOtherKeys off, restoring the title, deleting images, clearing progress and turning
@@ -213,7 +222,9 @@ pub fn leave_sequence(options: &LeaveOptions) -> String {
     if options.title_pushed {
         out.push_str(POP_TITLE);
     }
-    out.push_str(&ansi(LeaveAlternateScreen));
+    if !options.main_screen {
+        out.push_str(&ansi(LeaveAlternateScreen));
+    }
     out.push_str(&ansi(cursor::Show));
     out
 }
@@ -231,6 +242,10 @@ pub struct MouseModes {
     button_down: bool,
     /// The hover state a switch asked for while a button was down.
     deferred: Option<bool>,
+    /// A re-assertion asked for while a button was down: the release writes the whole set.
+    reassert_deferred: bool,
+    /// Regular mode: the terminal owns the mouse; no mouse mode is ever written.
+    terminal_owned: bool,
 }
 
 impl MouseModes {
@@ -243,6 +258,18 @@ impl MouseModes {
             any_motion: false,
             button_down: false,
             deferred: None,
+            reassert_deferred: false,
+            terminal_owned: false,
+        }
+    }
+
+    /// Regular mode: capture off for good, and nothing to write on enter, re-assertion or a `/mouse` toggle.
+    pub fn terminal_owned() -> Self {
+        Self {
+            capture: false,
+            motion_allowed: false,
+            terminal_owned: true,
+            ..Self::new(false)
         }
     }
 
@@ -257,18 +284,42 @@ impl MouseModes {
 
     /// The modes as one sequence, for the first write and every re-assertion (focus in, resize, SIGCONT, recovery).
     pub fn sequence(&self) -> String {
+        if self.terminal_owned {
+            return String::new();
+        }
         mouse_sequence(self.capture, self.any_motion)
+    }
+
+    /// The mouse part of a re-assertion: nothing while a button is down (the set follows on its release), else the
+    /// tracking mode in use and SGR. xterm.js (VS Code's terminal) re-binds its listeners on every tracking-mode write,
+    /// and a mode without drag (?1000h, any reset) drops the held press's drag listener until the next press: the rest
+    /// of that drag reports nothing. ?1002h or ?1003h alone keeps it, and covers buttons in every terminal, so a
+    /// re-assertion racing a press that has not been read yet still keeps the drag.
+    pub fn reassert(&mut self) -> String {
+        if self.terminal_owned {
+            return String::new();
+        }
+        if self.button_down {
+            self.reassert_deferred = true;
+            return String::new();
+        }
+        if !self.capture {
+            return self.sequence();
+        }
+        let tracking = if self.any_motion { "1003" } else { "1002" };
+        format!("\x1b[?{tracking}h\x1b[?1006h")
     }
 
     /// Captures the mouse or gives it back; the bytes to write, or `None` when nothing changed.
     pub fn set_capture(&mut self, capture: bool) -> Option<String> {
-        if capture == self.capture {
+        if self.terminal_owned || capture == self.capture {
             return None;
         }
         self.capture = capture;
         // Hover tracking restarts from off, as in the Node UI.
         self.any_motion = false;
         self.deferred = None;
+        self.reassert_deferred = false;
         Some(self.sequence())
     }
 
@@ -295,7 +346,7 @@ impl MouseModes {
         })
     }
 
-    /// Records whether a button is held; a hover change requested meanwhile is applied on release.
+    /// Records whether a button is held; a hover change or re-assertion requested meanwhile is applied on release.
     pub fn note_button(&mut self, down: bool) -> Option<String> {
         if down == self.button_down {
             return None;
@@ -304,8 +355,17 @@ impl MouseModes {
         if down {
             return None;
         }
-        let deferred = self.deferred.take()?;
-        self.apply_hover(deferred)
+        let switch = self
+            .deferred
+            .take()
+            .and_then(|needed| self.apply_hover(needed));
+        if std::mem::take(&mut self.reassert_deferred) {
+            // The re-assertion writes only the mode in use; a hover-off switch must still clear ?1003 first.
+            let mut bytes = switch.filter(|_| !self.any_motion).unwrap_or_default();
+            bytes.push_str(&self.reassert());
+            return Some(bytes);
+        }
+        switch
     }
 }
 
@@ -330,7 +390,28 @@ mod tests {
             tmux: false,
             progress: true,
             alternate_scroll: true,
+            main_screen: false,
         }
+    }
+
+    #[test]
+    fn hover_off_survives_a_reassertion_deferred_by_a_press() {
+        let mut modes = MouseModes::new(true);
+        let mut parser = parser();
+        parser.process(modes.sequence().as_bytes());
+        parser.process(modes.set_hover(true).unwrap_or_default().as_bytes());
+        assert_eq!(
+            parser.screen().mouse_protocol_mode(),
+            vt100::MouseProtocolMode::AnyMotion
+        );
+        modes.note_button(true);
+        assert_eq!(modes.set_hover(false), None);
+        assert_eq!(modes.reassert(), "");
+        parser.process(modes.note_button(false).unwrap_or_default().as_bytes());
+        assert_eq!(
+            parser.screen().mouse_protocol_mode(),
+            vt100::MouseProtocolMode::ButtonMotion
+        );
     }
 
     #[test]
@@ -375,6 +456,7 @@ mod tests {
             any_motion: modes.hover_tracking(),
             keyboard: None,
             push_title: false,
+            main_screen: false,
         });
         assert!(!entered.contains("1003h"));
     }
@@ -420,6 +502,52 @@ mod tests {
         assert_eq!(modes.set_hover(true), None);
         assert_eq!(modes.note_button(false), None);
         assert!(modes.hover_tracking());
+    }
+
+    /// The mouse protocol modes a sequence sets or resets: any of them mid-press makes xterm.js (VS Code) drop the
+    /// press's drag listener, so the rest of the drag reports nothing.
+    fn protocol_switches(sequence: &str) -> Vec<&'static str> {
+        [
+            "\x1b[?1000h",
+            "\x1b[?1000l",
+            "\x1b[?1002h",
+            "\x1b[?1002l",
+            "\x1b[?1003h",
+            "\x1b[?1003l",
+        ]
+        .into_iter()
+        .filter(|mode| sequence.contains(mode))
+        .collect()
+    }
+
+    #[test]
+    fn reassertion_waits_for_the_button_release() {
+        let mut modes = MouseModes::new(true);
+        // No button: at once, without passing through a mode that has no drag.
+        let mut parser = parser();
+        parser.process(modes.reassert().as_bytes());
+        assert_eq!(
+            parser.screen().mouse_protocol_mode(),
+            vt100::MouseProtocolMode::ButtonMotion
+        );
+        assert_eq!(
+            parser.screen().mouse_protocol_encoding(),
+            vt100::MouseProtocolEncoding::Sgr
+        );
+        assert_eq!(protocol_switches(&modes.reassert()), ["\x1b[?1002h"]);
+        assert_eq!(modes.note_button(true), None);
+        assert!(protocol_switches(&modes.reassert()).is_empty());
+        assert_eq!(modes.set_hover(true), None);
+        assert!(protocol_switches(&modes.reassert()).is_empty());
+        // The release writes the whole set once, with the hover state asked for meanwhile.
+        let released = modes.note_button(false).unwrap_or_default();
+        assert_eq!(protocol_switches(&released), ["\x1b[?1003h"]);
+        assert_eq!(modes.note_button(false), None);
+        parser.process(released.as_bytes());
+        assert_eq!(
+            parser.screen().mouse_protocol_mode(),
+            vt100::MouseProtocolMode::AnyMotion
+        );
     }
 
     #[test]
@@ -470,12 +598,52 @@ mod tests {
     }
 
     #[test]
+    fn regular_mode_stays_on_the_main_screen_and_leaves_the_cursor_where_it_was() {
+        let mut parser = parser();
+        parser.process(b"$ octocode\r\n");
+        let modes = MouseModes::terminal_owned();
+        assert_eq!(modes.sequence(), "");
+        let entered = enter_sequence(&EnterOptions {
+            mouse: modes.capture(),
+            any_motion: modes.hover_tracking(),
+            keyboard: None,
+            push_title: true,
+            main_screen: true,
+        });
+        parser.process(entered.as_bytes());
+        assert!(!parser.screen().alternate_screen());
+        assert_eq!(
+            parser.screen().mouse_protocol_mode(),
+            vt100::MouseProtocolMode::None
+        );
+        parser.process(b"transcript\r\n");
+        let left = leave_sequence(&LeaveOptions {
+            title_pushed: true,
+            main_screen: true,
+            ..LeaveOptions::default()
+        });
+        assert!(!left.contains("1049"), "no alternate screen to leave");
+        parser.process(left.as_bytes());
+        assert_eq!(parser.screen().cursor_position(), (2, 0));
+        assert!(
+            parser
+                .screen()
+                .contents()
+                .starts_with("$ octocode\ntranscript")
+        );
+        let mut modes = MouseModes::terminal_owned();
+        assert_eq!(modes.set_capture(true), None, "/mouse writes nothing");
+        assert_eq!(modes.set_hover(true), None);
+    }
+
+    #[test]
     fn enter_then_leave_restores_the_parser_state() {
         let options = EnterOptions {
             mouse: true,
             any_motion: true,
             keyboard: Some(keyboard_flags(&Caps::default())),
             push_title: true,
+            main_screen: false,
         };
         let mut parser = parser();
         parser.process(b"shell prompt");

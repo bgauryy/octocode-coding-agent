@@ -14,7 +14,7 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 const LSTART = /^\w{3} (\w{3}) +(\d{1,2}) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/;
 
 /** The fields of an `lstart` text (`Mon Jan  2 15:04:05 2006`): year, month (0-11), day, hours, minutes, seconds. */
-export function lstartFields(lstart: string): [number, number, number, number, number, number] | undefined {
+function lstartFields(lstart: string): [number, number, number, number, number, number] | undefined {
 	const match = LSTART.exec(lstart.trim().replace(/\s+/g, " "));
 	const month = MONTHS.indexOf(match?.[1] ?? "");
 	if (!match || month < 0) return undefined;

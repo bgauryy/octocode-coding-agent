@@ -519,7 +519,15 @@ describe("backlog tool", () => {
 		// A child declares only get, note and step: it never declares `backlogPlan` (its coordinator files follow-ups) and
 		// its other ops are still accepted, so the store's refusal names the coordinator.
 		expect(sub.tool.parameters.properties.op.enum).toEqual(["get", "note", "step"]);
-		expect(Object.keys(sub.tool.parameters.properties)).toEqual(["op", "id", "note"]);
+		expect(Object.keys(sub.tool.parameters.properties)).toEqual([
+			"op",
+			"id",
+			"note",
+			"limit",
+			"offset",
+			"changes",
+			"version",
+		]);
 		expect(sub.plan.defaultActive).toBe(false);
 		expect(parent.plan.defaultActive).toBe(true);
 		// The description is the same for every role (it leads the cached prefix); the limits are in the refusals below.
@@ -630,7 +638,7 @@ describe("backlog tool", () => {
 
 	it("keeps strict link validation in the store behind the compact tool schema", async () => {
 		const t = setup();
-		const target = { resource: "files", repositoryKey: "repo", path: "src/a.ts" };
+		const target = "src/a.ts";
 		await t.text({ op: "add", items: [{ ...READY, title: "linked", links: [{ relation: "evidence", target }] }] });
 		await expect(
 			t.call({
@@ -639,7 +647,7 @@ describe("backlog tool", () => {
 					{
 						...READY,
 						title: "bad",
-						links: [{ relation: "evidence", target: { resource: "files" } }],
+						links: [{ relation: "evidence", resource: { resource: "reports" } }],
 					},
 				],
 			}),
@@ -669,7 +677,7 @@ describe("backlog tool", () => {
 			{ relation: "output", target: "./.octocode/x/report.md" },
 			{ relation: "related", target: "https://example.com/issues/1" },
 			{ relation: "derived_from", target: "b1" },
-			{ relation: "evidence", target: { resource: "files", path: "src/a.ts" } },
+			{ relation: "evidence", target: "src/a.ts" },
 		];
 		await t.text({
 			op: "add",

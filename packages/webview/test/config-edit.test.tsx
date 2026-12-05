@@ -4,7 +4,7 @@ import {
 	type ConfigSettingCommand,
 	type ConfigSnapshot,
 } from "@octocodeai/octocode-contracts/config";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { ConfigView } from "../src/app/config/ConfigView.tsx";
@@ -40,8 +40,34 @@ describe("ConfigView settings editing", () => {
 		await userEvent.selectOptions(form.getByLabelText("File for defaultModel"), "global");
 		await userEvent.type(form.getByLabelText("Value for defaultModel"), "model");
 		await userEvent.click(form.getByRole("button", { name: "Save" }));
+		expect(save).toHaveBeenCalledWith({
+			key: "modelDefault",
+			scope: "global",
+			repoId: "r1",
+			value: { provider: "openai", model: "model" },
+		});
 		expect(await form.findByRole("status")).toHaveTextContent("Workspace defaults still take precedence here.");
 	});
+	it("discards a pending save and the previous workspace's controls when the repository changes", async () => {
+		const alpha = { ...base, workspace: { repo: "Alpha", trusted: true } };
+		const beta = { ...base, workspace: { repo: "Beta", trusted: false }, writable: false };
+		const next = Promise.withResolvers<ConfigSnapshot>();
+		const pending = Promise.withResolvers<ConfigSnapshot>();
+		const load = (repoId?: string) => (repoId === "a" ? Promise.resolve(alpha) : next.promise);
+		const save = () => pending.promise;
+		const view = render(<ConfigView repoId="a" load={load} save={save} />);
+		const form = within(await screen.findByRole("form", { name: "Change startup model" }));
+		fireEvent.click(form.getByRole("button", { name: "Clear" }));
+		view.rerender(<ConfigView repoId="b" load={load} save={save} />);
+		expect(screen.getByLabelText("Loading settings")).toBeInTheDocument();
+		expect(screen.queryByText("Alpha")).toBeNull();
+		expect(screen.queryByRole("form")).toBeNull();
+		await act(async () => next.resolve(beta));
+		await act(async () => pending.resolve(alpha));
+		expect(screen.getByText("Beta")).toBeInTheDocument();
+		expect(screen.queryByRole("form")).toBeNull();
+	});
+
 	it("tells where hosts and custom providers are defined", async () => {
 		const snapshot = { ...base, modelsPath: "/home/u/.octocode/agent/models.json" };
 		render(<ConfigView load={async () => snapshot} save={vi.fn()} />);
@@ -142,7 +168,7 @@ describe("ConfigView settings editing", () => {
 
 		// The page's workspace (the switcher's choice) names the repository; there is no chooser.
 		render(<ConfigView load={load} save={save} repoId="r1" />);
-		await waitFor(() => expect(load).toHaveBeenLastCalledWith("r1"));
+		await waitFor(() => expect(load).toHaveBeenLastCalledWith("r1", expect.any(AbortSignal)));
 		expect(screen.queryByRole("combobox", { name: "Workspace" })).toBeNull();
 		await screen.findByText("Not trusted");
 		expect(editor("defaultModel").getByRole("option", { name: /needs a trusted workspace/ })).toBeDisabled();

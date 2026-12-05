@@ -14,14 +14,14 @@
  * it the same way again, whatever this folder called since; else the record decides. It then holds for the session: the
  * declaration is part of the cached prefix.
  *
- * A deferred tool the model loads in the session (`mcp` tools with `server: "native"`, a refused call, or its first
+ * A deferred tool the model loads in the session (`mcp` tools without `server`, a refused call, or its first
  * call) is declared in full after the cache, where the model's transport adds a definition in place
  * (`redeclaresInPlace`): the same second layer MCP tools have, once per session. Elsewhere the schema stays a tool result.
  *
  * On demand: an unpinned tool of `NATIVE_ON_DEMAND_TOOLS` that a new session would declare deferred is instead left
  * undeclared (registered inactive with `onDemand`) where the model's transport adds a declaration after the cached
  * prefix (tool loading mode `changes` or `additions`) and the agent has the `mcp` tool. `<tools>` still lists it; its
- * first call, or the `mcp` tool reading it (`server: "native"`), activates it and the next request declares it. A
+ * first call, or the `mcp` tool reading it (without `server`), activates it and the next request declares it. A
  * resumed session keeps what its transcript declared; a switch to a model without in-place additions declares every
  * unloaded one deferred (`reconsiderNativeOnDemand`).
  */

@@ -86,11 +86,12 @@ export function unlockPaths(host: ReservationHost, paths?: string[]): number {
 function checkReservation(
 	host: ReservationHost,
 	file: string,
+	kind: LeaseKind = "file",
 ): { lease?: Lease; peer?: PeerLease; lapsed?: string; error?: string } {
 	try {
 		const db = host.existing();
 		if (db) {
-			const lease = db.conflict(file, host.me()?.id ?? host.chosenId() ?? USER_SENDER);
+			const lease = db.conflict(file, host.me()?.id ?? host.chosenId() ?? USER_SENDER, kind);
 			if (lease) return { lease };
 			const lapsed = lapsedCover(host, db, file);
 			if (lapsed) return { lapsed };
@@ -99,7 +100,7 @@ function checkReservation(
 		if (host.collaborating()) return { error: dbFailure(error) };
 	}
 	// Agents outside this team (Claude, Codex, Octocode sessions that use agents-communication) reserve paths in their own database.
-	const peer = host.peerLeases().conflict(file);
+	const peer = host.peerLeases().conflict(file, kind);
 	return peer ? { peer } : {};
 }
 
@@ -113,16 +114,18 @@ function lapsedCover(host: ReservationHost, db: TeamStore, file: string): string
 /**
  * Why the file may not be changed (another agent's reservation, in this team or in agents-communication; our lapsed one;
  * or an unreadable team database), or undefined. Without a file (a change whose paths cannot be named, such as a
- * PowerShell command), the first live reservation another agent holds anywhere.
+ * PowerShell command), the first live reservation another agent holds anywhere. With kind `tree`, a reservation of
+ * anything inside `absolute` counts too (a folder a command changes as a whole).
  */
 export function reservationText(
 	host: ReservationHost,
 	absolute: string | undefined,
 	display: string,
+	kind: LeaseKind = "file",
 ): string | undefined {
 	return absolute === undefined
 		? anyReservationText(host)
-		: describeReservation(checkReservation(host, absolute), display);
+		: describeReservation(checkReservation(host, absolute, kind), display);
 }
 
 /**

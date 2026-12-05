@@ -32,56 +32,13 @@ const CORE_FIELDS: Readonly<Record<string, readonly string[]>> = {
 	sendMessage: ["to", "message", "replyTo", "replyRequired", "item", "delivery", "reason"],
 };
 
-/**
- * What an `agent` call's old fields became, so a refused call names what to send instead: a field it was renamed to, or
- * (`drop:`) why it has no replacement and what to do.
- */
-const RETIRED_FIELDS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
-	agent: {
-		type: "drop: `agent` starts a task; for messages or reservations call the `sendMessage` or `coordinate` tool",
-		context: "fork",
-		workingCopy: 'isolate: "copy"',
-		mcp: "servers",
-		headless: "drop: the browser profile sets it; pick that profile",
-	},
-	coordinate: {
-		type: "drop: the tool itself is the type",
-		subagent: "id",
-		joinGoal: "goal",
-		withinMinutes: "since",
-	},
-	sendMessage: {
-		type: "drop: the tool itself is the type",
-		wake: "delivery",
-		interrupt: "delivery: interrupt",
-		messages: "a `to` list",
-	},
-};
-
 /** Added to the task description only while a runnable CLI is installed (the task schema then declares `runner`). */
 const RUNNER_LINE =
 	" With runner: vendor CLI (see models); supported routes share inbox (no native wake); resume continues CLI session.";
 
-const refusedFields = (tool: string, failure: { properties: string[]; arguments?: unknown }): string | undefined => {
-	const retired = RETIRED_FIELDS[tool] ?? {};
-	const sent = isRecord(failure.arguments) ? Object.keys(failure.arguments) : [];
-	const lines = sent
-		.filter((field) => field in retired)
-		.map((field) =>
-			retired[field].startsWith("drop: ")
-				? `\`${field}\` was removed; drop it: ${retired[field].slice(6)}.`
-				: `\`${field}\` is now ${retired[field]}.`,
-		);
-	// A boolean `isolate` was the earlier shape of the field that now names the kind of worktree.
-	if (tool === "agent" && isRecord(failure.arguments) && typeof failure.arguments.isolate === "boolean")
-		lines.push('`isolate: true` is now `isolate: "worktree"` (or "copy" to start from your working tree).');
-	return lines.length > 0 ? lines.join(" ") : undefined;
-};
-
 /**
  * The tools of the agent family: `agent` (a task), `coordinate` and `sendMessage`. Each domain
- * registers through `register`, which declares the tool's common fields and validates against all of its fields, strictly:
- * a field of an earlier call shape is refused with the field that replaced it.
+ * registers through `register`, which declares common fields and validates against the complete current contract.
  */
 export function agentSurface(api: FeatureSetup) {
 	const registered = new Set<string>();
@@ -126,9 +83,7 @@ function surfaceOf(tool: ToolDefinition): ToolDefinition {
 			? { ...declared.validationParameters, anyOf: [{ required: ["task"] }, { required: [TASKS_FIELD] }] }
 			: declared.validationParameters,
 		validationHint: (failure: Parameters<NonNullable<ToolDefinition["validationHint"]>>[0]) =>
-			[refusedFields(tool.name, failure), declared.hint(failure), tool.validationHint?.(failure)]
-				.filter(Boolean)
-				.join("\n\n") || undefined,
+			[declared.hint(failure), tool.validationHint?.(failure)].filter(Boolean).join("\n\n") || undefined,
 	};
 	if (tool.name === "agent") {
 		return {

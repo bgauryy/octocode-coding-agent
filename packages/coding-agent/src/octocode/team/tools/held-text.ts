@@ -89,6 +89,13 @@ function blank(body: string, keepSubstitutions: boolean): string {
 
 /** Whether `command` runs a package script, `make`, a shell script file or a program path (`OPAQUE_RUNNER_PATTERN`) outside quoted data. */
 export const opaqueRunner = (command: string): boolean => OPAQUE_RUNNER_PATTERN.test(blankData(command));
+
+/** A formatter run (`yarn oxfmt`, `npx prettier`, `node_modules/.bin/oxfmt`): it rewrites the files it is given, which no write parse names. */
+const FORMATTER_PATTERN =
+	/(?:^|[;&|(]\s*)(?:(?:[A-Za-z_]\w*=\S*|env|time|nohup|command|exec)\s+)*(?:(?:yarn|npx|pnpm|bun)\s+(?:exec\s+)?)?(?:\S*\/)?(?:oxfmt|prettier)\b/;
+
+/** Whether `command` runs a formatter (`FORMATTER_PATTERN`) outside quoted data. */
+export const formatterRun = (command: string): boolean => FORMATTER_PATTERN.test(blankData(command));
 /** The question asked before an opaque runner starts while another agent holds a reservation (`held` names the holder and path). */
 const OPAQUE_RUNNER_ASK = (held: string): string =>
 	`This command runs a script or program whose writes cannot be checked against reservations, and another agent holds one: it may change a reserved file. ${held}`;

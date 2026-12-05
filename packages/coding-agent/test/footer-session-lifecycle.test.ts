@@ -4,12 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const { callbacks, lookup, resolveBranch } = vi.hoisted(() => ({
+const { callbacks, lookup } = vi.hoisted(() => ({
 	callbacks: new Map<string, WatchListener<string>>(),
 	lookup: vi.fn(),
-	resolveBranch: vi.fn(() => ({ status: 0, stdout: "old-main\n", stderr: "" })),
 }));
-vi.mock("child_process", () => ({ execFile: lookup, spawnSync: resolveBranch }));
+vi.mock("child_process", () => ({ execFile: lookup }));
 vi.mock("../src/utils/fs-watch.ts", () => ({
 	FS_WATCH_RETRY_DELAY_MS: 5000,
 	closeWatcher: (watcher: FSWatcher | null) => watcher?.close(),
@@ -46,9 +45,9 @@ it("ignores an old repository's async branch result after changing directories",
 	const previous = repo("old", ".invalid");
 	const next = repo("new", "new-main");
 	provider = new FooterDataProvider(previous);
-	expect(provider.getGitBranch()).toBe("old-main");
-	callbacks.get(join(previous, ".git", "reftable"))!("change", "tables.list");
-	await vi.advanceTimersByTimeAsync(500);
+	// The first read never waits for git: no branch yet, and the lookup runs off the render path.
+	expect(provider.getGitBranch()).toBeNull();
+	await vi.advanceTimersByTimeAsync(0);
 	expect(lookup).toHaveBeenCalledOnce();
 	const complete = lookup.mock.calls[0][3] as (error: Error | null, stdout: string) => void;
 	provider.setCwd(next);
@@ -65,8 +64,8 @@ it("does not cache an old async branch result before the new repository is first
 	const previous = repo("old", ".invalid");
 	const next = repo("new", "new-main");
 	provider = new FooterDataProvider(previous);
-	callbacks.get(join(previous, ".git", "reftable"))!("change", "tables.list");
-	await vi.advanceTimersByTimeAsync(500);
+	provider.getGitBranch();
+	await vi.advanceTimersByTimeAsync(0);
 	const complete = lookup.mock.calls[0][3] as (error: Error | null, stdout: string) => void;
 	provider.setCwd(next);
 	complete(null, "stale-branch\n");

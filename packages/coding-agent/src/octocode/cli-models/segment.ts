@@ -4,6 +4,7 @@ import type {
 	Model,
 	StopReason,
 	TextContent,
+	ThinkingContent,
 	ToolCall,
 	Usage,
 } from "@octocodeai/octocode-ai";
@@ -18,6 +19,7 @@ export class Segment {
 	readonly message: AssistantMessage;
 	private readonly stream: AssistantMessageEventStream;
 	private text?: { index: number; block: TextContent };
+	private thinking?: { index: number; block: ThinkingContent };
 	private ended = false;
 
 	constructor(stream: AssistantMessageEventStream, model: Model<string>) {
@@ -39,8 +41,22 @@ export class Segment {
 		return this.ended;
 	}
 
+	/** A thought of the runner: an unsigned thinking block, which no provider replays. */
+	thought(text: string): void {
+		if (this.ended || !text) return;
+		this.closeText();
+		if (!this.thinking) {
+			const block: ThinkingContent = { type: "thinking", thinking: "" };
+			this.thinking = { index: this.message.content.push(block) - 1, block };
+			this.stream.push({ type: "thinking_start", contentIndex: this.thinking.index, partial: this.message });
+		}
+		this.thinking.block.thinking += text;
+		this.stream.push({ type: "thinking_delta", contentIndex: this.thinking.index, delta: text, partial: this.message });
+	}
+
 	delta(text: string): void {
 		if (this.ended || !text) return;
+		this.closeThinking();
 		if (!this.text) {
 			const block: TextContent = { type: "text", text: "" };
 			this.text = { index: this.message.content.push(block) - 1, block };
@@ -53,6 +69,7 @@ export class Segment {
 	toolCall(call: ToolCall): void {
 		if (this.ended) return;
 		this.closeText();
+		this.closeThinking();
 		const index = this.message.content.push({ ...call, arguments: {} }) - 1;
 		this.stream.push({ type: "toolcall_start", contentIndex: index, partial: this.message });
 		this.message.content[index] = call;
@@ -62,6 +79,7 @@ export class Segment {
 	done(reason: Extract<StopReason, "stop" | "toolUse">, usage: Usage, responseId: string, raw?: string): void {
 		if (this.ended) return;
 		this.closeText();
+		this.closeThinking();
 		Object.assign(this.message, { usage, stopReason: reason, responseId, ...(raw ? { rawStopReason: raw } : {}) });
 		this.finish({ type: "done", reason, message: this.message });
 	}
@@ -70,8 +88,20 @@ export class Segment {
 	fail(reason: "aborted" | "error", errorMessage: string, responseId?: string): void {
 		if (this.ended) return;
 		this.closeText();
+		this.closeThinking();
 		Object.assign(this.message, { stopReason: reason, errorMessage, ...(responseId ? { responseId } : {}) });
 		this.finish({ type: "error", reason, error: this.message });
+	}
+
+	private closeThinking(): void {
+		if (!this.thinking) return;
+		this.stream.push({
+			type: "thinking_end",
+			contentIndex: this.thinking.index,
+			content: this.thinking.block.thinking,
+			partial: this.message,
+		});
+		this.thinking = undefined;
 	}
 
 	private closeText(): void {

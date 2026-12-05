@@ -15,16 +15,10 @@ import { agentDbWriter, sharedAgentDb, sharedAgentDbWriter } from "../../storage
 export type { MemoryFilter, ScopeFilter };
 import { storedText } from "@octocodeai/octocode-common/sanitize";
 import { DAY_MS } from "../shared/util.ts";
-import { jaccard, memoryLabel, normalizeTitle, terms } from "./query.ts";
+import { memoryLabel, normalizeTitle } from "./query.ts";
+import { clearedByUser, DUPLICATE_CANDIDATES, identityTerms, isDuplicate, pickKeywords } from "./store-duplicates.ts";
 import { checkRevision, MemoryError, noMemory } from "./errors.ts";
-import {
-	CANDIDATE_TAG,
-	isCandidate,
-	isRetired,
-	RETIRED_TAG,
-	retiredNote,
-	RETIRED_NOTE,
-} from "./file/candidate-tags.ts";
+import { CANDIDATE_TAG, isRetired, RETIRED_TAG, retiredNote, RETIRED_NOTE } from "./file/candidate-tags.ts";
 import { extractTextFileAnchors, mergeAnchors } from "./anchors.ts";
 import { type Memory, type MemoryHit, type MemoryInput, refuseMemorySecrets, toMemory } from "./record.ts";
 import { canonicalSources, readableSources } from "./sources.ts";
@@ -39,13 +33,6 @@ export {
 	MEMORY_KINDS,
 	refuseMemorySecrets,
 } from "./record.ts";
-
-/** Token overlap (title + keywords + body) at which a new memory counts as a duplicate of an existing one. */
-const DUPLICATE_JACCARD = 0.6;
-/** Full-text matches checked per query when looking for a duplicate. */
-const DUPLICATE_CANDIDATES = 25;
-/** The words a duplicate is judged on: every word but stopwords, so `phase 1` and `phase 2` stay apart. */
-const identityTerms = (text: string): string[] => terms(text, Number.POSITIVE_INFINITY, 1);
 
 /**
  * Memories of one repository (`repoKey`) plus the global ones, in the shared agent DB. Every method is one statement or
@@ -206,7 +193,7 @@ export class MemoryStore {
 		if (!title) throw new MemoryError("A new memory needs a title.");
 		const body = storedText(input.body);
 		const scope = input.scope ?? (this.workspaceId ? "workspace" : "project");
-		const keywords = storedText(input.keywords);
+		const keywords = this.withKeywords(storedText(input.keywords), title, body, clearedByUser(input));
 		const duplicate = this.duplicateOf(`${title} ${keywords} ${body}`, title);
 		if (duplicate)
 			throw new MemoryError(
@@ -240,7 +227,12 @@ export class MemoryStore {
 		if (!title) throw new MemoryError("A memory needs a title.");
 		const scope = input.scope ?? current.scope;
 		const body = input.body === undefined ? current.body : storedText(input.body);
-		const keywords = input.keywords === undefined ? current.keywords : storedText(input.keywords);
+		const keywords = this.withKeywords(
+			input.keywords === undefined ? current.keywords : storedText(input.keywords),
+			title,
+			body,
+			clearedByUser(input),
+		);
 		// A retitle, a rewrite or a move to another scope is an insert as far as duplicates go: refuse it when it repeats
 		// another memory. A change that leaves them alone (pinning, a kind) never meets old near-duplicates.
 		if (scope !== current.scope || title !== current.title || body !== current.body || keywords !== current.keywords) {
@@ -276,13 +268,17 @@ export class MemoryStore {
 			...this.search(text, "all", DUPLICATE_CANDIDATES),
 			...this.search(title, "all", DUPLICATE_CANDIDATES),
 		];
-		return matches.find(
-			(memory) =>
-				memory.id !== exceptId &&
-				!isCandidate(memory) &&
-				((normalized !== "" && normalizeTitle(memory.title) === normalized) ||
-					jaccard(words, identityTerms(`${memory.title} ${memory.keywords} ${memory.body}`)) >= DUPLICATE_JACCARD),
-		);
+		return matches.find((memory) => memory.id !== exceptId && isDuplicate(memory, normalized, words));
+	}
+
+	/**
+	 * `keywords` as the writer gave them, or, when it gave none, the `MAX_KEYWORDS` words of the note that fewest notes
+	 * contain (ties keep the order of the text, title first), so a match never rests on the title alone. A note whose
+	 * words are all common gets none. `keep`: the user chose no keywords, which stays.
+	 */
+	private withKeywords(keywords: string, title: string, body: string, keep = false): string {
+		if (keep || keywords.trim() !== "") return keywords;
+		return pickKeywords(title, body, (words) => this.documentFrequencies(words));
 	}
 
 	/** One transaction: a throw undoes every change in `fn`. */
@@ -350,7 +346,7 @@ export class MemoryStore {
 			kind: input.kind ?? "fact",
 			title: storedText(input.title),
 			body: storedText(input.body),
-			keywords: storedText(input.keywords),
+			keywords: this.withKeywords(storedText(input.keywords), storedText(input.title), storedText(input.body)),
 			pinned: false,
 			author: input.author,
 			sourceSession: null,
@@ -369,10 +365,16 @@ export class MemoryStore {
 		});
 	}
 
-	/** Records that `ids` were handed to the model through the database writer; resolves after commit. */
-	async markUsed(ids: readonly number[], now = Date.now()): Promise<void> {
+	/** Records that `ids` were handed to the model through the database writer (`read`: it asked for the whole note); resolves after commit. */
+	async markUsed(ids: readonly number[], now = Date.now(), read = false): Promise<void> {
 		if (ids.length === 0) return;
-		await this.writer().post({ kind: "memory-used", context: this.context, ids: [...ids], now });
+		await this.writer().post({
+			kind: "memory-used",
+			context: this.context,
+			ids: [...ids],
+			now,
+			...(read ? { read } : {}),
+		});
 	}
 }
 

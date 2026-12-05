@@ -10,14 +10,17 @@ import type {
 	GoogleThinkingDecision,
 	GoogleThinkingFacts,
 } from "../../src/api/ai-sdk/google-plan-types.ts";
-import { getBuiltinModel, getBuiltinModels } from "../../src/providers/all.ts";
+import { pinnedCatalog } from "./pinned-catalog.ts";
 import type { Model, ThinkingBudgets, ThinkingLevel } from "../../src/types.ts";
 import type { PlanCase } from "./anthropic-plan-cases.ts";
 
 type GoogleModel = Model<"google-generative-ai" | "google-vertex">;
 
-const flash = getBuiltinModel("google", "gemini-3.8-flash") as GoogleModel;
-const budgetFlash = getBuiltinModel("google", "gemini-2.5-flash") as GoogleModel;
+const pinned = pinnedCatalog("google-plan-catalog.json", (all) =>
+	all.filter((m) => m.provider === "google" || m.provider === "google-vertex"),
+);
+const flash = pinned.model("google", "gemini-3.8-flash") as GoogleModel;
+const budgetFlash = pinned.model("google", "gemini-2.5-flash") as GoogleModel;
 const withMap = (base: GoogleModel, thinkingLevelMap: Record<string, string | null> | undefined): GoogleModel => ({
 	...base,
 	thinkingLevelMap: thinkingLevelMap,
@@ -25,9 +28,7 @@ const withMap = (base: GoogleModel, thinkingLevelMap: Record<string, string | nu
 
 /** Every Google and Vertex model of the catalog, and synthetic ones for the mappings the catalog has none of. */
 export function googleModels(): [string, GoogleModel][] {
-	const catalog = (["google", "google-vertex"] as const).flatMap((provider) =>
-		(getBuiltinModels(provider) as GoogleModel[]).map((m): [string, GoogleModel] => [`${provider}/${m.id}`, m]),
-	);
+	const catalog = (pinned.models() as GoogleModel[]).map((m): [string, GoogleModel] => [`${m.provider}/${m.id}`, m]);
 	return [
 		...catalog,
 		["synthetic not reasoning", { ...flash, reasoning: false }],

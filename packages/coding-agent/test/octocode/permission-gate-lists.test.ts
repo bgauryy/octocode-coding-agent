@@ -10,7 +10,7 @@ interface GateLists {
 	gitState: Record<"optionArgs" | "stashReads" | "treeChanges" | "historyChanges" | "branchCreate", string[]>;
 	planMode: {
 		reads: string[];
-		backlogReads: Record<string, string[]>;
+		readOps: Record<string, string[]>;
 		mcpManage: { tool: string; reads: string[] };
 	};
 }
@@ -21,13 +21,18 @@ const lists = JSON.parse(
 
 describe("gate-lists.json", () => {
 	it("holds every list the git-state and plan-mode decisions read, sorted and without duplicates", () => {
-		const all = [...Object.values(lists.gitState), lists.planMode.reads, lists.planMode.mcpManage.reads];
+		const all = [
+			...Object.values(lists.gitState),
+			lists.planMode.reads,
+			lists.planMode.mcpManage.reads,
+			...Object.values(lists.planMode.readOps),
+		];
 		for (const list of all) {
 			expect(list.length).toBeGreaterThan(0);
 			expect(new Set(list).size).toBe(list.length);
 			expect(list).toEqual([...list].sort());
 		}
-		expect(Object.keys(lists.planMode.backlogReads).length).toBeGreaterThan(0);
+		expect(Object.keys(lists.planMode.readOps).length).toBeGreaterThan(0);
 	});
 
 	it("names the MCP feature's own tool as the product registers it", () => {

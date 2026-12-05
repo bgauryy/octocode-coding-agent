@@ -11,7 +11,7 @@ import { OSC133_ZONE_PREFIX } from "./terminal/sequences.ts";
 import type { Component } from "./tui/component.ts";
 import { compositeTuiLine } from "./tui/composite.ts";
 import { CURSOR_MARKER } from "./tui/cursor.ts";
-import { visibleWidth } from "./utils/width.ts";
+import { visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 
 function measureHeight(context: LayoutContext, component: Component, width: number): number {
 	return renderCached(context, component, width).length;

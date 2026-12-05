@@ -12,7 +12,7 @@ import { headlessAvailable, runnerRoute } from "../external/runner-headless.ts";
 import { isRunnerActive, setRunnerEnabled } from "../external/runner-selection.ts";
 import { checkRunners, isConnected, listRunners, type RunnerState } from "../external/runner-status.ts";
 import { runnerSpec, type RunnerSpec } from "../external/runners.ts";
-import { ConfigWriteError } from "./config-write.ts";
+import { auditedWrite, ConfigWriteError } from "./config-write.ts";
 
 export interface RunnerConfigOptions {
 	agentDir: string;
@@ -139,21 +139,6 @@ export async function actRunners(command: RunnerCommand, options: RunnerActOptio
 		...(command.action === "check" ? {} : { afterKind: command.enabled ? "on" : "off" }),
 		outcome: "failed",
 	};
-	try {
-		const message = await apply(command, options);
-		entry.outcome = "ok";
-		return listOf(listRunners(options.env ?? process.env, options.agentDir), options.agentDir, message);
-	} catch (error) {
-		if (error instanceof ConfigWriteError) {
-			entry.outcome = error.status >= 500 ? "failed" : "refused";
-			entry.errorCode = error.code;
-		} else entry.errorCode = "write";
-		throw error;
-	} finally {
-		try {
-			options.audit?.(entry);
-		} catch {
-			// The audit is best effort: a missing database must not hide a change that was made.
-		}
-	}
+	const message = await auditedWrite(entry, options.audit, () => apply(command, options));
+	return listOf(listRunners(options.env ?? process.env, options.agentDir), options.agentDir, message);
 }

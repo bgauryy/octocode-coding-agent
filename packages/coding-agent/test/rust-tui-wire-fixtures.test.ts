@@ -185,14 +185,28 @@ const EVENT_SAMPLES: ApplicationEvent[] = [
 		outcome: { status: "truncated", errorMessage: "The reply was cut off twice", warning: "Held message not saved" },
 	},
 	{ type: "queue.changed", steering: ["fix the test"], followUp: ["then run lint"] },
-	{ type: "session.status", status: "retrying", detail: "attempt 2 of 3", until: NOW + 4000 },
+	{
+		type: "session.status",
+		status: "retrying",
+		detail: "attempt 2 of 3",
+		until: NOW + 4000,
+		retry: { kind: "attempt", attempt: 2, max: 3, label: "Retrying (2/3)" },
+	},
 	{
 		type: "session.awaiting",
 		awaiting: { kind: "approval", id: "d1", title: "Run bash?", options: ["Allow", "Deny"] },
 	},
 	{ type: "session.awaiting" },
-	{ type: "session.phase", phase: { state: "blocked", title: "Run bash?" }, jobStartedAt: NOW },
-	{ type: "session.phase", phase: { state: "working", activity: "Reading files" }, jobStartedAt: NOW },
+	{
+		type: "session.phase",
+		phase: { state: "blocked", title: "Run bash?", words: "Waiting for you: Run bash?" },
+		jobStartedAt: NOW,
+	},
+	{
+		type: "session.phase",
+		phase: { state: "working", activity: "Reading files", words: "Reading files" },
+		jobStartedAt: NOW,
+	},
 	{
 		type: "session.phase",
 		phase: {
@@ -202,12 +216,26 @@ const EVENT_SAMPLES: ApplicationEvent[] = [
 			bash: 1,
 			external: 0,
 			names: { agents: ["scout"], bash: ["npm test"] },
+			words: "Waiting on 2 agents (scout) · 1 bash (npm test)",
 		},
 	},
-	{ type: "session.phase", phase: { state: "resuming", label: "after the retry" } },
-	{ type: "session.phase", phase: { state: "scheduled", timers: 1, id: "t1", dueAt: NOW + 60000, label: "check CI" } },
-	{ type: "session.phase", phase: { state: "stopped", open: ["B12"] } },
-	{ type: "session.phase", phase: { state: "failed", error: "The provider refused the key", open: [] } },
+	{ type: "session.phase", phase: { state: "resuming", label: "after the retry", words: "Resuming: after the retry" } },
+	{
+		type: "session.phase",
+		phase: {
+			state: "scheduled",
+			timers: 1,
+			id: "t1",
+			dueAt: NOW + 60000,
+			label: "check CI",
+			words: "Waiting for check CI · timer t1",
+		},
+	},
+	{ type: "session.phase", phase: { state: "stopped", open: ["B12"], words: "Stopped · B12 still open" } },
+	{
+		type: "session.phase",
+		phase: { state: "failed", error: "The provider refused the key", open: [], words: "The provider refused the key" },
+	},
 	{ type: "session.phase", phase: { state: "done" } },
 	{ type: "session.phase", phase: { state: "idle" } },
 	{ type: "command.receipt", receipt: { id: "c1", status: "failed", message: "No run to stop" } },
@@ -657,14 +685,24 @@ function hostFrames(application: { history: unknown; asset: unknown; payload: un
 				reported: ["agent-1"],
 				live: [{ id: "agent-2", parentId: "session-1", cost: 0.3, unpriced: false, billing: "metered" }],
 				quota: { label: "5h", usedFraction: 0.92, resetsAt: NOW + 3600000 },
-				running: true,
-				activity: { tone: "working", state: "running", label: "Working" },
-				activitySince: NOW - 4000,
 				compactions: 1,
-				cwd: "/Users/me/work/app",
-				home: "/Users/me",
-				sessionName: "fix login",
-				chip: { icon: "⏵⏵", mode: "full", counters: "12 actions · 2 ⚠", key: "shift+tab" },
+				chip: {
+					icon: "⏵⏵",
+					mode: "full",
+					counters: "12 actions · 2 ⚠",
+					key: "shift+tab",
+					short: "⏵⏵ full",
+					tone: "warning",
+				},
+				contextAlarmAt: 66.4,
+				cachedPercent: 67,
+				sigma: [
+					{ text: "Σ", tone: "text" },
+					{ text: " ", tone: "text" },
+					{ text: "≈$1.54", tone: "text" },
+					{ text: " · ", tone: "dim" },
+					{ text: "~$2.10 plan", tone: "muted" },
+				],
 			},
 		},
 		{
@@ -674,7 +712,6 @@ function hostFrames(application: { history: unknown; asset: unknown; payload: un
 			state: {
 				usage: { input: 0, cacheRead: 0, output: 0, cost: 0, unpriced: true },
 				context: { percent: null, window: 128000 },
-				cwd: "/w",
 			},
 		},
 		{
@@ -756,6 +793,7 @@ function hostFrames(application: { history: unknown; asset: unknown; payload: un
 			compacting: true,
 		},
 		{ type: "host.queue", items: [], compacting: false },
+		{ type: "host.tick" },
 		// A report that grows in place: the second frame replaces the first block.
 		{ type: "report", id: "btw-1", title: "Side question", markdown: "**Question:** why\n\nThe" },
 		{
@@ -964,6 +1002,77 @@ function hostFrames(application: { history: unknown; asset: unknown; payload: un
 	return frames;
 }
 
+/**
+ * A failed reply, an auto-retry that sets it aside by a context edit, then a reset: the frames a live client reads
+ * (the last line is the snapshot a resumed client reads). The edit's session activity carries the retry for a client that
+ * was not watching.
+ */
+async function retryFrames(cancelled = false): Promise<ApplicationFrame[]> {
+	let listener: ((event: AgentSessionEvent) => void) | undefined;
+	const user = { role: "user", content: "Read src/a.ts", timestamp: NOW };
+	const failed = {
+		role: "assistant",
+		content: [{ type: "text", text: "Reading" }],
+		stopReason: "error",
+		errorMessage: "502 bad gateway",
+		timestamp: NOW + 500,
+	};
+	const stamp = (ms: number) => new Date(NOW + ms).toISOString();
+	const session = {
+		sessionId: "session-1",
+		messages: [user, failed] as object[],
+		branch: [
+			{ id: "e1", type: "message", message: user, timestamp: stamp(0) },
+			{ id: "e2", type: "message", message: failed, timestamp: stamp(500) },
+		] as object[],
+		isStreaming: false,
+		sessionManager: { getBranch: () => session.branch },
+		subscribe(fn: typeof listener) {
+			listener = fn;
+			return () => {
+				listener = undefined;
+			};
+		},
+		async prompt() {},
+		async abort() {},
+		clearQueue: () => ({ steering: [] as string[], followUp: [] as string[] }),
+	};
+	const emit = (event: unknown) => listener?.(event as AgentSessionEvent);
+	const service = getApplicationPort(session as unknown as AgentSession);
+	const connection = service.connect({ sessionId: "session-1" });
+	const frames: ApplicationFrame[] = [];
+	const reading = (async () => {
+		for await (const frame of connection) frames.push(frame);
+	})();
+	await new Promise((resolve) => setTimeout(resolve, 10));
+	emit({
+		type: "auto_retry_start",
+		attempt: 1,
+		maxAttempts: 3,
+		delayMs: 2000,
+		errorMessage: "502 bad gateway",
+	});
+	// `omitRecoveryAttempt`: the failed reply leaves the model context by a context edit.
+	session.branch = [
+		...session.branch,
+		{ id: "e3", type: "context_edit", targetId: "e2", replacement: null, timestamp: stamp(1000) },
+		// `retry.ts`: the retry was cancelled before it ran, so the edit's target is not retried.
+		...(cancelled
+			? [{ id: "e4", type: "custom", customType: "octocode-retry-cancelled", data: "e2", timestamp: stamp(1500) }]
+			: []),
+	];
+	session.messages = [user];
+	emit({ type: "session_context_changed" });
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	connection.close();
+	await reading;
+	const again = service.connect({ sessionId: "session-1" });
+	const resumed = (await again[Symbol.asyncIterator]().next()).value as ApplicationFrame;
+	again.close();
+	service.dispose();
+	return stableIds([...frames, resumed], UUID, "id-") as ApplicationFrame[];
+}
+
 /** Live data for the responses that read the application service. */
 async function applicationData() {
 	const faux = fauxSession();
@@ -1095,6 +1204,7 @@ const CLIENT_FRAMES: TerminalClientFrame[] = [
 	{ type: "panel.key", id: "panel-1", data: "\u001b" },
 	{ type: "panel.key", id: "panel-1", data: "\u001b[A" },
 	{ type: "panel.size", id: "panel-1", width: 100, height: 30 },
+	{ type: "terminal.size", columns: 100, rows: 30 },
 	{ type: "input.key", data: "\u001b" },
 	{ type: "editor.change", text: "!git st", cursor: 7 },
 	{ type: "editor.complete", id: "complete-1", text: "!git sta", cursor: 8 },
@@ -1158,6 +1268,38 @@ describe("rust tui wire fixtures", () => {
 		fixture("application.ndjson", ndjson(application.map(wire)));
 		fixture("ui-request.ndjson", ndjson(ui.map(wire)));
 		fixture("host.ndjson", ndjson(host.map(wire)));
+	});
+
+	it("writes the frames of an auto-retry whose context edit rebuilt the transcript", async () => {
+		vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+		const frames = await retryFrames();
+		for (const frame of frames) expectValid(ApplicationFrameSchema, frame, "retry frame");
+		const resumed = frames.at(-1);
+		expect(resumed).toMatchObject({ type: "snapshot" });
+		const snapshot = (resumed as Extract<ApplicationFrame, { type: "snapshot" }>).snapshot;
+		expect(snapshot.messages.map((message) => message.errorMessage)).toEqual([undefined, "502 bad gateway"]);
+		expect((snapshot.activities ?? []).map((activity) => [activity.kind, activity.source])).toContainEqual([
+			"context_edit",
+			"session",
+		]);
+		const live = frames.flatMap((frame) => (frame.type === "event" ? [frame.event] : []));
+		const reset = live.find((event) => event.type === "session.reset");
+		expect(reset).toBeDefined();
+		expect((reset as { messages: { errorMessage?: string }[] }).messages.at(-1)?.errorMessage).toBe("502 bad gateway");
+		fixture("retry.ndjson", ndjson(frames.map(wire)));
+	});
+
+	it("writes the frames of an auto-retry cancelled before it ran", async () => {
+		vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+		const frames = await retryFrames(true);
+		for (const frame of frames) expectValid(ApplicationFrameSchema, frame, "retry frame");
+		const resumed = frames.at(-1) as Extract<ApplicationFrame, { type: "snapshot" }>;
+		expect(resumed.type).toBe("snapshot");
+		const cancel = (resumed.snapshot.activities ?? []).find(
+			(activity) => (activity.data as { customType?: string } | undefined)?.customType === "octocode-retry-cancelled",
+		);
+		expect(cancel).toMatchObject({ source: "session", data: { targetId: "e2" } });
+		fixture("retry-cancelled.ndjson", ndjson(frames.map(wire)));
 	});
 
 	it("writes a sample of every client frame and accepts every frame the Rust types send", () => {
@@ -1224,6 +1366,7 @@ describe("rust tui wire fixtures", () => {
 			[true, custom("octocode-notice-line", { text: "Lean prompt on", kind: "lean" })],
 			[true, custom("octocode-memory-pass", { text: "Memory saved 1 note", pass: "save", trigger: "turn" })],
 			[true, custom("octocode-compaction-note", { kind: "thrash-stop", reason: "Compaction stopped: no progress" })],
+			[false, custom("octocode-compaction-note", { kind: "downshift", reason: "Context reached the threshold" })],
 			[true, custom(WAKE_TYPE, { events: [{ kind: "timer", label: "Timer fired" }] })],
 			[false, native({ type: "turn_start" })],
 			[false, native({ type: "agent_end", messages: [], willRetry: false })],

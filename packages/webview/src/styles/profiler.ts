@@ -34,11 +34,9 @@ export const PROFILER_CSS =
 .pf-panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); padding: 12px 16px; }
 .pf-error { color: var(--danger); }
 .pf-empty-block { display: grid; justify-items: center; max-width: 480px; margin: 48px auto; text-align: center; }
-.pf-skel { display: block; background: var(--surface-3); border-radius: var(--radius-sm); animation: pf-pulse 1.4s ease-in-out infinite; }
-@keyframes pf-pulse { 50% { opacity: .5; } }
+.pf-skel { display: block; background: var(--surface-3); border-radius: var(--radius-sm); }
 .pf-detail-text { margin: 4px 0 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 @media (max-width: 900px) { .pf-filter { width: 100%; } }
-@media (prefers-reduced-motion: reduce) { .pf-skel { animation: none; } }
 .pf-findings { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
 .pf-finding { display: grid; gap: 4px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
 .pf-timeline { min-width: 0; max-width: 100%; }

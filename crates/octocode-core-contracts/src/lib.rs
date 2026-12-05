@@ -12,6 +12,7 @@
 )]
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 
+pub mod change_notice;
 pub mod events;
 pub mod gate;
 pub mod host;
@@ -22,9 +23,8 @@ pub mod session;
 #[cfg(test)]
 mod tests {
     use crate::events::{AgentLoopEvent, AssistantDelta};
-    use crate::messages::{
-        AgentMessage, ModelEndpointConfig, ProviderWireApi, QueueDrainMode, TokenUsage,
-    };
+    use crate::host::ModelRef;
+    use crate::messages::{AgentMessage, ModelEndpointConfig, QueueDrainMode, TokenUsage};
     use crate::rpc::{
         CacheFacts, CacheStartConfig, LoopTexts, PoolCommand, PoolEvent, PrefixMove,
         PrefixStaggerConfig, RunCapabilityLease, StartRunRequest,
@@ -72,9 +72,8 @@ mod tests {
                 "hooks": "off", "permissionMode": "full", "permissionGrants": [],
                 "localResearchPreauthorized": true, "allowedScratchRoots": [], "allowedWriteRoots": []
             },
-            "endpoint": {
-                "api": "anthropic-messages", "url": "http://x", "model": "m", "provider": "p"
-            }
+            "endpoint": { "model": "m", "provider": "p" },
+            "hostModel": { "provider": "p", "id": "m", "api": "anthropic-messages" }
         });
         let bare: StartRunRequest = serde_json::from_value(base.clone())?;
         assert_eq!(bare.prefix_stagger, None);
@@ -104,29 +103,25 @@ mod tests {
                 "hooks": "off", "permissionMode": "full", "permissionGrants": [],
                 "localResearchPreauthorized": false, "allowedScratchRoots": [], "allowedWriteRoots": []
             },
-            "endpoint": { "api": "anthropic-messages", "url": "http://x", "model": "m", "provider": "p" }
+            "endpoint": { "model": "m", "provider": "p" }
         });
-        let bare: StartRunRequest = serde_json::from_value(start.clone())?;
-        assert_eq!(bare.host_model, None);
-        assert_eq!(bare.thinking, None);
+        // The host's model is required: a request without it is refused, never run on a guessed api.
+        assert!(serde_json::from_value::<StartRunRequest>(start.clone()).is_err());
 
         start["hostModel"] =
             json!({ "provider": "bedrock", "id": "m", "api": "bedrock-converse-stream" });
+        let bare: StartRunRequest = serde_json::from_value(start.clone())?;
+        assert_eq!(bare.thinking, None);
         start["thinking"] = json!("high");
         let host: StartRunRequest = serde_json::from_value(start)?;
         assert_eq!(host.thinking.as_deref(), Some("high"));
-        assert_eq!(
-            host.host_model.as_ref().map(|model| model.api.as_str()),
-            Some("bedrock-converse-stream")
-        );
+        assert_eq!(host.host_model.api, "bedrock-converse-stream");
         Ok(())
     }
 
     #[test]
     fn round_trips_pool_and_host_rpc_envelopes() -> Result<(), serde_json::Error> {
         let endpoint = ModelEndpointConfig {
-            api: ProviderWireApi::AnthropicMessages,
-            url: "https://api.anthropic.com/v1/messages".to_owned(),
             model: "claude-sonnet-4-5".to_owned(),
             provider: "anthropic".to_owned(),
             headers: BTreeMap::new(),
@@ -153,7 +148,11 @@ mod tests {
                     allowed_write_roots: vec![],
                 },
                 endpoint: endpoint.clone(),
-                host_model: None,
+                host_model: ModelRef {
+                    provider: "anthropic".to_owned(),
+                    id: "claude-sonnet-4-5".to_owned(),
+                    api: "anthropic-messages".to_owned(),
+                },
                 thinking: Some("high".to_owned()),
                 session_id: Some("researcher-01".to_owned()),
                 prefix_stagger: Some(PrefixStaggerConfig {
@@ -201,7 +200,6 @@ mod tests {
         let settled = PoolEvent::RunSettled {
             run_id: "r-1".to_owned(),
             text: "done\nChecked.".to_owned(),
-            outcome: Some("done".to_owned()),
             usage: TokenUsage {
                 input: 10,
                 output: 5,
@@ -220,6 +218,7 @@ mod tests {
             requests: 1,
             exposed: false,
             cancelled: false,
+            overloaded: false,
             session_file: Some("/tmp/scratch/session/2026_researcher-01.jsonl".to_owned()),
             cache: Some(CacheFacts {
                 provider: "anthropic".to_owned(),
@@ -233,8 +232,21 @@ mod tests {
             }),
         };
         let ss = serde_json::to_string(&settled)?;
+        assert!(!ss.contains("overloaded"), "an admitted run omits the flag");
         let parsed_settled: PoolEvent = serde_json::from_str(&ss)?;
         assert_eq!(parsed_settled, settled);
+
+        let refused: PoolEvent = serde_json::from_str(
+            r#"{"type":"run_settled","runId":"r-2","text":"","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0},"error":"full","requests":0,"overloaded":true}"#,
+        )?;
+        assert!(matches!(
+            refused,
+            PoolEvent::RunSettled {
+                overloaded: true,
+                ..
+            }
+        ));
+        assert!(serde_json::to_string(&refused)?.contains(r#""overloaded":true"#));
         Ok(())
     }
 
@@ -289,11 +301,6 @@ mod tests {
             serde_json::to_string(&QueueDrainMode::One)?,
             "\"one-at-a-time\""
         );
-
-        let g1: ProviderWireApi = serde_json::from_str("\"google-gemini\"")?;
-        let g2: ProviderWireApi = serde_json::from_str("\"google-generative-ai\"")?;
-        assert_eq!(g1, ProviderWireApi::GoogleGemini);
-        assert_eq!(g2, ProviderWireApi::GoogleGemini);
 
         for raw in [
             json!({"type":"thinking_level_change","id":"t1","parentId":null,"timestamp":"2026-12-01T00:00:00Z","thinkingLevel":"high"}),

@@ -44,7 +44,7 @@ async function thin(h: ReturnType<typeof host>, model: { contextWindow: number }
 	await h.start(ctx);
 	const { mcps = "" } = await h.prompt(ctx);
 	const tools = [...h.tools.values()].filter((tool) => tool.name.startsWith("mcp__docs__"));
-	return { mcps, thin: tools.map((tool) => tool.parameters?.additionalProperties === true) };
+	return { mcps, thin: tools.map((tool) => tool.validationParameters !== undefined) };
 }
 
 const smallWindow = (model: unknown) => ((model as { contextWindow?: number }).contextWindow ?? 0) < 64_000;

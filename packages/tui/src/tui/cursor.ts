@@ -3,8 +3,7 @@
  * hardware cursor (for IME candidate windows) and draw fake cursors.
  */
 
-import { stripRowMarks } from "../utils/row-marks.ts";
-import { visibleWidth } from "../utils/width.ts";
+import { stripRowMarks, visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 
 /** APC string terminator (ST, ESC \). APC ends with ST; BEL ends only OSC, and a terminal may swallow the rest of the row after it. */
 const ST = "\x1b\\";

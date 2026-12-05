@@ -214,10 +214,24 @@ impl<'x, 'c> EarlyRuns<'x, 'c> {
                 Prepared::Immediate { outcome, halt } => {
                     let _ = prep_tx.send(EarlyPrep::Immediate { outcome, halt });
                 }
-                Prepared::Run { input, grace, .. } => {
+                Prepared::Run {
+                    input,
+                    grace,
+                    launches_process,
+                    ..
+                } => {
                     let _ = prep_tx.send(EarlyPrep::Running);
-                    let outcome =
-                        execute(ctx, &call, input, true, grace, &abort, &entry.gate).await;
+                    let outcome = execute(
+                        ctx,
+                        &call,
+                        input,
+                        true,
+                        grace,
+                        launches_process,
+                        &abort,
+                        &entry.gate,
+                    )
+                    .await;
                     let _ = exec_tx.send(outcome);
                 }
             }

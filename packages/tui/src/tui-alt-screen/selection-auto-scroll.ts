@@ -1,5 +1,5 @@
 import type { ScrollView } from "../components/scroll-view.ts";
-import { animationClock } from "../tokens/clock.ts";
+import { animationClock } from "@octocodeai/octocode-common/terminal-colors";
 
 /**
  * How often a drag held past the edge of its scroll view scrolls it: the streaming frame floor (25 fps). Each tick

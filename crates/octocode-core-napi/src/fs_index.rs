@@ -2,6 +2,7 @@
 
 use ignore::{WalkBuilder, WalkState};
 use napi_derive::napi;
+use std::collections::BinaryHeap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -70,6 +71,7 @@ fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// Collect regular files under `root`, unordered.
+#[cfg(test)]
 fn walk_files(root: &Path) -> Vec<PathBuf> {
     let out = Mutex::new(Vec::new());
     walk_parallel(root, |p| locked(&out).push(p.to_path_buf()));
@@ -83,14 +85,47 @@ fn rel_string(root: &Path, path: &Path) -> String {
         .replace('\\', "/")
 }
 
+/// The `cap` smallest items offered, kept in a max-heap so it never holds more than `cap`.
+struct SmallestK<T: Ord> {
+    heap: BinaryHeap<T>,
+    cap: usize,
+}
+
+impl<T: Ord> SmallestK<T> {
+    fn new(cap: usize) -> Self {
+        Self {
+            heap: BinaryHeap::with_capacity(cap.min(4096)),
+            cap,
+        }
+    }
+
+    fn offer(&mut self, item: T) {
+        if self.heap.len() < self.cap {
+            self.heap.push(item);
+        } else if let Some(mut largest) = self.heap.peek_mut()
+            && item < *largest
+        {
+            *largest = item;
+        }
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.heap.len()
+    }
+
+    fn into_sorted(self) -> Vec<T> {
+        self.heap.into_sorted_vec()
+    }
+}
+
+/// The first `max` relative paths in lexical order. Every eligible path is visited, but only `max` are retained.
 fn list_files(root: &Path, max: usize) -> Vec<String> {
-    let mut rels: Vec<String> = walk_files(root)
-        .iter()
-        .map(|p| rel_string(root, p))
-        .collect();
-    rels.sort();
-    rels.truncate(max);
-    rels
+    let keep = Mutex::new(SmallestK::new(max));
+    walk_parallel(root, |p| locked(&keep).offer(rel_string(root, p)));
+    keep.into_inner()
+        .unwrap_or_else(PoisonError::into_inner)
+        .into_sorted()
 }
 
 /// List workspace files as sorted relative paths, capped at `max_entries` (default 20000).
@@ -235,4 +270,66 @@ pub async fn search_files_literal(
     napi::tokio::task::spawn_blocking(move || search_literal(Path::new(&root), &needle, max))
         .await
         .map_err(|e| join_err(&e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SmallestK, list_files, walk_files};
+    use std::path::Path;
+
+    fn tree(files: usize) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..files {
+            let sub = dir
+                .path()
+                .join(format!("d{}", i % 7))
+                .join(format!("e{}", i % 3));
+            std::fs::create_dir_all(&sub).unwrap();
+            std::fs::write(sub.join(format!("f{i:04}.txt")), b"x").unwrap();
+        }
+        std::fs::create_dir_all(dir.path().join("node_modules")).unwrap();
+        std::fs::write(dir.path().join("node_modules/skip.js"), b"x").unwrap();
+        dir
+    }
+
+    /// The listing before it was bounded: every path, sorted, then cut.
+    fn reference(root: &Path, max: usize) -> Vec<String> {
+        let mut all: Vec<String> = walk_files(root)
+            .iter()
+            .map(|p| super::rel_string(root, p))
+            .collect();
+        all.sort();
+        all.truncate(max);
+        all
+    }
+
+    #[test]
+    fn a_capped_listing_is_the_ordered_prefix_of_the_full_one() {
+        let dir = tree(400);
+        for max in [0, 1, 10, 399, 400, 20_000] {
+            assert_eq!(
+                list_files(dir.path(), max),
+                reference(dir.path(), max),
+                "cap {max}"
+            );
+        }
+        assert!(
+            !list_files(dir.path(), 20_000)
+                .iter()
+                .any(|p| p.contains("node_modules"))
+        );
+    }
+
+    #[test]
+    fn smallest_k_never_holds_more_than_its_cap() {
+        let mut keep = SmallestK::new(5);
+        for i in (0..1000).rev() {
+            keep.offer(format!("{i:04}"));
+            assert!(keep.len() <= 5);
+        }
+        assert_eq!(keep.into_sorted(), ["0000", "0001", "0002", "0003", "0004"]);
+        let mut none = SmallestK::new(0);
+        none.offer("a".to_owned());
+        assert!(none.into_sorted().is_empty());
+    }
 }

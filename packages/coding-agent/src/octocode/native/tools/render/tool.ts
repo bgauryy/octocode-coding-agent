@@ -12,20 +12,27 @@ import { formatAnswers } from "../ask-user/tool.ts";
 import { type RenderParams, type TableShown, PROCEED_ID, displayOf, questionsOf, tableShown } from "./compile.ts";
 
 const parameters = Type.Object({
-	type: StringEnum(["status", "table", "confirm", "form"]),
-	title: Type.String(),
-	body: Type.Optional(Type.String()),
-	rows: Type.Optional(Type.Array(Type.Array(Type.String()))),
+	type: StringEnum(["status", "table", "confirm", "form"], {
+		description: "confirm, form: ask",
+	}),
+	title: Type.String({ description: "Heading; confirm: question" }),
+	body: Type.Optional(Type.String({ description: "status text; confirm detail" })),
+	rows: Type.Optional(
+		Type.Array(Type.Array(Type.String()), {
+			description: "table; first is header",
+		}),
+	),
 	fields: Type.Optional(
 		Type.Array(
 			Type.Object({
-				id: Type.String(),
-				label: Type.String(),
-				options: Type.Optional(Type.Array(Type.String())),
+				id: Type.String({ description: "Answer key" }),
+				label: Type.String({ description: "Question" }),
+				options: Type.Optional(Type.Array(Type.String(), { description: "2-8; none: free text" })),
 			}),
+			{ description: "form questions" },
 		),
 	),
-	permission: Type.Optional(Type.Boolean()),
+	permission: Type.Optional(Type.Boolean({ description: "true: ask to proceed; no reply is no" })),
 });
 
 /** What a status or table shows: a table the bounds cut says by how much, since the user never saw the rest. */
@@ -56,8 +63,7 @@ export function registerRender(api: FeatureSetup, options: { isSubagent: boolean
 			roleVariant: true,
 			label: "Render",
 			promptSnippet: renderPrompt("tools/render/snippet.md"),
-			description:
-				"Show a status or table (rows; the first is the header); ask a confirm or form. permission: true waits for the user's accept.",
+			description: "Show a status or table; ask a confirm or form. permission: true waits for the user's accept.",
 			parameters,
 			async execute(_id, params, signal, _onUpdate, ctx) {
 				const call = params as RenderParams;

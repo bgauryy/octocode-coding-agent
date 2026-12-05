@@ -2,7 +2,7 @@
 /**
  * End-to-end smoke test of the Rust terminal UI with the real client binary and the real host, run from source.
  * A local OpenAI-compatible server gives deterministic replies (and a tool call); an isolated HOME holds a `faux`
- * provider; the session runs with OCTOCODE_TUI=rust in a private tmux server and is driven with `send-keys`.
+ * provider; the session runs with the Rust terminal UI in a private tmux server and is driven with `send-keys`.
  * Each scenario prints PASS or FAIL; the captured screens go to the output folder. Exits 1 when any scenario fails.
  *
  * usage: node scripts/test/rust-tui-smoke.mjs [--bin <client>] [--out <dir>] [--keep] [--only <name part>]

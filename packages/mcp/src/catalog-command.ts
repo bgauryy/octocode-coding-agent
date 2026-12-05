@@ -4,6 +4,7 @@ import { promptListing, promptText, resourceListing } from "./catalog-requests.t
 import type { McpCommandContext } from "./host/types.ts";
 import { say } from "./notice.ts";
 import type { McpFeatureState } from "./state.ts";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 export const CATALOG_ACTIONS = ["resources", "prompts", "prompt"] as const;
 export const CATALOG_USAGE = "/mcp resources <server>, /mcp prompts <server>, /mcp prompt <server> <name> [args]";
@@ -35,6 +36,6 @@ export async function catalogCommand(state: McpFeatureState, args: string, ctx: 
 		if (state.api.session.sendUserMessage) state.api.session.sendUserMessage(text);
 		else say(ctx, text, "info");
 	} catch (error) {
-		say(ctx, error instanceof Error ? error.message : String(error), "error");
+		say(ctx, errorMessage(error), "error");
 	}
 }

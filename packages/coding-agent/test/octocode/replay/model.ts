@@ -8,6 +8,7 @@ import {
 import { SUMMARIZATION_SYSTEM_PROMPT } from "../../../src/core/compaction/utils.ts";
 import { SHARED_SUMMARY_PROMPT } from "../../../src/octocode/compaction/shared-summary.ts";
 import type { Recording, ReplayTurn } from "./recording.ts";
+import { replayToolName } from "./names.ts";
 
 /**
  * The model of a replay: each request of the session gets the next recorded assistant message of the current run, and a
@@ -216,6 +217,7 @@ export function replayModel(recording: Recording) {
 			// Sent now, as a provider's reply would be: a recorded timestamp would make every cache look expired, and recorded
 			// timings would keep the stream from timing the replay.
 			const { durationMs: _duration, firstTokenMs: _firstToken, longestGapMs: _gap, ...reply } = structuredClone(next);
+			for (const part of reply.content) if (part.type === "toolCall") part.name = replayToolName(part.name);
 			return { ...reply, timestamp: Date.now() };
 		}
 		if (wasFirst) seen.unanswered += 1;

@@ -159,15 +159,22 @@ pub(crate) async fn stream_assistant(
                         | "thinking_delta" | "thinking_end" | "toolcall_start" | "toolcall_delta"
                         | "toolcall_end" | "content_update",
                     ) if partial.is_some() => {
-                        let message = event.get("partial").cloned().unwrap_or(Value::Null);
-                        partial = Some(message.clone());
-                        ctx.events
-                            .emit(json!({
-                                "type": "message_update",
-                                "assistantMessageEvent": event,
-                                "message": message,
-                            }))
-                            .await?;
+                        // The host reads the streaming message from the delta's own `partial`, sent once.
+                        let update = match event.get("partial") {
+                            Some(message) => {
+                                partial = Some(message.clone());
+                                json!({ "type": "message_update", "assistantMessageEvent": event })
+                            }
+                            None => {
+                                partial = Some(Value::Null);
+                                json!({
+                                    "type": "message_update",
+                                    "assistantMessageEvent": event,
+                                    "message": Value::Null,
+                                })
+                            }
+                        };
+                        ctx.events.emit(update).await?;
                     }
                     _ => {}
                 }

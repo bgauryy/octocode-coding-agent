@@ -16,41 +16,6 @@ use crate::ui::cells::{CellLayout, assistant};
 use crate::ui::component::Ctx;
 use crate::ui::markdown;
 
-/// `withoutSourceHeader`: the event loop's leading `[src <origin>] t<0-4>` headers, which the model reads and a
-/// person does not.
-pub fn without_source_header(text: &str) -> &str {
-    let mut rest = text;
-    while let Some(after) = rest.strip_prefix("[src ") {
-        let Some(close) = after.find([']', '\n']) else {
-            break;
-        };
-        if after.as_bytes().get(close) != Some(&b']') {
-            break;
-        }
-        let Some(tier) = after[close + 1..].strip_prefix(" t") else {
-            break;
-        };
-        let mut chars = tier.chars();
-        if !chars
-            .next()
-            .is_some_and(|digit| ('0'..='4').contains(&digit))
-        {
-            break;
-        }
-        let tail = chars.as_str();
-        rest = if let Some(tail) = tail.strip_prefix("\r\n") {
-            tail
-        } else if let Some(tail) = tail.strip_prefix('\n').or_else(|| tail.strip_prefix(' ')) {
-            tail
-        } else if tail.is_empty() {
-            tail
-        } else {
-            break;
-        };
-    }
-    rest
-}
-
 /// One drawn piece of a user message, in content order.
 enum Piece<'a> {
     Text(String),
@@ -175,7 +140,7 @@ pub fn layout(cell: &Cell, message: &Message, ctx: &Ctx<'_>, width: u16) -> Cell
 
     // A skill invocation (text blocks only): the skill block, then the rest of the message as a normal user row.
     let skill = only_text
-        .then(|| parse_skill_block(&sanitize(without_source_header(&joined))))
+        .then(|| parse_skill_block(&sanitize(&joined)))
         .flatten();
     if let Some(skill) = skill {
         layout.append(skill_layout(cell, &skill, ctx, width));
@@ -189,7 +154,7 @@ pub fn layout(cell: &Cell, message: &Message, ctx: &Ctx<'_>, width: u16) -> Cell
     for piece in &pieces {
         match piece {
             Piece::Text(text) => {
-                layout.append(user_box(&sanitize(without_source_header(text)), ctx, width));
+                layout.append(user_box(&sanitize(text), ctx, width));
             }
             Piece::Attachment(block) => {
                 layout.append(assistant::attachment_layout(block, ctx, width));
@@ -291,20 +256,18 @@ mod tests {
     }
 
     #[test]
-    fn each_text_block_is_its_own_box_and_source_headers_are_removed() {
+    fn each_text_block_is_its_own_box() {
         let store = Store::new();
         let cell = user_cell(json!({
-            "text": "[src tty] t0\none\ntwo",
+            "text": "one\ntwo",
+            "origin": {"kind": "terminal", "id": "tty"},
             "content": [
-                {"type": "text", "id": "t1", "text": "[src tty] t0\none"},
+                {"type": "text", "id": "t1", "text": "one"},
                 {"type": "text", "id": "t2", "text": "two"}
             ]
         }));
         let rows = rows(&lay(&cell, &store, 30));
         assert_eq!(rows, vec!["", "▎", "▎one", "▎", "▎", "▎two", "▎"]);
-        assert_eq!(without_source_header("[src a] t1 [src b] t2 hi"), "hi");
-        assert_eq!(without_source_header("[src a] t9 hi"), "[src a] t9 hi");
-        assert_eq!(without_source_header("plain"), "plain");
     }
 
     #[test]

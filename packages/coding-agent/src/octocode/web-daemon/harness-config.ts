@@ -20,7 +20,7 @@ import { createConfiguration, type ConfigEntry } from "../../configuration/index
 import { configDiscovery } from "../../core/discovery/service.ts";
 import { SettingsManager } from "../../core/settings-manager.ts";
 import { resolveFolderTrust } from "../trust/resolve.ts";
-import { ConfigWriteError } from "./config-write.ts";
+import { auditedWrite, ConfigWriteError } from "./config-write.ts";
 
 export interface HarnessConfigOptions {
 	agentDir: string;
@@ -150,22 +150,6 @@ export async function switchHarness(command: HarnessSwitchCommand, options: Harn
 		outcome: "failed",
 	};
 	// The audit records the write; reading the fresh list afterwards is the reply, not part of the change.
-	let message: string;
-	try {
-		message = await apply(command, options);
-		entry.outcome = "ok";
-	} catch (error) {
-		if (error instanceof ConfigWriteError) {
-			entry.outcome = error.status >= 500 ? "failed" : "refused";
-			entry.errorCode = error.code;
-		} else entry.errorCode = "write";
-		throw error;
-	} finally {
-		try {
-			options.audit?.(entry);
-		} catch {
-			// The audit is best effort: a missing database must not undo or hide a change that was made.
-		}
-	}
+	const message = await auditedWrite(entry, options.audit, () => apply(command, options));
 	return listHarness(options, message);
 }

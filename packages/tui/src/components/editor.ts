@@ -2,8 +2,7 @@ import type { AutocompleteProvider } from "../autocomplete/types.ts";
 import type { Component, Focusable, TuiMouseEvent, TuiMouseEventResult } from "../tui/component.ts";
 import { CURSOR_MARKER, renderFakeCursor } from "../tui/cursor.ts";
 import type { TUI } from "../tui/types.ts";
-import { truncateToWidth } from "../utils/truncate.ts";
-import { visibleWidth } from "../utils/width.ts";
+import { truncateToWidth, visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 import { type DraftText, insertTextAtCursorInternal, prependedDraft, submitValue } from "./editor/editing.ts";
 import { dimGhost, ghostSuffix } from "./editor/ghost.ts";
 import { addToHistory, clearHistory } from "./editor/history.ts";
@@ -390,6 +389,13 @@ export class Editor implements Component, Focusable {
 
 	public isShowingAutocomplete(): boolean {
 		return this.model.autocomplete.isShowingAutocomplete();
+	}
+
+	/** Closes an open suggestion list or cancels a pending request, keeping the text; false when there was neither. */
+	public dismissAutocomplete(): boolean {
+		if (!this.isShowingAutocomplete() && !this.hasPendingAutocomplete()) return false;
+		this.model.autocomplete.dismissAutocomplete();
+		return true;
 	}
 
 	/** True while a suggestion request is in flight (no list yet): Esc then cancels it instead of the agent. */

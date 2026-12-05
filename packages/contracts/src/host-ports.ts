@@ -159,7 +159,8 @@ const ModelStreamReply = Type.Object({ message: Json(), normalized: HostNormaliz
  * With `early` the call is considered while the model still streams: answer `shared` with `mayStartEarly: true` only
  * when it may start now; any other answer (including `shared` without it) starts nothing, runs no hook that could ask
  * a person, and the call is prepared again once the message ended. `abortGraceMs` is how long the tool may keep running
- * after a cancel before it is abandoned (default 50).
+ * after a cancel before it is abandoned (default 50). `launchesProcess` marks a call that starts a program: it waits
+ * for one of the runtime's shell permits after its scheduling barrier and holds it until `tool.execute` replies.
  */
 const ToolPrepareRequest = Type.Object({ toolCallId: id(), name: id(), input: Json(), early: Type.Boolean() }, closed);
 const ToolPrepareReply = Type.Object(
@@ -170,6 +171,7 @@ const ToolPrepareReply = Type.Object(
 		input: Type.Optional(Json()),
 		halt: Type.Optional(Type.Boolean()),
 		abortGraceMs: Type.Optional(u64()),
+		launchesProcess: Type.Optional(Type.Boolean()),
 	},
 	closed,
 );

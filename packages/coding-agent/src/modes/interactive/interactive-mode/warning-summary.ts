@@ -71,12 +71,10 @@ export class WarningSummary implements Component, Expandable {
 		if (active.length === 0) return [];
 		const cut = (line: string) => truncateToWidth(line, Math.max(1, width), "…");
 		const head = theme.fg("warning", `${badge("attention").glyph} ${plural(active.length, "warning")}`);
-		const lines = [...(this.gap ? [""] : []), cut(`${head}${theme.fg("dim", " · /warnings")}`)];
+		const lines = [...(this.gap ? [""] : []), cut(`${head}${theme.fg("dim", " · /warnings · ctrl+o details")}`)];
 		if (!this.expanded) {
-			// The entries with a fix come first; slots they leave free name the most urgent of the others.
-			const named = topActionable(active);
-			const others = active.filter((entry) => !named.includes(entry)).sort(byUrgency);
-			const shown = [...named, ...others].slice(0, COLLAPSED_ENTRIES);
+			// Only entries with a fix are named; the rest are counted in the head and listed by /warnings or ctrl+o.
+			const shown = topActionable(active).slice(0, COLLAPSED_ENTRIES);
 			return [...lines, ...shown.map((entry) => cut(entryLine(entry)))];
 		}
 		for (const entry of [...active].sort(byUrgency)) {
@@ -92,7 +90,7 @@ export class WarningSummary implements Component, Expandable {
 }
 
 /** The command a startup warning names for its fix (`…; run /trust`), if any. */
-const namedCommand = (text: string): string | undefined => /\brun (\/[a-z][\w-]*)\b/.exec(text)?.[1];
+const namedCommand = (text: string): string | undefined => /\b[Rr]un (\/[a-z][\w-]*)\b/.exec(text)?.[1];
 
 /** Per registry, the ids the startup listing reported last, so a reload resolves the causes that went away. */
 const reportedAtStartup = new WeakMap<WarningRegistry, Set<string>>();

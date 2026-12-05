@@ -31,7 +31,7 @@ import { SETTINGS_DEFAULTS } from "../../core/settings-defaults.ts";
 import { SettingsManager } from "../../core/settings-manager.ts";
 import { resolveFolderTrust } from "../trust/resolve.ts";
 import { NEXT_SESSION, pinMcpTool, UnknownMcpServerError } from "../../configuration/adapters/mcp-pins.ts";
-import { ConfigWriteError } from "./config-write.ts";
+import { auditedWrite, ConfigWriteError } from "./config-write.ts";
 
 /** Each MCP server's tool states as a running session reports them. */
 type LiveMcpStates = NonNullable<AttachToolStates["mcp"]>;
@@ -267,22 +267,6 @@ export async function pinTool(command: ToolPinCommand, options: ToolPinOptions):
 		afterKind: command.pin ?? "unpinned",
 		outcome: "failed",
 	};
-	let message: string;
-	try {
-		message = await apply(command, options);
-		entry.outcome = "ok";
-	} catch (error) {
-		if (error instanceof ConfigWriteError) {
-			entry.outcome = error.status >= 500 ? "failed" : "refused";
-			entry.errorCode = error.code;
-		} else entry.errorCode = "write";
-		throw error;
-	} finally {
-		try {
-			options.audit?.(entry);
-		} catch {
-			// The audit is best effort: a missing database must not undo or hide a change that was made.
-		}
-	}
+	const message = await auditedWrite(entry, options.audit, () => apply(command, options));
 	return listToolExposure(options, message);
 }

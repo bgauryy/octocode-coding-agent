@@ -37,7 +37,7 @@ import { describeMembers } from "../../src/octocode/team/member-list.ts";
 import * as importedModule2 from "../../src/octocode/team/session.ts";
 import { TeamStore } from "../../src/octocode/team/store.ts";
 import { fakePermission, theme, asSetup } from "./fake-host.ts";
-import { tmp } from "./helpers.ts";
+import { captureChangeTool, tmp } from "./helpers.ts";
 import { FileGuard } from "../../src/octocode/files/tool/guard.ts";
 import { IDLE_HEARTBEAT_MS } from "../../src/octocode/team/session/activity.ts";
 
@@ -808,7 +808,7 @@ describe("Team safety", () => {
 				asSetup({
 					getSettings: () => ({}),
 					registerTool: (t: typeof tool) => {
-						tool = t;
+						tool = captureChangeTool(tool, t);
 						return tool;
 					},
 					on: () => undefined,
@@ -851,7 +851,7 @@ describe("Team safety", () => {
 				asSetup({
 					getSettings: () => ({}),
 					registerTool: (t: typeof tool) => {
-						tool = t;
+						tool = captureChangeTool(tool, t);
 						return tool;
 					},
 					on: () => undefined,
@@ -950,7 +950,7 @@ describe("Team safety", () => {
 			asSetup({
 				getSettings: () => ({}),
 				registerTool: (t: typeof tool) => {
-					tool = t;
+					tool = captureChangeTool(tool, t);
 					return tool;
 				},
 				on: () => undefined,

@@ -11,7 +11,7 @@ import { registerFileTool } from "../../src/octocode/native/tools/file/tool.ts";
 import { FileGuard } from "../../src/octocode/files/tool/guard.ts";
 import type { PeerRoute } from "../../src/octocode/team/tools/messages.ts";
 import { fakeCtx, fakeHost, fakePermission } from "./fake-host.ts";
-import { tmp } from "./helpers.ts";
+import { changeTool, tmp } from "./helpers.ts";
 
 /** A file handed from one isolated worktree to a sibling's through `sendMessage` `attach`: sized, confined, hashed. */
 
@@ -73,7 +73,7 @@ function recipientFile(member: Member) {
 		sessionManager: { ...(ctx as { sessionManager: object }).sessionManager, getBranch: () => mailEntries(member) },
 	});
 	return (queries: Record<string, unknown>[]) =>
-		run(host.tools.get("file") as Run, { reason: "take the attachment", queries }, ctx);
+		run(changeTool(host.tools) as Run, { reason: "take the attachment", queries }, ctx);
 }
 
 /** Sends `src/transport.ts` from a to b and waits for b to receive the reference. */
@@ -139,7 +139,7 @@ describe("sendMessage attach", () => {
 		);
 		await expect(
 			write([{ type: "edit", path: "z.ts", edits: [{ oldText: "a", newText: "b" }], fromAttachment: hash }]),
-		).rejects.toThrow(/goes with a write query/);
+		).rejects.toThrow(/edit query takes path and edits/);
 	});
 
 	it("refuses fromAttachment in a file tool given no attachment reader, and writes nothing", async () => {

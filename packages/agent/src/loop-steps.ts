@@ -20,6 +20,6 @@ export {
 export { resolveToolConcurrency } from "./agent-loop/tool-schedule.ts";
 export { createAgentContext, type MutableAgentState, reduceAgentState } from "./agent/state.ts";
 export { type AgentEventListener, deliverAgentEvent } from "./agent/event-delivery.ts";
-export { type ActiveRun, reportRunFailure, settleAbandonedTools } from "./agent/run-end.ts";
+export { type ActiveRun, settleAbandonedTools } from "./agent/run-end.ts";
 export { runFailureMessage } from "./agent/run-failure.ts";
 export { getDefaultStreamFn } from "./stream-fn.ts";

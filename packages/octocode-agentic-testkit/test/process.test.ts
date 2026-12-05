@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { octocodeAgentAdapter } from "../src/adapters/octocode-agent/index.ts";
 import { claudeCodeAdapter } from "../src/adapters/claude-code/index.ts";
 import { codexAdapter } from "../src/adapters/codex/index.ts";
@@ -51,6 +51,26 @@ describe("runProcess", () => {
 		await new Promise((res) => setTimeout(res, 200));
 		expect(() => process.kill(pid, 0)).toThrow();
 	});
+
+	it("kills its process groups when the runner itself is terminated, so no run outlives it", async () => {
+		const cwd = tmp();
+		const marker = join(cwd, "run.pid");
+		const source = new URL("../src/process.ts", import.meta.url).href;
+		const long = `require("fs").writeFileSync(${JSON.stringify(marker)},String(process.pid));setInterval(()=>{},1000)`;
+		const runner = join(cwd, "runner.mjs");
+		writeFileSync(
+			runner,
+			`import { runProcess } from ${JSON.stringify(source)};\nawait runProcess(process.execPath, ["-e", ${JSON.stringify(long)}], { env: { PATH: process.env.PATH ?? "" }, cwd: ${JSON.stringify(cwd)}, home: ${JSON.stringify(cwd)}, timeoutMs: 60000 });\n`,
+		);
+		const { spawn } = await import("node:child_process");
+		const parent = spawn(node, [runner], { stdio: "ignore" });
+		await vi.waitFor(() => expect(existsSync(marker)).toBe(true), { timeout: 10_000 });
+		const pid = Number(readFileSync(marker, "utf8"));
+		const gone = new Promise((res) => parent.on("exit", res));
+		parent.kill("SIGTERM");
+		await gone;
+		await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 5_000 });
+	}, 30_000);
 
 	it("rejects when the command cannot start", async () => {
 		await expect(runProcess("testkit-no-such-command", [], opts(tmp()))).rejects.toThrow();

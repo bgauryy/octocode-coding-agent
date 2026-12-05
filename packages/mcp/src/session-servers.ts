@@ -21,7 +21,7 @@ import { validateMcpServerConfig } from "./servers.ts";
 import { type McpServerConfig } from "@octocodeai/octocode-contracts/mcp-server";
 import { envFlag, MCP_SESSION_SERVERS_FILE_ENV, SUBAGENT_ENV } from "@octocodeai/octocode-common/env";
 import { mcpNamespace } from "@octocodeai/octocode-common/mcp-names";
-import { isRecord } from "@octocodeai/octocode-contracts/guards";
+import { errorMessage, isRecord } from "@octocodeai/octocode-contracts/guards";
 
 const REQUEST_ADDED_SERVERS = "mcp:added-servers:request";
 const FILE_VERSION = 1;
@@ -142,9 +142,7 @@ export function registerInheritedMcpServers(
 		for (const [name, config] of Object.entries(servers)) api.mcpServers.register(name, config, { inherited: true });
 		return { stopped, ...(only ? { only, named } : {}) };
 	} catch (error) {
-		process.stderr.write(
-			`Inherited MCP servers unavailable: ${error instanceof Error ? error.message : String(error)}\n`,
-		);
+		process.stderr.write(`Inherited MCP servers unavailable: ${errorMessage(error)}\n`);
 		return { stopped: [] };
 	}
 }

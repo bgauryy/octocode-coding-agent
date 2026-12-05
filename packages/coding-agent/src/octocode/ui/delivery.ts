@@ -4,7 +4,7 @@ import { notify } from "../shared/commands.ts";
 import { customTypeLabel } from "../../core/messages.ts";
 import { clip, plural } from "../shared/text.ts";
 import { errorMessage, isRecord } from "@octocodeai/octocode-contracts/guards";
-import { isSourceHeader } from "../events/source.ts";
+import { displayOf } from "@octocodeai/octocode-common/text";
 import { STATUS } from "../shared/status.ts";
 
 type Send = FeatureSetup["session"]["sendMessage"];
@@ -24,7 +24,10 @@ function queuedLine(message: Message): string {
 			: Array.isArray(content)
 				? content.map((part) => (isRecord(part) && typeof part.text === "string" ? part.text : "")).join("\n")
 				: "";
-	const body = text.split("\n").find((line) => line.trim() !== "" && !isSourceHeader(line)) ?? "";
+	const body =
+		displayOf(text)
+			.body.split("\n")
+			.find((line) => line.trim() !== "") ?? "";
 	return `· ${customTypeLabel(message.customType)}: ${clip(body, PREVIEW)}`;
 }
 

@@ -191,7 +191,7 @@ export function registerWebTool(api: FeatureSetup, permission: Permission): void
 				label: "Web",
 				promptSnippet: renderPrompt("tools/web/snippet.md"),
 				description:
-					"Give exactly one of url (fetch a public HTTP(S) page) or query (search); not for repository files. Returns text with metadata, JSON, PNG/JPEG/GIF/WebP images or SVG XML. Large images include the saved original's path. Cross-host redirects return the next URL. JavaScript stays off.",
+					"Give exactly one of url (fetch a public HTTP(S) page) or query (search); not for repository files. Returns text, JSON, images (PNG/JPEG/GIF/WebP, SVG as XML; large ones with the saved path) or the next URL of a cross-host redirect. JavaScript stays off.",
 				// The snippet sends GitHub and package source to the declared search and read tools; without them the research policy
 				// routes those lookups here. These lines own only how to use a result (guidelines are static, so they cannot depend
 				// on the selected tools).
@@ -202,7 +202,7 @@ export function registerWebTool(api: FeatureSetup, permission: Permission): void
 					maxResults: Type.Optional(Type.Integer({ description: "Search results (default 8, max 20)" })),
 					maxChars: Type.Optional(
 						Type.Integer({
-							description: `Fetch preview chars (default ${DEFAULT_FETCH_CHARS}, 1,000–${MAX_FETCH_CHARS.toLocaleString("en-US")}); longer text is saved to a file to read by line range`,
+							description: `Fetch preview chars (default ${DEFAULT_FETCH_CHARS}, 1,000–${MAX_FETCH_CHARS.toLocaleString("en-US")}); the rest is saved to a file to read by line range`,
 						}),
 					),
 				}),

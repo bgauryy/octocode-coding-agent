@@ -33,5 +33,11 @@ export function mountPage(): void {
 			)}
 		</StrictMode>,
 	);
-	window.addEventListener("pagehide", () => root.unmount(), { once: true });
+	const onPageHide = (event: PageTransitionEvent) => {
+		// A cached document resumes on Back or Forward without running mountPage again.
+		if (event.persisted) return;
+		window.removeEventListener("pagehide", onPageHide);
+		root.unmount();
+	};
+	window.addEventListener("pagehide", onPageHide);
 }

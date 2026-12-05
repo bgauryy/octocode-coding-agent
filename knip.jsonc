@@ -4,7 +4,8 @@
 		".": {
 			// `scripts/build/build-workspace-state.mjs` reads Mermaid from the webview workspace's dependency (listed there).
 			// `scripts/build/stage-binary.mjs` resolves `octocode-mcp/package.json` from the coding-agent package, which lists it.
-			"ignoreDependencies": ["mermaid"],
+			// `crates/octocode-tui/tests/fixtures/mermaid/gen.mjs` resolves `grok-mermaid` from the coding-agent package, which lists it.
+			"ignoreDependencies": ["mermaid", "grok-mermaid"],
 			// macOS `sample`: `scripts/test/rust-tui-smoke.mjs` records the host's stack beside a failed scenario's screens.
 			"ignoreBinaries": ["sample"],
 			// Build inputs and developer commands invoked by path rather than static imports.
@@ -17,6 +18,8 @@
 				"scripts/release/use-local-packages.mjs",
 				// `node --test --test-global-setup` (root and tui test scripts).
 				"node-test.global.ts",
+				// Regenerates the Rust TUI Mermaid test suite from the Node renderer.
+				"crates/octocode-tui/tests/fixtures/mermaid/gen.mjs",
 			],
 		},
 		"packages/ai": {
@@ -74,6 +77,8 @@
 				"src/octocode/api/cli.ts",
 				"scripts/generate-{schemas,references}.ts",
 				"scripts/generate-codex-hook-output-fixtures.mjs",
+				// Run by hand to reproduce `ps` timeouts under load (`yarn node scripts/ps-load-probe.ts`).
+				"scripts/ps-load-probe.ts",
 				// Bundled skill scripts the agent runs with node by path.
 				"src/octocode/native/skills/*/scripts/*.mjs",
 			],
@@ -95,6 +100,10 @@
 		"packages/tui": {
 			// Linux clipboard integration tests use a system compiler and X11 clipboard tool.
 			"ignoreBinaries": ["cc"],
+		},
+		"packages/octocode-agentic-simulator": {
+			// Developer CLIs, conformance scripts and the browser app are run by path from package.json or the README.
+			"entry": ["tools/*.mjs", "tests/*.mjs", "web/app.mjs", "src/runtime-replay.mjs"],
 		},
 		"packages/webview": {
 			// The offline bundle substitutes its own entry through a Rolldown resolver.

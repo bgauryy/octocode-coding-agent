@@ -1,5 +1,5 @@
 import { decodePastedControlKeys } from "../../paste-control-keys.ts";
-import { stripControlCharacters } from "../../utils/chars.ts";
+import { stripControlCharacters } from "@octocodeai/octocode-common/terminal-width";
 
 const PASTE_START = "\x1b[200~";
 const PASTE_END = "\x1b[201~";

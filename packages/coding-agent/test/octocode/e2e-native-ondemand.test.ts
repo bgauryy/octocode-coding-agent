@@ -203,12 +203,9 @@ describe("on-demand native tools", () => {
 		await runtime.newSession();
 		await rebind();
 		const [first, second, third] = await run(capable, [
-			fauxAssistantMessage(
-				[fauxToolCall("mcp", { intent: "tools", server: "native", tool: "models", reason: "load" })],
-				{
-					stopReason: "toolUse",
-				},
-			),
+			fauxAssistantMessage([fauxToolCall("mcp", { intent: "tools", tool: "models", reason: "load" })], {
+				stopReason: "toolUse",
+			}),
 			fauxAssistantMessage(
 				[
 					fauxToolCall("mcp", { intent: "tools", tool: "mcp", reason: "Read management schema" }),

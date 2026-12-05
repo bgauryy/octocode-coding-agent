@@ -31,7 +31,7 @@ export function BacklogFilters({ index, params, setParams, shown }: ViewProps & 
 				ref={search}
 				data-search=""
 				label="Search tasks"
-				placeholder="Search title, ID, or comments…"
+				placeholder="Search words, paths, IDs, or comments…"
 				shortcut="/"
 				value={q}
 				onChange={(event) => update({ q: event.target.value })}

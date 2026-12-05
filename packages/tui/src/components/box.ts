@@ -14,8 +14,7 @@ import {
 	settleRender,
 	trackRenderChanges,
 } from "../tui/render-signal.ts";
-import { visibleWidth } from "../utils/width.ts";
-import { flattenLines } from "../utils/wrap.ts";
+import { visibleWidth, flattenLines } from "@octocodeai/octocode-common/terminal-width";
 import { fitHorizontalPadding } from "../utils.ts";
 
 type RenderCache = {

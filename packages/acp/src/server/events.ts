@@ -156,16 +156,15 @@ function rawInput(args: unknown): { rawInput?: unknown } {
 	return JSON.stringify(safe).length <= MAX_TOOL_TEXT ? { rawInput: safe } : {};
 }
 
-/** What a client's icon says about a native tool; anything else, MCP tools included, is ACP's default `other`. */
+/**
+ * What a client's icon says about a native tool when no display carries its kind: the permission, question and history
+ * replay paths see only the name. Anything else, MCP tools included (their names are `mcp__<server>__<tool>`), is ACP's
+ * default `other`.
+ */
 const TOOL_KINDS: Readonly<Record<string, ToolKind>> = {
 	bash: "execute",
 	file: "edit",
 	web: "fetch",
-	localFetch: "read",
-	localSearch: "search",
-	structureSearch: "search",
-	astSearch: "search",
-	lspSearch: "search",
 };
 
 export function toolKind(name: string, display?: ToolDisplay): ToolKind {

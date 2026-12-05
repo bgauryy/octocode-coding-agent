@@ -7,6 +7,10 @@ import { closeSharedAgentDb } from "../../../db/src/api.ts";
 import { renderPrompt } from "../../src/core/prompt-template.ts";
 import { openBacklog } from "../../src/octocode/backlog/context.ts";
 import { registerIdleItems } from "../../src/octocode/subagents/idle-items.ts";
+import { runningWorkOf } from "../../src/octocode/shared/running-work.ts";
+import { encodeCondition } from "../../src/octocode/timer/conditions/index.ts";
+import { timerWorkRows } from "../../src/octocode/timer/work.ts";
+import type { TimerRow } from "../../../db/src/api.ts";
 import { Team } from "../../src/octocode/team/session.ts";
 import { registerCollab } from "../../src/octocode/native/tools/coordinate/tool.ts";
 import { fakeCtx, fakeHost } from "./fake-host.ts";
@@ -43,7 +47,11 @@ function setup(realTeam = false, settings: Record<string, unknown> = NO_GRACE) {
 	const team = realTeam
 		? new Team(fake.api, { OCTOCODE_AGENT_DB: path.join(tmp, "team.sqlite") })
 		: { reserved: (absolute: string) => reserved.has(absolute) };
-	const runs = { running: new Map<string, undefined>(), items: new Map<string, string>() };
+	const runs = {
+		running: new Map<string, undefined>(),
+		items: new Map<string, string>(),
+		chain: undefined as { items(): ReadonlySet<string> } | undefined,
+	};
 	const lingering = new Map<string, string>();
 	if (realTeam) registerCollab(fake.api, team as Team, {});
 	registerIdleItems(fake.api, team as unknown as Team, runs, { onItem: (ref) => lingering.get(ref) });
@@ -77,6 +85,36 @@ describe("idle item notice", () => {
 		expect(withoutSourceHeader(s.fake.sent[1].message.content)).toBe(notice(second));
 	});
 
+	it("does not name the same item again each time work stops and starts: repeats back off", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		vi.setSystemTime(Date.UTC(2026, 11, 5, 10));
+		const s = setup();
+		s.hold("first");
+		const work = async () => {
+			s.runs.running.set("child", undefined);
+			await s.settle();
+			s.runs.running.delete("child");
+			await s.settle();
+		};
+		await work();
+		expect(s.fake.sent).toHaveLength(1);
+		for (let round = 0; round < 4; round++) {
+			vi.setSystemTime(Date.now() + 5 * 60_000);
+			await work();
+		}
+		expect(s.fake.sent).toHaveLength(1);
+		// Past the first back-off it is named once more, and the wait before the next one is longer.
+		vi.setSystemTime(Date.now() + 40 * 60_000);
+		await work();
+		expect(s.fake.sent).toHaveLength(2);
+		vi.setSystemTime(Date.now() + 40 * 60_000);
+		await work();
+		expect(s.fake.sent).toHaveLength(2);
+		vi.setSystemTime(Date.now() + 40 * 60_000);
+		await work();
+		expect(s.fake.sent).toHaveLength(3);
+	});
+
 	it("does not name an item whose reported child can still be resumed", async () => {
 		const s = setup();
 		const reported = s.hold("reported");
@@ -87,13 +125,71 @@ describe("idle item notice", () => {
 		expect(s.fake.sent.map((entry) => withoutSourceHeader(entry.message.content))).toEqual([notice(free)]);
 	});
 
-	it("tells the same item again after the wait ended", async () => {
+	it("says nothing for an item a timer wait names, and names it once the wait ends", async () => {
+		const s = setup();
+		const ref = s.hold("waited on");
+		const free = s.hold("free");
+		runningWorkOf(s.fake.api).set("timer", [{ kind: "timer", id: "#1", title: "after 5m", items: [ref] }]);
+		s.runs.running.set("child", undefined);
+		await s.settle();
+		expect(s.fake.sent.map((entry) => withoutSourceHeader(entry.message.content))).toEqual([notice(free)]);
+	});
+
+	it("says nothing for an item an item-state notify wait names (ref or items), and names it once the wait ends", async () => {
+		const s = setup();
+		const one = s.hold("waited on by ref");
+		const two = s.hold("waited on by items");
+		const three = s.hold("also in items");
+		const free = s.hold("free");
+		const wait = (id: number, ref: string): TimerRow =>
+			({
+				id,
+				note: "wait",
+				kind: "until",
+				due_at: 2,
+				interval_ms: null,
+				condition_kind: "item",
+				condition: encodeCondition({ kind: "item", ref, state: "done" }),
+				max_runs: null,
+				runs: 0,
+				deadline_at: 9,
+				status: "active",
+				created_at: 1,
+			}) as TimerRow;
+		runningWorkOf(s.fake.api).set("timer", timerWorkRows([wait(1, one), wait(2, `${two},${three}`)]));
+		s.runs.running.set("child", undefined);
+		await s.settle();
+		expect(s.fake.sent.map((entry) => withoutSourceHeader(entry.message.content))).toEqual([notice(free)]);
+	});
+
+	it("says nothing for an item a queued agent-after child will work on", async () => {
+		const s = setup();
+		const ref = s.hold("queued child's item");
+		const free = s.hold("free");
+		s.runs.chain = { items: () => new Set([ref]) };
+		s.runs.running.set("child", undefined);
+		await s.settle();
+		expect(s.fake.sent.map((entry) => withoutSourceHeader(entry.message.content))).toEqual([notice(free)]);
+	});
+
+	it("names every item while a timer wait names none", async () => {
+		const s = setup();
+		const ref = s.hold("not waited on");
+		runningWorkOf(s.fake.api).set("timer", [{ kind: "timer", id: "#1", title: "after 5m" }]);
+		await s.settle();
+		expect(s.fake.sent.map((entry) => withoutSourceHeader(entry.message.content))).toEqual([notice(ref)]);
+	});
+
+	it("tells the same item again after the wait ended, once the back-off has passed", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		vi.setSystemTime(Date.UTC(2026, 11, 5, 10));
 		const s = setup();
 		s.hold("first");
 		s.runs.running.set("child", undefined);
 		await s.settle();
 		s.runs.running.clear();
 		await s.settle();
+		vi.setSystemTime(Date.now() + 31 * 60_000);
 		s.runs.running.set("child", undefined);
 		await s.settle();
 		expect(s.fake.sent).toHaveLength(2);

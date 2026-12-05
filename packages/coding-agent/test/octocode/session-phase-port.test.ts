@@ -76,4 +76,16 @@ describe("the session phase reaches the application port", () => {
 			(applicationPhaseOf({ state: "blocked", title: "y".repeat(500) }) as { title: string }).title.length,
 		).toBeLessThanOrEqual(200);
 	});
+
+	it("carries the words a line shows, for every phase that has some", () => {
+		const words = (phase: Parameters<typeof applicationPhaseOf>[0]) => (applicationPhaseOf(phase) as { words?: string }).words;
+		expect(words({ state: "blocked", title: "Run rm?" })).toBe("Waiting for you: Run rm?");
+		expect(words({ state: "stopped", open: ["B1", "B2"] })).toBe("Stopped · B1, B2 still open");
+		expect(words({ state: "failed", error: "boom", open: ["B1"] })).toBe("boom · B1 still open");
+		expect(words({ state: "waiting", agents: 2, queued: 1, bash: 0, external: 0 })).toBe("Waiting on 2 agents · 1 queued");
+		expect(words({ state: "resuming", label: "wake" })).toBe("Resuming: wake");
+		// No countdown: the client ticks its own clock from `dueAt`.
+		expect(words({ state: "scheduled", timers: 1, id: "t1", dueAt: 99_000, label: "ci" })).toBe("Waiting for ci · timer t1");
+		expect(words({ state: "done" })).toBeUndefined();
+	});
 });

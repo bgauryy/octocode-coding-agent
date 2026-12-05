@@ -22,9 +22,11 @@ const answerAccess = (reply: () => Response | Promise<Response>) =>
 	fetchMock.mockImplementation(async (input) =>
 		String(input).endsWith("/api/access") ? reply() : new Response("{}", { status: 200 }),
 	);
-const page = (kind: "repo" | "session") => {
+const page = (kind: "repo" | "session", access = "tok") => {
 	if (!live) throw new Error("live extension");
-	return <DaemonScopedApp backlog={createBacklogStore(snapshot)} live={live} scope={{ kind, id: "x" }} access="tok" />;
+	return (
+		<DaemonScopedApp backlog={createBacklogStore(snapshot)} live={live} scope={{ kind, id: "x" }} access={access} />
+	);
 };
 
 beforeEach(() => {
@@ -43,6 +45,18 @@ describe("daemon page access", () => {
 		expect(screen.queryByRole("button", { name: /New item/ })).toBeNull();
 		expect(await screen.findByRole("button", { name: /New item/ })).toBeInTheDocument();
 		expect(fetchMock.mock.calls.some(([url]) => String(url) === "/api/access")).toBe(true);
+	});
+
+	it("clears the previous link's controls as soon as the access changes", async () => {
+		answerAccess(() => Response.json({ writable: true }));
+		const view = render(page("repo"));
+		await screen.findByRole("button", { name: /New item/ });
+		const pending = Promise.withResolvers<Response>();
+		answerAccess(() => pending.promise);
+		view.rerender(page("repo", "view"));
+		expect(screen.queryByRole("button", { name: /New item/ })).toBeNull();
+		await act(async () => pending.resolve(Response.json({ error: "expired" }, { status: 401 })));
+		expect(screen.queryByRole("button", { name: /New item/ })).toBeNull();
 	});
 
 	it("keeps a view token's page read-only", async () => {
@@ -288,6 +302,20 @@ describe("merged pages", () => {
 		render(daemonPage());
 		await waitFor(() => expect(urls).toContain("/s/sess-1/api/config?repoId=session"));
 		expect(screen.queryByRole("combobox", { name: "Workspace" })).toBeNull();
+	});
+
+	it("clears the session's observed workspace on return to the machine home", async () => {
+		answer({ writable: false });
+		history.replaceState(null, "", "/w/ws-a/s/sess-1/#board");
+		render(daemonPage(<DaemonShell access="tok" />));
+		await waitFor(() => expect(FakeSocket.instances).toHaveLength(1));
+		act(() => FakeSocket.instances[0].receive("snapshot", { ...snapshot, workspaceId: "ws-a" }));
+		await screen.findByRole("button", { name: "Switch workspace, current: alpha" });
+		act(() => pushPath("/#sessions"));
+		await screen.findByRole("button", { name: "Switch workspace, current: Web workspace" });
+		fireEvent.click(screen.getByRole("button", { name: /^Switch workspace/ }));
+		fireEvent.click(await screen.findByRole("option", { name: /alpha/ }));
+		await waitFor(() => expect(location.pathname).toBe("/w/ws-a/"));
 	});
 
 	it("puts the workspace switcher on the machine home", async () => {

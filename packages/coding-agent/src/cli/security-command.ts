@@ -10,6 +10,7 @@ import {
 	refreshed,
 	SecurityCommandError,
 } from "../octocode/guard/actions.ts";
+import { NATIVE_FEATURES } from "../main/native-features.ts";
 import { collectReviews } from "../octocode/web-daemon/security-collect.ts";
 import { isWithheld, resetGateRecords } from "../octocode/guard/registry.ts";
 import { renderReport } from "../octocode/guard/report.ts";
@@ -71,7 +72,7 @@ export async function runSecurityCommand(args: string[], io: SecurityCommandIo):
 	try {
 		await prepareAgentDb();
 		resetGateRecords();
-		const found = await collectReviews(io.cwd, io.agentDir ?? getAgentDir());
+		const found = await collectReviews(io.cwd, io.agentDir ?? getAgentDir(), NATIVE_FEATURES);
 		if (!found.trusted)
 			err(
 				"This folder is not trusted, so its own hooks, MCP servers and skills are not listed: `octocode trust add` first.",

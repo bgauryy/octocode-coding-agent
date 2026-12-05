@@ -1,28 +1,22 @@
-import { type FSWatcher, type WatchListener, watch } from "node:fs";
+import { type DirListener, watchDirectory } from "@octocodeai/octocode-common/dir-watch";
 
 export const FS_WATCH_RETRY_DELAY_MS = 5000;
 
-export function closeWatcher(watcher: FSWatcher | null | undefined): void {
-	if (!watcher) {
-		return;
-	}
+/** A directory watch the process shares (`dir-watch.ts` of the common package): stopping it only drops this caller's listener. */
+export type StopWatching = () => void;
 
-	try {
-		watcher.close();
-	} catch {
-		// Ignore watcher close errors
-	}
+/** Stops a watch from `watchWithErrorHandler`; a missing one is nothing to stop. */
+export function closeWatcher(stop: StopWatching | null | undefined): void {
+	stop?.();
 }
 
-export function watchWithErrorHandler(
-	path: string,
-	listener: WatchListener<string>,
-	onError: () => void,
-): FSWatcher | null {
+/**
+ * Calls `listener` for changes in directory `path` through the process's shared watcher for it, and `onError` once if
+ * that watcher fails or cannot be made. Returns the stop function, or null when the watch could not start.
+ */
+export function watchWithErrorHandler(path: string, listener: DirListener, onError: () => void): StopWatching | null {
 	try {
-		const watcher = watch(path, listener);
-		watcher.on("error", onError);
-		return watcher;
+		return watchDirectory(path, listener, { onError });
 	} catch {
 		onError();
 		return null;

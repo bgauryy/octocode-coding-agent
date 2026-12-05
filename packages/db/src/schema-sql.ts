@@ -295,7 +295,7 @@ CREATE TABLE memories (
   kind TEXT NOT NULL DEFAULT 'fact' CHECK(kind IN ('preference','fact','decision','gotcha','procedure','reference')),
   title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', keywords TEXT NOT NULL DEFAULT '',
   pinned INTEGER NOT NULL DEFAULT 0, author TEXT NOT NULL, source_session TEXT,
-  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, last_used INTEGER, use_count INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, last_used INTEGER, use_count INTEGER NOT NULL DEFAULT 0, read_count INTEGER NOT NULL DEFAULT 0,
   CHECK ((scope = 'global' AND repo_key IS NULL AND workspace_id IS NULL)
       OR (scope = 'project' AND repo_key IS NOT NULL AND workspace_id IS NULL)
       OR (scope = 'workspace' AND repo_key IS NULL AND workspace_id IS NOT NULL)));
@@ -352,7 +352,8 @@ CREATE TABLE leases (
 CREATE INDEX leases_path ON leases(workspace_id, path_key);
 CREATE INDEX leases_owner ON leases(owner);
 CREATE TABLE edits (
-  id INTEGER PRIMARY KEY AUTOINCREMENT, workspace_id TEXT NOT NULL REFERENCES workspaces(id), path TEXT NOT NULL, agent TEXT NOT NULL, tool TEXT NOT NULL, at INTEGER NOT NULL);
+  id INTEGER PRIMARY KEY AUTOINCREMENT, workspace_id TEXT NOT NULL REFERENCES workspaces(id), path TEXT NOT NULL, agent TEXT NOT NULL, tool TEXT NOT NULL, at INTEGER NOT NULL,
+  reason TEXT, main_goal TEXT, item TEXT, session TEXT, added INTEGER, removed INTEGER);
 CREATE INDEX edits_recent ON edits(workspace_id, at);
 CREATE TABLE trusted_folders (
   id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL,

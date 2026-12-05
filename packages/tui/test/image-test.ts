@@ -3,7 +3,7 @@ import { Image } from "../src/components/image.ts";
 import { Spacer } from "../src/components/spacer.ts";
 import { Text } from "../src/components/text.ts";
 import { ProcessTerminal } from "../src/terminal.ts";
-import { getImageDimensions } from "../src/terminal-image/dimensions.ts";
+import { getImageDimensions } from "@octocodeai/octocode-common/terminal-capabilities";
 import { getCapabilities } from "../src/terminal-image/capabilities.ts";
 import type { TUI } from "../src/tui.ts";
 import { TuiMainScreen } from "../src/tui-main-screen.ts";

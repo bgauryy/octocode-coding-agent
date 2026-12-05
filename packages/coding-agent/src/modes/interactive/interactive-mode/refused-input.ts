@@ -4,6 +4,7 @@
  * on the same text sends it to the model as a message, with no command, skill or template expansion.
  */
 
+import { SUBMIT } from "../../../core/session-ops/outcomes.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { getApplicationPort } from "../../../core/application/index.ts";
 import { selectEscapeAbortedRun } from "../state/input-slice.ts";
@@ -59,12 +60,7 @@ export function refuseWith(input: RefusedInput, text: string, reason: string): v
 export async function handleRefused(input: RefusedInput, text: string, reason: string): Promise<void> {
 	if (refused.get(input.editor) === text) {
 		// Held compaction messages are sent later with command expansion, so a literal waits in the editor instead.
-		if (input.session.isCompacting)
-			return refuseWith(
-				input,
-				text,
-				"Compaction is running: press Enter again after it finishes to send this as a message.",
-			);
+		if (input.session.isCompacting) return refuseWith(input, text, SUBMIT.compactionMessage);
 		refused.delete(input.editor);
 		await sendAsMessage(input, text);
 		return;
@@ -116,5 +112,5 @@ export async function submitPrompt(
 	if (!selectEscapeAbortedRun(uiStore.getState()) || text.trimStart().startsWith("/")) return;
 	if (session.messages.slice(before).some((message) => message.role === "user")) return;
 	prependToEditorDraft(host.editor, text);
-	host.showWarning("Cancelled before it reached the model: the prompt is back in the editor");
+	host.showWarning(SUBMIT.cancelledBeforeModel);
 }

@@ -25,6 +25,7 @@ import type {
 import { cloneMessages, onlyReadsMessages } from "./clone-messages.ts";
 import { restoreSystemMessages, sameMessages } from "./event-handlers.ts";
 import type { BeforeAgentStartCombinedResult, BeforeAgentStartTrigger, RunnerHost } from "./types.ts";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 /** Run the `context` handlers: they see the conversation only, and Octocode restores the prompt and tool state after each. */
 export async function dispatchContext(host: RunnerHost, messages: AgentMessage[]): Promise<AgentMessage[]> {
@@ -60,7 +61,7 @@ export async function dispatchContext(host: RunnerHost, messages: AgentMessage[]
 				if (!returned) continue;
 				currentMessages = restoreSystemMessages(currentMessages, visibleSnapshot, returned);
 			} catch (err) {
-				const message = err instanceof Error ? err.message : String(err);
+				const message = errorMessage(err);
 				const stack = err instanceof Error ? err.stack : undefined;
 				host.emitError({
 					source: ext.path,
@@ -110,7 +111,7 @@ export async function dispatchBeforeAgentStart(
 					}
 				}
 			} catch (err) {
-				const message = err instanceof Error ? err.message : String(err);
+				const message = errorMessage(err);
 				const stack = err instanceof Error ? err.stack : undefined;
 				host.emitError({
 					source: ext.path,
@@ -158,7 +159,7 @@ export async function dispatchResourcesDiscover(
 					themePaths.push(...result.themePaths.map((path) => ({ path, source: ext.path })));
 				}
 			} catch (err) {
-				const message = err instanceof Error ? err.message : String(err);
+				const message = errorMessage(err);
 				const stack = err instanceof Error ? err.stack : undefined;
 				host.emitError({
 					source: ext.path,
@@ -187,7 +188,7 @@ export async function dispatchUserInput(host: RunnerHost, event: UserInputEvent)
 				host.emitError({
 					source: ext.path,
 					event: "user_input",
-					error: error instanceof Error ? error.message : String(error),
+					error: errorMessage(error),
 				});
 			}
 		}
@@ -227,7 +228,7 @@ export async function dispatchInput(
 				host.emitError({
 					source: ext.path,
 					event: "input",
-					error: err instanceof Error ? err.message : String(err),
+					error: errorMessage(err),
 					stack: err instanceof Error ? err.stack : undefined,
 				});
 			}

@@ -1,17 +1,12 @@
-import {
-	cacheBreaks,
-	cacheReadRatio,
-	duplicateBlocks,
-	growth,
-	prefixBreaks,
-	type CacheBreakOptions,
-} from "../context.ts";
+import { cacheBreaks, cacheReadRatio, duplicateBlocks, prefixBreaks, type CacheBreakOptions } from "../context.ts";
+import { requestChains } from "../context-scope.ts";
 import { cannot, fail, needTrace, type Result } from "./shared.ts";
 
 export const contextMatchers = {
 	toKeepStablePrefix(received: unknown, o: { allowAfterCompaction?: boolean; raw?: boolean } = {}): Result {
 		const t = needTrace(received);
-		if (t.requests.length < 2) return cannot("need at least two requests");
+		if (!requestChains(t).some((chain) => chain.length >= 2))
+			return cannot("need at least two requests of one agent and span");
 		const breaks = prefixBreaks(t, o);
 		return {
 			pass: breaks.length === 0,
@@ -37,21 +32,18 @@ export const contextMatchers = {
 
 	toGrowAtMost(received: unknown, bytesPerTurn: number): Result {
 		const t = needTrace(received);
-		const agents = [...new Set(t.requests.map((r) => r.agent))];
 		let compared = 0;
-		for (const a of agents) {
-			const reqs = t.requests.filter((r) => r.agent === a);
-			const sizes = growth(t, a);
-			for (let i = 1; i < sizes.length; i++) {
+		for (const reqs of requestChains(t)) {
+			for (let i = 1; i < reqs.length; i++) {
 				compared++;
-				const delta = sizes[i] - sizes[i - 1];
+				const delta = reqs[i].bytes - reqs[i - 1].bytes;
 				if (delta > bytesPerTurn)
 					return fail(
-						`request ${reqs[i].index} (${a}) grew ${delta} bytes over the previous one, limit ${bytesPerTurn}`,
+						`request ${reqs[i].index} (${reqs[i].agent}) grew ${delta} bytes over the previous one, limit ${bytesPerTurn}`,
 					);
 			}
 		}
-		if (!compared) return cannot("need two requests of one agent");
+		if (!compared) return cannot("need two requests of one agent and span");
 		return { pass: true, message: () => `expected growth above ${bytesPerTurn} bytes per turn` };
 	},
 

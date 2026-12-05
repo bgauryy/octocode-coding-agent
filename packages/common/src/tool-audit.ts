@@ -57,7 +57,7 @@ export function toolAudit(
 }
 
 /** Tools unused in the kept days first, then the lowest rate. */
-export const compareAudit = (a: ToolAudit, b: ToolAudit): number =>
+const compareAudit = (a: ToolAudit, b: ToolAudit): number =>
 	Number(a.lastUsed !== undefined) - Number(b.lastUsed !== undefined) || a.rate - b.rate;
 
 /** Rows with an audit in audit order (stable), then the rows without one in their order. */

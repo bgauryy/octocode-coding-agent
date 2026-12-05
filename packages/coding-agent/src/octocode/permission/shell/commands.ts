@@ -200,6 +200,7 @@ function add(
 	const runsProgram = (because: string | undefined): void => {
 		if (because === undefined) return;
 		entry.opaque = true;
+		entry.swapsProgram = true;
 		entry.opaqueBecause ??= because;
 	};
 	// A variable set in front (`PATH=/tmp/x cat`, `GIT_SSH_COMMAND=… git fetch`, `env GIT_PAGER=… make`) that swaps the program run.
@@ -372,7 +373,14 @@ function walk(root: Node, depth: number): Collected | undefined {
 	const because = programSwap(root, false);
 	if (because !== undefined)
 		// Named `git`, the program it reaches: an entry of assignments only is no command to the team gate.
-		out.commands.push({ words: ["git"], literals: [undefined], redirects: [], opaque: true, opaqueBecause: because });
+		out.commands.push({
+			words: ["git"],
+			literals: [undefined],
+			redirects: [],
+			opaque: true,
+			swapsProgram: true,
+			opaqueBecause: because,
+		});
 	for (const definition of root.descendantsOfType("function_definition")) {
 		const name = definition?.childForFieldName("name")?.text;
 		if (name) out.functions.push(name);

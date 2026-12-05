@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { thinParameters } from "../src/presentation/declaration.ts";
 
-const open = (properties: Record<string, unknown>) => ({ type: "object", properties, additionalProperties: true });
+const open = (properties: Record<string, unknown>) => ({ type: "object", properties });
 
 type Catalog = { tools: { name: string; inputSchema: Record<string, unknown> }[] };
 const catalog = JSON.parse(
@@ -150,7 +150,7 @@ describe("thin MCP declarations of nested fields", () => {
 		};
 		const tuple = { type: "array", prefixItems: [{ type: "integer" }], items: { type: "string" } };
 		const thin = thinParameters({ properties: { map, tuple } });
-		expect(thin).toHaveProperty("properties.map.additionalProperties", true);
+		expect(thin).not.toHaveProperty("properties.map.additionalProperties");
 		expect(thin).toHaveProperty("properties.tuple", { type: "array" });
 	});
 
@@ -214,7 +214,7 @@ describe("thin MCP declarations of nested fields", () => {
 		expect(names).toHaveLength(32);
 		expect(names[0]).toBe("f39");
 		expect(names.slice(1)).toEqual(Array.from({ length: 31 }, (_, i) => `f${i}`));
-		expect(thin.properties.options.additionalProperties).toBe(true);
+		expect(thin.properties.options.additionalProperties).toBeUndefined();
 	});
 
 	it("declares Octocode localFetch's range lines, the field models could not name from `queries: array`", () => {

@@ -1,4 +1,4 @@
-import { visibleWidth } from "../utils/width.ts";
+import { visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 
 interface FractionNode {
 	type: "fraction";

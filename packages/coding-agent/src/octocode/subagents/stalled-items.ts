@@ -36,11 +36,13 @@ export interface StallSources {
 	lastEdit(agent: string): number;
 	/** The child's last model or tool event; undefined once its process exited (or while it is queued). */
 	lastOutput(agent: string): number | undefined;
+	/** When the child's run started: a child that just began has made no progress yet, but is not silent since the item's old update. */
+	startedAt?(agent: string): number | undefined;
 }
 
 /**
  * The delegated items to watch: each ongoing item a live child serves, with the latest of its own update (note, step,
- * claim), the child's last file change and, while a background job for it runs, now. A child whose process exited is
+ * claim), the child's last file change, the child's start and, while a background job for it runs, now. A child whose process exited is
  * not named: what its run still does is the parent's work. A child that made a model or tool event within the window
  * works one item at a time, so only its most recently moved item is watched; its other items wait their turn.
  * One pass over the served pairs, one edit-log read per child. `windowMs` is the stall limit.
@@ -54,7 +56,9 @@ export function stallSubjects(sources: StallSources, now: number, windowMs = STA
 		if (!item || item.state !== "ongoing") continue;
 		let edited = edits.get(agent);
 		if (edited === undefined) edits.set(agent, (edited = sources.lastEdit(agent)));
-		const lastProgressAt = sources.jobs.has(itemKey(item.ref) ?? item.ref) ? now : Math.max(item.updatedAt, edited);
+		const lastProgressAt = sources.jobs.has(itemKey(item.ref) ?? item.ref)
+			? now
+			: Math.max(item.updatedAt, edited, sources.startedAt?.(agent) ?? 0);
 		const list = byAgent.get(agent) ?? [];
 		list.push({ ref: item.ref, agent, lastProgressAt });
 		byAgent.set(agent, list);
@@ -90,6 +94,7 @@ function subjects(
 			jobs,
 			lastEdit: (agent) => log?.changes({ withinMs: windowMs, agent }, now)[0]?.at ?? 0,
 			lastOutput: (agent) => team.approvals.lastOutput(agent),
+			startedAt: (agent) => team.members().find((member) => member.id === agent)?.joinedAt,
 		},
 		now,
 		windowMs,

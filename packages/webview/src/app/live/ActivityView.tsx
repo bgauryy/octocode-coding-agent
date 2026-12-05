@@ -9,7 +9,7 @@ import { SegmentedControl } from "../ui/fields.tsx";
 import { AlertIcon, ArrowDownIcon, FeedIcon, PauseIcon, PlayIcon, PulseIcon, TerminalIcon } from "../ui/icons.tsx";
 import { Button, cx, EmptyState } from "../ui/primitives.tsx";
 import { StateMark } from "../ui/StateMark.tsx";
-import type { UiState } from "@octocodeai/octocode-contracts";
+import { isPendingApplicationPhase, type UiState } from "@octocodeai/octocode-contracts";
 import {
 	type ConnectionTone,
 	EVENT_LIMIT,
@@ -42,12 +42,16 @@ const LAYOUTS = [
 export function ActivityView({ index, params, setParams }: ViewProps) {
 	const { workspace, session } = useLive();
 	const tone = useStore(session, (state) => state.status.tone);
+	const working = useStore(session, ({ application }) =>
+		Boolean(application?.streaming || (application?.phase && isPendingApplicationPhase(application.phase))),
+	);
 	const available = useStore(workspace, (state) => state.snapshot !== null);
 	const { filter, paused, displayedEvents } = useStore(
 		workspace,
 		useShallow((state) => ({ filter: state.filter, paused: state.paused, displayedEvents: state.displayedEvents })),
 	);
 	const layout = params.mode === "terminal" ? "terminal" : "feed";
+	const liveProgress = working && tone === "live" && !paused;
 	const events = useMemo(() => selectEvents({ filter, displayedEvents }), [filter, displayedEvents]);
 	const feed = useMemo(() => groupFeed(events, filter === "tools"), [events, filter]);
 	const modelShown = useMemo(() => modelChanges(events), [events]);
@@ -96,7 +100,7 @@ export function ActivityView({ index, params, setParams }: ViewProps) {
 			<SessionComposer />
 			<LiveRun />
 			{layout === "terminal" ? (
-				<TerminalTranscript entries={commands} />
+				<TerminalTranscript entries={commands} live={liveProgress} />
 			) : (
 				<>
 					<div className="feed-controls">
@@ -122,9 +126,9 @@ export function ActivityView({ index, params, setParams }: ViewProps) {
 							{feed.map((entry) => (
 								<li key={entry.kind === "tools" ? `tools:${entry.id}` : entry.event.id}>
 									{entry.kind === "tools" ? (
-										<ToolGroup entry={entry} />
+										<ToolGroup entry={entry} live={liveProgress} />
 									) : (
-										<ResultCard event={entry.event} showModel={modelShown.has(entry.event.id)} />
+										<ResultCard event={entry.event} live={liveProgress} showModel={modelShown.has(entry.event.id)} />
 									)}
 								</li>
 							))}
@@ -208,17 +212,23 @@ function Overview({ ongoing }: { ongoing: number }) {
 }
 
 /** Two or more consecutive tool calls read as one step; a group with a failure opens so the error is visible. */
-const ToolGroup = memo(function ToolGroup({ entry }: { entry: Extract<FeedEntry, { kind: "tools" }> }) {
+const ToolGroup = memo(function ToolGroup({
+	entry,
+	live,
+}: {
+	entry: Extract<FeedEntry, { kind: "tools" }>;
+	live: boolean;
+}) {
 	const { total, running, failed, done, notRun } = entry.summary;
 	const mark: UiState = running ? "running" : failed ? "failed" : notRun === total ? "stopped" : "done";
 	return (
 		<details className={cx("tool-group", failed > 0 && "has-failure")} open={failed > 0}>
 			<summary>
-				<StateMark state={mark} />
+				<StateMark state={!live && mark === "running" ? "pending" : mark} />
 				<span className="tool-group-title">{plural(total, "tool call")}</span>
 				<span className="muted">
 					{running
-						? `Running · ${done}/${total} done${failed ? ` · ${failed} failed` : ""}`
+						? `${live ? "Running" : "Last reported"} · ${done}/${total} done${failed ? ` · ${failed} failed` : ""}`
 						: failed || notRun
 							? [
 									failed ? `${failed} failed` : "",
@@ -233,7 +243,7 @@ const ToolGroup = memo(function ToolGroup({ entry }: { entry: Extract<FeedEntry,
 			<ol className="tool-group-list">
 				{entry.events.map((event) => (
 					<li key={event.id}>
-						<ResultCard event={event} compact />
+						<ResultCard event={event} compact live={live} />
 					</li>
 				))}
 			</ol>

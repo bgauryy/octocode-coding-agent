@@ -6,14 +6,10 @@
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use super::anthropic_thinking::fit_budget;
+use super::anthropic_thinking::{ModelLimits, fit_request};
 use super::levels::{Budgets, LevelMap, Levels, budget_for};
 use super::number;
 
-/// Tokens always left for the answer when a thinking budget shares the response ceiling.
-const ANSWER_TOKENS: f64 = 1024.0;
-/// Room kept between the context and the window.
-const CONTEXT_SAFETY_TOKENS: f64 = 4096.0;
 /// The beta that lets a request bind replayed thinking blocks to the prompt and tools they were made with.
 const THINKING_BINDING_BETA: &str = "thinking-binding-controls-2026-08-01";
 const INTERLEAVED_THINKING_BETA: &str = "interleaved-thinking-2025-05-14";
@@ -284,26 +280,17 @@ pub fn plan_thinking(facts: &ThinkingFacts) -> Result<Value, String> {
         }
         return Ok(Value::Object(plan));
     }
-    let requested_budget = budget_for(level, facts.thinking_budgets.as_ref())?;
-    let mut budget = requested_budget;
-    let adjusted = match facts.base_max_tokens {
-        None => model.max_tokens,
-        Some(base) => (base + budget).min(model.max_tokens),
+    let limits = ModelLimits {
+        max_tokens: model.max_tokens,
+        context_window: model.context_window,
     };
-    if adjusted <= budget {
-        budget = budget.min((adjusted - ANSWER_TOKENS).max(0.0));
-    }
-    let output_limit = adjusted.min(model.max_tokens).max(1.0);
-    let max_tokens = if model.context_window <= 0.0 {
-        output_limit
-    } else {
-        let context = facts
-            .context_tokens
-            .ok_or("contextTokens is required for a budget thinking plan")?;
-        output_limit.min((model.context_window - context - CONTEXT_SAFETY_TOKENS).max(1.0))
-    };
-    let sent = fit_budget(budget, max_tokens);
-    let requested = fit_budget(requested_budget, model.max_tokens);
+    let fit = fit_request(
+        budget_for(level, facts.thinking_budgets.as_ref())?,
+        limits,
+        facts.base_max_tokens,
+        facts.context_tokens,
+    )?;
+    let (max_tokens, sent, requested) = (fit.max_tokens, fit.sent, fit.requested);
     plan.insert("maxTokens".into(), number(max_tokens));
     if sent != 0.0 {
         plan.insert("reasoning".into(), json!(level));

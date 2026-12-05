@@ -44,8 +44,10 @@ export function togglePinned(workspaces: WebWorkspacesPrefs, id: string): WebWor
 }
 
 /** User-level, so never scoped to a session or repository. */
-export async function readWebPrefs(access: string): Promise<WebPrefs> {
-	return prefsFrom(await requestJson(WEB_PREFS_ROUTE, { headers: bearer(access) }, "Could not load preferences"));
+export async function readWebPrefs(access: string, signal?: AbortSignal): Promise<WebPrefs> {
+	return prefsFrom(
+		await requestJson(WEB_PREFS_ROUTE, { headers: bearer(access), signal }, "Could not load preferences"),
+	);
 }
 
 /** Saves the given fields; the host keeps the others as they are. Needs the launch capability. */

@@ -103,12 +103,16 @@ export function failedNext(
 	// The provider that refused is the one that answered last: a `retry.fallbackModels` switch moves a child off its route.
 	const model = ran?.model ?? route.model;
 	const provider = model ? providerOf(model) : "";
+	const rateLimited = isRateLimitedText(error);
+	const transient = isRetryableErrorText(error);
 	const advice = renderPrompt("notices/subagents/failed-next.md", {
+		// Another model is an option when the route itself failed: refused, or outlasted the retries without a rate limit.
+		switchModel: kind !== undefined || (!rateLimited && transient),
 		billing: kind === "billing",
 		credential: kind === "credential",
 		request: kind === "request",
-		rateLimited: isRateLimitedText(error),
-		transient: isRetryableErrorText(error),
+		rateLimited,
+		transient,
 		narrower: FAILED_NEXT,
 		other: Boolean(route.parent) && provider !== providerOf(route.parent ?? ""),
 		parent: route.parent,

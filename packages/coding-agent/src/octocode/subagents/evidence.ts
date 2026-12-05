@@ -1,6 +1,11 @@
 import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { sha256 } from "@octocodeai/octocode-common/atomic-file";
+import type { RunDetails } from "./run-types.ts";
+
+/** The bundled desktop specialist's reports cite screenshots as proof: the harness opens them. */
+export const evidenceFor = (details: RunDetails, text: string): string[] =>
+	details.profile === "desktop" ? evidenceNotes(text, details.startedAt) : [];
 
 /** The most image paths a report is checked for, and the largest file hashed: a report is a summary, not a gallery. */
 const MAX_PATHS = 10;

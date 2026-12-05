@@ -4,7 +4,7 @@
 use napi_derive::napi;
 use octocode_core_session::append::{self, OwnTail, SyncMode};
 use octocode_core_session::codec::{SessionCodec, json_exceeds_depth, parse_json};
-use octocode_core_session::redact::set_secret_values;
+use octocode_core_session::redact::{redact_entry, set_secret_values};
 use serde_json::Value;
 use std::path::Path;
 
@@ -106,6 +106,19 @@ impl Default for NapiSessionCodec {
 #[napi]
 pub fn set_session_secret_values(values: Vec<String>) {
     set_secret_values(values);
+}
+
+/// The entry (JSON text) with credentials removed, as session lines are redacted: for a reader that shows an entry
+/// from memory (an export) with the same rules the file writer applies.
+#[napi]
+pub fn redact_session_entry(entry: String) -> napi::Result<String> {
+    let deep = json_exceeds_depth(&entry, DEEP_ENTRY);
+    on_deep_stack(deep, || {
+        let record =
+            parse_json(&entry).ok_or_else(|| "session entry is not valid JSON".to_owned())?;
+        serde_json::to_string(&redact_entry(&record)).map_err(|error| error.to_string())
+    })
+    .map_err(err)
 }
 
 /// The outcome of an append: `ok`, else the message, error code and the file's size afterwards.

@@ -58,6 +58,21 @@ it("persists revisions, rejects stale approvals and restores planning on branch 
 	expect(getCurrentSystemMessage(harness.session.messages)?.sections?.planning).toBeUndefined();
 });
 
+it("finds the planning control by its role, not by the name `plan`", async () => {
+	harness = await createHarness({
+		features: testFeatures([
+			{
+				owner: "native",
+				path: "<inline:octocode>",
+				factory: (api) => {
+					api.commands.register("plan", { description: "a command that only has the name", handler: async () => {} });
+				},
+			},
+		]),
+	});
+	await expect(harness.session.controlPlan({ action: "show" })).rejects.toThrow("require native features");
+});
+
 it("does not announce planning if stopping work fails, and can retry", async () => {
 	const stop = vi.fn().mockRejectedValueOnce(new Error("job did not stop")).mockResolvedValue(undefined);
 	harness = await createHarness({

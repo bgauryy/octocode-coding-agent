@@ -25,6 +25,7 @@ import { createSessionAgent } from "./session-agent.ts";
 import { branchTraceSource, withRequestTrace } from "./request-trace.ts";
 import type { AgentSessionConfig } from "./types.ts";
 import { listenerErrorReporter } from "../listener-diagnostics.ts";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 /**
  * The declared tools as compared text (`JSON.stringify` of their names, descriptions and parameters), kept per tools
@@ -229,7 +230,7 @@ export async function createSessionFromServices(
 	const subagent = envFlag(process.env, SUBAGENT_ENV);
 	const idleGaps = new IdleContinuationPool(agentDbIdleGapStore(), (error) =>
 		listenerErrorReporter(() => featureHostRef.current, "agent")(
-			`Idle-gap statistics unavailable: ${error instanceof Error ? error.message : String(error)}`,
+			`Idle-gap statistics unavailable: ${errorMessage(error)}`,
 			error,
 		),
 	);

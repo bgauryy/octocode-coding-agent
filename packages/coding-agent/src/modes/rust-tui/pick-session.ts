@@ -4,6 +4,7 @@
  * request's id from the ports the caller (the native `/resume`) passed, as the Node picker uses them.
  */
 
+import { listByScope } from "../../core/session-ops/session-list.ts";
 import type { TerminalResponseData } from "@octocodeai/octocode-contracts";
 import { type SessionInfo, SessionManager } from "../../core/session-manager.ts";
 import type { SessionPickerOptions, SessionRemoval, SessionScope } from "../../core/session-picker.ts";
@@ -29,18 +30,6 @@ function row(info: SessionInfo): SessionRow {
 		messageCount: info.messageCount,
 		firstMessage: info.firstMessage,
 	};
-}
-
-/** Every session in this folder's list, or every session there is (`all`), as the Node picker lists them. */
-async function listSessions(
-	manager: SessionManager,
-	scope: SessionScope,
-	signal?: AbortSignal,
-): Promise<SessionInfo[]> {
-	if (scope === "current") return SessionManager.list(manager.getCwd(), manager.getSessionDir(), undefined, signal);
-	return manager.usesDefaultSessionDir()
-		? SessionManager.listAll(undefined, signal)
-		: SessionManager.listAll(manager.getSessionDir(), undefined, signal);
 }
 
 interface OpenPicker {
@@ -110,14 +99,14 @@ export class SessionPickers {
 	 */
 	async list(request: { picker?: string; scope?: SessionScope; all?: true; query?: string }): Promise<SessionList> {
 		const scope: SessionScope = request.scope ?? (request.all ? "all" : "current");
-		if (request.picker === undefined) return { sessions: (await listSessions(this.manager(), scope)).map(row) };
+		if (request.picker === undefined) return { sessions: (await listByScope(this.manager(), scope)).map(row) };
 		const picker = this.picker(request.picker);
 		const only = picker.options.onlySessions;
 		const { signal } = picker.controller;
 		let listed: SessionInfo[];
 		if (request.query !== undefined && picker.listed?.scope === scope) listed = picker.listed.infos;
 		else {
-			listed = await listSessions(this.manager(), scope, signal);
+			listed = await listByScope(this.manager(), scope, undefined, signal);
 			picker.listed = { scope, infos: listed };
 		}
 		const infos = listed.filter((info) => !only || only.has(info.id));

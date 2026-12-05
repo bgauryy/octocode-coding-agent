@@ -116,6 +116,12 @@ export function count(db: DatabaseSync, repoKey: MemoryContext, scope: ScopeFilt
 	return num(row.n);
 }
 
+/** Ranks agent-written, unpinned notes handed over `recalls` times and never read at `factor` of their score. */
+export interface IgnoredDemotion {
+	recalls: number;
+	factor: number;
+}
+
 /** FTS5 matches of `match`, best first, each row carrying `bm25_score` (lower is better, negative for matches). */
 export function searchFts(
 	db: DatabaseSync,
@@ -125,11 +131,16 @@ export function searchFts(
 	exclude: ReadonlySet<number>,
 	limit: number,
 	offset = 0,
+	demotion?: IgnoredDemotion,
 ): Row[] {
 	const where = scopeSql(repoKey, scope);
+	// bm25() is negative and lower is better, so a factor below 1 moves a note down.
+	const score = demotion
+		? `bm25(memories_fts, ${BM25_WEIGHTS}) * CASE WHEN m.pinned = 0 AND m.author <> 'user' AND m.use_count >= ${Math.trunc(demotion.recalls)} AND m.read_count = 0 THEN ${demotion.factor} ELSE 1 END`
+		: `bm25(memories_fts, ${BM25_WEIGHTS})`;
 	return db
 		.prepare(
-			`SELECT m.*, bm25(memories_fts, ${BM25_WEIGHTS}) AS bm25_score FROM memories_fts JOIN memories m ON m.id = memories_fts.rowid ` +
+			`SELECT m.*, ${score} AS bm25_score FROM memories_fts JOIN memories m ON m.id = memories_fts.rowid ` +
 				`WHERE memories_fts MATCH ? AND ${where.sql} AND ${showSql()} AND m.id NOT IN (SELECT value FROM json_each(?)) ORDER BY bm25_score, m.id DESC LIMIT ? OFFSET ?`,
 		)
 		.all(match, ...where.params, JSON.stringify([...exclude]), limit, offset);
@@ -258,11 +269,17 @@ export function retag(db: DatabaseSync, id: number, change: { keywords: string; 
 	);
 }
 
-/** Records that each of `ids` was handed to the model. */
-export function markUsed(db: DatabaseSync, context: MemoryContext, ids: readonly number[], now: number): void {
+/** Records that each of `ids` was handed to the model; `read`: the model asked for the whole note. */
+export function markUsed(
+	db: DatabaseSync,
+	context: MemoryContext,
+	ids: readonly number[],
+	now: number,
+	read = false,
+): void {
 	const scope = scopeSql(context, "all");
 	db.prepare(
-		`UPDATE memories AS m SET last_used = ?, use_count = use_count + 1 WHERE id IN (SELECT value FROM json_each(?)) AND ${scope.sql}`,
+		`UPDATE memories AS m SET last_used = ?, use_count = use_count + 1${read ? ", read_count = read_count + 1" : ""} WHERE id IN (SELECT value FROM json_each(?)) AND ${scope.sql}`,
 	).run(now, JSON.stringify(ids), ...scope.params);
 }
 

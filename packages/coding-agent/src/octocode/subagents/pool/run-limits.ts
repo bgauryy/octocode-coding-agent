@@ -1,35 +1,19 @@
 import type { Api, Model } from "@octocodeai/octocode-ai";
 import { renderPrompt } from "../../../core/prompt-template.ts";
-import type { ProviderWireApi, RustModelEndpointConfig } from "../../../core/rust-core/napi-bridge.ts";
+import type { RustModelEndpointConfig } from "../../../core/rust-core/napi-bridge.ts";
 import { getPromptCacheTtlMs } from "../../../core/cache-warmer/economics.ts";
 import type { ChildRun } from "../process/run-phase.ts";
 import { STAGGER_MAX_WAIT_MS } from "../stagger.ts";
 import type { ChildRunInputs, RustLoopTexts, RustPrefixStagger } from "./rust-pool-types.ts";
 
-/** The wire protocols the runtime's endpoint can name; any other model api is named as `openai-completions`, which only labels the endpoint. */
-const ENDPOINT_APIS: ReadonlySet<string> = new Set<ProviderWireApi>([
-	"openai-completions",
-	"openai-responses",
-	"anthropic-messages",
-	"google-gemini",
-	"google-generative-ai",
-]);
-
 /**
  * The inputs of a pooled child's run the runtime needs besides what its session carries (prompt and tools): the
  * stagger, cache clock and loop texts its model decides. Compaction is the child session's own. The request limit is not one: it is the run's
  * `RequestBudget` (`RustPoolExecutor`), never the runtime's. The endpoint only names the
- * provider, the model and the cache settings (its url is never requested): the child's session sends every request.
+ * provider, the model and the cache settings: the child's session sends every request.
  */
 export function childRunInputs(run: ChildRun, model: Model<Api>): ChildRunInputs {
-	const api: ProviderWireApi = ENDPOINT_APIS.has(model.api)
-		? model.api === "google-generative-ai"
-			? "google-gemini"
-			: (model.api as ProviderWireApi)
-		: "openai-completions";
 	const endpoint: RustModelEndpointConfig = {
-		api,
-		url: `host://${model.provider}/${model.id}`,
 		model: model.id,
 		provider: model.provider,
 		...(run.identity.promptCacheKey ? { promptCacheKey: run.identity.promptCacheKey } : {}),

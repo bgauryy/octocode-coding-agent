@@ -3,6 +3,7 @@
  * /resume session selector.
  */
 
+import { listByScope } from "../../../core/session-ops/session-list.ts";
 import path from "node:path";
 import { Spacer } from "@octocodeai/octocode-tui";
 import { disposeTranscript } from "./transcript-dispose.ts";
@@ -278,12 +279,8 @@ export function showTreeSelector(host: SessionNavigationHost, initialSelectedId?
 export function showSessionSelector(host: SessionNavigationHost): void {
 	void host.showSelector((done) => {
 		const selector = new SessionSelectorComponent(
-			(onProgress, signal) =>
-				SessionManager.list(host.sessionManager.getCwd(), host.sessionManager.getSessionDir(), onProgress, signal),
-			(onProgress, signal) =>
-				host.sessionManager.usesDefaultSessionDir()
-					? SessionManager.listAll(onProgress, signal)
-					: SessionManager.listAll(host.sessionManager.getSessionDir(), onProgress, signal),
+			(onProgress, signal) => listByScope(host.sessionManager, "current", onProgress, signal),
+			(onProgress, signal) => listByScope(host.sessionManager, "all", onProgress, signal),
 			// oxlint-disable-next-line typescript/no-misused-promises -- the selector ignores the callback's result
 			async (sessionPath) => {
 				done();
@@ -330,8 +327,20 @@ export async function offerForkOfTornSession(
 	);
 }
 
+/** What resuming a session asks of its host: the Node UI, or the Rust UI's client bridge. */
+export type ResumeSessionPort = Pick<
+	InteractiveModeHost,
+	| "clearStatusIndicator"
+	| "handleFatalRuntimeError"
+	| "promptForMissingSessionCwd"
+	| "sessionManager"
+	| "showConfirmDialog"
+	| "showStatus"
+	| "showWarning"
+> & { runtimeHost: Pick<InteractiveModeHost["runtimeHost"], "switchSession"> };
+
 export async function handleResumeSession(
-	host: SessionNavigationHost,
+	host: ResumeSessionPort,
 	sessionPath: string,
 	options?: Parameters<CommandContext["switchSession"]>[1],
 ): Promise<{ cancelled: boolean }> {

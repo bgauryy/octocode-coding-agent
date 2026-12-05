@@ -11,6 +11,7 @@ import {
 } from "../openai-completions/reasoning-details.ts";
 
 import { appendGrammarToolInputJsonDelta, type GrammarToolInputJsonBuffer } from "../constrained-sampling.ts";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 interface DeltaCall {
 	type?: string;
@@ -65,7 +66,7 @@ export function normalizeCompletionsResponse(
 				parsed = JSON.parse(event.data);
 			} catch (error) {
 				throw new Error(
-					`Could not parse OpenAI Completions SSE event: ${error instanceof Error ? error.message : String(error)}; data=${redactProviderText(event.data)}`,
+					`Could not parse OpenAI Completions SSE event: ${errorMessage(error)}; data=${redactProviderText(event.data)}`,
 					{ cause: error },
 				);
 			}

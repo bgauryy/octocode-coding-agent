@@ -1,8 +1,11 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
-import { stripRowMarks, WRAP_JOIN_MARK } from "../src/utils/row-marks.ts";
-import { wrapTextWithAnsi } from "../src/utils/wrap.ts";
-import { visibleWidth } from "../src/utils/width.ts";
+import {
+	stripRowMarks,
+	WRAP_JOIN_MARK,
+	wrapTextWithAnsi,
+	visibleWidth,
+} from "@octocodeai/octocode-common/terminal-width";
 
 /** Rows without their zero-width row marks: what the terminal draws. */
 const unmarked = (lines: string[]): string[] => lines.map(stripRowMarks);

@@ -95,7 +95,7 @@ describe("root composition in tool schemas", () => {
 				},
 			},
 		).result();
-		expect(schema).toEqual({ ...lifted, required: [] });
+		expect(schema).toEqual(lifted);
 	});
 
 	it("lifts for Bedrock and keeps Google's full JSON Schema for parametersJsonSchema", async () => {

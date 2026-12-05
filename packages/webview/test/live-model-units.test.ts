@@ -130,6 +130,11 @@ describe("feed shaping", () => {
 	it("runPhase reports compaction, retries and a blocking dialog ahead of the run's own phases", () => {
 		const idle = { ...application, streaming: false };
 		expect(runPhase({ ...idle, status: "compacting" })).toEqual({ kind: "compacting" });
+		const progress = { reason: "manual" as const, elapsedMs: 1200, receivedChars: 0 };
+		expect(runPhase({ ...idle, status: "compacting", statusCompaction: progress })).toEqual({
+			kind: "compacting",
+			progress,
+		});
 		expect(runPhase({ ...idle, status: "retrying" })).toEqual({ kind: "retrying" });
 		expect(runPhase({ ...idle, status: "retrying", statusDetail: "Retry 1 of 3", statusUntil: 9_000 })).toEqual({
 			kind: "retrying",

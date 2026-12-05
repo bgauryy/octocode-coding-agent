@@ -8,7 +8,7 @@ import { completionField, undeclaredEntityFields, linkInput } from "../../src/oc
 const declared = { completion: completionField("done: the result") };
 const parameters = Type.Object(declared, { additionalProperties: false });
 const plan = planParameters("ops");
-// What a call may carry: the declaration plus the older forms (a stored-shape completion, a version, link objects).
+// Internal completion metadata and strict-provider nulls remain accepted.
 const validation = Type.Object({ ...declared, ...undeclaredEntityFields }, { additionalProperties: false });
 const planValidation = planAccepted(plan);
 const completion = {
@@ -64,16 +64,16 @@ describe("backlog entity schema", () => {
 		const resource = { resource: "reports", namespace: "n", id: "r1" };
 		expect(Value.Check(validation, link({ target: "src/a.ts" }))).toBe(true);
 		expect(Value.Check(validation, link({ resource }))).toBe(true);
-		expect(Value.Check(validation, link({ target: { resource: "files", path: "src/a.ts" } }))).toBe(true);
+		expect(Value.Check(validation, link({ target: { resource: "files", path: "src/a.ts" } }))).toBe(false);
 		expect(Value.Check(validation, link({ target: null, resource }))).toBe(true);
 		expect(Value.Check(parameters, link({ target: "src/a.ts" }))).toBe(false);
-		// A `backlogPlan` entry takes the same links in every form, and a version it does not declare.
+		// Entries accept the same current links and optimistic versions.
 		expect(Value.Check(entryAccepted, { title: "t", ...link({ target: "src/a.ts" }) })).toBe(true);
 		expect(Value.Check(entryAccepted, { id: "B1", version: 3, ...link({ resource }) })).toBe(true);
 		expect(Value.Check(entryAccepted, { id: "B1", bogus: 1 })).toBe(false);
 		const call = (entry: object) => ({ op: "edit", items: [entry] });
 		expect(Value.Check(plan, call({ id: "B1", priority: "p1" }))).toBe(true);
-		// The declared forms of a link pass the declaration; the older ones only the looser validation.
+		// Object targets are unsupported; strict-provider nulls are normalized by validation.
 		expect(Value.Check(plan, call({ id: "B1", ...link({ target: "src/a.ts" }) }))).toBe(true);
 		expect(Value.Check(plan, call({ id: "B1", ...link({ resource }) }))).toBe(true);
 		expect(Value.Check(plan, call({ id: "B1", ...link({ target: { resource: "files", path: "a" } }) }))).toBe(false);
@@ -84,7 +84,7 @@ describe("backlog entity schema", () => {
 
 	describe("linkInput", () => {
 		const resource = { resource: "memories", namespace: "n", id: "m1" };
-		it("maps a string target, a resource and a legacy object target to stored links", () => {
+		it("maps string targets and resources to stored links", () => {
 			expect(
 				linkInput(
 					[
@@ -92,7 +92,7 @@ describe("backlog entity schema", () => {
 						{ relation: "related", target: "https://example.com/x" },
 						{ relation: "related", target: "b7" },
 						{ relation: "output", resource, target: null },
-						{ relation: "output", target: { resource: "files", path: "src/b.ts" } },
+						{ relation: "output", target: "src/b.ts" },
 					],
 					"repo",
 				),

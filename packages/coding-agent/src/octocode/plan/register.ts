@@ -96,6 +96,7 @@ export function registerPlanning(api: FeatureSetup, commands: Subcommands, stopW
 		}
 	};
 	commands.add("plan", {
+		role: "plan",
 		description: builtinDescription("plan"),
 		argumentHint: "[description|--show|--off|--approve <revision>]",
 		dialog: "interaction",

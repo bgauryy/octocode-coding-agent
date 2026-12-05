@@ -51,6 +51,8 @@ export interface Subcommand {
 	argumentHint?: string;
 	/** The only first words accepted (see `RegisteredCommand.argumentWords`); omit when free text is valid. */
 	argumentWords?: readonly string[];
+	/** The host's role for this command (see `RegisteredCommand.role`). */
+	role?: "plan";
 	dialog?: "handler" | "interaction";
 	handler(args: string, ctx: CommandContext): Promise<void>;
 	complete?(prefix: string): AutocompleteItem[] | null;
@@ -94,6 +96,7 @@ export class Subcommands {
 				description: command.description,
 				...(command.argumentHint && { argumentHint: command.argumentHint }),
 				...(command.argumentWords && { argumentWords: command.argumentWords }),
+				...(command.role && { role: command.role }),
 				getArgumentCompletions: (prefix) => command.complete?.(prefix.trimStart()) ?? null,
 				handler: async (args, ctx) =>
 					command.dialog === "interaction"

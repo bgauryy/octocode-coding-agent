@@ -1784,7 +1784,8 @@ describe("InteractiveMode.showLoadedResources", () => {
 		});
 
 		const output = renderAll(fakeThis.loadedResourcesContainer);
-		expect(output).toContain("⚠ 1 skill file with problems");
+		// Quiet startup keeps only the warnings summary (the registry entry behind `/warnings`), never the listing.
+		expect(output).toContain("⚠ 1 warning · /warnings");
 		expect(output).not.toMatch(/^Skills\s/m);
 	});
 

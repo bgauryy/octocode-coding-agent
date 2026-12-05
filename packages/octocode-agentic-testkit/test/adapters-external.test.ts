@@ -74,6 +74,8 @@ describe("codex via gateway", () => {
 					durationMs: run.durationMs,
 				})}`,
 			);
+			expect(run.timedOut, run.stderr.slice(-2000)).toBe(false);
+			expect(run.exitCode, run.stderr.slice(-2000)).toBe(0);
 			expect(gw.errors).toEqual([]);
 			expect(reqs.length).toBeGreaterThanOrEqual(2);
 			expect(gw.trace).toHaveCalledMcp("docs", "search", { args: { query: "cache" }, before: "answer" });

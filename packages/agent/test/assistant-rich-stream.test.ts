@@ -4,7 +4,7 @@ import {
 	createAssistantMessageEventStream,
 	type Model,
 } from "@octocodeai/octocode-ai";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import type { AgentEvent, StreamFn } from "../src/types.ts";
 import { makeAgent } from "./utils/agent-factory.ts";
 
@@ -37,11 +37,11 @@ it("publishes artifacts and annotations before the provider finishes the respons
 	const events: AgentEvent[] = [];
 	agent.subscribe((event) => void events.push(structuredClone(event)));
 	const pending = agent.prompt("go");
-	const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 20));
 	try {
-		await settle();
 		response.push({ type: "start", partial });
-		await settle();
+		await vi.waitFor(() =>
+			expect(events.some((event) => event.type === "message_start" && event.message.role === "assistant")).toBe(true),
+		);
 		const updates: AssistantContent[] = [
 			{ type: "image", data: "aW1hZ2U=", mimeType: "image/png" },
 			{ type: "text", text: "Source", annotations: [{ type: "citation", url: "https://example.invalid/source" }] },
@@ -49,7 +49,13 @@ it("publishes artifacts and annotations before the provider finishes the respons
 		for (const [contentIndex, content] of updates.entries()) {
 			partial.content.push(content);
 			response.push({ type: "content_update", contentIndex, partial });
-			await settle();
+			await vi.waitFor(() => {
+				const latest = events.at(-1);
+				expect(latest?.type === "message_update" && latest.assistantMessageEvent).toMatchObject({
+					type: "content_update",
+					contentIndex,
+				});
+			});
 			const latest = events.at(-1);
 			expect(latest?.type).toBe("message_update");
 			if (latest?.type !== "message_update") throw new Error("Missing live content update");

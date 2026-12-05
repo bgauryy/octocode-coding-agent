@@ -93,4 +93,63 @@ describe("CustomMessageComponent", () => {
 		expect(rows("octocode-rewind")).toEqual([" [rewind] done"]);
 		expect(rows("octocode-merge-notice")).toEqual([" [merge notice] done"]);
 	});
+
+	test("shows the text of a message without the source header the model reads", () => {
+		initTheme("dark");
+		const message: CustomMessage = {
+			role: "custom",
+			customType: "octocode-monitor-notice",
+			content: "[src system:monitor \u2713proven via in-process] t2\nmonitor ci-watch is ongoing and yours.",
+			display: true,
+			timestamp: Date.now(),
+		};
+
+		const text = new CustomMessageComponent(message).render(80).map(stripAnsi).join("\n");
+
+		expect(text).toContain("monitor ci-watch is ongoing");
+		expect(text).not.toContain("[src");
+	});
+
+	test("keeps a long host notice to one row ending in an ellipsis, as the Rust client does", () => {
+		initTheme("dark");
+		const long =
+			"ci-watch is ongoing and yours: three events since the last look, read them with monitor read or stop it.";
+		const message: CustomMessage = {
+			role: "custom",
+			customType: "octocode-monitor-notice",
+			content: `[src system:monitor \u2713proven via in-process] t2\n${long}`,
+			display: true,
+			timestamp: Date.now(),
+		};
+		const rows = new CustomMessageComponent(message)
+			.render(60)
+			.map((line) => stripAnsi(line).trimEnd())
+			.filter(Boolean);
+		expect(rows).toHaveLength(1);
+		expect(rows[0]?.endsWith("…")).toBe(true);
+		const routing = new CustomMessageComponent({ ...message, customType: "octocode-routing", content: long })
+			.render(60)
+			.map(stripAnsi)
+			.filter((row) => row.trim());
+		expect(routing.length).toBeGreaterThan(1);
+	});
+
+	test("draws a notice the host wrote as one dim row, the text on expand", () => {
+		initTheme("dark");
+		const message: CustomMessage = {
+			role: "custom",
+			customType: "octocode-monitor-notice",
+			content: "[src system:monitor \u2713proven via in-process] t2\nci-watch is ongoing\nand has 3 events.",
+			display: true,
+			timestamp: Date.now(),
+		};
+		const component = new CustomMessageComponent(message);
+		const collapsed = component
+			.render(80)
+			.map(stripAnsi)
+			.filter((row) => row.trim() !== "");
+		expect(collapsed).toEqual([expect.stringMatching(/^ *· monitor notice: ci-watch is ongoing/)]);
+		component.setExpanded(true);
+		expect(component.render(80).map(stripAnsi).join("\n")).toContain("and has 3 events.");
+	});
 });

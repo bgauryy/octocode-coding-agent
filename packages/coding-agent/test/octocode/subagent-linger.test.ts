@@ -89,9 +89,7 @@ describe("a background subagent that reported blocked", () => {
 			const id = await t.start("linger blocked on a decision");
 			await t.control.settle();
 			expect(t.reports()[0]).toContain(`reported blocked`);
-			expect(t.reports()[0]).toContain(
-				`${id} is blocked and stays resumable for ${BLOCKED_LINGER_SECONDS} s. Use \`sendMessage\` to continue it`,
-			);
+			expect(t.reports()[0]).toContain(`${id} is blocked and stays resumable for ${BLOCKED_LINGER_SECONDS} s.`);
 			expect(await t.team.send(id, "linger answered: use the second option", { replyRequired: false })).toHaveProperty(
 				"resumed",
 			);
@@ -181,7 +179,7 @@ describe("a profile's linger seconds", () => {
 			await t.control.settle();
 			expect(t.reports()[0]).toContain(`${id} stays reachable for 900 s`);
 			// The line names what the run used, so continuing it is weighed against that.
-			expect(t.reports()[0]).toMatch(/to continue it\. This run made \d+ model requests? \(≈\$0\.\d\d\) so far\.$/m);
+			expect(t.reports()[0]).toMatch(/ 900 s\. This run made \d+ model requests? \(≈\$0\.\d\d\) so far\.$/m);
 			expect(await t.team.send(id, "linger follow-up", { replyRequired: false })).toHaveProperty("resumed");
 			await t.control.settle();
 			expect(t.reports()[1]).toMatch(/Message #[1-9]\d* from your coordinator [\s\S]*linger follow-up/);

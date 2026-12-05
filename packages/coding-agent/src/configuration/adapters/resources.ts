@@ -11,6 +11,7 @@ import { homeTilde } from "@octocodeai/octocode-common/home-tilde";
 import path from "node:path";
 import { skillPathPrecedence } from "../../core/resource-loader/skill-precedence.ts";
 import { chooseSkillWinner } from "../../core/skills.ts";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 const KIND_OF_TYPE: Record<ResourceType, string> = {
 	skills: "skill",
@@ -186,7 +187,7 @@ export const resourcesAdapter: ConfigAdapter = {
 		try {
 			return await write(op, ctx, row);
 		} catch (error) {
-			return refused(op, error instanceof Error ? error.message : String(error));
+			return refused(op, errorMessage(error));
 		}
 	},
 };

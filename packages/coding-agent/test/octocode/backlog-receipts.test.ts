@@ -140,6 +140,73 @@ describe("a completion that cites a shell receipt", () => {
 		expect(t.store().get("B1")?.state).toBe("ongoing");
 	});
 
+	it("takes the finished receipt of a check that ran in the background as the latest", async () => {
+		const t = setup();
+		await t.open();
+		const started = beginVerification("yarn test", "/repo", SESSION, Date.now());
+		// The bash result holds the running receipt; the job's exit report holds the finished one.
+		t.entries.push({
+			type: "message",
+			message: { role: "toolResult", toolName: "bash", details: { job: "bash-2", verification: started } },
+		});
+		const finished = finishVerification(started, { code: 0, signal: null, seconds: 3 });
+		t.entries.push({
+			type: "custom_message",
+			customType: "octocode-bash-job",
+			content: "bash-2 exited 0",
+			details: { id: "bash-2", command: "yarn test", verification: finished },
+			display: true,
+		});
+		await t.call({ op: "done", id: "B1", completion: { ...DONE, receipt: "latest" } });
+		const done = t.store().get("B1")!.completions[0];
+		expect(done.receipt).toMatchObject({ id: receiptId(finished), state: "finished", exitCode: 0 });
+		expect(evidenceIndicator(done)).toBe("Recorded check");
+	});
+
+	it("names a passing background job that ran without verify: true as the check to rerun", async () => {
+		const t = setup();
+		await t.open();
+		t.entries.push({
+			type: "custom_message",
+			customType: "octocode-bash-job",
+			content: "bash-3 finished",
+			details: { id: "bash-3", command: "npx vitest run test/a.test.ts", how: "finished", ok: true },
+			display: true,
+		});
+		const refused = t.call({ op: "done", id: "B1", completion: { ...DONE, receipt: "latest" } });
+		await expect(refused).rejects.toThrow(/npx vitest run test\/a\.test\.ts/);
+		await expect(refused).rejects.toThrow(/verify: true/);
+		expect(t.store().get("B1")?.state).toBe("ongoing");
+	});
+
+	it("does not count a background job's check after a later edit", async () => {
+		const t = setup();
+		await t.open();
+		const started = beginVerification("yarn test", "/repo", SESSION, Date.now());
+		const finished = finishVerification(started, { code: 0, signal: null, seconds: 3 });
+		t.entries.push({
+			type: "custom_message",
+			customType: "octocode-bash-job",
+			content: "bash-2 exited 0",
+			details: { id: "bash-2", command: "yarn test", verification: finished },
+			display: true,
+		});
+		recordMutation(SESSION);
+		await t.call({ op: "done", id: "B1", completion: { ...DONE, receipt: "latest" } });
+		expect(t.store().get("B1")!.completions[0].receipt?.stale).toBe(true);
+	});
+
+	it("refuses latest with no receipt, naming verify: true and the text-only way", async () => {
+		const t = setup();
+		await t.open();
+		// A check run without verify: true records no receipt.
+		t.entries.push({ type: "message", message: { role: "toolResult", toolName: "bash", details: {} } });
+		const refused = t.call({ op: "done", id: "B1", completion: { ...DONE, receipt: "latest" } });
+		await expect(refused).rejects.toThrow(/verify: true/);
+		await expect(refused).rejects.toThrow(/without `receipt`/);
+		expect(t.store().get("B1")?.state).toBe("ongoing");
+	});
+
 	it("is Reported without a receipt", async () => {
 		const t = setup();
 		await t.open();
@@ -293,5 +360,36 @@ describe("freshPassingReceipts and editsSincePassingCheck", () => {
 			files: ["b.ts"],
 			command: "yarn fresh",
 		});
+	});
+});
+
+describe("anchors recorded on a completed item", () => {
+	it("come from the item's own files and text, not from the files the session happened to read", async () => {
+		const t = setup();
+		await t.open();
+		const repo = path.join(tmp, "repo");
+		fs.mkdirSync(path.join(repo, "src"), { recursive: true });
+		for (const name of ["a.ts", "unrelated.ts"]) fs.writeFileSync(path.join(repo, "src", name), "export {};\n");
+		t.entries.push(
+			{
+				type: "message",
+				id: "m1",
+				message: {
+					role: "assistant",
+					content: [
+						{ type: "toolCall", id: "c1", name: "read", arguments: { path: path.join(repo, "src/unrelated.ts") } },
+					],
+				},
+			},
+			{
+				type: "message",
+				id: "m2",
+				message: { role: "toolResult", toolCallId: "c1", toolName: "read", content: [{ type: "text", text: "x" }] },
+			},
+		);
+		await t.call({ op: "done", id: "B1", completion: { ...DONE, files: ["src/a.ts"] } });
+		const anchors = t.store().anchorsOf("B1");
+		expect(anchors.some((a) => a.startsWith("src/a.ts"))).toBe(true);
+		expect(anchors.some((a) => a.includes("unrelated"))).toBe(false);
 	});
 });

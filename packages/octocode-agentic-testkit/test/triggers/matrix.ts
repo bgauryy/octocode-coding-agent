@@ -1,5 +1,17 @@
 /** One should-fire and one near-miss prompt per bundled skill; the near-miss shares vocabulary but not the task. */
 export const PROMPTS: Record<string, { fire: string; nearMiss: string }> = {
+	"octocode-custom-harness": {
+		fire: "Review our recurring local MCP tools and custom skills for overlap, then propose improvements.",
+		nearMiss: "Run the existing unit test command once.",
+	},
+	"octocode-agentic-simulator": {
+		fire: "Use the offline agentic simulator to stress-test this workflow's retries and failure recovery.",
+		nearMiss: "Explain the difference between simulation and a live evaluation.",
+	},
+	"octocode-generate": {
+		fire: "Scaffold a new TypeScript CLI project for converting CSV files to JSON.",
+		nearMiss: "What does scaffolding mean in software development?",
+	},
 	"octocode-research": {
 		fire: "Who calls parseConfig in this repo, and what changes if I rename it? Cite the callers.",
 		nearMiss: "What does the word 'research' mean? One sentence.",

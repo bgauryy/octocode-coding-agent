@@ -35,8 +35,8 @@ afterEach(() => {
 describe("lean profiles", () => {
 	it("run their own tools plus bash and agent by default, without timer or the specialist floor", () => {
 		const lean = parseProfile("lean", "---\nlean: true\n---\nDo the task.");
-		expect(lean).toMatchObject({ lean: true, tools: "bash,coordinate,sendMessage,file" });
-		expect(profileTools(lean)).toBe("bash,coordinate,sendMessage,file");
+		expect(lean).toMatchObject({ lean: true, tools: "bash,coordinate,sendMessage,file,edit" });
+		expect(profileTools(lean)).toBe("bash,coordinate,sendMessage,file,edit");
 		expect(profileReach(lean)).toEqual(["file.workspace", "shell"]);
 		const cli = parseProfile("cli", "---\nlean: true\ntools: bash\n---\n");
 		expect(profileTools(cli)).toBe("bash,coordinate,sendMessage");
@@ -56,7 +56,7 @@ describe("lean profiles", () => {
 
 	it("ship the bundled lean role with bash, file, web and the parent channel only", () => {
 		const lean = loadProfiles(tmp(), tmp(), false, {}).get("lean")!;
-		expect(profileTools(lean).split(",").sort()).toEqual(["bash", "coordinate", "file", "sendMessage", "web"]);
+		expect(profileTools(lean).split(",").sort()).toEqual(["bash", "coordinate", "edit", "file", "sendMessage", "web"]);
 		expect(buildAgentArgs(lean, undefined, session, [])).toContain("--no-mcp");
 	});
 
@@ -67,7 +67,7 @@ describe("lean profiles", () => {
 	it("start without MCP or extensions and mark the child lean", () => {
 		const lean = parseProfile("lean", "---\nlean: true\n---\n");
 		const args = buildAgentArgs(lean, undefined, session, []);
-		expect(args).toEqual(expect.arrayContaining(["--no-mcp", "--tools", "bash,coordinate,sendMessage,file"]));
+		expect(args).toEqual(expect.arrayContaining(["--no-mcp", "--tools", "bash,coordinate,sendMessage,file,edit"]));
 		expect(args).not.toContain("builtin:mcp");
 		expect(args).not.toContain("--no-extensions");
 		expect(buildAgentArgs(undefined, undefined, session, [])).not.toContain("--no-mcp");

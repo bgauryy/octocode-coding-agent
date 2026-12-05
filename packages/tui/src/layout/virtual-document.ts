@@ -25,7 +25,7 @@ import {
 	unlinkRenderChild,
 	renderSerial,
 } from "../tui/render-signal.ts";
-import { withSoftWrapMarks } from "../utils/row-marks.ts";
+import { withSoftWrapMarks } from "@octocodeai/octocode-common/terminal-width";
 import { RowHeights } from "./row-heights.ts";
 
 /** Time one measuring slice between frames may take before it yields. */

@@ -7,6 +7,7 @@ import { defaultMcpFeature } from "../../../mcp/src/api.ts";
 import type { FeatureContext, FeatureSetup } from "../core/features/index.ts";
 import type { NativeFeatureSet } from "../core/resource-loader/types.ts";
 import octocode from "../octocode/index.ts";
+import { registerDefaultRunHostParent } from "../octocode/subagents/run-host/default-parent.ts";
 import { leanMainPolicy } from "../core/lean-main.ts";
 import { nativeToolsPort, withCoreToolReason } from "../octocode/permission/native-tools.ts";
 
@@ -38,3 +39,9 @@ export const NATIVE_FEATURES: NativeFeatureSet = {
 	],
 	native: { id: "octocode", owner: "native", hidden: true, register: octocode },
 };
+
+// The run hosts of subagents read the native set and the terminal-layer pieces through this registration.
+registerDefaultRunHostParent(async () => ({
+	nativeFeatures: NATIVE_FEATURES,
+	headless: (await import("./run-host-ports.ts")).HEADLESS_PORTS,
+}));

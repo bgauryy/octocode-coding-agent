@@ -1,7 +1,7 @@
 import type { getKeybindings } from "../../keybindings.ts";
 import { decodePastedControlKeys } from "../../paste-control-keys.ts";
 import { matchesKey } from "../../keys/match.ts";
-import { cjkBreakRegex, isWhitespaceChar } from "../../utils/chars.ts";
+import { cjkBreakRegex, isWhitespaceChar } from "@octocodeai/octocode-common/terminal-width";
 import { createUndoStack, type EditorModel } from "./model.ts";
 import { PASTE_MARKER_REGEX, PASTE_MARKER_SINGLE } from "./segmentation.ts";
 

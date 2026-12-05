@@ -58,7 +58,8 @@ export function anthropicToolSchema(declared: Tool, supportsStrictTools: boolean
 		...(strict === true ? parameters : {}),
 		type: "object" as const,
 		properties: parameters.properties ?? {},
-		required: parameters.required ?? [],
+		// An empty `required` is the default; a strict schema still lists it.
+		...(parameters.required?.length || strict === true ? { required: parameters.required ?? [] } : {}),
 		...(parameters.additionalProperties === undefined ? {} : { additionalProperties: parameters.additionalProperties }),
 		...(parameters.$defs === undefined ? {} : { $defs: parameters.$defs }),
 		...(parameters.definitions === undefined ? {} : { definitions: parameters.definitions }),

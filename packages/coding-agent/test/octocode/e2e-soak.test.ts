@@ -218,6 +218,8 @@ async function soak(fx: Fixture): Promise<Observed> {
 	/** A compaction ran since the last judged request: the transcript restarts there, by design. */
 	let compacted = false;
 	let resumed = false;
+	let resumePending = true;
+	let resumeReady = false;
 	let outageLeft = 0;
 	let plan: Array<() => Reply | Promise<Reply>> = [];
 
@@ -243,11 +245,23 @@ async function soak(fx: Fixture): Promise<Observed> {
 			seen.peakContextChars,
 			view.reduce((sum, part) => sum + part.length, 0),
 		);
-		if (compacted) seen.contextAfterCompaction.push(view.reduce((sum, part) => sum + part.length, 0));
+		if (compacted) {
+			seen.contextAfterCompaction.push(view.reduce((sum, part) => sum + part.length, 0));
+			if (seen.turnsDone + 1 >= TURN.resume) resumeReady = true;
+		}
 		if (previous && !compacted) {
 			const opensWithPrevious = previous.every((part, index) => view[index] === part);
 			if (resumed) seen.resumePrefix = opensWithPrevious;
-			else if (!opensWithPrevious) seen.prefixBreaks.push(where);
+			if (!opensWithPrevious) {
+				const index = previous.findIndex((part, at) => view[at] !== part);
+				const before = previous[index];
+				const after = view[index] ?? "<missing>";
+				let at = 0;
+				while (at < before.length && before[at] === after[at]) at++;
+				seen.prefixBreaks.push(
+					`${where}${resumed ? " (resume)" : ""}, message ${index}, character ${at}: ${JSON.stringify(before.slice(Math.max(0, at - 60), at + 180))} -> ${JSON.stringify(after.slice(Math.max(0, at - 60), at + 180))}`,
+				);
+			}
 		}
 		resumed = false;
 		if (seen.compactionsSeen > 0) {
@@ -297,7 +311,10 @@ async function soak(fx: Fixture): Promise<Observed> {
 	try {
 		const bulk = "check the parser module ".repeat(Math.ceil(TURN_CHARS / 24));
 		for (let turn = 1; turn <= TURNS; turn++) {
-			if (turn === TURN.resume) {
+			// Resume a freshly observed compacted context with room for the next prompt. A fixed turn can trigger
+			// preflight compaction on reopening, leaving no comparable prefix and never exercising this assertion.
+			if (resumePending && resumeReady && !compacted) {
+				resumePending = false;
 				unsubscribe();
 				await end();
 				seen.compactionsBeforeResume = seen.compactionsSeen;

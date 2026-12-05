@@ -5,6 +5,7 @@ import type { CallToolResult } from "../client/protocol/content.ts";
 import { isObject, JSON_RPC_ERROR_CODES, type JsonRpcId } from "../client/protocol/jsonrpc.ts";
 import { LATEST_PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS, type Tool } from "../client/protocol/types.ts";
 import { admitted, KEEPALIVE_MS, openEventStream, readBody, sendJson, sendStatus } from "./http.ts";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 /** A tool the server lists, as an MCP client sees it. */
 export type ServedTool = Pick<Tool, "name" | "description" | "inputSchema" | "annotations">;
@@ -84,7 +85,7 @@ export async function serveTools(options: ToolServerOptions): Promise<ToolServer
 				? errorResult(`Unknown tool: ${name}`)
 				: await options
 						.call({ id, name, arguments: args, signal: AbortSignal.any([controller.signal, lifetime.signal]) })
-						.catch((error: unknown) => errorResult(error instanceof Error ? error.message : String(error)));
+						.catch((error: unknown) => errorResult(errorMessage(error)));
 			stream.send({ jsonrpc: "2.0", id: request.id, result });
 		} finally {
 			stopKeepalive();

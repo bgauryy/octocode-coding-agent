@@ -6,6 +6,8 @@ import type { Step } from "../../src/script.ts";
 import { type CapturedRequest, type ChatMessage, textOf } from "../../src/trace.ts";
 import type { gateway } from "../helpers.ts";
 import { anthropicHome, traceRows } from "./cache-trace.ts";
+import { position } from "./script-position.ts";
+export { position } from "./script-position.ts";
 
 /**
  * Shared scaffolding of the context-flow guards: one scripted run of the real bundle against the scripted gateway, and
@@ -31,6 +33,7 @@ export function block(tag: string, lines: number, width = 400): string {
 
 export interface FlowRun {
 	requests: CapturedRequest[];
+	events: Record<string, unknown>[];
 	exitCode: number | null;
 	stderr: string;
 	workspace: string;
@@ -91,21 +94,23 @@ export async function runFlow(
 			// The adapter keeps its run root (`keep`) so saved copies can be read; it is the workspace's parent.
 			rmSync(dirname(run.workspace), { recursive: true, force: true });
 		}
-		return { requests, exitCode: run.exitCode, stderr: run.stderr, workspace: run.workspace, home: home.home, saved };
+		return {
+			requests,
+			events: run.events,
+			exitCode: run.exitCode,
+			stderr:
+				run.stderr + (run.exitCode ? JSON.stringify(run.events.filter((event) => event.type === "agent_settled")) : ""),
+			workspace: run.workspace,
+			home: home.home,
+			saved,
+		};
 	} finally {
 		home.close();
 	}
 }
 
-/** Where a main request stands: the last user turn tagged `T<n> ` and the assistant replies since. */
 /** The cache-sharing summary request's ask, its last user message (`shared-request.md`). */
 const SUMMARY_REQUEST = /write a context checkpoint summary/;
-
-export function position(request: CapturedRequest): { turn: string; replies: number } {
-	const at = request.messages.findLastIndex((m) => m.role === "user" && /^T\d /.test(textOf(m.content)));
-	const turn = at < 0 ? "" : textOf(request.messages[at].content).slice(0, 2);
-	return { turn, replies: request.messages.slice(at + 1).filter((m) => m.role === "assistant").length };
-}
 
 /**
  * A responder scripted per turn: `steps[turn][k]` answers the k-th main request of that turn, and an unscripted turn

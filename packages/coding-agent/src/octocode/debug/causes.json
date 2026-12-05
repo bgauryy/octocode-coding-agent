@@ -1,0 +1,89 @@
+{
+	"$comment": "Probable cause and how-to-fix hint per debug-log entry: the first row whose kind matches (or is *) and whose pattern matches the message (case-insensitive) wins; the last rows are each kind's default.",
+	"rows": [
+		{
+			"kind": "*",
+			"pattern": "early compaction summary failed|compaction-prewarm: failed",
+			"cause": "The speculative summary request failed at the provider (rate limit, overload, context too large) or its reply was unusable.",
+			"fix": "Read the evidence: a provider error points at retry or model limits in compaction/shared-summary.ts; an unusable reply points at the summary prompt or its parser."
+		},
+		{
+			"kind": "*",
+			"pattern": "early compaction summary was discarded|compaction-prewarm: discarded",
+			"cause": "The compaction cut point or plan changed after the early summary was requested, so it no longer matched.",
+			"fix": "Compare the prewarm plan with the threshold compaction's plan in compaction/early-summary.ts; request the prewarm closer to the threshold."
+		},
+		{
+			"kind": "*",
+			"pattern": "replaced the one already requested|compaction-prewarm: replaced",
+			"cause": "Two prewarms were planned in one cycle; the second stopped the first.",
+			"fix": "Check the prewarm trigger for repeated firing within one compaction cycle."
+		},
+		{
+			"kind": "*",
+			"pattern": "waited .* for its early summary|compaction-prewarm: long wait",
+			"cause": "The early summary was requested too late or the provider was slow.",
+			"fix": "Request the prewarm earlier (its margin before the threshold) or use a faster summary model."
+		},
+		{
+			"kind": "*",
+			"pattern": "without an early summary|compaction-prewarm: no prewarm",
+			"cause": "The context grew past the prewarm point within one turn, or the prewarm was skipped (cold cache, no model).",
+			"fix": "Check why no prewarm was planned this cycle: a large tool reply jumping the threshold, or a skip condition in early-summary.ts."
+		},
+		{
+			"kind": "*",
+			"pattern": "machine monitor (stopped reporting|could not take a sample)",
+			"cause": "A machine reader (sysctl, ioreg, /proc) failed or the shared database refused the sample.",
+			"fix": "Run the reader command by hand; fix its parser in monitor/readers.ts or the sampler in monitor/sampler.ts."
+		},
+		{
+			"kind": "*",
+			"pattern": "rate limit|429|overloaded|529",
+			"cause": "The provider throttled or was overloaded.",
+			"fix": "Check retry and stagger settings; lower concurrency."
+		},
+		{
+			"kind": "*",
+			"pattern": "timed? ?out|timeout",
+			"cause": "An operation exceeded its time limit.",
+			"fix": "Check whether the limit fits the work, or whether the operation hung; raise the limit or fix the hang at its owner."
+		},
+		{
+			"kind": "tool",
+			"pattern": "validation|invalid|must have|required property|expected",
+			"cause": "The model sent arguments the tool's schema or checks reject.",
+			"fix": "Clarify the tool's description or schema, or accept the form the model sends if it is reasonable."
+		},
+		{
+			"kind": "tool",
+			"pattern": "denied|not allowed|permission|refused|reserved",
+			"cause": "A permission rule, sandbox or reservation refused the call.",
+			"fix": "Check whether the refusal was intended; if not, fix the rule in the permission pipeline or the reservation owner."
+		},
+		{
+			"kind": "tool",
+			"pattern": "ENOENT|no such file|not found",
+			"cause": "The tool was given a path or name that does not exist.",
+			"fix": "If the model guessed the path, improve the hint in the tool reply; if the harness built it, fix the path resolution."
+		},
+		{
+			"kind": "tool",
+			"pattern": ".",
+			"cause": "The tool reported an error.",
+			"fix": "Read the evidence; if the error is the harness's, fix it in the tool's owner, else make the reply tell the model how to recover."
+		},
+		{
+			"kind": "monitor",
+			"pattern": ".",
+			"cause": "A monitor rule crossed its threshold.",
+			"fix": "Check the rule in monitor/attention/ and the value against its threshold; tune the threshold or fix what tripped it."
+		},
+		{
+			"kind": "*",
+			"pattern": ".",
+			"cause": "The harness showed this notice to the user.",
+			"fix": "Find the notice text in the source (rg) and check the condition behind it."
+		}
+	]
+}

@@ -7,6 +7,7 @@ import { match, type Operation, operations, pathMatch } from "./source-policy/ma
 import { names, type SourceDecision, type SourcePolicy, toolMatches } from "./source-policy/rules.ts";
 import { canonicalPath } from "@octocodeai/octocode-common/canonical-path";
 import { isWithin } from "@octocodeai/octocode-common/paths";
+import { isChangeTool } from "../../core/tools/tool-names.ts";
 
 export function sourceToolDenied(policy: SourcePolicy, name: string): boolean {
 	return names(name).every((sourceName) =>
@@ -174,7 +175,7 @@ export function evaluateSourcePolicy(policy: SourcePolicy, invocation: ToolInvoc
 
 export function unprojectedSourcePolicy(policy: SourcePolicy, toolName: string): SourceDecision {
 	const categories = names(toolName);
-	if (toolName === "file") categories.push("Read");
+	if (isChangeTool(toolName)) categories.push("Read");
 	const restricted = policy.rules.find(
 		(rule) => rule.behavior !== "allow" && categories.some((name) => toolMatches(rule, name)),
 	);

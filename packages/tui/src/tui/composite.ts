@@ -1,6 +1,6 @@
 import { isImageLine } from "../terminal-image.ts";
 import { extractSegments, sliceByColumn, sliceWithWidth } from "../utils/columns.ts";
-import { visibleWidth } from "../utils/width.ts";
+import { visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 import { normalizeTerminalOutput } from "../utils.ts";
 
 const SEGMENT_RESET = "\x1b[0m\x1b]8;;\x07";

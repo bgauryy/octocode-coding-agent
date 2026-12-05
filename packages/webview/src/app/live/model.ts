@@ -1,7 +1,7 @@
 import { applicationNotice, type ApplicationSnapshot, type UiState } from "@octocodeai/octocode-contracts";
 import { asRecord } from "@octocodeai/octocode-contracts/guards";
 import type { WorkspaceEvent, WorkspaceSnapshot } from "@octocodeai/octocode-contracts/workspace";
-import { stripTerminalSequences } from "@octocodeai/octocode-common/ansi";
+import { stripAnsi } from "@octocodeai/octocode-common/ansi";
 import type { FeedEvent } from "@octocodeai/octocode-projections";
 import { type JobPhase, jobPhaseOf } from "./phase-words.ts";
 export { ApplicationProjection, type FeedEvent } from "@octocodeai/octocode-projections";
@@ -248,7 +248,7 @@ export type RunPhase =
 	| { kind: "thinking" }
 	| { kind: "writing" }
 	| { kind: "tool"; name: string }
-	| { kind: "compacting" }
+	| { kind: "compacting"; progress?: NonNullable<ApplicationSnapshot["statusCompaction"]> }
 	/** `until` is when the attempt starts (ms since the epoch), for a countdown. */
 	| { kind: "retrying"; detail?: string; until?: number }
 	/** A model request has sent nothing for a while; `detail` says for how long. */
@@ -263,7 +263,8 @@ export type RunPhase =
  */
 export function runPhase(snapshot: ApplicationSnapshot | undefined): RunPhase {
 	if (snapshot?.awaiting) return { kind: "waiting", awaiting: snapshot.awaiting };
-	if (snapshot?.status === "compacting") return { kind: "compacting" };
+	if (snapshot?.status === "compacting")
+		return { kind: "compacting", ...(snapshot.statusCompaction && { progress: snapshot.statusCompaction }) };
 	if (snapshot?.status === "retrying")
 		return {
 			kind: "retrying",
@@ -286,7 +287,7 @@ export function runPhase(snapshot: ApplicationSnapshot | undefined): RunPhase {
 
 export { ACTIVITY_BADGE_TONE, sessionBadge } from "./session-badge.ts";
 
-export const stripAnsi = stripTerminalSequences;
+export { stripAnsi };
 
 export interface TerminalEntry {
 	id: number;

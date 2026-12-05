@@ -145,12 +145,25 @@ const MessageSchema = Type.Object({
 	stopReason: Type.Optional(Type.String()),
 	errorMessage: Type.Optional(Type.String()),
 	errorKind: Type.Optional(ApplicationErrorKindSchema),
+	/** A failed attempt the session sent again (a retry, a fallback, a recovery): kept with its error, not the turn's outcome. */
+	retried: Type.Optional(Type.Boolean()),
 	usage: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
 	toolCallId: Type.Optional(Type.String()),
 	customType: Type.Optional(Type.String()),
 	/** Host policy for context-only custom messages; consumers must not display false. */
 	display: Type.Optional(Type.Boolean()),
 	details: Type.Optional(Type.Unknown()),
+	/**
+	 * Who sent a user or custom message, as its source header names it. The header is the model's: a client reads this and
+	 * the body, which `text` and the text blocks carry without the header.
+	 */
+	origin: Type.Optional(Type.Object({ kind: Type.String(), id: Type.String() })),
+	/** What a custom message is called on screen (`customTypeLabel`, or the context row's name). */
+	label: Type.Optional(Type.String()),
+	/** `context`: injected context drawn as a dim preview row; `notice`: a notice the host wrote, drawn as one dim row. */
+	collapse: Type.Optional(Type.Union([Type.Literal("context"), Type.Literal("notice")])),
+	/** How a notice ended, from the producer's data (a job's exit, a child's status): never read from its words. */
+	tone: Type.Optional(Type.Union([Type.Literal("error"), Type.Literal("warning")])),
 	/** A custom message as its registered renderer drew it, SGR rows; a client draws these in place of its default. */
 	rendered: Type.Optional(Type.Array(Type.String())),
 });

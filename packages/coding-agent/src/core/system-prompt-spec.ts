@@ -1,4 +1,5 @@
 import { promptSource, renderPrompt, type TemplateValues } from "./prompt-template.ts";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 /**
  * Every known system prompt section: its order, cache tier, owner and what a custom prompt (`SYSTEM.md`, SDK
@@ -166,7 +167,7 @@ function splitFamily(family: string, text: string, memberStart: RegExp): Array<[
 export class PolicyRenderError extends Error {
 	constructor(section: string, cause: unknown) {
 		super(
-			`The \`${section}\` prompt section failed to render (${cause instanceof Error ? cause.message : String(cause)}). The session does not start without its policy: fix the instruction template.`,
+			`The \`${section}\` prompt section failed to render (${errorMessage(cause)}). The session does not start without its policy: fix the instruction template.`,
 			{ cause },
 		);
 		this.name = "PolicyRenderError";

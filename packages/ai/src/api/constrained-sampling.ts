@@ -1,4 +1,5 @@
 import type { Tool } from "../types.ts";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 interface JsonSchemaObject {
 	[key: string]: unknown;
@@ -275,7 +276,7 @@ export function resolveGrammarConstrainedSampling(
 			inputProperty: inferGrammarInputProperty(tool),
 		};
 	} catch (error) {
-		const message = error instanceof Error ? error.message : String(error);
+		const message = errorMessage(error);
 		throw new Error(`Tool "${tool.name}" cannot use grammar constrained sampling: ${message}.`, { cause: error });
 	}
 }

@@ -6,7 +6,7 @@ import { Checkpoints } from "../../src/octocode/files/checkpoint.ts";
 import { FileGuard } from "../../src/octocode/files/tool/guard.ts";
 import { hookCalls } from "../../src/octocode/hooks/config/calls.ts";
 import { fakeCtx, fakePermission, fakeHost } from "./fake-host.ts";
-import { tmp } from "./helpers.ts";
+import { changeTool, tmp } from "./helpers.ts";
 function setup(content = "A\nA\n", partial = false) {
 	const cwd = fs.realpathSync(tmp()),
 		file = path.join(cwd, "file");
@@ -18,7 +18,7 @@ function setup(content = "A\nA\n", partial = false) {
 	checkpoints.beginTurn();
 	const fake = fakeHost();
 	registerFileTool(fake.api, guard, fakePermission(), checkpoints);
-	const tool = fake.tools.get("file")!,
+	const tool = changeTool(fake.tools),
 		ctx = fakeCtx({ cwd });
 	const edit = (replaceAll = true, signal?: AbortSignal) =>
 		tool.execute(

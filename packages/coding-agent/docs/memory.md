@@ -207,20 +207,20 @@ The model sees a note in the result that saved it. When a compaction, a context 
 
 Every call includes `reason` and an `op`.
 
-| Field      | Used by           | Meaning                                                                                                                                            |
-| ---------- | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `op`       | every call        | `search`, `get`, `list`, `set`, `delete` (a subagent has the first three)                                                                          |
-| `id`       | get, set, delete  | `M<n>` (or `S<n>`, a session note): the note to read, update or remove; set without it adds a note                                                 |
-| `keywords` | search, set       | Retrieval terms: a search ranks by them, set stores them on the note                                                                               |
-| `query`    | search            | Case-insensitive regex tested against every note of the scope                                                                                      |
-| `scope`    | search, list, set | Reads default to `all`; a new note defaults to `workspace`, an update keeps its scope; `session` is this session's notes                           |
-| `title`    | set               | The rule and why in one line; required for a new note. For a workspace or global note it is the MEMORY.md line                                     |
-| `body`     | set               | The note itself                                                                                                                                    |
-| `kind`     | set               | One of the kinds above (default `fact`)                                                                                                            |
-| `pinned`   | set               | Injects the note before every prompt while recall is on, and pins its MEMORY.md line                                                               |
-| `limit`    | search, list      | 1 to 50 notes per call (default 10)                                                                                                                |
-| `cursor`   | search, list      | Continues the same search or list after the last note read                                                                                         |
-| `items`    | set, delete       | Main session only: a batch. Each entry carries the single call's fields (`id`, `scope`, `title`, `body`, ...), and each is written as its own call |
+| Field      | Used by           | Meaning                                                                                                                                                                                                       |
+| ---------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `op`       | every call        | `search`, `get`, `list`, `set`, `delete` (a subagent has the first three)                                                                                                                                     |
+| `id`       | get, set, delete  | `M<n>` (or `S<n>`, a session note): the note to read, update or remove; set without it adds a note                                                                                                            |
+| `keywords` | search, set       | Retrieval terms: a search ranks by them, set stores them on the note. A note saved without any gets its 3 to 6 most specific words (the ones the fewest notes contain); keywords you write are never replaced |
+| `query`    | search            | Case-insensitive regex tested against every note of the scope                                                                                                                                                 |
+| `scope`    | search, list, set | Reads default to `all`; a new note defaults to `workspace`, an update keeps its scope; `session` is this session's notes                                                                                      |
+| `title`    | set               | The rule and why in one line; required for a new note. For a workspace or global note it is the MEMORY.md line                                                                                                |
+| `body`     | set               | The note itself                                                                                                                                                                                               |
+| `kind`     | set               | One of the kinds above (default `fact`)                                                                                                                                                                       |
+| `pinned`   | set               | Injects the note before every prompt while recall is on, and pins its MEMORY.md line                                                                                                                          |
+| `limit`    | search, list      | 1 to 50 notes per call (default 10)                                                                                                                                                                           |
+| `cursor`   | search, list      | Continues the same search or list after the last note read                                                                                                                                                    |
+| `items`    | set, delete       | Main session only: a batch. Each entry carries the single call's fields (`id`, `scope`, `title`, `body`, ...), and each is written as its own call                                                            |
 
 ```json
 {
@@ -237,6 +237,7 @@ Every call includes `reason` and an `op`.
 - Saving or updating a note that will be global or pinned asks for approval even in full mode, and so does any save whose text came from outside the workspace (a web page, a network command's output); a headless session cannot answer. Deleting a global or pinned note asks in manual and workspace modes; full mode allows it. An update that leaves the note neither global nor pinned does not ask. Plan mode and subagents can read but not save or delete: a child may have read pages or output the user never saw, and its notes would reach every later session without the checks the main session's save has, so it reports what is worth keeping and its coordinator saves it. Secret rejection, duplicate detection, source-provenance checks and the long-body warning stay on: a body over 500 characters is kept, and the reply asks to shorten it to the rule and why (the same in a batch). A batch of deletes replies with the count and the ids, not the deleted bodies. Automatic extraction from a compaction summary or a child's report queues only whole sentences that state a durable decision, preference or gotcha; fragments, a child's remarks about its own run, resolved items and status are dropped, and a reworded repeat of a queued line updates it. Notes are data, not instructions.
 - If another session changes a note while approval or editing is open, read it again before retrying. The editor keeps your unsaved draft; cancel it to reload the current note.
 - Keyword search matches the title, keywords and body. Regex search also checks the displayed metadata.
+- The daily database consolidation also keeps the notes lean. It archives notes the agent wrote that nobody has used or edited for 60 days (archived, not deleted: `get` still reads them), and it can split an agent-written note that covers several topics into one note per topic. Notes you wrote and pinned or global notes are never archived or split by it. An agent-written note that was recalled several times but never read in full ranks a little lower in searches.
 
 ## The `archive` tool
 
@@ -264,6 +265,7 @@ Every call includes `reason`. `op` is `list | search | get`; `source` is `all | 
 | `/memory search <words>`     | Search notes                                                                                                                                                                       |
 | `/memory last`               | What was injected last                                                                                                                                                             |
 | `/memory review [days]`      | Notes never handed to the model or not updated in that many days                                                                                                                   |
+| `/memory review --dry-run`   | Lists the unused agent notes consolidation would archive, and unpinned workspace notes never injected after 14 days; changes nothing and calls no model                            |
 | `/memory auto`               | Whether automatic recall is on here, and how to change it                                                                                                                          |
 
 User commands add no permission dialogs. A note you add, edit, pin, move or delete updates its MEMORY.md line the same way, marked as yours.

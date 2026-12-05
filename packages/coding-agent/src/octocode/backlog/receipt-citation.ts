@@ -63,7 +63,7 @@ export function citeReceipt<C extends { receipt?: unknown; verification: Complet
 	const receiptChoice = 'completion.receipt set to one id, or to "none: <why no check applies>".';
 	if (named.length > 1)
 		throw new Error(
-			`The verification names ${named.length} fresh passing checks of this session:\n${listed(named, now)}\nResend with ${receiptChoice}`,
+			`The verification names ${named.length} fresh passing checks of this session:\n${listed(named, now)}\nNeeds ${receiptChoice}`,
 		);
 	const notes: string[] = [];
 	if (fresh.length)

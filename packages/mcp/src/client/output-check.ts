@@ -1,4 +1,5 @@
 import { fromJsonSchema } from "@modelcontextprotocol/client";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 /**
  * A checker of a tool's `structuredContent` against the `outputSchema` the server declared in `tools/list`: it returns the
@@ -15,7 +16,7 @@ export function createOutputChecker(
 			compiled ??= fromJsonSchema(outputSchema);
 		} catch (error) {
 			compiled = {
-				failure: `outputSchema could not be compiled: ${error instanceof Error ? error.message : String(error)}`,
+				failure: `outputSchema could not be compiled: ${errorMessage(error)}`,
 			};
 		}
 		if ("failure" in compiled) return compiled.failure;

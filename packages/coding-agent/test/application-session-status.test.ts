@@ -16,11 +16,12 @@ function follow() {
 			published.push(status);
 			acceptApplicationEvent(store, status);
 		}
-		const { status, statusDetail, statusUntil } = store.getState();
+		const { status, statusDetail, statusUntil, statusRetry } = store.getState();
 		return {
 			status,
 			...(statusDetail ? { detail: statusDetail } : {}),
 			...(statusUntil ? { until: statusUntil } : {}),
+			...(statusRetry ? { retry: statusRetry } : {}),
 		};
 	};
 	return { feed, published };
@@ -54,13 +55,46 @@ describe("session status precedence", () => {
 	it("keeps a retry that waits out its delay, and lets a quiet attempt show once the attempt is out", () => {
 		vi.useFakeTimers({ now: 1_000_000 });
 		const { feed } = follow();
-		expect(feed(retry(30_000))).toEqual({ status: "retrying", detail: "Retry 1 of 3", until: 1_030_000 });
-		expect(feed(quiet(20_000))).toEqual({ status: "retrying", detail: "Retry 1 of 3", until: 1_030_000 });
+		expect(feed(retry(30_000))).toEqual({
+			status: "retrying",
+			detail: "Retry 1 of 3",
+			until: 1_030_000,
+			retry: { kind: "attempt", attempt: 1, max: 3, label: "Retrying (1/3)" },
+		});
+		expect(feed(quiet(20_000))).toEqual({
+			status: "retrying",
+			detail: "Retry 1 of 3",
+			until: 1_030_000,
+			retry: { kind: "attempt", attempt: 1, max: 3, label: "Retrying (1/3)" },
+		});
 		vi.setSystemTime(1_055_000);
 		expect(feed(quiet(25_000))).toEqual({ status: "stalled", detail: "Model not answering for 25s" });
 		// The quiet ends: the retry it covered is still open, so the status goes back to it, not to idle.
-		expect(feed(quiet(0))).toEqual({ status: "retrying", detail: "Retry 1 of 3", until: 1_030_000 });
+		expect(feed(quiet(0))).toEqual({
+			status: "retrying",
+			detail: "Retry 1 of 3",
+			until: 1_030_000,
+			retry: { kind: "attempt", attempt: 1, max: 3, label: "Retrying (1/3)" },
+		});
 		expect(feed({ type: "auto_retry_end", success: true, attempt: 1 })).toEqual({ status: "idle" });
+	});
+
+	it("says an outage is the offline retry, with the failures so far", () => {
+		vi.useFakeTimers({ now: 1_000_000 });
+		const { feed } = follow();
+		expect(
+			feed({
+				type: "auto_retry_start",
+				attempt: 3,
+				maxAttempts: 3,
+				delayMs: 42_000,
+				errorMessage: "fetch failed",
+				offlineSince: 900_000,
+			}),
+		).toMatchObject({
+			status: "retrying",
+			retry: { kind: "offline", attempt: 3, label: "Retry failed after 3 attempts: fetch failed" },
+		});
 	});
 
 	it("names a request waiting out its provider's rate-limit cool-down until it goes out", () => {
@@ -75,12 +109,18 @@ describe("session status precedence", () => {
 			status: "retrying",
 			detail: "Waiting out anthropic rate limit",
 			until: 1_012_000,
+			retry: { kind: "cooldown", label: "Waiting out anthropic rate limit" },
 		});
 		// A compaction still wins; the cool-down shows again once it ends.
 		expect(feed({ type: "compaction_start", reason: "threshold" })).toEqual({ status: "compacting" });
 		expect(
 			feed({ type: "compaction_end", reason: "threshold", result: undefined, aborted: false, willRetry: false }),
-		).toEqual({ status: "retrying", detail: "Waiting out anthropic rate limit", until: 1_012_000 });
+		).toEqual({
+			status: "retrying",
+			detail: "Waiting out anthropic rate limit",
+			until: 1_012_000,
+			retry: { kind: "cooldown", label: "Waiting out anthropic rate limit" },
+		});
 		// The request went out: the wait is over, and a later silence reads as the model's.
 		expect(feed(quiet(0))).toEqual({ status: "idle" });
 		expect(feed(quiet(25_000))).toEqual({ status: "stalled", detail: "Model not answering for 25s" });

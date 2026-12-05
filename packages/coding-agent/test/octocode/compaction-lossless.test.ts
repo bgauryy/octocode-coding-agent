@@ -136,8 +136,17 @@ describe("lossless compaction references", () => {
 				`## Goal\nx${userMessagesSection([], 0, [task, ...mail], { total: 1_000, perMessage: 300 }, undefined, save)}`,
 			).messages[0],
 		).toContain("/d/u.txt");
-		// Older messages already dropped: what is first now is not known to be the task.
-		expect(section([task, ...mail], 2)[0]).toContain("/d/u.txt");
+		// A later compaction, with older messages already dropped, still pins the first message: the task.
+		expect(section([task, ...mail], 2)[0]).toBe(task);
+	});
+	it("keeps a child's long task reachable through two compactions", () => {
+		const budget = { total: 1_000, perMessage: 300, keepOldest: true };
+		const save = () => "/d/brief.txt";
+		const mail = (from: number) => Array.from({ length: 6 }, (_, i) => `mail ${from + i} ${"m".repeat(190)}`);
+		const first = userMessagesSection([], 0, [`Task ${"t".repeat(10_000)}`, ...mail(0)], budget, undefined, save);
+		const kept = splitSummary(`## Goal\nx${first}`);
+		const second = userMessagesSection(kept.messages, kept.omitted, mail(6), budget, undefined, save);
+		expect(splitSummary(`## Goal\nx${second}`).messages[0]).toContain("/d/brief.txt");
 	});
 	it("keeps a subagent's task inline past a user's per-message limit, with its parent's mail beside it", async () => {
 		const task = `Migrate the parser.\n${"Step: check the module and record what it does.\n".repeat(150)}`.trim();

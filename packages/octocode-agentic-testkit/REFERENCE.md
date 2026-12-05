@@ -354,6 +354,31 @@ without printing the key.
 
 ## Outputs
 
+### Run lifecycle
+
+`inspectLifecycle(events, contract)` checks a complete event stream for one agent. Supply event names through
+`{ start, end, activeEvents }`; unrelated metadata is ignored. The function returns `{ starts, completed, violations }`.
+Each violation contains an event `index` and a `code`: `no-runs`, `nested-start`, `unexpected-end`,
+`event-outside-run`, or `unfinished-run`. An end-of-stream violation uses `events.length` as its index.
+Start and end names must be distinct and nonempty, and must not appear in `activeEvents`.
+
+```ts
+import { inspectLifecycle } from "@octocodeai/octocode-agentic-testkit/lifecycle";
+
+const report = inspectLifecycle(events, {
+	start: "agent_start",
+	end: "agent_end",
+	activeEvents: ["message_start", "message_update", "message_end", "tool_execution_end"],
+});
+expect(report.violations).toEqual([]);
+expect(report.completed).toBe(1);
+```
+
+The `/lifecycle` entry works without loading Vitest. The function is also exported from the package root.
+Supply all event kinds that must stay inside a run, partition concurrent agents before inspection, and retain the
+complete stream. This check establishes event order; it does not validate message content, tool-result pairing or
+process exit. Check the adapter's exit status and timeout separately.
+
 ### Tool-call replay
 
 `firstToolCallDifference(expected, stages)` compares one scripted call against its intended JSON arguments. Capture

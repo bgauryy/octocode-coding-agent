@@ -14,7 +14,11 @@ import { getPromptCommands } from "../../core/prompt-templates.ts";
 import { getSkillCommands } from "../../core/skill-commands.ts";
 import { BUILTIN_SLASH_COMMANDS } from "../../core/slash-commands.ts";
 import { buildSkillVocabulary } from "../../octocode/ui/skill-words.ts";
-import { getAutocompleteSourceTag, getSlashCommands } from "../interactive/interactive-mode/autocomplete.ts";
+import {
+	getAutocompleteSourceTag,
+	getSlashCommands,
+	type SlashCommandSource,
+} from "../interactive/interactive-mode/autocomplete.ts";
 import { MENU_ALIASES, menuAliasesOf as aliasesOf, menuRank } from "../interactive/interactive-mode/command-menu.ts";
 
 type HostCommands = Extract<TerminalHostFrame, { type: "host.commands" }>;
@@ -22,21 +26,21 @@ type HostCommand = HostCommands["commands"][number];
 
 /**
  * The Node menu's commands with their completers (`getSlashCommands`), skills included, for a session the Node UI does
- * not draw: only the session is read, and the sign-in completer of `/providers`, a Node screen here, lists none.
+ * not draw: only the session is read, and the sign-in completer of `/providers` lists none: its page offers the choices.
  */
 export function menuCommandsOf(session: AgentSession): SlashCommand[] {
-	const host = {
+	const host: SlashCommandSource = {
 		session,
 		settingsManager: session.settingsManager,
 		skillCommands: new Map<string, string>(),
 		getLoginProviderOptions: () => [],
-	} as unknown as Parameters<typeof getSlashCommands>[0];
+	};
 	return getSlashCommands(host, true);
 }
 
 /**
  * Built-ins whose arguments the Node menu completes from live data; `/help` completes from the menu the client already
- * has, and `/providers` is a Node screen here.
+ * has, and `/providers` opens its page, which offers the providers.
  */
 const LIVE_ARGUMENTS: ReadonlySet<string> = new Set(["model", "effort", "resume", "agents", "permissions", "plan"]);
 

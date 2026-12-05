@@ -285,12 +285,14 @@ export const profileSelectsBrowser = (profile: AgentProfile | undefined): boolea
 
 /** The workspace classes exposed by the child's native selection and Octocode's direct feature tools. */
 export function profileReach(profile: AgentProfile | undefined, defaultTools?: readonly string[]): ActionClass[] {
-	const nativeDefaults = ["bash", "file"];
+	const nativeDefaults = ["bash", "file", "edit"];
 	const configured =
 		SettingsManager.inMemory(defaultTools ? { defaultTools: [...defaultTools] } : {}).getDefaultTools(nativeDefaults) ??
 		nativeDefaults;
 	return [
-		...(profileSelectsTool(profile, "file", configured) ? ["file.workspace" as const] : []),
+		...(profileSelectsTool(profile, "file", configured) || profileSelectsTool(profile, "edit", configured)
+			? ["file.workspace" as const]
+			: []),
 		...(profileSelectsTool(profile, "bash", configured) ? ["shell" as const] : []),
 	];
 }

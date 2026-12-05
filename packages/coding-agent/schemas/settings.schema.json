@@ -854,7 +854,7 @@
         },
         "rustTuiExtras": {
           "type": "boolean",
-          "description": "Rust terminal UI (OCTOCODE_TUI=rust): right-click menus, middle click, the horizontal wheel and sixel images (with OCTOCODE_IMAGE_PROTOCOL=sixel). The Node terminal UI has none of them.",
+          "description": "Rust terminal UI: right-click menus, middle click, the horizontal wheel and sixel images (with OCTOCODE_IMAGE_PROTOCOL=sixel). The Node terminal UI has none of them.",
           "default": false
         },
         "hyperlinks": {
@@ -1853,6 +1853,16 @@
         "autoBindPeerStore": {
           "type": "boolean",
           "description": "Register interactive Octocode sessions in an existing agents-communication database (`communication.sqlite`) with `vendorSession` set to this session's id so external peers recognise Octocode's leases without a manual bind. Off: read peer leases only and warn when unbound.",
+          "default": true
+        },
+        "changeNotices": {
+          "type": "boolean",
+          "description": "Tell an agent, in one line at its next step, when a path it reserved or a path of an item it holds is changed by another agent, the user or another process, and fire the `PathChanged` hook. At most once per file a minute; its own edits never count. Off: nothing is watched.",
+          "default": true
+        },
+        "relatedChangeNotices": {
+          "type": "boolean",
+          "description": "With `team.changeNotices`, also tell changes beside a held file (same folder) and in the files it imports or that import it, in one lower-priority line. Off: only held paths.",
           "default": true
         }
       },

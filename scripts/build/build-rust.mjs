@@ -5,6 +5,7 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { runCargo } from "../test/cargo-lock.ts";
 import { buildRustNapi } from "./build-rust-napi.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -20,11 +21,11 @@ if (probe.error || probe.status !== 0) {
 }
 
 // One cargo invocation builds the binary and the addon library together, so they share one build lock and one dependency graph.
-const build = spawnSync("cargo", ["build", "--release", "-p", "octocode-tui", "-p", "octocode-core-napi"], {
+const build = await runCargo(["build", "--release", "-p", "octocode-tui", "-p", "octocode-core-napi"], {
 	cwd: repoRoot,
-	stdio: "inherit",
+	label: "yarn build:rust (cargo build --release)",
 });
-if (build.status !== 0) fail("cargo build --release failed");
+if (build !== 0) fail("cargo build --release failed");
 
 try {
 	console.log(`build-rust: ${buildRustNapi({ cargoBuild: false })}`);

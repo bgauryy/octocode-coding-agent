@@ -16,7 +16,7 @@ import { ROWCOLUMN_DIACRITICS } from "../src/terminal-image/kitty-diacritics.ts"
 import { getKittyImageMetadata, getKittyImagePlacement } from "../src/terminal-image/kitty-metadata.ts";
 import { KITTY_PLACEHOLDER, kittyPlaceholderRow } from "../src/terminal-image/kitty-placeholder.ts";
 import { ansiCodeLength } from "../src/utils/ansi-codes.ts";
-import { visibleWidth } from "../src/utils/width.ts";
+import { visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 
 const TMUX_KITTY = { images: "kitty", trueColor: true, hyperlinks: true, kittyPlaceholders: true } as const;
 const PLAIN_KITTY = { images: "kitty", trueColor: true, hyperlinks: true } as const;

@@ -33,7 +33,7 @@ import {
 	isImageLine,
 	renderImage,
 } from "../src/terminal-image.ts";
-import { visibleWidth } from "../src/utils/width.ts";
+import { visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 
 const ENV_KEYS = [
 	"TERM",

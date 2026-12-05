@@ -5,6 +5,7 @@ import { STATUS } from "../../src/octocode/shared/status.ts";
 import { liveAgentsOf, publishLiveAgents } from "../../src/octocode/shared/team-spend.ts";
 import * as importedModule2 from "../../src/octocode/ui/footer.ts";
 import { contextBar, type FooterState, footerLines as paintFooter } from "../../src/octocode/ui/footer.ts";
+import { alarmPercent } from "../../src/octocode/ui/footer/parts.ts";
 import { reasoningTwin } from "../../src/octocode/ui/footer/notices.ts";
 import * as importedModule1 from "./fake-host.ts";
 
@@ -116,6 +117,12 @@ describe("footer", () => {
 		expect(
 			rows.some((row) => !row.includes("subscription") && row.includes("58 tok/s") && row.includes("fix login")),
 		).toBe(true);
+	});
+
+	it("puts the alarm at 90% of the auto-compact point, and at the default for a model with no window", () => {
+		expect(alarmPercent({ window: 200000, compactAt: 100000 })).toBeCloseTo(45);
+		expect(alarmPercent({ window: 200000 })).toBe(81);
+		expect(alarmPercent({ window: 0, compactAt: 100000 })).toBe(81);
 	});
 
 	it("colours context by how full it is", () => {

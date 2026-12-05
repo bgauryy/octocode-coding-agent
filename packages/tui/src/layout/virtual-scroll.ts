@@ -3,7 +3,7 @@ import { getLayoutNode, type ScrollLayoutNode } from "../layout-node.ts";
 import type { Component } from "../tui/component.ts";
 import { renderRowFrame } from "../tui/container-walk.ts";
 import { renderIsolatedWith } from "../tui/render-isolation.ts";
-import { withSoftWrapMarks } from "../utils/row-marks.ts";
+import { withSoftWrapMarks } from "@octocodeai/octocode-common/terminal-width";
 import { frameLines, isRowFrame, type RowSource, rowCount } from "../tui/row-source.ts";
 import { intersect, type LayoutContext, renderCached, translateBox, updateClips } from "./context.ts";
 import { rowAt, rowsBetween } from "./row-window.ts";

@@ -1,22 +1,9 @@
-export type ImageProtocol = "kitty" | "iterm2" | null;
-
-export interface TerminalCapabilities {
-	images: ImageProtocol;
-	trueColor: boolean;
-	hyperlinks: boolean;
-	/** Kitty images go through tmux passthrough as Unicode placeholder cells. Set only inside a tmux session. */
-	kittyPlaceholders?: boolean;
-}
-
-export interface CellDimensions {
-	widthPx: number;
-	heightPx: number;
-}
-
-export interface ImageDimensions {
-	widthPx: number;
-	heightPx: number;
-}
+export type {
+	CellDimensions,
+	ImageDimensions,
+	ImageProtocol,
+	TerminalCapabilities,
+} from "@octocodeai/octocode-common/terminal-capabilities";
 
 export interface ImageRenderOptions {
 	maxWidthCells?: number;

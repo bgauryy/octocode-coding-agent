@@ -43,9 +43,17 @@ function pendingWakes(live: Awaited<ReturnType<typeof liveSession>>, id: string)
 const quiet = () => new Promise((resolve) => setTimeout(resolve, 2_500));
 
 describe("an FYI to a named agent", () => {
-	it("starts one turn of an idle recipient, and the reply to it does not wake the sender", async () => {
+	it("from a peer waits for the recipient's next turn instead of starting one", async () => {
 		const live = await idleSession();
 		const sent = await live.peer.send(live.id, "MAIL: check fails in your file");
+		expect(sent).toMatchObject({ delivery: { [live.id]: "queued-quiet" } });
+		await quiet();
+		expect(live.requests).toHaveLength(0);
+	}, 20_000);
+
+	it("from a peer starts one turn of an idle recipient with wake: true, and the reply does not wake the sender", async () => {
+		const live = await idleSession();
+		const sent = await live.peer.send(live.id, "MAIL: check fails in your file", { wake: true });
 		expect(sent).toMatchObject({ delivery: { [live.id]: "wake" } });
 		const id = "id" in sent ? sent.id : -1;
 
@@ -95,12 +103,12 @@ describe("an FYI to a named agent", () => {
 
 	it("holds a second peer FYI inside the pacing interval and hands both with the next allowed turn", async () => {
 		const live = await idleSession();
-		await live.peer.send(live.id, "MAIL: first");
+		await live.peer.send(live.id, "MAIL: first", { wake: true });
 		await vi.waitFor(() => expect(live.requests).toHaveLength(1));
 		await live.session.waitForIdle();
 
-		await live.peer.send(live.id, "MAIL: second");
-		await live.peer.send(live.id, "MAIL: third");
+		await live.peer.send(live.id, "MAIL: second", { wake: true });
+		await live.peer.send(live.id, "MAIL: third", { wake: true });
 		await quiet();
 		expect(live.requests).toHaveLength(1);
 

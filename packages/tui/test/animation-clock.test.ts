@@ -1,9 +1,16 @@
 import assert from "node:assert";
 import { afterEach, describe, it, mock } from "node:test";
 import { Loader } from "../src/components/loader.ts";
-import { animationClock, spinnerFrame } from "../src/tokens/clock.ts";
-import { GLYPH, LIGHT_GLYPH, MOTION, SPINNER, settle } from "../src/tokens/design.ts";
-import { visibleWidth } from "../src/utils/width.ts";
+import {
+	animationClock,
+	spinnerFrame,
+	GLYPH,
+	LIGHT_GLYPH,
+	MOTION,
+	SPINNER,
+	settle,
+} from "@octocodeai/octocode-common/terminal-colors";
+import { visibleWidth } from "@octocodeai/octocode-common/terminal-width";
 
 /** Advance mocked time frame by frame, as a real event loop would. */
 function advance(ms: number, step = 20): void {

@@ -23,6 +23,7 @@ import {
 	type DbWriterFallback,
 	type DbWriterStats,
 } from "./status.ts";
+import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 /** Unacknowledged commands one writer holds; a submit past it fails at once rather than queueing without bound. */
 export const DB_WRITER_QUEUE_LIMIT = 256;
@@ -221,7 +222,7 @@ export class DbWriter {
 			enableAutoCheckpoint(agent, this.role === "mirror");
 			return Promise.resolve(runWriterCommandWithin(agent, command, INLINE_BUSY_MS));
 		} catch (error) {
-			const message = error instanceof Error ? error.message : String(error);
+			const message = errorMessage(error);
 			return Promise.reject(new DbWriterCommandError(message, isBusy(error)));
 		} finally {
 			const took = performance.now() - started;

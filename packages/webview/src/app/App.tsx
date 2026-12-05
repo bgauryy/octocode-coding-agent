@@ -20,12 +20,16 @@ import { BoardIcon, PlusIcon, PulseIcon, TableIcon, TerminalIcon, TreeIcon } fro
 import { RichTextContext } from "./ui/LongText.tsx";
 import { Button } from "./ui/primitives.tsx";
 import { StateMark } from "./ui/StateMark.tsx";
+import { ErrorBoundary } from "./ui/ErrorBoundary.tsx";
 
-const BASE_VIEWS: readonly ViewDefinition[] = [
+const BACKLOG_VIEWS: readonly ViewDefinition[] = [
 	{ name: "board", label: "Board", Icon: BoardIcon, Component: BoardView },
 	{ name: "backlog", label: "Backlog", Icon: TableIcon, Component: BacklogView },
 	{ name: "table", label: "Table", Icon: TableIcon, Component: TableView },
 	{ name: "tree", label: "Tree", Icon: TreeIcon, Component: TreeView },
+];
+const BASE_VIEWS: readonly ViewDefinition[] = [
+	...BACKLOG_VIEWS,
 	{ name: "design", label: "Design", Icon: PulseIcon, Component: DesignGallery },
 ];
 
@@ -197,6 +201,7 @@ function Shell({
 
 	const View = current.Component;
 	const sheetOpen = destination.kind !== "view" && (destination.kind === "item" || editable);
+	const waitingForBacklog = !loaded && BACKLOG_VIEWS.includes(current);
 
 	const app = (
 		<RichTextContext.Provider value={live?.RichText ?? null}>
@@ -261,23 +266,24 @@ function Shell({
 					/>
 					{live && needs && needsOpen && <live.NeedsYouAnswer needs={needs} onClose={closeNeeds} />}
 				</header>
-				<main id="main" tabIndex={-1}>
-					{!loaded && BASE_VIEWS.includes(current) ? (
-						live?.Unavailable ? (
-							<live.Unavailable label="Loading board" hint="The board appears once the session connects." />
+				<main id="main" tabIndex={-1} aria-busy={waitingForBacklog || undefined}>
+					<ErrorBoundary key={current.name} label={`${current.label} view`} retry>
+						{waitingForBacklog ? (
+							live?.Unavailable ? (
+								<live.Unavailable label="Loading board" hint="The board appears once the session connects." />
+							) : (
+								<BoardSkeleton />
+							)
 						) : (
-							<BoardSkeleton />
-						)
-					) : (
-						<View
-							key={current.name}
-							index={index}
-							params={nav.params[current.name] ?? {}}
-							setParams={setParams}
-							ItemAction={editable ? live.ItemQuickAction : undefined}
-							controls={editable ? live.controls : undefined}
-						/>
-					)}
+							<View
+								index={index}
+								params={nav.params[current.name] ?? {}}
+								setParams={setParams}
+								ItemAction={editable ? live.ItemQuickAction : undefined}
+								controls={editable ? live.controls : undefined}
+							/>
+						)}
+					</ErrorBoundary>
 				</main>
 				{live?.SessionNotices && <live.SessionNotices />}
 			</div>

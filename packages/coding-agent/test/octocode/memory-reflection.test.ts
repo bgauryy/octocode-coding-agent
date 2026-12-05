@@ -674,7 +674,8 @@ describe("consolidation", () => {
 			]),
 		);
 		queue("Keep the TUI renderer", "Something only one task cared about");
-		await consolidateDue(ctxWith([]), deps(undefined), "end");
+		// Within the staleness window of the lines' date: only the path sensor judges them.
+		await consolidateDue(ctxWith([]), { ...deps(undefined), now: () => Date.parse("2026-02-01T00:00:00Z") }, "end");
 		const lines = parseMemoryFile(readWorkspace()).lines;
 		expect(lines.map((line) => [line.text, line.date, line.note])).toEqual([
 			["Keep the TUI renderer", expect.not.stringMatching(/^2026-01-01$/), undefined],
@@ -717,5 +718,16 @@ describe("consolidation", () => {
 		]);
 		await consolidateDue(ctxWith([]), { ...deps(undefined), toolFields: () => tools }, "end");
 		expect(parseMemoryFile(readWorkspace()).lines.map((line) => line.note)).toEqual(["recheck"]);
+	});
+
+	it("marks a line nobody confirmed for over 90 days, with no candidate pending, and leaves a fresh one", async () => {
+		const day = Date.now();
+		const iso = (daysAgo: number) => new Date(day - daysAgo * 86_400_000).toISOString().slice(0, 10);
+		writeWorkspace(`## Gotchas\n- Old rule; why (agent ${iso(120)})\n- Fresh rule; why (agent ${iso(10)})\n`);
+		await consolidateDue(ctxWith([]), { ...deps(undefined), now: () => day }, "end");
+		expect(parseMemoryFile(readWorkspace()).lines.map((line) => [line.text, line.note])).toEqual([
+			["Old rule; why", "recheck"],
+			["Fresh rule; why", undefined],
+		]);
 	});
 });

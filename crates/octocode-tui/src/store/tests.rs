@@ -293,6 +293,46 @@ fn a_frame_kind_that_fails_again_after_a_resync_does_not_resync_again() {
     assert_eq!(resyncs(&reduce(&mut store, Action::DecodeFailed(other))), 1);
 }
 
+/// A malformed `message.delta` costs its own text only: the next good delta of the stream finds the sequence gap and
+/// asks for a snapshot, every time the kind fails, so streaming never freezes behind a fault already reported.
+#[test]
+fn a_malformed_delta_never_freezes_the_stream() {
+    let streaming = |text: &str| {
+        let mut m = message("m", "assistant", 0, text);
+        m["complete"] = json!(false);
+        m
+    };
+    let delta = |text: &str, length: u64| json!({ "type": "message.delta", "messageId": "m", "delta": text, "block": { "index": 0, "length": length } });
+    let bad = decode_host_line(
+        &json!({ "type": "event", "protocolVersion": 1, "cursor": cursor(2), "at": 0,
+            "event": { "type": "message.delta", "messageId": 7 } })
+        .to_string(),
+    )
+    .unwrap_err();
+    assert_eq!(bad.frame_type.as_deref(), Some("event:message.delta"));
+    let (mut store, _) = store_with(vec![
+        snapshot(json!([streaming("")]), json!([])),
+        event(1, delta("Hel", 0)),
+    ]);
+    // Round after round: the bad delta, a good one after it, the snapshot the client asked for.
+    for round in 0..3u64 {
+        let base = 1 + round * 10;
+        let first = reduce(&mut store, Action::DecodeFailed(bad.clone()));
+        let gap = reduce(&mut store, event(base + 2, delta("lo", 3)));
+        assert!(
+            resyncs(&gap) + resyncs(&first) >= 1,
+            "round {round}: {gap:?}"
+        );
+        reduce(&mut store, snapshot(json!([streaming("Hello")]), json!([])));
+        assert_eq!(message_text(&store, "m"), "Hello");
+        reduce(&mut store, event(1, delta("!", 5)));
+        assert_eq!(message_text(&store, "m"), "Hello!", "round {round}");
+        reduce(&mut store, snapshot(json!([streaming("Hel")]), json!([])));
+        reduce(&mut store, event(1, delta("lo", 3)));
+        assert_eq!(message_text(&store, "m"), "Hello", "round {round}");
+    }
+}
+
 #[test]
 fn two_undecodable_kinds_alternating_with_snapshots_resync_twice() {
     let (mut store, _) = store_with(vec![snapshot(json!([]), json!([]))]);
@@ -330,7 +370,9 @@ fn two_undecodable_kinds_alternating_with_snapshots_resync_twice() {
     // A good frame of one kind clears that kind only: its next failure resyncs again, the other stays quiet.
     reduce(
         &mut store,
-        host(json!({ "type": "host.footer", "protocolVersion": 1, "state": {} })),
+        host(
+            json!({ "type": "host.footer", "protocolVersion": 1, "branch": null, "statuses": [], "state": { "usage": {} } }),
+        ),
     );
     assert_eq!(
         resyncs(&reduce(&mut store, Action::DecodeFailed(bad_footer))),
@@ -976,6 +1018,8 @@ fn only_terminal_row_activities_draw() {
                 activity("a1", "model_change", 1.0, "Model: faux/faux-1", json!({ "provider": "faux" })),
                 activity("a2", "custom", 2.0, "Feature state: octocode-team", json!({ "customType": "octocode-team" })),
                 activity("a3", "custom", 3.0, "B-1 done", json!({ "customType": "octocode-backlog-line" })),
+                activity("a3b", "custom", 3.5, "Feature state: octocode-compaction-note",
+                    json!({ "customType": "octocode-compaction-note", "kind": "downshift" })),
             ] }
     }))]);
     for (sequence, item) in [
@@ -1008,7 +1052,7 @@ fn only_terminal_row_activities_draw() {
     }
     assert_eq!(visible_texts(&store), vec!["B-1 done", "Disk low"]);
     // The hidden ones stay for placement and paging.
-    assert_eq!(store.transcript.len(), 6);
+    assert_eq!(store.transcript.len(), 7);
 }
 
 /// The first `!` command's card drew above the startup notices: the first wire item sorted before cells placed by
@@ -1086,6 +1130,42 @@ fn a_shell_card_replaces_its_live_output() {
         ),
     );
     assert_eq!(visible_texts(&store), vec!["shell-ok", "still running\n"]);
+}
+
+/// A notice said while the features start is in the snapshot as a live activity too; the client drew it from
+/// `ui.request notify` and shows it once, whichever of the two arrives first.
+fn snapshot_with_notice(text: &str) -> Action {
+    host(json!({
+        "type": "snapshot", "protocolVersion": 1, "cursor": cursor(0), "at": 0,
+        "snapshot": { "sessionId": "s1", "streaming": false, "steering": [], "followUp": [], "receipts": [],
+            "capabilities": [], "messages": [], "tools": [], "activities": [
+                activity("n1", "notice", 1.0, text, json!({ "level": "warning" })),
+            ] }
+    }))
+}
+
+#[test]
+fn a_startup_notice_before_the_snapshot_is_not_drawn_twice() {
+    let text = "29 items are off until you check them in /security: a, b";
+    let (store, _) = store_with(vec![
+        ui_request(
+            json!({ "id": "r1", "method": "notify", "message": text, "notifyType": "warning" }),
+        ),
+        snapshot_with_notice(text),
+    ]);
+    assert_eq!(visible_texts(&store), vec![text]);
+}
+
+#[test]
+fn a_startup_notice_after_the_snapshot_is_not_drawn_twice() {
+    let text = "29 items are off until you check them in /security: a, b";
+    let (store, _) = store_with(vec![
+        snapshot_with_notice(text),
+        ui_request(
+            json!({ "id": "r1", "method": "notify", "message": text, "notifyType": "warning" }),
+        ),
+    ]);
+    assert_eq!(visible_texts(&store), vec![text]);
 }
 
 /// `/new` kept the old session's notices on screen; the Node UI clears its chat when the session is replaced.
@@ -1369,6 +1449,93 @@ fn a_retried_attempt_reads_as_retried_until_the_retry_is_cancelled() {
     assert!(!shows(&rows, "Retried after error"), "{rows:#?}");
 }
 
+/// a resumed session replays the retry as the context edit that set the failed attempt aside: that attempt reads
+/// `Retried after error:`, also after a later reply; an edit that omitted another message marks nothing.
+#[test]
+fn a_replayed_context_edit_marks_the_failed_attempt_as_retried() {
+    let stamped = |id: &str, order: u64, stamp: f64, error: bool| {
+        let mut m = message(id, "assistant", order, "reply");
+        m["timestamp"] = json!(stamp);
+        if error {
+            m["stopReason"] = json!("error");
+            m["errorMessage"] = json!("502 bad gateway");
+        }
+        m
+    };
+    let edit = |operation: &str, at: f64| {
+        json!({ "id": "entry:e3", "kind": "context_edit", "at": at, "text": "Context entry omitted",
+            "source": "session", "data": { "targetId": "e1", "operation": operation } })
+    };
+    let resumed = |activities: Value| {
+        let (store, _) = store_with(vec![host(json!({
+            "type": "snapshot", "protocolVersion": 1, "cursor": cursor(0), "at": 0,
+            "snapshot": { "sessionId": "s1", "streaming": false, "steering": [], "followUp": [], "receipts": [],
+                "capabilities": [], "tools": [], "activities": activities,
+                "messages": [stamped("a1", 0, 1.0, true), stamped("a2", 1, 5.0, false)] }
+        }))]);
+        screen(&store, 80, 30)
+    };
+    let rows = resumed(json!([edit("omit", 2.0)]));
+    assert!(
+        shows(&rows, "Retried after error: 502 bad gateway"),
+        "{rows:#?}"
+    );
+    let rows = resumed(json!([edit("replace", 2.0)]));
+    assert!(!shows(&rows, "Retried after error"), "{rows:#?}");
+    assert!(shows(&rows, "Error: 502 bad gateway"), "{rows:#?}");
+}
+
+/// the frames the TypeScript bridge test writes for an auto-retry whose context edit rebuilt the transcript
+/// (`fixtures/wire/retry.ndjson`): a live client's snapshot then `session.reset`, and a resumed client's snapshot,
+/// both read `Retried after error:`. This also holds the host's `at` and message `timestamp` to one clock.
+#[test]
+fn the_hosts_retry_frames_read_as_retried_live_and_after_a_resume() {
+    let (live, resumed) = retry_fixture_rows("retry.ndjson");
+    for rows in [live, resumed] {
+        assert!(
+            shows(&rows, "Retried after error: 502 bad gateway"),
+            "{rows:#?}"
+        );
+    }
+}
+
+/// the frames a real application service wrote for a retry cancelled before it ran: the failed attempt keeps its
+/// error and does not read as retried, live or after a resume.
+#[test]
+fn the_hosts_cancelled_retry_frames_do_not_read_as_retried() {
+    let (live, resumed) = retry_fixture_rows("retry-cancelled.ndjson");
+    for rows in [live, resumed] {
+        assert!(shows(&rows, "Error: 502 bad gateway"), "{rows:#?}");
+        assert!(!shows(&rows, "Retried after error"), "{rows:#?}");
+    }
+}
+
+/// The rows a live client (snapshot, then the reset) and a resumed client (the last snapshot) draw from a fixture.
+fn retry_fixture_rows(name: &str) -> (Vec<String>, Vec<String>) {
+    let path = format!("{}/fixtures/wire/{name}", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{path}: {error}"));
+    let frames: Vec<Value> = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let (first, resumed) = (frames.first().unwrap(), frames.last().unwrap());
+    let reset = frames
+        .iter()
+        .find(|frame| frame["event"]["type"] == "session.reset")
+        .expect("the fixture holds a session.reset");
+    let mut live = Store::new();
+    reduce(&mut live, host(first.clone()));
+    // The reset reaches the first client as the next event of its own stream.
+    let mut reset = reset.clone();
+    reset["cursor"] = first["cursor"].clone();
+    reset["cursor"]["sequence"] = json!(first["cursor"]["sequence"].as_u64().unwrap() + 1);
+    reduce(&mut live, host(reset));
+    let mut resume = Store::new();
+    reduce(&mut resume, host(resumed.clone()));
+    (screen(&live, 80, 30), screen(&resume, 80, 30))
+}
+
 /// a status answer replaces the row its owner wrote last, so repeating `/model` does not pile up rows; a link
 /// is drawn after the text.
 #[test]
@@ -1646,7 +1813,7 @@ fn mouse_notices_are_the_hosts() {
     let (mut store, _) = store_with(vec![
         snapshot(json!([]), json!([])),
         host(
-            json!({ "type": "host.meta", "settings": { "interaction": { "mouseNotices": {
+            json!({ "type": "host.meta", "version": "1", "cwd": "/w", "settings": { "interaction": { "mouseNotices": {
             "on": "Mouse on: option+drag selects with your terminal",
             "off": "Mouse off: alt+m turns it back on",
             "selectionHint": "option+drag selects with your terminal" } } } }),
@@ -1981,7 +2148,7 @@ fn the_terminal_colours_go_to_the_host() {
     store.app.terminal_colors = colors(Rgb(0x1c, 0x1c, 0x1c));
     let effects = reduce(&mut store, Action::Connected);
     assert!(
-        matches!(sent(&effects).as_slice(), [ClientFrame::Hello { terminal: Some(terminal), .. }]
+        matches!(sent(&effects).as_slice(), [ClientFrame::Hello { terminal: Some(terminal), .. }, ClientFrame::TerminalSize { .. }]
             if terminal.colors == background("#1c1c1c")),
         "{effects:?}"
     );
@@ -1995,6 +2162,41 @@ fn the_terminal_colours_go_to_the_host() {
         "{effects:?}"
     );
     assert_eq!(store.app.appearance, Some(ProbedAppearance::Light));
+}
+
+/// The host renders component widgets at the terminal's width: it hears the size after `hello` and on each change.
+#[test]
+fn the_terminal_size_goes_to_the_host_after_hello_and_on_every_change() {
+    let mut store = Store::new();
+    // Before the host connects nothing is sent: the size rides after `hello`.
+    assert!(reduce(&mut store, Action::Resize { cols: 90, rows: 30 }).is_empty());
+    let effects = reduce(&mut store, Action::Connected);
+    assert!(
+        matches!(
+            sent(&effects).as_slice(),
+            [
+                ClientFrame::Hello { .. },
+                ClientFrame::TerminalSize {
+                    columns: 90,
+                    rows: 30
+                }
+            ]
+        ),
+        "{effects:?}"
+    );
+    let effects = reduce(&mut store, Action::Resize { cols: 70, rows: 30 });
+    assert!(
+        matches!(
+            sent(&effects).as_slice(),
+            [ClientFrame::TerminalSize {
+                columns: 70,
+                rows: 30
+            }]
+        ),
+        "{effects:?}"
+    );
+    // The same size again says nothing.
+    assert!(reduce(&mut store, Action::Resize { cols: 70, rows: 30 }).is_empty());
 }
 
 /// The startup answer sets the appearance `hello` reports (`unknown` when the terminal did not answer); a later
@@ -2220,16 +2422,21 @@ fn a_file_index_miss_refreshes_on_the_stale_cadence() {
     assert_eq!(indexing_effects(&effects).len(), 1, "{effects:?}");
 }
 
-/// The index covers the folder the popup resolves paths against (the footer's, when set), and a walk of that folder
-/// or of the host's session-start folder lands; a walk of any other folder does not.
+/// The index covers the folder `host.meta` names; a walk of the folder the session has left (a resume changed it
+/// while the walk ran) does not land.
 #[test]
-fn the_file_index_follows_the_footer_folder() {
+fn the_file_index_follows_the_meta_folder() {
     use std::time::Duration;
-    let meta = host(json!({ "type": "host.meta", "version": "1", "cwd": "/w" }));
     let mut store = Store::new();
-    reduce(&mut store, meta);
-    store.session.footer.state.cwd = "/w/sub".to_string();
-    // The session-start walk of the host folder still ends the first build.
+    reduce(
+        &mut store,
+        host(json!({ "type": "host.meta", "version": "1", "cwd": "/w" })),
+    );
+    reduce(
+        &mut store,
+        host(json!({ "type": "host.meta", "version": "1", "cwd": "/w/sub" })),
+    );
+    // The walk of the first folder is dropped: the new folder's walk brings the index.
     reduce(
         &mut store,
         Action::FilesIndexed {
@@ -2237,22 +2444,8 @@ fn the_file_index_follows_the_footer_folder() {
             files: vec!["a.rs".to_string()],
         },
     );
-    assert!(!store.session.files_status.building);
-    store.now += Duration::from_secs(11);
-    let effects = reduce(&mut store, Action::RefreshFiles);
-    assert_eq!(
-        indexing_effects(&effects),
-        [std::path::PathBuf::from("/w/sub")]
-    );
-    // A walk of a folder the session has left is dropped.
-    reduce(
-        &mut store,
-        Action::FilesIndexed {
-            root: "/other".into(),
-            files: vec!["x.rs".to_string()],
-        },
-    );
     assert!(store.session.files_status.building);
+    store.now += Duration::from_secs(11);
     reduce(
         &mut store,
         Action::FilesIndexed {
@@ -2262,6 +2455,12 @@ fn the_file_index_follows_the_footer_folder() {
     );
     assert_eq!(*store.session.files, ["b.rs"]);
     assert!(!store.session.files_status.building);
+    store.now += Duration::from_secs(11);
+    let effects = reduce(&mut store, Action::RefreshFiles);
+    assert_eq!(
+        indexing_effects(&effects),
+        [std::path::PathBuf::from("/w/sub")]
+    );
 }
 
 /// Nothing is walked before the host named the folder, nor for a first index that was never asked for.
@@ -2295,7 +2494,9 @@ fn thinking_visibility_is_saved_and_chosen_per_run() {
     // The saved setting comes back; it is the default now, and the screen stays as the user chose.
     reduce(
         &mut store,
-        host(json!({ "type": "host.meta", "settings": { "hideThinkingBlock": true } })),
+        host(
+            json!({ "type": "host.meta", "version": "1", "cwd": "/w", "settings": { "hideThinkingBlock": true } }),
+        ),
     );
     assert!(store.transcript.thinking_run_hidden(&id, 0, true));
     let effects = reduce(
@@ -2309,7 +2510,9 @@ fn thinking_visibility_is_saved_and_chosen_per_run() {
     // One run of a message flips; its other run and other messages keep the default.
     reduce(
         &mut store,
-        host(json!({ "type": "host.meta", "settings": { "hideThinkingBlock": false } })),
+        host(
+            json!({ "type": "host.meta", "version": "1", "cwd": "/w", "settings": { "hideThinkingBlock": false } }),
+        ),
     );
     reduce(
         &mut store,
@@ -2612,4 +2815,303 @@ fn a_malformed_extension_frame_is_a_decode_failure_not_a_silent_drop() {
     let mut store = Store::new();
     let effects = reduce(&mut store, host(json!({ "type": "panel.open", "id": 7 })));
     assert!(!effects.is_empty() || !store.transcript.cells().is_empty());
+}
+
+fn thinking_text(store: &Store, id: &str) -> String {
+    let cell = store
+        .transcript
+        .get(&CellId::Message(id.to_string()))
+        .unwrap();
+    let CellBody::Message(message) = &cell.body else {
+        panic!("not a message");
+    };
+    message
+        .content
+        .iter()
+        .flatten()
+        .filter_map(|block| match block {
+            crate::protocol::ContentBlock::Thinking(block) => Some(block.text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn streamed_thinking_equals_the_session_content_across_deltas() {
+    let pieces = ["Let me ", "think 🦀 ", "about é", " and 日本", " — done."];
+    let mut actions = vec![
+        snapshot(json!([]), json!([])),
+        event(
+            1,
+            json!({ "type": "message.started", "message": { "id": "m", "role": "assistant", "text": "", "complete": false,
+                "order": 0, "content": [{ "id": "t", "type": "thinking", "text": "" }] } }),
+        ),
+    ];
+    let mut length = 0usize;
+    for (at, piece) in pieces.iter().enumerate() {
+        actions.push(event(
+            2 + at as u64,
+            json!({ "type": "message.delta", "messageId": "m", "delta": piece,
+                "block": { "index": 0, "length": length } }),
+        ));
+        length += piece.encode_utf16().count();
+    }
+    let (store, effects) = store_with(actions);
+    assert_eq!(resyncs(&effects), 0, "every delta applies");
+    assert_eq!(thinking_text(&store, "m"), pieces.concat());
+}
+
+#[test]
+fn a_reset_keeps_the_usage_and_a_later_usage_event_replaces_it() {
+    let usage = |metered: f64| json!({ "type": "session.usage", "usage": { "metered": metered, "planEstimate": 0, "unpriced": 0 } });
+    let (mut store, _) = store_with(vec![
+        snapshot(json!([]), json!([])),
+        event(1, usage(1.5)),
+        event(
+            2,
+            json!({ "type": "session.reset", "messages": [], "tools": [], "activities": [], "errors": [] }),
+        ),
+    ]);
+    let metered = |store: &Store| store.session.usage.as_ref().map(|usage| usage.metered);
+    assert_eq!(metered(&store), Some(1.5));
+    reduce(&mut store, event(3, usage(1.75)));
+    assert_eq!(metered(&store), Some(1.75));
+    // Another session's snapshot without usage clears the old total.
+    reduce(
+        &mut store,
+        host(json!({
+            "type": "snapshot", "protocolVersion": 1,
+            "cursor": { "sessionId": "s2", "epoch": "e2", "sequence": 0 }, "at": 0,
+            "snapshot": { "sessionId": "s2", "streaming": false, "steering": [], "followUp": [], "receipts": [],
+                "capabilities": [], "messages": [], "tools": [] }
+        })),
+    );
+    assert_eq!(metered(&store), None);
+}
+
+#[test]
+fn nothing_shown_for_a_run_outlives_it() {
+    // A run's own working message and indicator, a held queue marker and the compaction label belong to it.
+    let running = host(json!({
+        "type": "snapshot", "protocolVersion": 1, "cursor": cursor(0), "at": 0,
+        "snapshot": { "sessionId": "s1", "streaming": true, "runId": "r1", "steering": [], "followUp": [],
+            "receipts": [], "capabilities": [], "messages": [], "tools": [] }
+    }));
+    let (mut store, _) = store_with(vec![running]);
+    let request = |store: &mut Store, body: Value| {
+        let mut body = body;
+        body["type"] = json!("extension_ui_request");
+        reduce(
+            store,
+            host(json!({ "type": "ui.request", "request": body })),
+        )
+    };
+    request(
+        &mut store,
+        json!({ "id": "w", "method": "setWorkingMessage", "message": "Reading files" }),
+    );
+    request(
+        &mut store,
+        json!({ "id": "i", "method": "setWorkingIndicator", "frames": ["a", "b"], "intervalMs": 120 }),
+    );
+    reduce(
+        &mut store,
+        host(json!({ "type": "host.queue", "items": [
+            { "id": "q1", "mode": "followUp", "text": "later", "held": true }], "compacting": true })),
+    );
+    assert!(store.status.working_message.is_some());
+    // The run ended: the host reports a settled session (a new snapshot, as after a cancel or a resume).
+    reduce(&mut store, snapshot(json!([]), json!([])));
+    assert_eq!(store.status.working_message, None, "working message");
+    assert_eq!(store.status.working_frames, None, "working indicator");
+    // The connection closed: no queue marker or compaction label stays for a host that is gone.
+    reduce(
+        &mut store,
+        Action::Disconnected {
+            reason: "closed".to_string(),
+        },
+    );
+    store.app.quit = false;
+    assert!(store.status.queue_view.items.is_empty(), "queue marker");
+    assert!(!store.status.queue_view.compacting, "compacting label");
+}
+
+fn running_snapshot(session: &str) -> Action {
+    host(json!({
+        "type": "snapshot", "protocolVersion": 1,
+        "cursor": { "sessionId": session, "epoch": "e1", "sequence": 0 }, "at": 0,
+        "snapshot": { "sessionId": session, "streaming": true, "runId": "r1", "steering": [], "followUp": [],
+            "receipts": [], "capabilities": [], "messages": [], "tools": [],
+            "phase": { "state": "waiting", "agents": 2, "queued": 0, "bash": 1, "external": 0 } }
+    }))
+}
+
+#[test]
+fn another_session_inherits_none_of_the_old_ones_indicators() {
+    let (mut store, _) = store_with(vec![running_snapshot("s1")]);
+    for body in [
+        json!({ "id": "x", "method": "setWidget", "widgetKey": "plan", "widgetLines": ["step 1"] }),
+        json!({ "id": "w", "method": "setWorkingMessage", "message": "Reading files" }),
+    ] {
+        let mut body = body;
+        body["type"] = json!("extension_ui_request");
+        reduce(
+            &mut store,
+            host(json!({ "type": "ui.request", "request": body })),
+        );
+    }
+    reduce(
+        &mut store,
+        host(json!({ "type": "host.queue", "items": [
+            { "id": "q1", "mode": "followUp", "text": "later", "held": false }], "compacting": true })),
+    );
+    // Another session's snapshot (a new session, a resume, a fork): it settles, with nothing waiting.
+    let other = host(json!({
+        "type": "snapshot", "protocolVersion": 1,
+        "cursor": { "sessionId": "s2", "epoch": "e2", "sequence": 0 }, "at": 0,
+        "snapshot": { "sessionId": "s2", "streaming": false, "steering": [], "followUp": [], "receipts": [],
+            "capabilities": [], "messages": [], "tools": [] }
+    }));
+    reduce(&mut store, other);
+    assert!(store.status.widgets.values().next().is_none(), "widgets");
+    assert_eq!(store.status.working_message, None, "working message");
+    assert!(store.status.queue_view.items.is_empty(), "queue marker");
+    assert!(!store.status.queue_view.compacting, "compacting");
+    assert!(store.status.working.is_none(), "working row");
+    assert!(
+        store.session.phase.is_none(),
+        "the child and job chips come from the phase"
+    );
+}
+
+#[test]
+fn the_working_row_ends_with_the_run_a_cancel_stopped() {
+    let (mut store, _) = store_with(vec![running_snapshot("s1")]);
+    assert!(store.status.working.is_some());
+    reduce(&mut store, Action::Interrupt);
+    // The host answers the abort by settling the session.
+    reduce(
+        &mut store,
+        event(
+            1,
+            json!({ "type": "run.settled", "runId": "r1", "aborted": true }),
+        ),
+    );
+    assert!(!store.session.streaming);
+    assert!(store.status.working.is_none());
+}
+
+fn open_dialog(store: &mut Store, id: &str, method: &str) {
+    let mut body =
+        json!({ "type": "extension_ui_request", "id": id, "method": method, "title": "Sure?" });
+    if method == "confirm" {
+        body["message"] = json!("Delete it?");
+    }
+    reduce(
+        store,
+        host(json!({ "type": "ui.request", "request": body })),
+    );
+}
+
+fn dialogs(store: &Store) -> usize {
+    store
+        .overlay
+        .stack()
+        .iter()
+        .filter(|entry| {
+            matches!(
+                entry.kind,
+                crate::store::overlay::OverlayKind::UiDialog { .. }
+            )
+        })
+        .count()
+}
+
+#[test]
+fn a_dialog_the_host_awaits_closes_with_its_session_and_connection() {
+    let (mut store, _) = store_with(vec![running_snapshot("s1")]);
+    open_dialog(&mut store, "d1", "confirm");
+    reduce(
+        &mut store,
+        Action::Overlay(OverlayAction::Open(OverlayKind::ModelPicker)),
+    );
+    assert_eq!(dialogs(&store), 1);
+    // Another session's snapshot: nobody awaits the old session's answer; the picker the user opened stays.
+    reduce(
+        &mut store,
+        host(json!({
+            "type": "snapshot", "protocolVersion": 1,
+            "cursor": { "sessionId": "s2", "epoch": "e2", "sequence": 0 }, "at": 0,
+            "snapshot": { "sessionId": "s2", "streaming": false, "steering": [], "followUp": [], "receipts": [],
+                "capabilities": [], "messages": [], "tools": [] }
+        })),
+    );
+    assert_eq!(dialogs(&store), 0, "dialog after a session switch");
+    assert!(
+        store
+            .overlay
+            .stack()
+            .iter()
+            .any(|entry| entry.kind == OverlayKind::ModelPicker),
+        "a picker the user opened stays"
+    );
+    open_dialog(&mut store, "d2", "confirm");
+    assert_eq!(dialogs(&store), 1);
+    reduce(
+        &mut store,
+        Action::Disconnected {
+            reason: "closed".to_string(),
+        },
+    );
+    assert_eq!(dialogs(&store), 0, "dialog after a disconnect");
+}
+
+#[test]
+fn a_completion_the_host_owes_dies_with_its_session_and_connection() {
+    for ending in ["switch", "disconnect"] {
+        let mut store = Store::new();
+        reduce(&mut store, running_snapshot("s1"));
+        let id = completing(&mut store, "!git s");
+        match ending {
+            "switch" => {
+                reduce(&mut store, running_snapshot("s2"));
+            }
+            _ => {
+                reduce(
+                    &mut store,
+                    Action::Disconnected {
+                        reason: "gone".into(),
+                    },
+                );
+            }
+        }
+        reduce(
+            &mut store,
+            host(
+                json!({ "type": "editor.completions", "id": id, "prefix": "s",
+                "items": [{ "label": "status", "insert": "status" }, { "label": "stash", "insert": "stash" }] }),
+            ),
+        );
+        assert!(
+            store.extension.list.is_none(),
+            "a late answer opened a list after {ending}"
+        );
+    }
+}
+
+#[test]
+fn the_hosts_open_completion_list_closes_with_its_session() {
+    let mut store = Store::new();
+    reduce(&mut store, running_snapshot("s1"));
+    let id = completing(&mut store, "!git s");
+    reduce(
+        &mut store,
+        host(
+            json!({ "type": "editor.completions", "id": id, "prefix": "s",
+            "items": [{ "label": "status", "insert": "status" }, { "label": "stash", "insert": "stash" }] }),
+        ),
+    );
+    assert!(store.extension.list.is_some());
+    reduce(&mut store, running_snapshot("s2"));
+    assert!(store.extension.list.is_none());
 }

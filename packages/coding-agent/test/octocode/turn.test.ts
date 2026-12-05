@@ -309,18 +309,26 @@ describe("servers the security review holds back", () => {
 		return fake;
 	};
 
-	it("route no research through, and offer no browsing of, a server that is not checked", async () => {
+	it("route no research through a server that is not checked", async () => {
 		const selected = ["read", "bash", "file", "mcp", "agent"];
-		const none = host();
-		const baseline = await prompt(none, selected);
-		for (const name of [RESEARCH.server, BROWSER_SERVER]) {
-			const running = host();
-			status(running, name, "starting");
-			expect(await prompt(running, selected), `${name} may run`).not.toBe(baseline);
-			const held = host();
-			status(held, name, "not checked");
-			// The model is told nothing a held-back server would serve: the same prompt as without it.
-			expect(await prompt(held, selected), `${name} held back`).toBe(baseline);
-		}
+		const baseline = await prompt(host(), selected);
+		const running = host();
+		status(running, RESEARCH.server, "starting");
+		expect(await prompt(running, selected), "research may run").not.toBe(baseline);
+		const held = host();
+		status(held, RESEARCH.server, "not checked");
+		// The model is told nothing a held-back server would serve: the same prompt as without it.
+		expect(await prompt(held, selected), "research held back").toBe(baseline);
+	});
+
+	it("offers the browser specialist only while the browser server may run (it is opt-in)", async () => {
+		const selected = ["read", "bash", "file", "mcp", "agent"];
+		const absent = await prompt(host(), selected);
+		const held = host();
+		status(held, BROWSER_SERVER, "not checked");
+		expect(await prompt(held, selected), "held back").toBe(absent);
+		const unselected = host();
+		status(unselected, BROWSER_SERVER, "unselected");
+		expect(await prompt(unselected, selected), "enabled, not selected").not.toBe(absent);
 	});
 });

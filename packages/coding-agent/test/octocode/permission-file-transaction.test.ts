@@ -6,7 +6,7 @@ import { registerFileTool } from "../../src/octocode/native/tools/file/tool.ts";
 import { Permission } from "../../src/octocode/permission/ask.ts";
 import { captureToolInvocation } from "../../src/core/tools/tool-invocation.ts";
 import { fakeCtx, fakeHost } from "./fake-host.ts";
-import { tmp } from "./helpers.ts";
+import { changeTool, changeToolName, tmp } from "./helpers.ts";
 import { FileGuard } from "../../src/octocode/files/tool/guard.ts";
 function setup(queries: any[], replacements: any[]) {
 	const fake = fakeHost();
@@ -21,7 +21,7 @@ function setup(queries: any[], replacements: any[]) {
 	});
 	permission.start(ctx);
 	const params = { queries, reason: "Apply the fixture changes" };
-	ctx.invocation = captureToolInvocation("file-one", "file", params);
+	ctx.invocation = captureToolInvocation("file-one", changeToolName(params), params);
 	const resolver = vi.fn(async () => ({
 		decision: "allow" as const,
 		updatedFileInputs: replacements,
@@ -41,7 +41,7 @@ function setup(queries: any[], replacements: any[]) {
 		permission,
 		resolver,
 		refresh,
-		run: () => fake.tools.get("file")!.execute("file-one", params, undefined, undefined, ctx),
+		run: () => changeTool(fake.tools).execute("file-one", params, undefined, undefined, ctx),
 	};
 }
 const write = (name: string, content = "original") => ({
@@ -142,10 +142,21 @@ it("refuses a target symlink changed during original approval before any write",
 	await expect(f.run()).rejects.toThrow(/changed|identity/);
 	expect(fs.existsSync(path.join(second, "new"))).toBe(false);
 });
-it("validates all candidate edit spans before an earlier write", async () => {
+/** An exact replacement of a file `name` holding `x`, the sibling an `edit` call changes before a later query. */
+const sibling = (name: string) => ({
+	type: "edit",
+	path: name,
+	edits: [{ oldText: "x", newText: "y" }],
+	reason: "sibling",
+});
+const siblingFile = (f: { cwd: string; guard: FileGuard }, name: string) => {
+	fs.writeFileSync(path.join(f.cwd, name), "x");
+	f.guard.record(path.join(f.cwd, name));
+};
+it("validates all candidate edit spans before an earlier sibling edit", async () => {
 	const f = setup(
 		[
-			write("first"),
+			sibling("first"),
 			{
 				type: "edit",
 				path: "edit",
@@ -161,15 +172,16 @@ it("validates all candidate edit spans before an earlier write", async () => {
 		],
 	);
 	// An invalid second query supplied by the model must not be retried after the first effect.
+	siblingFile(f, "first");
 	fs.writeFileSync(path.join(f.cwd, "edit"), "NO MATCH");
 	f.guard.record(path.join(f.cwd, "edit"));
-	await expect(f.run()).rejects.toThrow();
-	expect(fs.existsSync(path.join(f.cwd, "first"))).toBe(false);
+	await expect(f.run()).rejects.toThrow(/oldText|not found|match/i);
+	expect(fs.readFileSync(path.join(f.cwd, "first"), "utf8")).toBe("x");
 });
-it("refuses overlapping MultiEdit spans before any sibling write", async () => {
+it("refuses overlapping MultiEdit spans before any sibling edit", async () => {
 	const f = setup(
 		[
-			write("first"),
+			sibling("first"),
 			{
 				type: "edit",
 				path: "edit",
@@ -193,10 +205,11 @@ it("refuses overlapping MultiEdit spans before any sibling write", async () => {
 			},
 		],
 	);
+	siblingFile(f, "first");
 	fs.writeFileSync(path.join(f.cwd, "edit"), "ABCD");
 	f.guard.record(path.join(f.cwd, "edit"));
 	await expect(f.run()).rejects.toThrow(/overlap/);
-	expect(fs.existsSync(path.join(f.cwd, "first"))).toBe(false);
+	expect(fs.readFileSync(path.join(f.cwd, "first"), "utf8")).toBe("x");
 	expect(fs.readFileSync(path.join(f.cwd, "edit"), "utf8")).toBe("ABCD");
 });
 it("does not commit when a candidate target changes after preparation", async () => {
@@ -246,7 +259,7 @@ it("rechecks refreshed policy for the complete candidate batch", async () => {
 	expect(f.params.queries[1].path).toBe("original");
 	expect(fs.existsSync(path.join(f.cwd, "unchanged"))).toBe(false);
 });
-it("preserves native create then edit with source approval but no replacement", async () => {
+it("refuses a native create then edit in one file call, naming the edit tool, before creating anything", async () => {
 	const f = setup(
 		[
 			write("created", "A"),
@@ -260,6 +273,6 @@ it("preserves native create then edit with source approval but no replacement", 
 		[],
 	);
 	f.resolver.mockResolvedValue({ decision: "allow" } as any);
-	await f.run();
-	expect(fs.readFileSync(path.join(f.cwd, "created"), "utf8")).toBe("B");
+	await expect(f.run()).rejects.toThrow(/`edit` tool/);
+	expect(fs.existsSync(path.join(f.cwd, "created"))).toBe(false);
 });
