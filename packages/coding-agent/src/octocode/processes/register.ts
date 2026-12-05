@@ -12,6 +12,7 @@ import { type ProcessSampler, type SampleIdentity, sampleIntervalMs, startProces
 import { liveStopDeps, type StopDeps } from "./stop.ts";
 import { readProcessTable, type ProcessTableSource } from "./table.ts";
 import {
+	ownsProcess,
 	processTitle,
 	sessionProcessTitle,
 	sessionTitleId,
@@ -26,6 +27,8 @@ export interface ProcessesOptions {
 	jobPids: () => number[];
 	// The rest are boundaries a test replaces.
 	env?: NodeJS.ProcessEnv;
+	/** Whether the session owns the OS process (false: an in-process child); default `ownsProcess`. */
+	ownsProcess?: () => boolean;
 	db?: () => Db;
 	table?: ProcessTableSource;
 	mcpPids?: () => number[];
@@ -82,7 +85,8 @@ export function registerProcesses(api: FeatureSetup, options: ProcessesOptions):
 		const title = subagent
 			? processTitle(role, id)
 			: sessionProcessTitle(ctx.mode === "rpc" ? "rpc" : "main", sessionId);
-		setProcessTitle(title);
+		// A pooled child shares its parent's OS process: the parent's title stays.
+		if (options.ownsProcess?.() ?? ownsProcess()) setProcessTitle(title);
 		unwatchMcp?.();
 		sampler?.stop();
 		sampler = undefined;

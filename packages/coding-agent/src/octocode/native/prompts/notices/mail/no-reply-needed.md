@@ -1,1 +1,1 @@
-(FYI: send no mail and write no text unless it changes your plan)
+(FYI: no mail or text unless it changes your plan)

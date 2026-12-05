@@ -7,7 +7,7 @@ import { issueTicket, ownInstance } from "../api/identity.ts";
 import { probeInstances } from "../api/probe.ts";
 import { CLIENT_MARGIN_MS, ERR, PREPARING, SEND_REPLY_MS, WAIT_MS, WAITING_FOR_USER } from "../api/protocol.ts";
 import { ticketTarget } from "../api/registry-integrity.ts";
-import { TITLE_PREFIX } from "../shared/process-title.ts";
+import { ownsProcess, ownTitle, TITLE_PREFIX } from "../shared/process-title.ts";
 import { apiDir, describeInstance, type InstanceRecord, listInstances, selectInstance } from "../api/registry.ts";
 import { fenceUntrusted } from "../shared/fence.ts";
 import { innermostWorktree } from "../worktrees/occupants.ts";
@@ -273,7 +273,7 @@ export class Peers {
 		const params = {
 			text,
 			// The same name the reader answers to: the sender's own process name.
-			from: own?.name ?? process.title,
+			from: ownsProcess() ? (own?.name ?? process.title) : ownTitle(),
 			caller: {
 				...(this.policy.ownName?.() ? { team: this.policy.ownName?.() } : {}),
 				pid: process.pid,

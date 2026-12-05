@@ -9,6 +9,7 @@ import { Subcommands } from "../../../src/octocode/shared/commands.ts";
 import { processStartTime } from "../../../src/octocode/shared/process.ts";
 import { fakeCtx, fakeHost } from "../fake-host.ts";
 import { tmp } from "../helpers.ts";
+import { createEnvScope } from "../../../src/octocode/subagents/run-host/scoped-env.ts";
 import { TEST_WORKER_TITLE } from "../../helpers/worker-title.ts";
 
 const startingTitle = process.title;
@@ -295,5 +296,21 @@ describe("an MCP server that starts after the session's first sample", () => {
 			.join("\n");
 		expect(text).toMatch(/mcp\s+pid 7001/);
 		await host.emit("session_shutdown", {}, context);
+	});
+});
+
+describe("an in-process child shares its parent's OS process", () => {
+	const childEnv = { OCTOCODE_SUBAGENT: "1", OCTOCODE_AGENT_ID: "peppy-tide", OCTOCODE_AGENT_ROLE: "implementer" };
+
+	it("leaves the process title unchanged when a pooled child's session starts", async () => {
+		const main = live();
+		await main.emit("session_start", { reason: "startup" }, ctx("eb93-75f9-01a1a2c5"));
+		expect(process.title).toBe("octocode-agent-main-01a1a2c5");
+		const scope = createEnvScope(childEnv);
+		const child = live(scope.env);
+		await scope.run(() => child.emit("session_start", { reason: "startup" }, ctx("0000-0c0c0c0c")));
+		expect(process.title).toBe("octocode-agent-main-01a1a2c5");
+		await child.emit("session_shutdown", {}, ctx("0000-0c0c0c0c"));
+		await main.emit("session_shutdown", {}, ctx("eb93-75f9-01a1a2c5"));
 	});
 });

@@ -1,4 +1,5 @@
 import { AGENT_ID_ENV, AGENT_ROLE_ENV, envFlag, SUBAGENT_ENV } from "@octocodeai/octocode-common/env";
+import { currentRunEnv } from "../subagents/run-host/scoped-env.ts";
 import { escapeRegExp } from "@octocodeai/octocode-common/regexp";
 
 /**
@@ -95,4 +96,23 @@ export function parseTitle(command: string): { role: string; id: string } | unde
 export function setProcessTitle(title: string): void {
 	if (process.title === title) return;
 	process.title = title;
+}
+
+/**
+ * Whether this code owns the OS process, so only it names the process: false inside an in-process (pooled) child, whose
+ * code runs in its parent's process under a private environment (`subagents/run-host/scoped-env.ts`).
+ */
+export function ownsProcess(): boolean {
+	return currentRunEnv() === undefined;
+}
+
+/**
+ * The name the calling session answers to: an in-process child's own `octocode-agent-<role>-<agent id>` (from its
+ * environment), else the title of the process it owns. Never read `process.title` for a sender or a record of a session
+ * that a child may be.
+ */
+export function ownTitle(): string {
+	const scoped = currentRunEnv();
+	const child = scoped ? subagentIdentity(scoped) : undefined;
+	return child ? processTitle(child.role, child.id) : process.title;
 }

@@ -11,6 +11,7 @@ import type { MessageEnvelope } from "./shared/messages.ts";
 import type { Team } from "./team/session.ts";
 import { openBacklog } from "./backlog/context.ts";
 import { notify } from "./shared/commands.ts";
+import { ownTitle } from "./shared/process-title.ts";
 import { hasUserAuthority } from "../core/input-origin.ts";
 import { type BranchMerged, mergeWorktreeBranch } from "./worktrees/merge.ts";
 
@@ -138,7 +139,7 @@ export function messagePolicy({
 		) => {
 			notWhilePlanning("Agent message dispatch is");
 			await messageHooks(
-				{ channel: "external", direction: "outbound", from: process.title, to: target.name, text },
+				{ channel: "external", direction: "outbound", from: ownTitle(), to: target.name, text },
 				ctx,
 				signal,
 			);

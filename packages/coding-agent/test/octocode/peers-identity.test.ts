@@ -16,6 +16,7 @@ import {
 import { ApiServer } from "../../src/octocode/api/server.ts";
 import { OctocodeBackend } from "../../src/octocode/external/octocode.ts";
 import { Peers } from "../../src/octocode/external/peers.ts";
+import { createEnvScope } from "../../src/octocode/subagents/run-host/scoped-env.ts";
 import { tmp } from "./helpers.ts";
 
 /**
@@ -253,5 +254,19 @@ describe("a team name addresses the process its live member runs", () => {
 		await listener("oc-b", { id: "oc-b", pid: process.ppid, name: "octocode-agent-main-b" });
 		const { send } = sender([{ id: "shy-barnacle", pid: process.ppid }]);
 		await expect(send("shy-barnacle")).rejects.toThrow(/Several instances run as shy-barnacle/);
+	});
+});
+
+describe("a pooled child's message", () => {
+	it("names the child, not the process it shares with its parent", async () => {
+		const received = await listener("oc-peer", { id: "oc-peer", pid: process.ppid, name: "octocode-agent-main-peer" });
+		const { send } = sender();
+		const scope = createEnvScope({
+			OCTOCODE_SUBAGENT: "1",
+			OCTOCODE_AGENT_ID: "peppy-tide",
+			OCTOCODE_AGENT_ROLE: "implementer",
+		});
+		await scope.run(() => send("octocode-agent-main-peer"));
+		expect(received[0].from).toBe("octocode-agent-implementer-peppy-tide");
 	});
 });
