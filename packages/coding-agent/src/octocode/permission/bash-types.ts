@@ -4,6 +4,20 @@ interface BashToken {
 	start: number;
 	end: number;
 }
+/**
+ * The command texts a source permission rule (`Bash(git push:*)`) is matched against, keeping the raw spelling: the whole
+ * command, then the command after assignments and after each wrapper (`timeout`, `nice`, `xargs`…).
+ */
+export interface BashCandidates {
+	candidates: string[];
+	/** The token indexes of the commands the line may run. */
+	executables: number[];
+	/** A wrapper runs a command later or many times (`watch`, `find -exec`): a prefix allow cannot cover it. */
+	prefixApprovalBlocked: boolean;
+	/** The projection stopped at a wrapper form it does not read. */
+	unsupported: boolean;
+}
+
 export interface BashCommand {
 	raw: string;
 	tokens: BashToken[];
@@ -13,6 +27,8 @@ export interface BashCommand {
 	dirs?: string[];
 	/** True for a `cd`, `pushd` or `popd`, also behind `builtin` or `command`. */
 	movesDirectory?: boolean;
+	/** The rule candidates: `allow` for an allow rule (assignments other than `NODE_ENV` add none), `strict` for the rest. */
+	candidates: { strict: BashCandidates; allow: BashCandidates };
 }
 export interface BashFileTarget {
 	kind: "read" | "write";

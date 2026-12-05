@@ -1,0 +1,149 @@
+import type { AgentEvent, AgentLoopConfig, StreamFn } from "@octocodeai/octocode-agent-core";
+import {
+	type AssistantMessage,
+	type AssistantMessageEvent,
+	createAssistantMessageEventStream,
+	type Model,
+} from "@octocodeai/octocode-ai";
+import { describe, expect, it } from "vitest";
+import { deliverRuntimeEvent } from "../src/core/runtime-agent/event-port.ts";
+import { buildRunSpec, RunState } from "../src/core/runtime-agent/index.ts";
+import { modelStream, modelStreamChunk } from "../src/core/runtime-agent/turn-ports.ts";
+
+const model = { api: "openai-responses", provider: "fixture", id: "mock" } as Model<"openai-responses">;
+const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+
+/** A provider reply that extends one partial message in place, as providers do: thinking, text, then a tool call. */
+function provider(): { streamFn: StreamFn; current: () => AssistantMessage } {
+	let current: AssistantMessage | undefined;
+	const streamFn: StreamFn = () => {
+		const stream = createAssistantMessageEventStream();
+		const partial: AssistantMessage = {
+			role: "assistant",
+			content: [],
+			api: model.api,
+			provider: model.provider,
+			model: model.id,
+			usage: {
+				input: 3,
+				output: 0,
+				cacheRead: 0,
+				cacheWrite: 0,
+				totalTokens: 3,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			},
+			stopReason: "stop",
+			timestamp: 7,
+		};
+		current = partial;
+		// Each event is read before the next is made, so each chunk sees the message at its own point.
+		const push = (event: AssistantMessageEvent) => {
+			stream.push(event);
+			return new Promise((resolve) => setTimeout(resolve, 0));
+		};
+		queueMicrotask(async () => {
+			await push({ type: "start", partial });
+			partial.content.push({ type: "thinking", thinking: "" });
+			await push({ type: "thinking_start", contentIndex: 0, partial });
+			for (const delta of ["hm", "m."]) {
+				(partial.content[0] as { thinking: string }).thinking += delta;
+				await push({ type: "thinking_delta", contentIndex: 0, delta, partial });
+			}
+			await push({ type: "thinking_end", contentIndex: 0, content: "hmm.", partial });
+			partial.content.push({ type: "text", text: "" });
+			await push({ type: "text_start", contentIndex: 1, partial });
+			for (const delta of ["Hel", "lo"]) {
+				(partial.content[1] as { text: string }).text += delta;
+				// The provider counts usage in place as it streams.
+				partial.usage.output += 1;
+				await push({ type: "text_delta", contentIndex: 1, delta, partial });
+			}
+			await push({ type: "text_end", contentIndex: 1, content: "Hello", partial });
+			partial.content.push({ type: "toolCall", id: "c1", name: "read", arguments: {} });
+			await push({ type: "toolcall_start", contentIndex: 2, partial });
+			for (const [delta, args] of [
+				['{"pa', {}],
+				['th":"a"}', { path: "a" }],
+			] as const) {
+				(partial.content[2] as { arguments: object }).arguments = args;
+				await push({ type: "toolcall_delta", contentIndex: 2, delta, partial });
+			}
+			const toolCall = { type: "toolCall" as const, id: "c1", name: "read", arguments: { path: "a" } };
+			await push({ type: "toolcall_end", contentIndex: 2, toolCall, partial });
+			partial.stopReason = "toolUse";
+			await push({ type: "done", reason: "toolUse", message: partial });
+			stream.end(partial);
+		});
+		return stream;
+	};
+	return { streamFn, current: () => current! };
+}
+
+/** The runtime's side (`stream.rs`): each chunk after `start` becomes a `message_start` or `message_update` event. */
+function runtimeEvents(chunks: Array<{ event: Record<string, unknown> }>): AgentEvent[] {
+	const out: AgentEvent[] = [];
+	for (const { event } of copy(chunks)) {
+		if (event.type === "start") out.push({ type: "message_start", message: event.partial } as AgentEvent);
+		else if (event.type !== "done" && event.type !== "error")
+			out.push({ type: "message_update", assistantMessageEvent: event } as unknown as AgentEvent);
+	}
+	return out;
+}
+
+describe("a streamed delta crosses the host port without the whole message", () => {
+	it("sends the partial only on the events that are not deltas", () => {
+		const partial = { role: "assistant", content: [] } as unknown as AssistantMessage;
+		for (const type of ["text_delta", "thinking_delta", "toolcall_delta"] as const)
+			expect(modelStreamChunk({ type, contentIndex: 0, delta: "x", partial }).event).toEqual({
+				type,
+				contentIndex: 0,
+				delta: "x",
+			});
+		for (const event of [
+			{ type: "start", partial },
+			{ type: "text_start", contentIndex: 0, partial },
+			{ type: "text_end", contentIndex: 0, content: "x", partial },
+		] as AssistantMessageEvent[])
+			expect(modelStreamChunk(event).event).toBe(event);
+	});
+
+	it("delivers each update with the message as it stood at that delta, though the provider has streamed on", async () => {
+		const { streamFn, current } = provider();
+		const config: AgentLoopConfig = { model, convertToLlm: (messages) => messages as never };
+		const context = { messages: [], tools: [] };
+		const delivered: AgentEvent[] = [];
+		const run = new RunState(
+			buildRunSpec("prompt", "initial", [], context, config),
+			[],
+			context,
+			config,
+			streamFn,
+			new AbortController().signal,
+			(event) => void delivered.push(event),
+		);
+		const chunks: Array<{ event: Record<string, unknown> }> = [];
+		// The message as it stood when each event was forwarded: what its JSON copy carried.
+		const atChunk: AssistantMessage[] = [];
+		const chunk = (payload: unknown) => {
+			// The port serializes each chunk as it is sent.
+			chunks.push(copy(payload) as never);
+			atChunk.push(copy(current()));
+		};
+		await modelStream(run, { signal: new AbortController().signal, chunk });
+		// Every delta reaches the listeners only after the whole reply streamed: the provider is far ahead.
+		for (const event of runtimeEvents(chunks)) await deliverRuntimeEvent(run, { event, ack: true });
+		const updates = delivered.filter((event) => event.type === "message_update");
+		expect(updates).toHaveLength(atChunk.length - 2);
+		// What the listeners saw when every update carried its own JSON copy of the partial. Read after the last update
+		// was delivered: a listener that keeps a message sees it unchanged by later deltas.
+		const expected = atChunk.slice(1, -1);
+		updates.forEach((update, index) => {
+			if (update.type !== "message_update") return;
+			expect(copy(update.message)).toEqual(expected[index]);
+			expect(copy((update.assistantMessageEvent as { partial: unknown }).partial)).toEqual(expected[index]);
+		});
+		const deltas = chunks.filter((chunk) => String(chunk.event.type).endsWith("_delta"));
+		expect(deltas).toHaveLength(6);
+		expect(deltas.every((chunk) => !("partial" in chunk.event))).toBe(true);
+	});
+});

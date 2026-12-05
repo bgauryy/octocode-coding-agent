@@ -7,7 +7,7 @@ import {
 	type ApplicationSnapshot,
 } from "@octocodeai/octocode-contracts";
 import { redactData } from "@octocodeai/octocode-common/sanitize";
-import { SecretStream } from "@octocodeai/octocode-common/secret-stream";
+import { SecretStream } from "../../secret-stream.ts";
 
 /**
  * What the transcript knows about a streamed update besides its display event. The provider extends its partial

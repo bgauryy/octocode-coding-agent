@@ -8,6 +8,7 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import type { Duplex } from "node:stream";
 import {
+	type ApplicationFrame,
 	describeTerminalClientFrameError,
 	parseTerminalClientFrame,
 	TERMINAL_BRIDGE_PROTOCOL_VERSION,
@@ -15,6 +16,17 @@ import {
 	type TerminalHello,
 	type TerminalHostFrame,
 } from "@octocodeai/octocode-contracts";
+import { encodeApplicationFrame, isEncodedApplicationFrame } from "../../core/application/service/frames.ts";
+
+/**
+ * The NDJSON line of `frame`. An application frame this process created and encoded once is sent as that JSON, not
+ * serialized again.
+ */
+export function frameLine(frame: TerminalHostFrame): string {
+	const application = frame as ApplicationFrame;
+	const json = isEncodedApplicationFrame(application) ? encodeApplicationFrame(application) : JSON.stringify(frame);
+	return `${json}\n`;
+}
 
 /** How long the client has to send `hello` after it starts. */
 const HELLO_DEADLINE_MS = 5000;
@@ -186,7 +198,7 @@ export function spawnClient(binary: string, args: readonly string[], options: Sp
 
 	const write = (frame: TerminalHostFrame): Promise<void> => {
 		if (closing.signal.aborted || !channel || channel.destroyed) throw new TransportClosedError();
-		if (channel.write(`${JSON.stringify(frame)}\n`)) return Promise.resolve();
+		if (channel.write(frameLine(frame))) return Promise.resolve();
 		return new Promise<void>((resolve) => {
 			const done = () => {
 				drainWaiters.delete(done);

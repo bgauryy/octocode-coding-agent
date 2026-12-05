@@ -1,5 +1,4 @@
 import { bashSyntax } from "./bash-syntax.ts";
-import { needsBashTokens } from "./bash-wrappers.ts";
 import type { ToolInvocation } from "../../core/features/types.ts";
 import { resolveToolPath } from "../shared/home.ts";
 import { runsLater, stateFolderRefusal } from "./file-access.ts";
@@ -8,6 +7,12 @@ import { names, type SourceDecision, type SourcePolicy, toolMatches } from "./so
 import { canonicalPath } from "@octocodeai/octocode-common/canonical-path";
 import { isWithin } from "@octocodeai/octocode-common/paths";
 import { isChangeTool } from "../../core/tools/tool-names.ts";
+
+/** Whether a plain-looking command still needs the parse for its rule candidates: a wrapper or an assignment in front. */
+const needsBashTokens = (raw: string): boolean =>
+	/^(?:timeout|time|nice|nohup|stdbuf|command|builtin|noglob|xargs|watch|setsid|ionice|flock|find)\b/.test(
+		raw.trimStart(),
+	) || /^\w+=/.test(raw.trimStart());
 
 export function sourceToolDenied(policy: SourcePolicy, name: string): boolean {
 	return names(name).every((sourceName) =>

@@ -18,6 +18,7 @@ pub mod codec;
 mod fixture_tests;
 pub mod js_json;
 pub mod redact;
+pub mod secret_stream;
 pub mod sqlite_mux;
 pub mod trace_index;
 pub mod transcript;

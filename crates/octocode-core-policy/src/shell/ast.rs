@@ -1,6 +1,6 @@
-//! A bash syntax tree (tree-sitter, the grammar release `packages/coding-agent` loads as `tree-sitter-bash.wasm`: v0.25.0)
-//! and the helpers every reader of it shares: parsing under the TypeScript limits, node access and static words.
-//! Ports `bash-syntax.ts` (`parseBash`, `staticWord`), `bash-herestring.ts`.
+//! A bash syntax tree (tree-sitter with the `tree-sitter-bash` grammar) and the helpers every reader of it shares:
+//! parsing under size, depth and time limits, node access and static words. It is the only bash parser; TypeScript reads
+//! its facts through the addon (`shell/api.rs`).
 
 use super::words::ansi_c;
 use std::time::{Duration, Instant};

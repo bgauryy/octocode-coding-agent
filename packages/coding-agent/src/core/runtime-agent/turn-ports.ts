@@ -1,4 +1,9 @@
-import type { HostInputKind, HostReplyPayload, HostRequest } from "@octocodeai/octocode-contracts/host-ports";
+import type {
+	HostChunkPayload,
+	HostInputKind,
+	HostReplyPayload,
+	HostRequest,
+} from "@octocodeai/octocode-contracts/host-ports";
 import {
 	commitInputBatch,
 	inputCommitter,
@@ -9,7 +14,7 @@ import {
 	type AgentMessage,
 	type PrepareNextTurnContext,
 } from "@octocodeai/octocode-agent-core";
-import type { AssistantMessage, ToolResultMessage } from "@octocodeai/octocode-ai";
+import type { AssistantMessage, AssistantMessageEvent, ToolResultMessage } from "@octocodeai/octocode-ai";
 import { type PortCallContext, normalizeAssistant } from "./ports.ts";
 import type { RunState } from "./run-state.ts";
 
@@ -160,6 +165,37 @@ async function stage(run: RunState, aborted: boolean, later: boolean): Promise<A
 	return polled;
 }
 
+/** Stream events that only extend a block: the whole message is not sent with each. */
+const DELTAS: ReadonlySet<AssistantMessageEvent["type"]> = new Set(["text_delta", "thinking_delta", "toolcall_delta"]);
+
+function isDelta(
+	event: AssistantMessageEvent,
+): event is Extract<AssistantMessageEvent, { type: "text_delta" | "thinking_delta" | "toolcall_delta" }> {
+	return DELTAS.has(event.type);
+}
+
+/**
+ * The `model.stream` chunk that forwards one provider stream event to the runtime. A delta goes without its `partial`,
+ * which is the whole message so far: the runtime keeps the partial of the last other event, and the host gives the
+ * delta's listeners the message it kept for it (`streamingSnapshot`).
+ */
+export function modelStreamChunk(event: AssistantMessageEvent): HostChunkPayload<"model.stream"> {
+	if (!isDelta(event)) return { event };
+	const { partial: _partial, ...rest } = event;
+	return { event: rest };
+}
+
+/**
+ * The streaming message as it stands now, kept for a delta's listeners: what a JSON copy would show, made in time
+ * proportional to its blocks, not its text. Providers replace a block's text and arguments as they stream (strings are
+ * immutable) but count usage in place, so the message, its blocks and its usage are copied.
+ */
+export function streamingSnapshot(partial: AssistantMessage): AssistantMessage {
+	const snapshot: AssistantMessage = { ...partial, content: partial.content.map((block) => ({ ...block })) };
+	if (partial.usage) snapshot.usage = { ...partial.usage, cost: { ...partial.usage.cost } };
+	return snapshot;
+}
+
 /**
  * `model.stream`: prepare the request, then stream the reply from the host's own messages, forwarding each stream
  * event. The runtime announces the message from the events and the reply.
@@ -173,8 +209,13 @@ export async function modelStream(
 	const toolChoice = run.requestUpdate?.toolChoice;
 	const requestConfig = toolChoice ? { ...run.config, toolChoice } : run.config;
 	const { response, result } = await openAssistantStream(run.context, requestConfig, signal, run.streamFn);
+	run.streamingDeltas.length = 0;
+	let started = false;
 	for await (const event of response) {
-		context.chunk({ event });
+		// The runtime announces deltas only after `start`, one `message_update` each, in order.
+		if (event.type === "start") started = true;
+		else if (started && isDelta(event)) run.streamingDeltas.push({ event, message: streamingSnapshot(event.partial) });
+		context.chunk(modelStreamChunk(event));
 		if (event.type === "done" || event.type === "error") break;
 	}
 	const message: AssistantMessage = await result();

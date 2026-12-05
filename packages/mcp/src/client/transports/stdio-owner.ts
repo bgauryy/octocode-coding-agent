@@ -1,5 +1,5 @@
 import { reapOrphanGroups, recordProcessGroup } from "@octocodeai/octocode-common/process-group-records";
-import { hostServerRecordsDir } from "../../host.ts";
+import { hostReapWithHost, hostServerRecordsDir } from "../../host.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 
 /**
@@ -31,6 +31,7 @@ export function reapStdioOrphans(): Promise<void> {
 
 /** Records the group led by `pid`; returns a function that removes the record (a no-op without a host folder). */
 export function recordStdioGroup(pid: number, label: string): () => Promise<void> {
+	hostReapWithHost(pid);
 	const dir = hostServerRecordsDir();
 	if (!dir) return () => Promise.resolve();
 	const written = recordProcessGroup(dir, pid, label).catch((error: unknown) => {

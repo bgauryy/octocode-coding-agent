@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { shellMutation, shellParserReady } from "../../src/octocode/permission/shell/mutation.ts";
-import { WRITER_PROGRAMS } from "../../src/octocode/permission/shell/writers.ts";
+import { WRITER_PROGRAMS } from "../../src/octocode/permission/shell/tables.ts";
 
 beforeAll(shellParserReady);
 

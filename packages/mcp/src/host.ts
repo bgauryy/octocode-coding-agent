@@ -78,6 +78,8 @@ export interface McpPathsPort {
 	announcedSkillRoots?(context: { cwd: string; projectTrusted: boolean }): string[];
 	/** Where running stdio servers' owner records live, so a later start can stop the groups of a dead owner; omitted: none are kept. */
 	serverRecordsDir?(): string;
+	/** Ends the process group led by `pid` once this process is gone, even when it was killed without cleanup; omitted: a crash leaves the group to the next start's reap. */
+	reapWithHost?(pid: number): void;
 	/** The host's MCP configuration page, shown in Add MCP; a host without shipped docs omits it. */
 	mcpDocsPath?(): string;
 }
@@ -369,5 +371,7 @@ export const hostCalls = (): McpCallsPort | undefined => installed.calls;
 export const hostElicitation = (): McpElicitationPort | undefined => installed.elicitation;
 /** The tool switch port, or undefined when the host installed none. */
 export const hostToolSwitch = (): McpToolSwitchPort | undefined => installed.toolSwitch;
+/** Hands a stdio group to the host's parent watcher; a no-op when the host installed no such port. */
+export const hostReapWithHost = (pid: number): void => installed.paths?.reapWithHost?.(pid);
 /** The folder for stdio server owner records, or undefined when no paths port is installed or it names none. */
 export const hostServerRecordsDir = (): string | undefined => installed.paths?.serverRecordsDir?.();

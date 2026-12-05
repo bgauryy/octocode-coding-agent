@@ -1,3 +1,4 @@
+import type { DirEvent, NativeDirWatch } from "./watch-pool.ts";
 import type { ChangeNotice, ChangeNoticeFacts, ChangeNoticePlan } from "@octocodeai/octocode-contracts/change-notice";
 
 /** A path the session holds (workspace-relative, `/`-separated) and the item it came from, if any. */
@@ -28,6 +29,8 @@ export interface ChangeNoticePorts {
 	hook?(notice: ChangeNotice): Promise<void>;
 	/** Whether related (folder and import) changes are told. */
 	related(): boolean;
+	/** Opens the native directory watcher for `root`; defaults to the Rust addon's (a test passes a fake). */
+	watcher?(root: string, onEvents: (events: DirEvent[]) => void): NativeDirWatch;
 	now?(): number;
 }
 

@@ -192,6 +192,12 @@ export interface NapiSessionCodec {
 	observe(entry: string): void;
 }
 
+/** What one piece of a redacted stream made of its held text (`secretStreamPush`). */
+export interface SecretStreamPush {
+	released?: string | null;
+	pending: string;
+}
+
 /** The outcome of an append (`appendSessionText`): `ok`, else the message, the error code and the file's size afterwards. */
 export interface AppendResult {
 	ok: boolean;
@@ -206,6 +212,46 @@ export type AppendMode = "deferred" | "flush" | "plain";
 /** What the end of a file holds after a failed append of a line (`ownSessionTail`). */
 export type OwnSessionTail = "foreign" | "fragment" | "landed" | "unterminated";
 
+/**
+ * The facts of a bash command line the Rust parser answers (`shellParse`): `syntax` (a `BashSyntax`), `commands`
+ * (`ParsedShell` or null when the parse failed), `mutation` (`ShellMutation`), `reservationTargets` (string[]),
+ * `readOnly`, `clearable`, `plainReader`, `followableCd` (boolean), `withoutHeredocBodies`, `joiningCd`, `expandHome`
+ * (string), `gitLandings` (`GitLanding[]`), `catastrophic` and `roleExecChange` (string or null).
+ */
+export type ShellParseKind =
+	| "syntax"
+	| "commands"
+	| "mutation"
+	| "reservationTargets"
+	| "readOnly"
+	| "clearable"
+	| "plainReader"
+	| "withoutHeredocBodies"
+	| "gitLandings"
+	| "catastrophic"
+	| "expandHome"
+	| "followableCd"
+	| "joiningCd"
+	| "roleExecChange";
+
+/** The input of one `shellParse` request: the command (for `expandHome` the target, for `followableCd` the operand). */
+export interface ShellParseInput {
+	command: string;
+	/** `readOnly`, `clearable`: judge it as a PowerShell line. */
+	powershell?: boolean;
+	/** `catastrophic`: the folder it runs in; absent, no workspace or folder is known. */
+	cwd?: string;
+	/** `catastrophic`, `expandHome`: the home folder, with `/` separators. */
+	home?: string;
+	/** `catastrophic`: this process's own isolated worktree. */
+	own?: string;
+	/**
+	 * `mutation`, `gitLandings`: the environment the line runs in (the variable names set, and whether `CDPATH` is set);
+	 * absent, this process's own.
+	 */
+	env?: { names: string[]; cdPath: boolean };
+}
+
 export interface RustCoreNapiAddon {
 	version(): string;
 	NapiSessionCodec: new () => NapiSessionCodec;
@@ -213,6 +259,13 @@ export interface RustCoreNapiAddon {
 	setSessionSecretValues(values: string[]): void;
 	/** An entry (JSON text) with credentials removed by the rules the session writer applies. */
 	redactSessionEntry(entry: string): string;
+	/**
+	 * `pending` followed by `piece`, redacted as a stream: the text that became stable (absent once the held text
+	 * passed `limit` UTF-16 units) and the text still held back.
+	 */
+	secretStreamPush(pending: string, piece: string, limit: number): SecretStreamPush;
+	/** The held text of a stream, redacted, when no more text follows. */
+	secretStreamFlush(pending: string): string;
 	appendSessionText(path: string, text: string, mode: AppendMode): AppendResult;
 	/** Creates a file that must not exist yet with `text` as its content (owner-readable only), synced. */
 	createSessionFile(path: string, text: string): AppendResult;
@@ -277,6 +330,22 @@ export interface RustCoreNapiAddon {
 	gateDecide(questionJson: string): string;
 	/** The change-notice rule: `ChangeNoticeFacts` JSON in, `ChangeNoticePlan` JSON out. Pure; throws on facts that do not fit. */
 	changeNoticePlan(factsJson: string): string;
+	/**
+	 * One fact of the bash parse (`ShellParseKind`): a `ShellParseInput` as JSON in, the kind's answer as JSON out
+	 * (`permission/shell/native.ts` types each). Pure; throws on an unknown kind or input that does not fit.
+	 */
+	shellParse(kind: ShellParseKind, inputJson: string): string;
+	/** Native directory watcher of a session root: filters and settles in Rust, calls back once per batch with a JSON array of `{path, exists, atMs}`. */
+	DirWatch: new (
+		root: string,
+		settleMs: number,
+		callback: (events: string) => void,
+	) => {
+		watch(dir: string, recursive: boolean): void;
+		unwatch(dir: string): void;
+		setHeld(files: string[]): void;
+		stop(): void;
+	};
 	parseSessionJsonl(content: string): string[];
 	countSessionEntries(content: string): number;
 }

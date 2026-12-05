@@ -387,6 +387,94 @@ async fn a_cancelled_request_the_host_never_answers_ends_with_what_was_streamed(
 }
 
 #[tokio::test]
+async fn a_delta_sent_without_its_partial_is_announced_without_a_message() {
+    let script = Script {
+        model: Box::new(|_, _| {
+            vec![
+                chunk(
+                    json!({ "type": "start", "partial": { "role": "assistant", "content": [] } }),
+                ),
+                chunk(json!({ "type": "text_delta", "contentIndex": 0, "delta": "He" })),
+                Act::Reply(model_reply("He", &[], "stop")),
+            ]
+        }),
+        ..Script::default()
+    };
+    let mut sim = Sim::new(script);
+    sim.run(Sim::host_turns(vec![user("go")])).await;
+    let update = &event_payloads(&sim.tl, "message_update")[0];
+    assert_eq!(
+        update["assistantMessageEvent"],
+        json!({ "type": "text_delta", "contentIndex": 0, "delta": "He" })
+    );
+    // The host keeps the message for its own delta: none crosses back.
+    assert!(update.get("message").is_none(), "{update}");
+}
+
+#[tokio::test]
+async fn a_cancel_the_host_never_answers_appends_deltas_sent_without_a_partial() {
+    let script = Script {
+        model: Box::new(|_, _| {
+            vec![
+                chunk(
+                    json!({ "type": "start", "partial": { "role": "assistant", "content": [{ "type": "text", "text": "par" }] } }),
+                ),
+                chunk(json!({ "type": "text_delta", "contentIndex": 0, "delta": "tial" })),
+            ]
+        }),
+        ..Script::default()
+    };
+    let mut sim = Sim::new(script);
+    let (tl, cancel) = (sim.tl.clone(), sim.cancel.clone());
+    tokio::spawn(async move {
+        tl.wait_for("ev:message_update").await;
+        cancel.cancel();
+    });
+    sim.run(Sim::host_turns(vec![user("go")])).await;
+    let end = event_payloads(&sim.tl, "message_end");
+    let message = &end.last().unwrap()["message"];
+    assert_eq!(message["stopReason"], "aborted");
+    assert_eq!(message["content"][0]["text"], "partial");
+}
+
+#[tokio::test]
+async fn a_cancel_the_host_never_answers_keeps_every_delta_it_streamed() {
+    let script = Script {
+        model: Box::new(|_, _| {
+            let empty = json!({ "role": "assistant", "content": [] });
+            let thinking =
+                json!({ "role": "assistant", "content": [{ "type": "thinking", "thinking": "" }] });
+            vec![
+                chunk(json!({ "type": "start", "partial": empty })),
+                chunk(json!({ "type": "thinking_start", "contentIndex": 0, "partial": thinking })),
+                chunk(json!({ "type": "thinking_delta", "contentIndex": 0, "delta": "hm" })),
+                chunk(json!({ "type": "thinking_delta", "contentIndex": 0, "delta": "m" })),
+                // A block whose start came without its partial is opened by its first delta.
+                chunk(json!({ "type": "text_start", "contentIndex": 1 })),
+                chunk(json!({ "type": "text_delta", "contentIndex": 1, "delta": "Hel" })),
+                chunk(json!({ "type": "text_delta", "contentIndex": 1, "delta": "lo" })),
+            ]
+        }),
+        ..Script::default()
+    };
+    let mut sim = Sim::new(script);
+    let (tl, cancel) = (sim.tl.clone(), sim.cancel.clone());
+    tokio::spawn(async move {
+        // The script's chunks are all queued: the stream reads them before it gives up on a reply.
+        tl.wait_for("ev:message_update").await;
+        cancel.cancel();
+    });
+    sim.run(Sim::host_turns(vec![user("go")])).await;
+    let end = event_payloads(&sim.tl, "message_end");
+    let message = &end.last().unwrap()["message"];
+    assert_eq!(message["stopReason"], "aborted");
+    assert_eq!(
+        message["content"],
+        json!([{ "type": "thinking", "thinking": "hmm" }, { "type": "text", "text": "Hello" }])
+    );
+}
+
+#[tokio::test]
 async fn steering_queued_during_the_final_turn_starts_another_turn() {
     let mut sim = Sim::new(slow_model(80));
     let (queues, tl) = (sim.queues.clone(), sim.tl.clone());

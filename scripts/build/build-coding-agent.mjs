@@ -21,7 +21,6 @@ import { BUNDLE_CODE_FILES, FAST_COMMANDS, launcherSource, workerForeignModules 
 import { copyNative } from "./copy-native.mjs";
 import { copyCodemodeWasm } from "./codemode-vendor.mjs";
 import { copySandboxVendor } from "./sandbox-vendor.mjs";
-import { stageBashParser } from "./stage-bash-parser.mjs";
 import { renderThirdPartyNotices } from "./third-party-notices.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -264,7 +263,6 @@ function copyAssets(hostedWorkspaces) {
 		const prebuilds = join(tuiNative, platform.name, "prebuilds");
 		if (existsSync(prebuilds)) cpSync(prebuilds, join(dist, "native", platform.name, "prebuilds"), { recursive: true });
 	}
-	stageBashParser(join(dist, "bash-parser"));
 	// The sandbox library compiled into the bundle runs its prebuilt helpers from `vendor/` beside the bundle file.
 	copySandboxVendor(packageDir, bundleDir);
 	// The codemode tool's engine, read from `vendor/` beside the bundle file.

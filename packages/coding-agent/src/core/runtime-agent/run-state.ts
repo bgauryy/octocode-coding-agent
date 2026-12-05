@@ -10,7 +10,7 @@ import type {
 	StreamFn,
 } from "@octocodeai/octocode-agent-core";
 import { getDefaultStreamFn } from "@octocodeai/octocode-agent-core";
-import type { AssistantMessage, ToolResultMessage } from "@octocodeai/octocode-ai";
+import type { AssistantMessage, AssistantMessageEvent, ToolResultMessage } from "@octocodeai/octocode-ai";
 import type { HostReplyPayload } from "@octocodeai/octocode-contracts/host-ports";
 import type { RuntimeRunSpec } from "./ports.ts";
 
@@ -50,6 +50,11 @@ export class RunState {
 	lastAssistant?: AssistantMessage;
 	/** The partial assistant message at the end of `context.messages` while a message streams. */
 	partialInContext = false;
+	/**
+	 * The deltas the host forwarded without their message, oldest first, each with the message as it stood then. The
+	 * runtime's `message_update` for each comes back in the same order and takes its entry.
+	 */
+	readonly streamingDeltas: Array<{ event: AssistantMessageEvent; message: AssistantMessage }> = [];
 	/**
 	 * Input messages the host committed and announced to listeners itself, while its input hook ran (a committed
 	 * prefix is visible at once and kept when the hook is interrupted). The runtime announces them again from the

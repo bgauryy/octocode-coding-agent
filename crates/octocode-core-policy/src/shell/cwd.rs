@@ -17,7 +17,7 @@ const MAX_DIRS: usize = 8;
 const MAX_DEPTH: usize = 128;
 
 /// Whether `operand` of `cd` names the same directory for the shell and for a path check.
-fn followable_cd_target(operand: &str) -> bool {
+pub(crate) fn followable_cd_target(operand: &str) -> bool {
     (operand == "."
         || operand == "~"
         || operand.starts_with('/')
@@ -36,6 +36,19 @@ pub(crate) fn following_bare_cd(command: &str) -> String {
     }
     match BARE_CD.as_ref() {
         Some(re) => re.replace_all(command, "${1}${2}cd ./${3}").into_owned(),
+        None => command.to_owned(),
+    }
+}
+
+static UNJOINED_CD: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(r#"(^|&&|;|\n|\()(\s*cd\s+[^\s;&|()<>$`'"\\]+)[ \t]*(?:;|\n)[ \t]*"#).ok()
+});
+
+/// The command with each `cd <plain word>` that ends in `;` or a newline joined to what follows by `&&` instead, so a
+/// failed `cd` stops the command (`joiningCd`). The rewrite is a suggestion for a refusal: the caller checks it.
+pub(crate) fn joining_cd(command: &str) -> String {
+    match UNJOINED_CD.as_ref() {
+        Some(re) => re.replace_all(command, "${1}${2} && ").into_owned(),
         None => command.to_owned(),
     }
 }

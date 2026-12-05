@@ -183,6 +183,8 @@ pub struct AppFlags {
     pub colors_rev: u64,
     /// The process's exit code once `quit` is set: 0, 1 when the terminal went away, 128 plus the signal.
     pub exit_code: i32,
+    /// One line the process prints to stderr after the terminal is restored, when something other than the user ended it.
+    pub exit_message: Option<String>,
     /// Bumps when the host switched to another session (`host.meta.sessionId` changed): the loop drops what it drew for
     /// the old one (kitty images).
     pub session_rev: u64,
@@ -205,6 +207,7 @@ impl Default for AppFlags {
             terminal_colors: crate::theme::TerminalColors::default(),
             colors_rev: 0,
             exit_code: 0,
+            exit_message: None,
             session_rev: 0,
         }
     }
@@ -480,6 +483,11 @@ fn reduce_action(store: &mut Store, action: Action) -> Vec<Effect> {
             if store.app.demo {
                 Vec::new()
             } else {
+                // A host that ended while the user was still here is a failure, not a plain quit.
+                if !store.app.quit {
+                    store.app.exit_code = HOST_ENDED_EXIT_CODE;
+                    store.app.exit_message = Some("host ended".to_string());
+                }
                 store.app.quit = true;
                 Vec::new()
             }
@@ -713,6 +721,10 @@ fn mouse_notice(store: &Store, notice: MouseNotice) -> String {
 }
 
 /// The least time between two `keypress-activity` frames.
+/// The exit code after the host closed its channel while the user was still here. The host (`HOST_ENDED_EXIT_CODE` in
+/// `packages/coding-agent/src/modes/rust-tui/index.ts`) tells it from a client crash, and starts no Node UI for it.
+pub const HOST_ENDED_EXIT_CODE: i32 = 69;
+
 pub const KEYPRESS_ACTIVITY_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Sends the editor's text as `submit` (WIRE.md 5.1): the host runs the editor's submit order (`!`/`!!` shell lines, the

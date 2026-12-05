@@ -49,12 +49,18 @@ afterEach(async () => {
 });
 
 describe("sendMessage delivery status", () => {
-	it("tells the sender an idle recipient is woken by a new FYI", async () => {
+	it("tells the sender an idle peer is woken by an FYI sent with wake: true, and not by a plain one", async () => {
 		const { a, b } = await pair();
 		await run(b.tools.get("coordinate"), { action: "join" }, b.ctx);
-		const sent = await run(
+		const plain = await run(
 			a.tools.get("sendMessage"),
 			{ to: b.team.id, message: "the build is broken on arm64" },
+			a.ctx,
+		);
+		expect(plain.details).toMatchObject({ to: [b.team.id], delivery: { [b.team.id!]: "queued-quiet" } });
+		const sent = await run(
+			a.tools.get("sendMessage"),
+			{ to: b.team.id, message: "the build is broken on arm64", delivery: "wake" },
 			a.ctx,
 		);
 		expect(sent.details).toMatchObject({ to: [b.team.id], delivery: { [b.team.id!]: "wake" } });

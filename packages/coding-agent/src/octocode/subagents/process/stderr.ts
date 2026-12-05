@@ -3,7 +3,7 @@ import { openScratchFile, writeScratchFile } from "../../child-sessions/report-a
 import path from "node:path";
 import { tailNote } from "../../shared/format.ts";
 import { visibleControls } from "@octocodeai/octocode-common/sanitize";
-import { SecretStream } from "@octocodeai/octocode-common/secret-stream";
+import { SecretStream } from "../../../core/secret-stream.ts";
 import type { ChildState } from "../events.ts";
 import { type ChildNotices, noticeText } from "../notices.ts";
 import { cutText } from "@octocodeai/octocode-common/text";

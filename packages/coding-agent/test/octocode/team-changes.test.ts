@@ -16,7 +16,7 @@ function member(dbFile: string, cwd: string) {
 		// As index.ts wires it: what the parse names a command writes.
 		shellChanges: async (command) => {
 			await shellParserReady();
-			// Recorder assertions use deterministic time; bash-parser-bounds.test.ts checks the parse deadline.
+			// Recorder assertions use deterministic time; the Rust policy crate's shell tests check the parse limits.
 			const clock = vi.spyOn(performance, "now").mockReturnValue(0);
 			try {
 				return shellMutation(command).writes;

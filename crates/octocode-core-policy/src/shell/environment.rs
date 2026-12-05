@@ -118,6 +118,11 @@ pub(crate) fn setting_risk(text: &str, numeric: bool, program: Option<&str>) -> 
     Some(reaches(&name))
 }
 
+/// `setting_risk` with the value read as a number when it is digits as written (`settingRisk`'s default).
+pub(crate) fn setting_risk_as_written(text: &str, program: Option<&str>) -> Option<String> {
+    setting_risk(text, is(&DIGITS, text), program)
+}
+
 fn export_risk(name: &str, text: &str) -> Option<String> {
     if git_variable(name) {
         return program_setting(text);

@@ -2,19 +2,21 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { closeDirWatchers, dirWatchersArmed, useDirWatchThread } from "@octocodeai/octocode-common/dir-watch";
-import type { DirWatchReport } from "@octocodeai/octocode-common/dir-watch-serve";
 import type { ChangeNotice } from "@octocodeai/octocode-contracts/change-notice";
 import { ChangeNotices } from "../../../src/octocode/team/change-notice/notices.ts";
 import type { ChangeNoticePorts, HeldPath } from "../../../src/octocode/team/change-notice/types.ts";
 import { changeNoticePlan } from "../../../src/octocode/team/change-notice/plan.ts";
-import { watchPool } from "../../../src/octocode/team/change-notice/watch-pool.ts";
+import {
+	type DirEvent,
+	type NativeDirWatch,
+	openDirWatch,
+} from "../../../src/octocode/team/change-notice/watch-pool.ts";
 
 /**
  * The suite drives the logic with events it emits itself: a write is made for real and the event the native watcher
- * would report is delivered at once, so what is checked (which change is told, when, to whom) does not depend on how fast
- * the operating system's file-event daemon is. One test at the end uses the real worker thread and only checks that an
- * event arrives.
+ * would report once Rust filtered and settled it is delivered at once, so what is checked (which change is told, when, to
+ * whom) does not depend on the operating system's file-event daemon. Filtering (ignore rules, temp files) is Rust's
+ * and tested there. One test at the end uses the real addon and only checks that an event arrives.
  */
 const NATIVE_MS = 20_000;
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
@@ -22,15 +24,38 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 describe("change notices for held paths", () => {
 	let root: string;
 	let stops: ChangeNotices[];
-	const watches = new Map<number, { directory: string; recursive: boolean }>();
-	let report: (report: DirWatchReport) => void = () => undefined;
+	interface FakeWatch {
+		dirs: Map<string, boolean>;
+		held: string[];
+		stopped: boolean;
+		onEvents: (events: DirEvent[]) => void;
+	}
+	const fakes: FakeWatch[] = [];
+	const opened = new Map<string, number>();
+	const fakeWatcher = (_root: string, onEvents: (events: DirEvent[]) => void): NativeDirWatch => {
+		const fake: FakeWatch = { dirs: new Map(), held: [], stopped: false, onEvents };
+		fakes.push(fake);
+		return {
+			watch: (dir, recursive) => {
+				if (!fs.existsSync(dir)) throw new Error("ENOENT");
+				opened.set(dir, (opened.get(dir) ?? 0) + 1);
+				fake.dirs.set(dir, recursive);
+			},
+			unwatch: (dir) => void fake.dirs.delete(dir),
+			setHeld: (files) => void (fake.held = files),
+			stop: () => void (fake.stopped = true),
+		};
+	};
 	/** Delivers what the native watcher reports for a change of `file` to every watch that covers it. */
 	function emit(file: string): void {
-		for (const [id, { directory, recursive }] of watches) {
-			const name = path.relative(directory, file);
-			if (name.startsWith("..") || path.isAbsolute(name)) continue;
-			if (!recursive && name.includes(path.sep)) continue;
-			report({ type: "event", id, kind: "change", name });
+		for (const fake of fakes) {
+			for (const [directory, recursive] of fake.dirs) {
+				const name = path.relative(directory, file);
+				if (name.startsWith("..") || path.isAbsolute(name)) continue;
+				if (!recursive && name.includes(path.sep)) continue;
+				fake.onEvents([{ file, exists: fs.existsSync(file), at: Date.now() }]);
+				break;
+			}
 		}
 	}
 	/** A write the watchers see. */
@@ -46,24 +71,11 @@ describe("change notices for held paths", () => {
 		fs.writeFileSync(path.join(root, "src/b.ts"), "export const b = 1;\n");
 		fs.writeFileSync(path.join(root, "src/c.ts"), "export const c = 1;\n");
 		stops = [];
-		watches.clear();
-		useDirWatchThread((deliver) => {
-			report = deliver;
-			return {
-				post: (request) => {
-					if (request.type === "watch")
-						watches.set(request.id, { directory: request.directory, recursive: request.recursive });
-					else if (request.type === "unwatch") watches.delete(request.id);
-					else if (request.type === "closeAll") watches.clear();
-					else if (request.type === "settle") deliver({ type: "settled", token: request.token });
-				},
-			};
-		});
+		fakes.length = 0;
+		opened.clear();
 	});
 	afterEach(() => {
 		for (const notices of stops) notices.stop();
-		closeDirWatchers();
-		useDirWatchThread(undefined);
 		fs.rmSync(root, { recursive: true, force: true });
 	});
 
@@ -85,6 +97,7 @@ describe("change notices for held paths", () => {
 			deliver: (text, isQuiet) => void (told.push(text), quiet.push(isQuiet === true)),
 			hook: async (notice) => void hooks.push(notice),
 			related: () => true,
+			watcher: fakeWatcher,
 			...extra,
 		});
 		stops.push(notices);
@@ -264,39 +277,6 @@ describe("change notices for held paths", () => {
 			emit(file);
 		};
 
-		it("does not tell gitignored build output or editor and atomic-write temp files", async () => {
-			fs.writeFileSync(path.join(root, ".gitignore"), "dist/\n*.generated.ts\n");
-			fs.mkdirSync(path.join(root, "src/dist"), { recursive: true });
-			const { notices, told } = session([{ path: "src/", item: "B1" }]);
-			write("src/dist/a.js");
-			write("src/x.generated.ts");
-			write("src/.!1234!x.ts");
-			write("src/.octocode-1-ab.tmp");
-			write("src/.octocode-1-ab.lock");
-			write("src/.octocode-3f9a.lock.owner");
-			write("src/x.ts.swp");
-			write("src/notes.md~");
-			write("src/jobs.lock.owner.pending-9");
-			await settle();
-			notices.flush();
-			expect(told).toEqual([]);
-			write("src/real.ts");
-			await settle();
-			notices.flush();
-			expect(told.join("\n")).toContain("src/real.ts");
-		});
-
-		it("does not tell a removed gitignored directory", async () => {
-			fs.writeFileSync(path.join(root, ".gitignore"), "dist/\n");
-			fs.mkdirSync(path.join(root, "src/dist"));
-			const { notices, told } = session([{ path: "src/" }]);
-			fs.rmSync(path.join(root, "src/dist"), { recursive: true });
-			emit(path.join(root, "src/dist"));
-			await settle();
-			notices.flush();
-			expect(told).toEqual([]);
-		});
-
 		it("tells a burst of 300 files in one folder as one line with the count", async () => {
 			const { notices, told } = session([{ path: "src/", item: "B1" }]);
 			for (let i = 0; i < 300; i++) write(`src/gen/f${i}.ts`);
@@ -325,47 +305,20 @@ describe("change notices for held paths", () => {
 		});
 	});
 
-	it("shares one directory watcher between sessions of the process", () => {
-		const before = watchPool.size;
-		session([{ path: "src/c.ts" }], [], { related: () => false });
-		session([{ path: "src/c.ts" }], [], { related: () => false });
-		expect(watchPool.size - before).toBe(1);
-		for (const notices of stops.splice(0)) notices.stop();
-		expect(watchPool.size).toBe(before);
-	});
-
-	it("keeps one native watcher per directory however often sessions refresh, stop and start again", () => {
-		const opened = new Map<string, number>();
-		const driven = report;
-		useDirWatchThread((deliver) => {
-			report = deliver;
-			return {
-				post: (request) => {
-					if (request.type === "watch") {
-						opened.set(request.directory, (opened.get(request.directory) ?? 0) + 1);
-						watches.set(request.id, { directory: request.directory, recursive: request.recursive });
-					} else if (request.type === "unwatch") watches.delete(request.id);
-				},
-			};
-		});
-		for (let round = 0; round < 5; round++) {
-			const sessions = Array.from({ length: 6 }, () => session([{ path: "src/a.ts" }]));
-			for (const { notices } of sessions) for (let tick = 0; tick < 30; tick++) notices.refresh();
-			for (const notices of stops.splice(0)) notices.stop();
-		}
-		report = driven;
-		// 6 sessions x 30 refreshes x 5 rounds, each stopped: every folder was opened once.
-		expect(opened.has(path.join(root, "src"))).toBe(true);
-		for (const [directory, count] of opened) expect(count, directory).toBe(1);
-		expect(watchPool.size).toBe(0);
+	it("watches each folder once however often the session refreshes, and stops with it", () => {
+		const { notices } = session([{ path: "src/a.ts" }]);
+		for (let tick = 0; tick < 30; tick++) notices.refresh();
+		expect(opened.get(path.join(root, "src"))).toBe(1);
+		expect(fakes).toHaveLength(1);
+		expect(fakes[0]!.held).toEqual([path.join(root, "src/a.ts")]);
+		notices.stop();
+		expect(fakes[0]!.stopped).toBe(true);
 	});
 
 	it(
 		"receives a real change from the operating system (smoke: only that an event arrives)",
 		async () => {
-			useDirWatchThread(undefined);
-			const { notices, told } = session([{ path: "src/a.ts" }]);
-			await dirWatchersArmed();
+			const { notices, told } = session([{ path: "src/a.ts" }], [], { watcher: openDirWatch });
 			fs.appendFileSync(path.join(root, "src/a.ts"), "// real\n");
 			await vi.waitFor(
 				() => {

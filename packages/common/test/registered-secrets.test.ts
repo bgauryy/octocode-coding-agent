@@ -7,7 +7,6 @@ import {
 	redactSecrets,
 	registerSecretValue,
 } from "../src/sanitize.ts";
-import { SecretStream } from "../src/secret-stream.ts";
 
 /** Opaque on purpose: no prefix, no `key=` around it, so only exact-value redaction can find it. */
 const KEY = "synthetic0123456789abcdef0123456789";
@@ -31,11 +30,8 @@ describe("registered credential values", () => {
 		expect(redactSecrets(JSON.stringify({ value: awkward }))).not.toContain("slash-0123456789");
 	});
 
-	it("redacts it across the pieces of a stream and across fragments", () => {
+	it("redacts it across fragments", () => {
 		registerSecretValue(KEY);
-		const stream = new SecretStream();
-		const released = [stream.push(`bad key ${KEY.slice(0, 10)}`), stream.push(`${KEY.slice(10)} done`), stream.flush()];
-		expect(released.join("")).toBe("bad key [redacted] done");
 		const fragments = redactSecretFragments([`bad ${KEY.slice(0, 7)}`, `${KEY.slice(7)} end`]).join("");
 		expect(fragments).not.toContain(KEY.slice(0, 7));
 		expect(fragments).toContain("end");

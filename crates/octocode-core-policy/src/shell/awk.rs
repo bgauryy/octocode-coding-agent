@@ -202,4 +202,65 @@ mod tests {
         assert!(awk_effect("awk", &w(&["-f", "p.awk", "f"])).is_some());
         assert!(awk_effect("cat", &w(&["x"])).is_none());
     }
+
+    fn in_place(name: &str, words: &[&str]) -> Option<Vec<Word>> {
+        awk_effect(name, &w(words)).and_then(|effect| effect.in_place.map(|(_, files)| files))
+    }
+
+    #[test]
+    fn busybox_awk_in_place_is_read_as_busybox_awk() {
+        assert_eq!(
+            in_place(
+                "busybox",
+                &["awk", "-i", "inplace", "{ print }", "src/a.ts"]
+            ),
+            Some(w(&["src/a.ts"]))
+        );
+        assert!(awk_effect("busybox", &w(&["sed", "-i", "s/a/b/", "src/a.ts"])).is_none());
+    }
+
+    #[test]
+    fn an_abbreviated_include_is_gawk_in_place() {
+        for words in [
+            &["--incl=inplace", "{ print }", "src/a.ts"][..],
+            &["--incl", "inplace", "{ print }", "src/a.ts"][..],
+        ] {
+            assert_eq!(in_place("gawk", words), Some(w(&["src/a.ts"])));
+        }
+    }
+
+    #[test]
+    fn in_place_targets_stay_next_to_an_option_outside_the_allowlist() {
+        for words in [
+            &["-b", "-i", "inplace", "{ print }", "src/a.ts"][..],
+            &["-i", "inplace", "-b", "{ print }", "src/a.ts"][..],
+            &["--posix", "--include=inplace", "{ print }", "src/a.ts"][..],
+            &["-i", "inplace", "-W", "posix", "{ print }", "src/a.ts"][..],
+        ] {
+            let effect = awk_effect("gawk", &w(words)).expect("an effect");
+            assert_eq!(
+                effect.in_place.map(|(_, files)| files),
+                Some(w(&["src/a.ts"]))
+            );
+            assert!(
+                effect
+                    .because
+                    .is_some_and(|why| why.contains("outside the options the guard reads"))
+            );
+        }
+    }
+
+    #[test]
+    fn a_program_file_makes_every_operand_an_in_place_target() {
+        let effect = awk_effect(
+            "gawk",
+            &w(&["-f", "p.awk", "-i", "inplace", "src/a.ts", "src/b.ts"]),
+        )
+        .expect("an effect");
+        assert_eq!(
+            effect.in_place.map(|(_, files)| files),
+            Some(w(&["src/a.ts", "src/b.ts"]))
+        );
+        assert!(effect.because.is_some());
+    }
 }

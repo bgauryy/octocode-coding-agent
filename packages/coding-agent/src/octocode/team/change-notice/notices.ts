@@ -8,9 +8,8 @@ import type {
 	ChangeRelation,
 } from "@octocodeai/octocode-contracts/change-notice";
 import { directImports } from "./imports.ts";
-import { isNoise } from "./ignored.ts";
 import { renderPlan, selfExplained } from "./render.ts";
-import { type DirEvent, watchPool } from "./watch-pool.ts";
+import { type DirEvent, type NativeDirWatch, openDirWatch } from "./watch-pool.ts";
 
 /** At most one notice per file in this window. */
 const DEBOUNCE_MS = 60_000;
@@ -43,7 +42,9 @@ interface OwnWindow {
 export class ChangeNotices {
 	private readonly ports: ChangeNoticePorts;
 	private readonly now: () => number;
-	private subscriptions = new Map<string, () => void>();
+	/** The session's one native watcher (filtering and settling run in Rust) and the folders it watches, with their depth. */
+	private watcher: NativeDirWatch | undefined;
+	private watched = new Map<string, boolean>();
 	private files = new Map<string, HeldPath>();
 	private dirs = new Map<string, HeldPath>();
 	private imports = new Map<string, string>();
@@ -81,36 +82,45 @@ export class ChangeNotices {
 			const shown = { ...entry, path: entry.path.replace(/\/+$/, "") || "." };
 			if (isDir) {
 				this.dirs.set(absolute, shown);
-				wanted.set(`r:${absolute}`, true);
+				wanted.set(absolute, true);
 				continue;
 			}
 			this.files.set(absolute, shown);
 			this.track(absolute);
 			if (!this.parents.has(path.dirname(absolute)) && this.ports.related()) this.trackFolder(path.dirname(absolute));
 			this.parents.set(path.dirname(absolute), shown.path);
-			wanted.set(`d:${path.dirname(absolute)}`, false);
+			if (!wanted.has(path.dirname(absolute))) wanted.set(path.dirname(absolute), false);
 			if (!this.ports.related()) continue;
 			for (const target of directImports(absolute)) {
 				if (!this.imports.has(target)) this.imports.set(target, shown.path);
 				this.track(target);
-				wanted.set(`d:${path.dirname(target)}`, false);
+				if (!wanted.has(path.dirname(target))) wanted.set(path.dirname(target), false);
 			}
 		}
 		for (const file of this.signatures.keys())
 			if (!this.files.has(file) && !this.imports.has(file) && !this.parents.has(path.dirname(file)))
 				this.signatures.delete(file);
+		if (!root) return;
 		const keep = [...wanted].slice(0, MAX_ROOTS);
-		for (const [key, stop] of this.subscriptions)
-			if (!keep.some(([want]) => want === key)) {
-				stop();
-				this.subscriptions.delete(key);
+		this.watcher ??= (this.ports.watcher ?? openDirWatch)(root, (events) => {
+			for (const event of events) this.saw(event);
+		});
+		for (const [dir, recursive] of this.watched)
+			if (!keep.some(([want, deep]) => want === dir && deep === recursive)) {
+				this.watcher.unwatch(dir);
+				this.watched.delete(dir);
 			}
-		for (const [key, recursive] of keep)
-			if (!this.subscriptions.has(key))
-				this.subscriptions.set(
-					key,
-					watchPool.subscribe(key.slice(2), recursive, (event) => this.saw(event)),
-				);
+		// A held file is never noise: the native filter is told which ones.
+		this.watcher.setHeld([...this.files.keys()]);
+		for (const [dir, recursive] of keep) {
+			if (this.watched.has(dir)) continue;
+			try {
+				this.watcher.watch(dir, recursive);
+				this.watched.set(dir, recursive);
+			} catch {
+				// A folder that does not exist (yet) has nothing to watch; the next refresh tries again.
+			}
+		}
 	}
 
 	/**
@@ -207,7 +217,7 @@ export class ChangeNotices {
 	private saw(event: DirEvent, exact = false): void {
 		const root = this.ports.workspace();
 		const found = root ? this.relation(event.file) : undefined;
-		if (!root || !found || (!this.files.has(event.file) && isNoise(root, event.file))) return;
+		if (!root || !found) return;
 		if (this.signatures.has(event.file)) this.signatures.set(event.file, signature(event.file));
 		const wasMissing = this.missing.has(event.file);
 		if (event.exists) this.missing.delete(event.file);
@@ -337,8 +347,9 @@ export class ChangeNotices {
 
 	/** Stops watching and drops what was buffered. */
 	stop(): void {
-		for (const stop of this.subscriptions.values()) stop();
-		this.subscriptions.clear();
+		this.watcher?.stop();
+		this.watcher = undefined;
+		this.watched.clear();
 		if (this.timer) clearTimeout(this.timer);
 		this.timer = undefined;
 		this.buffer = [];

@@ -1,9 +1,11 @@
 //! In-process `napi-rs` addon exposing the Rust core layers (policy, session, pool, fs/archive, process/codec) to Node.
 
+pub mod dir_watch;
 pub mod edit_engine;
 pub mod file_guard;
 pub mod fs_index;
 pub mod proc_codec;
+pub mod secret_stream;
 pub mod session_io;
 
 use napi::bindgen_prelude::{Function, Unknown, spawn, within_runtime_if_available};
@@ -211,6 +213,13 @@ pub fn model_plan(kind: String, facts_json: String) -> napi::Result<String> {
 #[napi]
 pub fn gate_decide(question_json: String) -> napi::Result<String> {
     octocode_core_policy::gate_question::decide(&question_json).map_err(err)
+}
+
+/// One shell parse fact: `kind` names it and `input_json` is a `ShellParseInput` (the command and, by kind, where it
+/// runs); the answer is JSON. Pure and synchronous; throws on an unknown kind or input that does not fit.
+#[napi]
+pub fn shell_parse(kind: String, input_json: String) -> napi::Result<String> {
+    octocode_core_policy::shell_parse::shell_parse(&kind, &input_json).map_err(err)
 }
 
 /// The change-notice rule: `ChangeNoticeFacts` JSON (buffered changes to held paths, their writers, waits and the

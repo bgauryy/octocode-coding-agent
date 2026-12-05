@@ -8,11 +8,14 @@
  */
 
 import { spawnSync } from "node:child_process";
+import { join } from "node:path";
 import type { TerminalHello } from "@octocodeai/octocode-contracts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import type { AgentSession } from "../../core/agent-session.ts";
 import type { AgentSessionRuntime } from "../../core/agent-session-runtime.ts";
 import { drainDbWriters } from "../../storage/database.ts";
+import { getAgentDir } from "../../config.ts";
+import { STALL_LOG, watchMainThread } from "../../utils/stall-guard.ts";
 import { foregroundChildActive } from "../../utils/foreground-child.ts";
 import type { InteractiveModeOptions } from "../interactive/interactive-mode/types.ts";
 import { formatResumeCommand } from "../interactive/interactive-mode/helpers.ts";
@@ -140,7 +143,24 @@ const isSpawnFailure = (error: unknown): boolean =>
 	typeof (error as NodeJS.ErrnoException | undefined)?.syscall === "string" &&
 	(error as NodeJS.ErrnoException).syscall?.startsWith("spawn") === true;
 
+/**
+ * The client's exit code when the host's channel ended while the user was still there (`HOST_ENDED_EXIT_CODE` in
+ * `crates/octocode-tui/src/store.rs`). The host closed it, so this is not a client crash and the Node UI does not start.
+ */
+export const HOST_ENDED_EXIT_CODE = 69;
+
 export async function runRustTuiMode(runtime: AgentSessionRuntime, options: RustTuiOptions): Promise<RustTuiOutcome> {
+	// A host whose main thread blocks cannot answer the client or stop its children: the watch records the stall and
+	// ends the session. It stops with this mode, so the Node UI a fallback starts brings its own.
+	const stopWatch = watchMainThread({ notePath: join(getAgentDir(), STALL_LOG) });
+	try {
+		return await serveRustTui(runtime, options);
+	} finally {
+		stopWatch();
+	}
+}
+
+async function serveRustTui(runtime: AgentSessionRuntime, options: RustTuiOptions): Promise<RustTuiOutcome> {
 	const exit = options.exit ?? ((code: number) => process.exit(code));
 	const closedGraceMs = options.exitGraceMs ?? CLOSED_GRACE_MS;
 	const termGraceMs = options.exitGraceMs ?? TERM_GRACE_MS;
@@ -329,7 +349,7 @@ export async function runRustTuiMode(runtime: AgentSessionRuntime, options: Rust
 			return { kind: "exited", code: 1 };
 		}
 		restoreTerminalAfter(code);
-		if (startFailure !== undefined || (code !== 0 && !requested)) {
+		if (startFailure !== undefined || (code !== 0 && code !== HOST_ENDED_EXIT_CODE && !requested)) {
 			// A failed start or a crash: open dialogs closed above; the startup inputs already sent are not sent again.
 			await releaseFeatures(runtime.session);
 			await live.settle(2000);
@@ -347,7 +367,8 @@ export async function runRustTuiMode(runtime: AgentSessionRuntime, options: Rust
 		if (resume) process.stdout.write(`To resume this session: ${resume}\n`);
 		await drainDbWriters();
 		reportFaults(live);
-		return { kind: "exited", code: 0 };
+		// A host that ended under the client is a failed session: the process says so, and no second UI starts.
+		return { kind: "exited", code: code === HOST_ENDED_EXIT_CODE ? 1 : 0 };
 	} finally {
 		removeSignals();
 		release();

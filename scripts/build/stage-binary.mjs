@@ -49,7 +49,6 @@ export function stageBinary(outDir, platform = currentPlatform()) {
 	copy(from("package.json"), join(outDir, "package.json"));
 	copy(from("README.md"), join(outDir, "README.md"));
 	copy(from("dist", "licenses"), join(outDir, "licenses"));
-	copy(from("dist", "bash-parser"), join(outDir, "bash-parser"));
 	copy(
 		join(repoRoot, "node_modules", "@silvia-odwyer", "photon-node", "photon_rs_bg.wasm"),
 		join(outDir, "photon_rs_bg.wasm"),

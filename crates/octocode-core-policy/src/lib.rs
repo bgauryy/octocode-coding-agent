@@ -21,6 +21,7 @@ pub mod provenance;
 pub mod read_only;
 pub mod scrubber;
 mod shell;
+pub use shell::api as shell_parse;
 
 #[cfg(test)]
 mod decision_corpus;

@@ -49,7 +49,7 @@ function holdsReferences(entry: Record_): boolean {
 }
 
 /** The addon, told the credential values registered so far. */
-function secretAwareAddon() {
+export function secretAwareAddon() {
 	const addon = requireRustCoreNapi();
 	const version = registeredSecretValuesVersion();
 	if (version !== sentSecrets) {

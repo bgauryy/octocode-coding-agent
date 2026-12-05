@@ -38,6 +38,9 @@ export function endIfStalled<T>(run: () => T, ms: number = TERMINAL_RESTORE_STAL
 	}
 }
 
+/** Under the agent directory: one JSON line for each stall of a session's main thread, whichever terminal UI it runs. */
+export const STALL_LOG = "main-thread-stalls.jsonl";
+
 /** How long the main thread of a session may stay blocked before the session is ended. */
 export const MAIN_THREAD_STALL_MS = 120_000;
 

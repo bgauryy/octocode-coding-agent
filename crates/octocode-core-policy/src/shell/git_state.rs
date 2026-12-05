@@ -51,7 +51,7 @@ pub(super) fn stdin_of(tokens: &[String], bodies: &[String]) -> Vec<String> {
 }
 
 /// What one simple command feeds a pipe into a shell: `echo`/`printf` arguments, or `cat`'s heredoc or herestring.
-fn fed_to_pipe(tokens: &[String], bodies: &[String]) -> Vec<String> {
+pub(super) fn fed_to_pipe(tokens: &[String], bodies: &[String]) -> Vec<String> {
     let name = base(&unhide(tokens.first().map_or("", String::as_str))).to_owned();
     if name == "echo" || name == "printf" {
         return vec![unhide(&tokens[1..].join(" "))];

@@ -1,10 +1,9 @@
 /**
  * The shell-classification tables the Rust policy crate loads (`crates/octocode-core-policy/fixtures/shell-tables.json`):
- * which programs read, write, run code or run another program, by the TypeScript lists that own them. Exported lists are
- * read from their modules. A list the module keeps private (`READERS`, the wrapper option tables, the variable lists) is
- * read from its source text and checked against what the module itself decides, so a list that moves or changes shape
- * fails here instead of drifting. A rule that is code, not a list (the writing-option tests, sed and awk scanning, the
- * regular expressions), is ported to Rust by hand and exercised by the corpus. The lists of the families Rust decides alone
+ * which programs read, write, run code or run another program, by the TypeScript lists that own them. The shell lists come
+ * from `permission/shell/tables.ts`. A list a module keeps private (the wrapper option tables, the loop and format lists)
+ * is read from its source text, and the wrapper tables are checked against what their module decides, so a list that moves
+ * or changes shape fails here instead of drifting. The rules themselves live in Rust and are exercised by the corpus. The lists of the families Rust decides alone
  * (git state, plan-mode tools) are not here: `permission/gate-lists.json` owns them and the Rust crate reads it directly.
  */
 
@@ -13,24 +12,42 @@ import { LOOP_HALT_AT } from "../loop-counts.ts";
 import { RUNS_LATER_ANYWHERE, RUNS_LATER_AT_ROOT } from "../../../src/octocode/permission/file-access.ts";
 import { agentStateLists, LOADED_BY_LATER_SESSIONS } from "../../../src/octocode/permission/later-session-loaded.ts";
 import { MATRIX } from "../../../src/octocode/permission/action-classes.ts";
-import { SETS_VARIABLES } from "../../../src/octocode/permission/bash-variables.ts";
 import {
 	ALL_OPERANDS,
+	COMPRESSORS,
+	DATA_VARIABLES,
 	DESTINATION_ONLY,
 	FIND_ACTIONS,
+	GH_READS,
+	GIT_CONFIG_FILES,
+	GIT_DATA_KEYS,
+	GIT_DATA_SECTIONS,
+	GIT_HARMLESS_PROGRAMS,
+	GIT_LOCATION_VARIABLES,
 	GIT_MUTATING,
 	GIT_OPTION_VALUES,
+	GIT_PROGRAM_KEYS,
+	GIT_PROGRAM_VARIABLES,
+	GIT_READERS,
+	GIT_REF_PLUMBING,
+	HOME_SAFE_PROGRAMS,
+	HOME_VARIABLES,
 	OPAQUE_WRITERS,
 	PACKAGE_CONFIG_WRITES,
 	PACKAGE_MANAGERS,
 	PACKAGE_MUTATING,
 	PACKAGE_RUNNERS,
+	READERS,
+	REMOTE_SHELLS,
+	ROLE_GIT_GLOBALS,
+	SETS_VARIABLES,
+	SEVEN_ZIP,
 	SHELL_PROGRAMS,
+	SHELL_VARIABLES,
 	WORD_WRITERS,
-} from "../../../src/octocode/permission/shell/program-forms.ts";
-import { GIT_READERS, readerStage } from "../../../src/octocode/permission/shell/read-only.ts";
+	WRITER_PROGRAMS,
+} from "../../../src/octocode/permission/shell/tables.ts";
 import { SHELLS } from "../../../src/octocode/permission/shell/words.ts";
-import { WRITER_PROGRAMS } from "../../../src/octocode/permission/shell/writers.ts";
 import { LEADING_OPERANDS, optionWidth, WRAPPERS } from "../../../src/octocode/permission/shell/wrapper-options.ts";
 
 const SHELL = "../../../src/octocode/permission/";
@@ -104,8 +121,6 @@ function regexLiteral(file: string, name: string): string {
 }
 
 export function shellTables(): Record<string, unknown> {
-	const readers = setLiteral("shell/read-only.ts", "READERS");
-	checkedAgainst("READERS", readers, (name) => readerStage([name]), [...WORD_WRITERS, "node", "python3", "sed", "awk"]);
 	const optionArgs = recordOfSets("shell/wrapper-options.ts", "OPTION_ARGS");
 	const flags = recordOfSets("shell/wrapper-options.ts", "FLAGS");
 	for (const [wrapper, options] of Object.entries(optionArgs))
@@ -114,7 +129,9 @@ export function shellTables(): Record<string, unknown> {
 		checkedAgainst(`FLAGS.${wrapper}`, options, (option) => optionWidth(wrapper, option) === 1, []);
 	const pairs = (map: Record<string, string[]>): Record<string, string[]> =>
 		Object.fromEntries(Object.entries(map).map(([key, list]) => [key, sorted(list)]));
-	const packageConfig = Object.fromEntries([...PACKAGE_CONFIG_WRITES].map(([key, set]) => [key, sorted(set)]));
+	const packageConfig = Object.fromEntries(
+		Object.entries(PACKAGE_CONFIG_WRITES).map(([key, set]) => [key, sorted(set)]),
+	);
 	const agent = agentStateLists();
 	return {
 		runsLaterAtRoot: [...RUNS_LATER_AT_ROOT],
@@ -123,7 +140,7 @@ export function shellTables(): Record<string, unknown> {
 		agentStateNames: agent.state,
 		agentStatePrefix: agent.prefix,
 		agentNotDataNames: agent.notData,
-		readers: sorted(readers),
+		readers: sorted(READERS),
 		gitReaders: sorted(GIT_READERS),
 		wrappers: sorted(WRAPPERS),
 		leadingOperands: LEADING_OPERANDS,
@@ -142,25 +159,25 @@ export function shellTables(): Record<string, unknown> {
 		findActions: sorted(FIND_ACTIONS),
 		wordWriters: sorted(WORD_WRITERS),
 		writerPrograms: sorted(WRITER_PROGRAMS),
-		compressors: sorted(setLiteral("shell/writers.ts", "COMPRESSORS")),
-		sevenZip: sorted(setLiteral("shell/writers.ts", "SEVEN_ZIP")),
+		compressors: sorted(COMPRESSORS),
+		sevenZip: sorted(SEVEN_ZIP),
 		gitOptionValues: sorted(GIT_OPTION_VALUES),
 		setsVariables: sorted(SETS_VARIABLES),
-		dataVariables: sorted(setLiteral("shell/environment.ts", "DATA_VARIABLES")),
-		shellVariables: sorted(setLiteral("shell/environment.ts", "SHELL_VARIABLES")),
-		homeVariables: sorted(setLiteral("shell/environment.ts", "HOME_VARIABLES")),
-		homeSafePrograms: sorted(setLiteral("shell/environment.ts", "HOME_SAFE_PROGRAMS")),
-		gitHarmlessPrograms: sorted(setLiteral("shell/git-programs.ts", "HARMLESS_PROGRAMS")),
-		gitDataKeys: sorted(setLiteral("shell/git-programs.ts", "DATA_KEYS")),
-		gitDataSections: sorted(setLiteral("shell/git-programs.ts", "DATA_SECTIONS")),
-		gitProgramKeys: sorted(setLiteral("shell/git-programs.ts", "PROGRAM_KEYS")),
-		gitProgramVariables: sorted(setLiteral("shell/git-programs.ts", "PROGRAM_VARIABLES")),
-		gitLocationVariables: sorted(setLiteral("shell/git-programs.ts", "LOCATION_VARIABLES")),
-		gitConfigFiles: sorted(setLiteral("shell/git-programs.ts", "CONFIG_FILES")),
-		roleGitGlobals: sorted(setLiteral("shell/git-forms.ts", "ROLE_GLOBALS")),
-		remoteShells: sorted(setLiteral("shell/role-exec.ts", "REMOTE_SHELLS")),
-		ghReads: sorted(setLiteral("shell/role-exec.ts", "GH_READS")),
-		gitRefPlumbing: sorted(setLiteral("shell/git-forms.ts", "REF_PLUMBING")),
+		dataVariables: sorted(DATA_VARIABLES),
+		shellVariables: sorted(SHELL_VARIABLES),
+		homeVariables: sorted(HOME_VARIABLES),
+		homeSafePrograms: sorted(HOME_SAFE_PROGRAMS),
+		gitHarmlessPrograms: sorted(GIT_HARMLESS_PROGRAMS),
+		gitDataKeys: sorted(GIT_DATA_KEYS),
+		gitDataSections: sorted(GIT_DATA_SECTIONS),
+		gitProgramKeys: sorted(GIT_PROGRAM_KEYS),
+		gitProgramVariables: sorted(GIT_PROGRAM_VARIABLES),
+		gitLocationVariables: sorted(GIT_LOCATION_VARIABLES),
+		gitConfigFiles: sorted(GIT_CONFIG_FILES),
+		roleGitGlobals: sorted(ROLE_GIT_GLOBALS),
+		remoteShells: sorted(REMOTE_SHELLS),
+		ghReads: sorted(GH_READS),
+		gitRefPlumbing: sorted(GIT_REF_PLUMBING),
 		modeRules: Object.fromEntries(Object.entries(MATRIX).map(([action, { rules }]) => [action, rules])),
 		loopExempt: sorted(setLiteral("../loop-guard.ts", "EXEMPT")),
 		loopWaiting: regexLiteral("../loop-guard.ts", "WAITING"),

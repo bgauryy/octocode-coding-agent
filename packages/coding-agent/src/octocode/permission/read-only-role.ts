@@ -27,7 +27,7 @@ import { mcpCallChange } from "./mcp-reads.ts";
  * it, and the documented destinations are `.octocode/agent/<topic>/*.md`. For shell commands it
  * refuses what the parse shows as a change anywhere but the temporary folders (`shell/mutation.ts`), programs
  * that write or run code through their options or change remote state (`shell/role-exec.ts`: `gh pr merge`, `man -P`), and any git call
- * but a listed read (`shell/git-forms.ts`), and any `octocode` run (the product starts a session without these limits); it is
+ * but a listed read (the Rust policy crate's `shell/git_forms.rs`), and any `octocode` run (the product starts a session without these limits); it is
  * not a sandbox, so a program that writes by itself (`node script.js`) is not seen. Any other MCP tool runs only when a
  * trusted server entry declares it read-only (`mcp-reads.ts`). A browser MCP call that leaves the isolated browser
  * (the real profile, another program as the browser, download CDP, an upload from outside the workspace;

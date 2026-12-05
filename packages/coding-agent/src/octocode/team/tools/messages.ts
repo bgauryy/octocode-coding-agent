@@ -314,7 +314,7 @@ export function registerSendMessageTool(
 				),
 				delivery: Type.Optional(
 					StringEnum(canInterrupt ? DELIVERIES : DELIVERIES.filter((each) => each !== "interrupt"), {
-						description: `wake (default for parent, child): wake an idle agent; next (default for peers): read at its next step${canInterrupt ? "; interrupt: stop its step" : ""}. Not wake with to: all`,
+						description: `wake (default for parent, child): wake an idle agent; else next: read at its next step${canInterrupt ? "; interrupt: stop its step" : ""}`,
 					}),
 				),
 				replyTo: Type.Optional(

@@ -10,7 +10,6 @@ import { untilCommand } from "../../shared/until-command.ts";
 import { agentTaskBatch } from "../../shared/agent-task-batch.ts";
 import { asRecord } from "@octocodeai/octocode-contracts/guards";
 import type { BashCommand } from "../bash-types.ts";
-import { bashCandidates } from "../bash-wrappers.ts";
 import { names, primaryParameter, type Rule, toolMatches, wildcard } from "./rules.ts";
 
 export interface Operation {
@@ -172,7 +171,7 @@ export function match(rule: Rule, operation: Operation, cwd: string): boolean | 
 		if (rule.tool === "PowerShell") return undefined;
 		const pattern = specifier.endsWith(":*") ? `${specifier.slice(0, -2)} *` : specifier;
 		const projected = operation.shellCommand
-			? bashCandidates(operation.shellCommand, rule.behavior)
+			? operation.shellCommand.candidates[rule.behavior === "allow" ? "allow" : "strict"]
 			: {
 					candidates: [command],
 					prefixApprovalBlocked: false,

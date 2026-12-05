@@ -14,6 +14,9 @@ pub(crate) struct Destinations {
     pub(crate) areas: Vec<Word>,
     pub(crate) unknown: Option<String>,
     pub(crate) payloads: Vec<Vec<Word>>,
+    /// By payload: the starting point a `-execdir`/`-okdir` payload runs under (`Some(None)` when unresolved); `None`
+    /// for `-exec`/`-ok`, which run where find runs.
+    pub(crate) runs_under: Vec<Option<Word>>,
 }
 
 fn dest(writes: Vec<Word>, areas: Vec<Word>) -> Destinations {
@@ -87,7 +90,7 @@ fn under(location: &Word, file: &Word) -> Word {
 }
 
 /// The repository directory `git -C a -C b` runs in, or `""` for where it was started.
-fn git_location(globals: &[Word]) -> Word {
+pub(crate) fn git_location(globals: &[Word]) -> Word {
     let mut location: Word = Some(String::new());
     let mut at = 0;
     while at < globals.len() {
@@ -215,7 +218,7 @@ pub(crate) fn git_destinations(rest: &[Word], sub: &Word, after: &[Word]) -> Des
         writes: writes.iter().map(|file| under(&location, file)).collect(),
         areas,
         unknown,
-        payloads: Vec::new(),
+        ..Destinations::default()
     }
 }
 
@@ -322,6 +325,9 @@ fn find_destinations(rest: &[Word]) -> Destinations {
                         })
                         .collect(),
                 );
+                found
+                    .runs_under
+                    .push(matches!(word, "-execdir" | "-okdir").then(|| root.clone()));
             }
             at = end.unwrap_or(rest.len());
         }
@@ -333,11 +339,17 @@ fn find_destinations(rest: &[Word]) -> Destinations {
 /// A command given as words (a `find -exec` payload), run where `dirs` says.
 pub(crate) fn literal_command(words: &[Word], dirs: &Option<Vec<String>>) -> Command {
     Command {
+        raw: words
+            .iter()
+            .map(|w| w.as_deref().unwrap_or("$?"))
+            .collect::<Vec<_>>()
+            .join(" "),
         tokens: words
             .iter()
             .map(|w| Token {
                 raw: w.clone().unwrap_or_else(|| "$?".to_owned()),
                 literal: w.clone(),
+                start: 0,
                 end: 0,
             })
             .collect(),
@@ -411,7 +423,7 @@ pub(crate) fn destinations(name: &str, rest: &[Word], operands: &[Word]) -> Opti
                 .flatten()
                 .any(|w| matches!(w.as_str(), "-g" | "--global" | "global"))
                 .then(|| format!("`{name}` with `-g` writes to the global install folder, outside the repository")),
-            payloads: Vec::new(),
+            ..Destinations::default()
         },
         _ => return None,
     })

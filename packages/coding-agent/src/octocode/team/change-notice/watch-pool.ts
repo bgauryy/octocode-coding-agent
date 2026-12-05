@@ -1,53 +1,35 @@
-import { activeDirWatchers, watchDirectory } from "@octocodeai/octocode-common/dir-watch";
-import fs from "node:fs";
-import path from "node:path";
-import { OCTOCODE_DIR } from "../../shared/home.ts";
+import { requireRustCoreNapi } from "../../../core/rust-core/napi-bridge.ts";
 
-/** What a directory watcher reports: the absolute path that may have changed, and whether it still exists. */
+/** What the native watcher reports once a path has settled: the absolute path that changed, and whether it still exists. */
 export interface DirEvent {
 	file: string;
 	exists: boolean;
 	at: number;
 }
 
-type Listener = (event: DirEvent) => void;
-
-/** Folders no session holds work in: their churn is tooling, not someone's edit. */
-const IGNORED = new Set([".git", "node_modules", "target", OCTOCODE_DIR]);
-
-const ignored = (relative: string): boolean => relative.split(/[\\/]/).some((part) => IGNORED.has(part));
-
-/**
- * Directory watches of the process, taken from the shared pool of `@octocodeai/octocode-common/dir-watch`: one native
- * watcher per directory and depth however many sessions of the process hold something there, kept open for a while after
- * the last one leaves (closing one blocks the thread on macOS). `subscribe` filters the folders no session works in and
- * adds the path and existence a listener needs.
- */
-class WatchPool {
-	/** Calls `listener` for each change under `dir` (its direct entries, or every depth with `recursive`); returns the stop. */
-	subscribe(dir: string, recursive: boolean, listener: Listener): () => void {
-		try {
-			return watchDirectory(
-				dir,
-				(_kind, name) => {
-					if (name === null || ignored(name)) return;
-					const file = path.join(dir, name);
-					listener({ file, exists: fs.existsSync(file), at: Date.now() });
-				},
-				{ recursive },
-			);
-		} catch (error) {
-			// A folder that does not exist (yet) has nothing to watch; the next refresh tries again.
-			if ((error as NodeJS.ErrnoException).code === "ENOENT") return () => undefined;
-			throw error;
-		}
-	}
-
-	/** How many directory watchers are in use: one per watched directory, however many sessions listen. */
-	get size(): number {
-		return activeDirWatchers();
-	}
+/** The Rust directory watcher of one session root: it watches, filters (tooling folders, `.gitignore`, temp and short-lived hidden files) and settles; only what passes reaches `onEvents`. */
+export interface NativeDirWatch {
+	/** Watches `dir` (its entries, or every depth with `recursive`); throws when it cannot (the folder is missing). */
+	watch(dir: string, recursive: boolean): void;
+	unwatch(dir: string): void;
+	/** The absolute files the session holds: never filtered as noise. */
+	setHeld(files: string[]): void;
+	stop(): void;
 }
 
-/** The process's one pool. */
-export const watchPool = new WatchPool();
+/** Settle window of the native watcher: a path is reported once it was quiet this long. */
+const SETTLE_MS = 500;
+
+/** Opens the addon's watcher for `root`. A missing addon throws `RustRuntimeMissingError`: there is no TypeScript copy. */
+export function openDirWatch(root: string, onEvents: (events: DirEvent[]) => void): NativeDirWatch {
+	const native = new (requireRustCoreNapi().DirWatch)(root, SETTLE_MS, (batch) => {
+		const rows = JSON.parse(batch) as Array<{ path: string; exists: boolean; atMs: number }>;
+		onEvents(rows.map((row) => ({ file: row.path, exists: row.exists, at: row.atMs })));
+	});
+	return {
+		watch: (dir, recursive) => native.watch(dir, recursive),
+		unwatch: (dir) => native.unwatch(dir),
+		setHeld: (files) => native.setHeld(files),
+		stop: () => native.stop(),
+	};
+}

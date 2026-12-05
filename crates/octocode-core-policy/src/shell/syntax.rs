@@ -2,7 +2,7 @@
 //! and whether the parse was complete. Ports `bash-syntax.ts` (`bashSyntax`) and the executable walk of
 //! `bash-wrappers.ts` (`bashCandidates`).
 
-use super::ast::{Ast, herestring_error, misread_herestring, parse_tree, static_word};
+use super::ast::{Ast, MAX_BYTES, herestring_error, misread_herestring, parse_tree, static_word};
 use super::cwd::{Dirs, RELATIVE_AFTER_CD, directories_at, directory_command, directory_states};
 use super::variables::{literal_variables, resolved_word};
 use super::words::wrapped_command;
@@ -45,11 +45,15 @@ const KNOWN: [&str; 26] = [
 pub(crate) struct Token {
     pub(crate) raw: String,
     pub(crate) literal: Option<String>,
+    /// Byte offsets in the command's `raw`.
+    pub(crate) start: usize,
     pub(crate) end: usize,
 }
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Command {
+    /// The command's source text, with the redirections of the statement that wraps it.
+    pub(crate) raw: String,
     pub(crate) tokens: Vec<Token>,
     pub(crate) assignments: Vec<(String, String)>,
     pub(crate) ambiguous_redirect: bool,
@@ -75,17 +79,42 @@ pub(crate) struct Target {
     pub(crate) position: usize,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub(crate) struct Syntax {
+    /// No pipeline, subshell or substitution: the line is one or more plain commands.
+    pub(crate) whole_allow: bool,
     pub(crate) commands: Vec<Command>,
     pub(crate) incomplete: bool,
+    /// Why the parse is incomplete: the first construct it does not model or the limit it hit.
+    pub(crate) unsupported: Option<String>,
     pub(crate) targets: Vec<Target>,
+}
+
+impl Default for Syntax {
+    fn default() -> Self {
+        Self {
+            whole_allow: true,
+            commands: Vec::new(),
+            incomplete: false,
+            unsupported: None,
+            targets: Vec::new(),
+        }
+    }
+}
+
+impl Syntax {
+    fn incomplete(&mut self, reason: impl FnOnce() -> String) {
+        self.incomplete = true;
+        if self.unsupported.is_none() {
+            self.unsupported = Some(reason());
+        }
+    }
 }
 
 const UNRESOLVED: &str = "Bash parse unavailable";
 
-fn unresolved(mut result: Syntax) -> Syntax {
-    result.incomplete = true;
+fn unresolved(mut result: Syntax, reason: &str) -> Syntax {
+    result.incomplete(|| reason.to_owned());
     for kind in [Kind::Read, Kind::Write] {
         result.targets.push(Target {
             kind,
@@ -130,26 +159,60 @@ fn matches(re: &LazyLock<Option<Regex>>, text: &str) -> bool {
 /// The indexes of the commands a wrapper line may run: the first word, then each command after a wrapper's options
 /// (`bashCandidates(command, "deny").executables`).
 pub(crate) fn executables(command: &Command) -> Vec<usize> {
-    let mut found = project(command, false);
+    bash_candidates(command, false).executables
+}
+
+/// The command texts a source permission rule (`Bash(git push:*)`) is matched against, keeping the raw spelling: the
+/// whole command, then the command after assignments and after each wrapper (`bashCandidates`). It is not the
+/// destructive-command classifier.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Candidates {
+    pub(crate) candidates: Vec<String>,
+    pub(crate) executables: Vec<usize>,
+    /// A wrapper that runs a command later or many times (`watch`, `find -exec`): a prefix allow cannot cover it.
+    pub(crate) prefix_approval_blocked: bool,
+    pub(crate) unsupported: bool,
+}
+
+/// `bashCandidates`: for an allow rule (`allow`), assignments other than `NODE_ENV` add no candidate and `time -p`
+/// stops the projection. Words whose literal differs from the source are projected again by their literal.
+pub(crate) fn bash_candidates(command: &Command, allow: bool) -> Candidates {
+    let mut result = project(command, false, allow);
     if command
         .tokens
         .iter()
         .any(|t| t.literal.as_ref().is_some_and(|l| *l != t.raw))
     {
-        for index in project(command, true) {
-            if !found.contains(&index) {
-                found.push(index);
+        let literal = project(command, true, allow);
+        result.prefix_approval_blocked |= literal.prefix_approval_blocked;
+        for index in literal.executables {
+            if !result.executables.contains(&index) {
+                result.executables.push(index);
             }
         }
     }
-    found
+    result
 }
 
 const CANDIDATE_WRAPPERS: [&str; 9] = [
     "timeout", "time", "nice", "nohup", "stdbuf", "command", "builtin", "noglob", "xargs",
 ];
+const EXEC_WRAPPERS: [&str; 4] = ["watch", "setsid", "ionice", "flock"];
+const FIND_EFFECTS: [&str; 10] = [
+    "-exec",
+    "-execdir",
+    "-ok",
+    "-okdir",
+    "-delete",
+    "-rm",
+    "-fprint",
+    "-fprint0",
+    "-fprintf",
+    "-files0-from",
+];
+const SAFE_ASSIGNMENTS: [&str; 1] = ["NODE_ENV"];
 
-fn project(command: &Command, literal: bool) -> Vec<usize> {
+fn project(command: &Command, literal: bool, allow: bool) -> Candidates {
     let words: Vec<String> = command
         .tokens
         .iter()
@@ -161,10 +224,37 @@ fn project(command: &Command, literal: bool) -> Vec<usize> {
             }
         })
         .collect();
-    let mut result = vec![0usize];
+    let mut result = Candidates {
+        candidates: vec![command.raw.clone()],
+        executables: vec![0],
+        ..Candidates::default()
+    };
+    // The literal of the word at `index` and the source after it.
+    let normalized_at = |index: usize| {
+        let token = &command.tokens[index];
+        let shown = token.literal.as_deref().unwrap_or(&words[index]);
+        format!("{shown}{}", command.raw.get(token.end..).unwrap_or(""))
+    };
+    if let Some(first) = command.tokens.first()
+        && first.literal.is_some()
+    {
+        result.candidates.push(format!(
+            "{}{}",
+            command.raw.get(..first.start).unwrap_or(""),
+            normalized_at(0)
+        ));
+    }
+    let blocked_assignments = allow
+        && command
+            .assignments
+            .iter()
+            .any(|(name, _)| !SAFE_ASSIGNMENTS.contains(&name.as_str()));
+    if !blocked_assignments && !command.assignments.is_empty() && !words.is_empty() {
+        result.candidates.push(normalized_at(0));
+    }
     let mut cursor = 0usize;
     let get = |at: usize| words.get(at).map_or("", String::as_str);
-    for _ in 0..32 {
+    for depth in 0..32 {
         if cursor >= words.len() {
             break;
         }
@@ -172,10 +262,22 @@ fn project(command: &Command, literal: bool) -> Vec<usize> {
             .literal
             .clone()
             .unwrap_or_else(|| words[cursor].clone());
+        if EXEC_WRAPPERS.contains(&wrapper.as_str())
+            || (wrapper == "find"
+                && command.tokens[cursor + 1..].iter().any(|token| {
+                    token
+                        .literal
+                        .as_deref()
+                        .is_none_or(|l| FIND_EFFECTS.contains(&l))
+                }))
+        {
+            result.prefix_approval_blocked = true;
+        }
         if !CANDIDATE_WRAPPERS.contains(&wrapper.as_str()) {
             break;
         }
         if command.ambiguous_redirect {
+            result.unsupported = true;
             break;
         }
         let mut next = cursor + 1;
@@ -194,7 +296,7 @@ fn project(command: &Command, literal: bool) -> Vec<usize> {
                 }
             }
             "time" => {
-                if get(next) == "-p" {
+                if get(next) == "-p" && !allow {
                     next += 1;
                 } else if get(next).starts_with('-') {
                     break;
@@ -231,6 +333,7 @@ fn project(command: &Command, literal: bool) -> Vec<usize> {
                     break;
                 }
                 if unsupported || !is_duration(get(next)) {
+                    result.unsupported = true;
                     break;
                 }
                 next += 1;
@@ -261,10 +364,24 @@ fn project(command: &Command, literal: bool) -> Vec<usize> {
             .get(next)
             .is_none_or(|w| w.is_empty() || w.starts_with('-'))
         {
+            result.unsupported = true;
             break;
         }
         cursor = next;
-        result.push(cursor);
+        result.executables.push(cursor);
+        if !blocked_assignments {
+            result.candidates.push(normalized_at(cursor));
+        }
+        if depth == 31
+            && CANDIDATE_WRAPPERS.contains(
+                &command.tokens[cursor]
+                    .literal
+                    .as_deref()
+                    .unwrap_or(&words[cursor]),
+            )
+        {
+            result.unsupported = true;
+        }
     }
     result
 }
@@ -282,8 +399,14 @@ fn is_duration(word: &str) -> bool {
 
 /// The parse of `source`.
 pub(crate) fn parse_syntax(source: &str) -> Syntax {
+    if source.len() > MAX_BYTES {
+        return unresolved(
+            Syntax::default(),
+            &format!("command over {MAX_BYTES} bytes"),
+        );
+    }
     let Some(tree) = parse_tree(source) else {
-        return unresolved(Syntax::default());
+        return unresolved(Syntax::default(), "parse unavailable");
     };
     let ast = Ast { src: source };
     let root = tree.root_node();
@@ -302,14 +425,21 @@ pub(crate) fn parse_syntax(source: &str) -> Syntax {
             || depth > MAX_DEPTH
             || started.elapsed() > std::time::Duration::from_millis(1000)
         {
-            return unresolved(result);
+            return unresolved(result, "parse size, depth or time limit");
+        }
+        if matches!(
+            node.kind(),
+            "pipeline" | "subshell" | "command_substitution" | "process_substitution"
+        ) {
+            result.whole_allow = false;
         }
         // A missing node, a syntax error (but a misread here-string) and a construct the readers do not model.
-        if node.is_missing()
-            || (node.is_error() && !herestring_error(ast, node))
-            || (!node.is_error() && !KNOWN.contains(&node.kind()))
-        {
-            result.incomplete = true;
+        if node.is_missing() {
+            result.incomplete(|| format!("missing {}", node.kind()));
+        } else if node.is_error() && !herestring_error(ast, node) {
+            result.incomplete(|| "syntax error".to_owned());
+        } else if !node.is_error() && !KNOWN.contains(&node.kind()) {
+            result.incomplete(|| node.kind().to_owned());
         }
         if node.kind() == "command" {
             read_command(
@@ -344,7 +474,7 @@ pub(crate) fn parse_syntax(source: &str) -> Syntax {
         }
     }
     if result.commands.is_empty() {
-        result.incomplete = true;
+        result.incomplete(|| "no command".to_owned());
     }
     result
 }
@@ -438,7 +568,9 @@ fn read_command<'t>(
     }
     let dirs = directories_at(ast, states, Some(node));
     let name_id = name.map(|n| n.id());
+    let raw_start = raw_node.start_byte();
     let command = Command {
+        raw: ast.text(raw_node).to_owned(),
         tokens: token_nodes
             .iter()
             .map(|token| Token {
@@ -448,7 +580,8 @@ fn read_command<'t>(
                 } else {
                     word(*token)
                 },
-                end: token.end_byte() - raw_node.start_byte(),
+                start: token.start_byte() - raw_start,
+                end: token.end_byte() - raw_start,
             })
             .collect(),
         assignments: ast
@@ -474,7 +607,7 @@ fn read_command<'t>(
         moves_directory: moves,
     };
     if name.is_none_or(|n| static_word(ast, n).is_none()) {
-        result.incomplete = true;
+        result.incomplete(|| "computed program name".to_owned());
     }
     let literals: Vec<Option<String>> = command.tokens.iter().map(|t| t.literal.clone()).collect();
     let reader_index = executables(&command)
@@ -487,7 +620,6 @@ fn read_command<'t>(
                 .and_then(|t| t.literal.as_deref())
                 .is_some_and(|l| matches!(l, "tee" | "cat" | "head" | "tail" | "wc"))
         });
-    let raw_start = raw_node.start_byte();
     result.commands.push(command.clone());
     if let Some(reader_index) = reader_index {
         reader_targets(ast, node, raw_start, &command, reader_index, word, result);

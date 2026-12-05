@@ -2,10 +2,13 @@
 //! (`packages/coding-agent/src/octocode/permission/`): a real bash parse (tree-sitter), the same lists (loaded from
 //! `fixtures/shell-tables.json`, which the TypeScript corpus writer generates) and the same rules.
 
+pub mod api;
 mod arithmetic;
 mod ast;
 mod awk;
 mod classify;
+mod clearable;
+mod commands;
 mod cwd;
 mod destinations;
 mod destructive;
@@ -15,10 +18,12 @@ mod git_forms;
 mod git_programs;
 mod git_state;
 mod isolated;
+mod landing;
 mod loops;
 mod modes;
 mod mutation;
 mod readers;
+mod reservation;
 mod role;
 mod role_exec;
 mod sed;

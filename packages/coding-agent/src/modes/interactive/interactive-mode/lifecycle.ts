@@ -14,16 +14,13 @@ import { keyText } from "../../../theme/theme-tui-helpers.ts";
 import { theme } from "../../../theme/theme.ts";
 import { foregroundChildActive } from "../../../utils/foreground-child.ts";
 import { killTrackedDetachedChildren } from "../../../utils/shell.ts";
-import { endIfStalled, watchMainThread } from "../../../utils/stall-guard.ts";
+import { endIfStalled, STALL_LOG, watchMainThread } from "../../../utils/stall-guard.ts";
 import { selectInterruptAt } from "../state/input-slice.ts";
 import { selectInitialized, selectShutdownRequested, selectShuttingDown } from "../state/lifecycle-slice.ts";
 import { isDeadTerminalError, formatResumeCommand } from "./helpers.ts";
 import type { InteractiveModeHost } from "./host.ts";
 import { disposeLoadedResources } from "./loaded-resources.ts";
 import { disposeTranscript } from "./transcript-dispose.ts";
-
-/** Under the agent directory: one JSON line for each session ended because its main thread stayed blocked. */
-const STALL_LOG = "main-thread-stalls.jsonl";
 
 /** Interval of the timer that holds the event loop open during shutdown; it only has to exist, never fire. */
 const KEEP_ALIVE_MS = 60_000;

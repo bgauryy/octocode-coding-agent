@@ -19,6 +19,7 @@ import {
 import { FileAuthStorageBackend } from "../../core/auth-storage.ts";
 import type { ModelRuntime } from "../../core/model-runtime.ts";
 import { type McpAuthBackend, type McpHostPorts, installMcpHost } from "../../../../mcp/src/api.ts";
+import { reapWithParent } from "../../utils/process-tree.ts";
 import { tailNote } from "../shared/format.ts";
 import {
 	boundImagePart,
@@ -60,6 +61,7 @@ const paths: McpHostPorts["paths"] = {
 	announcedSkillRoots: (context) => shippedSkillRoots(context),
 	mcpDocsPath: () => join(getDocsPath(), "mcp.md"),
 	serverRecordsDir: () => join(getAgentDir(), "mcp-server-owners"),
+	reapWithHost: (pid) => void reapWithParent(pid),
 };
 
 const output: McpHostPorts["output"] = {

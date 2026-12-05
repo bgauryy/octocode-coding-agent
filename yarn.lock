@@ -1472,7 +1472,6 @@ __metadata:
     undici: "npm:^8.13.1"
     vite: "npm:^8.3.8"
     vitest: "npm:^5.1.1"
-    web-tree-sitter: "npm:^0.27.2"
     ws: "npm:^8.23.0"
     yaml: "npm:^2.9.1"
     zod: "npm:^4.6.7"
@@ -1632,7 +1631,6 @@ __metadata:
     typescript: "npm:^7.0.2"
     vite: "npm:^8.3.8"
     vitest: "npm:^5.1.1"
-    web-tree-sitter: "npm:^0.27.2"
     yaml: "npm:^2.9.1"
   languageName: unknown
   linkType: soft
@@ -7375,13 +7373,6 @@ __metadata:
   version: 3.3.3
   resolution: "web-streams-polyfill@npm:3.3.3"
   checksum: 10c0/64e855c47f6c8330b5436147db1c75cb7e7474d924166800e8e2aab5eb6c76aac4981a84261dd2982b3e754490900b99791c80ae1407a9fa0dcff74f82ea3a7f
-  languageName: node
-  linkType: hard
-
-"web-tree-sitter@npm:^0.27.2":
-  version: 0.27.2
-  resolution: "web-tree-sitter@npm:0.27.2"
-  checksum: 10c0/9858af3063a869691ee90c42ac4737f763f9f679dfbd4e6c15e1f3eac5436747030f4b2f8148327238aa0fe5a3cf39299cea3a6954c549637c5f185dc2c867e7
   languageName: node
   linkType: hard
 

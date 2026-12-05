@@ -539,6 +539,84 @@ fn is_env_split(literals: &[Option<String>], at: usize) -> bool {
     false
 }
 
+/// What `env -S`/`--split-string` was given: the string env splits into a command and arguments (`None` when
+/// unresolved), and the index after it.
+pub(crate) struct EnvSplit {
+    pub(crate) value: Option<String>,
+    pub(crate) end: usize,
+}
+
+/// `env`'s split-string option at `at` (`is_env_split`), with its value.
+fn env_split(literals: &[Option<String>], at: usize) -> Option<EnvSplit> {
+    if !is_env_split(literals, at) {
+        return None;
+    }
+    let token = literals[at].clone().unwrap_or_default();
+    let next = || EnvSplit {
+        value: literals.get(at + 1).cloned().flatten(),
+        end: at + 2,
+    };
+    if token.starts_with("--") {
+        return Some(match token.split_once('=') {
+            Some((_, value)) => EnvSplit {
+                value: Some(value.to_owned()),
+                end: at + 1,
+            },
+            None => next(),
+        });
+    }
+    let cluster = token.find('S').map_or(token.len(), |at| at + 1);
+    Some(if token.len() > cluster {
+        EnvSplit {
+            value: Some(token[cluster..].to_owned()),
+            end: at + 1,
+        }
+    } else {
+        next()
+    })
+}
+
+/// The `env -S` string a wrapper line runs as its command, when `wrapped_command` stopped there.
+pub(crate) fn split_string(literals: &[Option<String>], start: usize) -> Option<EnvSplit> {
+    let mut at = start;
+    let mut wrapper: Option<String> = None;
+    let mut operands = 0usize;
+    while at < literals.len() {
+        let token = literals[at].clone()?;
+        if wrapper.as_deref() == Some("env") && token.starts_with('-') {
+            if let Some(split) = env_split(literals, at) {
+                return Some(split);
+            }
+        }
+        if is_wrapper(&token) {
+            let name = base(&token).to_owned();
+            operands = leading_operands(&name);
+            if name == "command"
+                && matches!(
+                    literals.get(at + 1).and_then(|w| w.as_deref()),
+                    Some("-v" | "-V")
+                )
+            {
+                return None;
+            }
+            wrapper = Some(name);
+            at += 1;
+        } else if wrapper.is_none() {
+            return None;
+        } else if is_assignment_word(&token) {
+            at += 1;
+        } else if token.starts_with('-') && at + 1 < literals.len() {
+            at += option_width(wrapper.as_deref().unwrap_or(""), &token)?;
+        } else if operands > 0 && at + 1 < literals.len() {
+            operands -= 1;
+            at += 1;
+        } else {
+            return None;
+        }
+    }
+    None
+}
+
 /// The index of the command a wrapper line really runs; `None` when an unresolved word stands where the command should
 /// be, or `env -S` splits a string into it; `literals.len()` when nothing follows.
 pub(crate) fn wrapped_command(literals: &[Option<String>], start: usize) -> Option<usize> {

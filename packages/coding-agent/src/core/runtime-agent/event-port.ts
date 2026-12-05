@@ -124,16 +124,31 @@ export async function deliverRuntimeEvent(run: RunState, request: HostRequest<"e
 	});
 }
 
-/** A `message_update` the runtime sent without `message`: the streaming message is its delta's `partial`. */
-function withStreamingMessage(event: AgentEvent): AgentEvent {
-	if (event.type !== "message_update" || (event as { message?: AgentMessage }).message !== undefined) return event;
-	const partial = (event.assistantMessageEvent as { partial?: AgentMessage }).partial;
-	return partial ? { ...event, message: { ...partial } } : event;
+/**
+ * A `message_update` the runtime sent without `message`: the streaming message is its delta's `partial`. A delta the
+ * host forwarded without one (`modelStreamChunk`) takes the message the host kept for it, in order.
+ */
+function withStreamingMessage(run: RunState, event: AgentEvent): AgentEvent {
+	if (event.type !== "message_update" || (event as { message?: AgentMessage | null }).message != null) return event;
+	const update = event.assistantMessageEvent as { type: string; contentIndex?: number; partial?: AgentMessage };
+	if (update.partial) return { ...event, message: { ...update.partial } };
+	const kept = run.streamingDeltas.shift();
+	if (
+		!kept ||
+		kept.event.type !== update.type ||
+		(kept.event as { contentIndex?: number }).contentIndex !== update.contentIndex
+	)
+		throw new Error(`The runtime sent a ${update.type} update the host did not stream`);
+	return {
+		...event,
+		message: { ...kept.message },
+		assistantMessageEvent: { ...update, partial: kept.message } as typeof event.assistantMessageEvent,
+	};
 }
 
 async function deliver(run: RunState, request: HostRequest<"event">): Promise<void> {
 	const raw = request.event as AgentEvent | { type: "tool_call_discarded"; toolCallId: string };
-	const event = raw.type === "tool_call_discarded" ? raw : withStreamingMessage(raw);
+	const event = raw.type === "tool_call_discarded" ? raw : withStreamingMessage(run, raw);
 	if (event.type === "tool_call_discarded") {
 		// A call that started early and was dropped before the batch took it: its policy hears of it.
 		run.reportDiscarded(event.toolCallId);

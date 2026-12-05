@@ -1,7 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type RustTuiOutcome, runRustTuiMode } from "../src/modes/rust-tui/index.ts";
+import { HOST_ENDED_EXIT_CODE, type RustTuiOutcome, runRustTuiMode } from "../src/modes/rust-tui/index.ts";
 import { resolveRustTuiBinary, rustTuiUnavailable } from "../src/modes/rust-tui/binary.ts";
 import { runChosenRustTui } from "../src/modes/rust-tui/start.ts";
 import { createPeer, helloFrame } from "./rust-tui-bridge-peer.ts";
@@ -120,6 +120,19 @@ describe("the Rust terminal UI fallback", () => {
 		expect(client.frames).toEqual([]);
 		expect(env.recorded.lifecycle).toEqual([]);
 	}, 30_000);
+
+	it("does not start the Node UI when the client left because the host closed its channel", async () => {
+		const env = await runtime();
+		const peer = createPeer();
+		cleanups.push(peer.close);
+		const outcome = runRustTuiMode(env.runtime, { binary: peer.binary, consoleLogFile: join(env.dir, "log") });
+		const client = await peer.connected;
+		cleanups.push(() => client.die("SIGKILL"));
+		client.send(helloFrame());
+		await client.wait((frame) => frame.type === "snapshot");
+		client.exit(HOST_ENDED_EXIT_CODE);
+		expect(await outcome).toEqual({ kind: "exited", code: 1 });
+	}, 60_000);
 
 	it("after a crash closes the open dialog and leaves one session start for the Node UI's runner", async () => {
 		const env = await runtime();

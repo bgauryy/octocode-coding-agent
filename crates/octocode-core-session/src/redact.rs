@@ -14,16 +14,32 @@ const BACKTRACK_LIMIT: usize = 5_000_000;
 const UNTOUCHED_KEYS: &[&str] = &["requestTrace", "systemMessage", "systemBase", "$ref"];
 
 /// JavaScript's `\s` as characters of a class.
-const WS: &str = r"\t\n\x0b\x0c\r \u{a0}\u{1680}\u{2000}-\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\u{feff}";
+pub(crate) const WS: &str = r"\t\n\x0b\x0c\r \u{a0}\u{1680}\u{2000}-\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\u{feff}";
 /// JavaScript's `\b`: ASCII word boundary.
-const WB: &str = r"(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))";
+pub(crate) const WB: &str =
+    r"(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))";
 
 struct Pattern {
     regex: Regex,
     requires_digit: bool,
+    /// A cheap necessary condition: text that fails it holds no match, so the regex does not run.
+    gate: fn(&str) -> bool,
 }
 
-fn compile(pattern: &str) -> Regex {
+fn has_any(text: &str, anchors: &[&str]) -> bool {
+    anchors.iter().any(|anchor| text.contains(anchor))
+}
+
+/// Whether `text` holds a credential word an assignment starts with, in any letter case.
+fn has_assignment_word(text: &str) -> bool {
+    if !text.contains([':', '=']) {
+        return false;
+    }
+    let lower = text.to_ascii_lowercase();
+    has_any(&lower, &["password", "passwd", "secret", "api", "token"])
+}
+
+pub(crate) fn compile(pattern: &str) -> Regex {
     RegexBuilder::new(pattern)
         .backtrack_limit(BACKTRACK_LIMIT)
         .build()
@@ -32,40 +48,83 @@ fn compile(pattern: &str) -> Regex {
 
 static PATTERNS: LazyLock<Vec<Pattern>> = LazyLock::new(|| {
     let assignment = r#"(?<![A-Za-z0-9])(?:password|passwd|secret(?:[_-](?:access[_-])?key)?|api[_-]?key|token)["']?"#;
-    let plain = |pattern: String| Pattern {
+    let plain = |pattern: String, gate: fn(&str) -> bool| Pattern {
         regex: compile(&pattern),
         requires_digit: false,
+        gate,
     };
     vec![
-        plain(r"-----BEGIN ([A-Z ]*PRIVATE KEY)-----[\s\S]*?(?:-----END \1-----|$)".to_owned()),
-        plain(format!("{WB}(?:AKIA|ASIA)[0-9A-Z]{{16}}{WB}")),
-        plain(format!(
-            "{WB}ghp_[A-Za-z0-9]{{30,}}|{WB}github_pat_[A-Za-z0-9_]{{30,}}|{WB}gh[ousr]_[A-Za-z0-9]{{30,}}"
-        )),
-        plain(format!("{WB}sk-(?:proj-|ant-)?[A-Za-z0-9_-]{{20,}}")),
-        plain(format!("{WB}xox[bpas]-[A-Za-z0-9-]{{10,}}")),
-        plain(format!(
-            r"{WB}eyJ[A-Za-z0-9_-]{{8,}}\.eyJ[A-Za-z0-9_-]{{8,}}\.[A-Za-z0-9_-]{{8,}}"
-        )),
-        plain(format!("{WB}[sr]k_(?:live|test)_[A-Za-z0-9]{{16,}}")),
-        plain(format!("{WB}AIza[0-9A-Za-z_-]{{35}}")),
-        plain(format!("{WB}npm_[A-Za-z0-9]{{36}}")),
-        plain(format!("{WB}glpat-[A-Za-z0-9_-]{{20,}}")),
-        plain(format!("{WB}gsk_[A-Za-z0-9]{{20,}}")),
-        plain(format!("{WB}hf_[A-Za-z0-9]{{20,}}")),
-        plain(format!(
-            r"(?i)(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{{0,31}}://[^{WS}:@/]+:[^{WS}@/${{}}<>]{{3,}}@"
-        )),
-        plain(format!(
-            r#"(?i)(?<=[?&])(?:[A-Za-z0-9_.-]*(?:key|secret|token|password|passwd|signature|credential|authorization)|sig|auth)=[^&{WS}"'<>#]{{2,}}"#
-        )),
+        plain(
+            r"-----BEGIN ([A-Z ]*PRIVATE KEY)-----[\s\S]*?(?:-----END \1-----|$)".to_owned(),
+            |text| text.contains("-----BEGIN "),
+        ),
+        plain(format!("{WB}(?:AKIA|ASIA)[0-9A-Z]{{16}}{WB}"), |text| {
+            has_any(text, &["AKIA", "ASIA"])
+        }),
+        plain(
+            format!(
+                "{WB}ghp_[A-Za-z0-9]{{30,}}|{WB}github_pat_[A-Za-z0-9_]{{30,}}|{WB}gh[ousr]_[A-Za-z0-9]{{30,}}"
+            ),
+            |text| {
+                has_any(
+                    text,
+                    &["ghp_", "github_pat_", "gho_", "ghu_", "ghs_", "ghr_"],
+                )
+            },
+        ),
+        plain(
+            format!("{WB}sk-(?:proj-|ant-)?[A-Za-z0-9_-]{{20,}}"),
+            |text| text.contains("sk-"),
+        ),
+        plain(format!("{WB}xox[bpas]-[A-Za-z0-9-]{{10,}}"), |text| {
+            text.contains("xox")
+        }),
+        plain(
+            format!(r"{WB}eyJ[A-Za-z0-9_-]{{8,}}\.eyJ[A-Za-z0-9_-]{{8,}}\.[A-Za-z0-9_-]{{8,}}"),
+            |text| text.contains("eyJ"),
+        ),
+        plain(
+            format!("{WB}[sr]k_(?:live|test)_[A-Za-z0-9]{{16,}}"),
+            |text| has_any(text, &["k_live_", "k_test_"]),
+        ),
+        plain(format!("{WB}AIza[0-9A-Za-z_-]{{35}}"), |text| {
+            text.contains("AIza")
+        }),
+        plain(format!("{WB}npm_[A-Za-z0-9]{{36}}"), |text| {
+            text.contains("npm_")
+        }),
+        plain(format!("{WB}glpat-[A-Za-z0-9_-]{{20,}}"), |text| {
+            text.contains("glpat-")
+        }),
+        plain(format!("{WB}gsk_[A-Za-z0-9]{{20,}}"), |text| {
+            text.contains("gsk_")
+        }),
+        plain(format!("{WB}hf_[A-Za-z0-9]{{20,}}"), |text| {
+            text.contains("hf_")
+        }),
+        plain(
+            format!(
+                r"(?i)(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{{0,31}}://[^{WS}:@/]+:[^{WS}@/${{}}<>]{{3,}}@"
+            ),
+            |text| text.contains("://"),
+        ),
+        plain(
+            format!(
+                r#"(?i)(?<=[?&])(?:[A-Za-z0-9_.-]*(?:key|secret|token|password|passwd|signature|credential|authorization)|sig|auth)=[^&{WS}"'<>#]{{2,}}"#
+            ),
+            |text| text.contains('=') && text.contains(['?', '&']),
+        ),
         Pattern {
+            gate: has_assignment_word,
             regex: compile(&format!(
                 r#"(?i){assignment}[{WS}]*[:=][{WS}]*['"]?(?=[^{WS}'"(){{}}<>,;$]{{0,255}}[0-9])[^{WS}'"(){{}}<>,;$]{{8,}}"#
             )),
             requires_digit: true,
         },
-        plain(format!(r"{WB}Bearer[{WS}]+[A-Za-z0-9._~+/-]{{20,}}")),
+        plain(
+            format!(r"{WB}Bearer[{WS}]+[A-Za-z0-9._~+/-]{{20,}}"),
+            |text| text.contains("Bearer"),
+        ),
     ]
 });
 
@@ -132,7 +191,9 @@ pub fn redact_secrets(text: &str) -> String {
     let pattern = registered_pattern(&mut registered());
     let mut out = pattern.map_or_else(|| text.to_owned(), |regex| replace(&regex, text));
     for entry in PATTERNS.iter() {
-        if entry.requires_digit && !out.bytes().any(|byte| byte.is_ascii_digit()) {
+        if !(entry.gate)(&out)
+            || entry.requires_digit && !out.bytes().any(|byte| byte.is_ascii_digit())
+        {
             continue;
         }
         out = replace(&entry.regex, &out);

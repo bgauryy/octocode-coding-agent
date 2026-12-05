@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { renderPrompt } from "../../src/core/prompt-template.ts";
+import { renderPrompt, type TemplateValues } from "../../src/core/prompt-template.ts";
 
 /**
  * A notice tells the model whether its arrival changes what the user sees: an FYI says to write nothing unless it changes
@@ -7,16 +7,16 @@ import { renderPrompt } from "../../src/core/prompt-template.ts";
  * model's last read instruction is the expectation.
  */
 
-const SILENT = /\b(no text unless|write no text|no action|act only)\b/i;
+const SILENT = /\b(text unless it changes|write no text|no action|act only)\b/i;
 const DECISION = /tell the user only if a decision is needed\.$/i;
 
-const fyi: Array<[string, Record<string, unknown>]> = [
+const fyi: Array<[string, TemplateValues]> = [
 	["notices/mail/no-reply-needed.md", {}],
 	["notices/monitor/context-usage.md", { used: 1, limit: 2, percent: 50, left: 1, window: 2, compactHint: true }],
 	["notices/compaction/restored-skills.md", {}],
 	["notices/backlog-events.md", { resync: false, events: "B1 closed" }],
 ];
-const decision: Array<[string, Record<string, unknown>]> = [
+const decision: Array<[string, TemplateValues]> = [
 	["notices/monitor/idle-item.md", { ref: "B1" }],
 	["notices/monitor/stalled-item.md", { ref: "B1", agent: "a", minutes: 9 }],
 ];

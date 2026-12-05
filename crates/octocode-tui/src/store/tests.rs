@@ -2340,6 +2340,33 @@ fn a_lost_terminal_or_a_signal_quits_with_its_exit_code() {
     assert_eq!(asked.app.exit_code, 0, "a plain quit exits 0");
 }
 
+#[test]
+fn a_host_that_ended_quits_with_a_one_line_message() {
+    let mut store = Store::new();
+    reduce(
+        &mut store,
+        Action::Disconnected {
+            reason: "the host closed the connection".into(),
+        },
+    );
+    assert!(store.app.quit);
+    // Not 1: the host tells a closed channel from a client crash by this code, and starts no Node UI for it.
+    assert_eq!(store.app.exit_code, 69);
+    assert_eq!(store.app.exit_message.as_deref(), Some("host ended"));
+
+    // A host that closes after the user already quit keeps the plain exit.
+    let mut quit = Store::new();
+    reduce(&mut quit, Action::Quit);
+    reduce(
+        &mut quit,
+        Action::Disconnected {
+            reason: "closed".into(),
+        },
+    );
+    assert_eq!(quit.app.exit_code, 0);
+    assert_eq!(quit.app.exit_message, None);
+}
+
 fn indexing_effects(effects: &[Effect]) -> Vec<std::path::PathBuf> {
     effects
         .iter()

@@ -238,7 +238,7 @@ describe("team tools on a fake Octocode", () => {
 		await run(b.tools.get("coordinate"), { action: "join" }, b.ctx);
 		const send = a.tools.get("sendMessage");
 		const sent = await run(send, { to: b.team.id, message: "please review src/a.ts", replyRequired: false }, a.ctx);
-		expect(text(sent)).toMatch(new RegExp(`^Sent #\\d+ to ${b.team.id}\\.$`));
+		expect(text(sent)).toMatch(new RegExp(`^Sent #\\d+ to ${b.team.id}\\.`));
 		expect(sent.details).toMatchObject({ to: [b.team.id] });
 		await vi.waitFor(() =>
 			expect(b.sent.some((entry) => entry.message.customType === INTERNAL_MESSAGE_TYPE)).toBe(true),

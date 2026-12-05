@@ -11,7 +11,7 @@ import { getAgentDir, getBinDir, providerFallbackDirs } from "../config.ts";
 import { projectModelsPaths } from "../core/model-config/project.ts";
 import { modelsEnvKeyNames } from "../core/models-json-keys.ts";
 import { activeCommandSandbox, rememberLaunch } from "./command-sandbox.ts";
-import { adoptTree, prepareTree, signalTree } from "./process-tree.ts";
+import { adoptTree, prepareTree, reapWithParent, signalTree } from "./process-tree.ts";
 
 export interface ShellConfig {
 	shell: string;
@@ -361,6 +361,8 @@ let registered = false;
  */
 export function trackDetachedChildPid(pid: number, options?: { graceful?: boolean; afterKill?: () => void }): void {
 	trackedDetachedChildPids.add(pid);
+	// A host killed without cleanup runs no exit hook: its one watcher ends the group once the host is gone.
+	reapWithParent(pid);
 	if (options?.graceful) gracefulDetachedChildPids.add(pid);
 	if (options?.afterKill) afterKills.set(pid, options.afterKill);
 	if (!registered) {

@@ -159,22 +159,19 @@ pub(crate) async fn stream_assistant(
                         | "thinking_delta" | "thinking_end" | "toolcall_start" | "toolcall_delta"
                         | "toolcall_end" | "content_update",
                     ) if partial.is_some() => {
-                        // The host reads the streaming message from the delta's own `partial`, sent once.
-                        let update = match event.get("partial") {
-                            Some(message) => {
-                                partial = Some(message.clone());
-                                json!({ "type": "message_update", "assistantMessageEvent": event })
-                            }
-                            None => {
-                                partial = Some(Value::Null);
-                                json!({
-                                    "type": "message_update",
-                                    "assistantMessageEvent": event,
-                                    "message": Value::Null,
-                                })
-                            }
-                        };
-                        ctx.events.emit(update).await?;
+                        // The host reads the streaming message from the delta's own `partial`, sent once. A delta
+                        // the host sent without one takes the message the host kept for it, and is applied to the
+                        // partial kept here, so a cut stream ends with everything that streamed.
+                        match (event.get("partial"), partial.as_mut()) {
+                            (Some(message), _) => partial = Some(message.clone()),
+                            (None, Some(kept)) => apply_delta(kept, event),
+                            (None, None) => {}
+                        }
+                        ctx.events
+                            .emit(
+                                json!({ "type": "message_update", "assistantMessageEvent": event }),
+                            )
+                            .await?;
                     }
                     _ => {}
                 }
@@ -194,6 +191,48 @@ pub(crate) async fn stream_assistant(
                 }
                 return Err(RunFailure(err.message));
             }
+        }
+    }
+}
+
+/// The block field a delta extends, and the block a delta opens when its start came without the message.
+fn delta_target(kind: &str) -> Option<(&'static str, &'static str)> {
+    match kind {
+        "text_delta" => Some(("text", "text")),
+        "thinking_delta" => Some(("thinking", "thinking")),
+        // Arguments parse only once whole: the streamed JSON is kept as the provider keeps it.
+        "toolcall_delta" => Some(("toolCall", "partialJson")),
+        _ => None,
+    }
+}
+
+/// Append a delta sent without its `partial` to the kept message's block at `contentIndex`, opening the block when the
+/// message does not have it yet.
+fn apply_delta(message: &mut Value, event: &Value) {
+    let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
+    let (Some((block_type, field)), Some(delta), Some(index)) = (
+        delta_target(kind),
+        event.get("delta").and_then(Value::as_str),
+        event
+            .get("contentIndex")
+            .and_then(Value::as_u64)
+            .and_then(|raw| usize::try_from(raw).ok()),
+    ) else {
+        return;
+    };
+    let Some(content) = message.get_mut("content").and_then(Value::as_array_mut) else {
+        return;
+    };
+    if index == content.len() {
+        content.push(json!({ "type": block_type, field: "" }));
+    }
+    let Some(block) = content.get_mut(index).and_then(Value::as_object_mut) else {
+        return;
+    };
+    match block.get_mut(field) {
+        Some(Value::String(text)) => text.push_str(delta),
+        _ => {
+            block.insert(field.to_owned(), Value::String(delta.to_owned()));
         }
     }
 }

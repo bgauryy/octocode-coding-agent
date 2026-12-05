@@ -930,6 +930,9 @@ pub async fn run(args: Args) -> Result<i32> {
         let _ = crate::terminal::output::write_essential(&bytes);
     }
     drop(guard);
+    if let Some(message) = &client.store.app.exit_message {
+        eprintln!("octocode: {message}");
+    }
     // WIRE.md 3.9: the transcript goes to the main screen after the alternate screen is left; regular mode already
     // wrote it there.
     if inline.is_none() && client.store.session.meta.settings.fullscreen_exit_output == "transcript"

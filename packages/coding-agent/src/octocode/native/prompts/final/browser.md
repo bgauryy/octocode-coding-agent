@@ -189,6 +189,6 @@ Schema: `{"type":"object","required":["action","reason"],"properties":{"reason":
 Queue questions or evidence to parent or teammates; runner mail waits. Also accepted: attach, forward, callback; a rejected call returns their schema.
 ```
 
-Schema: `{"type":"object","properties":{"reason":{"type":"string"},"to":{"type":"array","items":{"type":"string"},"description":"Agent id, role, \"parent\" (relays beyond) or \"all\", one or several; omit with replyTo"},"message":{"type":"string"},"replyRequired":{"type":"boolean","description":"true: wake recipients for an answer; else FYI"},"delivery":{"type":"string","enum":["next","wake"],"description":"wake (default for parent, child): wake an idle agent; next (default for peers): read at its next step. Not wake with to: all"},"replyTo":{"type":"integer","description":"Message # answered; closes its ask"}},"required":["reason"]}`
+Schema: `{"type":"object","properties":{"reason":{"type":"string"},"to":{"type":"array","items":{"type":"string"},"description":"Agent id, role, \"parent\" (relays beyond) or \"all\", one or several; omit with replyTo"},"message":{"type":"string"},"replyRequired":{"type":"boolean","description":"true: wake recipients for an answer; else FYI"},"delivery":{"type":"string","enum":["next","wake"],"description":"wake (default for parent, child): wake an idle agent; else next: read at its next step"},"replyTo":{"type":"integer","description":"Message # answered; closes its ask"}},"required":["reason"]}`
 
 ### {{MCP_TOOLS}}

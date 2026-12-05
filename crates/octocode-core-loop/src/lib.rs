@@ -12,11 +12,13 @@
 
 pub mod cache_ledger;
 pub mod change_notice;
+pub mod dir_watch;
 pub mod host_ports;
 mod host_turns;
 pub mod pool;
 pub mod queues;
 pub mod session_loop;
+pub mod watch_filter;
 
 #[cfg(test)]
 mod host_batch_tests;

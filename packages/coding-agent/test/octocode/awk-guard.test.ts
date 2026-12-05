@@ -13,7 +13,6 @@ import { Permission } from "../../src/octocode/permission/ask.ts";
 import { permissionGate } from "../../src/octocode/permission/gate.ts";
 import { isolatedTreeRefusal } from "../../src/octocode/permission/isolated-tree.ts";
 import { readOnlyRoleRefusal } from "../../src/octocode/permission/read-only-role.ts";
-import { awkEffect } from "../../src/octocode/permission/shell/awk-program.ts";
 import { shellMutation, shellParserReady } from "../../src/octocode/permission/shell/mutation.ts";
 import { fakeCtx, fakeHost } from "./fake-host.ts";
 import { tmp } from "./helpers.ts";
@@ -55,40 +54,8 @@ describe("every awk the guard knows reads its program", () => {
 		expect(refusal(command)).toBeUndefined();
 	});
 
-	it("reads `busybox awk -i inplace` as busybox's awk, not as busybox", () => {
-		expect(awkEffect("busybox", ["awk", "-i", "inplace", "{ print }", "src/a.ts"])).toMatchObject({
-			inPlace: { files: ["src/a.ts"] },
-		});
-		expect(awkEffect("busybox", ["sed", "-i", "s/a/b/", "src/a.ts"])).toBeUndefined();
-	});
-
-	it("reads an abbreviated `--incl=inplace` as gawk's in-place edit, not as a library", () => {
-		expect(awkEffect("gawk", ["--incl=inplace", "{ print }", "src/a.ts"])).toMatchObject({
-			inPlace: { files: ["src/a.ts"] },
-		});
-		expect(awkEffect("gawk", ["--incl", "inplace", "{ print }", "src/a.ts"])).toMatchObject({
-			inPlace: { files: ["src/a.ts"] },
-		});
-	});
-
-	// Workspace reservations and receipts read the in-place operands whatever other options come with them: an option
-	// outside the allowlist keeps the strict reason but must not hide what `-i inplace` rewrites.
-	it.each([
-		[["-b", "-i", "inplace", "{ print }", "src/a.ts"]],
-		[["-i", "inplace", "-b", "{ print }", "src/a.ts"]],
-		[["--posix", "--include=inplace", "{ print }", "src/a.ts"]],
-		[["-i", "inplace", "-W", "posix", "{ print }", "src/a.ts"]],
-	])("keeps the in-place targets of gawk %j next to an option outside the allowlist", (words) => {
-		const effect = awkEffect("gawk", words);
-		expect(effect?.inPlace?.files).toEqual(["src/a.ts"]);
-		expect(effect?.because).toMatch(/outside the options the guard reads/);
-	});
-
-	it("reads every operand as an in-place target when the program comes from a file", () => {
-		const effect = awkEffect("gawk", ["-f", "p.awk", "-i", "inplace", "src/a.ts", "src/b.ts"]);
-		expect(effect?.inPlace?.files).toEqual(["src/a.ts", "src/b.ts"]);
-		expect(effect?.because).toBeDefined();
-	});
+	// The `awkEffect` unit cases (busybox awk, `--incl`, options outside the allowlist, `-f` programs) are Rust tests in
+	// `crates/octocode-core-policy/src/shell/awk.rs`.
 });
 
 describe("an awk program the guard cannot read is uncertain", () => {

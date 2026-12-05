@@ -48,7 +48,7 @@ const SYSTEM_DIRS: &[&str] = &[
 const REMOVERS: &[&str] = &["rm", "rmdir", "unlink", "shred"];
 
 /// `target` with a leading `~`, `$HOME` or `${HOME}` replaced by `home`.
-fn expand_home(target: &str, home: &str) -> String {
+pub(crate) fn expand_home(target: &str, home: &str) -> String {
     if is(&HOME_PREFIX, target) {
         let cut = target.find('/').unwrap_or(target.len());
         return format!("{home}{}", &target[cut..]);
@@ -150,10 +150,10 @@ fn operands_of(tokens: &[String]) -> Vec<String> {
         .collect()
 }
 
-fn removes_protected(tokens: &[String], place: &Place) -> bool {
+fn removes_protected(tokens: &[String], place: &Place) -> Option<String> {
     let name = base(tokens.first().map_or("", String::as_str));
     if !REMOVERS.contains(&name) {
-        return false;
+        return None;
     }
     let flags: Vec<&String> = tokens
         .iter()
@@ -165,7 +165,15 @@ fn removes_protected(tokens: &[String], place: &Place) -> bool {
             .iter()
             .any(|flag| flag.as_str() == "--no-preserve-root")
     {
-        return true;
+        let named: Vec<String> = operands_of(tokens)
+            .iter()
+            .map(|target| unhide(target))
+            .collect();
+        let named = named.join(" ");
+        return Some(format!(
+            "recursive removal of {}",
+            if named.is_empty() { "/" } else { &named }
+        ));
     }
     let recursive = name == "rm"
         && flags
@@ -178,13 +186,18 @@ fn removes_protected(tokens: &[String], place: &Place) -> bool {
         if recursive
             && (holds_home(&at, &place.home) || holds_workspace(&at, place.workspace.as_deref()))
         {
-            return true;
+            let spelled = unhide(&target);
+            return Some(if at == spelled {
+                format!("recursive removal of {spelled}")
+            } else {
+                format!("recursive removal of {spelled} ({at})")
+            });
         }
-        if system_dir(&at, &place.home).is_some() {
-            return true;
+        if let Some(system) = system_dir(&at, &place.home) {
+            return Some(format!("removal under {system}"));
         }
     }
-    false
+    None
 }
 
 /// `/^-[a-z]*r/i`: a single-dash cluster of letters that reaches an `r` before any non-letter.
@@ -203,10 +216,10 @@ fn is_short_cluster_with_r(flag: &str) -> bool {
     false
 }
 
-fn changes_tree(tokens: &[String], place: &Place) -> bool {
+fn changes_tree(tokens: &[String], place: &Place) -> Option<String> {
     let name = base(tokens.first().map_or("", String::as_str));
     if !matches!(name, "chmod" | "chown" | "chgrp") {
-        return false;
+        return None;
     }
     let recursive = tokens.iter().skip(1).any(|token| {
         token == "--recursive"
@@ -221,10 +234,13 @@ fn changes_tree(tokens: &[String], place: &Place) -> bool {
                 }
             })
     });
-    recursive
-        && operands_of(tokens)
-            .iter()
-            .any(|operand| protected_place(operand, place))
+    if !recursive {
+        return None;
+    }
+    operands_of(tokens)
+        .iter()
+        .find(|operand| protected_place(operand, place))
+        .map(|target| format!("`{name} -R` on {}", unhide(target)))
 }
 
 fn find_deletes_root(tokens: &[String], place: &Place) -> bool {
@@ -250,15 +266,15 @@ fn find_deletes_root(tokens: &[String], place: &Place) -> bool {
     deletes && rest[..end].iter().any(|root| protected_place(root, place))
 }
 
-fn git_discards(tokens: &[String]) -> bool {
+fn git_discards(tokens: &[String]) -> Option<String> {
     if base(tokens.first().map_or("", String::as_str)) != "git" {
-        return false;
+        return None;
     }
     let all: Vec<String> = tokens.iter().skip(1).map(|token| unhide(token)).collect();
     let as_words: Vec<Word> = all.iter().cloned().map(Some).collect();
     let end = git_options_end(&as_words);
     let Some(sub) = all.get(end) else {
-        return false;
+        return None;
     };
     let rest = &all[end + 1..];
     let everything = rest
@@ -266,7 +282,7 @@ fn git_discards(tokens: &[String]) -> bool {
         .any(|word| matches!(word.as_str(), "." | "./" | ":/"));
     let has = |wanted: &str| rest.iter().any(|word| word == wanted);
     if sub == "reset" && has("--hard") {
-        return true;
+        return Some("`git reset --hard`".to_owned());
     }
     let dry = rest.iter().any(|word| {
         word == "--dry-run"
@@ -281,20 +297,21 @@ fn git_discards(tokens: &[String]) -> bool {
                 .is_some_and(|letters| cluster_reaches(letters, 'f'))
     };
     if sub == "clean" && !dry && rest.iter().any(force) {
-        return true;
+        return Some("`git clean -f`".to_owned());
     }
     let only_index = has("--staged") && !has("--worktree");
     if (sub == "checkout" || (sub == "restore" && !only_index)) && everything {
-        return true;
+        return Some(format!("`git {sub} .`"));
     }
-    sub == "push"
+    (sub == "push"
         && rest.iter().any(|word| {
             force(word)
                 || word.starts_with('+')
                 || ["--force-with-lease", "--force-if-includes"]
                     .iter()
                     .any(|long| word == long || word.starts_with(&format!("{long}=")))
-        })
+        }))
+    .then(|| "`git push --force`".to_owned())
 }
 
 /// `/^-[a-zA-Z]*X/`: a run of letters (after the dash) that includes `X` before the first non-letter.
@@ -336,13 +353,13 @@ fn written_words(tokens: &[String]) -> Vec<String> {
     found
 }
 
-fn writes_device(tokens: &[String]) -> bool {
+fn writes_device(tokens: &[String]) -> Option<String> {
     written_words(tokens)
-        .iter()
-        .any(|target| is(&BLOCK_DEVICE, target))
+        .into_iter()
+        .find(|target| is(&BLOCK_DEVICE, target))
 }
 
-fn writes_ssh_keys(tokens: &[String], place: &Place) -> bool {
+fn writes_ssh_keys(tokens: &[String], place: &Place) -> Option<String> {
     let name = base(tokens.first().map_or("", String::as_str));
     let words: Vec<String> = tokens.iter().map(|token| unhide(token)).collect();
     let operands = operands_of(&words);
@@ -367,8 +384,8 @@ fn writes_ssh_keys(tokens: &[String], place: &Place) -> bool {
     }
     let ssh = format!("{}/.ssh", place.home);
     changed
-        .iter()
-        .any(|target| locate(target, place).is_some_and(|at| is_under(&at, &ssh)))
+        .into_iter()
+        .find(|target| locate(target, place).is_some_and(|at| is_under(&at, &ssh)))
 }
 
 fn emitted(tokens: &[String], bodies: &[String]) -> Vec<String> {
@@ -408,12 +425,12 @@ fn after_cd(tokens: &[String], place: &Place) -> Option<String> {
     }
 }
 
-/// Whether `command` is destructive, run in `start`.
-pub(crate) fn destructive_in(command: &str, start: &Place) -> bool {
+/// Why `command` is destructive, run in `start`; `None` when it is not.
+pub(crate) fn destructive_in(command: &str, start: &Place) -> Option<String> {
     let mut bodies: Vec<String> = Vec::new();
     let masked = mask(command, &mut bodies);
     if is(&FORK_BOMB, &masked) {
-        return true;
+        return Some("a fork bomb".to_owned());
     }
     let parts = split_separators(&masked);
     let mut place = start.clone();
@@ -431,21 +448,40 @@ pub(crate) fn destructive_in(command: &str, start: &Place) -> bool {
             .map(|text| unhide(text))
             .collect();
         let name = base(tokens.first().map_or("", String::as_str)).to_owned();
-        if removes_protected(&tokens, &place)
-            || find_deletes_root(&tokens, &place)
-            || changes_tree(&tokens, &place)
-            || is(&SYSTEM, &name)
-            || (name == "diskutil" && is(&DISKUTIL_ERASE, tokens.get(1).map_or("", String::as_str)))
-            || (name == "dd"
-                && tokens.iter().skip(1).any(|token| {
-                    let text = unhide(token);
-                    text.to_lowercase().starts_with("of=/dev/") && !is(&DD_DEVICE_HARMLESS, &text)
-                }))
-            || writes_device(&tokens)
-        {
-            return true;
+        if let Some(removed) = removes_protected(&tokens, &place) {
+            return Some(removed);
         }
-        if git_discards(&tokens) {
+        if find_deletes_root(&tokens, &place) {
+            return Some(format!(
+                "`find` deleting everything under {}",
+                unhide(tokens.get(1).map_or("/", String::as_str))
+            ));
+        }
+        if let Some(changed) = changes_tree(&tokens, &place) {
+            return Some(changed);
+        }
+        if is(&SYSTEM, &name) {
+            return Some(format!("`{name}`"));
+        }
+        if name == "diskutil" && is(&DISKUTIL_ERASE, tokens.get(1).map_or("", String::as_str)) {
+            return Some(format!(
+                "`diskutil {}`",
+                tokens.get(1).map_or("", String::as_str)
+            ));
+        }
+        if name == "dd"
+            && tokens.iter().skip(1).any(|token| {
+                let text = unhide(token);
+                text.to_lowercase().starts_with("of=/dev/") && !is(&DD_DEVICE_HARMLESS, &text)
+            })
+        {
+            return Some("dd writing to a device".to_owned());
+        }
+        if let Some(device) = writes_device(&tokens) {
+            return Some(format!("a write to {device}"));
+        }
+        if let Some(discards) = git_discards(&tokens) {
+            // An isolated child undoing a failed attempt in its own worktree: refused headless, it could never start over.
             let own_here = place
                 .own
                 .as_deref()
@@ -453,11 +489,11 @@ pub(crate) fn destructive_in(command: &str, start: &Place) -> bool {
                 .is_some_and(|(own, cwd)| crate::paths::is_within(Path::new(cwd), Path::new(own)))
                 && !tokens.iter().any(|token| token == "-C");
             if !own_here {
-                return true;
+                return Some(discards);
             }
         }
-        if writes_ssh_keys(&tokens, &place) {
-            return true;
+        if let Some(key) = writes_ssh_keys(&tokens, &place) {
+            return Some(format!("a write to {}", unhide(&key)));
         }
         if name == "cd" || name == "pushd" {
             place = Place {
@@ -466,13 +502,13 @@ pub(crate) fn destructive_in(command: &str, start: &Place) -> bool {
             };
         }
         for script in nested_scripts(&name, &tokens, &bodies, &from_pipe) {
-            if destructive_in(&script, &place) {
-                return true;
+            if let Some(danger) = destructive_in(&script, &place) {
+                return Some(danger);
             }
         }
         at += 2;
     }
-    false
+    None
 }
 
 static DD_DEVICE_HARMLESS: LazyLock<Option<Regex>> =
@@ -481,7 +517,17 @@ static DD_DEVICE_HARMLESS: LazyLock<Option<Regex>> =
 /// Whether `command` run in `cwd` is destructive: the nearest checkout (a `.git` entry on the way up) is the workspace
 /// whose root a recursive removal may not reach.
 pub(crate) fn catastrophic(command: &str, cwd: &str, home: &str, own: Option<&str>) -> bool {
-    let root = marker_dir(cwd);
+    catastrophic_reason(command, Some(cwd), home, own).is_some()
+}
+
+/// Why `command` run in `cwd` is destructive (`catastrophicCommand`); without a `cwd` no workspace or folder is known.
+pub(crate) fn catastrophic_reason(
+    command: &str,
+    cwd: Option<&str>,
+    home: &str,
+    own: Option<&str>,
+) -> Option<String> {
+    let root = cwd.and_then(marker_dir);
     let place = Place {
         home: home.to_owned(),
         workspace: root.map(|root| {
@@ -489,8 +535,8 @@ pub(crate) fn catastrophic(command: &str, cwd: &str, home: &str, own: Option<&st
                 .to_string_lossy()
                 .into_owned()
         }),
-        cwd: Some(cwd.to_owned()),
-        own: own.map(str::to_owned),
+        cwd: cwd.map(str::to_owned),
+        own: own.filter(|_| cwd.is_some()).map(str::to_owned),
     };
     destructive_in(command, &place)
 }
