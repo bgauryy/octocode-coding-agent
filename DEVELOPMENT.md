@@ -26,7 +26,7 @@ Octocode is a fork of [Pi](https://github.com/earendil-works/pi): Pi's agent loo
 - An MCP tool that refuses twice or disconnects: restart it with `mcp`, then fall back to bash and say so.
 - Shipped docs (`packages/coding-agent/docs/`, `docs/`) are for users: Mermaid for flows, tables for options, no repository paths or dated counts; verify commands and links. After browser source changes, run `yarn run generate:workspace` and the webview and contracts tests.
 - Change the generator, never its output (`yarn workspace @octocodeai/octocode-agent run <script>`): `generate:schemas`, `generate:references`, `generate:casefold`, `generate:vendor` (after bumping `marked` or `highlight.js-browser`), `yarn run install-lock:coding-agent`.
-- `generate:prompts` (every build runs it) writes each agent's prompt to `.octocode/agent/tmp/agent-prompts/`: read it after changing a prompt, tool description, MCP preset or the sibling `octocode-mcp`. Octocode ships no overrides: an external MCP server's descriptions, schemas and instructions are never rewritten.
+- `generate:prompts` (every build runs it) writes each agent's prompt to `.octocode/agent/tmp/agent-prompts/`: read it after changing a prompt, tool description, MCP preset or the sibling `@octocodeai/octocode-mcp`. Octocode ships no overrides: an external MCP server's descriptions, schemas and instructions are never rewritten.
 - Research with the session's Octocode MCP server. Fix the cause of each tool error, retry or wrong turn you hit in its owner, or file a backlog item with the trigger and evidence. A child puts the trigger and evidence in its report (Noticed) for its coordinator to file.
 
 ## Run from source
@@ -45,7 +45,7 @@ Inside the app: `/providers` connects an account, `/model` picks a model, `/help
 
 | Command                      | Does                                                                                                  |
 | ---------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `yarn start research --help` | The research CLI (`octocode-mcp`; also `octocode-cli` in agent shells, where `octocode` is the agent) |
+| `yarn start research --help` | The research CLI (`@octocodeai/octocode-mcp`; also `octocode-cli` in agent shells, where `octocode` is the agent) |
 | `yarn start native --help`   | The native helper CLI                                                                                 |
 | `yarn run build:offline`     | Builds every workspace after hydration; run `node packages/coding-agent/dist/bundle/cli.js`           |
 | `yarn run build`             | Refreshes model data, then builds                                                                     |
@@ -199,7 +199,7 @@ flowchart TD
   CLI["octocode: cli.ts, main/<br/>arguments, folder trust, settings"] -->|"--mode acp"| BROKER["acp broker<br/>an RPC worker per session"]
   CLI --> RT["Runtime (core/)<br/>session manager, models, resource loader"]
   RT -->|"registers built-in features:<br/>octocode/, mcp, llama.cpp"| FEAT["Tools, commands, event handlers"]
-  RT --> INT["Interactive: modes/interactive on tui"]
+  RT --> INT["Interactive: modes/rust-tui, the Rust terminal client"]
   RT --> PRINT["Print: text or JSON Lines"]
   RT --> RPC["RPC: stdin and stdout"]
   BROKER --> RPC

@@ -6,7 +6,7 @@ import assert from "node:assert";
 import { describe, it } from "node:test";
 import { setKittyProtocolActive } from "../src/keys/state.ts";
 import { matchesKey } from "../src/keys/match.ts";
-import { Key } from "../src/keys/key-id.ts";
+import { Key } from "@octocodeai/octocode-common/terminal-types";
 import { decodeKittyPrintable, decodePrintableKey, parseKey } from "../src/keys/parse.ts";
 
 function withEnv(name: string, value: string | undefined, fn: () => void): void {

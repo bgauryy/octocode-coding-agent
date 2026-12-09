@@ -233,14 +233,21 @@ export function markDelivered(db: DatabaseSync, recipient: string, messageIds: n
 /**
  * Closes the open `replyRequired` questions `sender` asked (deliveries read or not; relay requests stay for the parent to
  * settle), unless `sender` is a subagent whose parent still has a row: that parent may resume it with the answer.
+ * `final`: the sender can no longer be resumed (its follow-up window closed), so they close either way.
  * Run before the sender's row is removed.
  */
-export function closeAsksOf(db: DatabaseSync, sender: string, now: number): void {
+export function closeAsksOf(db: DatabaseSync, sender: string, now: number, final = false): void {
 	db.prepare(
 		`UPDATE deliveries SET completed_at = ? WHERE completed_at IS NULL AND dead_at IS NULL AND relay_to IS NULL
        AND message IN (SELECT id FROM messages WHERE sender = ? AND reply_required = 1)
-       AND NOT EXISTS (SELECT 1 FROM agents a JOIN agents p ON p.id = a.parent_id WHERE a.id = ?)`,
-	).run(now, sender, sender);
+       AND (? = 1 OR NOT EXISTS (SELECT 1 FROM agents a JOIN agents p ON p.id = a.parent_id WHERE a.id = ?))`,
+	).run(now, sender, final ? 1 : 0, sender);
+}
+
+/** The wake flag stored on relay request `message` for `parent`: what its sender asked for. */
+export function relayWake(db: DatabaseSync, message: number, parent: string): number {
+	const row = db.prepare("SELECT wake FROM deliveries WHERE message = ? AND recipient = ?").get(message, parent);
+	return Number((row as Row | undefined)?.wake ?? 0);
 }
 
 /**

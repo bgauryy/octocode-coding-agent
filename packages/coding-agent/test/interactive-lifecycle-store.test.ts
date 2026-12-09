@@ -3,8 +3,8 @@ import {
 	selectInitialized,
 	selectShutdownRequested,
 	selectShuttingDown,
-} from "../src/modes/interactive/state/lifecycle-slice.ts";
-import { createUiStore } from "../src/modes/interactive/state/store.ts";
+} from "../src/modes/rust-tui/host/state/lifecycle-slice.ts";
+import { createUiStore } from "../src/modes/rust-tui/host/state/store.ts";
 
 describe("lifecycle slice", () => {
 	it("lets only the first caller run the shutdown", () => {

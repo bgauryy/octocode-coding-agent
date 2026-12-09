@@ -1,6 +1,8 @@
 import os from "node:os";
 import { envInt } from "@octocodeai/octocode-common/env";
+import { machineShellConcurrency, maxShellConcurrency } from "../../core/rust-core/shared-runtime.ts";
 
+export { machineShellConcurrency, maxShellConcurrency };
 export const MAX_SUBAGENTS_ENV = "OCTOCODE_MAX_SUBAGENTS";
 export const MAX_POOL_SUBAGENTS_ENV = "OCTOCODE_MAX_POOL_SUBAGENTS";
 const SUBAGENT_LINGER_ENV = "OCTOCODE_SUBAGENT_LINGER_SECONDS";

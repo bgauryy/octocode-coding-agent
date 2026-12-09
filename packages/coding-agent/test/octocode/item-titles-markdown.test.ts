@@ -1,7 +1,7 @@
 import type { AssistantMessage } from "@octocodeai/octocode-ai";
 import { afterEach, describe, expect, it } from "vitest";
-import { AssistantMessageComponent } from "../../src/modes/interactive/components/assistant-message.ts";
-import { getMarkdownTransformers } from "../../src/modes/interactive/interactive-mode/display.ts";
+import { AssistantMessageComponent } from "../../src/modes/rust-tui/host/components/assistant-message.ts";
+import { getMarkdownTransformers } from "../../src/modes/rust-tui/host/display.ts";
 import { setItemTitles, withItemTitlesInMarkdown } from "../../src/octocode/render/item-titles.ts";
 import { initTheme } from "../../src/theme/theme.ts";
 import { stripAnsi } from "../../src/utils/ansi.ts";

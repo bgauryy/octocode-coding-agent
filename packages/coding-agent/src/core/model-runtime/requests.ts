@@ -253,6 +253,7 @@ export function streamChatModel<TApi extends Api>(
 			});
 		},
 		requestObserver(cooldown.observer, throughput.observer, rate.observer),
+		options?.signal,
 	);
 }
 
@@ -266,22 +267,26 @@ export function streamSimpleChatModel(
 	if (isVirtualModel(model)) {
 		// Requests outside the agent loop are routed here. Callers sized them before routing, so
 		// cap the output budget to the routed model.
-		return lazyStream(model, async () => {
-			const route = await host.resolveModel(model, transcript.messages, {
-				reason: "direct",
-				thinkingLevel: options?.reasoning ?? "off",
-				signal: options?.signal,
-			});
-			const { maxTokens: limit } = route.model;
-			const maxTokens = options?.maxTokens && limit > 0 ? Math.min(options.maxTokens, limit) : options?.maxTokens;
-			const reasoning = route.thinkingLevel === "off" ? undefined : route.thinkingLevel;
-			// Caller credentials were resolved for the virtual model's provider. Another provider
-			// resolves its own, so they are not sent to the wrong vendor. The cache policy, and any
-			// `resolveCache`, is resolved for the routed model.
-			const { apiKey, headers, env, ...rest } = options ?? {};
-			const auth = route.model.provider === model.provider ? { apiKey, headers, env } : {};
-			return host.streamSimple(route.model, context, { ...rest, ...auth, maxTokens, reasoning });
-		});
+		return lazyStream(
+			model,
+			async () => {
+				const route = await host.resolveModel(model, transcript.messages, {
+					reason: "direct",
+					thinkingLevel: options?.reasoning ?? "off",
+					signal: options?.signal,
+				});
+				const { maxTokens: limit } = route.model;
+				const maxTokens = options?.maxTokens && limit > 0 ? Math.min(options.maxTokens, limit) : options?.maxTokens;
+				const reasoning = route.thinkingLevel === "off" ? undefined : route.thinkingLevel;
+				// Caller credentials were resolved for the virtual model's provider; another provider resolves its
+				// own, so they never reach the wrong vendor. The cache policy and `resolveCache` are the routed model's.
+				const { apiKey, headers, env, ...rest } = options ?? {};
+				const auth = route.model.provider === model.provider ? { apiKey, headers, env } : {};
+				return host.streamSimple(route.model, context, { ...rest, ...auth, maxTokens, reasoning });
+			},
+			undefined,
+			options?.signal,
+		);
 	}
 	// A physical request waits out its provider's cool-down once its auth resolved, so a missing credential still fails at
 	// once; a virtual one waits in the request it routes to.
@@ -323,6 +328,7 @@ export function streamSimpleChatModel(
 			});
 		},
 		requestObserver(cooldown.observer, throughput.observer, rate.observer),
+		options?.signal,
 	);
 }
 

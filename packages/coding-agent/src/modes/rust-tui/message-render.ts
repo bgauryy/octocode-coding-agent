@@ -41,7 +41,7 @@ function draw(message: ApplicationMessage, find: FindRenderer, width: number): s
 		const rows = component?.render(width).slice(0, MAX_ROWS).map(trimEnd);
 		return rows && rows.some((row) => row.trim() !== "") ? rows : undefined;
 	} catch {
-		// The default drawing stands in for a renderer that fails, as in the Node UI.
+		// The default drawing stands in for a renderer that fails.
 		return undefined;
 	}
 }
@@ -79,7 +79,7 @@ function withOrigin(message: ApplicationMessage): ApplicationMessage {
 }
 
 function renderMessage(message: ApplicationMessage, find: FindRenderer, width: number): ApplicationMessage {
-	// Renderers get the model's text, as in the Node UI; the client gets the display form.
+	// Renderers get the model's text; the client gets the display form.
 	const rendered = draw(message, find, width);
 	return withOrigin(rendered ? { ...message, rendered } : message);
 }

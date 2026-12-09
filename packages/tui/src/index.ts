@@ -148,7 +148,7 @@ export {
 } from "./keybindings.ts";
 // Keyboard input handling
 export { matchesKey } from "./keys/match.ts";
-export { Key, type KeyId } from "./keys/key-id.ts";
+export { Key, type KeyId } from "@octocodeai/octocode-common/terminal-types";
 export { isKittyProtocolActive, setKittyProtocolActive } from "./keys/state.ts";
 export { isKeyRelease, isKeyRepeat, type KeyEventType } from "./keys/sequences.ts";
 export { decodeKittyPrintable, parseKey } from "./keys/parse.ts";

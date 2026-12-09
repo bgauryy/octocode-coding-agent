@@ -81,6 +81,7 @@ export function discardEarlySummary(sessionManager: object, reason: string, note
 	const entry = early.get(sessionManager);
 	if (!entry) return;
 	early.delete(sessionManager);
+	entry.cancel();
 	discarded(entry, reason, note);
 }
 
@@ -219,6 +220,7 @@ export async function takeEarlySummary(
 		return undefined;
 	}
 	if (entry.plan !== planOf(model, preparation, thinking, forcedSystemPrompt)) {
+		entry.cancel();
 		discarded(entry, "it was written for another plan (cut point, messages, model or instructions differ)", note);
 		return undefined;
 	}
@@ -276,7 +278,7 @@ export async function earlySummaryFor(
 ): Promise<{ result: CompactionResult; early: { requestedAt: string; waitedMs: number } } | undefined> {
 	const note = (text: string) => recordCompactionNote(api, "early-summary", text);
 	const items = event.requestedBy === "item" && !!event.customInstructions?.trim();
-	const agent = event.reason === "manual" && (event.requestedBy === "agent" || items);
+	const agent = event.reason === "manual" && (event.requestedBy === "agent" || event.requestedBy === "item");
 	const eligible =
 		!options.paidAlready &&
 		!options.downshift &&

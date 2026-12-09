@@ -1168,7 +1168,7 @@ fn a_startup_notice_after_the_snapshot_is_not_drawn_twice() {
     assert_eq!(visible_texts(&store), vec![text]);
 }
 
-/// `/new` kept the old session's notices on screen; the Node UI clears its chat when the session is replaced.
+/// `/new` kept the old session's notices on screen; the chat is cleared when the session is replaced.
 #[test]
 fn a_new_session_drops_the_old_sessions_notices() {
     let meta = |session: &str| {
@@ -1883,7 +1883,7 @@ fn copying_the_last_reply_says_how_much_was_copied() {
             .any(|flash| flash.text == "Copied 2 lines · 17 chars")
     );
 
-    // Nothing to copy warns as the Node terminal does.
+    // Nothing to copy warns.
     let (mut empty, _) = store_with(vec![snapshot(json!([]), json!([]))]);
     let id = empty.requests.issue(Purpose::Submit {
         label: "/copy".to_string(),
@@ -2127,6 +2127,27 @@ fn the_host_opens_the_model_picker_with_a_search() {
     assert_eq!(store.overlay.data.model_query.as_deref(), Some("acme/"));
 }
 
+/// The host hands a terminal program (a terminal editor) to the client, which runs it in the foreground.
+#[test]
+fn the_host_runs_a_terminal_editor_in_the_foreground() {
+    let (mut store, _) = store_with(vec![snapshot(json!([]), json!([]))]);
+    let effects = reduce(
+        &mut store,
+        ui_request(json!({
+            "id": "f1", "method": "run_foreground", "command": "nvim", "args": ["-d", "a", "b"]
+        })),
+    );
+    assert!(
+        effects.iter().any(|effect| matches!(effect,
+        Effect::RunForeground { command, args } if command == "nvim" && args == &["-d", "a", "b"]))
+    );
+    let none = reduce(
+        &mut store,
+        ui_request(json!({ "id": "f2", "method": "run_foreground", "command": "", "args": [] })),
+    );
+    assert!(none.is_empty());
+}
+
 /// The colours the terminal's probes read go to the host in `hello` and again with each `terminal.appearance`, so the
 /// host's system theme is built from them.
 #[test]
@@ -2327,12 +2348,12 @@ fn a_lost_terminal_or_a_signal_quits_with_its_exit_code() {
     assert_eq!(store.app.exit_code, 143);
     // The terminal going away after a signal is the code the loop reports (the later event wins).
     assert!(reduce(&mut store, Action::TerminalGone).is_empty());
-    assert_eq!(store.app.exit_code, 1);
+    assert_eq!(store.app.exit_code, 129);
 
     let mut lost = Store::new();
     reduce(&mut lost, Action::TerminalGone);
     assert!(lost.app.quit);
-    assert_eq!(lost.app.exit_code, 1);
+    assert_eq!(lost.app.exit_code, 129);
 
     let mut asked = Store::new();
     reduce(&mut asked, Action::Quit);
@@ -2350,7 +2371,7 @@ fn a_host_that_ended_quits_with_a_one_line_message() {
         },
     );
     assert!(store.app.quit);
-    // Not 1: the host tells a closed channel from a client crash by this code, and starts no Node UI for it.
+    // Not 1: the host tells a closed channel from a client crash by this code, and starts nothing after it.
     assert_eq!(store.app.exit_code, 69);
     assert_eq!(store.app.exit_message.as_deref(), Some("host ended"));
 
@@ -3141,4 +3162,25 @@ fn the_hosts_open_completion_list_closes_with_its_session() {
     assert!(store.extension.list.is_some());
     reduce(&mut store, running_snapshot("s2"));
     assert!(store.extension.list.is_none());
+}
+
+/// Cells laid out under the old terminal colours are laid out again when the terminal answers with others.
+#[test]
+fn moved_terminal_colours_invalidate_the_laid_out_cells() {
+    use crate::theme::{Rgb, TerminalColors};
+    let dark = TerminalColors {
+        foreground: Some(Rgb(255, 255, 255)),
+        background: Some(Rgb(0, 0, 0)),
+        ..TerminalColors::default()
+    };
+    let mut store = Store::new();
+    let before = store.transcript.layout_epoch;
+    reduce(&mut store, Action::TerminalColors(dark));
+    assert_eq!(store.transcript.layout_epoch, before + 1);
+    reduce(&mut store, Action::TerminalColors(dark));
+    assert_eq!(
+        store.transcript.layout_epoch,
+        before + 1,
+        "same colours: nothing to lay out again"
+    );
 }

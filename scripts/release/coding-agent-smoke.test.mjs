@@ -23,14 +23,14 @@ function createFixture(t, { importUndeclared = false } = {}) {
 	const repoRoot = join(root, "repo");
 	mkdirSync(repoRoot, { recursive: true });
 	writeFileSync(join(repoRoot, "package.json"), '{"name":"fixture","private":true}\n');
-	for (const name of ["octocode-mcp", "@agentclientprotocol/sdk"]) {
+	for (const name of ["@octocodeai/octocode-mcp", "@agentclientprotocol/sdk"]) {
 		writePackage(
 			join(repoRoot, "packages", name.replaceAll("/", "-")),
 			{
 				name,
 				version: "1.0.0",
 				type: "module",
-				...(name === "octocode-mcp"
+				...(name === "@octocodeai/octocode-mcp"
 					? { bin: "dist/cli.js" }
 					: {
 							main: "./dist/index.js",
@@ -61,7 +61,7 @@ function createFixture(t, { importUndeclared = false } = {}) {
 			},
 			files: ["dist"],
 			bin: { octocode: "dist/bundle/cli.js", "octocode-api": "dist/bundle/octocode-api.js" },
-			dependencies: { "octocode-mcp": "1.0.0", "@agentclientprotocol/sdk": "1.0.0" },
+			dependencies: { "@octocodeai/octocode-mcp": "1.0.0", "@agentclientprotocol/sdk": "1.0.0" },
 		},
 		{
 			"dist/bundle/index.js": `${importUndeclared ? 'import "@octocodeai/undeclared";' : ""}
@@ -100,7 +100,7 @@ test("accepts a valid coding-agent package with a CLI-only MCP dependency", (t) 
 
 test("rejects a missing MCP executable", (t) => {
 	const directory = createFixture(t);
-	rmSync(join(directory, "node_modules", "octocode-mcp", "dist/cli.js"));
+	rmSync(join(directory, "node_modules", "@octocodeai", "octocode-mcp", "dist/cli.js"));
 	assert.throws(() => smokeTestCodingAgent(directory), /missing its MCP executable/);
 });
 

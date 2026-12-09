@@ -1,10 +1,10 @@
 import { Container, stripTerminalSequences } from "@octocodeai/octocode-tui";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { StatusEntry } from "../src/core/footer-data-provider.ts";
-import { showFooterStatusReport } from "../src/modes/interactive/interactive-mode/footer-status-report.ts";
-import type { InteractiveModeHost } from "../src/modes/interactive/interactive-mode/host.ts";
+import { showFooterStatusReport } from "../src/modes/rust-tui/host/footer-status-report.ts";
+import type { InteractiveModeHost } from "../src/modes/rust-tui/host/host.ts";
 import { initTheme } from "../src/theme/theme.ts";
-import { createUiStore } from "../src/modes/interactive/state/store.ts";
+import { createUiStore } from "../src/modes/rust-tui/host/state/store.ts";
 
 beforeEach(() => initTheme("dark"));
 

@@ -6,7 +6,6 @@ import {
 	columnTimes,
 	compactTokens,
 	money,
-	qaRoundText,
 	runStatus,
 	spendText,
 	spendTitle,
@@ -32,14 +31,14 @@ export function ItemBadges({ item: it, now }: { item: SnapshotItem; now: number 
 			{inQa(it, now) ? (
 				<>
 					<Badge tone="warning" title="An independent review runs now">
-						{qaRoundText(it)}
+						QA review
 					</Badge>
 					{verdict && <span className="muted qa-verdict">Last verdict: {verdict}</span>}
 				</>
 			) : (
 				verdict &&
 				it.state === "ongoing" && (
-					<Badge tone={passed ? "success" : "danger"} title={`${qaRoundText(it)}: ${verdict}`}>
+					<Badge tone={passed ? "success" : "danger"} title={`$QA review: ${verdict}`}>
 						QA: {verdict.toLowerCase()}
 					</Badge>
 				)

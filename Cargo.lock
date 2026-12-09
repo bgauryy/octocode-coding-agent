@@ -1739,6 +1739,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "octocode-core-app"
+version = "1.3.0"
+dependencies = [
+ "fancy-regex 0.16.2",
+ "hex",
+ "octocode-core-session",
+ "serde_json",
+ "sha2 0.11.2",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
 name = "octocode-core-contracts"
 version = "1.3.0"
 dependencies = [
@@ -1772,11 +1785,13 @@ dependencies = [
  "napi-build",
  "napi-derive",
  "octocode-core-ai",
+ "octocode-core-app",
  "octocode-core-contracts",
  "octocode-core-loop",
  "octocode-core-policy",
  "octocode-core-session",
  "octocode-core-tools",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",
@@ -1839,6 +1854,7 @@ dependencies = [
  "insta",
  "libc",
  "nucleo-matcher",
+ "octocode-core-app",
  "pulldown-cmark",
  "ratatui",
  "ratatui-image",

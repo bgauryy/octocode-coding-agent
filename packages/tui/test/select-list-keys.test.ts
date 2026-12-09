@@ -10,7 +10,7 @@ const theme = {
 	noMatch: (t: string) => t,
 };
 const items = Array.from({ length: 30 }, (_, i) => ({ value: `cmd${i}`, label: `cmd${i}` }));
-const make = () => new SelectList(items, 6, theme as never);
+const make = () => new SelectList(items, 6, theme);
 const selected = (list: SelectList) => list.getSelectedItem()?.value;
 
 describe("select list keys", () => {

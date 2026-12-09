@@ -1,4 +1,4 @@
-import { agentMcpAssignment, MCP_DEFER_ROLES, type McpDeferRole } from "../../../../mcp/src/api.ts";
+import { MCP_DEFER_ROLES, type McpDeferRole } from "../../../../mcp/src/api.ts";
 import { activeHarness } from "../shared/active-harness.ts";
 
 /**
@@ -22,11 +22,9 @@ export const generalMcpDefer = (): readonly McpDeferRole[] =>
 	});
 
 /**
- * The servers a roleless child runs: `agents.general.mcp.servers`; an MCP config that still carries an `agents` map (the
- * legacy form, read only) answers when the document assigns none.
+ * The servers a roleless child runs: `agents.general.mcp.servers`.
  */
-export const generalServers = (): readonly string[] | undefined =>
-	activeHarness().agents.general?.mcp?.servers ?? agentMcpAssignment("general")?.servers;
+export const generalServers = (): readonly string[] | undefined => activeHarness().agents.general?.mcp?.servers;
 
 /** The skills a child's `skill` tool lists: its role's `catalog:` (absent: every bundled skill), else the general defaults. */
 export const childCatalog = (profile: { catalog?: readonly string[] } | undefined): readonly string[] | undefined =>

@@ -17,6 +17,7 @@ import type { BeforeAgentStartTrigger } from "../features/runner.ts";
 import type { SessionBash } from "./bash.ts";
 import type { SessionBoundaries } from "./boundaries.ts";
 import { settleSessionDispatch } from "./dispatch.ts";
+import { settleStranded } from "./run-stranded.ts";
 import type { AbortReason, SessionInternals } from "./host.ts";
 import type { SessionInputQueue } from "./input-queue.ts";
 import { findLastAssistantMessage } from "./messages.ts";
@@ -60,7 +61,7 @@ export class SessionRunLoop {
 	private readonly _interruptionCallback = new AsyncLocalStorage<{ active: boolean }>();
 
 	private readonly host: RunLoopHost;
-	private readonly fallback: SessionFallback;
+	readonly fallback: SessionFallback;
 
 	constructor(host: RunLoopHost) {
 		this.host = host;
@@ -74,12 +75,7 @@ export class SessionRunLoop {
 		});
 	}
 
-	/**
-	 * Start a run from a user or custom message. The session counts as busy from here on, so
-	 * messages sent while before_agent_start handlers run are queued into this run instead of
-	 * starting another. Cancellation during preparation prevents the first provider request.
-	 * @param onStarted Called once the run's messages are prepared, before the first request.
-	 */
+	/** Start a run from a user or custom message (`_startRun`) under its own input-origin scope. */
 	startRun(trigger: BeforeAgentStartTrigger, onStarted?: () => void, input?: PendingUserInput): Promise<void> {
 		// The run's own origin scope: input queued into it from another client moves only this run's origin.
 		return withRunInputOrigin(() => this._startRun(trigger, onStarted, input));
@@ -124,6 +120,7 @@ export class SessionRunLoop {
 				run.logicalTurnId = undefined;
 				this.host.resolveIdleWaitIfIdle();
 			}
+			await settleStranded(this.host, () => this._emitAgentSettled(false));
 			throw error;
 		}
 		// The body's first failure is rethrown only after the run settles: every wait on this session ends there, so
@@ -191,6 +188,7 @@ export class SessionRunLoop {
 			failure ??= { error };
 		} finally {
 			run.logicalTurnId = undefined;
+			session.stopModelWait();
 		}
 		if (failure) throw failure.error;
 	}
@@ -383,7 +381,10 @@ export class SessionRunLoop {
 
 	async abort(reason: AbortReason): Promise<void> {
 		const { session, run } = this.host;
-		if (reason === "replacement" || reason === "shutdown") this._retiring = true;
+		if (reason === "replacement" || reason === "shutdown") {
+			this._retiring = true;
+			this.fallback.dispose();
+		}
 		this.recordAbortReason(reason);
 		run.boundaryCompaction = undefined;
 		if (run.active) run.agentRunAbortRequested = true;

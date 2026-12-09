@@ -83,7 +83,7 @@ function deliver(report: DirWatchReport): void {
 	const entry = byId.get(report.id);
 	if (!entry) return;
 	if (report.type === "error") return lose(entry);
-	for (const listener of [...entry.listeners.keys()]) {
+	for (const listener of Array.from(entry.listeners.keys())) {
 		try {
 			listener(report.kind, report.name);
 		} catch {
@@ -99,7 +99,7 @@ function thread(): Thread {
 	const gone = () => {
 		if (worker !== started) return;
 		worker = undefined;
-		for (const entry of [...byId.values()]) lose(entry);
+		for (const entry of Array.from(byId.values())) lose(entry);
 		for (const resolve of settling.values()) resolve();
 		settling.clear();
 	};
@@ -202,7 +202,7 @@ export function activeDirWatchers(): number {
 
 /** Drops every listener and has the worker close every watcher, without waiting for it: process shutdown and tests. */
 export function closeDirWatchers(): void {
-	for (const entry of [...entries.values()]) {
+	for (const entry of Array.from(entries.values())) {
 		entry.listeners.clear();
 		if (entry.closeTimer) clearTimeout(entry.closeTimer);
 	}

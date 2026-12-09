@@ -5,7 +5,7 @@
  */
 import type { TUI } from "@octocodeai/octocode-tui";
 import { beforeAll, describe, expect, test } from "vitest";
-import { BashExecutionComponent } from "../src/modes/interactive/components/bash-execution.ts";
+import { BashExecutionComponent } from "../src/modes/rust-tui/host/components/bash-execution.ts";
 import { initTheme } from "../src/theme/theme.ts";
 
 const ui = { requestRender: () => {} } as unknown as TUI;

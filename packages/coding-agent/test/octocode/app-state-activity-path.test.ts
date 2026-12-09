@@ -2,7 +2,7 @@ import type { Activity } from "@octocodeai/octocode-projections";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentSession, AgentSessionEvent } from "../../src/core/agent-session.ts";
 import { getApplicationPort } from "../../src/core/application/registry.ts";
-import type { ApplicationService } from "../../src/core/application/service.ts";
+import type { ApplicationHandle } from "../../src/core/application/handle.ts";
 import { followSessionActivity } from "../../src/octocode/activity/session-activity.ts";
 
 /**
@@ -11,7 +11,7 @@ import { followSessionActivity } from "../../src/octocode/activity/session-activ
  * store. The store notifies on every event, streamed deltas included; the light must hear only its own changes.
  */
 
-const services: ApplicationService[] = [];
+const services: ApplicationHandle[] = [];
 afterEach(() => {
 	for (const service of services.splice(0)) service.dispose();
 });

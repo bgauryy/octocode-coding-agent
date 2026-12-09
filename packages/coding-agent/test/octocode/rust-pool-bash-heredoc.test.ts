@@ -10,7 +10,7 @@ import { fakeCtx, fakeHost } from "./fake-host.ts";
 import { childRunOf, fauxModel, hostParentOf } from "./run-host/harness.ts";
 import { callThenSay, hostRuns, turns } from "./run-host/pool-harness.ts";
 
-const closers: Array<() => Promise<unknown> | unknown> = [];
+const closers: Array<() => unknown> = [];
 afterEach(async () => {
 	for (const close of closers.splice(0).reverse()) await close();
 });

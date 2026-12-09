@@ -55,6 +55,12 @@ function killGroup(pid: number): void {
 	}
 }
 
+/** Kills every live run's process group. */
+function reap(): void {
+	for (const pid of liveGroups) killGroup(pid);
+	liveGroups.clear();
+}
+
 /**
  * Kills every live run when this process ends, by exit or by SIGTERM, SIGINT or SIGHUP, so a stopped test runner leaves no
  * harness process behind. A signal handler replaces Node's default exit, so it exits with the signal's conventional code.
@@ -62,10 +68,6 @@ function killGroup(pid: number): void {
 function installReaper(): void {
 	if (reaperInstalled) return;
 	reaperInstalled = true;
-	const reap = (): void => {
-		for (const pid of liveGroups) killGroup(pid);
-		liveGroups.clear();
-	};
 	process.on("exit", reap);
 	for (const [signal, code] of [
 		["SIGTERM", 143],

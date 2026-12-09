@@ -128,9 +128,13 @@ describe("the /agents panel row keeps the effort", () => {
 			theme,
 			150,
 		);
-		// The root row is its name and light: its model and effort are the footer's. A child's role tag is on its head
-		// row, its time at the terminal's edge; its model and level are on the detail line.
-		expect(lines).toEqual([" 🦑 salty-squid ○", `${" └ ○ inky-kraken [main]".padEnd(148)}1m`, "     gpt-5.5:low"]);
+		// The root row is its name and light: its model and effort are the footer's. A child's role is a plain column on
+		// its head row, its stats at the terminal's edge; an idle agent's model and level are on the row under it.
+		expect(lines).toEqual([
+			" 🦑 salty-squid ○",
+			`${" └ ○ inky-kraken  main".padEnd(146)}idle`,
+			`${" ".repeat(150 - "gpt-5.5:low".length)}gpt-5.5:low`,
+		]);
 		expect(lines.join("\n")).not.toMatch(/anthropic\/|openai\//);
 	});
 
@@ -156,14 +160,14 @@ describe("the /agents panel row keeps the effort", () => {
 			theme,
 			150,
 		);
-		// The head row tags the role (and `?` for a runner's own effort); the line under it holds the model and level.
+		// The head row shows the role (and `?` for a runner's own effort); the row under it holds the model and level.
 		const head = (id: string) => text.find((line) => line.includes(id))!.replace(/ +/g, " ");
 		const detail = (id: string) => text[text.findIndex((line) => line.includes(id)) + 1].replace(/ +/g, " ");
-		expect(head("inky-kraken")).toBe(" ├ ○ inky-kraken [implementer] 1m");
+		expect(head("inky-kraken")).toBe(" ├ ○ inky-kraken implementer idle");
 		expect(detail("inky-kraken")).toBe(" │ gpt-5.5:low");
-		expect(head("held-otter")).toBe(" ├ ○ held-otter [implementer] 1m");
-		expect(head("pull-crab")).toBe(" ├ ○ pull-crab [implementer:?] 1m");
-		expect(head("codex-heron")).toBe(" └ ○ codex-heron [implementer:?] 1m");
+		expect(head("held-otter")).toBe(" ├ ○ held-otter implementer idle");
+		expect(head("pull-crab")).toBe(" ├ ○ pull-crab implementer:? idle");
+		expect(head("codex-heron")).toBe(" └ ○ codex-heron implementer:? idle");
 		expect(detail("codex-heron")).toBe(" gpt-5:high");
 	});
 

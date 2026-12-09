@@ -1,4 +1,4 @@
-# @octocodeai/octocode-mcp (private workspace)
+# @octocodeai/octocode-agent-mcp (private workspace)
 
 Contributor README. For using MCP servers in Octocode see the [MCP guide](../coding-agent/docs/mcp.md).
 
@@ -154,7 +154,7 @@ The stateless `2026-07-28` protocol is not implemented. Batch JSON-RPC messages,
 Run these commands from the repository root:
 
 ```bash
-yarn workspace @octocodeai/octocode-mcp test
+yarn workspace @octocodeai/octocode-agent-mcp test
 yarn run test:mcp-conformance
 yarn run build:offline
 ```

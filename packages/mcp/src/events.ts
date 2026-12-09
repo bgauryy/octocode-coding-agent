@@ -19,6 +19,7 @@ import { serverListings } from "./listings.ts";
 import { forgetOnDemandLoads, setOnDemandModel } from "./on-demand.ts";
 import { restoreRecentTools, saveRecentTools } from "./recent-session.ts";
 import { handOver, takeHanded } from "./handover.ts";
+import { currentSessionSlots } from "./session-scope.ts";
 import {
 	MCP_STATUS_SECTION,
 	MCPS_SECTION,
@@ -102,8 +103,10 @@ function defaultLoadConfig(ctx: McpContext, defaults: readonly McpServerEntry[])
 
 export function registerSessionEvents(state: McpFeatureState): void {
 	const { api, options } = state;
+	let isolatedSession = currentSessionSlots() !== undefined;
 
 	api.bus.on("session_start", (_event, ctx) => {
+		isolatedSession = currentSessionSlots() !== undefined;
 		state.presentation.reset();
 		state.declaredBefore = declaredParameters(ctx);
 		forgetOnDemandLoads(state);
@@ -189,7 +192,7 @@ export function registerSessionEvents(state: McpFeatureState): void {
 		state.emitChange();
 		const enabled = state.servers.filter((server) => isEnabled(server) && !server.unselected);
 		// What the replaced session handed over (`handover.ts`): the servers started here may keep their process.
-		const { taken, closing } = takeHanded(enabled);
+		const { taken, closing } = takeHanded(enabled, isolatedSession);
 		for (const close of closing) void state.track(close);
 		if (enabled.length === 0) {
 			reportProblems(state, ctx);
@@ -367,7 +370,7 @@ export function registerSessionEvents(state: McpFeatureState): void {
 		state.unregisterReload = undefined;
 		state.session.abort();
 		// A session replaced by another in this process hands its idle connections over; the rest close.
-		const { closing } = handOver(state, event?.reason);
+		const { closing } = handOver(state, event?.reason, isolatedSession || currentSessionSlots() !== undefined);
 		state.servers = [];
 		state.emitChange();
 		await Promise.all([

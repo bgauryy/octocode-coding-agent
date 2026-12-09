@@ -1,5 +1,5 @@
-import { BODY, unhide } from "@octocodeai/octocode-common/shell-words";
-export { ansiC, BODY, hide, mask, SEPARATOR, unhide } from "@octocodeai/octocode-common/shell-words";
+import { BODY } from "@octocodeai/octocode-common/shell-words";
+export { BODY, hide, mask, SEPARATOR, unhide } from "@octocodeai/octocode-common/shell-words";
 import { LEADING_OPERANDS, optionWidth, WRAPPERS } from "./wrapper-options.ts";
 
 export const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
@@ -122,38 +122,4 @@ export function shellScript(tokens: string[]): { script?: string; stdin: boolean
 		else if (!/^[-+]/.test(token) && !BODY.test(token) && !/^\d*[<>&]/.test(token)) return { stdin: false };
 	}
 	return { stdin: true };
-}
-
-/**
- * The scripts one simple command runs in a nested shell: `eval`'s arguments, and a shell's `-c` script or, when it reads
- * standard input, its heredoc, herestring and `fromPipe` (what the previous command in a pipe emitted).
- */
-export function nestedScripts(name: string, tokens: string[], bodies: string[], fromPipe: string[]): string[] {
-	const scripts: string[] = [];
-	if (name === "eval") scripts.push(tokens.slice(1).map(unhide).join(" "));
-	if (SHELLS.has(name)) {
-		const shell = shellScript(tokens);
-		if (shell.script !== undefined) scripts.push(unhide(shell.script));
-		if (shell.stdin) scripts.push(...stdinOf(tokens, bodies).map(unhide), ...fromPipe);
-	}
-	return scripts;
-}
-
-/** What one simple command (its words, masked) feeds a pipe into a shell: `echo`/`printf` arguments, or `cat`'s heredoc or herestring. */
-export function fedToPipe(tokens: string[], bodies: string[]): string[] {
-	const name = base(unhide(tokens[0] ?? ""));
-	if (name === "echo" || name === "printf") return [unhide(tokens.slice(1).join(" "))];
-	return name === "cat" ? stdinOf(tokens, bodies).map(unhide) : [];
-}
-
-/** Text a command feeds to the next one's standard input: `echo`/`printf` arguments, or its own heredoc or herestring. */
-export function stdinOf(tokens: string[], bodies: string[]): string[] {
-	const fed: string[] = [];
-	tokens.forEach((token, at) => {
-		const body = BODY.exec(token);
-		if (body) fed.push(bodies[Number(body[1])] ?? "");
-		else if (token === "<<<") fed.push(tokens[at + 1] ?? "");
-		else if (token.startsWith("<<<")) fed.push(token.slice(3));
-	});
-	return fed;
 }

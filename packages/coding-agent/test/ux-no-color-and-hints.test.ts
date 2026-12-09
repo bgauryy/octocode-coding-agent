@@ -3,9 +3,9 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { generateDiffString } from "../src/core/tools/edit-diff.ts";
 import { renderDiff } from "../src/theme/diff.ts";
 import { hintLine, hintText } from "../src/theme/theme-tui-helpers.ts";
-import { OAuthSelectorComponent } from "../src/modes/interactive/components/oauth-selector.ts";
-import { ToolExecutionComponent } from "../src/modes/interactive/components/tool-execution.ts";
-import { noticeLine } from "../src/modes/interactive/interactive-mode/display.ts";
+import { OAuthSelectorComponent } from "../src/modes/rust-tui/host/components/oauth-selector.ts";
+import { ToolExecutionComponent } from "../src/modes/rust-tui/host/components/tool-execution.ts";
+import { noticeLine } from "../src/modes/rust-tui/host/display.ts";
 import { initTheme, theme } from "../src/theme/theme.ts";
 import { stripAnsi } from "../src/utils/ansi.ts";
 

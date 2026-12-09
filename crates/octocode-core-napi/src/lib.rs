@@ -1,8 +1,10 @@
 //! In-process `napi-rs` addon exposing the Rust core layers (policy, session, pool, fs/archive, process/codec) to Node.
 
+pub mod application_projection;
 pub mod dir_watch;
 pub mod edit_engine;
 pub mod file_guard;
+pub mod frame_info;
 pub mod fs_index;
 pub mod proc_codec;
 pub mod secret_stream;
@@ -187,6 +189,39 @@ async fn recv_event(
     }
 }
 
+/// A batch of up to `max_batch` events (at least 1), or `None` once the pool is shut down (after queued events) or
+/// its channel closes. Awaits the first event, then drains up to `max_batch - 1` immediately-ready events under the
+/// same lock acquisition so burst traffic wakes Node once instead of once per frame.
+async fn recv_event_batch(
+    events: &tokio::sync::Mutex<mpsc::UnboundedReceiver<PoolEvent>>,
+    mut closed: watch::Receiver<bool>,
+    max_batch: usize,
+) -> Option<Vec<PoolEvent>> {
+    let mut rx = events.lock().await;
+    let first = loop {
+        if let Ok(event) = rx.try_recv() {
+            break event;
+        }
+        if *closed.borrow_and_update() {
+            return None;
+        }
+        tokio::select! {
+            event = rx.recv() => break event?,
+            _ = closed.changed() => {}
+        }
+    };
+    let limit = max_batch.max(1);
+    let mut batch = Vec::with_capacity(limit.min(16));
+    batch.push(first);
+    while batch.len() < limit {
+        match rx.try_recv() {
+            Ok(event) => batch.push(event),
+            Err(_) => break,
+        }
+    }
+    Some(batch)
+}
+
 /// The prompt-cache state of an agent: the one rule (`cache_state` in the loop crate) applied to saved or live
 /// `CacheFacts` JSON at `now_ms` (epoch milliseconds); returns `CacheState` JSON.
 #[napi]
@@ -243,7 +278,10 @@ impl NapiPoolHandle {
     ) -> napi::Result<Self> {
         let (tx, rx) = mpsc::unbounded_channel();
         let max = max_concurrency.map_or(8, |v| v as usize);
-        let shell = shell_concurrency.map_or(4, |v| v as usize);
+        let shell = shell_concurrency.map_or_else(
+            || octocode_core_tools::bash_tool::ShellSemaphore::default_for_host().max_permits(),
+            |v| v as usize,
+        );
         let pending = max_pending.map_or(DEFAULT_MAX_PENDING, |v| v as usize);
         let pool = AgentPool::new(max, shell, tx)
             .map_err(err)?
@@ -382,6 +420,41 @@ impl NapiPoolHandle {
                     continue;
                 };
                 tsfn.call(Some(line), ThreadsafeFunctionCallMode::NonBlocking);
+            }
+            tsfn.call(None, ThreadsafeFunctionCallMode::NonBlocking);
+        });
+        Ok(())
+    }
+
+    /// Deliver events in batches of up to 64 JSON strings to `callback`, in order, without polling; the callback gets
+    /// `null` once when the pool is shut down or its event channel closes, after the queued events. Shares the single
+    /// callback registration slot with `onEvent`.
+    #[napi(ts_args_type = "callback: (lines: Array<string> | null) => void")]
+    pub fn on_events(
+        &self,
+        callback: Function<Option<Vec<String>>, Unknown<'static>>,
+    ) -> napi::Result<()> {
+        if self.event_callback.swap(true, Ordering::AcqRel) {
+            return Err(err("onEvent callback is already registered"));
+        }
+        let tsfn = callback
+            .build_threadsafe_function::<Option<Vec<String>>>()
+            .callee_handled::<false>()
+            .weak::<true>()
+            .build()?;
+        let events = Arc::clone(&self.events);
+        let closed = self.closed.subscribe();
+        spawn(async move {
+            while let Some(batch) = recv_event_batch(&events, closed.clone(), 64).await {
+                let mut lines = Vec::with_capacity(batch.len());
+                for event in batch {
+                    if let Ok(line) = serde_json::to_string(&event) {
+                        lines.push(line);
+                    }
+                }
+                if !lines.is_empty() {
+                    tsfn.call(Some(lines), ThreadsafeFunctionCallMode::NonBlocking);
+                }
             }
             tsfn.call(None, ThreadsafeFunctionCallMode::NonBlocking);
         });

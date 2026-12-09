@@ -45,6 +45,9 @@ interface DeliveryHost {
 	attention?(attention: Attention, delivered: boolean): void;
 }
 
+/** Most hand-overs one leave makes: owed non-waking mail goes first, then the waking mail behind it. */
+const LEAVE_PASSES = 4;
+
 /**
  * The receive side of the team, run on every tick: hands waiting mail to Octocode through the `Inbox`, records it once the
  * model is called with it, reports a wake Octocode never started, and counts failed ticks. It owns the inbox and the wake and
@@ -186,18 +189,21 @@ export class Delivery {
 		let woke = false;
 		db.quick(() => {
 			this.host.relays(db);
-			const waiting = db.pendingUrgentList(id, 0, true).some((message) => !this.inbox.isUnseen(message.id));
-			if (!waiting) return;
-			this.inbox.deliver(
-				db,
-				id,
-				(batch, onRejected) => {
-					const handed = this.handOver(db, id, batch, onRejected);
-					if (handed && batch.some((message) => message.wake)) woke = true;
-					return handed;
-				},
-				true,
-			);
+			// Mail the inbox owes again (`retry`) is handed over first and may not wake: pass again for the waking mail behind it.
+			for (let pass = 0; pass < LEAVE_PASSES && !woke; pass++) {
+				const waiting = db.pendingUrgentList(id, 0, true).some((message) => !this.inbox.isUnseen(message.id));
+				if (!waiting) return;
+				this.inbox.deliver(
+					db,
+					id,
+					(batch, onRejected) => {
+						const handed = this.handOver(db, id, batch, onRejected);
+						if (handed && batch.some((message) => message.wake)) woke = true;
+						return handed;
+					},
+					true,
+				);
+			}
 		});
 		return woke;
 	}

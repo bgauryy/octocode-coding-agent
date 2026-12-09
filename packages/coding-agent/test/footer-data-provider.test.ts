@@ -123,7 +123,7 @@ describe("FooterDataProvider reftable branch detection", () => {
 		const real = fs.watch.bind(fs) as (...args: unknown[]) => FSWatcher;
 		vi.spyOn(fs, "watch").mockImplementation(((directory: string, ...rest: unknown[]) => {
 			const watcher = real(directory, ...rest);
-			nativeWatchers.set(String(directory), watcher);
+			nativeWatchers.set(directory, watcher);
 			nativeOrder.push(watcher);
 			return watcher;
 		}) as typeof fs.watch);

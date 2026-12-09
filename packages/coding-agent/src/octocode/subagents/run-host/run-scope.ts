@@ -4,7 +4,7 @@ import { withInputOrigin } from "../../../core/input-origin.ts";
 import { withBackgroundSession } from "../../../storage/runtime-paths.ts";
 import { createCommandSandboxScope } from "../../../utils/command-sandbox.ts";
 import { createOptInSandboxScope } from "../../permission/sandbox/opt-in.ts";
-import { createEnvScope, type EnvScope } from "./scoped-env.ts";
+import { createEnvScope, type EnvScope } from "../../shared/scoped-env.ts";
 
 /**
  * Everything process-wide that a child's code would otherwise share with its parent and its siblings, made per run:

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { KeychainBackend } from "../src/core/auth-storage/keychain.ts";
-import { moveKeyToKeychain } from "../src/modes/interactive/interactive-mode/provider-move-key.ts";
+import { moveKeyToKeychain } from "../src/modes/rust-tui/host/provider-move-key.ts";
 
 const SECRET = "sk-literal-secret-value";
 let dir: string;

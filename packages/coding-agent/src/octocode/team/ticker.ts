@@ -154,7 +154,7 @@ export class TeamTicker {
 		this.source.beat();
 		this.follow();
 		if (this.watchers.size === 0) return;
-		this.refresh();
+		if (!this.refresh()) return;
 		for (const listener of this.watchers) listener();
 	}
 
@@ -183,11 +183,19 @@ export class TeamTicker {
 		return this.source.revision?.() ?? dbStamp(file);
 	}
 
-	private refresh(force = false): void {
+	private refresh(force = false): boolean {
 		const file = this.source.dbFile();
 		if (!file) {
-			this.cached = this.source.read();
-			return;
+			const next = this.source.read();
+			const changed =
+				force ||
+				next.members.length > 0 ||
+				next.traffic.length > 0 ||
+				this.cached.members.length > 0 ||
+				this.cached.traffic.length > 0 ||
+				Boolean(next.retrying) !== Boolean(this.cached.retrying);
+			this.cached = next;
+			return changed;
 		}
 		const stamp = this.marker(file);
 		const now = Date.now();
@@ -199,9 +207,10 @@ export class TeamTicker {
 			(now - this.readAt < this.source.maxAgeMs ||
 				(this.cached.members.length === 0 && this.cached.traffic.length === 0))
 		)
-			return;
+			return false;
 		this.cached = this.source.read();
 		this.stamp = stamp;
 		this.readAt = now;
+		return true;
 	}
 }

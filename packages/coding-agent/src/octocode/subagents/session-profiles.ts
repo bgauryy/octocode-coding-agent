@@ -34,7 +34,7 @@ export function loadSessionProfiles(
 		(name, file, replaced) => shadowed.push(`${name}: ${file} replaces ${replaced}`),
 		{
 			plugins: effectivePlugins(api.settings.get(), ctx.cwd),
-			activate: true,
+			activate: !isSubagent,
 			onNote: (message) => notes.push(message),
 		},
 	);

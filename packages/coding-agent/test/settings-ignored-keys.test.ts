@@ -45,14 +45,16 @@ describe("settings keys Octocode ignores", () => {
 		expect(manager.getCompactionReserveTokens()).not.toBe(40000);
 	});
 
-	it("loads a file that still has the removed extensions key and warns once", () => {
-		writeFileSync(globalPath, JSON.stringify({ theme: "dark", extensions: ["-builtin:mcp", "./ext.ts"] }));
+	it("migrates the removed extensions key out of the file once, keeping the original as a backup", () => {
+		const original = JSON.stringify({ theme: "dark", extensions: ["-builtin:mcp", "./ext.ts"] });
+		writeFileSync(globalPath, original);
 
 		const manager = SettingsManager.createForStartup(cwd, agentDir);
-		const messages = collectSettingsDiagnostics(manager).map((d) => d.message);
 
-		expect(messages.filter((message) => message.includes('Setting "extensions" is ignored'))).toHaveLength(1);
+		expect(collectSettingsDiagnostics(manager)).toEqual([]);
 		expect(manager.getTheme()).toBe("dark");
+		expect(JSON.parse(readFileSync(globalPath, "utf8"))).toEqual({ theme: "dark" });
+		expect(readFileSync(`${globalPath}.bak`, "utf8")).toBe(original);
 	});
 
 	it("names a misspelled key without claiming a replacement", () => {

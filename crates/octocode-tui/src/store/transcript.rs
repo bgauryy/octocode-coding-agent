@@ -98,7 +98,7 @@ impl Cell {
             // A call a tool makes while it runs is its parent's work, recorded on the parent's result: no row.
             CellBody::Tool(tool) => tool.data.parent_tool_call_id.is_none(),
             // The web activity log (model changes, turn boundaries, feature state) is kept for placement and paging but
-            // draws no row; the Node terminal UI does not show it either (`isTerminalActivityRow`).
+            // draws no row; the terminal never shows it (`is_terminal_row`).
             CellBody::Activity(activity) => activity.is_terminal_row(),
             _ => true,
         }
@@ -121,6 +121,38 @@ impl Cell {
         }
         let notice = self.message()?.host_notice()?;
         (!notice.failure).then_some(notice.name)
+    }
+
+    /// A visible `octocode-wake` activity row.
+    pub fn is_wake(&self) -> bool {
+        matches!(
+            &self.body,
+            CellBody::Activity(activity)
+                if activity.is_terminal_row() && activity.kind == "octocode-wake"
+        )
+    }
+
+    /// A visible `octocode-backlog-line` activity row.
+    pub fn is_backlog_line(&self) -> bool {
+        match &self.body {
+            CellBody::Activity(activity) if activity.is_terminal_row() => {
+                activity.kind == "octocode-backlog-line"
+                    || activity
+                        .data
+                        .as_ref()
+                        .and_then(|data| data.get("customType"))
+                        .and_then(serde_json::Value::as_str)
+                        == Some("octocode-backlog-line")
+            }
+            _ => false,
+        }
+    }
+
+    pub fn activity(&self) -> Option<&Activity> {
+        match &self.body {
+            CellBody::Activity(activity) => Some(activity),
+            _ => None,
+        }
     }
 
     pub fn message(&self) -> Option<&Message> {
@@ -235,24 +267,216 @@ impl TranscriptSlice {
         self.cells.len()
     }
 
+    /// Whether the contiguous visible `octocode-backlog-line` run starting at `start` has 3 or more distinct texts
+    /// (enough to fold into one expandable `Backlog (N updates)` summary instead of per-text `×N` repeat rows).
+    fn backlog_run_folds(&self, start: usize) -> bool {
+        let mut distinct: Vec<&str> = Vec::with_capacity(3);
+        for cell in self.cells[start..].iter().filter(|cell| cell.is_visible()) {
+            if !cell.is_backlog_line() {
+                break;
+            }
+            let Some(text) = cell.activity().map(|a| a.text.as_str()) else {
+                break;
+            };
+            if !distinct.contains(&text) {
+                distinct.push(text);
+                if distinct.len() >= 3 {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     /// Cells that draw something. A system row that repeats the one drawn just before it (hidden cells between them
-    /// do not count) is folded into that row, which shows the count (`repeat_count`).
+    /// do not count) is folded into that row, which shows the count (`repeat_count`). Consecutive visible
+    /// `octocode-wake` rows fold into the first row of the run (`wake_group`), and consecutive visible
+    /// `octocode-backlog-line` runs with 3+ distinct texts fold into the first row (`backlog_group`).
     pub fn visible(&self) -> impl Iterator<Item = &Cell> {
         let mut previous: Option<(&str, &str)> = None;
         let mut in_group = false;
-        self.cells.iter().filter(move |cell| {
+        let mut in_wake = false;
+        let mut in_backlog: Option<bool> = None;
+        self.cells
+            .iter()
+            .enumerate()
+            .filter_map(move |(index, cell)| {
+                if !cell.is_visible() {
+                    return None;
+                }
+                let wake = cell.is_wake();
+                let wake_folded = wake && in_wake;
+                in_wake = wake;
+
+                let backlog = cell.is_backlog_line();
+                let backlog_folded = if backlog {
+                    match in_backlog {
+                        Some(folds) => folds,
+                        None => {
+                            let folds = self.backlog_run_folds(index);
+                            in_backlog = Some(folds);
+                            false
+                        }
+                    }
+                } else {
+                    in_backlog = None;
+                    false
+                };
+
+                let key = cell.repeat_key();
+                let repeat = key.is_some() && key == previous;
+                previous = key;
+                // A host notice right after another folds into that group's first row (`notice_group`).
+                let member = cell.group_member().is_some();
+                let folded = member && in_group;
+                in_group = member;
+                (!repeat && !folded && !wake_folded && !backlog_folded).then_some(cell)
+            })
+    }
+
+    /// The activities of the contiguous visible `octocode-wake` run that opens at `id`, in order.
+    pub fn wake_group(&self, id: &CellId) -> Vec<&Activity> {
+        let Some(index) = self.index_of(id) else {
+            return Vec::new();
+        };
+        if !self.cells.get(index).is_some_and(Cell::is_wake) {
+            return Vec::new();
+        }
+        let before_is_wake = self.cells[..index]
+            .iter()
+            .rev()
+            .find(|cell| cell.is_visible())
+            .is_some_and(Cell::is_wake);
+        if before_is_wake {
+            return Vec::new();
+        }
+        self.cells[index..]
+            .iter()
+            .filter(|cell| cell.is_visible())
+            .take_while(|cell| cell.is_wake())
+            .filter_map(Cell::activity)
+            .collect()
+    }
+
+    /// Marks the first row of the `octocode-wake` run that holds `index` as changed (walking backward over the run).
+    fn touch_wake_head(&mut self, index: usize) {
+        if !self.cells.get(index).is_some_and(Cell::is_wake) {
+            return;
+        }
+        let mut head = index;
+        let mut cursor = index;
+        while cursor > 0 {
+            cursor -= 1;
+            let cell = &self.cells[cursor];
             if !cell.is_visible() {
-                return false;
+                continue;
             }
-            let key = cell.repeat_key();
-            let repeat = key.is_some() && key == previous;
-            previous = key;
-            // A host notice right after another folds into that group's first row (`notice_group`).
-            let member = cell.group_member().is_some();
-            let folded = member && in_group;
-            in_group = member;
-            !repeat && !folded
-        })
+            if cell.is_wake() {
+                head = cursor;
+            } else {
+                break;
+            }
+        }
+        if head != index {
+            let rev = self.bump();
+            self.cells[head].rev = rev;
+        }
+    }
+
+    /// The activities of the contiguous visible `octocode-backlog-line` run that opens at `id`, when the run has
+    /// 3 or more distinct texts; empty otherwise (so 1–2 distinct texts keep per-text `repeat_count` rows).
+    pub fn backlog_group(&self, id: &CellId) -> Vec<&Activity> {
+        let Some(index) = self.index_of(id) else {
+            return Vec::new();
+        };
+        if !self.cells.get(index).is_some_and(Cell::is_backlog_line) {
+            return Vec::new();
+        }
+        let before_is_backlog = self.cells[..index]
+            .iter()
+            .rev()
+            .find(|cell| cell.is_visible())
+            .is_some_and(Cell::is_backlog_line);
+        if before_is_backlog || !self.backlog_run_folds(index) {
+            return Vec::new();
+        }
+        self.cells[index..]
+            .iter()
+            .filter(|cell| cell.is_visible())
+            .take_while(|cell| cell.is_backlog_line())
+            .filter_map(Cell::activity)
+            .collect()
+    }
+
+    /// Marks the first row of the `octocode-backlog-line` run that holds `index` as changed (walking backward over the run).
+    fn touch_backlog_head(&mut self, index: usize) {
+        if !self.cells.get(index).is_some_and(Cell::is_backlog_line) {
+            return;
+        }
+        let mut head = index;
+        let mut cursor = index;
+        while cursor > 0 {
+            cursor -= 1;
+            let cell = &self.cells[cursor];
+            if !cell.is_visible() {
+                continue;
+            }
+            if cell.is_backlog_line() {
+                head = cursor;
+            } else {
+                break;
+            }
+        }
+        if head != index {
+            let rev = self.bump();
+            self.cells[head].rev = rev;
+        }
+    }
+
+    /// Bumps the surviving wake/backlog group head around `removed_at` after a cell is removed.
+    fn touch_group_after_remove(&mut self, removed_at: usize, was_wake: bool, was_backlog: bool) {
+        if was_wake {
+            if let Some(prev) = self.cells[..removed_at.min(self.cells.len())]
+                .iter()
+                .rposition(Cell::is_visible)
+                && self.cells[prev].is_wake()
+            {
+                let rev = self.bump();
+                self.cells[prev].rev = rev;
+                self.touch_wake_head(prev);
+            }
+            if let Some(offset) = self.cells[removed_at.min(self.cells.len())..]
+                .iter()
+                .position(Cell::is_visible)
+            {
+                let next = removed_at.min(self.cells.len()) + offset;
+                if self.cells[next].is_wake() {
+                    let rev = self.bump();
+                    self.cells[next].rev = rev;
+                }
+            }
+        }
+        if was_backlog {
+            if let Some(prev) = self.cells[..removed_at.min(self.cells.len())]
+                .iter()
+                .rposition(Cell::is_visible)
+                && self.cells[prev].is_backlog_line()
+            {
+                let rev = self.bump();
+                self.cells[prev].rev = rev;
+                self.touch_backlog_head(prev);
+            }
+            if let Some(offset) = self.cells[removed_at.min(self.cells.len())..]
+                .iter()
+                .position(Cell::is_visible)
+            {
+                let next = removed_at.min(self.cells.len()) + offset;
+                if self.cells[next].is_backlog_line() {
+                    let rev = self.bump();
+                    self.cells[next].rev = rev;
+                }
+            }
+        }
     }
 
     /// The names of the host notices the row `id` stands for when it opens a run of two or more (itself first, in order,
@@ -390,6 +614,28 @@ impl TranscriptSlice {
         Some(result)
     }
 
+    /// Changes a message in place and bumps the cell's `rev` and times its thinking blocks, only when `change` succeeds
+    /// (a failed change leaves the cell and its `rev` alone). `None` when the cell is not a message.
+    pub fn update_message<E>(
+        &mut self,
+        id: &CellId,
+        now: Instant,
+        change: impl FnOnce(&mut Message) -> Result<(), E>,
+    ) -> Option<Result<(), E>> {
+        let index = self.index_of(id)?;
+        let cell = self.cells.get_mut(index)?;
+        let CellBody::Message(message) = &mut cell.body else {
+            return None;
+        };
+        if let Err(error) = change(message) {
+            return Some(Err(error));
+        }
+        self.thinking_spans.observe_message(message, now);
+        self.next_rev += 1;
+        cell.rev = self.next_rev;
+        Some(Ok(()))
+    }
+
     /// The sort key for a wire item: its own order, else after everything seen so far.
     pub fn key_for_order(&mut self, order: Option<u64>) -> SortKey {
         match order {
@@ -500,6 +746,8 @@ impl TranscriptSlice {
                 }
                 self.touch_run_head(index);
                 self.touch_notice_head(index);
+                self.touch_wake_head(index);
+                self.touch_backlog_head(index);
                 return;
             }
             let toggled = self.cells.get(index).is_some_and(|cell| cell.toggled);
@@ -553,6 +801,8 @@ impl TranscriptSlice {
         self.reindex_from(position);
         self.touch_run_head(position);
         self.touch_notice_head(position);
+        self.touch_wake_head(position);
+        self.touch_backlog_head(position);
     }
 
     fn reindex_from(&mut self, from: usize) {
@@ -569,6 +819,7 @@ impl TranscriptSlice {
         }
         let cell = self.cells.remove(index);
         self.reindex_from(index);
+        self.touch_group_after_remove(index, cell.is_wake(), cell.is_backlog_line());
         Some(cell)
     }
 
@@ -651,6 +902,27 @@ impl TranscriptSlice {
         self.cells.extend(locals);
         self.cells.sort_by_key(|cell| cell.key);
         self.reindex_from(0);
+        // A resync can add or remove trailing members behind an unchanged wake/backlog group head: bump every
+        // visible wake/backlog group head's rev so its cached layout refreshes.
+        let mut heads: Vec<usize> = Vec::new();
+        let mut prev_wake = false;
+        let mut prev_backlog = false;
+        for (index, cell) in self.cells.iter().enumerate() {
+            if !cell.is_visible() {
+                continue;
+            }
+            let wake = cell.is_wake();
+            let backlog = cell.is_backlog_line();
+            if (wake && !prev_wake) || (backlog && !prev_backlog) {
+                heads.push(index);
+            }
+            prev_wake = wake;
+            prev_backlog = backlog;
+        }
+        for head in heads {
+            let rev = self.bump();
+            self.cells[head].rev = rev;
+        }
     }
 
     /// Appends a local notice after the last cell.
@@ -982,7 +1254,7 @@ pub fn reduce(store: &mut Store, action: TranscriptAction) -> Vec<Effect> {
                 transcript.thinking_hidden != store.session.meta.settings.hide_thinking_block;
             let word = if hidden { "hidden" } else { "visible" };
             transcript.push_notice(NoticeLevel::Info, format!("Thinking blocks: {word}"));
-            // Saved as the setting, as the Node terminal saves it; the `host.settings` that follows becomes the default.
+            // Saved as the setting; the `host.settings` that follows becomes the default.
             return store
                 .send(super::Outgoing::SettingsSet {
                     key: "hideThinkingBlock".to_string(),
@@ -1158,5 +1430,148 @@ mod tests {
             notice("x"),
         )]);
         assert_eq!(texts(&slice), vec!["local", "x"]);
+    }
+
+    fn wake_body(id: &str, label: &str) -> CellBody {
+        let activity: Activity = serde_json::from_value(serde_json::json!({
+            "id": id,
+            "kind": "octocode-wake",
+            "at": 1.0,
+            "source": "session",
+            "text": label,
+            "data": { "events": [{ "kind": "message", "label": label }] }
+        }))
+        .expect("wake activity");
+        CellBody::Activity(Box::new(activity))
+    }
+
+    fn backlog_body(id: &str, text: &str) -> CellBody {
+        let activity: Activity = serde_json::from_value(serde_json::json!({
+            "id": id,
+            "kind": "custom",
+            "at": 1.0,
+            "source": "session",
+            "text": text,
+            "data": { "customType": "octocode-backlog-line" }
+        }))
+        .expect("backlog activity");
+        CellBody::Activity(Box::new(activity))
+    }
+
+    #[test]
+    fn consecutive_wake_cells_fold_across_hidden_cells_and_break_on_visible_cells() {
+        let mut slice = TranscriptSlice::default();
+        let hidden: Activity = serde_json::from_value(serde_json::json!({
+            "id": "h1", "kind": "model_change", "at": 1.5, "source": "session", "text": "hidden"
+        }))
+        .expect("hidden");
+        let put = |slice: &mut TranscriptSlice, id: CellId, order: u64, body: CellBody| {
+            let key = slice.key_for_order(Some(order));
+            slice.upsert(id, key, body);
+        };
+        put(
+            &mut slice,
+            CellId::Activity("w1".into()),
+            1,
+            wake_body("w1", "a"),
+        );
+        let rev_after_w1 = slice.get(&CellId::Activity("w1".into())).unwrap().rev;
+        put(
+            &mut slice,
+            CellId::Activity("h1".into()),
+            2,
+            CellBody::Activity(Box::new(hidden)),
+        );
+        put(
+            &mut slice,
+            CellId::Activity("w2".into()),
+            3,
+            wake_body("w2", "b"),
+        );
+        assert_ne!(
+            slice.get(&CellId::Activity("w1".into())).unwrap().rev,
+            rev_after_w1,
+            "adding w2 must invalidate w1's cached layout"
+        );
+        put(&mut slice, CellId::Message("m1".into()), 4, notice("hi"));
+        put(
+            &mut slice,
+            CellId::Activity("w3".into()),
+            5,
+            wake_body("w3", "c"),
+        );
+
+        let visible_ids: Vec<&CellId> = slice.visible().map(|c| &c.id).collect();
+        assert_eq!(
+            visible_ids,
+            vec![
+                &CellId::Activity("w1".into()),
+                &CellId::Message("m1".into()),
+                &CellId::Activity("w3".into()),
+            ]
+        );
+        assert_eq!(slice.wake_group(&CellId::Activity("w1".into())).len(), 2);
+        assert_eq!(slice.wake_group(&CellId::Activity("w2".into())).len(), 0);
+        assert_eq!(slice.wake_group(&CellId::Activity("w3".into())).len(), 1);
+    }
+
+    #[test]
+    fn backlog_lines_fold_when_three_or_more_distinct_texts_run_consecutively() {
+        let mut slice = TranscriptSlice::default();
+        let k1 = slice.key_for_order(Some(1));
+        slice.upsert(
+            CellId::Activity("b1".into()),
+            k1,
+            backlog_body("b1", "Backlog B538 claimed"),
+        );
+        let k2 = slice.key_for_order(Some(2));
+        slice.upsert(
+            CellId::Activity("b2".into()),
+            k2,
+            backlog_body("b2", "Backlog B536 claimed"),
+        );
+        // Only 2 distinct texts so far: not folded into backlog_group yet.
+        assert_eq!(slice.visible().count(), 2);
+        assert!(
+            slice
+                .backlog_group(&CellId::Activity("b1".into()))
+                .is_empty()
+        );
+
+        let rev_before = slice.get(&CellId::Activity("b1".into())).unwrap().rev;
+        let k3 = slice.key_for_order(Some(3));
+        slice.upsert(
+            CellId::Activity("b3".into()),
+            k3,
+            backlog_body("b3", "Backlog B537 claimed"),
+        );
+        // 3 distinct texts: folds into b1 and bumps b1's rev.
+        assert_ne!(
+            slice.get(&CellId::Activity("b1".into())).unwrap().rev,
+            rev_before
+        );
+        let visible_ids: Vec<&CellId> = slice.visible().map(|c| &c.id).collect();
+        assert_eq!(visible_ids, vec![&CellId::Activity("b1".into())]);
+        assert_eq!(slice.backlog_group(&CellId::Activity("b1".into())).len(), 3);
+    }
+
+    #[test]
+    fn replace_wire_and_remove_bump_coalesced_group_head_revisions() {
+        let mut slice = TranscriptSlice::default();
+        let w1_id = CellId::Activity("w1".into());
+        let w2_id = CellId::Activity("w2".into());
+        slice.replace_wire(vec![(w1_id.clone(), Some(1), wake_body("w1", "a"))]);
+        let rev_after_one = slice.get(&w1_id).unwrap().rev;
+        // Resync adds w2 behind unchanged w1: w1's rev must bump so its cached layout refreshes.
+        slice.replace_wire(vec![
+            (w1_id.clone(), Some(1), wake_body("w1", "a")),
+            (w2_id.clone(), Some(2), wake_body("w2", "b")),
+        ]);
+        let rev_after_two = slice.get(&w1_id).unwrap().rev;
+        assert_ne!(rev_after_two, rev_after_one);
+        // Removing w2 bumps w1's rev again.
+        slice.remove(&w2_id);
+        let rev_after_remove = slice.get(&w1_id).unwrap().rev;
+        assert_ne!(rev_after_remove, rev_after_two);
     }
 }

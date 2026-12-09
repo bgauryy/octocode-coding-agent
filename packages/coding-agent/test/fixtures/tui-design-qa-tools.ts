@@ -1,5 +1,5 @@
 import type { TUI } from "@octocodeai/octocode-tui";
-import { ToolExecutionComponent } from "../../src/modes/interactive/components/tool-execution.ts";
+import { ToolExecutionComponent } from "../../src/modes/rust-tui/host/components/tool-execution.ts";
 
 export const QA_CALL_PURPOSES = [
 	{ mainGoal: "Find render stalls", reasoning: "Trace redraw work" },

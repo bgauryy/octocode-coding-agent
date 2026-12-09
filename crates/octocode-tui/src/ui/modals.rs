@@ -17,6 +17,7 @@ pub mod picker;
 pub mod session;
 pub mod settings;
 pub mod theme;
+pub mod theme_select;
 pub mod thinking;
 pub mod tree;
 pub mod trust;

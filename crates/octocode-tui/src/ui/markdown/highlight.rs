@@ -124,6 +124,9 @@ fn find_syntax(language: &str) -> Option<&'static SyntaxReference> {
 
 /// The language of a block that names none, when its shape settles it: one JSON document, or a unified diff.
 pub fn guess_language(code: &str) -> Option<&'static str> {
+    if !is_highlightable(code) {
+        return None;
+    }
     let trimmed = code.trim();
     if (trimmed.starts_with('{') || trimmed.starts_with('['))
         && serde_json::from_str::<serde_json::Value>(trimmed).is_ok()
@@ -254,47 +257,117 @@ fn token_for(stack: &[Scope]) -> Option<Token> {
     None
 }
 
-fn tokenize(code: &str, syntax: &SyntaxReference) -> Option<Lines> {
-    let set = syntaxes();
-    let mut state = ParseState::new(syntax);
-    let mut stack = ScopeStack::new();
-    let mut out: Lines = Vec::new();
-    for line in code.split('\n') {
-        let with_newline = format!("{line}\n");
-        let ops = state.parse_line(&with_newline, set).ok()?;
-        let mut runs: Vec<Run> = Vec::new();
-        let mut previous = 0usize;
-        let push = |token: Option<Token>, text: &str, runs: &mut Vec<Run>| {
-            let text = text.trim_end_matches('\n');
-            if text.is_empty() {
-                return;
-            }
-            match runs.last_mut() {
-                Some((last, existing)) if *last == token => existing.push_str(text),
-                _ => runs.push((token, text.to_string())),
-            }
-        };
-        for (position, op) in ops {
-            if position > previous {
-                push(
-                    token_for(stack.as_slice()),
-                    &with_newline[previous..position],
-                    &mut runs,
-                );
-            }
-            stack.apply(&op).ok()?;
-            previous = position;
+/// The runs of one source line, advancing the parser and scope stack past it.
+fn tokenize_line(
+    set: &SyntaxSet,
+    state: &mut ParseState,
+    stack: &mut ScopeStack,
+    line: &str,
+) -> Option<Vec<Run>> {
+    let with_newline = format!("{line}\n");
+    let ops = state.parse_line(&with_newline, set).ok()?;
+    let mut runs: Vec<Run> = Vec::new();
+    let mut previous = 0usize;
+    let push = |token: Option<Token>, text: &str, runs: &mut Vec<Run>| {
+        let text = text.trim_end_matches('\n');
+        if text.is_empty() {
+            return;
         }
-        if previous < with_newline.len() {
+        match runs.last_mut() {
+            Some((last, existing)) if *last == token => existing.push_str(text),
+            _ => runs.push((token, text.to_string())),
+        }
+    };
+    for (position, op) in ops {
+        if position > previous {
             push(
                 token_for(stack.as_slice()),
-                &with_newline[previous..],
+                &with_newline[previous..position],
                 &mut runs,
             );
         }
-        out.push(runs);
+        stack.apply(&op).ok()?;
+        previous = position;
     }
-    Some(out)
+    if previous < with_newline.len() {
+        push(
+            token_for(stack.as_slice()),
+            &with_newline[previous..],
+            &mut runs,
+        );
+    }
+    Some(runs)
+}
+
+/// The parser as a growing code block left it after its complete lines: `prefix` is the code up to and including the
+/// last of them, `lines` their runs.
+#[derive(Clone)]
+struct Checkpoint {
+    language: String,
+    prefix: String,
+    state: ParseState,
+    stack: ScopeStack,
+    lines: Lines,
+}
+
+impl Checkpoint {
+    fn start(language: &str, syntax: &SyntaxReference) -> Self {
+        Self {
+            language: language.to_string(),
+            prefix: String::new(),
+            state: ParseState::new(syntax),
+            stack: ScopeStack::new(),
+            lines: Vec::new(),
+        }
+    }
+
+    /// Takes in the complete lines of `code` past the prefix and returns the runs of all its lines. `None` when the
+    /// parser fails.
+    fn advance(&mut self, code: &str) -> Option<Lines> {
+        let set = syntaxes();
+        let mut rest = &code[self.prefix.len()..];
+        while let Some(end) = rest.find('\n') {
+            let runs = tokenize_line(set, &mut self.state, &mut self.stack, &rest[..end])?;
+            self.lines.push(runs);
+            self.prefix.push_str(&rest[..=end]);
+            rest = &rest[end + 1..];
+        }
+        // The partial last line is read on a copy: the next delta may extend it.
+        let (mut state, mut stack) = (self.state.clone(), self.stack.clone());
+        let mut out = self.lines.clone();
+        out.push(tokenize_line(set, &mut state, &mut stack, rest)?);
+        Some(out)
+    }
+}
+
+/// The checkpoint of the code block that grew last: a streaming block advances it by its new lines instead of
+/// parsing from its first line again.
+fn checkpoint() -> &'static Mutex<Option<Checkpoint>> {
+    static SLOT: OnceLock<Mutex<Option<Checkpoint>>> = OnceLock::new();
+    SLOT.get_or_init(|| Mutex::new(None))
+}
+
+/// The runs of `code`, and whether they continued the checkpoint (a growing block, not worth a cache entry).
+fn tokenize_growing(code: &str, language: &str, syntax: &SyntaxReference) -> Option<(Lines, bool)> {
+    let mut guard = checkpoint().lock().ok()?;
+    continue_from(&mut guard, code, language, syntax)
+}
+
+fn continue_from(
+    slot: &mut Option<Checkpoint>,
+    code: &str,
+    language: &str,
+    syntax: &SyntaxReference,
+) -> Option<(Lines, bool)> {
+    let held = slot
+        .take()
+        .filter(|held| held.language == language && code.starts_with(&held.prefix));
+    let continued = held.as_ref().is_some_and(|held| !held.prefix.is_empty());
+    let mut base = held.unwrap_or_else(|| Checkpoint::start(language, syntax));
+    // A failed parse leaves no checkpoint behind.
+    let lines = base.advance(code)?;
+    *slot = Some(base);
+    Some((lines, continued))
 }
 
 /// Recent token runs, least recently used evicted first, bounded by entry count and by size (key plus runs plus a
@@ -385,8 +458,10 @@ fn cached(language: &str, code: &str) -> Option<Arc<Lines>> {
         return Some(hit);
     }
     let syntax = find_syntax(language)?;
-    let lines = Arc::new(tokenize(code, syntax)?);
-    if let Ok(mut guard) = cache().lock() {
+    let (lines, continued) = tokenize_growing(code, language, syntax)?;
+    let lines = Arc::new(lines);
+    // Each step of a growing block would add its own copy of the block to the cache.
+    if !continued && let Ok(mut guard) = cache().lock() {
         guard.insert(key, lines.clone());
     }
     Some(lines)
@@ -395,15 +470,14 @@ fn cached(language: &str, code: &str) -> Option<Arc<Lines>> {
 /// `code` as styled lines (one per source line, no wrapping).
 pub fn highlight_lines(code: &str, language: &str, theme: &Theme) -> Vec<Line<'static>> {
     let plain = theme.style(Token::MdCodeBlock);
-    let resolved = resolve_language(language).or_else(|| {
-        language
-            .trim()
-            .is_empty()
-            .then(|| guess_language(code).map(str::to_string))
-            .flatten()
-    });
-    if let Some(resolved) = resolved
-        && is_highlightable(code)
+    if is_highlightable(code)
+        && let Some(resolved) = resolve_language(language).or_else(|| {
+            language
+                .trim()
+                .is_empty()
+                .then(|| guess_language(code).map(str::to_string))
+                .flatten()
+        })
         && let Some(lines) = cached(&resolved, code)
     {
         return lines
@@ -448,7 +522,7 @@ mod tests {
     }
 
     #[test]
-    fn resolves_languages_like_the_node_ui() {
+    fn resolves_languages_like_the_host() {
         assert_eq!(resolve_language("rs").as_deref(), Some("rust"));
         assert_eq!(
             resolve_language("ts title=x").as_deref(),
@@ -565,5 +639,62 @@ mod tests {
         let first = highlight_lines("let x = 1;", "javascript", &theme);
         let second = highlight_lines("let x = 1;", "javascript", &theme);
         assert_eq!(first, second);
+    }
+
+    fn line_texts(lines: &[Line<'_>]) -> Vec<String> {
+        lines.iter().map(text).collect()
+    }
+
+    /// Runs of every line of `code` parsed from its first line, the reference a checkpoint must equal.
+    fn fresh(code: &str, language: &str) -> Lines {
+        let syntax = find_syntax(language).expect("syntax");
+        Checkpoint::start(language, syntax)
+            .advance(code)
+            .expect("parse")
+    }
+
+    #[test]
+    fn a_growing_block_continues_from_its_checkpoint_and_equals_a_fresh_parse() {
+        let source = "fn main() {\n    let s = \"multi\n    line\";\n    /* open\n comment */\n    let x = 1;\n}\n";
+        let mut grown = String::new();
+        for ch in source.chars() {
+            grown.push(ch);
+            let lines = cached("rust", &grown).expect("highlighted");
+            assert_eq!(*lines, fresh(&grown, "rust"), "after {grown:?}");
+        }
+    }
+
+    #[test]
+    fn growing_steps_continue_the_checkpoint_and_a_different_block_restarts_it() {
+        let syntax = find_syntax("python").expect("syntax");
+        let mut slot = None;
+        let mut code = String::from("# start\n");
+        let (_, first) = continue_from(&mut slot, &code, "python", syntax).expect("first");
+        assert!(!first, "nothing to continue yet");
+        for i in 0..40 {
+            code.push_str(&format!("x_{i} = {i}\n"));
+            let (lines, continued) =
+                continue_from(&mut slot, &code, "python", syntax).expect("step");
+            assert!(continued, "step {i}");
+            assert_eq!(lines, fresh(&code, "python"));
+        }
+        let (_, other) = continue_from(&mut slot, "y = 1\n", "python", syntax).expect("other");
+        assert!(
+            !other,
+            "a block that does not extend the prefix starts over"
+        );
+    }
+
+    #[test]
+    fn a_block_that_does_not_extend_the_checkpoint_parses_afresh() {
+        cached("rust", "let a = 1;\nlet b = 2;\n").expect("first");
+        let other = "// other\nlet c = 3;";
+        let lines = cached("rust", other).expect("second");
+        assert_eq!(*lines, fresh(other, "rust"));
+        let theme = theme();
+        assert_eq!(
+            line_texts(&highlight_lines(other, "rust", &theme)),
+            vec!["// other", "let c = 3;"]
+        );
     }
 }

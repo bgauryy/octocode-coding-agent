@@ -43,7 +43,7 @@ function host(...answers: Answer[]) {
 }
 
 it("keeps the last Docs list and revalidates it with its ETag, reusing it on 304 and replacing it on 200", async () => {
-	history.replaceState(null, "", "/?r=docs-a");
+	history.replaceState(null, "", "/w/docs-a/");
 	const seen = host(
 		{ status: 200, etag: 'W/"1"', body: list("first") },
 		{ status: 304, etag: 'W/"1"' },
@@ -61,22 +61,22 @@ it("keeps the last Docs list and revalidates it with its ETag, reusing it on 304
 });
 
 it("keeps one list per workspace and per scratch choice", async () => {
-	history.replaceState(null, "", "/?r=docs-b");
+	history.replaceState(null, "", "/w/docs-b/");
 	const seen = host({ status: 200, etag: 'W/"b"', body: list("b") }, { status: 200, etag: 'W/"c"', body: list("c") });
 	const api = createDocsApi("token");
 	await api.docs(false);
 	expect(api.cachedDocs(true)).toBeUndefined();
-	history.replaceState(null, "", "/?r=docs-c");
+	history.replaceState(null, "", "/w/docs-c/");
 	expect(api.cachedDocs(false)).toBeUndefined();
 	await api.docs(false);
 	expect(seen.map((request) => request.ifNoneMatch)).toEqual([null, null]);
 	expect(api.cachedDocs(false)).toEqual(list("c"));
-	history.replaceState(null, "", "/?r=docs-b");
+	history.replaceState(null, "", "/w/docs-b/");
 	expect(api.cachedDocs(false)).toEqual(list("b"));
 });
 
 it("refuses a 304 when it holds no list for that request", async () => {
-	history.replaceState(null, "", "/?r=docs-d");
+	history.replaceState(null, "", "/w/docs-d/");
 	host({ status: 304, etag: 'W/"1"' });
 	await expect(createDocsApi("token").docs(false)).rejects.toThrow("Could not load documents");
 });

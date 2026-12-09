@@ -8,7 +8,7 @@ import { plaintextStorageNotice } from "../src/core/auth-storage/keychain-login.
 
 const shown = vi.hoisted(() => ({ info: [] as string[] }));
 
-vi.mock("../src/modes/interactive/components/login-dialog.ts", () => ({
+vi.mock("../src/modes/rust-tui/host/components/login-dialog.ts", () => ({
 	LoginDialogComponent: class {
 		signal = new AbortController().signal;
 		showInfo(message: string) {
@@ -24,8 +24,7 @@ vi.mock("../src/modes/interactive/components/login-dialog.ts", () => ({
 
 vi.mock("../src/core/auth-storage/keychain.ts", () => ({ detectKeychain: () => undefined }));
 
-const { showApiKeyLoginDialog, showLoginDialog } =
-	await import("../src/modes/interactive/interactive-mode/login-dialogs.ts");
+const { showApiKeyLoginDialog, showLoginDialog } = await import("../src/modes/rust-tui/host/login-dialogs.ts");
 
 function host() {
 	return {

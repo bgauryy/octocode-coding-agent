@@ -143,6 +143,7 @@ export interface SessionPublic {
 	abort(reason?: AbortReason): Promise<void>;
 	compact(options?: ManualCompactionOptions): Promise<CompactionResult>;
 	abortRetry(): void;
+	stopModelWait(): void;
 	abortCompaction(): void;
 	abortBranchSummary(): void;
 }

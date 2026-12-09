@@ -24,8 +24,10 @@ describe("settings migrations at load", () => {
 	const open = (projectTrusted = false) => SettingsManager.create(project, agent, { projectTrusted });
 
 	it("turns an explicit externalAgents: true without a selection into the runners it meant, once", () => {
-		fs.writeFileSync(globalFile(), JSON.stringify({ externalAgents: true, defaultModel: "one" }));
+		const original = JSON.stringify({ externalAgents: true, defaultModel: "one" });
+		fs.writeFileSync(globalFile(), original);
 		const settings = open();
+		expect(fs.readFileSync(`${globalFile()}.bak`, "utf8")).toBe(original);
 		const written = JSON.parse(fs.readFileSync(globalFile(), "utf8"));
 		expect(written).toEqual({
 			externalAgents: true,
@@ -36,6 +38,7 @@ describe("settings migrations at load", () => {
 		const after = fs.readFileSync(globalFile(), "utf8");
 		const stamp = fs.statSync(globalFile()).mtimeMs;
 		open();
+		expect(fs.existsSync(`${globalFile()}.bak.1`)).toBe(false);
 		expect(fs.readFileSync(globalFile(), "utf8")).toBe(after);
 		expect(fs.statSync(globalFile()).mtimeMs).toBe(stamp);
 	});

@@ -1,14 +1,14 @@
 import { Container, getKeybindings, setKeybindings } from "@octocodeai/octocode-tui";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { KeybindingsManager } from "../src/core/keybindings.ts";
-import { AssistantMessageComponent } from "../src/modes/interactive/components/assistant-message.ts";
+import { AssistantMessageComponent } from "../src/modes/rust-tui/host/components/assistant-message.ts";
 import { initTheme } from "../src/theme/theme.ts";
 import {
 	LongResponse,
 	RESPONSE_HEAD_LINES,
 	RESPONSE_TAIL_LINES,
 	RESPONSE_FOLD_THRESHOLD,
-} from "../src/modes/interactive/components/long-response.ts";
+} from "../src/modes/rust-tui/host/components/long-response.ts";
 
 function source(count: number) {
 	let rows = Array.from({ length: count }, (_, i) => `row-${i}`);

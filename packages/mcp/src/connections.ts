@@ -1,6 +1,7 @@
 /** Connection lifecycle of the configured servers: start, wait, sign in, reconnect, enable and disable. */
 
 import type { McpContext } from "./host/types.ts";
+import type { McpServerEntry } from "./config.ts";
 import { hasDirectTools } from "./exposure.ts";
 import { McpSignInCancelledError, type McpSignInPrompt, signInMcpServer } from "./oauth.ts";
 import { saveConfig } from "./persistence.ts";
@@ -9,6 +10,7 @@ import type { McpServerConnection } from "./runtime.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { adoptHanded, bindOwner, type ConnectionOwner, type HandedConnection } from "./handover.ts";
 import { describeState, isEnabled, type McpServer } from "./server.ts";
+import { acquireSharedStdio, isShareableStdio } from "./shared-stdio.ts";
 import type { McpFeatureState } from "./state.ts";
 import { hideTools, registerTools } from "./tool-registry.ts";
 
@@ -53,23 +55,49 @@ async function createConnection(
 	const { createServerConnection } = await loadMcpRuntime();
 	if (!isCurrent()) return undefined;
 	const owner: ConnectionOwner = { state, isCurrent };
-	const connection = createServerConnection({
-		entry: server.entry,
-		cwd: state.sessionCwd,
-		createTransport: options.createTransport,
-		prepareLaunch: (entry, cwd) => owner.state.prepareLaunch(entry, cwd),
-		onLaunch: (launched, prepared) => owner.state.preparedLaunches.set(launched, prepared),
-		credentials: state.getCredentials(),
-		providerToken: async (provider) => owner.state.modelRegistry?.getApiKeyForProvider(provider),
-		log: state.getServerLog(),
-		onTools: (connection) => {
-			if (owner.isCurrent()) catalogChanged(owner.state, connection);
-		},
-		onChange: (connection) => {
-			if (owner.isCurrent()) onConnectionChange(owner.state, connection);
-			else owner.state.tokensAtSignIn.delete(connection);
-		},
-	});
+	const onLaunch = (launched: McpServerConnection, prepared: McpServerEntry) =>
+		owner.state.preparedLaunches.set(launched, prepared);
+	const onTools = (connection: McpServerConnection) => {
+		if (owner.isCurrent()) catalogChanged(owner.state, connection);
+	};
+	const onChange = (connection: McpServerConnection) => {
+		if (owner.isCurrent()) onConnectionChange(owner.state, connection);
+		else owner.state.tokensAtSignIn.delete(connection);
+	};
+	const providerToken = async (provider: string) => owner.state.modelRegistry?.getApiKeyForProvider(provider);
+	let preparedLaunch: McpServerEntry | undefined;
+	try {
+		preparedLaunch = state.prepareLaunch(server.entry, state.sessionCwd);
+	} catch {
+		preparedLaunch = undefined;
+	}
+	const connection =
+		preparedLaunch && isShareableStdio(state, server, preparedLaunch)
+			? acquireSharedStdio({
+					state,
+					server,
+					preparedLaunch,
+					prepareLaunch: (entry, cwd) => owner.state.prepareLaunch(entry, cwd),
+					createServerConnection,
+					credentials: state.getCredentials(),
+					providerToken,
+					log: state.getServerLog(),
+					onLaunch,
+					onTools,
+					onChange,
+				})
+			: createServerConnection({
+					entry: server.entry,
+					cwd: state.sessionCwd,
+					createTransport: options.createTransport,
+					prepareLaunch: (entry, cwd) => owner.state.prepareLaunch(entry, cwd),
+					onLaunch,
+					credentials: state.getCredentials(),
+					providerToken,
+					log: state.getServerLog(),
+					onTools,
+					onChange,
+				});
 	bindOwner(connection, owner);
 	server.connection = connection;
 	state.emitChange();

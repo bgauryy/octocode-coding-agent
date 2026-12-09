@@ -43,7 +43,7 @@ describe("context usage notice", () => {
 
 	it("states used, limit and what happens at the limit", () => {
 		expect(contextNoticeText(140_000, 184_000, 200_000)).toBe(
-			"[Context] 140k of 184k usable tokens used (76%); about 44k left before automatic compaction summarizes older turns. The window is 200k.",
+			"[Context] 140k of 184k usable tokens used (76%); about 44k left before automatic compaction summarizes older turns. The window is 200k. No text unless it changes your plan.",
 		);
 	});
 

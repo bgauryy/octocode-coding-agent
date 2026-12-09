@@ -96,7 +96,7 @@ Schema: `{"type":"object","required":["queries","reason"],"properties":{"reason"
 Give exactly one of url (fetch a public HTTP(S) page) or query (search); not for repository files. Returns text, JSON, images (PNG/JPEG/GIF/WebP, SVG as XML; large ones with the saved path) or the next URL of a cross-host redirect. JavaScript stays off.
 ```
 
-Schema: `{"type":"object","properties":{"reason":{"type":"string"},"url":{"type":"string","description":"Page to read"},"query":{"type":"string","description":"Search text"},"maxResults":{"type":"integer","description":"Search results (default 8, max 20)"},"maxChars":{"type":"integer","description":"Fetch preview chars (default 8000, 1,000–50,000); the rest is saved to a file to read by line range"}},"required":["reason"]}`
+Schema: `{"type":"object","properties":{"reason":{"type":"string"},"url":{"type":"string"},"query":{"type":"string"},"maxResults":{"type":"integer"},"maxChars":{"type":"integer"}},"required":["reason"]}`
 
 ### coordinate
 
@@ -104,7 +104,7 @@ Schema: `{"type":"object","properties":{"reason":{"type":"string"},"url":{"type"
 List teammates and reserve files (blocks conflicting edits and parsed bash writes; script runs are refused while a peer holds a lock). Worktrees share a team (`· worktree <dir>`); locks, `changes`, scratch are per worktree Also accepted: since, limit; a rejected call returns their schema.
 ```
 
-Schema: `{"type":"object","required":["action","reason"],"properties":{"reason":{"type":"string","description":"lock: what you will change"},"action":{"type":"string","enum":["list","lock","unlock","changes"],"description":"list: team/locks; lock: reserve; unlock: release (none: all); changes: recent edits"},"paths":{"type":"array","items":{"type":"string"},"description":"lock/unlock: files or \"dir/\"; changes: only under these"}}}`
+Schema: `{"type":"object","properties":{"reason":{"type":"string"},"action":{"type":"string","enum":["list","lock","unlock","changes"]},"paths":{"type":"array","items":{"type":"string"}}},"required":["action","reason"]}`
 
 ### sendMessage
 

@@ -7,8 +7,8 @@ import type { AssistantMessage } from "@octocodeai/octocode-ai";
 import { Container, type Component, TuiMainScreen } from "@octocodeai/octocode-tui";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { VirtualTerminal } from "../../tui/test/virtual-terminal.ts";
-import { AssistantMessageComponent } from "../src/modes/interactive/components/assistant-message.ts";
-import { RESPONSE_FOLD_THRESHOLD } from "../src/modes/interactive/components/long-response.ts";
+import { AssistantMessageComponent } from "../src/modes/rust-tui/host/components/assistant-message.ts";
+import { RESPONSE_FOLD_THRESHOLD } from "../src/modes/rust-tui/host/components/long-response.ts";
 import { initTheme } from "../src/theme/theme.ts";
 import { stripAnsi } from "../src/utils/ansi.ts";
 

@@ -14,7 +14,7 @@ import { getTerminalColorMode, setCapabilityOverrides } from "@octocodeai/octoco
 import type { AgentSession } from "../../core/agent-session.ts";
 import type { SettingsManager } from "../../core/settings-manager.ts";
 import { generateSystemThemeColors, SYSTEM_THEME_NAME } from "../../theme/system-theme.ts";
-import { getResolvedThemeColors } from "../../theme/theme.ts";
+import { getResolvedThemeColors, setTheme as applyTheme } from "../../theme/theme.ts";
 import { resolveThemeColors, withThemeTokenFallbacks } from "../../theme/theme-class.ts";
 import { getThemeByName, loadThemeJson, registeredThemes, setRegisteredThemes } from "../../theme/theme-loader.ts";
 import {
@@ -35,7 +35,7 @@ export function applyCapabilityOverrides(settings: SettingsManager): void {
 
 /**
  * The terminal's colours as the client read them (`hello.terminal.colors`, `terminal.appearance.colors`): the system
- * theme is generated from them, as the Node UI's `applyTerminalColors` does; a part not reported keeps its last value.
+ * theme is generated from them; a part not reported keeps its last value.
  */
 function applyReportedTerminalColors(reported: ReportedColors | undefined): void {
 	if (!reported) return;
@@ -68,7 +68,7 @@ interface RawTheme {
 function rawTheme(name: string, terminal: Appearance): RawTheme | undefined {
 	if (name === SYSTEM_THEME_NAME) {
 		// From the colours the client reported (`applyReportedTerminalColors`); from the appearance alone until it has,
-		// as Node does before the terminal answers its colour query.
+		// before the terminal answers its colour query.
 		const generated = generateSystemThemeColors({ ...getTerminalColors(), saturation: 1, appearanceHint: terminal });
 		return { values: generated.colors, dim: generated.dim, appearance: generated.appearance };
 	}
@@ -114,7 +114,7 @@ function themeParts(
 
 /**
  * The theme name `preview` (a picker's, not saved) or the setting names for the terminal's appearance and colour mode;
- * a setting that names no theme is the system theme, as in the Node UI (`InteractiveThemeController`).
+ * a setting that names no theme is the system theme (`InteractiveThemeController`).
  */
 function namedTheme(settings: SettingsManager, reported: TerminalAppearance, preview: string | undefined) {
 	applyCapabilityOverrides(settings);
@@ -127,7 +127,7 @@ function namedTheme(settings: SettingsManager, reported: TerminalAppearance, pre
 
 /**
  * The theme for the client: the one `namedTheme` names. A theme that does not load (a name from another machine's
- * settings, a broken file) falls back to the system theme, as the Node UI does, and `failure` says why in the Node
+ * settings, a broken file) falls back to the system theme, and `failure` says why in the
  * UI's words (`applyThemeName`).
  */
 function resolveClientTheme(
@@ -149,7 +149,7 @@ function resolveClientTheme(
 }
 
 /**
- * The session's themes (packages, features) by name, as the Node UI registers them after every binding and reload: the
+ * The session's themes (packages, features) by name: the
  * theme setting may name one of them.
  */
 export function registerSessionThemes(session: AgentSession): void {
@@ -185,6 +185,15 @@ export class ClientThemeState {
 		const { theme, failure } = resolveClientTheme(settings, this.appearance, this.preview);
 		this.failure = failure;
 		return theme;
+	}
+
+	/** Applies theme `name` in this process; saved to `settings` when given, else only previewed. Failures are returned. */
+	apply(name: string, settings?: SettingsManager): { success: boolean; error?: string } {
+		const result = applyTheme(name);
+		if (!result.success) return result;
+		settings?.setTheme(name);
+		this.preview = settings ? undefined : name;
+		return result;
 	}
 
 	/** From now on a theme that does not load is said. */

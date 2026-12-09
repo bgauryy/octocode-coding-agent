@@ -99,10 +99,24 @@ describe("a streamed delta crosses the host port without the whole message", () 
 				contentIndex: 0,
 				delta: "x",
 			});
+		const toolCall = { type: "toolCall", id: "c1", name: "read", arguments: {} };
+		expect(modelStreamChunk({ type: "text_start", contentIndex: 0, partial }).event).toEqual({
+			type: "text_start",
+			contentIndex: 0,
+		});
+		expect(modelStreamChunk({ type: "text_end", contentIndex: 0, content: "x", partial }).event).toEqual({
+			type: "text_end",
+			contentIndex: 0,
+			content: "x",
+		});
+		expect(
+			modelStreamChunk({ type: "toolcall_end", contentIndex: 0, toolCall, partial } as AssistantMessageEvent).event,
+		).toEqual({ type: "toolcall_end", contentIndex: 0, toolCall });
 		for (const event of [
 			{ type: "start", partial },
-			{ type: "text_start", contentIndex: 0, partial },
-			{ type: "text_end", contentIndex: 0, content: "x", partial },
+			{ type: "thinking_start", contentIndex: 0, partial },
+			{ type: "thinking_end", contentIndex: 0, content: "x", partial },
+			{ type: "toolcall_start", contentIndex: 0, partial },
 		] as AssistantMessageEvent[])
 			expect(modelStreamChunk(event).event).toBe(event);
 	});

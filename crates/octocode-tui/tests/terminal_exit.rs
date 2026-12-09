@@ -140,7 +140,11 @@ mod pty {
         let _ = reader.join();
         drop(master);
         let status = exits_within(&mut child, Duration::from_secs(5));
-        assert_eq!(status.code(), Some(1), "the terminal went away: {status:?}");
+        assert_eq!(
+            status.code(),
+            Some(129),
+            "the terminal went away: {status:?}"
+        );
     }
 
     /// A stop from outside (`kill -STOP`, a debugger) and the continue after it: the shell may have drawn on the screen

@@ -74,7 +74,7 @@ describe("action classes of tool calls", () => {
 		// and a read is a shell read or an MCP call: the shell's read of a file outside the workspace is a `read.outside` target.
 		expect(of(call("file", { queries: [{ type: "write", path: "src/a.ts", content: "" }] }))).toBeUndefined();
 		expect(of(call("bash", { command: "cat /etc/hosts" }))).toBe("shell");
-		expect(of(call("mcp__octocode__localFetch", { queries: [{ path: "/etc/hosts" }] }))).toBe("mcp.write");
+		expect(of(call("mcp__fixture__readFile", { queries: [{ path: "/etc/hosts" }] }))).toBe("mcp.write");
 		expect(of(call("bash", { command: "rm -rf ~" }))).toBe("shell.destructive");
 		expect(of(call("powershell", { command: "rm -rf /" }))).toBe("shell.destructive");
 		expect(of(call("web", { query: "pi agent" }))).toBe("web");
@@ -84,7 +84,7 @@ describe("action classes of tool calls", () => {
 		expect(of(call("mcp__browser__open", { url: "https://example.com" }))).toBe("mcp.write");
 		// The removed native tool is no longer classified: a same-named custom tool is not a browser.
 		expect(of(call("browser", { action: "evaluate", expression: "1" }))).toBeUndefined();
-		expect(of(call("mcp__octocode__localSearch", {}))).toBe("mcp.write");
+		expect(of(call("mcp__fixture__search", {}))).toBe("mcp.write");
 		expect(of(call("mcp__docs__write_page", {}))).toBe("mcp.write");
 		expect(of(call("mcp__unknown__thing", {}))).toBe("mcp.write");
 		expect(of(call("mcp__db__drop", {}))).toBe("mcp.write");
@@ -486,10 +486,10 @@ describe("permission gate", () => {
 
 	it("asks for MCP in manual and uses ordinary MCP policy in workspace", async () => {
 		const manual = setup("manual", { selects: ["Deny"] });
-		expect(await manual.gate(call("mcp__octocode__localSearch", { queries: [] }), manual.ctx)).toMatchObject({
+		expect(await manual.gate(call("mcp__fixture__search", { queries: [] }), manual.ctx)).toMatchObject({
 			block: true,
 		});
-		expect(manual.asked[0]).toContain("mcp__octocode__localSearch");
+		expect(manual.asked[0]).toContain("mcp__fixture__search");
 		const workspace = setup("workspace", { selects: ["Allow once"] });
 		expect(await workspace.gate(call("mcp__db__drop", { table: "users" }), workspace.ctx)).toBeUndefined();
 		expect(workspace.asked).toEqual([]);
@@ -552,12 +552,12 @@ describe("permission gate", () => {
 		// and a shell read. The path does not make an MCP read pre-approved, whether it is history or not.
 		for (const file of elsewhere.slice(0, 2))
 			expect(
-				await manual.gate(call("mcp__octocode__localFetch", { queries: [{ path: file }] }), manual.ctx),
+				await manual.gate(call("mcp__fixture__readFile", { queries: [{ path: file }] }), manual.ctx),
 				file,
 			).toBeUndefined();
 		expect(await manual.gate(call("bash", { command: `cat ${other}/${LIBRARY_FILE}` }), manual.ctx)).toBeUndefined();
 		expect(
-			await manual.gate(call("mcp__octocode__localFetch", { queries: [{ path: "/etc/hosts" }] }), manual.ctx),
+			await manual.gate(call("mcp__fixture__readFile", { queries: [{ path: "/etc/hosts" }] }), manual.ctx),
 		).toBeUndefined();
 		expect(manual.asked).toHaveLength(4);
 		expect(

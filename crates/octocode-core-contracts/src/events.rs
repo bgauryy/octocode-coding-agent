@@ -81,7 +81,6 @@ pub enum AgentLoopEvent {
         tool_name: String,
         #[serde(rename = "isError")]
         is_error: bool,
-        content: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         details: Option<Value>,
     },

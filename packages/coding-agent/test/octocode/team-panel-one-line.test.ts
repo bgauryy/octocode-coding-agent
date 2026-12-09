@@ -35,23 +35,28 @@ const strip = (line: string) => line.replace(/\u001b\[[0-9;]*m/g, "");
 const edge = (width: number, left: string, right: string) =>
 	`${left}${" ".repeat(width - left.length - right.length)}${right}`;
 
-describe("team panel: one grid row per agent", () => {
+// Contract: each agent has a head row (name, plain role column, goal, stats with cost) and, while it works, a `⎿ action`
+// row under its name; an idle agent takes one row and reads `idle` in its stats.
+describe("team panel: a head row and an action row per agent", () => {
 	beforeAll(() => initTheme("dark"));
 
-	it("keeps name and goal left and elapsed time and tokens right, without inline activity or detail cells", () => {
+	it("keeps name and goal left and elapsed time, tokens and cost right; the action sits on its own row", () => {
 		const { lines } = widgetRows(team, "main-0001", NOW, theme, 140);
 		const row = strip(lines.find((line) => line.includes("sneaky-dolphin"))!);
-		expect(row).toBe(edge(140, " ├ ⏺ sneaky-dolphin [implementer] · B607: Sonnet LLM-judge eval", "8m57s · 209k tok"));
-		expect(row).toContain("[implementer]");
-		for (const hidden of ["≈$", "claude-sonnet", "cached", "tool calls", "locks", "working", "shell:"])
+		expect(row).toBe(
+			edge(140, " ├ ⏺ sneaky-dolphin  implementer · B607: Sonnet LLM-judge eval", "8m57s · 209k tok · ≈$1.00"),
+		);
+		for (const hidden of ["claude-sonnet", "cached", "tool calls", "locks", "working", "shell:"])
 			expect(row).not.toContain(hidden);
-		expect(lines).toHaveLength(3);
-		// An idle agent's mark says it: no state word.
-		expect(strip(lines[2])).toMatch(/^ └ ○ wily-kelp/);
-		expect(strip(lines[2])).not.toContain("idle");
+		expect(strip(lines[2])).toBe(" │   ⎿ shell: yarn vitest run");
+		expect(lines).toHaveLength(4);
+		// An idle agent takes one row and says `idle` in its stats.
+		expect(strip(lines[3])).toMatch(
+			/^ └ ○ wily-kelp +implementer · B607: Sonnet LLM-judge eval +idle · 209k tok · ≈\$1\.00$/,
+		);
 	});
 
-	it("opens detail and activity below the head, without repeating its elapsed time or tokens", () => {
+	it("opens detail cells at the right edge of the action row, without repeating its elapsed time or tokens", () => {
 		const open = widgetRows(
 			team,
 			"main-0001",
@@ -66,11 +71,12 @@ describe("team panel: one grid row per agent", () => {
 			new Set(["sneaky-dolphin"]),
 		);
 		const text = open.lines.map(strip);
-		expect(text).toHaveLength(5);
-		expect(text[2]).toBe(edge(140, " │   claude-sonnet-5-5:medium", "≈$1.00 · 95% cached · 42 tool calls · 2 locks"));
-		expect(text[3]).toMatch(/^ │ +↳ shell: yarn vitest run$/);
+		expect(text).toHaveLength(4);
+		expect(text[2]).toBe(
+			edge(140, " │   ⎿ shell: yarn vitest run", "claude-sonnet-5-5:medium · 95% cached · 42 tool calls · 2 locks"),
+		);
 		expect(text[2]).not.toMatch(/8m57s|209k tok/);
-		expect(open.owners).toEqual([undefined, "sneaky-dolphin", "sneaky-dolphin", "sneaky-dolphin", "wily-kelp"]);
+		expect(open.owners).toEqual([undefined, "sneaky-dolphin", "sneaky-dolphin", "wily-kelp"]);
 	});
 
 	it("shows the current thinking gist below an expanded agent", () => {
@@ -89,10 +95,10 @@ describe("team panel: one grid row per agent", () => {
 			new Set([thinking.id]),
 		);
 		const text = lines.map(strip);
-		expect(text[1]).toMatch(/sneaky-dolphin.*8m57s · 209k tok$/);
+		expect(text[1]).toMatch(/sneaky-dolphin.*8m57s · 209k tok · ≈\$1\.00$/);
 		expect(text[1]).not.toContain("Thinking:");
-		expect(text[3]).toMatch(/^ +↳ Thinking: compare the footer rows$/);
-		expect(owners).toEqual([undefined, thinking.id, thinking.id, thinking.id]);
+		expect(text[2]).toMatch(/^ +⎿ Thinking: compare the footer rows$/);
+		expect(owners).toEqual([undefined, thinking.id, thinking.id]);
 	});
 
 	it("keeps every collapsed row within 80 and 60 columns and keeps its right-side stats", () => {
@@ -104,11 +110,12 @@ describe("team panel: one grid row per agent", () => {
 		for (const width of [80, 60]) {
 			const { text, owners } = at(width);
 			const row = text.find((line) => line.includes("sneaky-dolphin"))!;
-			expect(row).toContain("[implementer]");
-			expect(row).toContain(width === 80 ? "B607: Sonnet" : "B607:…");
-			expect(row).toMatch(/ {2}8m57s · 209k tok$/);
-			expect(text.join("\n")).not.toContain("shell:");
-			expect(owners).toEqual([undefined, "sneaky-dolphin", "wily-kelp"]);
+			expect(row).toContain("implementer");
+			// The goal gives way first (cut to what is left); the cost leaves the stats before the goal is gone.
+			expect(row).toContain(width === 80 ? "B607: Sonnet" : "B607:");
+			expect(row).toMatch(/ {2}8m57s · 209k tok(?: · ≈\$1\.00)?$/);
+			expect(text.join("\n")).toContain("⎿ shell:");
+			expect(owners).toEqual([undefined, "sneaky-dolphin", "sneaky-dolphin", "wily-kelp"]);
 		}
 	});
 

@@ -6,7 +6,7 @@ import type { Lease, LeaseConflict, LeaseRequest } from "../model.ts";
 import type { PeerLease, PeerLeases } from "../peer-leases.ts";
 import { dbFailure, leaseAge, resolveLockPath } from "../routing.ts";
 import { type TeamStore } from "../store.ts";
-import { pathKey } from "../store/workspace.ts";
+import { pathKey, teamWorkspace } from "../store/workspace.ts";
 import type { Member } from "@octocodeai/octocode-contracts/team";
 
 /** What path reservations use of the team (`Team`, `session.ts`). */
@@ -174,7 +174,8 @@ export function outsideReservation(host: ReservationHost): { holders: string[]; 
 			return { holders: ["team database"], text: describeReservation({ error: dbFailure(error) }, "") ?? "" };
 	}
 	// Another tool's agent: keyed by its lease owner, not the name it chose.
-	const peer = host.peerLeases().any();
+	const cwd = host.cwd();
+	const peer = host.peerLeases().any(cwd ? teamWorkspace(cwd) : undefined);
 	if (peer) {
 		holders.add(`${visibleControls(peer.name)} (${peer.owner})`);
 		text ??= describeReservation({ peer }, peer.path) ?? peer.path;
@@ -192,7 +193,8 @@ function anyReservationText(host: ReservationHost): string | undefined {
 	} catch (error) {
 		if (host.collaborating()) return describeReservation({ error: dbFailure(error) }, "");
 	}
-	const peer = host.peerLeases().any();
+	const cwd = host.cwd();
+	const peer = host.peerLeases().any(cwd ? teamWorkspace(cwd) : undefined);
 	return peer ? describeReservation({ peer }, peer.path) : undefined;
 }
 

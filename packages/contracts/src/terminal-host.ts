@@ -12,6 +12,7 @@ import {
 	TerminalStatusToneSchema,
 } from "./terminal-shared.ts";
 import { u16, u32, u64 } from "./integer-bounds.ts";
+import { WarningEntrySchema } from "./warnings.ts";
 
 /** The bridge's own host → client frames: who the host is, its settings, the footer, the commands and the queue. */
 
@@ -68,7 +69,7 @@ export const TerminalHostSettingsSchema = Type.Object(
 		/** What the client prints on the main screen after it exits. */
 		fullscreenExitOutput: StringEnum(["transcript", "resume-hint"] as const),
 		/**
-		 * `terminal.rustTuiExtras`: behaviour Node does not have (context menus, middle click, the horizontal wheel, sixel
+		 * `terminal.rustTuiExtras`: optional behaviour (context menus, middle click, the horizontal wheel, sixel
 		 * and half-block images, the image preview).
 		 */
 		extras: Type.Boolean(),
@@ -122,6 +123,19 @@ export const TerminalHostThemeSchema = Type.Object(
 	closed,
 );
 
+/** One kind of the startup status strip (`Context ✓ · Skills ✓ 17 · Model ✓`): its state, count and ctrl+o line. */
+export const TerminalStripEntrySchema = Type.Object(
+	{
+		label: Type.String({ minLength: 1, maxLength: 32 }),
+		state: StringEnum(["ready", "attention", "broken", "off"] as const),
+		/** Shown after the glyph; left out for the one ready item. */
+		count: Type.Optional(Type.String({ maxLength: 16 })),
+		/** What the expanded strip says beside the label (where the items came from). */
+		detail: Type.Optional(Type.String({ maxLength: 400 })),
+	},
+	closed,
+);
+
 export const TerminalStartupSchema = Type.Object(
 	{
 		/** The `session_start` reason. */
@@ -131,6 +145,8 @@ export const TerminalStartupSchema = Type.Object(
 		backlog: Type.Optional(
 			Type.Object({ items: BacklogStatesSchema, epics: BacklogStatesSchema, closed: u32() }, closed),
 		),
+		/** The status strip's kinds in order; absent when the host has none to show. */
+		strip: Type.Optional(Type.Array(TerminalStripEntrySchema, { maxItems: 8 })),
 	},
 	closed,
 );
@@ -176,6 +192,11 @@ export const TerminalHostMetaSchema = frame("host.meta", {
 	theme: TerminalHostThemeSchema,
 	settings: TerminalHostSettingsSchema,
 	startup: Type.Optional(TerminalStartupSchema),
+	/**
+	 * The warnings registry (`getWarningRegistry().list()`, resolved entries included): the startup summary counts and
+	 * names the active ones. It changes after startup, so a change is a new `host.meta`.
+	 */
+	warnings: Type.Optional(Type.Array(WarningEntrySchema)),
 	/** `KeybindingsManager.getResolvedBindings()`, each value an array of key ids as in `keybindings.json`. */
 	keybindings: Type.Record(Type.String(), Type.Array(Type.String())),
 	/** `process.platform`. */

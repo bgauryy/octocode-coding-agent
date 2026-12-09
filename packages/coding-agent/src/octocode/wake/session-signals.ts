@@ -28,7 +28,13 @@ export function bindSessionSignals(
 	);
 	api.bus.on("turn_start", async () => run((loop) => loop.turnStarted()));
 	api.bus.on("agent_settled", async (event, ctx) =>
-		run((loop) => loop.settled(event.willContinue ?? (ctx.hasPendingMessages() && !event.aborted), event.aborted)),
+		// A run that failed is stopped like an aborted one: no new run starts on top of it, what waited is handed over quietly.
+		run((loop) =>
+			loop.settled(
+				event.willContinue ?? (ctx.hasPendingMessages() && !event.aborted),
+				event.aborted || (event.outcome?.status === "failed" && event.willContinue !== true),
+			),
+		),
 	);
 	api.bus.on("session_before_compact", async () => run((loop) => loop.compactionStarted()));
 	api.bus.on("session_compact", async () => run((loop) => loop.compactionEnded()));

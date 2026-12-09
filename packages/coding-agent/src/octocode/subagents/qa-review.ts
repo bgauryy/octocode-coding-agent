@@ -153,7 +153,6 @@ export function qaReviewer(env: SpawnEnv, options: { timeoutMs?: number } = {}):
 			unreported,
 			skill,
 			pullRequest: request.pullRequest ? ` and its pull request ${request.pullRequest}` : "",
-			previous: request.previous?.map((finding) => `- ${finding}`).join("\n") ?? "",
 		});
 		const model = `${small}:${QA_THINKING}`;
 		// The limit stops the child (the signal reaches `spawnAgent`) and ends the review without a retry.

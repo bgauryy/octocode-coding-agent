@@ -231,7 +231,7 @@ export function registerCompaction(
 		// A forked session's history before the fork is in its sources' archives: its own (`ownArchives`, the pointer).
 		// The fork edge is written by the database writer: a fork made just now is read once it is acknowledged (bounded).
 		if (ctx.sessionManager.getHeader()?.parentSession) await sessionMirrorSettled(FORK_EDGE_WAIT_MS);
-		setSessionLineage(forkLineage(ctx.sessionManager));
+		setSessionLineage(forkLineage(ctx.sessionManager), ctx.sessionManager);
 		recordWarned = false;
 	});
 	// The session's record (goal, ending, repository) is rewritten after each run, so other sessions of the repository
@@ -251,7 +251,7 @@ export function registerCompaction(
 			recordWarned = true;
 		};
 		try {
-			const record = sessionRecordOf(ctx.sessionManager, sessionLineage());
+			const record = sessionRecordOf(ctx.sessionManager, sessionLineage(ctx.sessionManager));
 			if (record) scheduleSessionRecord(record).catch(warn);
 		} catch (error) {
 			warn(error);

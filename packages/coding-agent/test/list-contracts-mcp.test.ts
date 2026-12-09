@@ -9,7 +9,7 @@ import type { McpServerToolStates } from "../../mcp/src/api.ts";
 import { McpManagerView } from "../../mcp/src/ui.ts";
 import type { AskView } from "../src/core/features/types/ui.ts";
 import { KeybindingsManager } from "../src/core/keybindings.ts";
-import { DialogSelectorComponent } from "../src/modes/interactive/components/dialog-selector.ts";
+import { DialogSelectorComponent } from "../src/modes/rust-tui/host/components/dialog-selector.ts";
 import { showBoard } from "../src/octocode/backlog/board.ts";
 import { BacklogStore } from "../src/octocode/backlog/store.ts";
 import { registerCheckpoints } from "../src/octocode/files/checkpoint-command.ts";

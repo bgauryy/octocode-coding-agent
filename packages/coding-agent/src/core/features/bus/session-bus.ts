@@ -2,6 +2,7 @@ import { withSessionStorage } from "../../../storage/runtime-paths.ts";
 import { onlyReadsMessages, readsMessagesOnly } from "../runner/clone-messages.ts";
 import type { FeatureRecord, FeatureContext } from "../types.ts";
 import type { BusEventType } from "./events.ts";
+import { isSampled, sampled as sampledMark } from "./sampled.ts";
 
 /** A subscribed handler as the bus stores it. */
 export type BusHandler = (...args: unknown[]) => unknown;
@@ -20,6 +21,7 @@ export function subscribe(feature: FeatureRecord, event: string, handler: BusHan
 	const registered: BusHandler = (payload, context) =>
 		withSessionStorage((context as FeatureContext | undefined)?.sessionManager, () => handler(payload, context));
 	if (onlyReadsMessages(handler)) readsMessagesOnly(registered);
+	if (isSampled(handler)) sampledMark(registered);
 	const list = feature.handlers.get(event) ?? [];
 	list.push(registered);
 	feature.handlers.set(event, list);
@@ -47,6 +49,11 @@ export class SessionBus {
 	/** Whether any feature handles `event`, so core can skip building it. */
 	has(event: BusEventType): boolean {
 		return this.features.some((feature) => (feature.handlers.get(event)?.length ?? 0) > 0);
+	}
+
+	/** Whether any feature handles `event` with a handler that is not marked `sampled`. */
+	hasUnsampled(event: BusEventType): boolean {
+		return this.features.some((feature) => feature.handlers.get(event)?.some((handler) => !isSampled(handler)));
 	}
 
 	/** The buckets of `event`, copied at call time. */

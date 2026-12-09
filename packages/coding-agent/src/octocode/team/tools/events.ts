@@ -1,4 +1,4 @@
-import { type FeatureSetup, readsMessagesOnly } from "../../../core/features/index.ts";
+import { type FeatureSetup, readsMessagesOnly, sampled } from "../../../core/features/index.ts";
 import { resolveToolPath } from "../../shared/home.ts";
 import { modelLookup, optionalString, unpricedModel } from "../../shared/util.ts";
 import { errorMessage, isRecord } from "@octocodeai/octocode-contracts/guards";
@@ -36,7 +36,10 @@ export function registerTeamEvents(
 	// own progress for the idle-agent rule (`team/session/idle.ts`).
 	api.bus.on("turn_start", async () => team.onProgress());
 	api.bus.on("message_start", async () => team.onProgress());
-	api.bus.on("message_update", async () => team.onProgress());
+	api.bus.on(
+		"message_update",
+		sampled(async () => team.onProgress()),
+	);
 	api.bus.on("tool_execution_update", async () => team.onProgress());
 	api.bus.on("agent_settled", async (event) => team.onAgentSettled(event.outcome?.status, event.aborted));
 	// The loop reads queued steering right after `turn_end`: mail that arrived while the tools ran joins the next request

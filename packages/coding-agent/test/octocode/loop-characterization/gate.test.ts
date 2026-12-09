@@ -172,7 +172,7 @@ describe("the wake gate without a hold window (the suite's pinned 0)", () => {
 		expect(r.harness.getPendingResponseCount()).toBe(1);
 	});
 
-	it("delivers a background completion with the tool result at the next model request", async () => {
+	it("delivers a background completion once, after the run, as a follow-up", async () => {
 		const slow = blockingTool();
 		const r = await rig({ tools: [slow.tool] });
 		r.harness.setResponses([
@@ -186,10 +186,12 @@ describe("the wake gate without a hold window (the suite's pinned 0)", () => {
 		slow.release();
 		await running;
 		await r.harness.session.waitForIdle();
-		expect(r.requests).toHaveLength(1);
-		expect(count(r.requests[0], "WAKE-FOLLOW")).toBe(1);
-		expect(count(r.requests[0], "slow-result")).toBe(1);
-		expect(r.harness.getPendingResponseCount()).toBe(1);
+		// Contract: an explicit followUp is preserved across the tool boundary and delivered once after the run settles.
+		expect(r.requests).toHaveLength(2);
+		expect(count(r.requests[0], "WAKE-FOLLOW")).toBe(0);
+		expect(count(r.requests[1], "WAKE-FOLLOW")).toBe(1);
+		expect(count(r.requests[1], "slow-result")).toBe(1);
+		expect(r.harness.getPendingResponseCount()).toBe(0);
 	});
 });
 

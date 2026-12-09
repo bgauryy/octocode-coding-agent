@@ -20,7 +20,10 @@ export interface Finished {
 export const safe = (text: string | undefined, max = 200) => (text ? clip(text, max) : "");
 
 /** The most rows the panel takes, however tall the terminal (or when its height is unknown). */
-const PANEL_MAX_ROWS = 16;
+const PANEL_MAX_ROWS = 10;
+
+/** The mark before the line under an agent's row: its current action, or why it waits. */
+export const BELOW = "⎿";
 
 /**
  * The rows the panel may take on a terminal `rows` high: a third of it, never fewer than a header, an agent and a

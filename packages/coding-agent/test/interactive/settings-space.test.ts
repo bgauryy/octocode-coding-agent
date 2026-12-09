@@ -1,7 +1,7 @@
 import { setKeybindings, setKittyProtocolActive } from "@octocodeai/octocode-tui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { KeybindingsManager } from "../../src/core/keybindings.ts";
-import { SettingsListView } from "../../src/modes/interactive/components/settings-list-view.ts";
+import { SettingsListView } from "../../src/theme/settings-list-view.ts";
 import { initTheme } from "../../src/theme/theme.ts";
 
 beforeEach(() => {

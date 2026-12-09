@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { toolDisplayText, type ToolDisplay } from "@octocodeai/octocode-contracts";
 import { buildToolDisplay, toolDisplay } from "../../src/core/application/transcript-display.ts";
 import { displayCallHtml, displayResultHtml } from "../../src/core/export-html/display-html.ts";
-import { displayRenderers } from "../../src/modes/interactive/components/tool-execution/display.ts";
+import { displayRenderers } from "../../src/modes/rust-tui/host/components/tool-execution/display.ts";
 import { createToolDisplayAttacher } from "../../src/modes/rpc/tool-display.ts";
 import { bashDisplay, fileDisplay } from "../../src/octocode/files/display.ts";
 import { reasonRow } from "../../src/octocode/ui/reason-row.ts";

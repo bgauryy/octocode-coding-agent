@@ -5,8 +5,7 @@
 //! stdout (the terminal), a message for a missing editor, a UTF-8 byte order mark stripped (the reducer strips the
 //! one trailing newline). While the editor runs a Ctrl+C is the editor's, not a request to end the session
 //! (`SigintHold`). The event loop pauses its input reader and restores the terminal before calling this, then
-//! re-enters. Source of truth: `modes/interactive/external-editor.ts`, `modes/interactive/reference-launcher.ts`
-//! (`editorFamily`), `utils/foreground-child.ts`.
+//! re-enters.
 
 use std::io::Write;
 use std::path::Path;

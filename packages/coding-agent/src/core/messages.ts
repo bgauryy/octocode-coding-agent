@@ -34,7 +34,7 @@ export interface BashExecutionMessage {
 	fullOutputPath?: string;
 	/** The first line of the result (exit, time, size, what was trimmed); absent from feature results. */
 	header?: string;
-	/** Full display output, as older sessions recorded it; now a view reads `fullOutputPath`. Never added to model context. */
+	/** Full display output the host keeps for views (`application/service/host-output.ts`). Never added to model context. */
 	fullOutput?: string;
 	/** Explicit recovery information when complete display output could not be retained. */
 	fullOutputUnavailable?: string;

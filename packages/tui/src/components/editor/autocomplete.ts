@@ -107,11 +107,11 @@ export class EditorAutocomplete {
 
 	/** Inserts the chosen item, closes the list and continues with the next slash-command argument. */
 	acceptCompletion(item: AutocompleteItem): void {
-		const drillIn = this.autocompletePrefix.startsWith("@") && isDirectoryItem(item);
+		const drillIn = isDirectoryItem(item);
 		if (!this.insertCompletion(item, this.autocompletePrefix)) return;
 		this.cancelAutocomplete();
 		this.host.notifyChange();
-		// A directory in an @ list opens its children at once.
+		// A directory (in an @ or path list) opens its children at once.
 		if (drillIn) this.tryTriggerAutocomplete(true);
 		else this.continueCommandCompletion();
 	}

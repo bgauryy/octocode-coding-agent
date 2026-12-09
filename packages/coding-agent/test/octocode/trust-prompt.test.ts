@@ -6,7 +6,7 @@ import {
 	folderTrustPrompt,
 	type TrustPromptInput,
 	worktreeTrustPrompt,
-} from "../../src/modes/interactive/components/folder-trust-prompt.ts";
+} from "../../src/modes/rust-tui/host/components/folder-trust-prompt.ts";
 import { initTheme } from "../../src/theme/theme.ts";
 import { stripAnsi } from "../../src/utils/ansi.ts";
 import { homeFolderMessage, notTrustedExitLine, refusedFolderMessage } from "../../src/octocode/trust/messages.ts";

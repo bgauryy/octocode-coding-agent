@@ -2,7 +2,7 @@ import type { Model, Provider } from "@octocodeai/octocode-ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AuthStorage } from "../../../src/core/auth-storage.ts";
 import { ModelRuntime } from "../../../src/core/model-runtime.ts";
-import * as loginDialogs from "../../../src/modes/interactive/interactive-mode/login-dialogs.ts";
+import * as loginDialogs from "../../../src/modes/rust-tui/host/login-dialogs.ts";
 import { createHarness, type Harness } from "../harness.ts";
 import { createFakeHost } from "../../interactive-mode-host.ts";
 

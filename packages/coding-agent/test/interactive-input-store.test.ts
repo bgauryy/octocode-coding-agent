@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { selectEscapeAbortedRun, selectInterruptAt } from "../src/modes/interactive/state/input-slice.ts";
-import { createUiStore } from "../src/modes/interactive/state/store.ts";
+import { selectEscapeAbortedRun, selectInterruptAt } from "../src/modes/rust-tui/host/state/input-slice.ts";
+import { createUiStore } from "../src/modes/rust-tui/host/state/store.ts";
 
 describe("input slice", () => {
 	it("completes a double Esc within the window and starts over after it", () => {

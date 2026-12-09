@@ -15,6 +15,18 @@ const STREAMING: ReadonlySet<string> = new Set([
 	"model_wait",
 ]);
 
+/** What a model list was built from: the usable models, by identity, and the startup default. */
+interface CatalogKey {
+	models: readonly unknown[];
+	startup: string;
+}
+
+const sameCatalog = (first: CatalogKey | undefined, second: CatalogKey): boolean =>
+	first !== undefined &&
+	first.startup === second.startup &&
+	first.models.length === second.models.length &&
+	first.models.every((model, index) => model === second.models[index]);
+
 const differs = (first: unknown, second: unknown): boolean => JSON.stringify(first) !== JSON.stringify(second);
 
 /** A reply ended (its response's quota headers were read) or the run settled (a CLI's events came in). */
@@ -32,6 +44,8 @@ export class SessionFacts {
 	private readonly usage = new UsageTally();
 	/** A check was skipped since the last one (`hold`): the next is a full check. */
 	private due = false;
+	/** The catalog the last model list was built from: a settled run over the same one keeps that list. */
+	private catalog: CatalogKey | undefined;
 	private readonly session: () => ApplicationSession;
 	private readonly state: ApplicationStateStore;
 	private readonly quotas: QuotaSource | undefined;
@@ -45,6 +59,7 @@ export class SessionFacts {
 
 	/** Forget the entries read: the next check reads the session's spend from its first entry. */
 	reset(): void {
+		this.catalog = undefined;
 		this.usage.reset();
 	}
 
@@ -76,8 +91,15 @@ export class SessionFacts {
 		}
 		if (event && event.type !== "agent_settled") return;
 		const startup = session.settingsManager ? startupModel(session.settingsManager) : undefined;
-		const models = applicationModels(session, startup);
+		const key = {
+			models: session.modelRuntime?.getAvailableSnapshot() ?? [],
+			startup: JSON.stringify(startup ?? null),
+		};
 		const shown = this.state.getState();
+		// A full check (no event) always rebuilds; a settled run rebuilds only when the usable models or the default moved.
+		if (event && shown.models && sameCatalog(this.catalog, key)) return;
+		this.catalog = key;
+		const models = applicationModels(session, startup);
 		if (models && (differs(models, shown.models) || differs(startup, shown.startupModel)))
 			publish({ type: "session.models", models, ...(startup ? { startupModel: startup } : {}) });
 	}

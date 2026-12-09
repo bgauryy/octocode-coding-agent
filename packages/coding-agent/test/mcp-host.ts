@@ -5,4 +5,4 @@
 // loaded. The mcp and acp suites, whose every test drives MCP, list it in their setupFiles.
 import "../src/octocode/mcp-host/core-install.ts";
 import "../src/octocode/mcp-host/render-install.ts";
-import "../src/modes/interactive/mcp-ui-install.ts";
+import "../src/octocode/mcp-host/ui-install.ts";

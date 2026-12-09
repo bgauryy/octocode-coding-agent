@@ -309,12 +309,15 @@ export function installHiddenDeclarationsProjection(host: AgentHooksHost): void 
 export function installForcedPromptProjection(host: AgentHooksHost): void {
 	const agent = host.session.agent;
 	let pending: RequestSystemOverride | undefined;
-	agent.subscribe((event) => {
-		if (event.type !== "message_end" || event.message.role !== "assistant") return;
-		if (pending && event.message.stopReason !== "aborted" && event.message.stopReason !== "error")
-			host.tools.rememberRequestSystemOverride(pending);
-		pending = undefined;
-	});
+	agent.subscribe(
+		(event) => {
+			if (event.type !== "message_end" || event.message.role !== "assistant") return;
+			if (pending && event.message.stopReason !== "aborted" && event.message.stopReason !== "error")
+				host.tools.rememberRequestSystemOverride(pending);
+			pending = undefined;
+		},
+		{ deltas: false },
+	);
 	const previousTransformContext = agent.transformContext;
 	agent.transformContext = async (messages, signal) => {
 		const transformed = previousTransformContext ? await previousTransformContext(messages, signal) : messages;

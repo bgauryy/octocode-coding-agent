@@ -73,8 +73,9 @@ describe("notify: the natural call works", () => {
 		}
 		const { timerTool: build } = await import("../../../src/octocode/native/tools/notify/tool.ts");
 		const description = build({} as never).description;
-		expect(description.match(/Example:/g)).toHaveLength(1);
-		expect(description).toContain('filter:{agent:"');
+		// The description names each event's filter keys instead of carrying a worked example.
+		expect(description).toContain("agent.ended agent");
+		expect(description.match(/Example:/g) ?? []).toHaveLength(0);
 		expect(description).not.toContain("job");
 	});
 

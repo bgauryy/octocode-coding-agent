@@ -20,15 +20,19 @@ fn real_events_pass_the_filter_and_arrive_settled() {
     watcher.watch(root.clone(), true).unwrap();
     fs::write(root.join(".!1!real.ts"), "x").unwrap();
     fs::remove_file(root.join(".!1!real.ts")).unwrap();
-    fs::write(root.join("real.ts"), "x").unwrap();
+    // The platform stream can start a moment after `watch` returns: write again until an event arrives (20 s at most).
     let mut seen = Vec::new();
-    while let Ok(batch) = rx.recv_timeout(Duration::from_secs(10)) {
-        seen.extend(batch.into_iter().map(|e| e.path));
-        if seen.iter().any(|p| p.ends_with("real.ts")) {
-            break;
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while !seen
+        .iter()
+        .any(|p: &std::path::PathBuf| p.ends_with("real.ts"))
+        && std::time::Instant::now() < deadline
+    {
+        fs::write(root.join("real.ts"), "x").unwrap();
+        while let Ok(batch) = rx.recv_timeout(Duration::from_millis(700)) {
+            seen.extend(batch.into_iter().map(|e| e.path));
         }
     }
-    std::thread::sleep(Duration::from_millis(400));
     while let Ok(batch) = rx.try_recv() {
         seen.extend(batch.into_iter().map(|e| e.path));
     }

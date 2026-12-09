@@ -3,7 +3,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import type { ToolRenderers } from "../../src/core/features/types.ts";
 import { createBashToolDefinition } from "../../src/core/tools/bash.ts";
 import type { BashExecutionError } from "../../src/core/tools/bash/outcome.ts";
-import { ToolExecutionComponent } from "../../src/modes/interactive/components/tool-execution.ts";
+import { ToolExecutionComponent } from "../../src/modes/rust-tui/host/components/tool-execution.ts";
 import { withBuiltInRenderers } from "../../src/octocode/files/built-in-renderers.ts";
 import { renderBashResult, renderJobMessage } from "../../src/octocode/files/render.ts";
 import { initTheme, theme } from "../../src/theme/theme.ts";

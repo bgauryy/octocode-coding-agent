@@ -1,7 +1,7 @@
 import type { TUI } from "@octocodeai/octocode-tui";
 import { beforeAll, describe, expect, test, vi } from "vitest";
 
-import { ToolExecutionComponent } from "../src/modes/interactive/components/tool-execution.ts";
+import { ToolExecutionComponent } from "../src/modes/rust-tui/host/components/tool-execution.ts";
 import { initTheme } from "../src/theme/theme.ts";
 
 function row() {

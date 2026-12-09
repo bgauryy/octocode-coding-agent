@@ -60,7 +60,7 @@ function setup(
 	registerMonitor(api as never, {
 		isSubagent,
 		jobs: () => jobPids.map((pid) => ({ id: `j${pid}`, pid, log: "", startedAt: Date.now(), command: "" })),
-		carries: carries as never,
+		carries: carries,
 		notify: (notice) => notices.push(notice.title),
 		db: () => agent.db,
 		title: () => title,

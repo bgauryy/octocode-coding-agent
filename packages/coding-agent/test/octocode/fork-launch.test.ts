@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { handleForkLaunchCommand, parseForkLaunch } from "../../src/modes/interactive/interactive-mode/fork-launch.ts";
+import { handleForkLaunchCommand, parseForkLaunch } from "../../src/octocode/terminal-launch/fork-launch.ts";
 import * as tmux from "../../src/octocode/terminal-launch/tmux.ts";
 
 describe("parseForkLaunch", () => {

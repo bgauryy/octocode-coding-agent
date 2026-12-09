@@ -85,11 +85,14 @@ export function registerProcesses(api: FeatureSetup, options: ProcessesOptions):
 		const title = subagent
 			? processTitle(role, id)
 			: sessionProcessTitle(ctx.mode === "rpc" ? "rpc" : "main", sessionId);
-		// A pooled child shares its parent's OS process: the parent's title stays.
-		if (options.ownsProcess?.() ?? ownsProcess()) setProcessTitle(title);
+		const owns = options.ownsProcess?.() ?? ownsProcess();
 		unwatchMcp?.();
+		unwatchMcp = undefined;
 		sampler?.stop();
 		sampler = undefined;
+		// A pooled child shares its parent's OS process: the parent's title and process sampler stay.
+		if (!owns) return;
+		setProcessTitle(title);
 		const parent = subagent ? parentOf(env) : undefined;
 		const identity: SampleIdentity = {
 			role,

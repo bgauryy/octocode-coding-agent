@@ -4,6 +4,7 @@
 
 use fancy_regex::{NoExpand, Regex, RegexBuilder};
 use serde_json::{Map, Value};
+use std::borrow::Cow;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 const REPLACEMENT: &str = "[redacted]";
@@ -176,29 +177,38 @@ fn registered_pattern(held: &mut Registered) -> Option<Regex> {
     held.pattern.clone()
 }
 
-fn replace(regex: &Regex, text: &str) -> String {
+/// `text` unchanged (borrowed) when `regex` finds nothing; the replaced copy otherwise.
+fn replace<'a>(regex: &Regex, text: &'a str) -> Cow<'a, str> {
     // A pattern that gives up (backtrack limit) cannot say the text is clean: remove all of it.
     match regex.is_match(text) {
-        Ok(false) => text.to_owned(),
-        Ok(true) => regex.replace_all(text, NoExpand(REPLACEMENT)).into_owned(),
-        Err(_) => REPLACEMENT.to_owned(),
+        Ok(false) => Cow::Borrowed(text),
+        Ok(true) => Cow::Owned(regex.replace_all(text, NoExpand(REPLACEMENT)).into_owned()),
+        Err(_) => Cow::Owned(REPLACEMENT.to_owned()),
     }
 }
 
-/// `text` with credential-looking spans and registered credential values replaced by `[redacted]`.
-#[must_use]
-pub fn redact_secrets(text: &str) -> String {
+/// `text` with credential-looking spans and registered credential values replaced by `[redacted]`; borrowed when it
+/// holds none, so a clean string costs no allocation.
+fn redact_cow(text: &str) -> Cow<'_, str> {
     let pattern = registered_pattern(&mut registered());
-    let mut out = pattern.map_or_else(|| text.to_owned(), |regex| replace(&regex, text));
+    let mut out = pattern.map_or(Cow::Borrowed(text), |regex| replace(&regex, text));
     for entry in PATTERNS.iter() {
         if !(entry.gate)(&out)
             || entry.requires_digit && !out.bytes().any(|byte| byte.is_ascii_digit())
         {
             continue;
         }
-        out = replace(&entry.regex, &out);
+        if let Cow::Owned(next) = replace(&entry.regex, &out) {
+            out = Cow::Owned(next);
+        }
     }
     out
+}
+
+/// `text` with credential-looking spans and registered credential values replaced by `[redacted]`.
+#[must_use]
+pub fn redact_secrets(text: &str) -> String {
+    redact_cow(text).into_owned()
 }
 
 fn is_signature_key(key: &str) -> bool {
@@ -207,7 +217,7 @@ fn is_signature_key(key: &str) -> bool {
 
 fn redact_value(value: &Value, depth: usize) -> Value {
     match value {
-        Value::String(text) => Value::String(redact_secrets(text)),
+        Value::String(text) => Value::String(redact_cow(text).into_owned()),
         Value::Array(items) if depth < MAX_REDACT_DEPTH => Value::Array(
             items
                 .iter()
@@ -292,5 +302,15 @@ mod tests {
                 "{input}"
             );
         }
+    }
+
+    #[test]
+    fn a_clean_string_borrows_and_a_secret_is_replaced() {
+        let clean = "nothing to hide here, 12345";
+        assert!(matches!(redact_cow(clean), Cow::Borrowed(_)));
+        assert_eq!(redact_secrets(clean), clean);
+        let leaked = format!("key sk-{}", "q".repeat(24));
+        assert!(matches!(redact_cow(&leaked), Cow::Owned(_)));
+        assert_eq!(redact_secrets(&leaked), "key [redacted]");
     }
 }

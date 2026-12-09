@@ -74,7 +74,7 @@ const READY = { goal: "The crash is gone", why: "Users lose work" };
 const COMPLETION = (summary: string) => ({ summary, verification: "passed: ran the repro", files: ["src/a.ts"] });
 
 describe("the QA gate", () => {
-	it("still reviews a p1 bug the reviewer sent back, after its holder lowers the priority", async () => {
+	it("completes a p1 bug whose review found changes: the findings stay on the item", async () => {
 		const { reviewer, reviewed } = strictReviewer();
 		const { session, store } = workspace(reviewer);
 		const holder = session("session-holder");
@@ -84,12 +84,8 @@ describe("the QA gate", () => {
 		});
 		await holder({ op: "claim", id: "B1" });
 		await holder({ op: "done", id: "B1", completion: COMPLETION("first try") });
-		expect(store().get("B1")?.state).toBe("ongoing");
-		await holder({ op: "edit", items: [{ id: "B1", priority: "p2" }] });
-		await holder({ op: "done", id: "B1", completion: COMPLETION("second try") });
-		// Either the edit was refused and done was reviewed (and refused) again, or nothing was completed unreviewed.
-		const done = store().get("B1")?.state === "done";
-		expect(done && reviewed.length < 2).toBe(false);
+		expect(reviewed).toHaveLength(1);
+		expect(store().get("B1")?.state).toBe("done");
 	});
 });
 

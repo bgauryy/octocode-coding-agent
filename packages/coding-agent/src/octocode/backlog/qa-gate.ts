@@ -37,8 +37,6 @@ export interface QaRequest {
 	baseline?: string;
 	/** The item's plan, evidence, links, paths and latest notes: the reviewer cannot read the backlog itself. */
 	context?: QaItemContext;
-	/** The findings of the last review that sent the item back in this claim: the reviewer rechecks each first. */
-	previous?: string[];
 }
 
 const PULL_REQUEST_URL = /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+/;
@@ -61,7 +59,7 @@ export type QaReview =
 	| { unavailable: string };
 
 /** A review that gave a verdict. */
-export type QaVerdictReview = Extract<QaReview, { verdict: QaVerdict }>;
+type QaVerdictReview = Extract<QaReview, { verdict: QaVerdict }>;
 
 /** Runs one review; never rejects for an expected cause: no small model is `skipped`, a reviewer that cannot start or times out is `unavailable`. */
 export type QaReviewer = (request: QaRequest, ctx: FeatureContext, signal?: AbortSignal) => Promise<QaReview>;
@@ -132,7 +130,7 @@ const contextLines = (verdict: QaVerdict): string =>
 const bullets = (findings: readonly string[]): string => findings.map((finding) => `- ${finding}`).join("\n");
 
 /** The note a review leaves on the item: the verdict, the model and its cost, the summary and every finding. */
-export function qaNote(review: QaVerdictReview): string {
+function qaNote(review: QaVerdictReview): string {
 	const { verdict, model, cost } = review;
 	const head = `QA ${verdict.verdict} (${model}, $${cost.toFixed(4)}): ${verdict.summary}`;
 	const found = verdict.findings.length ? `\n${bullets(verdict.findings)}` : "";
@@ -140,61 +138,22 @@ export function qaNote(review: QaVerdictReview): string {
 	return `${head}${found}${contextLines(verdict)}${notes}`;
 }
 
-/** The refusal a holder reads when QA sends the item back: what was found, the round and where the item went. */
-function refusal(ref: string, review: QaVerdictReview, round: QaRound | undefined, version?: number): string {
-	const { verdict } = review.verdict;
-	const found = `${review.verdict.findings.length ? `\n${bullets(review.verdict.findings)}` : ""}${contextLines(review.verdict)}`;
-	const cost = `(${review.model}, $${review.cost.toFixed(4)})`;
-	// The send-back note bumped the item's version: a retry with the version read before the review would be refused as
-	// stale. Refresh the item so the retry uses the current goal, findings and declared version.
-	const now = version === undefined ? "" : ` Read the updated item before retrying (it is now at version ${version}).`;
-	const left = round
-		? round.n < round.cap
-			? ` This was QA round ${round.n} of ${round.cap}.`
-			: ` This was QA round ${round.n} of ${round.cap}: fix what you agree with; the next done completes without a review and records these findings as open.`
-		: "";
-	const what = verdict === "Changes required" ? "QA found changes required" : "QA could not verify it";
-	return `${ref} was not completed: ${what} ${cost}: ${review.verdict.summary}${found}\nThe item stays ongoing: fix these, then mark it done again.${left}${now}`;
-}
-
-/** A review's place in the claim's rounds: `n` of at most `cap`. */
-export interface QaRound {
-	n: number;
-	cap: number;
-}
-
-/**
- * The note of a `done` once QA sent the item back `cap` times in this claim: no further review runs, and the item
- * completes on the holder's word with the last review's findings kept as open, for the user to see on the board.
- */
-export function capNote(cap: number, findings: readonly string[]): string {
-	const open = findings.length ? ` Open findings of the last review:\n${bullets(findings)}` : "";
-	return `QA: done past the review cap (${cap} reviews sent it back in this claim); no further review ran.${open}`;
-}
-
 /** The note of a review owed because no reviewer could start: says the cause and what happens next. */
 const owedNote = (cause: string): string =>
 	`${QA_OWED_PREFIX} the independent review did not run (${cause}); it reruns when a reviewer can start. The item is done on the holder's word until then.`;
 
-/** The write that sends an item back to its holder: the state `ongoing` and a note. */
-export type QaSendBack = (ref: string, note: string) => Promise<number | undefined>;
+/** What a verdict that is not Ready adds to its note: the item is done and the findings stay open on it. */
+const OPEN_FINDINGS = "The item is done with these findings open: file a follow-up or reopen it to address them.";
 
 /**
- * Applies a review before the completion is written; only a session that is not a subagent runs one (a subagent may not move an item to the backlog). A pass returns the note to record with the completion; a skip
- * or an unavailable reviewer returns a note saying so (the latter marks the review owed and never blocks the item); a verdict that is not Ready writes their note through `sendBack`, then
- * throw the refusal the holder reads (so the holder is told in the same call that asked).
+ * Applies a review before the completion is written; only a session that is not a subagent runs one (a subagent may not move an item to the backlog). Returns the note to
+ * record with the completion and show in the reply, whatever the verdict: a verdict that is not Ready never blocks, its findings stay open on the item; a skip or an unavailable reviewer returns a note saying so
+ * (the latter marks the review owed).
  */
-export async function applyReview(
-	item: Item,
-	review: QaReview,
-	sendBack: QaSendBack,
-	round?: QaRound,
-): Promise<string> {
+export function applyReview(review: QaReview): string {
 	if ("skipped" in review)
 		return `${QA_SKIPPED_PREFIX} UNVERIFIED, no independent review ran (${review.skipped}). The item is done on the holder's word.`;
 	if ("unavailable" in review) return owedNote(review.unavailable);
 	const note = qaNote(review);
-	if (review.verdict.verdict === "Ready") return note;
-	const version = await sendBack(item.ref, note);
-	throw new Error(refusal(item.ref, review, round, version));
+	return review.verdict.verdict === "Ready" ? note : `${note}\n${OPEN_FINDINGS}`;
 }

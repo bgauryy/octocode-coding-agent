@@ -41,7 +41,9 @@ async function withStatus<T>(ctx: FeatureContext, label: string, work: () => Pro
 	show();
 	// RPC clients get the label once; only the TUI repaints the time.
 	const unsubscribe =
-		ctx.mode === "tui" ? animationClock.subscribe(show, { everyMs: MOTION.tickMs, kind: "info" }) : undefined;
+		ctx.mode === "tui" || ctx.mode === "terminal-client"
+			? animationClock.subscribe(show, { everyMs: MOTION.tickMs, kind: "info" })
+			: undefined;
 	try {
 		return await work();
 	} finally {

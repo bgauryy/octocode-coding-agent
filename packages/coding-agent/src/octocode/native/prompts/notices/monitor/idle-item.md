@@ -1,1 +1,1 @@
-{{ref}} is ongoing and yours, but nothing works on it. Continue it. If something outside your control blocks it, note the blocker on it (that silences this). Release it to todo only if you will not do it. Tell the user only if a decision is needed.
+{{ref}} is ongoing and yours, but nothing works on it. Continue it. If something outside your control blocks it, note the blocker on it (that silences this). Release it to todo only if you will not do it. {{> shared/decision-only.md}}

@@ -136,7 +136,8 @@ export function registerTerminal(api: FeatureSetup, options: { agentDir?: string
 	};
 
 	api.bus.on("session_start", (_event, started) => {
-		if (started.mode !== "tui" || !started.hasUI) return;
+		// Either terminal UI serves the editor hooks this uses (`terminal` may not depend on `shared`).
+		if (!started.hasUI || (started.mode !== "tui" && started.mode !== "terminal-client")) return;
 		try {
 			start(started);
 		} catch {

@@ -3,7 +3,7 @@
  * crash report and an exit all stop it). Anything else that writes to the terminal, such as `console.*`, would land in
  * the middle of the frame while this is true.
  */
-export type ScreenOwnerListener = (owned: boolean) => void;
+type ScreenOwnerListener = (owned: boolean) => void;
 
 let owned = false;
 const listeners = new Set<ScreenOwnerListener>();

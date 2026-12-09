@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { CONFIG_DIR_NAME } from "../../config.ts";
 import { atomicWriteFileSync } from "@octocodeai/octocode-common/atomic-file";
@@ -17,12 +17,13 @@ export interface SettingsManagerCreateOptions {
 export interface SettingsStorage {
 	/**
 	 * Read-only loads can leave a missing configuration directory untouched and take no lock; a returned write is
-	 * rejected.
+	 * rejected. With `backupOriginal`, a write first saves the file's current content next to it (`<file>.bak`, never
+	 * overwriting an earlier backup).
 	 */
 	withLock(
 		scope: SettingsScope,
 		fn: (current: string | undefined) => string | undefined,
-		options?: { readOnly?: boolean },
+		options?: { readOnly?: boolean; backupOriginal?: boolean },
 	): void;
 	/**
 	 * `withLock` for a write whose file commit runs off the event loop: `fn` runs now, readers in this process see its
@@ -56,6 +57,18 @@ export function toSettingsError(scope: SettingsScope, error: unknown, path?: str
 	};
 }
 
+/** Saves `content` as `<path>.bak`, or `<path>.bak.<n>` when a backup already exists: an earlier original is never replaced. */
+function writeBackup(path: string, content: string): void {
+	for (let n = 0; ; n++) {
+		try {
+			writeFileSync(n === 0 ? `${path}.bak` : `${path}.bak.${n}`, content, { flag: "wx" });
+			return;
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+		}
+	}
+}
+
 export class FileSettingsStorage implements SettingsStorage {
 	private readonly globalSettingsPath: string;
 	private readonly projectSettingsPath: string;
@@ -83,7 +96,7 @@ export class FileSettingsStorage implements SettingsStorage {
 	withLock(
 		scope: SettingsScope,
 		fn: (current: string | undefined) => string | undefined,
-		options: { readOnly?: boolean } = {},
+		options: { readOnly?: boolean; backupOriginal?: boolean } = {},
 	): void {
 		const path = scope === "global" ? this.globalSettingsPath : this.projectSettingsPath;
 		const dir = dirname(path);
@@ -107,6 +120,7 @@ export class FileSettingsStorage implements SettingsStorage {
 				throw new Error("Read-only settings transaction cannot write");
 			}
 			if (next !== undefined) {
+				if (options.backupOriginal && current !== undefined) writeBackup(path, current);
 				atomicWriteFileSync(path, next);
 				noteSettingsWritten(path, next);
 			}
@@ -129,7 +143,7 @@ export class InMemorySettingsStorage implements SettingsStorage {
 	withLock(
 		scope: SettingsScope,
 		fn: (current: string | undefined) => string | undefined,
-		options: { readOnly?: boolean } = {},
+		options: { readOnly?: boolean; backupOriginal?: boolean } = {},
 	): void {
 		const current = scope === "global" ? this.global : this.project;
 		const next = fn(current);

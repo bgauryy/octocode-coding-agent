@@ -3,6 +3,7 @@ import type * as OpenTarget from "@octocodeai/octocode-common/open-target";
 import type { TerminalHostFrame } from "@octocodeai/octocode-contracts";
 import { resetCapabilitiesCache, setCapabilityOverrides } from "@octocodeai/octocode-tui";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { getWarningRegistry } from "../src/core/application/warnings.ts";
 import type { FeatureSetup } from "../src/core/features/index.ts";
 import { type RustTuiOutcome, runRustTuiMode } from "../src/modes/rust-tui/index.ts";
 import { setItemLinkHandler } from "../src/octocode/shared/item-ref.ts";
@@ -35,7 +36,7 @@ afterEach(async () => {
 	vi.unstubAllEnvs();
 	setCapabilityOverrides({});
 	resetCapabilitiesCache();
-	// The colours a client reported are the process's, as the Node UI's are.
+	// The colours a client reported are the process's.
 	setTerminalColors({});
 });
 
@@ -158,6 +159,36 @@ describe("the bridge's host frames", () => {
 		await finish(client, outcome);
 	}, 60_000);
 
+	it("sends the warnings registry in host.meta and again when it changes", async () => {
+		const { client, outcome } = await start();
+		client.send(helloFrame());
+		await client.wait((frame) => frame.type === "snapshot");
+		const registry = getWarningRegistry();
+		const id = "test:bridge-warnings";
+		cleanups.push(() => registry.resolve(id));
+		const since = client.frames.length;
+		registry.report({
+			id,
+			source: "settings",
+			severity: "warning",
+			title: "A setting was ignored",
+			detail: ["line 3"],
+			fix: { command: "/settings" },
+		});
+		await client.wait(
+			(frame) => frame.type === "host.meta" && frame.warnings?.some((entry) => entry.id === id) === true,
+		);
+		const sent = ofType(client, "host.meta", since)
+			.at(-1)
+			?.warnings?.find((entry) => entry.id === id);
+		expect(sent).toMatchObject({ title: "A setting was ignored", fix: { command: "/settings" }, count: 1 });
+		registry.resolve(id);
+		await client.wait(
+			(frame) => frame.type === "host.meta" && frame.warnings?.find((entry) => entry.id === id)?.resolved === true,
+		);
+		await finish(client, outcome);
+	}, 60_000);
+
 	it("starts the client with a debug log only when one is named", async () => {
 		const quiet = await start();
 		quiet.client.send(helloFrame());
@@ -233,7 +264,7 @@ describe("the bridge's host frames", () => {
 			g: Number.parseInt(hex.slice(3, 5), 16),
 			b: Number.parseInt(hex.slice(5, 7), 16),
 		});
-		// What the Node UI draws for the same terminal (`createSystemTheme` once the colour query answered).
+		// What the host draws for the same terminal (`createSystemTheme` once the colour query answered).
 		const nodeAccent = (colors: typeof reported) => {
 			const value = generateSystemThemeColors({
 				foreground: rgb(colors.foreground),

@@ -57,13 +57,7 @@ const FIXTURES: Record<string, unknown[]> = {
 		}),
 		call("c-13", "turn.begin", { turn: 2, first: false, pendingInput: [], aborted: true }),
 	],
-	"call.turn-finish": [
-		call("c-14", "turn.finish", {
-			turn: 1,
-			message: { role: "assistant", content: [], stopReason: "toolUse" },
-			toolResults: [{ role: "toolResult", toolCallId: "toolu_a", toolName: "read", content: [], isError: false }],
-		}),
-	],
+	"call.turn-finish": [call("c-14", "turn.finish", { turn: 1, toolCallIds: ["toolu_a"] })],
 	"call.turn-prepare": [
 		call("c-19", "turn.prepare", { turn: 2, pendingInput: [] }),
 		call("c-20", "turn.prepare", {
@@ -96,6 +90,7 @@ const FIXTURES: Record<string, unknown[]> = {
 	"chunk.model-stream": [
 		chunk("c-7", { event: { type: "text_delta", contentIndex: 0, delta: "The loop" } }),
 		chunk("c-7", { event: { type: "toolcall_end", contentIndex: 1, toolCall: { type: "toolCall", id: "t1" } } }),
+		chunk("c-7", { event: { type: "start", partial: { role: "assistant", content: [] } }, lane: true }),
 	],
 	"reply.echo": [reply("c-1", { ping: [1, 2, 3] }), reply("c-2", null)],
 	"reply.tool-execute": [

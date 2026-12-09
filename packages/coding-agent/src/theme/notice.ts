@@ -4,8 +4,6 @@
  * same notice reads the same in print mode, RPC and a log; only the interactive status line paints it.
  */
 
-import { theme } from "./theme.ts";
-
 export interface Notice {
 	title: string;
 	rows?: ReadonlyArray<readonly [label: string, value: string]>;
@@ -71,19 +69,4 @@ export function styleNoticeWith(text: string, paint: Paint): string {
 			return paintValue(line, paint);
 		})
 		.join("\n");
-}
-
-const TOKENS: Record<NoticeRole, Parameters<typeof theme.fg>[0]> = {
-	text: "dim",
-	title: "accent",
-	label: "muted",
-	path: "accent",
-	id: "accent",
-	warning: "warning",
-	hint: "muted",
-};
-
-/** `styleNoticeWith` in the active theme's colors. */
-export function styleNotice(text: string): string {
-	return styleNoticeWith(text, (role, part) => (part ? theme.fg(TOKENS[role], part) : part));
 }

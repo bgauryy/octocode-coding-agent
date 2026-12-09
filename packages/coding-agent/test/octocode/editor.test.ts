@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from "vitest";
 import { VirtualTerminal } from "../../../tui/test/virtual-terminal.ts";
 import type { FeatureContext } from "../../src/core/features/index.ts";
 import { KeybindingsManager } from "../../src/core/keybindings.ts";
-import { DialogSelectorComponent } from "../../src/modes/interactive/components/dialog-selector.ts";
+import { DialogSelectorComponent } from "../../src/modes/rust-tui/host/components/dialog-selector.ts";
 import { CustomEditor } from "../../src/theme/custom-editor.ts";
 import { initTheme } from "../../src/theme/theme.ts";
 import {

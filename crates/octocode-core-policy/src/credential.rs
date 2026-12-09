@@ -8,7 +8,7 @@
 //! family refuses those (`shell/stores.rs`). The host supplies where this machine's folders are
 //! (`permission/credential-store.ts`).
 
-use crate::paths::{canonical_path, join, resolve_tool_path, shell_path};
+use crate::paths::{CanonicalBatch, join, resolve_tool_path, shell_path};
 use crate::shell::{encoded_powershell, home_spelling};
 use octocode_core_contracts::gate::{CredentialReadFacts, GateAnswer, GateCode, GateDecisionClass};
 use regex::Regex;
@@ -102,8 +102,9 @@ fn basename(word: &str) -> &str {
 }
 
 /// `file` canonical and lower-cased: a case-insensitive file system names one file several ways, and the extra match only asks.
-fn key(file: &Path) -> String {
-    canonical_path(file).to_string_lossy().to_lowercase()
+/// The paths of one question share their folders, so `batch` looks each folder up once.
+fn key(batch: &mut CanonicalBatch, file: &Path) -> String {
+    batch.canonical(file).to_string_lossy().to_lowercase()
 }
 
 /// What a read found: the path or command that reads a store, and the vendor store when it is another agent's.
@@ -135,11 +136,15 @@ struct Stores {
     literal: HashSet<String>,
     folders: HashSet<String>,
     vendors: HashMap<String, Vendor>,
+    /// The look-ups made so far, reused for the words of the command.
+    batch: CanonicalBatch,
 }
 
 impl Stores {
     fn new(facts: &CredentialReadFacts) -> Self {
         let home = Path::new(&facts.home);
+        let mut batch = CanonicalBatch::new();
+        let mut key = |file: &Path| key(&mut batch, file);
         let mut files = HashSet::new();
         let mut models = HashSet::new();
         let mut folders = HashSet::new();
@@ -184,12 +189,13 @@ impl Stores {
             literal,
             folders,
             vendors,
+            batch,
         }
     }
 
     /// Whether reading `file` (absolute) reads a store, and whose.
-    fn lookup(&self, file: &Path) -> Option<Store> {
-        let at = key(file);
+    fn lookup(&mut self, file: &Path) -> Option<Store> {
+        let at = key(&mut self.batch, file);
         if let Some(vendor) = self.vendors.get(&at) {
             return Some(Store::Vendor(*vendor));
         }
@@ -355,7 +361,7 @@ fn credential_hit(tool: &str, input: &Value, facts: &CredentialReadFacts) -> Opt
     if !tool.starts_with("mcp__") || facts.locations.is_empty() {
         return None;
     }
-    let stores = Stores::new(facts);
+    let mut stores = Stores::new(facts);
     let home = Path::new(&facts.home);
     facts.locations.iter().find_map(|file| {
         stores
@@ -472,6 +478,59 @@ mod tests {
             "{} differ:\n{}",
             differ.len(),
             differ.join("\n")
+        );
+        Ok(())
+    }
+
+    /// The look-ups one shell question makes when its words may name a store, under `home`.
+    fn look_ups_for(home: &Path, cwd: &Path) -> u32 {
+        let home_text = home.to_string_lossy();
+        let question = serde_json::json!({
+            "family": "credential-read", "tool": "bash",
+            "input": { "command": "git log --output=src/a.ts" },
+            "facts": {
+                "cwd": cwd, "home": home_text,
+                "stores": [format!("{home_text}/.octocode/agent"), format!("{home_text}/.pi/agent"), format!("{home_text}/.pi")],
+                "models": [cwd.join(".octocode/models.json"), cwd.join(".pi/models.json")],
+                "literalKeyModels": [], "env": {}, "locations": [], "grants": [],
+            },
+        });
+        crate::paths::look_count(true);
+        let answer = crate::gate_question::decide(&question.to_string()).expect("decided");
+        assert!(answer.contains("allow"), "{answer}");
+        crate::paths::look_count(true)
+    }
+
+    /// The store paths are made canonical once per question; a home that does not exist (or a store folder that does
+    /// not) is found missing once, not once per file under it: on an automounted `/home` each miss costs milliseconds.
+    #[test]
+    fn a_missing_home_is_looked_up_once_not_once_per_store_file()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let root = std::fs::canonicalize(dir.path())?;
+        std::fs::create_dir_all(root.join("repo/src"))?;
+        let count = look_ups_for(&root.join("missing-home"), &root.join("repo"));
+        assert!(
+            count <= 18,
+            "{count} look-ups for one question under a missing home"
+        );
+        Ok(())
+    }
+
+    /// A home that exists with most store folders missing, as on a real machine.
+    #[test]
+    fn a_real_home_costs_one_look_up_chain_per_missing_store_folder()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let root = std::fs::canonicalize(dir.path())?;
+        for each in ["home/.octocode/agent", "home/.config/gh", "repo/src"] {
+            std::fs::create_dir_all(root.join(each))?;
+        }
+        std::fs::write(root.join("home/.octocode/agent/auth.json"), "{}")?;
+        let count = look_ups_for(&root.join("home"), &root.join("repo"));
+        assert!(
+            count <= 80,
+            "{count} look-ups for one question under a real home"
         );
         Ok(())
     }

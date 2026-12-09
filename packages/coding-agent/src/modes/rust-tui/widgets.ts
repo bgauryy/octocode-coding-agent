@@ -13,6 +13,11 @@ import { theme } from "../../theme/theme.ts";
 
 /** Columns and rows a widget renders for until the client reports its terminal size. */
 const DEFAULT_SIZE = { columns: 100, rows: 24 };
+/**
+ * `octocode-tui`'s `widget_text_rows` draws one column of horizontal padding on each side (`width >= 3`), matching
+ * Node's `Text(line, 1, 0)`. Component widgets must render to that inner content width so right-aligned cells never wrap.
+ */
+const contentColumns = (columns: number): number => (columns >= 3 ? columns - 2 : Math.max(1, columns));
 /** The fastest a widget's lines are sent again: a ticking clock in a panel costs a frame a second, not one per tick. */
 const MIN_INTERVAL_MS = 100;
 
@@ -36,6 +41,8 @@ export interface WidgetHost {
 	mount(key: string, factory: WidgetFactory, options?: WidgetOptions): void;
 	/** Disposes the component under `key`, if any; true when there was one. */
 	unmount(key: string): boolean;
+	/** A left click on line `line` of the widget under `key`; its component decides what it does (it may re-render). */
+	click(key: string, line: number): void;
 	/** The client's terminal size: every widget renders again at it. */
 	resize(columns: number, rows: number): void;
 	/** Disposes every component (a reload, a session switch, the client gone). */
@@ -51,7 +58,7 @@ export function createWidgetHost(send: WidgetSink, now: () => number = Date.now)
 		if (widget.disposed) return;
 		widget.sentAt = now();
 		if (!widget.component) return;
-		const next = widget.component.render(size.columns);
+		const next = widget.component.render(contentColumns(size.columns));
 		if (widget.lines && next.length === widget.lines.length && next.every((line, at) => line === widget.lines?.[at]))
 			return;
 		widget.lines = next;
@@ -98,7 +105,7 @@ export function createWidgetHost(send: WidgetSink, now: () => number = Date.now)
 				},
 				terminal: {
 					get columns() {
-						return size.columns;
+						return contentColumns(size.columns);
 					},
 					get rows() {
 						return size.rows;
@@ -116,6 +123,22 @@ export function createWidgetHost(send: WidgetSink, now: () => number = Date.now)
 			mounted.delete(key);
 			release(widget);
 			return true;
+		},
+		click(key, line) {
+			const component = mounted.get(key)?.component;
+			component?.handleMouse?.({
+				type: "click",
+				button: "left",
+				x: 0,
+				y: line,
+				screenX: 0,
+				screenY: line,
+				width: contentColumns(size.columns),
+				height: mounted.get(key)?.lines?.length ?? 0,
+				shift: false,
+				alt: false,
+				ctrl: false,
+			});
 		},
 		resize(columns, rows) {
 			if (columns === size.columns && rows === size.rows) return;

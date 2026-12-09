@@ -324,13 +324,7 @@ impl AgentPool {
             // The main session's run is outside the limit: it takes no permit, so one that waits on the subagent it
             // started cannot starve it.
             let main_lane = req.lane == RunLane::Main;
-            let permit = tokio::select! {
-                biased;
-                () = cancel.cancelled() => None,
-                res = async {
-                    if main_lane { Some(None) } else { sem.acquire_owned().await.ok().map(Some) }
-                } => res,
-            };
+            let permit = acquire_run_place(&sem, &cancel, main_lane).await;
             let Some(_permit) = permit else {
                 if let Ok(mut map) = active_runs.lock() {
                     map.remove(&run_id);
@@ -486,5 +480,88 @@ impl AgentPool {
                 });
             }
         });
+    }
+}
+
+/// A run's place under the limit: `None` when the run was cancelled while it waited (no place is held then), `Some(None)`
+/// for the main lane, which takes none. A waiter cancelled mid-queue drops its pending acquire, which leaves the queue
+/// without taking or losing a place.
+async fn acquire_run_place(
+    sem: &Arc<Semaphore>,
+    cancel: &Cancellation,
+    main_lane: bool,
+) -> Option<Option<tokio::sync::OwnedSemaphorePermit>> {
+    tokio::select! {
+        biased;
+        () = cancel.cancelled() => None,
+        res = async {
+            if main_lane { Some(None) } else { Arc::clone(sem).acquire_owned().await.ok().map(Some) }
+        } => res,
+    }
+}
+
+#[cfg(test)]
+mod place_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn cancelling_queued_waiters_never_leaks_or_loses_a_place() {
+        let sem = Arc::new(Semaphore::new(2));
+        let holders = [
+            acquire_run_place(&sem, &Cancellation::new(), false)
+                .await
+                .unwrap(),
+            acquire_run_place(&sem, &Cancellation::new(), false)
+                .await
+                .unwrap(),
+        ];
+        assert_eq!(sem.available_permits(), 0);
+        let mut cancels = Vec::new();
+        let mut waiters = Vec::new();
+        for _ in 0..8 {
+            let cancel = Cancellation::new();
+            cancels.push(cancel.clone());
+            let sem = Arc::clone(&sem);
+            waiters.push(tokio::spawn(async move {
+                acquire_run_place(&sem, &cancel, false).await
+            }));
+        }
+        let survivor_cancel = Cancellation::new();
+        let survivor = {
+            let sem = Arc::clone(&sem);
+            let cancel = survivor_cancel.clone();
+            tokio::spawn(async move { acquire_run_place(&sem, &cancel, false).await })
+        };
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        // Cancel the queued waiters while places are being released under them.
+        let mut holders = holders.into_iter();
+        for (i, cancel) in cancels.iter().enumerate() {
+            cancel.cancel();
+            if i == 3 {
+                drop(holders.next());
+            }
+        }
+        for waiter in waiters {
+            // A waiter that won a place before its cancel holds it until dropped here.
+            drop(waiter.await.unwrap());
+        }
+        // The waiter that was never cancelled proceeds once a place is free.
+        let place = tokio::time::timeout(Duration::from_secs(5), survivor)
+            .await
+            .expect("the next waiter proceeds")
+            .unwrap();
+        assert!(matches!(place, Some(Some(_))));
+        drop(place);
+        drop(holders);
+        assert_eq!(sem.available_permits(), 2);
+    }
+
+    #[tokio::test]
+    async fn the_main_lane_takes_no_place() {
+        let sem = Arc::new(Semaphore::new(1));
+        let place = acquire_run_place(&sem, &Cancellation::new(), true).await;
+        assert!(matches!(place, Some(None)));
+        assert_eq!(sem.available_permits(), 1);
     }
 }

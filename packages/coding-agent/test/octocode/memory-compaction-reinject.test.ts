@@ -9,6 +9,7 @@ import {
 	restoreLimits,
 	RESTORE_FILE_CHARS,
 	RESTORE_MAX_FILES,
+	RESTORE_OUTLINE_CHARS,
 	RESTORE_TOTAL_CHARS,
 } from "../../src/octocode/compaction/restore.ts";
 import { PINNED_BUDGET, selectInjection } from "../../src/octocode/memory/inject.ts";
@@ -147,11 +148,11 @@ describe("window-derived sizes", () => {
 			expect(restoreLimits(window)).toEqual({
 				maxFiles: RESTORE_MAX_FILES,
 				fileChars: RESTORE_FILE_CHARS,
-				outlineChars: 4_000,
+				outlineChars: RESTORE_OUTLINE_CHARS,
 				totalChars: RESTORE_TOTAL_CHARS,
 			});
 		}
-		expect(restoreLimits(1_000_000).totalChars).toBe(RESTORE_TOTAL_CHARS * 5);
+		expect(restoreLimits(1_000_000).totalChars).toBe(RESTORE_TOTAL_CHARS * 2);
 	});
 
 	it("injects more pinned memories on a large window than the floor allows", () => {

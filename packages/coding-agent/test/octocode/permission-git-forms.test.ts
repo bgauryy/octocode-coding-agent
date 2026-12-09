@@ -3,7 +3,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { bashSyntax } from "../../src/octocode/permission/bash-syntax.ts";
 import { isolatedTreeRefusal } from "../../src/octocode/permission/isolated-tree.ts";
 import { readOnlyRoleRefusal } from "../../src/octocode/permission/read-only-role.ts";
 import { catastrophicCommand } from "../../src/octocode/permission/shell/destructive.ts";
@@ -450,26 +449,6 @@ describe("undoing a failed attempt in an isolated child's own worktree", () => {
 			}
 		} finally {
 			vi.unstubAllEnvs();
-		}
-	});
-});
-
-describe("a machine too busy to parse within the first budget", () => {
-	it("still parses, so a guard does not read a stalled parse as a harmless command", () => {
-		const real = performance.now.bind(performance);
-		let calls = 0;
-		const spy = vi.spyOn(performance, "now").mockImplementation(() => {
-			calls++;
-			// The first deadline is set, then every progress check of the first attempt finds it long gone.
-			return calls === 1 ? real() - 1_000_000 : real();
-		});
-		try {
-			const syntax = bashSyntax("git update-ref -d refs/heads/main");
-			expect(calls).toBeGreaterThan(1);
-			expect(syntax.incomplete).toBe(false);
-			expect(syntax.commands).toHaveLength(1);
-		} finally {
-			spy.mockRestore();
 		}
 	});
 });

@@ -121,12 +121,8 @@ export class SessionCompaction {
 		this._prewarm.drop();
 		// Nothing to summarize is an answer, not a failure: it throws before any compaction event, so no frontend reports it.
 		const model = session.model;
-		const settings = model
-			? session.settingsManager.getCompactionSettings(
-					model,
-					session.routedModel?.thinkingLevel ?? session.thinkingLevel,
-				)
-			: undefined;
+		const effThinking = session.routedModel?.thinkingLevel ?? session.thinkingLevel;
+		const settings = model ? session.settingsManager.getCompactionSettings(model, effThinking) : undefined;
 		const pathEntries = session.sessionManager.getBranch();
 		const planned =
 			model && settings
@@ -136,6 +132,7 @@ export class SessionCompaction {
 						model,
 						settings,
 						this.host.forcedSystemPrompt(),
+						effThinking,
 					)
 				: undefined;
 		const preparation = planned ?? (settings && prepareCompaction(pathEntries, settings));
@@ -221,20 +218,25 @@ export class SessionCompaction {
 	prewarm(tokens: number, model: Model<any>, thinking?: ThinkingLevel): void {
 		const { session } = this.host;
 		if (this.isRunning) return;
-		const settings = session.settingsManager.getCompactionSettings(
-			model,
-			thinking ?? session.routedModel?.thinkingLevel ?? session.thinkingLevel,
-		);
+		const effThinking = thinking ?? session.routedModel?.thinkingLevel ?? session.thinkingLevel;
+		const settings = session.settingsManager.getCompactionSettings(model, effThinking);
 		const forced = this.host.forcedSystemPrompt();
-		this._prewarm.dropIfStale(model, settings, forced, session.sessionManager);
+		this._prewarm.dropIfStale(model, settings, forced, session.sessionManager, effThinking);
 		if (!this._prewarm.due(tokens, model, settings)) return;
-		this._prewarm.start(session.sessionManager, session.featureHost, model, settings, {
-			forceSystemPrompt: forced,
-			watch: summaryStreamWatcher({ idleMs: session.settingsManager.getHttpIdleTimeoutMs() }),
-			// Speculative work gets one attempt. Foreground compaction owns retries if it needs a summary.
-			retry: { ...session.settingsManager.getRetrySettings(), enabled: false },
-			callbacks: {},
-		});
+		this._prewarm.start(
+			session.sessionManager,
+			session.featureHost,
+			model,
+			settings,
+			{
+				forceSystemPrompt: forced,
+				watch: summaryStreamWatcher({ idleMs: session.settingsManager.getHttpIdleTimeoutMs() }),
+				// Speculative work gets one attempt. Foreground compaction owns retries if it needs a summary.
+				retry: { ...session.settingsManager.getRetrySettings(), enabled: false },
+				callbacks: {},
+			},
+			effThinking,
+		);
 	}
 
 	/** Cancel in-progress compaction (manual or auto). */
@@ -266,10 +268,8 @@ export class SessionCompaction {
 	): Promise<boolean> {
 		const { session } = this.host;
 		const model = targetModel ?? session.model;
-		const settings = session.settingsManager.getCompactionSettings(
-			model,
-			targetThinking ?? session.routedModel?.thinkingLevel ?? session.thinkingLevel,
-		);
+		const effThinking = targetThinking ?? session.routedModel?.thinkingLevel ?? session.thinkingLevel;
+		const settings = session.settingsManager.getCompactionSettings(model, effThinking);
 		const failureKey = compactionAttemptKey(session.sessionManager.getSessionId(), model);
 		const limit = this._autoCompactionLimit.check(failureKey, reason);
 		if (limit === "quiet") return false;
@@ -293,7 +293,7 @@ export class SessionCompaction {
 			const forced = this.host.forcedSystemPrompt();
 			const planned =
 				reason === "threshold"
-					? this._prewarm.take(pathEntries, session.sessionManager.getSessionId(), model, settings, forced)
+					? this._prewarm.take(pathEntries, session.sessionManager.getSessionId(), model, settings, forced, effThinking)
 					: undefined;
 			if (!planned) this._prewarm.drop();
 			const preparation = planned ?? prepareCompaction(pathEntries, settings);

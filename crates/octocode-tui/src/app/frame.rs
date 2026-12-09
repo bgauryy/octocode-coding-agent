@@ -11,12 +11,12 @@
 //! - a deadline (`schedule_frame_in`): animation steps, the resize debounce, layer timeouts.
 //!
 //! The output gate (`Gate`): while more than `HIGH_WATER` bytes are queued for the terminal, frames wait (retrying every
-//! `RETRY`) until the queue falls under `LOW_WATER`; a pointer frame waits only once the queue reached the frame cap.
+//! `RETRY`) until the queue falls under `LOW_WATER`; pointer frames wait the same way.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 use tokio::time::{Instant, sleep_until};
 
 /// The draw rate cap.
@@ -43,33 +43,79 @@ enum Request {
     At(Instant),
 }
 
-#[derive(Debug, Clone, Copy)]
-enum Message {
-    Request(Request, Instant),
-    /// The frame's write was queued at this time.
-    Drawn(Instant),
+#[derive(Debug, Default)]
+struct Pending {
+    now: Option<Instant>,
+    pointer: Option<Instant>,
+    stream: Option<Instant>,
+    at: Option<Instant>,
+    /// Tracks whether the latest `Now` vs `Pointer` request sets `pointer` to `false` or `true`.
+    pointer_override: Option<bool>,
+    drawn: Option<Instant>,
+    closed: bool,
 }
 
-/// Schedules draws.
+impl Pending {
+    fn has_work(&self) -> bool {
+        self.now.is_some()
+            || self.pointer.is_some()
+            || self.stream.is_some()
+            || self.at.is_some()
+            || self.drawn.is_some()
+    }
+}
+
+#[derive(Debug)]
+struct Shared {
+    pending: Mutex<Pending>,
+    notify: Notify,
+}
+
+impl Shared {
+    fn new() -> Self {
+        Self {
+            pending: Mutex::new(Pending::default()),
+            notify: Notify::new(),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Pending> {
+        self.pending.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[derive(Debug)]
+struct RequesterInner {
+    shared: Arc<Shared>,
+}
+
+impl Drop for RequesterInner {
+    fn drop(&mut self) {
+        self.shared.lock().closed = true;
+        self.shared.notify.notify_one();
+    }
+}
+
+/// Schedules draws in O(1) memory regardless of request burst rate.
 #[derive(Debug, Clone)]
 pub struct FrameRequester {
-    tx: mpsc::UnboundedSender<Message>,
+    inner: Arc<RequesterInner>,
 }
 
 impl FrameRequester {
-    /// A requester without an output gate, and the receiver that gets one `()` per due frame.
+    /// A requester without an output gate, and the bounded receiver that gets one `()` per due frame.
     #[cfg(test)]
-    pub fn start() -> (Self, mpsc::UnboundedReceiver<()>) {
+    pub fn start() -> (Self, mpsc::Receiver<()>) {
         Self::start_gated(Arc::new(|| (0, None)))
     }
 
     /// A requester whose frames wait at the output gate `gate`.
-    pub fn start_gated(gate: Gate) -> (Self, mpsc::UnboundedReceiver<()>) {
-        let (tx, rx) = mpsc::unbounded_channel();
-        let (draw_tx, draw_rx) = mpsc::unbounded_channel();
+    pub fn start_gated(gate: Gate) -> (Self, mpsc::Receiver<()>) {
+        let shared = Arc::new(Shared::new());
+        let (draw_tx, draw_rx) = mpsc::channel(1);
         tokio::spawn(
             FrameScheduler {
-                rx,
+                shared: Arc::clone(&shared),
                 draw_tx,
                 gate,
                 deadline: None,
@@ -80,11 +126,36 @@ impl FrameRequester {
             }
             .run(),
         );
-        (Self { tx }, draw_rx)
+        (
+            Self {
+                inner: Arc::new(RequesterInner { shared }),
+            },
+            draw_rx,
+        )
     }
 
     fn send(&self, request: Request) {
-        let _ = self.tx.send(Message::Request(request, Instant::now()));
+        let now = Instant::now();
+        {
+            let mut pending = self.inner.shared.lock();
+            match request {
+                Request::Now => {
+                    pending.now = Some(pending.now.map_or(now, |prev| prev.min(now)));
+                    pending.pointer_override = Some(false);
+                }
+                Request::Pointer => {
+                    pending.pointer = Some(pending.pointer.map_or(now, |prev| prev.min(now)));
+                    pending.pointer_override = Some(true);
+                }
+                Request::Stream => {
+                    pending.stream = Some(pending.stream.map_or(now, |prev| prev.min(now)));
+                }
+                Request::At(at) => {
+                    pending.at = Some(pending.at.map_or(at, |prev| prev.min(at)));
+                }
+            }
+        }
+        self.inner.shared.notify.notify_one();
     }
 
     /// Draw as soon as the rate cap allows (keys, focus, a paste).
@@ -109,13 +180,14 @@ impl FrameRequester {
 
     /// The frame asked for was drawn and its bytes queued: the streaming interval counts from now.
     pub fn drawn(&self) {
-        let _ = self.tx.send(Message::Drawn(Instant::now()));
+        self.inner.shared.lock().drawn = Some(Instant::now());
+        self.inner.shared.notify.notify_one();
     }
 }
 
 struct FrameScheduler {
-    rx: mpsc::UnboundedReceiver<Message>,
-    draw_tx: mpsc::UnboundedSender<()>,
+    shared: Arc<Shared>,
+    draw_tx: mpsc::Sender<()>,
     gate: Gate,
     deadline: Option<Instant>,
     /// The pending frame follows the pointer: it waits only at the frame cap.
@@ -136,57 +208,75 @@ impl FrameScheduler {
         let after =
             |last: Option<Instant>, gap: Duration| last.map_or(now, |last| (last + gap).max(now));
         let capped = after(self.last_start, period(MAX_FPS));
+        let last_frame = self.last_end.max(self.last_start);
         match request {
             Request::Now => capped,
             Request::Pointer => after(self.last_start, period(POINTER_FPS)),
-            Request::Stream => after(self.last_end, STREAM_INTERVAL).max(capped),
+            Request::Stream => after(last_frame, STREAM_INTERVAL).max(capped),
             Request::At(at) => at.max(capped),
         }
     }
 
-    fn take(&mut self, message: Message) {
-        match message {
-            Message::Request(request, now) => {
-                let due = self.due(request, now);
-                // The frame serves every pending request; pointer input makes it a pointer frame, a key a key frame.
-                match request {
-                    Request::Pointer => self.pointer = true,
-                    Request::Now => self.pointer = false,
-                    Request::Stream | Request::At(_) => {}
-                }
-                self.deadline = Some(self.deadline.map_or(due, |current| current.min(due)));
+    /// Absorbs all coalesced requests from `self.shared`. Returns `false` when all requesters are gone and no
+    /// pending work remains.
+    fn drain_pending(&mut self) -> bool {
+        let batch = {
+            let mut pending = self.shared.lock();
+            if pending.closed && !pending.has_work() && self.deadline.is_none() {
+                return false;
             }
-            Message::Drawn(at) => self.last_end = Some(at),
+            let closed = pending.closed;
+            let state = std::mem::take(&mut *pending);
+            pending.closed = closed;
+            state
+        };
+        if let Some(at) = batch.drawn {
+            self.last_end = Some(at);
         }
+        for (request, now) in [
+            batch.now.map(|now| (Request::Now, now)),
+            batch.pointer.map(|now| (Request::Pointer, now)),
+            batch.stream.map(|now| (Request::Stream, now)),
+            batch.at.map(|at| (Request::At(at), at)),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let due = self.due(request, now);
+            self.deadline = Some(self.deadline.map_or(due, |current| current.min(due)));
+        }
+        if let Some(pointer) = batch.pointer_override {
+            self.pointer = pointer;
+        }
+        !batch.closed || self.deadline.is_some()
     }
 
     /// Whether the output queue holds the pending frame back.
     fn gated(&mut self) -> bool {
-        let (pending, cap) = (self.gate)();
+        // A pointer frame waits like any other: a mouse sweep must not fill the terminal's queue up to the frame cap.
+        let (pending, _cap) = (self.gate)();
         self.held = if self.held {
             pending > LOW_WATER
         } else {
             pending > HIGH_WATER
         };
-        if self.pointer {
-            return match cap {
-                Some(cap) => pending >= cap,
-                None => self.held,
-            };
-        }
         self.held
     }
 
     async fn run(mut self) {
+        let shared = Arc::clone(&self.shared);
         loop {
+            let notified = shared.notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if !self.drain_pending() {
+                break;
+            }
             let target = self.deadline.unwrap_or_else(Instant::now);
             tokio::select! {
-                // Requests first: everything already queued merges before a draw fires.
+                // Requests first: everything already coalesced merges before a draw fires.
                 biased;
-                message = self.rx.recv() => {
-                    let Some(message) = message else { break };
-                    self.take(message);
-                }
+                () = &mut notified => {}
                 () = sleep_until(target), if self.deadline.is_some() => {
                     let now = Instant::now();
                     if self.gated() {
@@ -196,8 +286,9 @@ impl FrameScheduler {
                     self.deadline = None;
                     self.pointer = false;
                     self.last_start = Some(now);
-                    if self.draw_tx.send(()).is_err() {
-                        break;
+                    match self.draw_tx.try_send(()) {
+                        Ok(()) | Err(mpsc::error::TrySendError::Full(())) => {}
+                        Err(mpsc::error::TrySendError::Closed(())) => break,
                     }
                 }
             }
@@ -218,7 +309,7 @@ mod tests {
         }
     }
 
-    fn drain(rx: &mut mpsc::UnboundedReceiver<()>) -> usize {
+    fn drain(rx: &mut mpsc::Receiver<()>) -> usize {
         let mut count = 0;
         while rx.try_recv().is_ok() {
             count += 1;
@@ -293,7 +384,7 @@ mod tests {
     /// Requests `request` every `every` for `span`, answering each draw with `drawn`; returns the draws.
     async fn drive(
         frames: &FrameRequester,
-        draws: &mut mpsc::UnboundedReceiver<()>,
+        draws: &mut mpsc::Receiver<()>,
         request: impl Fn(&FrameRequester),
         every: Duration,
         span: Duration,
@@ -391,18 +482,62 @@ mod tests {
         settle().await;
         assert_eq!(drain(&mut draws), 1);
         frames.drawn();
-        // A lone pointer frame goes past the high water, not past the cap.
+        // A pointer frame waits over the high water, below the cap too.
         pending.store(300 * 1024, Ordering::Relaxed);
-        frames.schedule_pointer();
-        settle().await;
-        advance(Duration::from_millis(20)).await;
-        settle().await;
-        assert_eq!(drain(&mut draws), 1);
-        pending.store(600 * 1024, Ordering::Relaxed);
         frames.schedule_pointer();
         settle().await;
         advance(Duration::from_millis(50)).await;
         settle().await;
-        assert_eq!(drain(&mut draws), 0, "at the cap the pointer frame waits");
+        assert_eq!(
+            drain(&mut draws),
+            0,
+            "over the high water a pointer frame waits"
+        );
+        pending.store(0, Ordering::Relaxed);
+        advance(Duration::from_millis(20)).await;
+        settle().await;
+        assert_eq!(drain(&mut draws), 1, "and draws once the queue drains");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn flooding_while_gated_stays_bounded_and_delivers_when_ungated() {
+        let pending = Arc::new(AtomicUsize::new(300 * 1024));
+        let gate_pending = Arc::clone(&pending);
+        let gate: Gate = Arc::new(move || (gate_pending.load(Ordering::Relaxed), Some(512 * 1024)));
+        let (frames, mut draws) = FrameRequester::start_gated(gate);
+        for _ in 0..100_000 {
+            frames.schedule_stream();
+        }
+        frames.schedule_frame();
+        settle().await;
+        advance(Duration::from_millis(50)).await;
+        settle().await;
+        assert_eq!(drain(&mut draws), 0, "still gated under flood");
+        pending.store(0, Ordering::Relaxed);
+        advance(Duration::from_millis(20)).await;
+        settle().await;
+        assert_eq!(
+            drain(&mut draws),
+            1,
+            "100k coalesced requests collapse to one draw"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn dropping_requester_while_work_is_pending_draws_once_then_exits_cleanly() {
+        let (frames, mut draws) = FrameRequester::start();
+        frames.schedule_frame();
+        // Drop the only requester while the scheduled frame is still pending.
+        drop(frames);
+        settle().await;
+        assert!(
+            draws.recv().await.is_some(),
+            "pending frame is still delivered"
+        );
+        // Scheduler must now exit and close `draws` rather than hanging forever.
+        let closed = tokio::time::timeout(Duration::from_millis(50), draws.recv())
+            .await
+            .expect("scheduler exited after final draw");
+        assert!(closed.is_none(), "draw channel closed after scheduler exit");
     }
 }

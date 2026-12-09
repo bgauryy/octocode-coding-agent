@@ -1,7 +1,7 @@
 import { setKeybindings, type TUI, visibleWidth } from "@octocodeai/octocode-tui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { KeybindingsManager } from "../src/core/keybindings.ts";
-import { RetryStatusIndicator } from "../src/modes/interactive/components/status-indicator.ts";
+import { RetryStatusIndicator } from "../src/modes/rust-tui/host/components/status-indicator.ts";
 import { detailHints, errorHints } from "../src/octocode/harness/picker-hints.ts";
 import { ruleLine } from "../src/theme/dynamic-border.ts";
 import { ManagePageComponent } from "../src/theme/manage-page.ts";

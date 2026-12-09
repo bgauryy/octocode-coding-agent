@@ -19,7 +19,7 @@ use crate::store::Cell;
 use crate::text::{WrapOptions, format_duration, wrap_line, wrap_plain};
 use crate::theme::{Token, glyphs};
 use crate::ui::cells::notice::{expand_hint, pad_of, sanitize, spaces};
-use crate::ui::cells::{CellLayout, CellRegion};
+use crate::ui::cells::{CellLayout, CellRegion, StreamCaches};
 use crate::ui::component::Ctx;
 use crate::ui::interact::{HoverStyle, Target};
 use crate::ui::markdown;
@@ -70,7 +70,20 @@ pub fn hidden(cell: &Cell, run: usize, ctx: &Ctx<'_>) -> bool {
 }
 
 /// The rows of one run: header, body when shown, a trailing blank row when more content follows.
+#[cfg(test)]
 pub fn layout(cell: &Cell, run: &Run<'_>, ctx: &Ctx<'_>, width: u16) -> CellLayout {
+    layout_cached(cell, run, ctx, width, None)
+}
+
+/// `layout`, a shown finished run's Markdown going through a stream cache when `streams` is given: the run sits in a
+/// message still streaming, which lays it out again on every frame.
+pub fn layout_cached(
+    cell: &Cell,
+    run: &Run<'_>,
+    ctx: &Ctx<'_>,
+    width: u16,
+    streams: Option<&mut StreamCaches>,
+) -> CellLayout {
     let theme = ctx.theme;
     let pad = pad_of(ctx);
     let hidden = hidden(cell, run.index, ctx);
@@ -117,6 +130,10 @@ pub fn layout(cell: &Cell, run: &Run<'_>, ctx: &Ctx<'_>, width: u16) -> CellLayo
                 inner,
                 &WrapOptions::indent(spaces(pad)),
             ));
+        } else if let Some(streams) = streams {
+            // Thinking text never draws Mermaid diagrams, as the stream cache's Markdown does not.
+            let key = format!("{:?}\u{0}thinking{}", cell.id, run.index);
+            layout.append(streams.markdown(&key, &sanitize(run.text), ctx, inner, italic, pad));
         } else {
             // Thinking text never draws Mermaid diagrams.
             let options = markdown::Options {
@@ -379,5 +396,24 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_finished_run_through_a_stream_cache_lays_out_as_uncached() {
+        let store = Store::new();
+        let cell = cell(message("m", "assistant", ""));
+        let text = "first **thought**\n\n- a\n- b\n\n```rust\nlet x = 1;\n```\n\ntail";
+        let (plain, cached, again) = with_ctx(&store, |ctx| {
+            let mut streams = StreamCaches::default();
+            let run = run(&["t-c"], text);
+            (
+                layout(&cell, &run, ctx, 40),
+                layout_cached(&cell, &run, ctx, 40, Some(&mut streams)),
+                layout_cached(&cell, &run, ctx, 40, Some(&mut streams)),
+            )
+        });
+        assert_eq!(rows(&cached), rows(&plain));
+        assert_eq!(rows(&again), rows(&plain));
+        assert_eq!(cached.lines, plain.lines);
     }
 }

@@ -1,4 +1,5 @@
 import type { WarningEntry, WarningInput, WarningsSnapshot } from "@octocodeai/octocode-contracts";
+import { isBackgroundSession } from "../../storage/runtime-paths.ts";
 
 /** The most entries kept; past it the oldest resolved entry, else the least recently seen, is dropped. */
 export const WARNING_LIMIT = 200;
@@ -48,6 +49,14 @@ export class WarningRegistry {
 		return true;
 	}
 
+	/** Drops every entry (a new session starts with none of the last one's causes); false when there was none. */
+	clear(): boolean {
+		if (this.entries.size === 0) return false;
+		this.entries.clear();
+		this.changed();
+		return true;
+	}
+
 	/** Every entry, oldest report first, resolved ones included; copies. */
 	list(): WarningEntry[] {
 		return [...this.entries.values()].map((entry) => structuredClone(entry));
@@ -89,13 +98,16 @@ export class WarningRegistry {
 }
 
 let shared: WarningRegistry | undefined;
+let backgroundShared: WarningRegistry | undefined;
 
-/** The process's registry; see `WarningRegistry` for how startup code and sessions reach it. */
+/** The process's registry; background subagents write to an isolated sink so they never pollute the foreground session. */
 export function getWarningRegistry(): WarningRegistry {
+	if (isBackgroundSession()) return (backgroundShared ??= new WarningRegistry());
 	return (shared ??= new WarningRegistry());
 }
 
 /** Drops the shared registry (tests). */
 export function resetWarningRegistry(): void {
 	shared = undefined;
+	backgroundShared = undefined;
 }

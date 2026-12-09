@@ -214,11 +214,12 @@ describe("defaultTools setting", () => {
 		try {
 			for (let pass = 0; pass < 2; pass++) {
 				const names = session.getAllTools().map((tool) => tool.name);
-				for (const name of ["read", "powershell", "edit", "write", "grep", "find", "ls"])
-					expect(names).not.toContain(name);
-				expect(session.getActiveToolNames().sort()).toEqual(["file"]);
+				for (const name of ["read", "powershell", "write", "grep", "find", "ls"]) expect(names).not.toContain(name);
+				// `edit` is registered (native/tools/file/edit-tool.ts) but active only when the setting lists it.
+				const active = options.tools?.includes("edit") ? ["edit", "file"] : ["file"];
+				expect(session.getActiveToolNames().sort()).toEqual(active);
 				expect(session.systemPrompt).toContain("- file:");
-				expect(session.systemPrompt).not.toContain("- edit:");
+				if (!options.tools) expect(session.systemPrompt).not.toContain("- edit:");
 				if (pass === 0) await session.reload();
 			}
 		} finally {
@@ -232,7 +233,7 @@ describe("defaultTools setting", () => {
 		// The tool reads workspace files because its server's entry declares it a reader, not because of its name.
 		const name = RESEARCH.reader;
 		const session = await createSession(
-			["file"],
+			["file", "edit"],
 			{},
 			[
 				(api) =>
@@ -270,11 +271,10 @@ describe("defaultTools setting", () => {
 				isError: false,
 			});
 			expect(result?.details).toMatchObject({ localReads: [{ whole: true }] });
-			const edit = session.agent.state.tools.find((tool) => tool.name === "file")!;
+			const edit = session.agent.state.tools.find((tool) => tool.name === "edit")!;
 			await edit.execute("edit", {
 				queries: [
 					{
-						type: "edit",
 						path: file,
 						reason: "Update the fixture",
 						edits: [{ oldText: "before", newText: "after" }],

@@ -1,7 +1,7 @@
 import path from "node:path";
 import type { Component } from "@octocodeai/octocode-tui";
 import type { ToolDisplay } from "@octocodeai/octocode-contracts";
-import { parseSkillBlock } from "../../core/agent-session/prompt-expansion.ts";
+import { parseSkillBlock } from "../../core/skill-block.ts";
 import { shortPath } from "../../utils/display-path.ts";
 import { plural } from "../shared/text.ts";
 import type { Theme } from "../../theme/theme.ts";

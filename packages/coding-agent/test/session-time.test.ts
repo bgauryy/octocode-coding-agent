@@ -3,7 +3,7 @@ import {
 	formatDuration,
 	formatSessionTime,
 	formatStart,
-} from "../src/modes/interactive/components/session-selector/utils.ts";
+} from "../src/modes/rust-tui/host/components/session-selector/utils.ts";
 
 const clock = (date: Date) => date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 

@@ -1,6 +1,6 @@
 /**
  * `settings.list`, `settings.set`, `themes.list` and `theme.set` (`crates/octocode-tui/WIRE.md` §5): the configuration
- * catalog the Node `/settings` selector lists (`createConfiguration`, every switchable entry with its id, kind and
+ * catalog the `/settings` selector lists (`createConfiguration`, every switchable entry with its id, kind and
  * values), and the themes. A write goes through the catalog's owner; the client then gets one `host.meta`, which carries the
  * settings and the theme.
  */
@@ -17,7 +17,7 @@ import {
 import { findLeaf } from "../../configuration/settings-leaves.ts";
 import { getAvailableThemesWithPaths, getThemeByName } from "../../theme/theme-loader.ts";
 import { parseAutoThemeSetting } from "../../theme/theme-terminal.ts";
-import { isLiveSetting } from "../interactive/interactive-mode/live-settings.ts";
+import { isLiveSetting } from "./host/live-settings.ts";
 import type { Bridge } from "./bridge.ts";
 
 type Catalog = TerminalResponseData<"settings.list">;
@@ -36,7 +36,7 @@ export function sessionCatalog(bridge: Bridge): ConfigCatalog {
 		live: {
 			...(mcpSwitch ? { mcpSwitch } : {}),
 			...(events ? { mcpReload: () => requestMcpReload(events), mcpStatus: () => getMcpSessionStatus(events) } : {}),
-			// What the Node terminal applies at once, the client applies from the next `host.meta`.
+			// What applies at once elsewhere, the client applies from the next `host.meta`.
 			applySetting: (key) => {
 				if (!isLiveSetting(key)) return false;
 				bridge.settingsChanged();
@@ -67,7 +67,7 @@ function bounds(key: string, kind: SettingRow["kind"]): Partial<SettingRow> {
 }
 
 /**
- * One catalog entry as a settings row. A structured value (`json`) is its JSON text, as the Node selector shows it
+ * One catalog entry as a settings row. A structured value (`json`) is its JSON text
  * (`(unset)` when no file sets it); the client draws it read-only and names `/settings set` to change it.
  */
 function settingRow(entry: ConfigEntry, scope: ConfigScope): SettingRow | undefined {
@@ -83,12 +83,13 @@ function settingRow(entry: ConfigEntry, scope: ConfigScope): SettingRow | undefi
 	};
 	if (valueType.type === "json")
 		return { ...row, kind: "json", value: value === undefined ? "(unset)" : JSON.stringify(value) };
-	if (!isScalar(value)) return undefined;
+	if (!isScalar(value) && value !== undefined) return undefined;
 	const kind = valueType.type === "toggle" ? "boolean" : valueType.type;
 	return {
 		...row,
 		kind,
-		value,
+		// A setting no file sets has no value: the client shows it unset and clears it with an empty input.
+		value: value ?? (kind === "boolean" ? false : null),
 		...bounds(entry.id, kind),
 		...(valueType.type === "enum" ? { values: [...valueType.values] } : {}),
 	};
@@ -111,9 +112,11 @@ export async function setSetting(
 	const entry = await catalog.get(key);
 	if (!entry) throw new Error(`Unknown setting: ${key}`);
 	const result = await catalog.apply(
-		entry.valueType.type === "toggle"
-			? { verb: value === true ? "enable" : "disable", id: key, scope }
-			: { verb: "set", id: key, value, scope },
+		value === null
+			? { verb: "unset", id: key, scope }
+			: entry.valueType.type === "toggle"
+				? { verb: value === true ? "enable" : "disable", id: key, scope }
+				: { verb: "set", id: key, value, scope },
 	);
 	if (result.status === "refused") throw new Error(result.reason);
 	await catalog.settle([result]);

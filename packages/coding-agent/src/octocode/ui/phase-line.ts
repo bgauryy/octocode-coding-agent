@@ -1,4 +1,5 @@
 import type { FeatureSetup, FeatureContext } from "../../core/features/index.ts";
+import { hasTerminalUi } from "../shared/terminal-ui.ts";
 import { isPendingPhase, sessionPhaseOf } from "../shared/session-phase.ts";
 import { registerPhaseFeed } from "./phase-feed.ts";
 import type * as PhaseLineView from "./phase-line-view.ts";
@@ -49,7 +50,7 @@ export function registerPhaseLine(api: FeatureSetup): void {
 	};
 	api.bus.on("session_start", async (_event, current) => {
 		leave(ctx);
-		if (current.mode !== "tui" || !current.hasUI) return;
+		if (!hasTerminalUi(current)) return;
 		view ??= await import("./phase-line-view.ts");
 		ctx = current;
 		unsubscribe = store.subscribe(sync);

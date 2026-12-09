@@ -16,7 +16,7 @@ import {
 	type EditorInvocation,
 	type OpenerHost,
 	type SystemOpenShows,
-} from "./interactive/reference-launcher.ts";
+} from "./reference-launcher.ts";
 import type { TUI } from "@octocodeai/octocode-tui";
 
 export interface FileLocation {
@@ -103,13 +103,13 @@ export interface ReferenceNotices {
 	showWarning(message: string): void;
 }
 
-/** A host that runs terminal editors on its own terminal (the Node UI). */
+/** A host that runs terminal editors on its own terminal (a terminal UI). */
 export interface ReferenceHost extends ReferenceNotices {
 	ui: TUI;
 }
 
 /**
- * Runs a terminal editor (one that is not detached) for a location. The Node UI stops its screen and waits for it; a
+ * Runs a terminal editor (one that is not detached) for a location. A terminal UI stops its screen and waits for it; a
  * terminal client in another process gets the invocation back and runs it there.
  */
 export type ForegroundEditor = (invocation: EditorInvocation, location: FileLocation) => Promise<void>;

@@ -7,6 +7,9 @@ const priorityOf = (entry: Entry<unknown>): Priority => (entry.type === "event" 
 const inOrder = (a: Logged<unknown>, b: Logged<unknown>): number =>
 	Number(priorityOf(b) === "urgent") - Number(priorityOf(a) === "urgent") || a.arrival - b.arrival;
 
+const isFollowUp = (entry: Logged<unknown>): boolean =>
+	entry.type === "event" && entry.afterRun === true && entry.priority !== "urgent";
+
 /** Entries waiting for a safe boundary. Arrival and wake decisions are O(1), including during an idle burst. */
 export class LoopQueues<C> {
 	private readonly queues: Record<QueueId, Array<Logged<C>>> = { Q1: [], Q2: [], Q3: [] };
@@ -65,6 +68,14 @@ export class LoopQueues<C> {
 
 	takeBatch(boundary = false): Array<Logged<C>> {
 		const entries = this.take("Q1").concat(this.take("Q2"));
+		if (boundary) {
+			// A follow-up is delivered once, after the run settles: it stays queued across step boundaries.
+			const kept = entries.filter(isFollowUp);
+			if (kept.length > 0) {
+				this.restore(kept);
+				entries.splice(0, entries.length, ...entries.filter((entry) => !isFollowUp(entry)));
+			}
+		}
 		return (boundary ? entries : entries.concat(this.take("Q3"))).sort(inOrder);
 	}
 

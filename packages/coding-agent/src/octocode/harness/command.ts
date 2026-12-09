@@ -16,6 +16,7 @@ import { runPluginCommand } from "../plugins/marketplace/command.ts";
 import { type Subcommands, say, wordCompletions } from "../shared/commands.ts";
 import { homeTilde } from "@octocodeai/octocode-common/home-tilde";
 import { confirmAction, successNotice } from "../shared/page.ts";
+import { switchMoved } from "./switch-moved.ts";
 import { addSkillActions } from "./add-skill.ts";
 import { HarnessPicker } from "./picker.ts";
 import { HARNESS_SECTIONS, type HarnessSection, sectionOf } from "./sections.ts";
@@ -55,41 +56,6 @@ const USAGE = [
 	"  /harness hooks [events|test <Event> [<tool or matcher> [<json>]]]",
 	"  /harness config",
 ].join("\n");
-
-/**
- * The retired `/harness enable|disable` as the `/settings` line that replaces it. A word that is an id already
- * (`kind:name`) stays; a bare name resolves through the catalog when exactly one entry has that name.
- */
-async function switchMoved(
-	action: string,
-	words: readonly string[],
-	catalog: ReturnType<typeof createConfiguration>,
-): Promise<string> {
-	const local = words.some((word) => word === "--local" || word === "--project");
-	const force = words.includes("--force");
-	const ids: string[] = [];
-	const unresolved: string[] = [];
-	for (const word of words.filter((candidate) => !candidate.startsWith("--"))) {
-		if (word.includes(":")) {
-			ids.push(word);
-			continue;
-		}
-		const named = (await catalog.list({ text: word })).filter(
-			(entry) => entry.id.slice(entry.id.indexOf(":") + 1).toLowerCase() === word.toLowerCase(),
-		);
-		// `claude` names a harness and its hooks row alike: the harness is what a bare name meant.
-		const harnesses = named.filter((entry) => entry.kind === "harness");
-		const pick = named.length === 1 ? named : harnesses.length === 1 ? harnesses : [];
-		if (pick.length === 1) ids.push(pick[0].id);
-		else unresolved.push(word);
-	}
-	const flags = `${local ? " --local" : ""}${force ? " --force" : ""}`;
-	const head = `/harness ${action} moved to /settings.`;
-	if (unresolved.length)
-		return `${head} ${unresolved.map((word) => `"${word}"`).join(", ")} needs an id (kind:name, such as harness:claude, hook:<id>, plugin:<id>, skill:<name>, mcp:<name>): /settings list <name> shows the ids.${ids.length ? ` Run /settings ${action} ${ids.join(" ")}${flags} for the rest.` : ""}`;
-	if (!ids.length) return `${head} Run /settings ${action} <id>... (/settings list shows the ids).`;
-	return `${head} Run /settings ${action} ${ids.join(" ")}${flags}.`;
-}
 
 type McpChange = { name: string; enabled: boolean; inProject: boolean };
 
@@ -362,7 +328,8 @@ export function registerHarnessCommand(commands: Subcommands, hooks: HooksView, 
 				return say(ctx, await switchMoved(action, words, catalog), "warning");
 			}
 			if (MARKETPLACE_ACTIONS.includes(action)) return marketplace([action, ...words], ctx);
-			if (action === "hooks" && !words.length && ctx.mode === "tui" && ctx.hasUI) return picker(ctx, "hooks");
+			if (action === "hooks" && !words.length && (ctx.mode === "tui" || ctx.mode === "terminal-client") && ctx.hasUI)
+				return picker(ctx, "hooks");
 			if (action === "hooks") {
 				if (words[0] === "events" && words.length === 1) return say(ctx, hookEventsReport());
 				if (words[0] === "test") return say(ctx, await hooks.testRun(ctx, words.slice(1)));
@@ -389,7 +356,7 @@ export function registerHarnessCommand(commands: Subcommands, hooks: HooksView, 
 			}
 			const section = PICKER_SECTIONS.includes(action) && !words.length ? (action as HarnessSection) : undefined;
 			if (action && !section) return say(ctx, USAGE, "warning");
-			if (ctx.mode !== "tui" || !ctx.hasUI) {
+			if ((ctx.mode !== "tui" && ctx.mode !== "terminal-client") || !ctx.hasUI) {
 				const { inventory } = await load(ctx);
 				const keep = section && SECTIONS[section];
 				return say(ctx, renderInventory(inventory, keep ? inventory.items.filter(keep) : undefined));

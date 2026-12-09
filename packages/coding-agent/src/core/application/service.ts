@@ -22,6 +22,7 @@ import {
 import type { AgentSessionEvent } from "../agent-session/types.ts";
 import { type ApplicationOperations, type ApplicationSession, invokeOperation } from "./session-port.ts";
 import { acceptApplicationCommand, type CommandOrigin, type RecordingCommand } from "./service/accept.ts";
+import { RustProjectionShadow } from "./service/shadow.ts";
 import { ApplicationTranscript } from "./transcript.ts";
 import { applicationSnapshot } from "./snapshot.ts";
 import { contentUnavailableError, projectSessionEvent, SessionStatusTracker } from "./service/lifecycle.ts";
@@ -113,6 +114,11 @@ export class ApplicationService implements LocalApplicationPort<AgentSessionEven
 	constructor(session: ApplicationSession, onDispose?: (service: ApplicationService) => void) {
 		this.onDispose = onDispose;
 		this.session = session;
+		this.shadow = RustProjectionShadow.create(
+			session.sessionId,
+			(name) => this.session.getToolRenderers?.(name)?.display,
+			(error) => process.emitWarning(`${error.message} (shadow stopped)`),
+		);
 		this.state.setState({ sessionId: session.sessionId, model: applicationModel(session) });
 		this.source.reset(session);
 		this.stopWarnings = this.warnings.onChange(() => this.announceWarnings());
@@ -154,6 +160,7 @@ export class ApplicationService implements LocalApplicationPort<AgentSessionEven
 				if (this.session.isStreaming && !this.state.getState().runId)
 					this.state.setState({ runId: randomUUID(), streaming: true });
 				this.sync.hydrate(true);
+				this.shadow?.hydrate([...this.session.messages]);
 				this.following = true;
 				this.syncFacts();
 			});
@@ -163,7 +170,8 @@ export class ApplicationService implements LocalApplicationPort<AgentSessionEven
 				if (this.disposed) return;
 				this.checkSession();
 				this.syncFacts(event);
-				this.safely(() => this.project(event));
+				if (this.shadow) this.projectShadowed(event);
+				else this.safely(() => this.project(event));
 				this.delivery.notifyNative(event);
 			}),
 		);
@@ -216,6 +224,7 @@ export class ApplicationService implements LocalApplicationPort<AgentSessionEven
 			received.type === "tool.started" || received.type === "tool.progress" || received.type === "tool.completed"
 				? this.transcript.acceptTool(received)
 				: received;
+		this.captured?.push(event);
 		this.stream.emit(event, hint);
 		this.delivery.notify(event);
 		return !this.disposed;
@@ -297,7 +306,7 @@ export class ApplicationService implements LocalApplicationPort<AgentSessionEven
 	}
 	/**
 	 * A user `!` command: while it runs, its live output names the command, so a view draws the command's card from the
-	 * moment it starts (`onStart`, as the Node terminal shows it) until the command ends; a streaming run records the
+	 * moment it starts (`onStart`) until the command ends; a streaming run records the
 	 * result only when the run ends.
 	 */
 	private runUserBash(...[command, options = {}]: Args<"runUserBash">): Result<"runUserBash"> {
@@ -346,6 +355,19 @@ export class ApplicationService implements LocalApplicationPort<AgentSessionEven
 			reportFailure: (error) => this.delivery.reportFailure(error),
 			syncFacts: () => this.delivery.run(() => this.syncFacts()),
 		});
+	}
+	/** The Rust projection run beside this one (`OCTOCODE_PROJECTION_SHADOW=1`); this projection stays authoritative. */
+	private readonly shadow?: RustProjectionShadow;
+	/** The events published while the shadow's event is projected; only set when a shadow runs. */
+	private captured?: ApplicationEvent[];
+	private projectShadowed(event: AgentSessionEvent): void {
+		this.captured = [];
+		try {
+			this.safely(() => this.project(event));
+			this.shadow?.compare(event, this.captured);
+		} finally {
+			this.captured = undefined;
+		}
 	}
 	private project(event: AgentSessionEvent): void {
 		projectSessionEvent(event, {

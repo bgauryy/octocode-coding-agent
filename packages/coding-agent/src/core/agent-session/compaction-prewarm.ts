@@ -36,7 +36,7 @@ interface Plan {
 	controller: AbortController;
 }
 
-const targetOf = (model: Model<any>, settings: CompactionSettings, forced?: string): string =>
+const targetOf = (model: Model<any>, settings: CompactionSettings, forced?: string, thinking?: string): string =>
 	JSON.stringify([
 		model.provider,
 		model.id,
@@ -46,6 +46,7 @@ const targetOf = (model: Model<any>, settings: CompactionSettings, forced?: stri
 		settings.triggerTokens,
 		settings.keepRecentTokens,
 		forced,
+		thinking ?? "off",
 	]);
 
 /** Whether `plan` still fits `branchEntries`: same session, model and settings, grown past its leaf with the planned input intact. */
@@ -56,10 +57,11 @@ function holds(
 	model: Model<any>,
 	settings: CompactionSettings,
 	forcedSystemPrompt?: string,
+	thinkingLevel?: string,
 ): boolean {
 	return (
 		plan.sessionId === sessionId &&
-		plan.target === targetOf(model, settings, forcedSystemPrompt) &&
+		plan.target === targetOf(model, settings, forcedSystemPrompt, thinkingLevel) &&
 		!plan.controller.signal.aborted &&
 		branchEntries.some((entry) => entry.id === plan.preparation.firstKeptEntryId) &&
 		hasUnchangedContextPrefix(newestFirst(branchEntries), plan.leafId)
@@ -75,6 +77,7 @@ export interface DetachedPlan {
 		model: Model<any>,
 		settings: CompactionSettings,
 		forcedSystemPrompt?: string,
+		thinkingLevel?: string,
 	): CompactionPreparation | undefined;
 	/** Ends the plan and its request: the compaction is done with it, or did not use it. */
 	release(): void;
@@ -103,6 +106,7 @@ export class CompactionPrewarm {
 		model: Model<any>,
 		settings: CompactionSettings,
 		summaryRequest: SummaryRequestPolicy,
+		thinkingLevel?: string,
 	): void {
 		if (this.plan || !runner.hasHandlers("session_compact_prewarm")) return;
 		if (providerCooldowns.remainingMs(model.provider) > 0) return;
@@ -121,7 +125,7 @@ export class CompactionPrewarm {
 			preparation,
 			sessionId: sessionManager.getSessionId(),
 			leafId: leaf.id,
-			target: targetOf(model, settings, summaryRequest.forceSystemPrompt),
+			target: targetOf(model, settings, summaryRequest.forceSystemPrompt, thinkingLevel),
 			controller,
 		};
 		// Not awaited: the request it starts runs beside the turn. A failing handler leaves the plan without a summary,
@@ -141,10 +145,11 @@ export class CompactionPrewarm {
 		model: Model<any>,
 		settings: CompactionSettings,
 		forcedSystemPrompt?: string,
+		thinkingLevel?: string,
 	): CompactionPreparation | undefined {
 		const plan = this.plan;
 		if (!plan) return undefined;
-		if (!holds(plan, branchEntries, sessionId, model, settings, forcedSystemPrompt)) {
+		if (!holds(plan, branchEntries, sessionId, model, settings, forcedSystemPrompt, thinkingLevel)) {
 			this.drop();
 			return undefined;
 		}
@@ -160,8 +165,10 @@ export class CompactionPrewarm {
 		if (!plan) return undefined;
 		this.plan = undefined;
 		return {
-			preparationFor: (branchEntries, sessionId, model, settings, forcedSystemPrompt) =>
-				holds(plan, branchEntries, sessionId, model, settings, forcedSystemPrompt) ? plan.preparation : undefined,
+			preparationFor: (branchEntries, sessionId, model, settings, forcedSystemPrompt, thinkingLevel) =>
+				holds(plan, branchEntries, sessionId, model, settings, forcedSystemPrompt, thinkingLevel)
+					? plan.preparation
+					: undefined,
 			release: () => plan.controller.abort(),
 		};
 	}
@@ -187,10 +194,11 @@ export class CompactionPrewarm {
 		settings: CompactionSettings,
 		forcedSystemPrompt?: string,
 		sessionManager?: Pick<SessionManager, "getSessionId" | "getLeafEntry" | "getEntry">,
+		thinkingLevel?: string,
 	): void {
 		const plan = this.plan;
 		if (!plan) return;
-		if (plan.target !== targetOf(model, settings, forcedSystemPrompt)) return this.drop();
+		if (plan.target !== targetOf(model, settings, forcedSystemPrompt, thinkingLevel)) return this.drop();
 		if (!sessionManager) return;
 		if (plan.sessionId !== sessionManager.getSessionId()) return this.drop();
 		const branch = ancestors(sessionManager.getLeafEntry(), (id) => sessionManager.getEntry(id));

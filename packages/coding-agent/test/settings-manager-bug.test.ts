@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SettingsManager } from "../src/core/settings-manager.ts";
@@ -16,14 +17,15 @@ import { SettingsManager } from "../src/core/settings-manager.ts";
  * those fields override file values during save().
  */
 describe("SettingsManager - External Edit Preservation", () => {
-	const testDir = join(process.cwd(), "test-settings-bug-tmp");
-	const agentDir = join(testDir, "agent");
-	const projectDir = join(testDir, "project");
+	// A fresh folder in the system temp directory per test, so concurrent runs never share or delete each other's files.
+	let testDir = "";
+	let agentDir = "";
+	let projectDir = "";
 
 	beforeEach(() => {
-		if (existsSync(testDir)) {
-			rmSync(testDir, { recursive: true });
-		}
+		testDir = mkdtempSync(join(tmpdir(), "settings-manager-bug-"));
+		agentDir = join(testDir, "agent");
+		projectDir = join(testDir, "project");
 		mkdirSync(agentDir, { recursive: true });
 		mkdirSync(join(projectDir, ".octocode"), { recursive: true });
 	});

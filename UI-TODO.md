@@ -2,7 +2,7 @@
 
 Open items only, checked against the code by reading it (nothing was run). A `Remaining:` line says what is left of an item that is partly done. Finished items stay ticked in [TODO.md](TODO.md).
 
-Scope: `crates/octocode-tui`, its host bridge `packages/coding-agent/src/modes/rust-tui/`, and the wire contract `packages/contracts/src/terminal-*.ts`. The wire reference is `crates/octocode-tui/WIRE.md`. The Rust UI is the default; `OCTOCODE_TUI=node` selects the Node UI.
+Scope: `crates/octocode-tui`, its host bridge `packages/coding-agent/src/modes/rust-tui/`, and the wire contract `packages/contracts/src/terminal-*.ts`. The wire reference is `crates/octocode-tui/WIRE.md`. The Rust UI is the only terminal UI.
 
 ## P0: behaviour
 
@@ -11,7 +11,7 @@ Scope: `crates/octocode-tui`, its host bridge `packages/coding-agent/src/modes/r
   - After a retry the host resets the transcript without the failed attempt, so the client cannot show "Retried after error:".
   - Fix: keep failed attempts in the application transcript. This also changes what the web view shows, so it needs an owner decision.
 - [ ] **Flaky test:** `ui::transcript::tests::the_scrollbar_setting_hides_it_or_keeps_it_on_screen` failed once in about seven full runs (`next_frame` was `Some(0ns)`). Cause not found.
-- [ ] **Not reproduced: the host closed the connection at startup.** Once, with the client started through a logging proxy (`OCTOCODE_RUST_TUI_BIN` naming a Node script that relays fd 3), the client printed `Disconnected from Octocode: the host closed the connection`, the host exited, and no Node UI took over (the pane was left in cooked mode). Three later starts through the same proxy worked, so the proxy may be the cause.
+- [ ] **Not reproduced: the host closed the connection at startup.** Once, with the client started through a logging proxy (`OCTOCODE_RUST_TUI_BIN` naming a Node script that relays fd 3), the client printed `Disconnected from Octocode: the host closed the connection`, the host exited, and the pane was left in cooked mode. Three later starts through the same proxy worked, so the proxy may be the cause.
 - [ ] **Ordered frames wait behind a slow `submit`.** A typed line or queue edit waits for an earlier `submit` that is awaiting a dialog or a session switch. Esc, `ui.response`, `ui.hold` and read-only frames do not wait. Decide whether that is acceptable.
 
 ## P1: visual differences from the Node UI (found by running both)
@@ -26,7 +26,7 @@ Scope: `crates/octocode-tui`, its host bridge `packages/coding-agent/src/modes/r
 - [ ] Motion: no decoration hold while scrolling (ANM-15); no 240 ms fade into the `!` border (ANM-17); running tool lights step every 200 ms with a 450 ms done flash, where Node repaints tool rows on the 1 s tick (TS to decide which is intended).
 - [ ] ASCII locale: page legends are built from the ASCII glyph set (`modals/page.rs`) while the host's row badges stay Unicode.
 - [ ] Startup notices come in a different order (Rust: MCP failure, then GitHub; Node: GitHub first).
-- [ ] 56 lower-priority parity rows are partial or missing (`inventory/_parity-status.md`). Not drawn by the client at all: sign-in, provider and model pages, the agents panel, LaTeX and Mermaid layout, feature-defined components, Windows (the host starts the Node UI).
+- [ ] 56 lower-priority parity rows are partial or missing (`inventory/_parity-status.md`). Not drawn by the client at all: sign-in, provider and model pages, the agents panel, LaTeX and Mermaid layout, feature-defined components, Windows (the host exits with an error there).
 
 ## P1: one owner per fact
 
@@ -67,8 +67,7 @@ Scope: `crates/octocode-tui`, its host bridge `packages/coding-agent/src/modes/r
 
 ## Owner decisions
 
-- [ ] Whether to change "Never make Rust required" and remove the Node UI (`packages/tui`, `modes/interactive`). Blocked today by startup prompts, sign-in pages and Windows.
-  - Remaining: Rust is required (`AGENTS.md`) and the Rust UI is the default; the Node UI is still there (`OCTOCODE_TUI=node` and the fallback).
+- [ ] Whether `packages/tui` (the Node terminal library) stays once nothing but the Rust bridge and tests import it. Rust is required (`AGENTS.md`) and `modes/interactive` is gone.
 - [ ] Whether to keep the client's own stdin reader and key decoder (`terminal/input/`) instead of crossterm's. It fixed orphaned processes spinning at 100% CPU; an ESC inside a CSI sequence decodes differently from the TypeScript parser on purpose.
 - [ ] Whether thinking timings should survive a fork or resume. They now clear on a session rebind; removing one `thinking_spans.clear()` in `TranscriptSlice::clear_locals` restores the old behaviour.
 - [ ] Whether an evicted long assistant block may show its preview until toggled, or should refetch on scroll.
@@ -80,7 +79,6 @@ Scope: `crates/octocode-tui`, its host bridge `packages/coding-agent/src/modes/r
 
 ## Host (both UIs)
 
-- [ ] The Node UI shows that failure twice at startup: in the `⚠ N warnings` summary and again as its own notice.
 
 # Leftovers outside the terminal UI
 
@@ -100,7 +98,7 @@ Scope: `crates/octocode-tui`, its host bridge `packages/coding-agent/src/modes/r
 - [ ] **The permission known-differences list is gone** from `crates/octocode-core-policy/fixtures/decisions/`. Confirm the corpus replay still fails on a TypeScript and Rust disagreement, and that the list was not dropped with differences left.
 - [ ] **Native tools:** only bash, file and read/search are in Rust. Decide per tool which of the rest are services that stay in TypeScript.
 - [ ] **Process children remain** for browser, desktop and message-taking team children (`subagents/process/`, 17 files). Serve them from the runtime, then delete.
-- [ ] **Node terminal UI remains** (`modes/interactive`, `packages/tui`) as the `OCTOCODE_TUI=node` choice and the fallback.
+- [ ] **`packages/tui` remains** as a library; whether it stays is an owner decision above.
 
 ## Verification
 

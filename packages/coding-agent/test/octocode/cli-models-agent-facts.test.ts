@@ -5,7 +5,7 @@ import { type Message, normalizeContext } from "@octocodeai/octocode-ai";
 import { describe, expect, it, vi } from "vitest";
 import { acpCapabilities, promptBlocks } from "../../../acp/src/client/session-config.ts";
 import { SettingsManager } from "../../src/core/settings-manager.ts";
-import { externalModelEntry, idRefusal } from "../../src/modes/interactive/interactive-mode/provider-external-model.ts";
+import { externalModelEntry, idRefusal } from "../../src/modes/rust-tui/host/provider-external-model.ts";
 import { createRouteBackend } from "../../src/octocode/cli-models/backend.ts";
 import { externalRoutes } from "../../src/octocode/cli-models/register.ts";
 import { promptImages, promptText } from "../../src/octocode/cli-models/transcript.ts";

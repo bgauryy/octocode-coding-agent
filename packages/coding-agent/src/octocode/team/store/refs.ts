@@ -167,7 +167,7 @@ export class MessageRefs {
 		parent: string,
 		target: string,
 		body: string,
-		options: SendOptions & { replyRequired: boolean },
+		options: SendOptions & { replyRequired: boolean; wake?: boolean },
 		now = Date.now(),
 	): number | undefined {
 		return this.transaction(() => {
@@ -184,7 +184,7 @@ export class MessageRefs {
 				now,
 			);
 			if (id === undefined) return undefined;
-			deliveries.markRelay(this.db, id, parent, target, WAKE.none);
+			deliveries.markRelay(this.db, id, parent, target, options.wake ? WAKE.wake : WAKE.none);
 			if (replyTo !== undefined) {
 				deliveries.setReplyTo(this.db, id, replyTo);
 				if (deliveries.replyTarget(this.db, this.team, replyTo)?.from === target)
@@ -226,12 +226,16 @@ export class MessageRefs {
 	 */
 	deliverRelay(id: number, parent: string, target: string, handed: boolean, now = Date.now()): void {
 		this.transaction(() => {
-			const replyRequired = deliveries.replyTarget(this.db, this.team, id)?.replyRequired ?? false;
-			deliveries.insertDelivery(
-				this.db,
-				{ message: id, recipient: target, wake: replyRequired ? WAKE.wake : WAKE.none },
-				true,
-			);
+			// As a direct send wakes: the sender asked for it, the message asks a question, or it answers one its target asked.
+			const message = deliveries.messageRow(this.db, this.team, id);
+			const replyTo =
+				message?.reply_to === null || message?.reply_to === undefined ? undefined : Number(message.reply_to);
+			const wakes =
+				message?.reply_required === 1 ||
+				deliveries.relayWake(this.db, id, parent) !== WAKE.none ||
+				(replyTo !== undefined &&
+					deliveries.answersQuestion(this.db, this.team, id, replyTo, String(message?.sender), target));
+			deliveries.insertDelivery(this.db, { message: id, recipient: target, wake: wakes ? WAKE.wake : WAKE.none }, true);
 			if (handed) deliveries.markDelivered(this.db, target, [id], now);
 			deliveries.settle(this.db, id, parent, now);
 		});
@@ -259,6 +263,11 @@ export class MessageRefs {
 	/** The questions members of this team read and have not answered, oldest first (what `Member.pending` counts). */
 	openQuestions(): OpenQuestion[] {
 		return deliveries.openQuestions(this.db, this.team).map(toOpenQuestion);
+	}
+
+	/** Closes the open questions `sender` asked, for good: it left and nothing can resume it to answer. */
+	closeAsksFrom(sender: string, now = Date.now()): void {
+		deliveries.closeAsksOf(this.db, sender, now, true);
 	}
 
 	/** Closes the questions `asker` put to `recipient` and settles their unreported dead letters: its report answered them. */

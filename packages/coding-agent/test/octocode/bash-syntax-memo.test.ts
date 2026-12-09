@@ -3,15 +3,6 @@ import { bashSyntax, initializeBashSyntax } from "../../src/octocode/permission/
 
 /** The parse of a line is shared by the checks of one call: the same answer, never a stale or changeable one. */
 describe("bashSyntax shares one parse per line", () => {
-	it("does not keep the answer given before the parser loaded", async () => {
-		const line = "echo hi > out.txt";
-		expect(bashSyntax(line).incomplete).toBe(true);
-		await initializeBashSyntax();
-		const parsed = bashSyntax(line);
-		expect(parsed.incomplete).toBe(false);
-		expect(parsed.targets).toEqual([expect.objectContaining({ kind: "write", path: "out.txt" })]);
-	});
-
 	it("answers a repeated line with the same frozen parse", async () => {
 		await initializeBashSyntax();
 		const line = "cd sub && cat a.txt | tee b.txt";

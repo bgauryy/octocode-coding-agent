@@ -89,6 +89,16 @@ describe("W1: keywords are filled with the most specific stems when the writer g
 		expect(words(agentEmpty.keywords).length).toBeGreaterThanOrEqual(3);
 		const agentNone = store.set({ title: "Emu rule", body: "feathers run fast dust", author: "agent" }, NOW).memory;
 		expect(words(agentNone.keywords).length).toBeGreaterThanOrEqual(3);
+		const agentLong = store.set(
+			{
+				title: "Heron habits",
+				body: "herons wade shallow marsh patiently hunting minnows frogs beetles dragonflies reeds sunrise estuary",
+				author: "agent",
+			},
+			NOW,
+		).memory;
+		expect(words(agentLong.keywords).length).toBeGreaterThanOrEqual(3);
+		expect(words(agentLong.keywords).length).toBeLessThanOrEqual(6);
 	});
 
 	it("fills the keywords of a merged note and of an edit that left them empty", () => {

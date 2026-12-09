@@ -4,7 +4,7 @@
  */
 import type { TUI } from "@octocodeai/octocode-tui";
 import { beforeAll, describe, expect, test } from "vitest";
-import { BashExecutionComponent } from "../src/modes/interactive/components/bash-execution.ts";
+import { BashExecutionComponent } from "../src/modes/rust-tui/host/components/bash-execution.ts";
 import { DEFAULT_MAX_BYTES } from "../src/core/tools/truncate.ts";
 import { initTheme } from "../src/theme/theme.ts";
 

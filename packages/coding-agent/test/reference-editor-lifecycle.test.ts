@@ -1,7 +1,7 @@
 import type * as ChildProcess from "node:child_process";
 import { EventEmitter } from "node:events";
 import { beforeEach, expect, it, vi } from "vitest";
-import { runReferenceEditor } from "../src/modes/interactive/reference-opener.ts";
+import { runReferenceEditor } from "../src/modes/reference-opener.ts";
 
 const { spawn, release } = vi.hoisted(() => ({ spawn: vi.fn(), release: vi.fn() }));
 vi.mock("node:child_process", async (importOriginal) => ({

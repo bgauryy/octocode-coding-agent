@@ -132,7 +132,7 @@ A profile is Markdown: YAML front matter, then the role's instructions. It loads
 | `permissions`  | list                                         | Classes the spawn prompt asks you to allow, e.g. `[browser.control]`; undeclarable names are ignored and reported                                                                                                                                                                                                                                                 |
 | `readOnly`     | `true`                                       | Investigate-and-report role                                                                                                                                                                                                                                                                                                                                       |
 | `lean`         | `true`                                       | Lean child for small models                                                                                                                                                                                                                                                                                                                                       |
-| `headless`     | `true` / `false`                             | Browser mode (legacy `visibleBrowser` is its inverse)                                                                                                                                                                                                                                                                                                             |
+| `headless`     | `true` / `false`                             | Browser mode                                                                                                                                                                                                                                                                                                             |
 | `maxRequests`  | integer ≥ 0                                  | Soft request limit; `0` turns the budget off. `0` or above 160 makes [long history caching](prompt-caching.md#subagent-cache-tier) its default                                                                                                                                                                                                                    |
 | `linger`       | seconds ≥ 0                                  | How long a finished background run stays reachable for a follow-up; above 0 its background runs default to [long history caching](prompt-caching.md#subagent-cache-tier)                                                                                                                                                                                          |
 | `hooks`        | `false` / `off`, `decisions`, `true` / `all` | Which of your hooks the child runs: none, only the deny or ask of `PreToolUse` and `PermissionRequest` hooks, or all. Unset: none, unless the task's `hooks` field turns them on; `false` forbids them whatever the task asks ([hooks in subagents](hooks.md#hooks-in-subagents))                                                                                 |
@@ -187,7 +187,7 @@ Every agent has one resolved definition: its role, model route, tools (each from
 - runs as: specialist
 - source: built-in
 - model: medium tier, thinking medium
-- tools: agent, archive, bash, coordinate, file, mcp, memory, notify, sendMessage, skill
+- tools: agent, archive, bash, coordinate, edit, file, mcp, memory, notify, sendMessage, skill
 - skills: listed from harness document general.catalog; preloaded: none (none)
 - mcp: octocode (harness document agents.general); deferred for: readOnly (harness document general.mcpDefer)
 
@@ -196,7 +196,7 @@ Every agent has one resolved definition: its role, model route, tools (each from
 - runs as: specialist (read-only)
 - source: built-in
 - model: small tier, thinking low
-- tools: agent, archive, bash, coordinate, file, mcp, mcp__browser__cdp, mcp__browser__cleanup, mcp__browser__group, mcp__browser__open, mcp__browser__protocol, mcp__browser__query, mcp__browser__run, mcp__browser__schema, mcp__browser__skill, mcp__browser__targets, mcp__octocode__*, memory, notify, sendMessage, skill, web
+- tools: agent, archive, bash, coordinate, edit, file, mcp, mcp__browser__cdp, mcp__browser__cleanup, mcp__browser__group, mcp__browser__open, mcp__browser__protocol, mcp__browser__query, mcp__browser__run, mcp__browser__schema, mcp__browser__skill, mcp__browser__targets, mcp__octocode__*, memory, notify, sendMessage, skill, web
 - skills: listed from profile catalog; preloaded: none (none)
 - mcp: none (profile mcpServers); deferred for: none (none)
 
@@ -205,7 +205,7 @@ Every agent has one resolved definition: its role, model route, tools (each from
 - runs as: specialist (read-only)
 - source: built-in
 - model: small tier, thinking low
-- tools: agent, archive, coordinate, file, mcp, mcp__browser__*, mcp__desktop__*, mcp__octocode__*, memory, notify, sendMessage, skill
+- tools: agent, archive, coordinate, edit, file, mcp, mcp__browser__*, mcp__desktop__*, mcp__octocode__*, memory, notify, sendMessage, skill
 - skills: listed from profile catalog; preloaded: none (none)
 - mcp: none (profile mcpServers); deferred for: none (none)
 
@@ -214,7 +214,7 @@ Every agent has one resolved definition: its role, model route, tools (each from
 - runs as: specialist
 - source: built-in
 - model: medium tier, thinking medium
-- tools: agent, archive, bash, coordinate, file, mcp, memory, notify, sendMessage, skill
+- tools: agent, archive, bash, coordinate, edit, file, mcp, memory, notify, sendMessage, skill
 - skills: listed from profile catalog; preloaded: none (none)
 - mcp: octocode (profile mcpServers); deferred for: none (none)
 
@@ -223,7 +223,7 @@ Every agent has one resolved definition: its role, model route, tools (each from
 - runs as: lean
 - source: built-in
 - model: small tier, thinking low
-- tools: bash, coordinate, file, sendMessage, web
+- tools: bash, coordinate, edit, file, sendMessage, web
 - skills: listed from every eligible skill; preloaded: none (none)
 - skills left out (coordinator only): octocode-backlog, octocode-custom-harness, octocode-maintenance, octocode-memory, octocode-subagents, octocode-visual-browsing
 - mcp: none (lean: none); deferred for: none (none)
@@ -233,7 +233,7 @@ Every agent has one resolved definition: its role, model route, tools (each from
 - runs as: specialist (read-only)
 - source: built-in
 - model: small tier, thinking medium
-- tools: agent, archive, bash, coordinate, file, mcp, memory, notify, sendMessage, skill
+- tools: agent, archive, bash, coordinate, edit, file, mcp, memory, notify, sendMessage, skill
 - skills: listed from profile catalog; preloaded: none (none)
 - mcp: octocode (profile mcpServers); deferred for: none (none)
 
@@ -242,7 +242,7 @@ Every agent has one resolved definition: its role, model route, tools (each from
 - runs as: specialist (read-only)
 - source: built-in
 - model: medium tier, thinking medium
-- tools: agent, archive, bash, coordinate, file, mcp, memory, notify, sendMessage, skill
+- tools: agent, archive, bash, coordinate, edit, file, mcp, memory, notify, sendMessage, skill
 - skills: listed from profile catalog; preloaded: none (none)
 - mcp: octocode (profile mcpServers); deferred for: none (none)
 

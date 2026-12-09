@@ -1,10 +1,12 @@
 import "../mcp-host.ts";
+import { isDeepStrictEqual } from "node:util";
 import { fauxAssistantMessage, fauxToolCall, getCurrentSystemMessage, getCurrentTools } from "@octocodeai/octocode-ai";
 import type { SystemMessage } from "@octocodeai/octocode-ai/compat";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type JsonRpcRequest, LATEST_PROTOCOL_VERSION } from "../../../mcp/src/client/index.ts";
 import { createInMemoryTransportPair } from "../../../mcp/src/client/testing/index.ts";
 import type { McpServerEntry } from "../../../mcp/src/config.ts";
+import { thinParameters } from "../../../mcp/src/api.ts";
 import { createMcpFeature } from "../../../mcp/src/index.ts";
 import { MCP_STATUS_SECTION, MCPS_SECTION } from "../../../mcp/src/section.ts";
 import type { FeatureSetup } from "../../src/core/features/types.ts";
@@ -161,12 +163,12 @@ describe("AgentSession MCP contract refresh", () => {
 			await harness.session.prompt(text);
 			return systemMessages(harness, from);
 		};
-		const thin = (name: string) =>
-			(
-				getCurrentTools(harness.session.messages).find((tool) => tool.name === name)?.parameters as {
-					additionalProperties?: unknown;
-				}
-			)?.additionalProperties === true;
+		// Thin: the declaration is the thin form of the server's schema (an open `{ type: "object" }` when it lists no fields).
+		const thin = (name: string) => {
+			const declared = getCurrentTools(harness.session.messages).find((tool) => tool.name === name)?.parameters;
+			const schema = server.tools.find((tool) => `mcp__docs__${tool.name}` === name)?.inputSchema;
+			return declared !== undefined && schema !== undefined && isDeepStrictEqual(declared, thinParameters(schema));
+		};
 		return { harness, calls, callable, listChanged, reconnect, turn, thin };
 	}
 

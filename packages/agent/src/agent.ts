@@ -50,6 +50,8 @@ export type { QueueMode } from "./types.ts";
 export abstract class Agent {
 	protected _state: MutableAgentState;
 	protected readonly listeners = new Set<AgentEventListener>();
+	/** The listeners that declared they ignore streaming deltas (`subscribe` with `deltas: false`). */
+	private readonly deltaBlind = new Set<AgentEventListener>();
 	protected readonly steeringQueue: PendingMessageQueue;
 	protected readonly followUpQueue: PendingMessageQueue;
 
@@ -67,6 +69,8 @@ export abstract class Agent {
 	/** A registered tool kept undeclared until first use; see `AgentLoopConfig.resolveUndeclaredTool`. */
 	public resolveUndeclaredTool?: AgentLoopConfig["resolveUndeclaredTool"];
 	public earlyStart?: AgentLoopConfig["earlyStart"];
+	/** The runtime's delta lane for this agent's runs, when its host opened one; see `DeltaLaneConfig`. */
+	public deltaLane?: AgentLoopConfig["deltaLane"];
 	/** Declared tools that are not executable yet; see `AgentContext.pendingToolNames`. */
 	public pendingToolNames?: () => ReadonlySet<string>;
 	public finishTurn?: FinishTurn;
@@ -124,7 +128,8 @@ export abstract class Agent {
 	}
 
 	/**
-	 * Subscribe to agent lifecycle events.
+	 * Subscribe to agent lifecycle events. `deltas: false` declares that the listener ignores `message_update`
+	 * and `tool_execution_update` events (the runtime may then stream deltas without crossing to it).
 	 *
 	 * Listener promises are awaited in subscription order and are included in
 	 * the current run's settlement. Listeners also receive the active abort
@@ -135,9 +140,21 @@ export abstract class Agent {
 	 * `agent_end` is the final emitted event for a run, but the agent does not
 	 * become idle until all awaited listeners for that event have settled.
 	 */
-	subscribe(listener: AgentEventListener): () => void {
+	subscribe(listener: AgentEventListener, options: { deltas?: boolean } = {}): () => void {
 		this.listeners.add(listener);
-		return () => this.listeners.delete(listener);
+		if (options.deltas === false) this.deltaBlind.add(listener);
+		return () => {
+			this.listeners.delete(listener);
+			this.deltaBlind.delete(listener);
+		};
+	}
+
+	/**
+	 * Whether a listener may read a streaming delta (`message_update`): any listener that did not subscribe with
+	 * `deltas: false`. Only without one can the runtime take deltas through a lane (`deltaLane`).
+	 */
+	hasDeltaListeners(): boolean {
+		return this.listeners.size > this.deltaBlind.size;
 	}
 
 	/**

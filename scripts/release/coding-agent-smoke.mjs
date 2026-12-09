@@ -19,7 +19,7 @@ export const codingAgentName = "@octocodeai/octocode-agent";
 export function smokeTestCodingAgent(directory, runtime = process.execPath, { strictRuntime = false } = {}) {
 	const packageDir = join(directory, "node_modules", codingAgentName);
 	const manifest = JSON.parse(readFileSync(join(packageDir, "package.json"), "utf8"));
-	for (const name of ["mcp", "acp", "common", "db"]) {
+	for (const name of ["agent-mcp", "acp", "common", "db"]) {
 		const dependency = `@octocodeai/octocode-${name}`;
 		if (manifest.dependencies?.[dependency] || manifest.optionalDependencies?.[dependency])
 			throw new Error(`Installed Octocode must not depend on the private ${name.toUpperCase()} workspace`);
@@ -60,15 +60,15 @@ export function smokeTestCodingAgent(directory, runtime = process.execPath, { st
 		}
 		if (existsSync(join(packageDir, "src"))) throw new Error("Installed Octocode must not depend on source files");
 		// The research server runs from its installed package (the MCP preset's launch), never through npx.
-		const mcpDir = installedPackageDir(packageDir, "octocode-mcp");
+		const mcpDir = installedPackageDir(packageDir, "@octocodeai/octocode-mcp");
 		const mcpManifest = JSON.parse(readFileSync(join(mcpDir, "package.json"), "utf8"));
 		const mcpBin = typeof mcpManifest.bin === "string" ? mcpManifest.bin : mcpManifest.bin?.["octocode-mcp"];
 		if (!mcpBin || !existsSync(join(mcpDir, mcpBin)))
 			throw new Error("Installed Octocode is missing its MCP executable");
 		const args = [entry, codingAgentName];
 		if (strictRuntime) {
-			// The research skills the agent lists by default come from the installed octocode-mcp package (`getOctocodeSkillsDir`).
-			const skillsDir = join(installedPackageDir(packageDir, "octocode-mcp"), "skills");
+			// The research skills the agent lists by default come from the installed @octocodeai/octocode-mcp package (`getOctocodeSkillsDir`).
+			const skillsDir = join(installedPackageDir(packageDir, "@octocodeai/octocode-mcp"), "skills");
 			if (
 				!existsSync(skillsDir) ||
 				!readdirSync(skillsDir).some((name) => existsSync(join(skillsDir, name, "SKILL.md")))
@@ -100,7 +100,7 @@ export function smokeTestCodingAgent(directory, runtime = process.execPath, { st
 		if (strictRuntime) {
 			const options = { cwd: directory, env, stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 };
 			for (const kind of ["research", "native"]) {
-				const manifestName = kind === "research" ? "octocode-mcp" : "@octocodeai/octocode-native";
+				const manifestName = kind === "research" ? "@octocodeai/octocode-mcp" : "@octocodeai/octocode-native";
 				const siblingDir = installedPackageDir(packageDir, manifestName);
 				const sibling = JSON.parse(readFileSync(join(siblingDir, "package.json"), "utf8"));
 				if (kind === "native" && sibling.bin === undefined) {

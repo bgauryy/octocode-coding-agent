@@ -184,7 +184,7 @@ export function registerNotify(api: FeatureSetup, options: NotifyOptions = {}): 
 	/** A person is at a terminal: the TUI, or a terminal client that writes what this sends. */
 	const terminal = (current: FeatureContext | undefined): current is FeatureContext =>
 		(current?.mode === "tui" || current?.mode === "terminal-client") && current.hasUI;
-	/** This process draws in the terminal, so it turns focus reports on and off itself. */
+	/** Node-only: this process draws in the terminal (the Rust client owns its own), so it turns focus reports on and off itself. */
 	const ownsTerminal = (current: FeatureContext | undefined): boolean => current?.mode === "tui" && current.hasUI;
 	const painter = new TitlePainter(
 		{

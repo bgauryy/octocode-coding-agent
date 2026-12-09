@@ -1,7 +1,7 @@
 //! The list kit the dialogs are built on: a centred rounded frame, list rows with a `›` cursor, a `⌕` search line, vim
 //! keys while there is no search, numbered rows, label columns, a windowed list with an `a–b/total` foot, ranked hints
-//! and rows registered as `Target::ListRow`. Ports `packages/tui/src/components/list-view.ts`,
-//! `modes/interactive/components/list-kit.ts` and the ranked hint bar of `theme/hints.ts`. The pickers draw with their
+//! and rows registered as `Target::ListRow`. Ports `packages/tui/src/components/list-view.ts`
+//! and the ranked hint bar of `theme/hints.ts`. The pickers draw with their
 //! own engine in `picker.rs` and share only the frame and the hint helpers.
 //!
 //! - Keys come from the keymap (`tui.select.*`). Without a search line `k`/`j` move, space confirms and `q` cancels

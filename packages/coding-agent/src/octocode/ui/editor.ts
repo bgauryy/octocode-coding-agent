@@ -203,6 +203,7 @@ export function registerEditor(api: FeatureSetup, permission: EditorPermission):
 			);
 			return;
 		}
+		// The rest decorates the TypeScript editor component; the Rust client drew its own above.
 		if (!ctx.hasUI || ctx.mode !== "tui") return;
 		stopNotes ??= watchSelection(
 			promptNoteStore,

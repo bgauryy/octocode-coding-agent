@@ -1,12 +1,12 @@
 import type { AuthInteraction } from "@octocodeai/octocode-ai";
 import { CLAUDE_SUBSCRIPTION_TOKEN_REFUSAL } from "@octocodeai/octocode-ai/api/anthropic-messages/token";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { checkPastedKey } from "../src/modes/interactive/interactive-mode/pasted-key.ts";
+import { checkPastedKey } from "../src/modes/rust-tui/host/pasted-key.ts";
 
 /** The answers the fake dialog gives: the pasted key, then the label chosen in a selector. */
 const script = vi.hoisted(() => ({ key: "", choice: undefined as string | undefined, selectors: [] as string[] }));
 
-vi.mock("../src/modes/interactive/components/login-dialog.ts", () => ({
+vi.mock("../src/modes/rust-tui/host/components/login-dialog.ts", () => ({
 	LoginDialogComponent: class {
 		signal = new AbortController().signal;
 		showInfo() {}
@@ -18,7 +18,7 @@ vi.mock("../src/modes/interactive/components/login-dialog.ts", () => ({
 	},
 }));
 
-vi.mock("../src/modes/interactive/components/dialog-selector.ts", () => ({
+vi.mock("../src/modes/rust-tui/host/components/dialog-selector.ts", () => ({
 	DialogSelectorComponent: class {
 		constructor(message: string, labels: string[], onSelect: (label: string) => void, onCancel: () => void) {
 			script.selectors.push(message);
@@ -30,7 +30,7 @@ vi.mock("../src/modes/interactive/components/dialog-selector.ts", () => ({
 
 vi.mock("../src/core/auth-storage/keychain.ts", () => ({ detectKeychain: () => undefined }));
 
-const { showApiKeyLoginDialog } = await import("../src/modes/interactive/interactive-mode/login-dialogs.ts");
+const { showApiKeyLoginDialog } = await import("../src/modes/rust-tui/host/login-dialogs.ts");
 
 const NAMES: Record<string, string> = {
 	anthropic: "Anthropic",

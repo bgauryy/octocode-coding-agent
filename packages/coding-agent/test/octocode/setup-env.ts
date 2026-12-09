@@ -26,6 +26,9 @@ for (const name of Object.keys(process.env))
 	)
 		delete process.env[name];
 
+// `DEBUG=true` (set by `yarn dev`) turns on the debug feature and its prompt section, which no test expects.
+delete process.env.DEBUG;
+
 // Tests must never touch the user's real home: ~/.octocode (its agent database is shared with every running Octocode), the
 // skills and host configuration discovered under it. A test that blanks OCTOCODE_HOME falls back to <HOME>/.octocode/octocodecode,
 // which is also temporary. Set before any module that reads either is imported.

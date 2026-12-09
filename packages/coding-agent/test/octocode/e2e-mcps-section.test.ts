@@ -256,7 +256,6 @@ describe("the mcps section of an agent with a user-configured MCP server", () =>
 				limit: { type: "integer" },
 				section: { type: "string", enum: ["guide", "api", "changelog"] },
 			},
-			additionalProperties: true,
 			required: ["query"],
 		});
 		// The plain-form tool is thin too: its schema is in the section.

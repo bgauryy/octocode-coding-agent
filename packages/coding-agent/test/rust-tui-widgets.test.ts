@@ -36,7 +36,7 @@ describe("component widgets in the Rust UI", () => {
 		client.ui.setWidget("team", () => ({ render: (width: number) => [`width ${width}`], invalidate: () => {} }), {
 			placement: "belowEditor",
 		});
-		expect(widgets()).toEqual([{ key: "team", lines: ["width 100"], placement: "belowEditor" }]);
+		expect(widgets()).toEqual([{ key: "team", lines: ["width 98"], placement: "belowEditor" }]);
 	});
 
 	it("renders again at the client's width after a terminal.size frame", async () => {
@@ -44,7 +44,8 @@ describe("component widgets in the Rust UI", () => {
 		client.ui.setWidget("team", () => ({ render: (width: number) => [`width ${width}`], invalidate: () => {} }));
 		await client.extension.handle({ type: "terminal.size", columns: 60, rows: 20 });
 		await vi.advanceTimersByTimeAsync(500);
-		expect(widgets().at(-1)?.lines).toEqual(["width 60"]);
+		// The client pads one column on each side, so widgets render to the inner width.
+		expect(widgets().at(-1)?.lines).toEqual(["width 58"]);
 	});
 
 	it("re-renders on requestRender, coalescing a burst into the latest lines", async () => {
@@ -95,6 +96,39 @@ describe("component widgets in the Rust UI", () => {
 		client.ui.setWidget("team", undefined);
 		const before = widgets().length;
 		await vi.advanceTimersByTimeAsync(500);
+		expect(widgets()).toHaveLength(before);
+	});
+
+	it("hands a client click on a widget line to the component as a left click on that row", async () => {
+		const { client, widgets } = harness();
+		const clicks: Array<{ y: number; type: string; button: string }> = [];
+		let open = false;
+		let request = () => {};
+		client.ui.setWidget("team", (tui) => {
+			request = () => tui.requestRender();
+			return {
+				render: () => (open ? ["row", "detail"] : ["row"]),
+				invalidate: () => {},
+				handleMouse: (event: { y: number; type: string; button: string }) => {
+					clicks.push({ y: event.y, type: event.type, button: event.button });
+					open = !open;
+					request();
+					return { handled: true };
+				},
+			};
+		});
+		await client.extension.handle({ type: "widget.click", key: "team", line: 0 });
+		await vi.advanceTimersByTimeAsync(500);
+		expect(clicks).toEqual([{ y: 0, type: "click", button: "left" }]);
+		expect(widgets().at(-1)?.lines).toEqual(["row", "detail"]);
+	});
+
+	it("ignores a click on a widget that is gone or a plain lines widget", async () => {
+		const { client, widgets } = harness();
+		client.ui.setWidget("plain", ["a"]);
+		const before = widgets().length;
+		await client.extension.handle({ type: "widget.click", key: "plain", line: 0 });
+		await client.extension.handle({ type: "widget.click", key: "none", line: 0 });
 		expect(widgets()).toHaveLength(before);
 	});
 });

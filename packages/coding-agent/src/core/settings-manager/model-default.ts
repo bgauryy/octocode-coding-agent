@@ -22,11 +22,23 @@ export function saveDefaultModelSelection(
 ): Promise<void> {
 	if (options.scope === "project") {
 		return queueSelection(state, async () => {
-			persistence.updateProjectSettings(["defaultProvider", "defaultModel"], (settings) => {
+			const previous = { ...state.projectSettings };
+			const error = await persistence.updateProjectSettingsAndWait(["defaultProvider", "defaultModel"], (settings) => {
 				settings.defaultProvider = provider;
 				if (modelId === undefined) delete settings.defaultModel;
 				else settings.defaultModel = modelId;
 			});
+			if (!error) return;
+			// A newer choice owns its own fields; do not roll it back with this failure.
+			const project = state.projectSettings;
+			if (project.defaultProvider === provider && project.defaultModel === modelId) {
+				if (previous.defaultProvider === undefined) delete project.defaultProvider;
+				else project.defaultProvider = previous.defaultProvider;
+				if (previous.defaultModel === undefined) delete project.defaultModel;
+				else project.defaultModel = previous.defaultModel;
+			}
+			state.settings = effectiveSettings(state);
+			throw error;
 		});
 	}
 	const snapshot = { ...options, ...(options.enabledModels ? { enabledModels: [...options.enabledModels] } : {}) };

@@ -2,7 +2,7 @@ import type { ActivityTone } from "@octocodeai/octocode-contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentSession, AgentSessionEvent } from "../../src/core/agent-session.ts";
 import { getApplicationPort } from "../../src/core/application/registry.ts";
-import type { ApplicationService } from "../../src/core/application/service.ts";
+import type { ApplicationHandle } from "../../src/core/application/handle.ts";
 import { SessionActivityRecord } from "../../src/octocode/sessions/activity-record.ts";
 
 /**
@@ -11,7 +11,7 @@ import { SessionActivityRecord } from "../../src/octocode/sessions/activity-reco
  * process can show what it is doing.
  */
 
-const services: ApplicationService[] = [];
+const services: ApplicationHandle[] = [];
 afterEach(() => {
 	for (const service of services.splice(0)) service.dispose();
 });

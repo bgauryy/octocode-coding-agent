@@ -27,7 +27,7 @@ const SHELL_HINT = "; to save quoted material, write it as data with the `file` 
  * whose arguments repeat them is flagged. `untrusted` output (web, browser, MCP, network commands, a subagent's report) reaching a
  * consequential argument (a shell command, file content, an MCP call, a memory, a subagent's task) and `private` output (reads
  * outside the workspace, secret-looking lines) reaching an egress argument (a URL, a network command) are hits.
- * Workspace reads, by the reader and search roles of trusted MCP entries as by the legacy `read` and `grep`, are trusted.
+ * Workspace reads, by the reader and search roles of trusted MCP entries as by the `read` and `grep` tools, are trusted.
  *
  * It is substring matching, so paraphrase, encoding or splitting across calls defeat it by design: a tripwire, not
  * a sandbox. The index holds 53-bit hashes only, never the text, lives in memory per session and is never written.

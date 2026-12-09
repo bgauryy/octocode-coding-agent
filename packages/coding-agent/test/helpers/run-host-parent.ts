@@ -8,9 +8,8 @@ import { beforeAll } from "vitest";
  */
 export function registerTestRunHostParent(): void {
 	beforeAll(async () => {
-		const { defaultRunHostParent, registerDefaultRunHostParent } = await import(
-			"../../src/octocode/subagents/run-host/default-parent.ts"
-		);
+		const { defaultRunHostParent, registerDefaultRunHostParent } =
+			await import("../../src/octocode/subagents/run-host/default-parent.ts");
 		registerDefaultRunHostParent(async () => {
 			await import("../../src/main/native-features.ts");
 			return defaultRunHostParent();

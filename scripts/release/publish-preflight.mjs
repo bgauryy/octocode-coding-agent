@@ -120,7 +120,7 @@ async function runSessionCheck(consumerDirectory) {
 		const tools = (model.requests[0]?.tools ?? []).map((tool) => tool.function?.name);
 		const missing = REQUIRED_RESEARCH_TOOLS.filter((name) => !tools.includes(`${TOOL_PREFIX}${name}`));
 		if (missing.length > 0)
-			failures.push(`the installed octocode-mcp lacks tools this version needs: ${missing.join(", ")}`);
+			failures.push(`the installed @octocodeai/octocode-mcp lacks tools this version needs: ${missing.join(", ")}`);
 		const toolResult = model.requests.at(-1)?.messages?.findLast?.((message) => message.role === "tool")?.content;
 		if (!JSON.stringify(toolResult ?? "").includes(BASH_OUTPUT))
 			failures.push(`bash tool did not run: ${JSON.stringify(toolResult ?? null).slice(0, 200)}`);

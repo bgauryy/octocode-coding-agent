@@ -1,24 +1,22 @@
 /**
- * The Node UI's steps the bridge runs with the client's dialogs and notices instead of Node screens: resuming a session
- * and importing one, the notices the Node UI shows as it starts, `/changelog` as a report, and what to use instead for
- * a form the client does not offer.
+ * The session steps the bridge runs with the client's dialogs and notices: resuming a session
+ * and importing one, the notices shown as it starts, `/changelog` as a report.
  */
 
 import { homeTilde } from "@octocodeai/octocode-common/home-tilde";
 import type { TerminalSubmitOutcome } from "@octocodeai/octocode-contracts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
+import { getWarningRegistry } from "../../core/application/warnings.ts";
 import type { CommandActions } from "../../core/features/index.ts";
+import { warningsReply } from "../../core/slash/warnings.ts";
+import { fence } from "../../octocode/history/archive/text.ts";
 import { keybindingProblems } from "../../core/keybindings.ts";
 import { formatMissingSessionCwdPrompt, type MissingSessionCwdError } from "../../core/session-cwd.ts";
 import { changelogMarkdown } from "../../utils/changelog.ts";
 import { headlessCommandActions } from "../headless-actions.ts";
-import { formatResumeNotice } from "../interactive/interactive-mode/resume-notice.ts";
-import { handleImportCommand, type ImportCommandPort } from "../interactive/interactive-mode/session-file-commands.ts";
-import {
-	handleResumeSession,
-	offerForkOfTornSession,
-	type ResumeSessionPort,
-} from "../interactive/interactive-mode/session-navigation.ts";
+import { formatResumeNotice } from "./host/resume-notice.ts";
+import { handleImportCommand, type ImportCommandPort } from "./host/session-file-commands.ts";
+import { handleResumeSession, offerForkOfTornSession, type ResumeSessionPort } from "./host/session-navigation.ts";
 import { createSessionControls } from "../rpc/rpc-mode/session-controls.ts";
 import type { AgentSession } from "../../core/agent-session.ts";
 import type { AgentSessionRuntime } from "../../core/agent-session-runtime.ts";
@@ -54,31 +52,27 @@ const missingCwd = (bridge: BridgeSurface) => async (error: MissingSessionCwdErr
 		? error.issue.fallbackCwd
 		: undefined;
 
-/**
- * A command or form the client does not offer: a warning says why and where to go, and the line is done (`ran`), so
- * the editor clears and Enter does not repeat the notice.
- */
-export function excluded(bridge: Pick<BridgeSurface, "notice">, name: string): Outcome {
-	bridge.notice(
-		`/${name} is not available in the Rust terminal UI. Start Octocode with OCTOCODE_TUI=node to use it.`,
-		"warning",
-	);
-	return { kind: "ran", command: name };
-}
-
 /** `/changelog`: every entry, newest first, as a report cell. */
 export function changelog(): Outcome {
 	return { kind: "report", title: "What's New", markdown: changelogMarkdown() };
 }
 
+/** `/warnings [text]`: the registry's unresolved entries as a report cell, in the terminal rather than the web page. */
+export function warnings(args: string): Outcome {
+	const reply = warningsReply(args, getWarningRegistry().list());
+	return reply.kind === "usage"
+		? { kind: "refused", message: reply.text }
+		: { kind: "report", title: "Warnings", markdown: fence(reply.text) };
+}
+
 /**
- * `/import <path.jsonl>`: the Node command's checks, confirmation, folder question and switch, with the client's
+ * `/import <path.jsonl>`: the command's checks, confirmation, folder question and switch, with the client's
  * dialogs. A warning or error it reports refuses the line; otherwise what it said is the outcome's message.
  */
 export async function importSession(bridge: BridgeSurface, text: string): Promise<Outcome> {
 	const said: Array<{ level: "info" | "warning" | "error"; text: string }> = [];
 	const confirm = (title: string, message: string) => bridge.ui.ui.confirm(title, message);
-	// The Node command reaches its host through these members only; the client asks and shows them instead.
+	// The command reaches its host through these members only; the client asks and shows them instead.
 	const host: ImportCommandPort = {
 		runtimeHost: bridge.runtime,
 		showConfirmDialog: confirm,
@@ -102,7 +96,7 @@ export async function importSession(bridge: BridgeSurface, text: string): Promis
 
 /**
  * The session controls a command's context gets in the bridge: a reload resends every host frame, a session switch
- * rebinds for its reason, and resuming runs the Node UI's resume (`handleResumeSession`): its checks (the open session,
+ * rebinds for its reason, and resuming runs the resume (`handleResumeSession`): its checks (the open session,
  * a session another process has open, a folder that is gone), the switch and its `Resumed …` status.
  */
 export function bridgeCommandActions(bridge: BridgeSurface): CommandActions {
@@ -135,13 +129,13 @@ export function bridgeCommandActions(bridge: BridgeSurface): CommandActions {
 	};
 }
 
-/** One warning per keybindings file the loader skips in whole or in part, as the Node UI's startup warnings list them. */
+/** One warning per keybindings file the loader skips in whole or in part. */
 export function keybindingNotices(bridge: BridgeSurface): void {
 	for (const { path, problem } of keybindingProblems()) bridge.notice(`${homeTilde(path)}: ${problem}`, "warning");
 }
 
 /**
- * After the first snapshot, what the Node UI says as it starts: the session it resumed and a record of it cut off when
+ * After the first snapshot, what is said as it starts: the session it resumed and a record of it cut off when
  * it was written, the keybinding entries the loader skipped, and (`beginNotices`) a theme that did not load.
  */
 export function startupNotices(bridge: BridgeSurface): void {

@@ -73,14 +73,14 @@ it("runs native tools and releases team resources across a real session reload",
 			expect(native).toHaveLength(1);
 			const names = harness.session.getAllTools().map((tool) => tool.name);
 			expect(new Set(names).size).toBe(names.length);
-			expect(names).toEqual(expect.arrayContaining(["file", "agent", "bash"]));
-			for (const name of ["edit", "write", "grep", "find", "ls"]) expect(names).not.toContain(name);
+			expect(names).toEqual(expect.arrayContaining(["file", "edit", "agent", "bash"]));
+			for (const name of ["write", "grep", "find", "ls"]) expect(names).not.toContain(name);
 			for (const tool of harness.session
 				.getAllTools()
 				.filter((tool) => ["file", "bash", "agent"].includes(tool.name))) {
 				expect(tool.sourceInfo.source).toBe("builtin");
 			}
-			harness.session.setActiveToolsByName(["bash", "file", "agent", "coordinate"]);
+			harness.session.setActiveToolsByName(["bash", "file", "edit", "agent", "coordinate"]);
 			harness.setResponses([
 				fauxAssistantMessage(
 					fauxToolCall("coordinate", {
@@ -121,11 +121,10 @@ it("runs native tools and releases team resources across a real session reload",
 					{ stopReason: "toolUse" },
 				),
 				fauxAssistantMessage(
-					fauxToolCall("file", {
+					fauxToolCall("edit", {
 						reason: "Edit the run file",
 						queries: [
 							{
-								type: "edit",
 								path: `run-${run}.txt`,
 								edits: [{ oldText: `run ${run}`, newText: `updated ${run}` }],
 								reason: "Verify core file editing",
@@ -155,6 +154,7 @@ it("runs native tools and releases team resources across a real session reload",
 			expect(prompts.at(-1)).toContain("<delegation>");
 			expect(prompts.at(-1)).toContain("<children>");
 			expect(getToolResult(harness, "file").isError).not.toBe(true);
+			expect(getToolResult(harness, "edit").isError).not.toBe(true);
 			expect(readFileSync(join(harness.tempDir, `run-${run}.txt`), "utf8")).toBe(`updated ${run}`);
 			expect(store.list()).toHaveLength(1);
 			expect(store.leases()).toHaveLength(1);

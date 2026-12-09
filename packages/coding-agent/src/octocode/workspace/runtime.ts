@@ -1,4 +1,4 @@
-import type { ApplicationService } from "../../core/application/index.ts";
+import type { ApplicationHandle } from "../../core/application/index.ts";
 import { appendWorkspaceEvent, createWorkspaceRuntimeState } from "../../core/application/workspace-state.ts";
 import { ApplicationCommands } from "./application-commands.ts";
 import { presentAgentReport } from "../subagents/presentation.ts";
@@ -26,7 +26,7 @@ import { storedSilences } from "../profiler/silences.ts";
 import { asRecord, errorMessage, isRecord } from "@octocodeai/octocode-contracts/guards";
 
 interface Operations extends TeamOperations {
-	application?: (ctx: FeatureContext) => ApplicationService | undefined;
+	application?: (ctx: FeatureContext) => ApplicationHandle | undefined;
 	database?: () => AgentDb;
 	tell(to: string, text: string, signal?: AbortSignal): Promise<unknown>;
 	stop(to: string): string | undefined;
@@ -40,7 +40,7 @@ export class WorkspaceRuntime {
 	}
 	private sessionController = new AbortController();
 	private readonly subscriptions = new Set<() => void>();
-	private readonly projectedApplications = new WeakSet<ApplicationService>();
+	private readonly projectedApplications = new WeakSet<ApplicationHandle>();
 	/** Counts changes to the event list; one of the inputs of a snapshot's `revision`. */
 	private eventsVersion = 0;
 
@@ -110,7 +110,7 @@ export class WorkspaceRuntime {
 		});
 	}
 
-	private application(ctx: FeatureContext): ApplicationService | undefined {
+	private application(ctx: FeatureContext): ApplicationHandle | undefined {
 		const application = this.operations.application?.(ctx);
 		if (application && !this.projectedApplications.has(application)) {
 			application.setToolOutputProjector((toolName, result) => {

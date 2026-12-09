@@ -3,7 +3,7 @@ import type { Endpoint, Member, Traffic } from "@octocodeai/octocode-contracts/t
 import type { Theme } from "../../../theme/theme.ts";
 import { formatAgo } from "../../shared/format.ts";
 import { endpointMarks, endpointName } from "../endpoint.ts";
-import { safe } from "./compact.ts";
+import { BELOW, safe } from "./compact.ts";
 import { type PanelEntry, panelState } from "./state.ts";
 
 /** The colour of each delivery state's word. */
@@ -92,18 +92,10 @@ function reasonText(entry: PanelEntry, now: number): { text: string; color: "war
 	return undefined;
 }
 
-/** The `↳` line under an agent's row (`trunk`: the tree line beside it), or undefined when its mark says enough. */
-export function reasonLine(
-	entry: PanelEntry,
-	now: number,
-	theme: Theme,
-	width: number,
-	trunk: string,
-): string | undefined {
+/** The `⎿ reason` under an agent's row, painted, or undefined when its mark says enough. */
+export function reasonBody(entry: PanelEntry, now: number, theme: Theme): string | undefined {
 	const reason = reasonText(entry, now);
-	if (!reason) return undefined;
-	const line = ` ${theme.fg("dim", trunk)}  ${theme.fg("dim", `${GLYPH.reason} `)}${theme.fg(reason.color, reason.text)}`;
-	return truncateToWidth(line, Math.max(1, width), "…");
+	return reason ? theme.fg(reason.color, `${BELOW} ${reason.text}`) : undefined;
 }
 
 /**

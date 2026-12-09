@@ -38,7 +38,7 @@ export type ContextKind = { label: string; collapse: "context" | "notice" };
 /**
  * Whether a custom message is context, not conversation, and how it is drawn: a type the host injects is a `context`
  * row (a preview that wraps); a notice the host wrote (its origin is the host itself) and what it restored after a
- * compaction are `notice` rows (one row). The one rule; the Node UI draws from it and the Rust client is sent the result.
+ * compaction are `notice` rows (one row). The one rule; the Rust client is sent the result.
  */
 export function contextKindOf(customType: string, content: unknown): ContextKind | undefined {
 	const known = CONTEXT_ROW_LABELS[customType];
@@ -63,7 +63,7 @@ export function toneOf(details: unknown): "error" | "warning" | undefined {
 }
 
 /** The dim row for one injected message. */
-export function contextRow(
+function contextRow(
 	label: string,
 	message: { content?: unknown; details?: unknown },
 	options: { expanded?: boolean; outputPad?: number; collapse?: ContextKind["collapse"] },

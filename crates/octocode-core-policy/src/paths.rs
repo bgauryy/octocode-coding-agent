@@ -312,6 +312,71 @@ fn canonical_hops(file: &Path, hops: u32) -> PathBuf {
     }
 }
 
+/// `canonical_path` for many paths at once, while the disk does not change: each folder on the way is looked up once,
+/// and nothing below a folder found missing is looked up at all. A path with `..`, or a relative one, goes through
+/// `canonical_path` itself.
+///
+/// The answer is `canonical_path`'s: when `lstat` finds no `dir/name`, the canonical path of `dir/name` is the canonical
+/// path of `dir` joined with `name` (the deepest existing ancestor is the same, or a link `dir` is followed the same
+/// way), and everything below a missing folder is missing too.
+#[derive(Default)]
+pub struct CanonicalBatch {
+    /// A folder or file as spelled: its canonical path, and whether `lstat` found nothing there.
+    known: std::collections::HashMap<PathBuf, (PathBuf, bool)>,
+}
+
+impl CanonicalBatch {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// `canonical_path(file)`, reusing what this batch has already looked up.
+    pub fn canonical(&mut self, file: &Path) -> PathBuf {
+        if !file.is_absolute() || has_parent_segment(&file.to_string_lossy()) {
+            return canonical_path(file);
+        }
+        self.entry(&resolve(Path::new(""), file)).0
+    }
+
+    /// The canonical path of `path` (absolute, free of `.` and `..`) and whether nothing is there.
+    fn entry(&mut self, path: &Path) -> (PathBuf, bool) {
+        if let Some(found) = self.known.get(path) {
+            return found.clone();
+        }
+        let found = match (path.parent(), path.file_name()) {
+            (Some(parent), Some(name)) => {
+                let (real_parent, parent_missing) = self.entry(parent);
+                if parent_missing {
+                    (real_parent.join(name), true)
+                } else {
+                    Self::look_up(path, &real_parent.join(name))
+                }
+            }
+            _ => (canonical_path(path), false),
+        };
+        self.known.insert(path.to_path_buf(), found.clone());
+        found
+    }
+
+    /// One entry under a folder that exists (`joined`: its canonical path joined with the entry's name).
+    fn look_up(path: &Path, joined: &Path) -> (PathBuf, bool) {
+        match look::canonicalize(path) {
+            Ok(real) => (real, false),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                match look::symlink_metadata(path) {
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        (joined.to_path_buf(), true)
+                    }
+                    // A link that dangles, or a look-up that fails otherwise: the full walk decides.
+                    _ => (canonical_path(path), false),
+                }
+            }
+            Err(_) => (canonical_path(path), false),
+        }
+    }
+}
+
 /// The look-ups on the disk, counted in tests: each is a system call per path component, slow on an automounted volume.
 mod look {
     use std::fs;
@@ -332,6 +397,18 @@ mod look {
         COUNT.with(|count| count.set(count.get() + 1));
         fs::symlink_metadata(path)
     }
+}
+
+/// The look-ups made on this thread since the last reset (`reset` true starts a new count).
+#[cfg(test)]
+pub(crate) fn look_count(reset: bool) -> u32 {
+    look::COUNT.with(|count| {
+        let seen = count.get();
+        if reset {
+            count.set(0);
+        }
+        seen
+    })
 }
 
 /// The longest ancestor of `dir` (`dir` itself excluded) that a `lstat` finds, when `dir` is missing and the missing
@@ -534,5 +611,48 @@ mod tests {
         assert!(!is_within(Path::new("/ab"), Path::new("/a")));
         assert!(!is_within(Path::new("/a/../b"), Path::new("/a")));
         assert!(is_within(Path::new("/anything"), Path::new("/")));
+    }
+
+    /// One batch answers every path as `canonical_path` does: folders that exist, a symlinked store folder, a dangling
+    /// link, a link to a file, missing chains under each, and paths the batch hands to `canonical_path` itself.
+    #[test]
+    fn a_batch_gives_the_canonical_path_of_each_path() {
+        let dir = tempdir().unwrap();
+        let root = real(&dir);
+        fs::create_dir_all(root.join("home/.config")).unwrap();
+        fs::create_dir_all(root.join("elsewhere/agent")).unwrap();
+        fs::write(root.join("elsewhere/agent/auth.json"), "{}").unwrap();
+        fs::write(root.join("home/.netrc-real"), "").unwrap();
+        symlink(root.join("elsewhere"), root.join("home/.octocode")).unwrap();
+        symlink(root.join("gone/store"), root.join("home/.pi")).unwrap();
+        symlink(root.join("home/.netrc-real"), root.join("home/.netrc")).unwrap();
+        fs::write(root.join("home/plain"), "").unwrap();
+        let paths = [
+            "home",
+            "home/.octocode",
+            "home/.octocode/agent/auth.json",
+            "home/.octocode/agent/mcp-auth.json",
+            "home/.octocode/missing/deeper/auth.json",
+            "home/.pi",
+            "home/.pi/agent",
+            "home/.pi/agent/auth.json",
+            "home/.netrc",
+            "home/.config/gh/hosts.yml",
+            "home/.aws/credentials",
+            "home/plain/below",
+            "home/./.config//gh",
+            "home/.octocode/../plain",
+            "no-home/.claude/.credentials.json",
+            "no-home/.claude",
+        ];
+        let mut batch = CanonicalBatch::new();
+        for each in paths {
+            let file = PathBuf::from(format!("{}/{each}", root.display()));
+            assert_eq!(batch.canonical(&file), canonical_path(&file), "{each}");
+        }
+        assert_eq!(
+            batch.canonical(Path::new("relative/x")),
+            canonical_path(Path::new("relative/x"))
+        );
     }
 }

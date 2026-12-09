@@ -56,6 +56,8 @@ pub struct Args {
     pub images: bool,
     /// A file that records what the client drops (`--debug-log <path>`); the host passes it when asked to.
     pub debug_log: Option<PathBuf>,
+    /// The questions before a session (`--pre-session`): only the host's dialogs, no session chrome.
+    pub pre_session: bool,
     /// Regular mode (`--inline`): the main screen and its scrollback instead of the alternate screen.
     pub inline: bool,
 }
@@ -71,6 +73,7 @@ impl Args {
                 "--demo" => parsed.demo = true,
                 "--images" => parsed.images = true,
                 "--inline" => parsed.inline = true,
+                "--pre-session" => parsed.pre_session = true,
                 "--debug-log" => parsed.debug_log = args.next().map(PathBuf::from),
                 _ => {}
             }
@@ -202,7 +205,7 @@ impl Client {
         if actions.is_empty() {
             return;
         }
-        // Sending a line goes back to the newest output, wherever the reader had scrolled (the Node UI's chat always
+        // Sending a line goes back to the newest output, wherever the reader had scrolled (the chat always
         // ends at the editor).
         if actions
             .iter()
@@ -223,6 +226,7 @@ impl Client {
         } else if self.store.app.colors_rev != self.colors_rev {
             self.colors_rev = self.store.app.colors_rev;
             self.rebuild_theme(false);
+            self.inline_replay = true;
         }
         if self.store.app.session_rev != self.session_rev {
             self.session_rev = self.store.app.session_rev;
@@ -532,18 +536,31 @@ fn open_debug_log(store: &mut Store, path: Option<&std::path::Path>) {
     }
 }
 
-/// Runs the client until it quits; the process's exit code (0, 1 when the terminal went away, 128 plus the signal).
+/// Bounded capacity for incoming host/effect actions; applies OS-socket backpressure to a runaway host.
+pub const ACTION_CAPACITY: usize = 4096;
+/// Bounded capacity for terminal input chunks; applies PTY backpressure without OOM.
+pub const INPUT_CAPACITY: usize = 1024;
+
+/// Queues `action` on `tx` without ever blocking the UI loop thread; if `tx` is full, applies it directly.
+fn enqueue_or_apply(tx: &mpsc::Sender<Action>, client: &mut Client, action: Action) {
+    if let Err(mpsc::error::TrySendError::Full(action)) = tx.try_send(action) {
+        client.apply(vec![action]);
+    }
+}
+
+/// Runs the client until it quits; the process's exit code (0, 129 when the terminal went away, 128 plus the signal).
 pub async fn run(args: Args) -> Result<i32> {
     // SIGTERM, SIGHUP and SIGINT end the process within `exit::GRACE` even if this loop is stuck.
     exit::install()?;
     // The host's fd first: it is checked and marked close-on-exec before anything can spawn a child (WIRE.md 1).
-    let (action_tx, mut action_rx) = mpsc::unbounded_channel::<Action>();
+    let (action_tx, mut action_rx) = mpsc::channel::<Action>(ACTION_CAPACITY);
     let inherited = match args.ipc_fd.as_deref() {
         Some(fd) => Some(ipc::connect_fd(ipc::parse_fd(fd)?, action_tx.clone())?),
         None => None,
     };
     let mut store = Store::new();
     store.app.demo = args.demo;
+    store.app.pre_session = args.pre_session;
     open_debug_log(&mut store, args.debug_log.as_deref());
     let host = match (inherited, args.demo) {
         (Some(host), _) => Some(host),
@@ -553,7 +570,7 @@ pub async fn run(args: Args) -> Result<i32> {
     let listing_tx = action_tx.clone();
     // A directory read that finished late re-ranks the popup: any action runs the loop, `RefreshFiles` changes nothing.
     crate::files::slow::set_waker(move || {
-        let _ = listing_tx.send(Action::RefreshFiles);
+        let _ = listing_tx.try_send(Action::RefreshFiles);
     });
     let mut runner = EffectRunner::new(host, action_tx.clone());
     let copied_tx = action_tx.clone();
@@ -569,13 +586,13 @@ pub async fn run(args: Args) -> Result<i32> {
             )
         },
         move |result| {
-            let _ = copied_tx.send(Action::Copied(result));
+            let _ = copied_tx.try_send(Action::Copied(result));
         },
     )?;
 
     // Every byte for the terminal goes through the output queue, so a terminal that stops reading never blocks this
     // loop; it asks for a full repaint when it drained after dropping frames.
-    let (recover_tx, mut recover_rx) = mpsc::unbounded_channel::<()>();
+    let (recover_tx, mut recover_rx) = mpsc::channel::<()>(1);
     let output = Output::install(recover_tx)?;
     let caps = Caps::detect();
     // Regular mode leaves the mouse to the terminal.
@@ -599,7 +616,7 @@ pub async fn run(args: Args) -> Result<i32> {
     };
     // The first code block must not pay for loading the grammars.
     ui::markdown::highlight::warm();
-    let (input_tx, mut input_rx) = mpsc::unbounded_channel::<ReaderEvent>();
+    let (input_tx, mut input_rx) = mpsc::channel::<ReaderEvent>(INPUT_CAPACITY);
     let reader = Reader::spawn(input_tx)?;
     // The startup ask's decoder goes on: a reply its timeout cut is finished here as a reply, never typed.
     let mut decoder = startup.decoder;
@@ -660,7 +677,7 @@ pub async fn run(args: Args) -> Result<i32> {
                     let terminal = &client.store.session.meta.terminal;
                     let route = crate::clipboard::route(terminal.multiplexer_facts.as_ref());
                     if let Err(error) = copier.copy(text, route) {
-                        let _ = action_tx.send(Action::Copied(Err(error)));
+                        enqueue_or_apply(&action_tx, &mut client, Action::Copied(Err(error)));
                     }
                 }
                 Effect::SetTitle(title) => client.decor.set_title(&title),
@@ -680,7 +697,7 @@ pub async fn run(args: Args) -> Result<i32> {
                     guard.resume()?;
                     reader.resume();
                     client.decor.invalidate();
-                    let _ = action_tx.send(Action::ExternalEditorDone(result));
+                    enqueue_or_apply(&action_tx, &mut client, Action::ExternalEditorDone(result));
                     frames.schedule_frame();
                 }
                 Effect::RunForeground { command, args } => {
@@ -693,10 +710,14 @@ pub async fn run(args: Args) -> Result<i32> {
                     reader.resume();
                     client.decor.invalidate();
                     if let Err(error) = result {
-                        let _ = action_tx.send(Action::Notice {
-                            level: NoticeLevel::Error,
-                            text: format!("Could not open: {error}"),
-                        });
+                        enqueue_or_apply(
+                            &action_tx,
+                            &mut client,
+                            Action::Notice {
+                                level: NoticeLevel::Error,
+                                text: format!("Could not open: {error}"),
+                            },
+                        );
                     }
                     frames.schedule_frame();
                 }
@@ -935,7 +956,9 @@ pub async fn run(args: Args) -> Result<i32> {
     }
     // WIRE.md 3.9: the transcript goes to the main screen after the alternate screen is left; regular mode already
     // wrote it there.
-    if inline.is_none() && client.store.session.meta.settings.fullscreen_exit_output == "transcript"
+    if inline.is_none()
+        && !client.store.app.pre_session
+        && client.store.session.meta.settings.fullscreen_exit_output == "transcript"
     {
         use std::io::Write as _;
         let text = exit_transcript(&client.store, &client.theme, width);
@@ -1010,7 +1033,7 @@ mod tests {
         clock: &Clock,
         terminal: &mut Terminal<TestBackend>,
         frames: &FrameRequester,
-        draws: &mut mpsc::UnboundedReceiver<()>,
+        draws: &mut mpsc::Receiver<()>,
         span: Duration,
     ) -> (usize, Vec<Effect>) {
         let deadline = tokio::time::Instant::now() + span;
@@ -1499,7 +1522,11 @@ mod tests {
         buffer
             .content()
             .chunks(usize::from(buffer.area.width))
-            .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>())
+            .map(|row| {
+                row.iter()
+                    .map(ratatui::buffer::Cell::symbol)
+                    .collect::<String>()
+            })
             .collect::<Vec<_>>()
             .join("\n")
     }

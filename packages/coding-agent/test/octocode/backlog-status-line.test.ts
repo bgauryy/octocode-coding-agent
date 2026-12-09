@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { closeSharedAgentDb } from "../../../db/src/api.ts";
 import { registeredWorkspace, workspaceDb } from "../../src/storage/workspace-database.ts";
-import { BACKLOG_LINE_TYPE, lineText, statusLine } from "../../src/octocode/backlog/status-line.ts";
+import { BACKLOG_LINE_TYPE, formatActor, lineText, statusLine } from "../../src/octocode/backlog/status-line.ts";
 import { startBacklogFeed } from "../../src/octocode/backlog/peers.ts";
 import { BacklogStore } from "../../src/octocode/backlog/store.ts";
 import type { BacklogChange } from "../../src/octocode/shared/backlog-change.ts";
@@ -74,6 +74,23 @@ describe("the line a state change gets", () => {
 
 	it("has no line for an edit that leaves the state alone", () => {
 		expect(statusLine(change({ state: "todo", beforeState: "todo" }), false)).toBeUndefined();
+	});
+
+	it("shortens raw UUIDs to #8-hex by default and resolves friendly actor names when provided", () => {
+		const uuid = "01a24b10-29c3-70e8-8f7e-dc4685f4a720";
+		expect(formatActor(undefined)).toBeUndefined();
+		expect(formatActor("peer")).toBe("peer");
+		expect(formatActor(uuid)).toBe("#01a24b10");
+		expect(formatActor("01A24B10-29C3-70E8-8F7E...")).toBe("#01a24b10");
+		expect(formatActor("octocode-agent-main-01a24b10")).toBe("#01a24b10");
+		const resolve = (id: string) => (id === uuid ? "happy-starfish" : undefined);
+		expect(formatActor(uuid, resolve)).toBe("happy-starfish");
+		expect(statusLine(change({ kind: "claimed", by: uuid }), false)).toBe(
+			"Backlog B7 claimed · Fix the thing · #01a24b10",
+		);
+		expect(statusLine(change({ kind: "claimed", by: uuid }), false, resolve)).toBe(
+			"Backlog B7 claimed · Fix the thing · happy-starfish",
+		);
 	});
 
 	it("reads back from an entry, and the web shows the line itself", () => {

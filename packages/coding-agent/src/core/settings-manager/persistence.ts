@@ -20,10 +20,6 @@ function globalOnlyWarning(keys: readonly string[]): string[] {
 	return [`Settings ${list} are global only; a project settings file cannot set them, so they do nothing.`];
 }
 
-/** The warning for a settings file that still has the `extensions` key of earlier versions. */
-const REMOVED_EXTENSIONS_KEY =
-	'Setting "extensions" is ignored: Octocode does not support extensions, so none of its entries (code paths or built-in switches) do anything. Remove the key from the settings file.';
-
 /** The warning for a project file's `subagents.maxCost`: the global file's copy converts on load, a project's cannot. */
 const MOVED_MAX_COST_KEY =
 	'Setting "subagents.maxCost" is ignored: it is now "limits.cost.max", which a project settings file cannot set. Remove the key and set "limits.cost.max" in the global settings file.';
@@ -38,6 +34,9 @@ export class SettingsPersistence {
 	private modifiedNestedFields = new Map<keyof Settings, Set<string>>(); // Track global nested field modifications
 	private modifiedProjectFields = new Set<keyof Settings>(); // Track project fields modified during session
 	private modifiedProjectNestedFields = new Map<keyof Settings, Set<string>>(); // Track project nested field modifications
+	/** When each dirty key (`field`, `field\0nested`) was last marked, per scope: a flush clears only keys not marked since. */
+	private readonly marks = { global: new Map<string, number>(), project: new Map<string, number>() };
+	private markCount = 0;
 	private writeQueue: Promise<void> = Promise.resolve();
 
 	constructor(state: SettingsState) {
@@ -51,6 +50,7 @@ export class SettingsPersistence {
 
 	/** Mark a global field as modified during this session */
 	markModified(field: keyof Settings, nestedKey?: string): void {
+		this.stamp("global", field, nestedKey);
 		this.modifiedFields.add(field);
 		if (nestedKey) {
 			if (!this.modifiedNestedFields.has(field)) {
@@ -61,6 +61,7 @@ export class SettingsPersistence {
 	}
 
 	markProjectModified(field: keyof Settings, nestedKey?: string): void {
+		this.stamp("project", field, nestedKey);
 		this.modifiedProjectFields.add(field);
 		if (nestedKey) {
 			if (!this.modifiedProjectNestedFields.has(field)) {
@@ -84,7 +85,7 @@ export class SettingsPersistence {
 
 	/**
 	 * Queue one warning naming every key of freshly loaded `settings` that Octocode does not read, one for a leftover
-	 * `extensions` key (extensions are not supported), one naming every global-only key a project file sets (each does
+	 * `subagents.maxCost` key a project file cannot move, one naming every global-only key a project file sets (each does
 	 * nothing there, `GLOBAL_ONLY_SETTINGS`), one for each invalid global `retention` value and one for
 	 * each invalid `limits` value.
 	 */
@@ -92,12 +93,11 @@ export class SettingsPersistence {
 		const path = this.state.settingsPaths[scope];
 		const ignoredKeys = ignoredSettingsKeys(settings);
 		const ignored = describeIgnoredKeys(
-			ignoredKeys.filter((key) => key !== "extensions" && key !== "subagents.maxCost"),
+			ignoredKeys.filter((key) => key !== "subagents.maxCost"),
 			scope,
 		);
 		const messages = [
 			...(ignored ? [ignored] : []),
-			...(ignoredKeys.includes("extensions") ? [REMOVED_EXTENSIONS_KEY] : []),
 			...(ignoredKeys.includes("subagents.maxCost") ? [MOVED_MAX_COST_KEY] : []),
 			...(scope === "project" ? globalOnlyWarning(globalOnlyKeysIn(settings)) : retentionProblems(settings.retention)),
 			...limitsProblems(settings.limits, scope === "project" ? "project" : "global"),
@@ -105,15 +105,47 @@ export class SettingsPersistence {
 		for (const message of messages) this.state.warnings.push({ scope, ...(path ? { path } : {}), message });
 	}
 
+	private stamp(scope: SettingsScope, field: keyof Settings, nestedKey?: string): void {
+		const marks = this.marks[scope];
+		marks.set(field, ++this.markCount);
+		if (nestedKey) marks.set(`${field}\0${nestedKey}`, this.markCount);
+	}
+
+	/** Clears the keys this flush wrote (`seen`: their marks when it was snapshotted), keeping any marked again since. */
+	private clearFlushed(
+		scope: SettingsScope,
+		seen: ReadonlyMap<string, number>,
+		fields: ReadonlySet<keyof Settings>,
+		nested: ReadonlyMap<keyof Settings, ReadonlySet<string>>,
+	): void {
+		const marks = this.marks[scope];
+		const live = scope === "global" ? this.modifiedFields : this.modifiedProjectFields;
+		const liveNested = scope === "global" ? this.modifiedNestedFields : this.modifiedProjectNestedFields;
+		const settled = (key: string) => marks.get(key) === seen.get(key);
+		for (const [field, keys] of nested) {
+			for (const key of keys) {
+				if (!settled(`${field}\0${key}`)) continue;
+				liveNested.get(field)?.delete(key);
+				marks.delete(`${field}\0${key}`);
+			}
+			if (liveNested.get(field)?.size === 0) liveNested.delete(field);
+		}
+		for (const field of fields) {
+			if (!settled(field)) continue;
+			live.delete(field);
+			marks.delete(field);
+		}
+	}
+
 	clearModifiedScope(scope: SettingsScope): void {
 		if (scope === "global") {
 			this.modifiedFields.clear();
 			this.modifiedNestedFields.clear();
-			return;
+		} else {
+			this.modifiedProjectFields.clear();
+			this.modifiedProjectNestedFields.clear();
 		}
-
-		this.modifiedProjectFields.clear();
-		this.modifiedProjectNestedFields.clear();
+		this.marks[scope].clear();
 	}
 
 	/**
@@ -127,6 +159,8 @@ export class SettingsPersistence {
 		modifiedFields: Set<keyof Settings>,
 		modifiedNestedFields: Map<keyof Settings, Set<string>>,
 	): Promise<Error | undefined> {
+		const seen = new Map(this.marks[scope]);
+		const cleared = () => this.clearFlushed(scope, seen, modifiedFields, modifiedNestedFields);
 		const merge = (current: string | undefined) =>
 			mergeScopedSettings(current, snapshotSettings, modifiedFields, modifiedNestedFields);
 		const storage = this.state.storage;
@@ -140,7 +174,7 @@ export class SettingsPersistence {
 			}
 			const settled = written.then(
 				() => {
-					this.clearModifiedScope(scope);
+					cleared();
 					return undefined;
 				},
 				(error: unknown) => this.recordError(scope, error),
@@ -154,7 +188,7 @@ export class SettingsPersistence {
 					this.assertProjectTrustedForWrite();
 				}
 				storage.withLock(scope, merge);
-				this.clearModifiedScope(scope);
+				cleared();
 				return undefined;
 			})
 			.catch((error: unknown) => this.recordError(scope, error));
@@ -186,20 +220,20 @@ export class SettingsPersistence {
 		return this.enqueueWrite("global", snapshotGlobalSettings, modifiedFields, modifiedNestedFields);
 	}
 
-	private saveProjectSettings(settings: Settings): void {
+	private saveProjectSettings(settings: Settings): Promise<Error | undefined> {
 		const state = this.state;
 		this.assertProjectTrustedForWrite();
 		state.projectSettings = structuredClone(settings);
 		state.settings = effectiveSettings(state);
 
 		if (state.projectSettingsLoadError) {
-			return;
+			return Promise.resolve(state.projectSettingsLoadError);
 		}
 
 		const snapshotProjectSettings = structuredClone(state.projectSettings);
 		const modifiedFields = new Set(this.modifiedProjectFields);
 		const modifiedNestedFields = this.cloneModifiedNestedFields(this.modifiedProjectNestedFields);
-		void this.enqueueWrite("project", snapshotProjectSettings, modifiedFields, modifiedNestedFields);
+		return this.enqueueWrite("project", snapshotProjectSettings, modifiedFields, modifiedNestedFields);
 	}
 
 	/** `nestedKey` writes only that key of an object field, keeping keys another process wrote meanwhile. */
@@ -208,11 +242,20 @@ export class SettingsPersistence {
 		update: (settings: Settings) => void,
 		nestedKey?: string,
 	): void {
+		void this.updateProjectSettingsAndWait(field, update, nestedKey);
+	}
+
+	/** Like `updateProjectSettings`, resolving to the load or write error, if any; the in-memory change stays applied. */
+	updateProjectSettingsAndWait(
+		field: keyof Settings | readonly (keyof Settings)[],
+		update: (settings: Settings) => void,
+		nestedKey?: string,
+	): Promise<Error | undefined> {
 		this.assertProjectTrustedForWrite();
 		const projectSettings = structuredClone(this.state.projectSettings);
 		update(projectSettings);
 		for (const key of typeof field === "string" ? [field] : field) this.markProjectModified(key, nestedKey);
-		this.saveProjectSettings(projectSettings);
+		return this.saveProjectSettings(projectSettings);
 	}
 }
 

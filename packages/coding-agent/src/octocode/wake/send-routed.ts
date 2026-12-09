@@ -5,7 +5,7 @@ import type { Batch } from "../events/loop/types.ts";
 import type { Held, Message, SendOptions } from "./gate-types.ts";
 
 const SENDS_PER_TICK = 32;
-const SYNCHRONOUS_SENDS = 4;
+const SYNCHRONOUS_SENDS = 8;
 const SEND_BUDGET_MS = 8;
 
 const isPromise = (value: unknown): value is Promise<void> =>
@@ -59,6 +59,10 @@ export function sendRoutedMessage(
 	});
 }
 
+/** An explicit follow-up waits for the run to settle; everything else joins at a step boundary. */
+export const afterRun = (held: Held): { afterRun?: true } =>
+	held.options.deliverAs === "followUp" ? { afterRun: true } : {};
+
 /** What the host of the loop answers while a batch goes out (`live-host.ts`). */
 export interface RoutedHost {
 	sending(seq: number, held: Held): void;
@@ -80,7 +84,7 @@ export function sendRouted(batch: Batch<Held>, host: RoutedHost, gate: RoutedGat
 	const entries = batch.entries;
 	// The session starts typed input itself. buildBatch puts it first.
 	const wake = batch.trigger && entries[0]?.type !== "input";
-	let label: string | undefined;
+	const labels: string[] = [];
 	let index = 0;
 	let reported = false;
 	const failed = (each: Held, error: unknown) => {
@@ -97,14 +101,23 @@ export function sendRouted(batch: Batch<Held>, host: RoutedHost, gate: RoutedGat
 			const entry = entries[index++];
 			if (entry.type !== "event") continue;
 			const each = entry.carry;
+			if (each.companion) {
+				each.done.resolve();
+				continue;
+			}
 			host.assertOwner();
 			gate.release(each);
 			host.sending(entry.seq, each);
-			label ??= each.labels[0];
+			labels.push(...each.labels);
 			const triggerTurn = wake && index === entries.length && host.mayWake();
 			try {
-				const result = gate.send(each.message, { ...each.options, deliverAs: "steer", triggerTurn });
-				if (triggerTurn && label !== undefined) gate.track([label], result);
+				const result = gate.send(each.message, {
+					...each.options,
+					// A follow-up waits for a run in progress; a batch that wakes an idle session joins the turn it starts.
+					deliverAs: !wake && each.options.deliverAs === "followUp" ? "followUp" : "steer",
+					triggerTurn,
+				});
+				if (triggerTurn && labels.length > 0) gate.track(labels, result);
 				if (isPromise(result)) result.then(each.done.resolve, (error: unknown) => failed(each, error));
 				else each.done.resolve();
 			} catch (error) {

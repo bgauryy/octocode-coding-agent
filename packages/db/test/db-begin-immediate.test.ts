@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type AgentDb, openDatabase } from "../src/db.ts";
 import { transactionWhenReady } from "../src/transaction-ready.ts";
 import { inTransaction } from "../src/queries/transaction.ts";
+import * as agents from "../src/queries/agents.ts";
 import { beginImmediate, isBusy, loadSqlite, MAIN_THREAD_WAIT_MS } from "../src/sqlite.ts";
 import { tmp } from "./helpers.ts";
 
@@ -95,6 +96,16 @@ function failure(work: () => unknown): { error: unknown; ms: number } {
 }
 
 describe("beginImmediate", () => {
+	it("keeps a timeout the team store set through agents.setBusyTimeout, not an older cached one", () => {
+		const db = connection(200);
+		beginImmediate(db);
+		db.exec("ROLLBACK");
+		agents.setBusyTimeout(db, 25);
+		beginImmediate(db);
+		expect(timeout(db)).toBe(25);
+		db.exec("ROLLBACK");
+	});
+
 	it("opens the transaction and leaves the connection's busy_timeout as it was", () => {
 		const db = connection(1234);
 		beginImmediate(db);

@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { dirWatchersArmed } from "@octocodeai/octocode-common/dir-watch";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseArgs } from "../../src/cli/args.ts";
 import {
@@ -126,8 +127,11 @@ describe("session switches", () => {
 
 			// Another process saves a credential: only the current runtime refreshes availability once.
 			refreshes = 0;
+			// The watcher opens on the pool's thread: a write before that is never reported. This is the file's one
+			// real-event wait; native events arrive late when the FSEvents daemon is starved.
+			await dirWatchersArmed();
 			fs.writeFileSync(path.join(agentDir, "auth.json"), JSON.stringify({ example: { type: "api_key", key: "x" } }));
-			await vi.waitFor(() => expect(refreshes).toBeGreaterThan(0), { timeout: 5_000, interval: 20 });
+			await vi.waitFor(() => expect(refreshes).toBeGreaterThan(0), { timeout: 20_000, interval: 20 });
 			// Bursts settle into one call per watcher; give stragglers from leaked watchers the same window to land.
 			await new Promise((resolve) => setImmediate(resolve));
 			await vi.waitFor(() => expect(refreshes).toBe(1), { timeout: 1_000, interval: 50 });

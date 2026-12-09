@@ -1,11 +1,11 @@
 //! Regular mode's renderer: the terminal's main screen, no alternate screen. Rows that are done (`commits`) are written
 //! once above the live rows and scroll into the terminal's own scrollback; only the live rows (the reply still
-//! streaming, the editor, the footer) are redrawn, from the first row that changed, at the bottom of the output.
+//! streaming, the editor, the footer) are redrawn, only the rows that changed, at the bottom of the output.
 //!
 //! Every move is relative to the row the cursor was left on, as `packages/tui/src/tui-main-screen.ts` does: the client
 //! never asks the terminal where its cursor is, so the first frame starts on the shell's line and nothing on the
 //! screen before it is overwritten. The live rows are kept to the screen's height, because a row that scrolled into
-//! scrollback can no longer be reached. A resize replays everything (`replay`), as the Node UI does: the terminal
+//! scrollback can no longer be reached. A resize replays everything (`replay`), as regular mode always did: the terminal
 //! rewraps its rows its own way, so clear the screen and the scrollback and write the transcript again.
 //!
 //! Ratatui's `Viewport::Inline` with `insert_before` does not fit: it asks the terminal for the cursor position
@@ -31,7 +31,7 @@ const END_SYNC: &str = "\x1b[?2026l";
 const END_ROW: &str = "\x1b[0m\x1b[K";
 /// Erase everything below the cursor.
 const ERASE_BELOW: &str = "\x1b[J";
-/// Clear the screen, home, then clear the scrollback (the Node UI's full redraw).
+/// Clear the screen, home, then clear the scrollback (the full redraw).
 pub const CLEAR_ALL: &str = "\x1b[2J\x1b[H\x1b[3J";
 
 /// One frame of the live area: its encoded rows and where the cursor goes.
@@ -53,6 +53,8 @@ pub struct InlineScreen {
     cursor: Option<Position>,
     /// Screen rows: the live area never takes more.
     height: u16,
+    /// The bytes of the last frame's escape sequences, kept to build the next without growing again.
+    scratch: String,
 }
 
 impl InlineScreen {
@@ -68,8 +70,8 @@ impl InlineScreen {
         self.height = height.max(1);
     }
 
-    /// The bytes that write `commits` once, above the live area, then show `live`: only the rows from the first that
-    /// differs are written again. `None` when nothing changed. With `hide_cursor` the cursor still moves to the caret
+    /// The bytes that write `commits` once, above the live area, then show `live`: only the rows that differ are
+    /// written again. `None` when nothing changed. With `hide_cursor` the cursor still moves to the caret
     /// (where an IME composes) but stays hidden.
     pub fn frame(
         &mut self,
@@ -98,13 +100,37 @@ impl InlineScreen {
         if unchanged && cursor == self.cursor {
             return None;
         }
-        let mut out = String::new();
+        let mut out = std::mem::take(&mut self.scratch);
+        out.clear();
+        // Commits are unbounded history (a resize or replay writes all of it): a synchronized update holds the
+        // terminal's output back until it ends, so the commits go between two small updates, the erase of the old
+        // live rows before and the redraw of the new ones after.
+        let committing = !commits.is_empty();
+        let mut commits = commits;
+        if synchronized && !commits.is_empty() {
+            out.push_str(BEGIN_SYNC);
+            out.push_str(HIDE_CURSOR);
+            out.push('\r');
+            move_rows(&mut out, self.cursor_row, 0);
+            out.push_str(ERASE_BELOW);
+            out.push_str(END_SYNC);
+            self.cursor_row = 0;
+            for row in commits {
+                out.push_str(row);
+                out.push_str(END_ROW);
+                out.push_str("\r\n");
+            }
+            commits = &[];
+        }
         if synchronized {
             out.push_str(BEGIN_SYNC);
         }
         out.push_str(HIDE_CURSOR);
         out.push('\r');
-        if !unchanged {
+        let spans = !committing && !rows.is_empty() && !self.rows.is_empty();
+        if !unchanged && spans {
+            self.write_spans(&mut out, rows);
+        } else if !unchanged {
             // From the row the cursor is on to the first row to write: rows above the old last row exist on screen; a
             // row past it is made by a line feed, which scrolls at the bottom.
             let target = if first > 0 && first == self.rows.len() {
@@ -156,7 +182,45 @@ impl InlineScreen {
         if synchronized {
             out.push_str(END_SYNC);
         }
-        Some(out.into_bytes())
+        let bytes = out.as_bytes().to_vec();
+        out.clear();
+        self.scratch = out;
+        Some(bytes)
+    }
+
+    /// Writes only the rows of `rows` that differ from the rows on screen, each where it is (a cursor move, the row,
+    /// an erase to its end); rows past the old last one are made by line feeds, rows removed below are erased. The
+    /// kept rows are updated in place. Both lists are not empty.
+    fn write_spans(&mut self, out: &mut String, rows: &[String]) {
+        let shared = self.rows.len().min(rows.len());
+        for (index, row) in rows.iter().enumerate().take(shared) {
+            if self.rows[index] == *row {
+                continue;
+            }
+            move_rows(out, self.cursor_row, index);
+            out.push('\r');
+            out.push_str(row);
+            out.push_str(END_ROW);
+            self.cursor_row = index;
+            self.rows[index].clone_from(row);
+        }
+        if rows.len() > self.rows.len() {
+            move_rows(out, self.cursor_row, self.rows.len() - 1);
+            for row in &rows[self.rows.len()..] {
+                out.push_str("\r\n");
+                out.push_str(row);
+                out.push_str(END_ROW);
+            }
+            self.rows.extend_from_slice(&rows[self.rows.len()..]);
+            self.cursor_row = rows.len() - 1;
+        } else if rows.len() < self.rows.len() {
+            move_rows(out, self.cursor_row, rows.len());
+            out.push('\r');
+            out.push_str(ERASE_BELOW);
+            move_rows(out, rows.len(), rows.len() - 1);
+            self.rows.truncate(rows.len());
+            self.cursor_row = rows.len() - 1;
+        }
     }
 
     /// The bytes that erase the live rows and leave the cursor where they started (exit, suspend, `$EDITOR`): the next
@@ -387,6 +451,116 @@ pub mod tests {
                 "footer 2"
             ]
         );
+    }
+
+    #[test]
+    fn one_changed_row_in_a_tall_viewport_writes_that_row_only() {
+        let rows: Vec<String> = (0..40)
+            .map(|n| format!("row {n:02} {}", "x".repeat(10)))
+            .collect();
+        let mut screen = InlineScreen::new(40);
+        let mut parser = terminal(40);
+        let first = Live {
+            rows: rows.clone(),
+            cursor: None,
+        };
+        parser.process(&screen.frame(&[], &first, true, true).unwrap());
+        for changed in [0, 17, 39] {
+            let mut next = rows.clone();
+            next[changed] = format!("row {changed:02} changed");
+            let bytes = screen
+                .frame(
+                    &[],
+                    &Live {
+                        rows: next.clone(),
+                        cursor: None,
+                    },
+                    true,
+                    true,
+                )
+                .unwrap();
+            assert!(bytes.len() < 120, "row {changed}: {} bytes", bytes.len());
+            parser.process(&bytes);
+            let mut expect = terminal(40);
+            expect.process(
+                next.iter()
+                    .map(|row| format!("{row}\x1b[0m"))
+                    .collect::<Vec<_>>()
+                    .join("\r\n")
+                    .as_bytes(),
+            );
+            assert_eq!(all_lines(&mut parser), all_lines(&mut expect));
+            // Back to the first rows for the next case.
+            let back = Live {
+                rows: rows.clone(),
+                cursor: None,
+            };
+            parser.process(&screen.frame(&[], &back, true, true).unwrap());
+        }
+    }
+
+    /// Whatever changes between frames (a row, rows added, rows removed), the screen shows the live rows.
+    #[test]
+    fn span_writes_leave_the_screen_as_a_full_redraw_would() {
+        let frames: [&[&str]; 8] = [
+            &["a", "b", "c", "d"],
+            &["a", "B", "c", "d"],
+            &["a", "B", "c", "d", "e", "f"],
+            &["z", "B", "c", "d", "e", "f"],
+            &["z", "B", "longer row here", "d", "e", "f"],
+            &["z", "B", "short", "d", "e", "f"],
+            &["z", "B", "short"],
+            &["y"],
+        ];
+        let mut parser = terminal(8);
+        let mut screen = InlineScreen::new(8);
+        for rows in frames {
+            draw(&mut parser, &mut screen, &[], rows);
+            assert_eq!(all_lines(&mut parser), rows);
+        }
+        // With the cursor in the middle of the rows the moves stay relative to it.
+        let with_cursor = Live {
+            rows: strings(&["y", "> text", "footer"]),
+            cursor: Some(Position::new(3, 1)),
+        };
+        parser.process(&screen.frame(&[], &with_cursor, false, false).unwrap());
+        let moved = Live {
+            rows: strings(&["y2", "> text", "footer 2"]),
+            cursor: Some(Position::new(3, 1)),
+        };
+        parser.process(&screen.frame(&[], &moved, false, false).unwrap());
+        assert_eq!(all_lines(&mut parser), ["y2", "> text", "footer 2"]);
+        assert_eq!(parser.screen().cursor_position(), (1, 3));
+    }
+
+    #[test]
+    fn a_synchronized_update_never_holds_the_commits() {
+        let commits: Vec<String> = (0..2000)
+            .map(|n| format!("line {n} {}", "x".repeat(200)))
+            .collect();
+        let mut screen = InlineScreen::new(6);
+        screen.frame(&[], &live(&["a", "b"]), true, true).unwrap();
+        let bytes = screen
+            .frame(&commits, &live(&["c", "d"]), true, true)
+            .unwrap();
+        let text = String::from_utf8(bytes).unwrap();
+        let mut open = false;
+        let mut longest = 0;
+        let mut start = 0;
+        for (at, _) in text.match_indices("\x1b[?2026") {
+            if text[at..].starts_with(BEGIN_SYNC) {
+                assert!(!open, "updates do not nest");
+                open = true;
+                start = at;
+            } else {
+                assert!(open, "an update ends only after it began");
+                open = false;
+                longest = longest.max(at - start);
+            }
+        }
+        assert!(!open);
+        assert!(text.len() > 400_000, "the commits are written");
+        assert!(longest < 1_000, "the longest update held {longest} bytes");
     }
 
     #[test]

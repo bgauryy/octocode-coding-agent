@@ -130,12 +130,17 @@ pub(crate) fn only_misread_herestrings(ast: Ast<'_>, root: Node<'_>) -> bool {
 }
 
 fn parse_in_time(source: &str) -> Option<Tree> {
+    parse_within(source, &PARSE_BUDGETS)
+}
+
+/// The parse, retried once per budget; none when every budget runs out first.
+fn parse_within(source: &str, budgets: &[Duration]) -> Option<Tree> {
     let mut parser = Parser::new();
     parser
         .set_language(&tree_sitter_bash::LANGUAGE.into())
         .ok()?;
     let bytes = source.as_bytes();
-    for budget in PARSE_BUDGETS {
+    for &budget in budgets {
         let deadline = Instant::now() + budget;
         let mut progress = |_: &tree_sitter::ParseState| {
             if Instant::now() > deadline {
@@ -340,6 +345,18 @@ pub(crate) fn static_word(ast: Ast<'_>, node: Node<'_>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A parse that outlasts every budget gives up instead of hanging; the same input parses with a real budget.
+    #[test]
+    fn a_parse_past_its_time_budget_gives_up() {
+        let long = vec!["echo $(echo \"$(cat a)\")"; 4000].join("; ");
+        let started = Instant::now();
+        assert!(parse_within(&long, &[Duration::ZERO, Duration::ZERO]).is_none());
+        assert!(started.elapsed() < Duration::from_millis(500));
+        assert!(parse_within(&long, &[Duration::from_secs(30)]).is_some());
+        // A first budget that runs out is retried with the next, so a busy machine still gets a parse.
+        assert!(parse_within(&long, &[Duration::ZERO, Duration::from_secs(30)]).is_some());
+    }
 
     fn word_of(source: &str) -> Option<String> {
         parse_bash(source, |ast, root| {

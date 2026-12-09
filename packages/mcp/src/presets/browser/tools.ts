@@ -7,7 +7,7 @@ import {
 import { toToolResult } from "../../tool-result.ts";
 import { hostRender } from "../../host.ts";
 import { imageLimits } from "@octocodeai/octocode-ai/utils/vision";
-import { guardBrowserCall } from "./proxy.ts";
+import { type BrowserGuard, guardBrowserCall } from "./proxy.ts";
 import { withStructuredText } from "../structured-text.ts";
 
 /**
@@ -16,7 +16,7 @@ import { withStructuredText } from "../structured-text.ts";
  * visible, oversized text is saved whole to the session's output folder, and images fit the active model. Arguments
  * reach the server as sent, except `open`, which the network filter starts behind its proxy.
  */
-export function defineBrowserTool(options: McpToolDefinitionOptions) {
+export function defineBrowserTool(options: McpToolDefinitionOptions, guard?: BrowserGuard) {
 	const { tool } = options;
 	const label = tool.title?.trim() || `browser ${tool.name}`;
 	// The filter rewrites the package's `launch` field; a user's own `browser` server with another `open` contract is left alone.
@@ -27,7 +27,12 @@ export function defineBrowserTool(options: McpToolDefinitionOptions) {
 			presentation: {
 				label,
 				...createMcpToolRenderers(label),
-				prepareCall: (args, ctx) => (launchField ? guardBrowserCall(tool.name, args, ctx.cwd, ctx.signal) : { args }),
+				prepareCall: (args, ctx) =>
+					launchField
+						? guard
+							? guard.call(tool.name, args, ctx.cwd, ctx.signal)
+							: guardBrowserCall(tool.name, args, ctx.cwd, ctx.signal)
+						: { args },
 				async convertResult(result: CallToolResult, ctx) {
 					const limits = imageLimits(ctx.model);
 					const converted = await toToolResult(tool.name, withStructuredText(result), false, limits);

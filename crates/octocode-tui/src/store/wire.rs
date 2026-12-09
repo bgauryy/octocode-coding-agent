@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
+use octocode_core_app::text::{OUTPUT_CHARS, append_preview_text, keep_ends};
 use serde_json::Value;
 
 use crate::protocol::{
@@ -218,7 +219,7 @@ fn apply_meta(store: &mut Store, meta: HostMeta) -> Vec<Effect> {
     let mut effects = Vec::new();
     if meta.session_id != store.session.meta.session_id && store.session.meta.session_id.is_some() {
         // A rebind (`/new`, resume, fork): what the client drew for the old session goes (kitty images), and so do its
-        // local notices and reports, as the Node UI clears its chat; the new session's snapshot follows.
+        // local notices and reports, as a new session clears the chat; the new session's snapshot follows.
         store.app.session_rev += 1;
         store.transcript.clear_locals();
     }
@@ -401,7 +402,17 @@ fn apply_snapshot(store: &mut Store, frame: SnapshotFrame) -> Vec<Effect> {
         );
         return request_resync(store, "snapshot session mismatch");
     }
-    if store.session.session_id != snapshot.session_id {
+    let same_session = store.session.session_id == snapshot.session_id;
+    let prev_wait_started_at = store.session.wait_started_at;
+    let run_started_wall = snapshot_run_started_wall(&snapshot.messages, snapshot.job_started_at);
+    let wait_started_at = snapshot_wait_started_at(
+        &snapshot,
+        frame.at,
+        store.now,
+        same_session,
+        prev_wait_started_at,
+    );
+    if !same_session {
         // Another session: nothing kept by the old one's ids is of use, and an `asset.read` still under way is the old
         // session's (its answer is ignored).
         store.transcript.clear_session();
@@ -431,6 +442,7 @@ fn apply_snapshot(store: &mut Store, frame: SnapshotFrame) -> Vec<Effect> {
     session.run_id = snapshot.run_id;
     session.phase = snapshot.phase;
     session.job_started_at = snapshot.job_started_at;
+    session.wait_started_at = wait_started_at;
     session.status = snapshot.status.unwrap_or_default();
     session.status_detail = snapshot.status_detail;
     session.status_until = snapshot.status_until;
@@ -443,7 +455,7 @@ fn apply_snapshot(store: &mut Store, frame: SnapshotFrame) -> Vec<Effect> {
     session.startup_model = snapshot.startup_model;
     session.usage = snapshot.usage;
     session.capabilities = snapshot.capabilities;
-    sync_working(store);
+    sync_working(store, run_started_wall);
     observe_thinking(store, &snapshot.messages);
     let retried = replayed_retries(&snapshot.messages, &snapshot.activities);
     store.transcript.replace_wire(wire_cells(
@@ -476,8 +488,61 @@ fn clear_session_indicators(status: &mut StatusSlice) {
     status.working_interval = None;
 }
 
+/// Derives the current run's start wall-clock timestamp on snapshot attach/resync from the latest user (or any)
+/// message in the snapshot, falling back to `job_started_at` only when no message carries a timestamp.
+fn snapshot_run_started_wall(messages: &[Message], job_started_at: Option<f64>) -> Option<f64> {
+    messages
+        .iter()
+        .rev()
+        .find(|m| m.role == "user" && m.timestamp.is_some())
+        .and_then(|m| m.timestamp)
+        .or_else(|| messages.iter().rev().find_map(|m| m.timestamp))
+        .or(job_started_at)
+}
+
+/// Derives `session.wait_started_at` on snapshot attach/resync when waiting/resuming while not streaming:
+/// preserves an existing live wait clock on same-session resync, else anchors to the latest settled message
+/// relative to `frame.at` (leaving `None` when no messages exist so snapshots fall back to `job_started_at`).
+fn snapshot_wait_started_at(
+    snapshot: &crate::protocol::Snapshot,
+    frame_at: f64,
+    now: std::time::Instant,
+    same_session: bool,
+    prev_wait_started_at: Option<std::time::Instant>,
+) -> Option<std::time::Instant> {
+    let waiting = !snapshot.streaming
+        && matches!(
+            snapshot.phase,
+            Some(crate::protocol::Phase::Waiting(_) | crate::protocol::Phase::Resuming(_))
+        );
+    if !waiting {
+        return None;
+    }
+    if same_session && prev_wait_started_at.is_some() {
+        return prev_wait_started_at;
+    }
+    if frame_at <= 0.0 {
+        return None;
+    }
+    let msg_ts = snapshot
+        .messages
+        .iter()
+        .rev()
+        .find(|m| m.role == "assistant" && m.complete && m.timestamp.is_some())
+        .and_then(|m| m.timestamp)
+        .or_else(|| snapshot.messages.iter().rev().find_map(|m| m.timestamp))?;
+    if msg_ts <= frame_at {
+        let age_ms = (frame_at - msg_ts).clamp(0.0, u64::MAX as f64) as u64;
+        now.checked_sub(std::time::Duration::from_millis(age_ms))
+    } else {
+        None
+    }
+}
+
 /// Keeps `status.working` in step with the session's run.
-fn sync_working(store: &mut Store) {
+/// `snapshot_started_wall` is `Some` only on snapshot attach/resync; live `RunStarted` passes `None` so every new
+/// live turn counts from `0s`.
+fn sync_working(store: &mut Store, snapshot_started_wall: Option<f64>) {
     let session = &store.session;
     if !session.streaming {
         // The run's own working message and indicator end with it; the next run sets its own.
@@ -493,18 +558,27 @@ fn sync_working(store: &mut Store) {
         .as_ref()
         .is_some_and(|working| working.run_id == session.run_id);
     if same_run {
-        if let Some(working) = store.status.working.as_mut()
-            && working.started_wall.is_none()
-        {
-            working.started_wall = session.job_started_at;
-        }
         return;
     }
     store.status.working = Some(Working {
         run_id: session.run_id.clone(),
         started: store.now,
-        started_wall: session.job_started_at,
+        started_wall: snapshot_started_wall,
     });
+}
+
+/// Keeps `session.wait_started_at` in step with live transitions into/out of `Waiting`/`Resuming`.
+fn sync_wait_clock(store: &mut Store) {
+    let waiting = !store.session.streaming
+        && matches!(
+            store.session.phase,
+            Some(crate::protocol::Phase::Waiting(_) | crate::protocol::Phase::Resuming(_))
+        );
+    if waiting {
+        store.session.wait_started_at.get_or_insert(store.now);
+    } else {
+        store.session.wait_started_at = None;
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -601,36 +675,27 @@ fn apply_event(store: &mut Store, event: ApplicationEvent) -> Result<Vec<Effect>
         }
         ApplicationEvent::MessageDelta(delta) => {
             let id = CellId::Message(delta.message_id.clone());
-            let message = store
+            let now = store.now;
+            let applied = store
                 .transcript
-                .get(&id)
-                .and_then(|cell| cell.message())
-                .ok_or("delta for an unknown message")?;
-            let updated = match &delta.block {
-                Some(block) => append_block(message, block, &delta.delta)
-                    .ok_or("delta does not extend its block")?,
-                None => {
-                    let replacement =
-                        delta.text.is_some() || delta.content.is_some() || delta.full.is_some();
-                    let mut next = message.clone();
-                    next.text = delta
-                        .text
-                        .clone()
-                        .unwrap_or_else(|| format!("{}{}", message.text, delta.delta));
-                    if replacement {
-                        next.content = delta.content;
-                        next.full = delta.full;
+                .update_message(&id, now, |message| match &delta.block {
+                    Some(block) => append_block(message, block, &delta.delta)
+                        .ok_or("delta does not extend its block"),
+                    None => {
+                        let replacement =
+                            delta.text.is_some() || delta.content.is_some() || delta.full.is_some();
+                        match &delta.text {
+                            Some(text) => message.text.clone_from(text),
+                            None => message.text.push_str(&delta.delta),
+                        }
+                        if replacement {
+                            message.content = delta.content;
+                            message.full = delta.full;
+                        }
+                        Ok(())
                     }
-                    next
-                }
-            };
-            store
-                .transcript
-                .thinking_spans
-                .observe_message(&updated, store.now);
-            store
-                .transcript
-                .update(&id, |cell| cell.body = CellBody::Message(Box::new(updated)));
+                });
+            applied.ok_or("delta for an unknown message")??;
         }
         ApplicationEvent::ToolStarted(event) => upsert_tool(store, event, ToolPhase::Running),
         ApplicationEvent::ToolProgress(event) => upsert_tool(store, event, ToolPhase::Running),
@@ -638,12 +703,14 @@ fn apply_event(store: &mut Store, event: ApplicationEvent) -> Result<Vec<Effect>
         ApplicationEvent::RunStarted(event) => {
             store.session.run_id = Some(event.run_id);
             store.session.streaming = true;
-            sync_working(store);
+            store.session.wait_started_at = None;
+            sync_working(store, None);
         }
         ApplicationEvent::RunSettled(event) => {
             store.session.run_id = None;
             store.session.streaming = false;
-            sync_working(store);
+            sync_wait_clock(store);
+            sync_working(store, None);
             if let Some(outcome) = event.outcome {
                 show_run_outcome(store, outcome);
             }
@@ -666,7 +733,8 @@ fn apply_event(store: &mut Store, event: ApplicationEvent) -> Result<Vec<Effect>
         ApplicationEvent::SessionPhase(event) => {
             store.session.phase = Some(event.phase);
             store.session.job_started_at = event.job_started_at;
-            sync_working(store);
+            sync_wait_clock(store);
+            sync_working(store, None);
         }
         // The receipt of a command arrives as its `response`; the event carries nothing the client shows.
         ApplicationEvent::CommandReceipt(_) => {}
@@ -987,69 +1055,6 @@ fn upsert_tool(store: &mut Store, event: ToolEvent, phase: ToolPhase) {
 // Append-only deltas (`stream.ts`), measured in UTF-16 code units like JavaScript
 // ---------------------------------------------------------------------------------------------------------------
 
-const OUTPUT_CHARS: usize = 16_000;
-const HEAD_CHARS: usize = 4_000;
-const PREVIEW_CHARS: usize = 4_000;
-const PREVIEW_HEAD: usize = 2_000;
-const PREVIEW_TAIL: usize = 1_900;
-const PREVIEW_MARKER: &str = "\n… [Full content available]\n";
-
-fn utf16(text: &str) -> Vec<u16> {
-    text.encode_utf16().collect()
-}
-
-fn from_utf16(units: &[u16]) -> String {
-    String::from_utf16_lossy(units)
-}
-
-/// `previewText`.
-fn preview_text(text: &str) -> (String, bool) {
-    let units = utf16(text);
-    if units.len() <= PREVIEW_CHARS {
-        return (text.to_string(), false);
-    }
-    let head = from_utf16(&units[..PREVIEW_HEAD]);
-    let tail = from_utf16(&units[units.len() - PREVIEW_TAIL..]);
-    (format!("{head}{PREVIEW_MARKER}{tail}"), true)
-}
-
-/// `appendPreviewText`.
-fn append_preview_text(current: &str, previewed: bool, delta: &str) -> Option<(String, bool)> {
-    if !previewed {
-        return Some(preview_text(&format!("{current}{delta}")));
-    }
-    let units = utf16(current);
-    let marker = utf16(PREVIEW_MARKER);
-    let tail_start = PREVIEW_HEAD + marker.len();
-    if units.len() != tail_start + PREVIEW_TAIL || units[PREVIEW_HEAD..tail_start] != marker[..] {
-        return None;
-    }
-    let mut tail = units[tail_start..].to_vec();
-    tail.extend(delta.encode_utf16());
-    let tail = &tail[tail.len().saturating_sub(PREVIEW_TAIL)..];
-    Some((
-        format!("{}{}", from_utf16(&units[..tail_start]), from_utf16(tail)),
-        true,
-    ))
-}
-
-/// `keepEnds`.
-fn keep_ends(text: &str, max: usize) -> String {
-    let units = utf16(text);
-    if units.len() <= max {
-        return text.to_string();
-    }
-    let marker = |omitted: usize| format!("\n… [{omitted} characters omitted] …\n");
-    let tail = max.saturating_sub(HEAD_CHARS + utf16(&marker(units.len())).len());
-    let omitted = units.len() - HEAD_CHARS - tail;
-    format!(
-        "{}{}{}",
-        from_utf16(&units[..HEAD_CHARS]),
-        marker(omitted),
-        from_utf16(&units[units.len() - tail..])
-    )
-}
-
 /// `applicationMessageText`.
 fn message_text(content: &[ContentBlock]) -> String {
     let joined = content
@@ -1060,49 +1065,68 @@ fn message_text(content: &[ContentBlock]) -> String {
     keep_ends(&joined, OUTPUT_CHARS)
 }
 
-/// `appendApplicationMessage`: `None` when the message does not hold the block in the state the sender assumed.
-fn append_block(message: &Message, append: &BlockAppend, delta: &str) -> Option<Message> {
+/// `appendApplicationMessage`, in place: `None` (and the message untouched) when it does not hold the block in the
+/// state the sender assumed. The work is the delta plus the one block's preview bound, never the message's history.
+fn append_block(message: &mut Message, append: &BlockAppend, delta: &str) -> Option<()> {
     if message.full.is_some() {
         return None;
     }
-    let content = message.content.as_ref()?;
-    let block = content.get(append.index)?;
-    let (text, previewed) = match block {
-        ContentBlock::Text(block) => (&block.text, block.full.is_some()),
+    let content = message.content.as_mut()?;
+    let last = content.len().checked_sub(1)?;
+    let block = content.get_mut(append.index)?;
+    let (text, full) = match block {
+        ContentBlock::Text(block) => (&mut block.text, &mut block.full),
         ContentBlock::Thinking(block) if block.redacted != Some(true) => {
-            (&block.text, block.full.is_some())
+            (&mut block.text, &mut block.full)
         }
         _ => return None,
     };
-    if js_length(text) != append.length {
+    if text_units(text) != append.length {
         return None;
     }
-    let (next_text, previewed) = append_preview_text(text, previewed, delta)?;
-    if previewed && append.full.is_none() {
-        return None;
-    }
-    let full = if previewed { append.full.clone() } else { None };
-    let next_block = match block {
-        ContentBlock::Text(block) => {
-            let mut block = block.clone();
-            block.text = next_text;
-            block.full = full;
-            ContentBlock::Text(block)
+    let was_previewed = full.is_some();
+    let old_len = text.len();
+    // Only a message text that is the blocks' join (as the host sends it) can be extended at its tail.
+    let joined =
+        message.text.ends_with(text.as_str()) && (last > 0 || message.text.len() == old_len);
+    let fits = !was_previewed && text_units(text) + text_units(delta) <= PREVIEW_UNITS;
+    let previewed = if fits {
+        text.push_str(delta);
+        false
+    } else {
+        let (next_text, previewed) = append_preview_text(text, was_previewed, delta)?;
+        if previewed && append.full.is_none() {
+            return None;
         }
-        ContentBlock::Thinking(block) => {
-            let mut block = block.clone();
-            block.text = next_text;
-            block.full = full;
-            ContentBlock::Thinking(block)
-        }
-        _ => return None,
+        *text = next_text;
+        previewed
     };
-    let mut content = content.clone();
-    content[append.index] = next_block;
-    let mut next = message.clone();
-    next.text = message_text(&content);
-    next.content = Some(content);
-    Some(next)
+    *full = if previewed { append.full.clone() } else { None };
+    let new_block_text = &*text;
+    // The message text is the blocks' text joined by lines; while it is not cut and the changed block is the last
+    // one, only that tail changes.
+    let tail_only = append.index == last && message.text.len() < OUTPUT_CHARS - 1_000 && joined;
+    if tail_only {
+        message.text.truncate(message.text.len() - old_len);
+        message.text.push_str(new_block_text);
+        if message.text.len() < OUTPUT_CHARS {
+            return Some(());
+        }
+    }
+    message.text = message_text(content);
+    Some(())
+}
+
+/// A displayed block's longest whole text, in UTF-16 units (`previewText`).
+const PREVIEW_UNITS: usize = 4_000;
+
+/// The UTF-16 length of `text`; an ASCII text needs no counting.
+fn text_units(text: &str) -> usize {
+    if text.is_ascii() {
+        text.len()
+    } else {
+        js_length(text)
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1168,12 +1192,18 @@ fn apply_ui_request(store: &mut Store, request: UiRequest) -> Vec<Effect> {
                 query: open.query,
             },
         ),
+        UiRequest::RunForeground(run) if !run.command.is_empty() => vec![Effect::RunForeground {
+            command: run.command,
+            args: run.args,
+        }],
+        UiRequest::RunForeground(_) => Vec::new(),
         dialog @ (UiRequest::Select(_)
         | UiRequest::Confirm(_)
         | UiRequest::Input(_)
         | UiRequest::Editor(_)
         | UiRequest::Ask(_)
         | UiRequest::Trust(_)
+        | UiRequest::ThemeSelect(_)
         | UiRequest::Page(_)) => {
             store.overlay.push_ui_request(dialog);
             Vec::new()
@@ -1682,4 +1712,195 @@ mod debug_log_tests {
         let tree = store.overlay.data.tree.as_ref().expect("tree");
         assert_eq!((tree.nodes.len(), tree.leaf), (2, Some(1)));
     }
+
+    #[test]
+    fn new_run_starts_working_clock_at_zero_even_with_old_job_started_at() {
+        let mut store = connected();
+        let now_ms = 1_700_000_000_000.0;
+        let twenty_five_min_ago = now_ms - 25.0 * 60.0 * 1_000.0 - 35_000.0;
+        let event_frame = |seq: u64, event: serde_json::Value| {
+            host(json!({
+                "type": "event",
+                "protocolVersion": 1,
+                "at": 0,
+                "cursor": cursor("s1", seq),
+                "event": event,
+            }))
+        };
+        reduce(
+            &mut store,
+            event_frame(
+                1,
+                json!({
+                    "type": "session.phase",
+                    "phase": { "state": "working", "words": "Working" },
+                    "jobStartedAt": twenty_five_min_ago
+                }),
+            ),
+        );
+        reduce(
+            &mut store,
+            event_frame(2, json!({ "type": "run.started", "runId": "r-fresh" })),
+        );
+        let working = store.status.working.as_ref().expect("working set");
+        assert_eq!(working.started_wall, None);
+        assert_eq!(
+            working.elapsed(store.now, now_ms),
+            std::time::Duration::ZERO
+        );
+    }
+
+    #[test]
+    fn live_run_settled_waiting_counts_from_settle_not_old_job_started_at() {
+        let mut store = connected();
+        let now_ms = 1_700_000_000_000.0;
+        let fourteen_hours_ago = now_ms - 14.0 * 3600.0 * 1_000.0 - 32.0 * 60.0 * 1_000.0;
+        let event_frame = |seq: u64, event: serde_json::Value| {
+            host(json!({
+                "type": "event",
+                "protocolVersion": 1,
+                "at": 0,
+                "cursor": cursor("s1", seq),
+                "event": event,
+            }))
+        };
+        reduce(
+            &mut store,
+            event_frame(1, json!({ "type": "run.started", "runId": "r1" })),
+        );
+        reduce(
+            &mut store,
+            event_frame(
+                2,
+                json!({
+                    "type": "session.phase",
+                    "phase": {
+                        "state": "waiting",
+                        "agents": 1,
+                        "queued": 0,
+                        "bash": 0,
+                        "external": 0,
+                        "words": "Waiting on 1 agent"
+                    },
+                    "jobStartedAt": fourteen_hours_ago
+                }),
+            ),
+        );
+        // Still streaming: wait clock has not started yet.
+        assert_eq!(store.session.wait_started_at, None);
+        let settled_at = store.now;
+        reduce(
+            &mut store,
+            event_frame(
+                3,
+                json!({ "type": "run.settled", "runId": "r1", "aborted": false }),
+            ),
+        );
+        assert_eq!(store.session.wait_started_at, Some(settled_at));
+        // Next run clears wait_started_at.
+        reduce(
+            &mut store,
+            event_frame(4, json!({ "type": "run.started", "runId": "r2" })),
+        );
+        assert_eq!(store.session.wait_started_at, None);
+    }
+
+    #[test]
+    fn mid_run_snapshot_attach_uses_current_turn_message_timestamp_not_stale_job_started_at() {
+        let mut store = Store::new();
+        let now_ms = 1_700_000_000_000.0;
+        let fourteen_hours_ago = now_ms - 14.0 * 3600.0 * 1_000.0;
+        let twelve_sec_ago = now_ms - 12_000.0;
+        reduce(
+            &mut store,
+            host(json!({
+                "type": "snapshot",
+                "protocolVersion": 1,
+                "cursor": cursor("s1", 5),
+                "at": now_ms,
+                "snapshot": {
+                    "sessionId": "s1",
+                    "streaming": true,
+                    "runId": "r-mid",
+                    "jobStartedAt": fourteen_hours_ago,
+                    "steering": [],
+                    "followUp": [],
+                    "receipts": [],
+                    "capabilities": [],
+                    "messages": [
+                        {
+                            "id": "u1",
+                            "role": "user",
+                            "text": "check status",
+                            "complete": true,
+                            "timestamp": twelve_sec_ago
+                        }
+                    ],
+                    "tools": []
+                }
+            })),
+        );
+        let working = store.status.working.as_ref().expect("working set");
+        assert_eq!(working.started_wall, Some(twelve_sec_ago));
+        assert_eq!(
+            working.elapsed(store.now, now_ms),
+            std::time::Duration::from_secs(12)
+        );
+    }
+
+    #[test]
+    fn mid_wait_snapshot_attach_anchors_wait_clock_to_latest_settled_message() {
+        let mut store = Store::new();
+        let now_ms = 1_700_000_000_000.0;
+        let fourteen_hours_ago = now_ms - 14.0 * 3600.0 * 1_000.0;
+        let eight_sec_ago = now_ms - 8_000.0;
+        reduce(
+            &mut store,
+            host(json!({
+                "type": "snapshot",
+                "protocolVersion": 1,
+                "cursor": cursor("s1", 5),
+                "at": now_ms,
+                "snapshot": {
+                    "sessionId": "s1",
+                    "streaming": false,
+                    "phase": {
+                        "state": "waiting",
+                        "agents": 1,
+                        "queued": 0,
+                        "bash": 0,
+                        "external": 0,
+                        "words": "Waiting on 1 agent"
+                    },
+                    "jobStartedAt": fourteen_hours_ago,
+                    "steering": [],
+                    "followUp": [],
+                    "receipts": [],
+                    "capabilities": [],
+                    "messages": [
+                        {
+                            "id": "a1",
+                            "role": "assistant",
+                            "text": "waiting for agent",
+                            "complete": true,
+                            "timestamp": eight_sec_ago
+                        }
+                    ],
+                    "tools": []
+                }
+            })),
+        );
+        let started = store
+            .session
+            .wait_started_at
+            .expect("wait_started_at anchored");
+        assert_eq!(
+            store.now.saturating_duration_since(started),
+            std::time::Duration::from_secs(8)
+        );
+    }
 }
+
+#[cfg(test)]
+#[path = "wire_append_tests.rs"]
+mod append_tests;

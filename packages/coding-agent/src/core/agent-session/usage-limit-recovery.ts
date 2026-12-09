@@ -58,6 +58,11 @@ export class UsageLimitRecovery {
 		});
 	}
 
+	/** Cancels an armed resume: the session ends or is replaced. */
+	dispose(): void {
+		this.resumeTimer.cancel();
+	}
+
 	/** Whether a resume at the reset is armed. */
 	get waiting(): boolean {
 		return this.resumeTimer.armed;
@@ -124,16 +129,20 @@ export class UsageLimitRecovery {
 		}
 		if (choice === "wait" && resumeAt !== undefined) {
 			const clock = resetClock(resumeAt, Date.now());
-			this.resumeTimer.arm(resumeAt, `Usage limit on ${message.provider} · resumes ${clock}`, () => this.resumeNow());
+			const armedSession = session.sessionManager.getSessionId();
+			this.resumeTimer.arm(resumeAt, `Usage limit on ${message.provider} · resumes ${clock}`, () =>
+				this.resumeNow(armedSession),
+			);
 			ui.notify(`Resuming at ${clock} (in ${waitSpan(resumeAt - Date.now())}). Sending a message cancels the wait.`);
 		} else if (choice === "pick") ui.setEditorText("/model");
 		return false;
 	}
 
 	/** The reset came: continue the failed turn, unless something else runs now (that run cancelled the timer first). */
-	private resumeNow(): void {
+	private resumeNow(armedSession: string): void {
 		const { session } = this.host;
-		if (!session.isIdle) return;
+		// A switched session (`/new`, resume) is not the one that hit the limit.
+		if (session.sessionManager.getSessionId() !== armedSession || !session.isIdle) return;
 		void session
 			.prompt(RESUME_PROMPT)
 			.catch((error: unknown) =>

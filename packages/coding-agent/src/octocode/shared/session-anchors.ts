@@ -153,30 +153,6 @@ function formatTouchedAnchors(entries: TouchedAnchor[], cwd: string, limit: numb
 }
 
 /**
- * Extracts workspace-relative file anchors from raw branch entries (`sessionManager.getBranch()`), ordered most
- * recently touched first.
- */
-export function extractBranchFileAnchors(
-	branch: readonly unknown[],
-	cwd: string,
-	limit = DEFAULT_MAX_ANCHORS,
-): string[] {
-	if (!cwd || limit <= 0 || branch.length === 0) return [];
-	try {
-		const messages: MessageRef[] = branch.flatMap((entry) =>
-			isRecord(entry) && entry.type === "message" && typeof entry.id === "string" && entry.message !== undefined
-				? [{ id: entry.id, message: entry.message }]
-				: [],
-		);
-		if (messages.length === 0) return [];
-		const cleared = collectClearedIds(branch);
-		return formatTouchedAnchors(collectTouchedFiles(messages, cwd, cleared), cwd, limit);
-	} catch {
-		return [];
-	}
-}
-
-/**
  * Extracts workspace-relative file anchors from files read or edited on the current session branch, ordered most
  * recently touched first.
  */

@@ -162,20 +162,24 @@ it("delivers ready background context at a naturally continuing tool boundary wi
 			} as never,
 			f.ctx,
 		);
-		await vi.waitFor(async () => {
-			const results = await f.emit(
-				"turn_end",
-				{
-					entries: [],
-					message: { role: "assistant", stopReason: "toolUse", content: [] },
-					toolResults: [{ toolCallId: "boundary", content: [] }],
-				},
-				f.ctx,
-			);
-			expect(JSON.stringify(results)).toContain("ready for next request");
-			expect(JSON.stringify(results)).not.toContain('"continue":true');
-			expect(JSON.stringify(results)).not.toContain("42");
-		});
+		await vi.waitFor(
+			async () => {
+				const results = await f.emit(
+					"turn_end",
+					{
+						entries: [],
+						message: { role: "assistant", stopReason: "toolUse", content: [] },
+						toolResults: [{ toolCallId: "boundary", content: [] }],
+					},
+					f.ctx,
+				);
+				expect(JSON.stringify(results)).toContain("ready for next request");
+				expect(JSON.stringify(results)).not.toContain('"continue":true');
+				expect(JSON.stringify(results)).not.toContain("42");
+				// The hook is a real Node process: starting it alone can pass vitest's 1 s default on a busy machine.
+			},
+			{ timeout: 30_000, interval: 50 },
+		);
 		expect(JSON.stringify(await f.emit("before_agent_start", {}, f.ctx))).not.toContain("ready for next request");
 		expect(f.sent).toEqual([]);
 	} finally {
@@ -254,12 +258,10 @@ it.each(["stderr", "stdout", "empty"])("wakes the session on asyncRewake exit 2 
 				f.ctx,
 			),
 		).toBeUndefined();
-		await vi.waitFor(
-			() =>
-				expect(JSON.stringify(f.sent)).toContain(
-					stream === "empty" ? "Background hook feedback" : "background check failed",
-				),
-			{ timeout: 1000 },
+		await vi.waitFor(() =>
+			expect(JSON.stringify(f.sent)).toContain(
+				stream === "empty" ? "Background hook feedback" : "background check failed",
+			),
 		);
 		expect(f.sent).toHaveLength(1);
 		expect(JSON.stringify(f.sent)).toContain('"triggerTurn":true');
@@ -334,7 +336,8 @@ it("stops a Claude async hook after 10 minutes, though its own timeout does not 
 		await vi.advanceTimersByTimeAsync(10 * 60_000 - 1_000);
 		expect(result).toBeUndefined();
 		await vi.advanceTimersByTimeAsync(1_000);
-		await vi.waitFor(() => expect(result).toBeDefined(), { timeout: 10_000, interval: 50 });
+		// Stopping the hook's process takes real time.
+		await vi.waitFor(() => expect(result).toBeDefined(), { timeout: 30_000, interval: 50 });
 		await run;
 		expect(result?.timedOut).toBe(true);
 	} finally {
@@ -387,12 +390,10 @@ it("says so when the wake of an asyncRewake hook cannot be delivered", async () 
 			{ toolName: "bash", toolCallId: "rewake-fail", input: { command: "true" } } as never,
 			f.ctx,
 		);
-		await vi.waitFor(
-			() =>
-				expect(JSON.stringify(f.ctx.ui.notes ?? f.ctx.ui)).toContain(
-					"Background hook feedback was not delivered: session closed",
-				),
-			{ timeout: 1000 },
+		await vi.waitFor(() =>
+			expect(JSON.stringify(f.ctx.ui.notes ?? f.ctx.ui)).toContain(
+				"Background hook feedback was not delivered: session closed",
+			),
 		);
 	} finally {
 		await f.fire("session_shutdown", {}, f.ctx);

@@ -19,3 +19,10 @@ export interface LoopOptions<C> {
 	interrupt?: () => void;
 	now?: () => number;
 }
+
+/** Whether a delivery is asynchronous: it settles later and its outcome arrives as a promise. */
+export const isPromise = (value: unknown): value is Promise<void> =>
+	typeof (value as { then?: unknown } | undefined)?.then === "function";
+
+/** How often a failing delivery is retried before its entries stay queued (and logged) for the next start. */
+export const MAX_DELIVERY_RETRIES = 3;

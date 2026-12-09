@@ -8,6 +8,8 @@
 
 import type { TSchema } from "typebox";
 import { Errors } from "typebox/value";
+import { animationClock } from "@octocodeai/octocode-tui";
+import { compileLazily } from "../../utils/compile-lazily.ts";
 import { renderHistoryMessages } from "./message-render.ts";
 import {
 	TERMINAL_INVOKE_OPERATIONS,
@@ -20,7 +22,7 @@ import {
 } from "@octocodeai/octocode-contracts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { withInputOrigin } from "../../core/input-origin.ts";
-import { cycleModel, cycleThinkingLevel } from "../interactive/interactive-mode/model-controls.ts";
+import { cycleModel, cycleThinkingLevel } from "../../core/slash/model.ts";
 import type { Bridge } from "./bridge.ts";
 import { openForClient } from "./open.ts";
 import type { BridgeQueue } from "./queue.ts";
@@ -69,14 +71,14 @@ function queueInvoke(bridge: Bridge, queue: BridgeQueue, frame: TerminalClientFr
 	if (frame.op !== "releaseQueuedInput") return undefined;
 	if (queue.isHeld(id)) return queue.release(id, text);
 	const released = withInputOrigin("terminal", () => bridge.port.invoke("releaseQueuedInput", id, text));
-	// With no run to wait for, the message is sent here, as the Node queue list sends it; the client never sends it.
+	// With no run to wait for, the message is sent here; the client never sends it.
 	return queue.sendReleased(released);
 }
 
 type Direction = "forward" | "backward";
 
 /**
- * The model and thinking-level keys (`cycleModel`, `cycleThinkingLevel`): the Node UI's own steps, which say what
+ * The model and thinking-level keys (`cycleModel`, `cycleThinkingLevel`): the host's own steps, which say what
  * changed (`Switched to …`, `Thinking level: …`) or why nothing did (`Only one model available`). The reply is the
  * model and thinking level the session has now.
  */
@@ -101,6 +103,30 @@ async function stopActiveWork(bridge: Bridge, state: SubmitState): Promise<Termi
 	return { withdrawn: [...steering, ...followUp] };
 }
 
+/** A default saved from `/model` or `/effort`: the settings and badges refresh, and a project value that wins is named. */
+function savedDefault(
+	bridge: Bridge,
+	command: { action: "setModel" | "setThinking"; scope?: "global" | "project"; level?: string },
+): void {
+	bridge.settingsChanged();
+	const project = bridge.session.settingsManager.getProjectSettings();
+	if (command.action === "setThinking") {
+		bridge.status(`Default thinking level: ${command.level}`);
+		if (project.defaultThinkingLevel !== undefined && project.defaultThinkingLevel !== command.level)
+			bridge.notice(
+				`This project's defaultThinkingLevel (${project.defaultThinkingLevel}) takes precedence here; change it with /settings set --local.`,
+				"warning",
+			);
+		return;
+	}
+	bridge.status("Default model saved");
+	if (command.scope !== "project" && (project.defaultModel !== undefined || project.defaultProvider !== undefined))
+		bridge.notice(
+			`This project's default model (${project.defaultProvider ?? "?"}/${project.defaultModel ?? "?"}) takes precedence here; change it with /settings set --local.`,
+			"warning",
+		);
+}
+
 const ANSWERS: { [T in TerminalRequestType]: Answer<T> } = {
 	submit: (bridge, frame, state) => submit(bridge, state, frame),
 	app: (bridge, frame, state) => {
@@ -108,7 +134,14 @@ const ANSWERS: { [T in TerminalRequestType]: Answer<T> } = {
 		if (frame.command.id !== frame.id) throw new Error("The command id must equal the frame id");
 		// Esc stopping a run: a prompt it stopped before the model saw it goes back to the editor (`submit.ts`).
 		if (frame.command.action === "abort") state.clientAborts++;
-		return bridge.connection.execute(frame.command);
+		const executed = bridge.connection.execute(frame.command);
+		const command = frame.command;
+		if ((command.action === "setModel" || command.action === "setThinking") && command.persist)
+			return Promise.resolve(executed).then((receipt) => {
+				savedDefault(bridge, command);
+				return receipt;
+			});
+		return executed;
 	},
 	rpc: (bridge, frame, state) => {
 		const queued = queueRpc(state.queue, frame.command);
@@ -168,6 +201,11 @@ const ANSWERS: { [T in TerminalRequestType]: Answer<T> } = {
 					showWarning: (message) => bridge.notice(message, "warning"),
 					showError: (message) => bridge.notice(message, "error"),
 				},
+				scanSession: () =>
+					bridge.sent.recordValue(
+						{ messages: bridge.session.messages, entries: bridge.session.sessionManager.getEntries() },
+						bridge.runtime.cwd,
+					),
 			},
 			frame.target,
 		),
@@ -197,8 +235,17 @@ function takesTurn(frame: Request): boolean {
 	return frame.type === "invoke" && QUEUE_INVOKE.has(frame.op);
 }
 
+const RESPONSE_VALIDATORS: Partial<Record<string, ReturnType<typeof compileLazily>>> = Object.fromEntries(
+	Object.entries(TerminalResponseDataSchemas as Record<string, TSchema>).map(([key, schema]) => [
+		key,
+		compileLazily(schema),
+	]),
+);
+
 /** What a request answers with is checked against its schema before it leaves: a drifted reply is an error reply. */
 function checkResponseData(type: string, data: unknown): void {
+	const check = RESPONSE_VALIDATORS[type];
+	if (!check || check().Check(data)) return;
 	const schema = (TerminalResponseDataSchemas as Partial<Record<string, TSchema>>)[type];
 	if (!schema) return;
 	const [first] = Errors(schema, data);
@@ -248,6 +295,7 @@ async function notification(bridge: Bridge, frame: Exclude<TerminalClientFrame, 
 			bridge.holds.get(frame.id)?.();
 			break;
 		case "focus":
+			animationClock.setFocused(frame.focused);
 			await bridge.ui.emit({ type: "focus", focused: frame.focused });
 			break;
 		case "keypress-activity":
@@ -262,11 +310,12 @@ async function notification(bridge: Bridge, frame: Exclude<TerminalClientFrame, 
 			bridge.resync();
 			break;
 		case "terminal.size":
-			bridge.setColumns(frame.columns);
+			bridge.setSize(frame.columns, frame.rows);
 			await bridge.ui.extension.handle(frame);
 			break;
 		case "panel.key":
 		case "panel.size":
+		case "widget.click":
 		case "input.key":
 		case "editor.change":
 		case "editor.complete":

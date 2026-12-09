@@ -207,7 +207,7 @@ describe("the Rust terminal UI bridge lifecycle", () => {
 		expect(await outcome).toMatchObject({ kind: "exited" });
 	}, 60_000);
 
-	it("stops the startup inputs when the client crashes and hands the rest to the Node UI", async () => {
+	it("stops the startup inputs when the client crashes and hands the rest to the fallback", async () => {
 		const { env, client, outcome } = await start({
 			initialMessage: "change the setting",
 			initialMessages: ["then this"],
@@ -223,7 +223,7 @@ describe("the Rust terminal UI bridge lifecycle", () => {
 			reason: "The Rust terminal UI exited with code 3.",
 			inputs: { initialMessages: ["then this"] },
 		});
-		// The first prompt ran once; the second waits for the Node UI.
+		// The first prompt ran once; the second waits for the fallback.
 		expect(env.recorded.inputs.map((input) => input.text)).toEqual(["change the setting"]);
 	}, 60_000);
 
@@ -255,7 +255,7 @@ describe("the Rust terminal UI bridge lifecycle", () => {
 		expect(process.listenerCount("SIGTERM")).toBe(signalListeners);
 	}, 60_000);
 
-	it("on a signal during the handshake binds nothing, starts no Node UI and exits", async () => {
+	it("on a signal during the handshake binds nothing, starts no fallback and exits", async () => {
 		const exits: number[] = [];
 		const { env, outcome } = await start({ exit: (code) => void exits.push(code) });
 		process.emit("SIGHUP");
@@ -275,16 +275,16 @@ describe("the Rust terminal UI bridge lifecycle", () => {
 			// Long enough for the peer to start under load and be told to hang before the deadline.
 			spawn: { helloDeadlineMs: 3000 },
 			exitGraceMs: 300,
-			initialMessage: "kept for the Node UI",
+			initialMessage: "kept for the fallback",
 		});
 		client.ignoreTerm();
 		expect(await outcome).toEqual({
 			kind: "fallback",
 			started: false,
 			reason: expect.stringContaining("no hello within 3000 ms"),
-			inputs: { initialMessage: "kept for the Node UI" },
+			inputs: { initialMessage: "kept for the fallback" },
 		});
-		// It died by SIGKILL, restoring nothing: the host leaves the alternate screen and the modes for the Node UI.
+		// It died by SIGKILL, restoring nothing: the host leaves the alternate screen and the modes for the fallback.
 		expect(written.join("")).toContain("\x1b[?1049l");
 		expect(env.recorded.lifecycle).toEqual([]);
 	}, 30_000);
@@ -299,12 +299,12 @@ describe("the Rust terminal UI bridge lifecycle", () => {
 		expect(readFileSync(join(env.dir, "console.log"), "utf8")).toContain(
 			"written while the client restores the terminal",
 		);
-		// It never exits by itself: the host stops it and the Node UI takes over.
+		// It never exits by itself: the host stops it and the fallback takes over.
 		expect(await outcome).toMatchObject({ kind: "fallback", started: true, reason: expect.stringContaining("signal") });
 		expect(env.recorded.lifecycle.filter((entry) => entry.type === "session_start")).toHaveLength(1);
 	}, 30_000);
 
-	it("resolves a theme the session's resources bring, as the Node UI registers them", async () => {
+	it("resolves a theme the session's resources bring, as the session registers them", async () => {
 		const themes = mkdtempSync(join(tmpdir(), "rust-tui-theme-"));
 		cleanups.push(() => rmSync(themes, { recursive: true, force: true }));
 		const builtIn = JSON.parse(readFileSync(join(getThemesDir(), "octocode-dark.json"), "utf8")) as { name: string };
@@ -325,9 +325,9 @@ describe("the Rust terminal UI bridge lifecycle", () => {
 			await runRustTuiMode(env.runtime, {
 				binary: "octocode-tui\0",
 				consoleLogFile: join(env.dir, "console.log"),
-				initialMessage: "for the Node UI",
+				initialMessage: "for the fallback",
 			}),
-		).toMatchObject({ kind: "fallback", started: false, inputs: { initialMessage: "for the Node UI" } });
+		).toMatchObject({ kind: "fallback", started: false, inputs: { initialMessage: "for the fallback" } });
 		expect(env.recorded.lifecycle).toEqual([]);
 	});
 
@@ -388,7 +388,7 @@ describe("the Rust terminal UI bridge lifecycle", () => {
 		]);
 		expect(lastQueue(client)?.held).toEqual([{ text: "typed again", mode: "steer", carried: false }]);
 
-		// The startup prompt runs: a line typed now steers it, as in the Node UI, and the held line keeps waiting.
+		// The startup prompt runs: a line typed now steers it, as in a plain session, and the held line keeps waiting.
 		admitted.resolve();
 		await vi.waitFor(() => expect(env.runtime.session.isStreaming).toBe(true));
 		expect(await submit("typed while it runs")).toMatchObject({ data: { kind: "queued", mode: "steer" } });
@@ -509,7 +509,7 @@ describe("the Rust terminal UI bridge lifecycle", () => {
 		client.exit(0);
 		expect(await outcome).toEqual({ kind: "exited", code: 0 });
 
-		// A client that dies with the question open: the feature hears the default, and the session goes to the Node UI.
+		// A client that dies with the question open: the feature hears the default, and the session goes to the fallback.
 		const second = await start({}, { feature: ask });
 		second.client.send(helloFrame());
 		await second.client.uiRequest("confirm");
@@ -518,7 +518,7 @@ describe("the Rust terminal UI bridge lifecycle", () => {
 		expect(answers).toEqual([true, false]);
 	}, 60_000);
 
-	it("hands the session to the Node UI and leaves the terminal clean when the client is killed after a reply", async () => {
+	it("hands the session to the fallback and leaves the terminal clean when the client is killed after a reply", async () => {
 		const { env, client, outcome } = await start();
 		client.send(helloFrame());
 		await client.wait((frame) => frame.type === "snapshot");
@@ -543,7 +543,7 @@ describe("the Rust terminal UI bridge lifecycle", () => {
 		});
 		// Nothing restored the terminal for the client: the host left the alternate screen and the client's modes.
 		expect(written.join("")).toContain("\x1b[?1049l");
-		// The features were torn down for the Node UI, which starts them once.
+		// The features were torn down for the fallback, which starts them once.
 		expect(env.recorded.lifecycle.at(-1)).toMatchObject({ type: "session_shutdown", runner: 1 });
 	}, 60_000);
 });

@@ -1,7 +1,7 @@
 /**
  * The slash-table rows the host runs itself (`slash-table.ts`, disposition host): the model and thinking controls,
  * renaming, new sessions, clones, compaction, export, reload and quit, each through the same session operation and
- * with the same texts as the Node UI's handler. Each answers with the outcome the client performs; an answer the Node
+ * with the same texts as the other surfaces. Each answers with the outcome the client performs; an answer the other
  * UI shows as a status (`showStatus`) carries the status owner, so the next status replaces it.
  */
 
@@ -10,8 +10,9 @@ import type { TerminalSubmitOutcome } from "@octocodeai/octocode-contracts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { SessionNameError } from "../../core/agent-session-runtime.ts";
 import { theme } from "../../theme/theme.ts";
-import { findExactModelMatch, type ModelControlsPort } from "../interactive/interactive-mode/model-controls.ts";
-import { getPathCommandArgument, unsaved } from "../interactive/interactive-mode/session-file-commands.ts";
+import { findExactModelMatch } from "../../core/slash/model.ts";
+import type { SlashPort } from "../../core/slash/port.ts";
+import { getPathCommandArgument, unsaved } from "./host/session-file-commands.ts";
 import type { Bridge } from "./bridge.ts";
 import { STATUS_OWNER } from "./session-ui.ts";
 
@@ -22,7 +23,7 @@ const ran = (command: string, message?: string): Outcome => ({
 	command,
 	...(message !== undefined ? { message } : {}),
 });
-/** A command's answer the Node UI shows as a status line. */
+/** A command's answer shown as a status line. */
 export const ranStatus = (command: string, message: string): Outcome => ({
 	kind: "ran",
 	command,
@@ -31,19 +32,19 @@ export const ranStatus = (command: string, message: string): Outcome => ({
 });
 const refused = (message: string): Outcome => ({ kind: "refused", message });
 
-/** The picker the Node model controls asked for, with its search. */
+/** The picker the model controls asked for, with its search. */
 export interface OpenedPicker {
 	view?: "model" | "thinking";
 	query?: string;
 }
 
 /**
- * What the Node UI's model and thinking controls (`model-controls.ts`) ask of their host, served by the client: their
+ * What the model and thinking handlers (`core/slash/model.ts`) ask of their host, served by the client: their
  * statuses, warnings and confirmations go to the client, and a picker they open is recorded in `opened` for the
  * submit's `open` outcome.
  */
-export function modelControls(bridge: Bridge, opened: OpenedPicker = {}): ModelControlsPort {
-	const host: ModelControlsPort = {
+export function modelControls(bridge: Bridge, opened: OpenedPicker = {}): SlashPort {
+	const host: SlashPort = {
 		get session() {
 			return bridge.session;
 		},
@@ -51,21 +52,22 @@ export function modelControls(bridge: Bridge, opened: OpenedPicker = {}): ModelC
 			return bridge.session.settingsManager;
 		},
 		findExactModelMatch: (term: string) => findExactModelMatch(host, term),
-		// The notice about an old Claude subscription token reads the Node UI's notice store; the client has none.
-		maybeWarnAboutAnthropicSubscriptionAuth: async () => {},
-		showConfirmDialog: (title: string, message: string) => bridge.ui.ui.confirm(title, message),
+		// The notice about an old Claude subscription token reads a notice store; the client has none.
+		warnAboutAnthropicSubscriptionAuth: async () => {},
+		confirm: (title: string, message: string) => bridge.ui.ui.confirm(title, message),
+		select: (title: string, options: string[]) => bridge.ui.ui.select(title, options),
 		showStatus: (message: string) => bridge.status(message),
 		showWarning: (message: string) => bridge.notice(message, "warning"),
 		showError: (message: string) => bridge.notice(message, "error"),
-		showModelSelector: async (query?: string) => {
+		openModelPicker: (query?: string) => {
 			opened.view = "model";
 			if (query) opened.query = query;
 		},
-		showSelector: async () => {
+		openThinkingPicker: async () => {
 			opened.view = "thinking";
 		},
-		updateAvailableProviderCount: () => bridge.footer.countProviders(bridge.session),
-		ui: { requestRender: () => {} },
+		modelChanged: () => bridge.footer.countProviders(bridge.session),
+		render: () => {},
 	};
 	return host;
 }
@@ -118,7 +120,7 @@ export function compact(bridge: Bridge, args: string): Outcome {
 	if (!session.sessionManager.getBranch().some((entry) => entry.type === "message"))
 		return ranStatus("compact", "Nothing to compact yet.");
 	bridge.run(async () => {
-		// Compacting needs an idle session: a running reply finishes first, as in the Node UI.
+		// Compacting needs an idle session: a running reply finishes first.
 		if (session.isStreaming) await session.settled();
 		try {
 			await bridge.port.invoke("compact", { customInstructions });
@@ -145,7 +147,7 @@ export async function exportSession(bridge: Bridge, text: string): Promise<Outco
 	}
 }
 
-/** `/reload`: refused while a reply streams or compaction runs, as in the Node UI; then every host frame again. */
+/** `/reload`: refused while a reply streams or compaction runs; then every host frame again. */
 export async function reload(bridge: Bridge): Promise<Outcome> {
 	const session = bridge.session;
 	if (session.isStreaming) return refused(RELOAD.streaming);

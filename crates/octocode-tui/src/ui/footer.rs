@@ -1,8 +1,8 @@
 //! The two-line footer under the editor.
 //!
 //! `fit.rs` is the pure fit algorithm, `parts.rs` builds the parts from
-//! `host.footer.state`, `rows.rs` places them on two lines plus alert rows. The footer has no click behaviour in the
-//! Node UI, so it registers no regions.
+//! `host.footer.state`, `rows.rs` places them on two lines plus alert rows. The footer has no click behaviour,
+//! so it registers no regions.
 
 pub mod fit;
 pub mod parts;

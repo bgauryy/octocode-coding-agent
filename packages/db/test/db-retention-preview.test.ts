@@ -38,8 +38,7 @@ function seed(): void {
 	timers.insert(agent.db, { workspaceId: "ws", sessionId: "s", note: "wake", kind: "once", dueAt: 5, at: 1 });
 	agentRuns.begin(agent.db, { workspaceId: "ws", agentId: "orphan" }, 1);
 }
-const count = (table: string) =>
-	Number((agent.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n);
+const count = (table: string) => (agent.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
 
 describe("retention dry run", () => {
 	it("reports per table what a pass would delete, deletes nothing, and matches the real pass", () => {

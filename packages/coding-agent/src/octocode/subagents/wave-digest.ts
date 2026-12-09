@@ -1,6 +1,8 @@
 import path from "node:path";
 import { shortPath } from "../../utils/display-path.ts";
-import { fencedParts, withoutSourceHeader } from "../shared/fence.ts";
+import { visibleControls } from "@octocodeai/octocode-common/sanitize";
+import { renderPrompt } from "../../core/prompt-template.ts";
+import { fencedParts, fenceUntrusted, withoutSourceHeader } from "../shared/fence.ts";
 import type { Report } from "./handoff/pending.ts";
 import type { ResultDetails } from "./run-types.ts";
 
@@ -36,7 +38,7 @@ function extractBody(content: string): string {
 function extractSignals(body: string): string[] {
 	return body
 		.split("\n")
-		.map((line) => line.trim())
+		.map((line) => visibleControls(line).trim())
 		.filter((line) => COORDINATOR_SIGNAL_LINE.test(line));
 }
 
@@ -50,7 +52,9 @@ function oneLineSummary(body: string, maxChars: number): string {
 				!/^(?:done|partial|blocked|failed)\b[:.\s-]*$/i.test(line) &&
 				!COORDINATOR_SIGNAL_LINE.test(line),
 		);
-	const raw = (clean ?? body.split("\n")[0] ?? "").replace(/\s+/g, " ").trim();
+	const raw = visibleControls(clean ?? body.split("\n")[0] ?? "")
+		.replace(/\s+/g, " ")
+		.trim();
 	if (raw.length <= maxChars) return raw;
 	return `${raw.slice(0, Math.max(24, maxChars - 1))}…`;
 }
@@ -101,7 +105,9 @@ export function buildWaveDigest(
 		outcomes[outcome] = (outcomes[outcome] ?? 0) + 1;
 		const linkedItem = items?.get(item.details.id);
 		const pointer = reportPointer(item.details);
-		const where = pointer ? ` · report ${pointer}` : "";
+		const where = `${pointer ? ` · report ${pointer}` : ""}${
+			item.superseded ? ` · ${renderPrompt("notices/subagents/superseded.md", { id: item.details.id }).trim()}` : ""
+		}`;
 		const roleGoal = `${item.details.profile ?? "agent"}: ${item.details.goal ?? "task"}`;
 
 		entries.push({
@@ -128,7 +134,8 @@ export function buildWaveDigest(
 	const countsText = Object.entries(outcomes)
 		.map(([key, count]) => `${count} ${key}`)
 		.join(", ");
-	const sections: string[] = [`Background subagent wave settled (${batch.length} agents: ${countsText}).`];
+	const header = `Background subagent wave settled (${batch.length} agents: ${countsText})`;
+	const sections: string[] = [];
 
 	if (attentionLines.length > 0) {
 		sections.push(`Needs attention (${attentionLines.length}):\n${attentionLines.join("\n")}`);
@@ -140,11 +147,14 @@ export function buildWaveDigest(
 		sections.push(`Completed (${doneLines.length}):\n${doneLines.join("\n")}`);
 	}
 
-	const rawContent = sections.join("\n\n");
-	const content = clampUtf8(
-		rawContent,
-		MAX_WAVE_DIGEST_BYTES,
-		`[Wave digest truncated to stay under 12 KiB; read individual scratch report.md files for full details.]`,
+	// The digest quotes children, so its lines sit in the fence for untrusted text like any single report.
+	const content = fenceUntrusted(
+		header,
+		clampUtf8(
+			sections.join("\n\n"),
+			MAX_WAVE_DIGEST_BYTES - 1024,
+			"[Wave digest truncated to stay under 12 KiB; read individual scratch report.md files for full details.]",
+		),
 	);
 
 	const last = batch[batch.length - 1];

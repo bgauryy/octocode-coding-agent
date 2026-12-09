@@ -1,3 +1,4 @@
+import { closeStartupScreen } from "../cli/startup-screen.ts";
 import { join } from "node:path";
 import { cliStyle } from "../utils/cli-style.ts";
 import type { Args } from "../cli/args.ts";
@@ -91,9 +92,14 @@ export async function gateStartup(input: {
 			appMode === "interactive" ? (question) => showFolderTrustPrompt(input.settingsManager, question) : undefined,
 	});
 	if (result.ok) {
-		if (result.notice) console.error(cliStyle.warn(result.notice));
+		if (result.notice) {
+			// Said on the terminal, not behind the questions' screen.
+			await closeStartupScreen();
+			console.error(cliStyle.warn(result.notice));
+		}
 		return;
 	}
+	await closeStartupScreen();
 	// A subagent's parent has a provider; a person starting a text or JSON run may have neither step done.
 	const next =
 		result.undecided && (surface === "print" || surface === "json")

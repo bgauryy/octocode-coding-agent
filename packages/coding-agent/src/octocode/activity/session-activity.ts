@@ -20,7 +20,7 @@ const sameActivity = (a: Activity, b: Activity) => a.tone === b.tone && a.label 
  * phase), the fields the web reads from its snapshot, through the one mapping both share (`activity`). Every reader in
  * this process goes through it: a later state store replaces the body, not the callers.
  */
-export function sessionActivity(source: ApplicationStateSource): Activity {
+function sessionActivity(source: ApplicationStateSource): Activity {
 	return activity(source.getState());
 }
 

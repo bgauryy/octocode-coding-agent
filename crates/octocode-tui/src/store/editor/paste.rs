@@ -3,8 +3,8 @@
 //! A paste above 10 lines or 1000 characters shows as
 //! `[paste #N +L lines]` / `[paste #N C chars]` and expands on submit; the cursor and deletion treat a registered
 //! marker as one unit (`buffer.rs`), deleting one renumbers the higher ids. Bracketed-paste cleanup follows
-//! `packages/tui/src/components/editor/editing.ts:125-171`. Image paths follow
-//! `modes/interactive/interactive-mode/paste-image-paths.ts`.
+//! `packages/tui/src/components/editor/editing.ts:125-171`. Image paths are
+//! recognised as the host's path rules do.
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 /// A paste becomes a marker above this many lines (a trailing newline ends the last line).
 pub const MARKER_MIN_LINES: usize = 10;
-/// ... or above this many characters (UTF-16 units, as the Node editor counts).
+/// ... or above this many characters (UTF-16 units, as the TypeScript editor counts).
 pub const MARKER_MIN_CHARS: usize = 1000;
 /// A pasted image path list is short; anything longer is prose or a log.
 pub const MAX_IMAGE_PASTE_CHARS: usize = 4096;

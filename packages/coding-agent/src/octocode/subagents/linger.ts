@@ -10,6 +10,7 @@ import type { ReportStatus } from "../native/prompts/report.ts";
 import { savedCacheText } from "./agent-cache.ts";
 import { followUpText } from "./follow-up.ts";
 import { type AgentRuns, claimRun, reachableSeconds, type Run, subagentLimitError } from "./claim.ts";
+import { defaultSubagentRouter } from "./executor.ts";
 import { joinTeamPatiently } from "./team-join.ts";
 import { askSpawn, profileSelectsBrowser } from "./profiles.ts";
 import { allParked, readParked, writeParked, type ParkedWorker } from "./parked.ts";
@@ -186,7 +187,7 @@ export class Lingering {
 		const expire = () => {
 			const remaining = entry.until - Date.now();
 			if (remaining <= 0) {
-				if (this.entries.get(id) === entry) this.forget(id);
+				if (this.entries.get(id) === entry) this.expired(id);
 				return;
 			}
 			entry.timer = setTimeout(expire, Math.min(remaining, 2_147_483_647));
@@ -210,6 +211,12 @@ export class Lingering {
 	onItem(ref: string): string | undefined {
 		for (const [id, entry] of this.entries) if (entry.run.identity.item === ref && Date.now() < entry.until) return id;
 		return undefined;
+	}
+
+	/** A window ran out: the run can no longer be resumed to answer, so the questions it asked close. */
+	private expired(id: string): void {
+		this.forget(id);
+		void this.runs.team.closeAsksFrom(id);
 	}
 
 	/** Ends a run's window; whether it was lingering. */
@@ -287,7 +294,7 @@ export class Lingering {
 		const prior = this.entries.get(id);
 		if (!prior || (from !== prior.run.identity.parentId && from !== USER_SENDER)) return undefined;
 		if (Date.now() >= prior.until) {
-			this.forget(id);
+			this.expired(id);
 			return undefined;
 		}
 		if (this.resuming.has(id)) throw new Error(`${id} is already awaiting permission to resume.`);
@@ -297,7 +304,10 @@ export class Lingering {
 		// A resume like a `resume` task: past `limits.cost.max` it is refused, and the user told, the same way.
 		refuseOverLimit(runs.api, ctx, runs, id);
 		// A message is answered now: over the limit it is refused, not left waiting for a slot.
-		if (!runs.slots.tryTake()) throw new Error(subagentLimitError(runs.running.keys(), runs.limits.maxSubagents));
+		const slotLane = runs.slots.lane(
+			defaultSubagentRouter().willDispatchToPool(last.profile, { apps: last.identity.desktopApps, relay: ctx.hasUI }),
+		);
+		if (!slotLane.tryTake()) throw new Error(subagentLimitError(runs.running.keys(), runs.limits.maxSubagents));
 		this.resuming.add(id);
 		let run: Run | undefined;
 		let retaken = "";
@@ -345,7 +355,7 @@ export class Lingering {
 				ctx,
 				[],
 				identity,
-				undefined,
+				{ held: true, lane: slotLane },
 				await joinTeamPatiently(runs.team),
 			);
 			retaken = await retakeReservation(runs.team, run, launchSignal);
@@ -364,7 +374,7 @@ export class Lingering {
 			runs.reports.supersede(id);
 		} catch (error) {
 			if (run) run.release();
-			else runs.slots.give();
+			else slotLane.give();
 			throw error;
 		} finally {
 			this.resuming.delete(id);

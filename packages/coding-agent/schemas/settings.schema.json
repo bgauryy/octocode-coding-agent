@@ -854,7 +854,7 @@
         },
         "rustTuiExtras": {
           "type": "boolean",
-          "description": "Rust terminal UI: right-click menus, middle click, the horizontal wheel and sixel images (with OCTOCODE_IMAGE_PROTOCOL=sixel). The Node terminal UI has none of them.",
+          "description": "Rust terminal UI: right-click menus, middle click, the horizontal wheel and sixel images (with OCTOCODE_IMAGE_PROTOCOL=sixel).",
           "default": false
         },
         "hyperlinks": {

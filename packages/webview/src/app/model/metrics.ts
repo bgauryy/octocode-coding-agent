@@ -1,4 +1,3 @@
-import { QA_ROUND_CAP } from "@octocodeai/octocode-contracts/backlogs";
 import type { ItemRun, ItemSpend, ItemStateSpan, SnapshotItem } from "@octocodeai/octocode-contracts/snapshot";
 import { type BoardColumnKey, COLUMN_TITLES, cycleTime, inQa } from "./backlog.ts";
 import { shownState } from "./hierarchy.ts";
@@ -73,10 +72,6 @@ export function timeInState(it: SnapshotItem, now: number): { text: string; agin
 	const text = column === "done" ? `done ${ago(now, since)}` : `${span(now - since)} ${IN_STATE[column]}`;
 	return { text, aging: column === "ongoing" && now - since > AGING_MS };
 }
-
-/** `QA round 2/3` while a review runs; undefined before any. */
-export const qaRoundText = (it: SnapshotItem): string | undefined =>
-	it.review ? `QA round ${it.review.round}/${QA_ROUND_CAP}` : undefined;
 
 /** Time spent in each column, from the state spans and the running review; a state never entered is absent. */
 export function columnTimes(it: SnapshotItem, now: number): Map<BoardColumnKey, number> {

@@ -1,5 +1,5 @@
 import type { TerminalHostFrame } from "@octocodeai/octocode-contracts";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { type RustTuiOutcome, runRustTuiMode } from "../src/modes/rust-tui/index.ts";
 import { createPeer, helloFrame } from "./rust-tui-bridge-peer.ts";
 import { createBridgeRuntime, fauxReply } from "./rust-tui-bridge-runtime.ts";
@@ -37,7 +37,8 @@ describe("assistant text reaches the client as the model writes it", () => {
 		const submitted = performance.now();
 		await client.request({ type: "submit", text: "go", intent: "send" });
 		await env.runtime.session.waitForIdle();
-		await new Promise((resolve) => setTimeout(resolve, 100));
+		const streamed = () => client.frames.slice(since).map(added).join("");
+		await vi.waitFor(() => expect(streamed()).toBe(words));
 		const deltas = client.frames
 			.map((frame, index) => ({ text: added(frame), at: client.arrivals[index] - submitted, index }))
 			.filter((delta) => delta.index >= since && delta.text !== "");

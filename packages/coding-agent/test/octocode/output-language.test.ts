@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { resultFallback } from "../../src/modes/interactive/components/tool-execution/fallback.ts";
+import { resultFallback } from "../../src/modes/rust-tui/host/components/tool-execution/fallback.ts";
 import type { ToolRenderContext } from "../../src/core/features/types.ts";
 import { resultBlock } from "../../src/octocode/render/tool.ts";
 import { colorToolOutput, outputLanguage } from "../../src/theme/output-style.ts";

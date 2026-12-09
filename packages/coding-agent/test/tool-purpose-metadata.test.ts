@@ -1,7 +1,7 @@
 import { Text, type TUI, visibleWidth, setKeybindings, getKeybindings } from "@octocodeai/octocode-tui";
 import { KeybindingsManager } from "../src/core/keybindings.ts";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { ToolExecutionComponent } from "../src/modes/interactive/components/tool-execution.ts";
+import { ToolExecutionComponent } from "../src/modes/rust-tui/host/components/tool-execution.ts";
 import { reasonRow, purposeRows, toolArgsForDisplay } from "../src/octocode/ui/reason-row.ts";
 import { initTheme } from "../src/theme/theme.ts";
 import { stripAnsi } from "../src/utils/ansi.ts";

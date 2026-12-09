@@ -1,7 +1,7 @@
 //! What the loop hands the host for a tool result and what it does when a call cannot be served: the host's result
 //! reaches the next step unchanged, a failed or unreadable reply becomes an error result the model sees.
 
-use crate::host_turn_sim::{Act, Script, Sim, model_reply, tool_use, user};
+use crate::host_turn_sim::{Act, Script, Sim, model_reply, results_of_ids, tool_use, user};
 use octocode_core_contracts::host::HostPort;
 use serde_json::{Value, json};
 
@@ -23,7 +23,11 @@ fn one_call(
 }
 
 fn first_result(sim: &Sim) -> Value {
-    sim.tl.calls_of(HostPort::TurnFinish)[0].payload["toolResults"][0].clone()
+    results_of_ids(
+        &sim.tl,
+        &sim.tl.calls_of(HostPort::TurnFinish)[0].payload["toolCallIds"],
+    )[0]
+    .clone()
 }
 
 #[tokio::test]

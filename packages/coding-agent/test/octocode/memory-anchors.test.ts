@@ -390,7 +390,8 @@ describe("structured path:line RecordAnchors", () => {
 			);
 			expect(storedAfterNote).toContain("README.md:12");
 			expect(storedAfterNote).toContain("src/engine/worker.ts:77-90");
-			expect(storedAfterNote).toContain("src/engine/lease.ts:30-45");
+			// Only the item's own evidence anchors it: a file the session merely read (lease.ts) belongs to other work.
+			expect(storedAfterNote).not.toContain("src/engine/lease.ts:30-45");
 
 			// Querying by path ranks the anchored item #1 and shows [anchor: ...]
 			const listRes = runList(backlog, { query: "src/engine/worker.ts", states: ["todo", "ongoing", "done"] });

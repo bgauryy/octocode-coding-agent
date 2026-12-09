@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { initTheme } from "../../src/theme/theme.ts";
 import { completeCli, isSubcommand } from "../../src/cli/completion.ts";
-import { worktreeTrustPrompt } from "../../src/modes/interactive/components/folder-trust-prompt.ts";
+import { worktreeTrustPrompt } from "../../src/modes/rust-tui/host/components/folder-trust-prompt.ts";
 import { worktreeTrustTitle } from "../../src/octocode/worktrees/approval.ts";
 
 beforeAll(() => initTheme("dark"));

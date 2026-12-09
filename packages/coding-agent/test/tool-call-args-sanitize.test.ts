@@ -6,7 +6,7 @@ import type { TUI } from "@octocodeai/octocode-tui";
 import { beforeAll, describe, expect, test } from "vitest";
 import { createMcpToolRenderers } from "../../mcp/src/tool-definition.ts";
 import { installMcpRenderPort } from "../src/octocode/mcp-host/render.ts";
-import { ToolExecutionComponent } from "../src/modes/interactive/components/tool-execution.ts";
+import { ToolExecutionComponent } from "../src/modes/rust-tui/host/components/tool-execution.ts";
 import { initTheme, theme } from "../src/theme/theme.ts";
 
 const HOSTILE = {

@@ -1,7 +1,6 @@
 //! The folder and worktree trust prompt (`ui.request trust`).
 //!
-//! Ports `modes/interactive/components/trust-prompt.ts`:
-//! the title and the folder in bold, the body paragraphs, the muted detail line, three to five
+//! The title and the folder in bold, the body paragraphs, the muted detail line, three to five
 //! numbered answers with the safe one first (`Not now`; `No` for a worktree), a muted footnote, and `enter confirm ·
 //! esc cancel`.
 //!

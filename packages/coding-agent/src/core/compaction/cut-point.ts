@@ -59,14 +59,16 @@ export function recentMessageTokens(entry: ProjectedSessionEntry): number {
 	return tokens;
 }
 
-/** The cut's facts for `entries[startIndex..endIndex)`: the plan's indices are into that slice. */
-export function cutFacts(
+/**
+ * The per-entry facts for `entries[startIndex..endIndex)`. They do not depend on the token budget, so a caller that
+ * tries several budgets builds them once and passes them to `cutPointFromFacts`.
+ */
+export function cutFactEntries(
 	entries: ProjectedSessionEntry[],
 	startIndex: number,
 	endIndex: number,
-	keepRecentTokens: number,
 	precomputedRecentTokens?: readonly number[],
-): CompactionCutFacts {
+): CompactionCutFacts["entries"] {
 	const facts: CompactionCutFacts["entries"] = [];
 	for (let i = startIndex; i < endIndex; i++) {
 		const entry = entries[i];
@@ -90,7 +92,32 @@ export function cutFacts(
 		}
 		facts.push(row);
 	}
-	return { entries: facts, keepRecentTokens };
+	return facts;
+}
+
+/** The cut's facts for `entries[startIndex..endIndex)`: the plan's indices are into that slice. */
+export function cutFacts(
+	entries: ProjectedSessionEntry[],
+	startIndex: number,
+	endIndex: number,
+	keepRecentTokens: number,
+	precomputedRecentTokens?: readonly number[],
+): CompactionCutFacts {
+	return { entries: cutFactEntries(entries, startIndex, endIndex, precomputedRecentTokens), keepRecentTokens };
+}
+
+/** The cut for one budget from facts built by `cutFactEntries` over `entries[startIndex..)`. */
+export function cutPointFromFacts(
+	facts: CompactionCutFacts["entries"],
+	startIndex: number,
+	keepRecentTokens: number,
+): CutPointResult {
+	const plan = planModel("compaction-cut", { entries: facts, keepRecentTokens });
+	return {
+		firstKeptEntryIndex: startIndex + plan.firstKeptEntryIndex,
+		turnStartIndex: plan.turnStartIndex === -1 ? -1 : startIndex + plan.turnStartIndex,
+		isSplitTurn: plan.isSplitTurn,
+	};
 }
 
 /**
@@ -112,13 +139,9 @@ export function findProjectedCutPoint(
 	keepRecentTokens: number,
 	precomputedRecentTokens?: readonly number[],
 ): CutPointResult {
-	const plan = planModel(
-		"compaction-cut",
-		cutFacts(entries, startIndex, endIndex, keepRecentTokens, precomputedRecentTokens),
+	return cutPointFromFacts(
+		cutFactEntries(entries, startIndex, endIndex, precomputedRecentTokens),
+		startIndex,
+		keepRecentTokens,
 	);
-	return {
-		firstKeptEntryIndex: startIndex + plan.firstKeptEntryIndex,
-		turnStartIndex: plan.turnStartIndex === -1 ? -1 : startIndex + plan.turnStartIndex,
-		isSplitTurn: plan.isSplitTurn,
-	};
 }

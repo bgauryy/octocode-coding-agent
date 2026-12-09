@@ -1,4 +1,5 @@
 import { Type, type Static, type TSchema } from "typebox";
+import { Compile } from "typebox/compile";
 import { Value } from "typebox/value";
 import { u32, u64 } from "./integer-bounds.ts";
 import { StringEnum } from "./schema.ts";
@@ -121,7 +122,17 @@ const ToolExecuteChunk = Type.Object({ partial: HostToolResultSchema }, closed);
 
 /** The call carries nothing: the host builds the request from its own context. */
 const ModelStreamRequest = Type.Object({}, closed);
-const ModelStreamChunk = Type.Object({ event: Json() }, closed);
+const ModelStreamChunk = Type.Object(
+	{
+		event: Json(),
+		/**
+		 * On the `start` chunk of a message: the host takes this message's text and thinking deltas through the run's
+		 * delta lane (`HostTurns.deltaLane`), so the runtime applies them there and sends no `message_update` for them.
+		 */
+		lane: Type.Optional(Type.Literal(true)),
+	},
+	closed,
+);
 /** The part of the final assistant message the runtime decides on. */
 export const HostNormalizedMessageSchema = Type.Object(
 	{
@@ -235,7 +246,15 @@ export const HostReplySchema = Type.Union([
 ]);
 
 /** The frame for one port's call, with its payload checked against that port's request schema. */
-export const hostCallSchema = <P extends HostPortName>(port: P) =>
+export const hostCallSchema = <P extends HostPortName>(port: P) => {
+	const known = callSchemas.get(port);
+	if (known) return known as ReturnType<typeof buildCallSchema<P>>;
+	const built = buildCallSchema(port);
+	callSchemas.set(port, built);
+	return built;
+};
+
+const buildCallSchema = <P extends HostPortName>(port: P) =>
 	Type.Object(
 		{
 			type: Type.Literal("host_call"),
@@ -247,11 +266,26 @@ export const hostCallSchema = <P extends HostPortName>(port: P) =>
 		closed,
 	);
 
+const callSchemas = new Map<HostPortName, TSchema>();
+/** Compiled checkers, one per schema object: frames arrive per streamed token, so a schema is compiled once. */
+const checkers = new WeakMap<TSchema, { Check(value: unknown): boolean }>();
+
+function checkerOf(schema: TSchema): { Check(value: unknown): boolean } {
+	let checker = checkers.get(schema);
+	if (!checker) {
+		checker = Compile(schema);
+		checkers.set(schema, checker);
+	}
+	return checker;
+}
+
 export type HostParse<T> = { ok: true; value: T } | { ok: false; error: string };
 
 const fail = (error: string): { ok: false; error: string } => ({ ok: false, error });
 
 function check<T>(schema: TSchema, value: unknown, label: string): HostParse<T> {
+	// A valid value (nearly every frame) takes the compiled check; only a refusal pays for the error walk.
+	if (checkerOf(schema).Check(value)) return { ok: true, value: value as T };
 	const [first] = Value.Errors(schema, value);
 	return first ? fail(`${label}: ${first.instancePath || "/"} ${first.message}`) : { ok: true, value: value as T };
 }

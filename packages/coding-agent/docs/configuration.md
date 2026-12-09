@@ -58,6 +58,16 @@ Installed [external runners](subagents.md#external-runners), including OpenCode,
 
 A settings file from an earlier version with `externalAgents: true` and no selection meant every runner; the first load rewrites it with `enabledExternalAgents` naming the runners Octocode had then and the file's own ACP agents (`externalModels` entries of kind `acp`), so nothing changes for you. A selected ACP agent of your own makes external connections available even when no vendor CLI is installed. Octocode converts earlier settings keys like this once per file, global and trusted project files alike, and writes a file only when a key changed.
 
+Removed settings keys are converted the same way, and the original file is first copied to `settings.json.bak` beside it (an existing backup is never overwritten):
+
+| Removed key | What happens |
+| --- | --- |
+| `subagents.maxCost` | Moves to `limits.cost.max`. If both are set, the lower value stays. `limits.cost.max` caps the whole session and its subagents. It is read from the global file only, so a project file's `subagents.maxCost` is ignored with a warning naming `limits.cost.max`. |
+| `extensions` | Deleted. Octocode has no extension switches; MCP servers switch in `/mcp`. |
+| `externalAgents: true` without `enabledExternalAgents` | Becomes the explicit selection described above. |
+
+After the conversion the old key is no longer read.
+
 Project settings cannot change these choices. Pausing external tasks keeps the selection; signing in never enables a CLI or changes the default model. Manual `/agents external` commands remain explicit, permission-checked user actions; a configured selection also constrains their ACP connections.
 
 ### External CLIs as models
@@ -235,7 +245,7 @@ Some keys are read from the global settings only (the [Settings](settings.md) pa
 
 Each result says when it applies: now (MCP switches, live settings), after `/reload`, or in the next session. Run flags are repeatable, apply before tools and resources load, survive `/reload` and are never written: `octocode --disable tool:backlog --set retry.maxRetries=4`. They belong to a session: a subcommand after them (`octocode --set retry.maxRetries=4 configuration get retry.maxRetries`) is refused with the corrected line. A refused id or key prints the reason and exits 1; `mcp:` ids have no run form (use `--no-mcp`). `--tools` and `--exclude-tools` still choose tools for one run. Features register no CLI flags, so unknown flags such as `--extension` fail at startup.
 
-MCP is always on and has no switch; start with `--no-mcp` to run without it. A leftover `extensions` key in a settings file is ignored with one warning; remove it. Octocode is the default MCP server: `/settings disable mcp:octocode` turns it off and `enable` brings it back (`OCTOCODE_MCP=0` also turns it off, unless configuration overrides it).
+MCP is always on and has no switch; start with `--no-mcp` to run without it. A leftover `extensions` key is deleted from the file on load (see the removed keys above). Octocode is the default MCP server: `/settings disable mcp:octocode` turns it off and `enable` brings it back (`OCTOCODE_MCP=0` also turns it off, unless configuration overrides it).
 
 ### Harnesses
 
@@ -305,12 +315,12 @@ Exposure sets a tool’s initial state. For MCP tools, presentation also determi
 
 What decides the state, first match wins:
 
-| Tools                                               | Decided by                                                                                                   |
-| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| An MCP tool                                         | Its `toolExposure` entry in `mcp.json` (a pin), then its server's `exposure`, then the `mcpExposure` setting |
-| `archive`, `models`, `backlogPlan`, `configuration` | Its `nativeToolExposure` entry in `settings.json` (a pin: `direct` or `deferred`), then `mcpExposure`        |
-| `memory`, `notify`                                  | Its `nativeToolExposure` pin, then `mcpExposure` under `"usage"`; `direct` under every other value           |
-| Every other native tool                             | Always `direct`                                                                                              |
+| Tools                                                                              | Decided by                                                                                                   |
+| ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| An MCP tool                                                                        | Its `toolExposure` entry in `mcp.json` (a pin), then its server's `exposure`, then the `mcpExposure` setting |
+| `archive`, `models`, `backlogPlan`, `configuration`                                | Its `nativeToolExposure` entry in `settings.json` (a pin: `direct` or `deferred`), then `mcpExposure`        |
+| `memory`, `notify`, `codemode`, `askUser`, `compact`, `coordinate`, `skill`, `web` | Its `nativeToolExposure` pin, then `mcpExposure` under `"usage"`; `direct` under every other value           |
+| The native core and `mcp`                                                          | Always `direct`                                                                                              |
 
 `mcpExposure` is `"usage"` by default: a tool without a pin is `deferred` unless its role's use declares it in full (`toolFullMinRate`, 25% of sessions) or lists it by name and description only (`toolDemoteMaxRate`, 2%, after 20 sessions over 3 days). Use also decides whether a tool that would be `onDemand` is declared `deferred` from the start instead: the promotion snapshot names the tools that at least 10% of the last 7 days' sessions of the same role used, with 20 or more such sessions, kept while their declarations fit `mcpPromotedBytes` (default 8192 bytes per role: main or subagent). A tool with fewer sessions keeps its default, so a new install gets the same tools as a warm one. The snapshot is computed once per UTC day and installed version. `"recent"` instead declares a tool in full while this working directory called it in the last 24 hours. A resumed session in the same folder keeps the MCP and native tool states it started with ([MCP reference](mcp-reference.md#exposure-and-results)). A pin beats that rule. `"direct"` declares every tool without a pin in full, as earlier versions did.
 

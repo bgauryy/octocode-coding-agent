@@ -283,10 +283,10 @@ describe("change notices for held paths", () => {
 			await settle();
 			notices.flush();
 			expect(told).toHaveLength(1);
-			expect(told[0]!.split("\n")).toHaveLength(1);
+			expect(told[0].split("\n")).toHaveLength(1);
 			expect(told[0]).toContain("src/gen/");
 			expect(told[0]).toMatch(/300 files/);
-			expect(told[0]!.length).toBeLessThan(400);
+			expect(told[0].length).toBeLessThan(400);
 		});
 
 		it("names a held file's item and a file outside the item's paths none", async () => {
@@ -310,9 +310,9 @@ describe("change notices for held paths", () => {
 		for (let tick = 0; tick < 30; tick++) notices.refresh();
 		expect(opened.get(path.join(root, "src"))).toBe(1);
 		expect(fakes).toHaveLength(1);
-		expect(fakes[0]!.held).toEqual([path.join(root, "src/a.ts")]);
+		expect(fakes[0].held).toEqual([path.join(root, "src/a.ts")]);
 		notices.stop();
-		expect(fakes[0]!.stopped).toBe(true);
+		expect(fakes[0].stopped).toBe(true);
 	});
 
 	it(

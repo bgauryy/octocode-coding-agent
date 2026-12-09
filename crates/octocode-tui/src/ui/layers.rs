@@ -271,6 +271,10 @@ pub fn route_pointer(view: &mut ViewState, event: &PointerEvent, store: &Store) 
                     line: *line,
                 }))]
             }
+            Target::WidgetLine { key, line } => vec![Action::Send(Outgoing::WidgetClick {
+                key: key.clone(),
+                line: *line,
+            })],
             Target::PopupItem(index) => super::popup::accept_index(view, *index, store),
             Target::Editor => super::editor::handle_pointer(view, event, store),
             _ => Vec::new(),
@@ -429,6 +433,20 @@ mod tests {
             &mut view,
             KeyCode::Esc,
             KeyModifiers::NONE
+        )));
+    }
+
+    #[test]
+    fn a_key_release_never_reaches_a_watching_host() {
+        let mut view = ViewState::new();
+        let mut store = Store::new();
+        store.extension.input_watch = true;
+        let mut key = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
+        key.kind = KeyEventKind::Release;
+        let actions = route_key(&mut view, &key, &store, Instant::now());
+        assert!(!actions.iter().any(|a| matches!(
+            a,
+            Action::Extension(ExtensionAction::Send(ClientFrame::InputKey { .. }))
         )));
     }
 

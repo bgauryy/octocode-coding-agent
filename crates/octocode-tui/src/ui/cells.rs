@@ -327,7 +327,7 @@ pub fn text_rows(layout: &CellLayout) -> RowText {
 }
 
 /// The text every expand hint ends in. `expandHint()` is only shown where content is hidden, so search reads it as
-/// the fold mark (the Node UI's zero-width mark): `No matches · collapsed blocks not searched`.
+/// the fold mark (a zero-width mark): `No matches · collapsed blocks not searched`.
 pub const FOLD_MARK: &str = "to expand)";
 
 /// Whether a row carries an expand hint (`… N lines hidden (ctrl+o to expand)`, a collapsed card's or summary's

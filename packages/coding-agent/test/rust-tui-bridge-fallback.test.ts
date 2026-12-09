@@ -3,14 +3,14 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HOST_ENDED_EXIT_CODE, type RustTuiOutcome, runRustTuiMode } from "../src/modes/rust-tui/index.ts";
 import { resolveRustTuiBinary, rustTuiUnavailable } from "../src/modes/rust-tui/binary.ts";
-import { runChosenRustTui } from "../src/modes/rust-tui/start.ts";
+import { runRustTui } from "../src/modes/rust-tui/start.ts";
 import { createPeer, helloFrame } from "./rust-tui-bridge-peer.ts";
 import { createBridgeRuntime, fauxChange, fauxReply } from "./rust-tui-bridge-runtime.ts";
 
 /**
- * When the Rust client cannot serve the session, the Node UI starts on the same runtime: before the handshake nothing
+ * When the Rust client cannot serve the session, the host reports an outcome and the caller exits: before the handshake nothing
  * was bound or sent; after a crash the open dialogs close, nothing is sent again, and the features are torn down as a
- * reload does, so the Node UI's binding is the fresh runner's only `session_start`.
+ * reload does, so the fallback's binding is the fresh runner's only `session_start`.
  */
 
 const cleanups: Array<() => unknown> = [];
@@ -26,26 +26,26 @@ async function runtime() {
 }
 
 describe("the Rust terminal UI fallback", () => {
-	it("starts the Node UI with one warning when the binary is missing, sending nothing itself", async () => {
+	it("exits 1 naming `yarn build:rust` and print mode when the binary is missing, sending nothing itself", async () => {
 		const env = await runtime();
 		const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
-		const inputs = { initialMessage: "hello", initialMessages: ["again"] };
-		const started = await runChosenRustTui(env.runtime, undefined, inputs);
-		// The Node UI gets every input, and the reason as its one startup warning: it repaints the screen and the
-		// scrollback as it starts, so a line printed before it would be gone.
-		expect(started).toMatchObject(inputs);
-		expect(started.startupDiagnostics).toHaveLength(1);
-		expect(started.startupDiagnostics?.[0]?.type).toBe("warning");
-		expect(stderr.mock.calls.filter(([text]) => String(text).startsWith("Warning:"))).toEqual([]);
+		const exit = vi.spyOn(process, "exit").mockImplementation(((code: number) => {
+			throw new Error(`process.exit(${code})`);
+		}) as never);
+		await expect(runRustTui(env.runtime, undefined, { initialMessage: "hello" })).rejects.toThrow("process.exit(1)");
+		expect(exit).toHaveBeenCalledWith(1);
+		const text = stderr.mock.calls.map(([chunk]) => String(chunk)).join("");
+		expect(text).toContain("yarn build:rust");
+		expect(text).toContain("print mode");
 		expect(env.recorded.lifecycle).toEqual([]);
-		// The other reasons the Node UI starts instead, decided before anything is spawned.
+		// The other reasons the client cannot start, decided before anything is spawned.
 		expect(rustTuiUnavailable({ platform: "win32", binary: "/bin/x" })).toMatch(/Unix/);
 		// No model is no reason: the client opens the provider page.
 		expect(rustTuiUnavailable({ platform: "darwin", binary: "/bin/x" })).toBeUndefined();
 		expect(rustTuiUnavailable({ platform: "linux", binary: "/bin/x" })).toBeUndefined();
 	});
 
-	it("starts the Rust client in regular mode, drawing on the main screen (--inline), not the Node UI", async () => {
+	it("starts the Rust client in regular mode, drawing on the main screen (--inline), not the alternate screen", async () => {
 		const env = await runtime();
 		const peer = createPeer();
 		cleanups.push(peer.close);
@@ -53,7 +53,7 @@ describe("the Rust terminal UI fallback", () => {
 		const exit = vi.spyOn(process, "exit").mockImplementation(((code: number) => {
 			throw new Error(`process.exit(${code})`);
 		}) as never);
-		const started = runChosenRustTui(env.runtime, peer.binary, {}, { tuiMode: "regular" });
+		const started = runRustTui(env.runtime, peer.binary, {}, { tuiMode: "regular" });
 		const client = await peer.connected;
 		cleanups.push(() => client.die("SIGKILL"));
 		client.send(helloFrame());
@@ -61,7 +61,7 @@ describe("the Rust terminal UI fallback", () => {
 		// The peer reports its arguments by the time the session is up.
 		expect(client.argv).toContain("--inline");
 		client.exit(0);
-		// The client ran the session and exited: the process ends, and the Node UI never starts.
+		// The client ran the session and exited: the process ends, and no fallback starts.
 		await expect(started).rejects.toThrow("process.exit(0)");
 		expect(exit).toHaveBeenCalledWith(0);
 	}, 60_000);
@@ -121,7 +121,7 @@ describe("the Rust terminal UI fallback", () => {
 		expect(env.recorded.lifecycle).toEqual([]);
 	}, 30_000);
 
-	it("does not start the Node UI when the client left because the host closed its channel", async () => {
+	it("does not start the fallback when the client left because the host closed its channel", async () => {
 		const env = await runtime();
 		const peer = createPeer();
 		cleanups.push(peer.close);
@@ -134,7 +134,7 @@ describe("the Rust terminal UI fallback", () => {
 		expect(await outcome).toEqual({ kind: "exited", code: 1 });
 	}, 60_000);
 
-	it("after a crash closes the open dialog and leaves one session start for the Node UI's runner", async () => {
+	it("after a crash closes the open dialog and leaves one session start for the fallback's runner", async () => {
 		const env = await runtime();
 		const peer = createPeer();
 		cleanups.push(peer.close);
@@ -154,7 +154,7 @@ describe("the Rust terminal UI fallback", () => {
 			kind: "fallback",
 			started: true,
 			reason: "The Rust terminal UI exited with code 3.",
-			// The initial message ran: the Node UI sends nothing again.
+			// The initial message ran: the fallback sends nothing again.
 			inputs: {},
 		});
 		expect(env.recorded.changes).toEqual([{ origin: "terminal", confirmed: false }]);
@@ -164,7 +164,7 @@ describe("the Rust terminal UI fallback", () => {
 			{ type: "session_shutdown", runner: 1, reason: "reload" },
 		]);
 
-		// What the Node UI does next: one binding, one start of the fresh runner.
+		// What the fallback does next: one binding, one start of the fresh runner.
 		await env.runtime.session.bindFeatures({ mode: "tui" });
 		expect(env.recorded.lifecycle.filter((entry) => entry.type === "session_start")).toEqual([
 			{ type: "session_start", runner: 1, reason: "startup" },

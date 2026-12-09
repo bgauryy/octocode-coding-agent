@@ -5,9 +5,13 @@ import type { AgentEvent, PayloadEvent } from "../topics.ts";
 import { LoopQueues } from "./queues.ts";
 import { buildBatch } from "./batch.ts";
 import { publication } from "./rows.ts";
+import { DeliveryCursor } from "./cursor.ts";
+import { Holds } from "./holds.ts";
+import { UrgentStop } from "./stop.ts";
+import { PAGE_END, replayedEntry, unreadEvents } from "./replay.ts";
 import { isBusy, isLocked, type LoopInput, type LoopState, nextState } from "./state.ts";
 import type { Appended } from "../../../../../db/src/api.ts";
-import type { LoopOptions } from "./options.ts";
+import { isPromise, type LoopOptions, MAX_DELIVERY_RETRIES } from "./options.ts";
 import type { DeliveryPoint, EventEntry, InputEntry, InputMode, Logged, QueueId } from "./types.ts";
 
 export type { LoopOptions } from "./options.ts";
@@ -18,17 +22,11 @@ export type { LoopOptions } from "./options.ts";
  * unlock. Durable events enter their queue after append; the cursor advances only past events no queue still holds.
  */
 
-const isPromise = (value: unknown): value is Promise<void> =>
-	typeof (value as { then?: unknown } | undefined)?.then === "function";
-
-const MAX_DELIVERY_RETRIES = 3;
-
 export class EventLoop<C = undefined> {
 	private readonly options: LoopOptions<C>;
 	private readonly queues = new LoopQueues<C>();
 	private current: LoopState = "idle";
-	private lastSeq = 0;
-	private committed = 0;
+	private readonly cursor = new DeliveryCursor();
 	private timer: NodeJS.Timeout | undefined;
 	private inflight?: Array<Logged<C>>;
 	private nextTick?: NodeJS.Immediate;
@@ -39,13 +37,13 @@ export class EventLoop<C = undefined> {
 	private disposed = false;
 	/** A run is in progress, whatever the state says: a compaction inside a run hands the run back when it unlocks. */
 	private runActive = false;
-	/** The loop stopped the step in progress for an urgent entry, and the run has not settled since. */
-	private interrupted = false;
+	private readonly urgent: UrgentStop;
 	/** Holds taken by the host (the user is asked something): while any stands, nothing is delivered. */
-	private holds = 0;
+	private readonly holds = new Holds();
 
 	constructor(options: LoopOptions<C>) {
 		this.options = options;
+		this.urgent = new UrgentStop(options.interrupt);
 	}
 
 	get state(): LoopState {
@@ -68,7 +66,7 @@ export class EventLoop<C = undefined> {
 		const queue = ({ seq, inserted }: Appended) => {
 			if (!inserted || this.disposed) return { seq, accepted: false };
 			if (this.replaying) this.replayEnd = Math.min(this.replayEnd, seq);
-			this.lastSeq = Math.max(this.lastSeq, seq);
+			this.cursor.saw(seq);
 			this.arrived({ ...entry, type: "event" }, seq);
 			return { seq, accepted: true };
 		};
@@ -85,15 +83,9 @@ export class EventLoop<C = undefined> {
 		const busy = isBusy(this.current);
 		this.queues.enqueue(entry, seq, busy ? "Q2" : "Q3");
 		if (entry.priority === "urgent" && busy && !isLocked(this.current)) {
-			if (this.options.interrupt && !this.interrupted) {
-				this.interrupted = true;
-				try {
-					this.preempt(this.options.interrupt);
-				} catch {
-					// The run cannot be stopped: the entry is first in line at the next step boundary.
-					this.interrupted = false;
-				}
-			}
+			// A dialog being open holds the stop: it is made when the last hold is released and the run is still going.
+			if (this.holds.any) this.urgent.owe();
+			else this.urgent.stop();
 			return;
 		}
 		this.pump();
@@ -119,41 +111,29 @@ export class EventLoop<C = undefined> {
 		const held = this.queues.sequences();
 		for (const entry of this.inflight ?? []) held.add(entry.seq);
 		let taken = 0;
-		let cursor: number;
-		const page = 200;
+		const wakes = options.wakes ?? ((stored: AgentEvent) => this.options.catalog.wakes(stored.topic));
 		this.replaying = true;
 		this.replayEnd = Infinity;
 		try {
 			if (this.options.store.settled) await this.options.store.settled();
 			if (this.disposed) return 0;
-			cursor = this.options.store.offset();
-			this.committed = cursor;
-			while (!this.disposed) {
-				const rows = this.options.store.unread(page, cursor);
-				for (const stored of rows) {
-					if (stored.seq >= this.replayEnd) break;
-					cursor = stored.seq;
-					this.lastSeq = Math.max(this.lastSeq, cursor);
-					if (held.has(cursor) || (options.keep && !options.keep(stored))) continue;
-					const event = { kind: stored.topic, ...stored.payload } as PayloadEvent;
-					this.queues.enqueue(
-						{
-							type: "event",
-							event,
-							source: stored.source,
-							wake: options.wakes ? options.wakes(stored) : this.options.catalog.wakes(stored.topic),
-							// What a restart finds is late already: it is never a reason to stop the run that reads it.
-							priority: "regular",
-							carry: carryOf(event, stored),
-						},
-						cursor,
-						"Q3",
-						cursor - Number.MAX_SAFE_INTEGER,
-					);
-					taken++;
+			const from = this.options.store.offset();
+			this.cursor.restart(from);
+			for (const stored of unreadEvents(
+				this.options.store,
+				from,
+				() => this.replayEnd,
+				() => this.disposed,
+			)) {
+				if (stored === PAGE_END) {
+					await yieldToIO();
+					continue;
 				}
-				if (rows.length < page || rows[rows.length - 1].seq >= this.replayEnd) break;
-				await yieldToIO();
+				this.cursor.saw(stored.seq);
+				if (held.has(stored.seq) || (options.keep && !options.keep(stored))) continue;
+				const entry = replayedEntry(stored, wakes(stored), carryOf);
+				this.queues.enqueue(entry, stored.seq, "Q3", stored.seq - Number.MAX_SAFE_INTEGER);
+				taken++;
 			}
 		} finally {
 			this.replaying = false;
@@ -170,7 +150,7 @@ export class EventLoop<C = undefined> {
 	signal(input: LoopInput): LoopState {
 		if (input === "run_start") {
 			this.runActive = true;
-			this.interrupted = false;
+			this.urgent.reset();
 		} else if (input === "run_end") this.runActive = false;
 		this.current = nextState(this.current, input);
 		// A compaction that ran inside a run gives the run back: its next boundary delivers, and an urgent entry can stop it.
@@ -183,8 +163,8 @@ export class EventLoop<C = undefined> {
 
 	/** Between two steps of a run: typed input and every queued event join it, the urgent ones first. */
 	stepBoundary(): void {
-		if (this.disposed || this.interrupted || this.replaying || this.current !== "running" || this.inflight) return;
-		if (this.holds > 0) return;
+		if (this.disposed || this.urgent.active || this.replaying || this.current !== "running" || this.inflight) return;
+		if (this.holds.any) return;
 		const taken = this.queues.takeBatch(true);
 		if (taken.length > 0) this.dispatch(taken, "boundary");
 	}
@@ -198,9 +178,9 @@ export class EventLoop<C = undefined> {
 			this.disposed ||
 			this.replaying ||
 			isLocked(this.current) ||
-			this.holds > 0 ||
+			this.holds.any ||
 			this.current === "draining" ||
-			this.interrupted ||
+			this.urgent.active ||
 			this.inflight ||
 			!this.queues.hasWake
 		)
@@ -222,9 +202,7 @@ export class EventLoop<C = undefined> {
 
 	/** Whether the loop itself stopped the run that is settling (an urgent entry); asking clears it. */
 	takeInterrupt(): boolean {
-		const was = this.interrupted;
-		this.interrupted = false;
-		return was;
+		return this.urgent.take();
 	}
 
 	/**
@@ -250,7 +228,7 @@ export class EventLoop<C = undefined> {
 			!!this.inflight ||
 			isLocked(this.current) ||
 			isBusy(this.current) ||
-			this.holds > 0
+			this.holds.any
 		);
 	}
 
@@ -260,15 +238,11 @@ export class EventLoop<C = undefined> {
 	 * release of the last hold lets an idle session's window run; a run's next step boundary delivers.
 	 */
 	hold(): () => void {
-		this.holds++;
 		this.closeWindow();
-		let released = false;
-		return () => {
-			if (released) return;
-			released = true;
-			this.holds--;
-			if (this.holds === 0) this.pump();
-		};
+		return this.holds.take(() => {
+			this.pump();
+			this.urgent.release(isBusy(this.current) && !isLocked(this.current));
+		});
 	}
 
 	/** Compaction starts: everything queues, nothing is delivered. */
@@ -386,12 +360,16 @@ export class EventLoop<C = undefined> {
 			return;
 		}
 		if (this.current === "draining" && this.queues.empty) this.signal("drained");
-		if (!this.disposed && !this.nextTick && (this.queues.hasWake || this.current === "draining")) {
-			this.nextTick = setImmediate(() => {
-				this.nextTick = undefined;
-				this.pump();
-			});
-		}
+		if (this.queues.hasWake || this.current === "draining") this.pumpSoon();
+	}
+
+	/** Pumps on the next turn of the event loop, once however often it is asked. */
+	private pumpSoon(): void {
+		if (this.disposed || this.nextTick) return;
+		this.nextTick = setImmediate(() => {
+			this.nextTick = undefined;
+			this.pump();
+		});
 	}
 
 	private failed(entries: Array<Logged<C>>, error: unknown): void {
@@ -406,24 +384,11 @@ export class EventLoop<C = undefined> {
 			if (retry) this.drain();
 			return;
 		}
-		if (retry && !this.disposed && !this.nextTick && this.queues.hasWake) {
-			this.nextTick = setImmediate(() => {
-				this.nextTick = undefined;
-				this.pump();
-			});
-		}
+		if (retry && this.queues.hasWake) this.pumpSoon();
 	}
 
 	/** The offset: just before the oldest event a queue still holds, else the newest the loop has seen. */
 	private commit(): void | Promise<void> {
-		const offset = this.queues.safeOffset(this.lastSeq);
-		if (offset > this.committed) {
-			const saving = this.options.store.commit(offset);
-			this.committed = offset;
-			return saving?.catch((error: unknown) => {
-				if (this.committed === offset) this.committed = 0;
-				throw error;
-			});
-		}
+		return this.cursor.commit(this.options.store, (newest) => this.queues.safeOffset(newest));
 	}
 }

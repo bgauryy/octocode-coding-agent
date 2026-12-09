@@ -379,3 +379,19 @@ export function inCompletionContext(editor: EditorModel, textBeforeCursor: strin
 function triggerAutocompleteInCompletionContext(editor: EditorModel): void {
 	if (inCompletionContext(editor, editor.textBeforeCursor())) editor.autocomplete.tryTriggerAutocomplete();
 }
+
+/** Puts a submitted draft back whole into an empty editor: its text, paste markers, cursor and undo history. */
+export function restoreDraft(model: EditorModel, draft: NonNullable<EditorModel["submitted"]>): void {
+	model.submitted = undefined;
+	model.autocomplete.cancelAutocomplete();
+	model.inlineSuggestion = undefined;
+	model.lastAction = null;
+	model.exitHistoryBrowsing();
+	model.state = draft.state;
+	model.pastes = draft.pastes;
+	model.pasteCounter = draft.pasteCounter;
+	model.undoStack = draft.undo;
+	model.setCursorCol(draft.state.cursorCol);
+	model.scrollOffset = 0;
+	model.notifyChange();
+}

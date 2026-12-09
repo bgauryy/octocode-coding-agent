@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ModelPriceSource } from "../../src/core/cache-stats.ts";
-import { deriveRequests, prepare, type Entry } from "../../src/octocode/profiler/index.ts";
+import { deriveRequests, type Entry } from "../../src/octocode/profiler/index.ts";
 
 const catalog = (minTokens?: number): ModelPriceSource => ({
 	getModel: () => ({

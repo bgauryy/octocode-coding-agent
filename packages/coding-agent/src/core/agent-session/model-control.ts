@@ -131,8 +131,10 @@ export class SessionModelControl {
 		previousModel: Model<any> | undefined,
 		source: "set" | "cycle" | "restore" | "fallback",
 		reason?: string,
+		/** Emit for an unchanged model too: its default was just saved. */
+		saved = false,
 	): Promise<void> {
-		if (modelsAreEqual(previousModel, nextModel)) return;
+		if (!saved && modelsAreEqual(previousModel, nextModel)) return;
 		await this.host.session.featureHost.emit({
 			type: "model_select",
 			model: nextModel,
@@ -171,14 +173,22 @@ export class SessionModelControl {
 		session.agent.state.model = selectedModel;
 		this.recordModel(model);
 		this.applyThinkingLevel(thinkingLevel, false);
-		await this._emitModelSelect(selectedModel, previousModel, source, reason);
-		if (options.persist)
-			await persistDefaultModel(
-				session.settingsManager,
-				model,
-				options.scope === "project" ? undefined : this._addPersistedDefaultToNonEmptyScope(model),
-				options.scope,
-			);
+		// The default is saved before `model_select`, so a listener that rereads settings sees the new default.
+		let saveError: Error | undefined;
+		if (options.persist) {
+			try {
+				await persistDefaultModel(
+					session.settingsManager,
+					model,
+					options.scope === "project" ? undefined : this._addPersistedDefaultToNonEmptyScope(model),
+					options.scope,
+				);
+			} catch (error) {
+				saveError = error instanceof Error ? error : new Error(String(error));
+			}
+		}
+		await this._emitModelSelect(selectedModel, previousModel, source, reason, options.persist === true);
+		if (saveError) throw saveError;
 		return selectedModel;
 	}
 
@@ -213,11 +223,10 @@ export class SessionModelControl {
 		if (scopedModels.length <= 1) return undefined;
 
 		const currentModel = session.model;
-		let currentIndex = scopedModels.findIndex((sm) => modelsAreEqual(sm.model, currentModel));
+		const currentIndex = scopedModels.findIndex((sm) => modelsAreEqual(sm.model, currentModel));
 
-		if (currentIndex === -1) currentIndex = 0;
 		const len = scopedModels.length;
-		const nextIndex = direction === "forward" ? (currentIndex + 1) % len : (currentIndex - 1 + len) % len;
+		const nextIndex = cycleIndex(currentIndex, len, direction);
 		const next = scopedModels[nextIndex];
 		const selectedModel = await this._switchTo(next.model, options, "cycle", next.thinkingLevel);
 		return {
@@ -236,11 +245,10 @@ export class SessionModelControl {
 		if (availableModels.length <= 1) return undefined;
 
 		const currentModel = session.model;
-		let currentIndex = availableModels.findIndex((m) => modelsAreEqual(m, currentModel));
+		const currentIndex = availableModels.findIndex((m) => modelsAreEqual(m, currentModel));
 
-		if (currentIndex === -1) currentIndex = 0;
 		const len = availableModels.length;
-		const nextIndex = direction === "forward" ? (currentIndex + 1) % len : (currentIndex - 1 + len) % len;
+		const nextIndex = cycleIndex(currentIndex, len, direction);
 		const selectedModel = await this._switchTo(availableModels[nextIndex], options, "cycle");
 		return {
 			model: selectedModel,
@@ -268,6 +276,10 @@ export class SessionModelControl {
 
 		if (persist) {
 			session.settingsManager.setDefaultThinkingLevel(level);
+			// A per-model override would win over the default just saved when the model is next selected: keep it aligned.
+			const model = session.model;
+			if (model && session.settingsManager.getModelThinkingLevel(model.provider, model.id) !== undefined)
+				session.settingsManager.setModelThinkingLevel(model.provider, model.id, level);
 		}
 
 		if (isChanging) {
@@ -336,4 +348,10 @@ export class SessionModelControl {
 
 		session.agent.state.model = this.withContextBudget(refreshedModel);
 	}
+}
+
+/** The next index when cycling; a current model outside the list enters at its first (forward) or last (backward) entry. */
+function cycleIndex(currentIndex: number, len: number, direction: "forward" | "backward"): number {
+	if (currentIndex === -1) return direction === "forward" ? 0 : len - 1;
+	return direction === "forward" ? (currentIndex + 1) % len : (currentIndex - 1 + len) % len;
 }

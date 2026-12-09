@@ -4,7 +4,7 @@
 //! A cancel stops the batch and every call not reached still gets an aborted result.
 
 use super::early::{EarlyEntry, EarlyPrep, EarlyRuns, early_outcome};
-use super::messages::{merged_phases, text_of, tool_result_message};
+use super::messages::{merged_phases, tool_result_message};
 use super::schedule::{Slot, ToolSchedule};
 use super::tool_call::{Abort, Outcome, Prepared, UpdateGate, end_event, execute, prepare};
 use super::{Ctx, Flow};
@@ -52,7 +52,6 @@ async fn end_events(ctx: &Ctx<'_>, outcome: &mut Outcome) -> Flow<()> {
         tool_call_id: outcome.call.id.clone(),
         tool_name: outcome.call.name.clone(),
         is_error: outcome.is_error,
-        content: text_of(&outcome.result),
         details: outcome.result.details.clone().filter(|d| !d.is_null()),
     });
     ctx.events.emit(end_event(outcome)).await
@@ -77,7 +76,8 @@ async fn record(ctx: &Ctx<'_>, outcome: &Outcome) -> Flow<Value> {
         .emit(json!({ "type": "message_start", "message": message }))
         .await?;
     ctx.events
-        .emit(json!({ "type": "message_end", "message": message }))
+        // The host kept the object `message_start` announced: it is the result.
+        .emit(json!({ "type": "message_end", "toolCallId": outcome.call.id }))
         .await?;
     Ok(message)
 }

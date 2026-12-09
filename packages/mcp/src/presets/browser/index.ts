@@ -3,7 +3,7 @@ import { defaultServerPreset } from "../default-config.ts";
 import { browserLaunch } from "./launch.ts";
 import { BROWSER_SERVER } from "@octocodeai/octocode-common/mcp-names";
 import { stopOwnedBrowsers } from "./owned.ts";
-import { browserGuard } from "./proxy.ts";
+import { createBrowserGuard } from "./proxy.ts";
 import { defineBrowserTool } from "./tools.ts";
 
 /**
@@ -18,11 +18,12 @@ import { defineBrowserTool } from "./tools.ts";
  * (`./owned.ts`).
  */
 export function browserPreset(env: NodeJS.ProcessEnv = process.env): McpServerPreset {
+	const guard = createBrowserGuard();
 	return {
 		...defaultServerPreset(BROWSER_SERVER, env),
-		defineTool: defineBrowserTool,
+		defineTool: (options) => defineBrowserTool(options, guard),
 		dispose: async (cwd) => {
-			await browserGuard().dispose();
+			await guard.dispose();
 			if (cwd) await stopOwnedBrowsers(cwd);
 		},
 		prepareLaunch(entry, cwd) {

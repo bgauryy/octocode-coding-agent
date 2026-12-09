@@ -2,7 +2,7 @@
  * A model response that fails or is aborted ends the turn before its tool calls run. Their rows say so: a failure reads
  * as not run (the message shows the provider error once), and an abort keeps its abort text.
  */
-export const TOOL_NOT_RUN = "Not run: the model response failed";
+const TOOL_NOT_RUN = "Not run: the model response failed";
 
 /** The result text for the tool rows of a response that stopped before its tools ran; undefined when it did not stop. */
 export function stoppedToolText(stopReason: string | undefined, retryAttempt: number): string | undefined {

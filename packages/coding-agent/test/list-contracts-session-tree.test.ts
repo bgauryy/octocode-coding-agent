@@ -2,8 +2,8 @@ import { setKeybindings, visibleWidth } from "@octocodeai/octocode-tui";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { KeybindingsManager } from "../src/core/keybindings.ts";
 import type { SessionInfo, SessionMessageEntry, SessionTreeNode } from "../src/core/session-manager.ts";
-import { SessionSelectorComponent } from "../src/modes/interactive/components/session-selector.ts";
-import { TreeSelectorComponent } from "../src/modes/interactive/components/tree-selector.ts";
+import { SessionSelectorComponent } from "../src/modes/rust-tui/host/components/session-selector.ts";
+import { TreeSelectorComponent } from "../src/modes/rust-tui/host/components/tree-selector.ts";
 import { initTheme } from "../src/theme/theme.ts";
 import { stripAnsi } from "../src/utils/ansi.ts";
 

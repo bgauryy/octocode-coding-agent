@@ -27,8 +27,8 @@
 //! - early-start.test.ts: aborts, discards once, and reports unconsumed early runs when call 0 halts
 
 use crate::host_turn_sim::{
-    Act, Script, Sim, chunk, event_payloads, later, model_reply, prepare_reply, tool_ok, tool_use,
-    user,
+    Act, Script, Sim, chunk, event_payloads, later, model_reply, prepare_reply, results_of_ids,
+    tool_ok, tool_use, user,
 };
 use octocode_core_contracts::host::{HostPort, ToolExecutionMode};
 use serde_json::{Value, json};
@@ -53,10 +53,10 @@ fn calls_then_done(calls: Vec<(&'static str, &'static str, Value)>) -> Script {
 }
 
 fn finish_results(sim: &Sim, nth: usize) -> Vec<Value> {
-    sim.tl.calls_of(HostPort::TurnFinish)[nth].payload["toolResults"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default()
+    results_of_ids(
+        &sim.tl,
+        &sim.tl.calls_of(HostPort::TurnFinish)[nth].payload["toolCallIds"],
+    )
 }
 
 fn result_text(result: &Value) -> String {

@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { Worker } from "node:worker_threads";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import {
 	activeDirWatchers,
 	closeDirWatchers,
@@ -19,13 +19,14 @@ const DELIVERY_MS = 20_000;
 
 let dir: string;
 const requests: Array<{ type: string; id?: number }> = [];
-let thread: Worker | undefined;
+let posts: MockInstance<Worker["postMessage"]> | undefined;
+/** The worker thread that received the latest request. */
+const thread = (): Worker | undefined => posts?.mock.contexts.at(-1) as Worker | undefined;
 beforeEach(() => {
 	dir = fs.mkdtempSync(path.join(os.tmpdir(), "dir-watch-"));
 	requests.length = 0;
 	const post = Worker.prototype.postMessage;
-	vi.spyOn(Worker.prototype, "postMessage").mockImplementation(function (this: Worker, ...args: [unknown]) {
-		thread = this;
+	posts = vi.spyOn(Worker.prototype, "postMessage").mockImplementation(function (this: Worker, ...args: [unknown]) {
 		requests.push(args[0] as { type: string; id?: number });
 		return post.apply(this, args as never);
 	});
@@ -36,7 +37,8 @@ afterEach(async () => {
 	closeDirWatchers();
 	await dirWatchersArmed();
 	fs.rmSync(dir, { recursive: true, force: true });
-});
+	// The worker answers after the closes it was sent, which take seconds when the FSEvents daemon is starved.
+}, DELIVERY_MS);
 
 const sent = (type: string) => requests.filter((request) => request.type === type).length;
 /** Native watcher handles this thread holds, as Node counts them: the watchers live on the worker's thread, not here. */
@@ -138,14 +140,14 @@ describe("watchDirectory", () => {
 		watchDirectory(dir, () => undefined, { onError: () => errors.push("a") });
 		watchDirectory(dir, () => undefined, { onError: () => errors.push("b") });
 		await dirWatchersArmed();
-		const dying = thread;
+		const dying = thread();
 		await dying?.terminate();
 		await vi.waitFor(() => expect(errors).toEqual(["a", "b"]));
 		expect(openDirWatchers()).toBe(0);
 		const again: string[] = [];
 		const stop = watchDirectory(dir, (_kind, name) => again.push(String(name)));
 		await dirWatchersArmed();
-		expect(thread).not.toBe(dying);
+		expect(thread()).not.toBe(dying);
 		expect(openDirWatchers()).toBe(1);
 		stop();
 	});
@@ -179,11 +181,9 @@ describe("watchDirectory", () => {
 			script,
 			`import { watchDirectory } from ${JSON.stringify(source)};\nconst stop = watchDirectory(${JSON.stringify(dir)}, () => {});\nsetTimeout(stop, 200);\n`,
 		);
-		const started = performance.now();
 		const run = spawnSync(process.execPath, [script], { timeout: 15_000 });
 		expect(run.signal).toBeNull();
 		expect(run.status).toBe(0);
-		expect(performance.now() - started).toBeLessThan(15_000);
 	}, 30_000);
 });
 

@@ -50,6 +50,6 @@ export function watchProviderToggles(state: SettingsState, onChange: () => void,
 			seen = revision;
 			if (adoptProviderToggles(state)) onChange();
 		},
-		{ intervalMs },
+		{ intervalMs, backstopMs: 2000 },
 	);
 }

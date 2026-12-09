@@ -1,7 +1,7 @@
 //! Regular mode's draw (`--inline`): the cells that are done go to the terminal's scrollback once, then the live area
 //! (the rest of the transcript, the editor, the footer) is drawn below them by `terminal::inline::InlineScreen`. A
-//! resize, a theme change or a session switch clears the screen and the scrollback and writes everything again, as the
-//! Node UI's regular mode does.
+//! resize, a theme change or a session switch clears the screen and the scrollback and writes everything again, as
+//! regular mode does.
 
 use std::time::Instant;
 

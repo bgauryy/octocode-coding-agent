@@ -4,7 +4,7 @@ import type { SessionUI } from "../../../core/features/index.ts";
 import { NO_DIAGNOSTICS } from "../process/conclusion.ts";
 import type { SubagentOutcome } from "../process/outcome.ts";
 import { requestUi } from "../run-host/relay-ui.ts";
-import { outsideRunEnv } from "../run-host/scoped-env.ts";
+import { outsideRunEnv } from "../run-host/outside-run.ts";
 import type { HeadlessPorts } from "../run-host/session.ts";
 import type { ChildCommands, ChildEvent, ChildEventSource } from "./ports.ts";
 import { ChildSupervisor, type SupervisedRun } from "./supervisor.ts";

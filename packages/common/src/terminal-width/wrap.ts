@@ -197,10 +197,11 @@ function breakLongWord(word: string, width: number, tracker: AnsiCodeTracker): s
 		if (!word) return [active];
 		const lineEndReset = tracker.getLineEndReset();
 		const lines: string[] = [];
-		for (let i = 0; i < word.length; i += width) {
+		const step = Math.max(1, width);
+		for (let i = 0; i < word.length; i += step) {
 			const prefix = i === 0 ? active : WRAP_JOIN_MARK + active;
-			const suffix = i + width < word.length ? lineEndReset : "";
-			lines.push(prefix + word.slice(i, i + width) + suffix);
+			const suffix = i + step < word.length ? lineEndReset : "";
+			lines.push(prefix + word.slice(i, i + step) + suffix);
 		}
 		return lines;
 	}
@@ -235,8 +236,8 @@ function breakLongWord(word: string, width: number, tracker: AnsiCodeTracker): s
 		if (isPrintableAscii(textPortion)) {
 			let pos = 0;
 			while (pos < textPortion.length) {
-				if (currentWidth >= width) flushRow();
-				const take = Math.min(width - currentWidth, textPortion.length - pos);
+				if (currentWidth > 0 && currentWidth >= width) flushRow();
+				const take = Math.max(1, Math.min(width - currentWidth, textPortion.length - pos));
 				currentLine += textPortion.slice(pos, pos + take);
 				currentWidth += take;
 				pos += take;

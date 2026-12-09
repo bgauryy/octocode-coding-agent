@@ -5,15 +5,19 @@ import { onEvery } from "../shared/clock.ts";
 import { USER_SENDER } from "../shared/messages.ts";
 import { newMember } from "./identity.ts";
 import { parentProofValid, userProofValid } from "./proof.ts";
-import { messageText, resolveTarget, sessionTree } from "./routing.ts";
+import { messageText, sessionTree } from "./routing.ts";
 import { spillIntact } from "./spill.ts";
 import { AGENT_ROLE_ENV, PARENT_ID_ENV } from "./store/env.ts";
 import { sendMessage, type SendHost } from "./session/send.ts";
 import { HEARTBEAT_MS } from "./session/activity.ts";
+import type { Message } from "./model.ts";
 import type { TeamStore } from "./store.ts";
 import { Place } from "./store/place.ts";
 import { busy, patiently } from "./store/patient.ts";
 import { recordProblem } from "../../core/diagnostics-log.ts";
+
+/** Most pages of waiting mail one `inbox` call reads to find messages it has not handed out. */
+const MAX_PAGES = 20;
 
 export interface RunnerMemberInput {
 	id: string;
@@ -144,7 +148,7 @@ export class RunnerMember {
 			this.ready(signal);
 		}
 		for (const id of ack) this.fetched.delete(id);
-		const batch = this.db.pending(this.member.id);
+		const batch = this.waiting();
 		for (const message of batch) this.fetched.add(message.id);
 		return batch.map((message) => ({
 			id: message.id,
@@ -158,6 +162,22 @@ export class RunnerMember {
 		}));
 	}
 
+	/**
+	 * The waiting messages: every one stays until acknowledged, so a first page the runner has not acknowledged comes again.
+	 * Pages continue past it until one holds mail not yet handed out, so it cannot hide the mail behind it.
+	 */
+	private waiting(): Message[] {
+		const batch: Message[] = [];
+		for (let after = 0, pages = 0; pages < MAX_PAGES; pages++) {
+			const page = this.db.pending(this.member.id, after);
+			if (page.length === 0) break;
+			after = page[page.length - 1].id;
+			batch.push(...page);
+			if (page.some((message) => !this.fetched.has(message.id))) break;
+		}
+		return batch;
+	}
+
 	async send(
 		to: string | undefined,
 		text: string,
@@ -167,8 +187,6 @@ export class RunnerMember {
 		this.ready(signal);
 		const target = to ?? (options.replyTo === undefined ? undefined : this.db.replyTarget(options.replyTo)?.from);
 		if (target === undefined) return { error: "Name a teammate or a received message to answer." };
-		const route = resolveTarget(this.db.list(), this.member.id, target, this.parent.id, this.member.id);
-		if (typeof route === "string") return { error: route };
 		const joined = signal && this.signal ? AbortSignal.any([signal, this.signal]) : (signal ?? this.signal);
 		return sendMessage(this.sender, to, text, { ...options, signal: joined });
 	}
@@ -179,10 +197,13 @@ export class RunnerMember {
 		this.closed = true;
 		this.stopHeartbeat?.();
 		this.stopHeartbeat = undefined;
+		// What `inbox` handed out was read by the runner: it is not left behind as unread mail.
+		const read = [...this.fetched];
 		this.fetched.clear();
 		this.unvouch();
 		// The store removes only the row still naming this process identity.
 		return patiently(this.db, () => {
+			if (read.length > 0) this.db.ack(this.member.id, read);
 			this.db.remove(this.member.id, Date.now(), this.member);
 		});
 	}

@@ -30,6 +30,8 @@ export const GLOBAL_ONLY_SETTINGS: readonly string[] = [
 	"modelCatalogUpdates",
 	"httpProxy",
 	"hiddenModels",
+	"disabledProviders",
+	"providerSources",
 ];
 
 /**

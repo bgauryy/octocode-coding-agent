@@ -25,7 +25,16 @@ type Disposable = Component & { dispose?(): void };
 type TerminalInputHandler = Parameters<SessionUI["onTerminalInput"]>[0];
 type ExtensionClientFrame = Extract<
 	TerminalClientFrame,
-	{ type: "panel.key" | "panel.size" | "terminal.size" | "input.key" | "editor.change" | "editor.complete" }
+	{
+		type:
+			| "panel.key"
+			| "panel.size"
+			| "terminal.size"
+			| "widget.click"
+			| "input.key"
+			| "editor.change"
+			| "editor.complete";
+	}
 >;
 
 export interface ExtensionPorts {
@@ -34,6 +43,8 @@ export interface ExtensionPorts {
 	keybindings(): KeybindingsManager;
 	/** The client's terminal size, as it reports it on start and on every resize. */
 	resized?(columns: number, rows: number): void;
+	/** A left click on a line of component widget `key`. */
+	widgetClicked?(key: string, line: number): void;
 }
 
 interface OpenPanel {
@@ -106,6 +117,7 @@ export function createExtensionUi(ports: ExtensionPorts): ExtensionUi {
 	let provider: AutocompleteProvider | undefined;
 	let completing: AbortController | undefined;
 	let watched = { change: false, complete: false };
+	let hasSuggestion = false;
 
 	const announceEditor = () => {
 		const next = { change: changeHandlers.size > 0, complete: provider !== undefined };
@@ -197,6 +209,9 @@ export function createExtensionUi(ports: ExtensionPorts): ExtensionUi {
 			};
 		},
 		setEditorSuggestion(text) {
+			const next = Boolean(text);
+			if (!next && !hasSuggestion) return;
+			hasSuggestion = next;
 			ports.send({ type: "editor.suggestion", ...(text ? { text } : {}) });
 		},
 	};
@@ -255,6 +270,9 @@ export function createExtensionUi(ports: ExtensionPorts): ExtensionUi {
 				case "terminal.size":
 					ports.resized?.(frame.columns, frame.rows);
 					return;
+				case "widget.click":
+					ports.widgetClicked?.(frame.key, frame.line);
+					return;
 				case "input.key":
 					// The client has already acted on the key: a listener hears it and cannot consume it.
 					for (const handler of inputHandlers) handler(frame.data);
@@ -267,7 +285,20 @@ export function createExtensionUi(ports: ExtensionPorts): ExtensionUi {
 			}
 		},
 		reset() {
+			completing?.abort();
+			completing = undefined;
 			for (const panel of panels.values()) panel.close();
+			if (inputHandlers.size > 0) {
+				inputHandlers.clear();
+				ports.send({ type: "input.watch", on: false });
+			}
+			changeHandlers.clear();
+			provider = undefined;
+			announceEditor();
+			if (hasSuggestion) {
+				hasSuggestion = false;
+				ports.send({ type: "editor.suggestion" });
+			}
 		},
 	};
 }

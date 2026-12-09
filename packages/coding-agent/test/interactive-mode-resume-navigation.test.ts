@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { handleResumeSession } from "../src/modes/interactive/interactive-mode/session-navigation.ts";
+import { handleResumeSession } from "../src/modes/rust-tui/host/session-navigation.ts";
 import { createFakeHost } from "./interactive-mode-host.ts";
 import type * as Liveness from "../src/octocode/shared/session-liveness.ts";
 

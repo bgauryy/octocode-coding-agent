@@ -2,7 +2,7 @@ import { setKeybindings } from "@octocodeai/octocode-tui";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { KeybindingsManager } from "../src/core/keybindings.ts";
 import type { SessionInfo } from "../src/core/session-manager.ts";
-import { SessionSelectorComponent } from "../src/modes/interactive/components/session-selector.ts";
+import { SessionSelectorComponent } from "../src/modes/rust-tui/host/components/session-selector.ts";
 import { initTheme } from "../src/theme/theme.ts";
 
 async function flushPromises(): Promise<void> {

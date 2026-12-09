@@ -94,7 +94,7 @@ impl Output {
     /// A queue writing to `sink` on its own thread; `recover` hears when the queue drained after dropped frames.
     pub fn start(
         mut sink: impl Write + Send + 'static,
-        recover: mpsc::UnboundedSender<()>,
+        recover: mpsc::Sender<()>,
     ) -> io::Result<Self> {
         let (tx, rx) = std_mpsc::channel::<Message>();
         let shared = Arc::new(Shared::default());
@@ -113,7 +113,7 @@ impl Output {
                         .fetch_sub(bytes.len(), Ordering::AcqRel)
                         .saturating_sub(bytes.len());
                     if left == 0 && thread_shared.dropped.swap(false, Ordering::AcqRel) {
-                        let _ = recover.send(());
+                        let _ = recover.try_send(());
                     }
                 };
                 while let Ok(message) = rx.recv() {
@@ -134,7 +134,7 @@ impl Output {
     }
 
     /// Starts the process's queue on stdout (once); later calls return the first queue.
-    pub fn install(recover: mpsc::UnboundedSender<()>) -> io::Result<&'static Self> {
+    pub fn install(recover: mpsc::Sender<()>) -> io::Result<&'static Self> {
         if let Some(queue) = QUEUE.get() {
             return Ok(queue);
         }
@@ -321,7 +321,7 @@ mod tests {
     #[test]
     fn frames_past_the_cap_are_dropped_and_a_drain_asks_for_a_repaint() {
         let gate = Gate::default();
-        let (recover_tx, mut recover) = mpsc::unbounded_channel();
+        let (recover_tx, mut recover) = mpsc::channel(1);
         let output =
             Output::start(gate.clone(), recover_tx).unwrap_or_else(|error| panic!("{error}"));
         output.set_cap(Some(100));
@@ -352,7 +352,7 @@ mod tests {
     #[test]
     fn a_stalled_terminal_holds_one_of_each_decoration_and_every_essential_byte() {
         let gate = Gate::default();
-        let (recover_tx, _recover) = mpsc::unbounded_channel();
+        let (recover_tx, _recover) = mpsc::channel(1);
         let output =
             Output::start(gate.clone(), recover_tx).unwrap_or_else(|error| panic!("{error}"));
         // The terminal stopped reading with the first write in flight.
@@ -413,7 +413,7 @@ mod tests {
             open: Arc::new(Mutex::new(true)),
             ..Gate::default()
         };
-        let (recover_tx, _recover) = mpsc::unbounded_channel();
+        let (recover_tx, _recover) = mpsc::channel(1);
         let output =
             Output::start(gate.clone(), recover_tx).unwrap_or_else(|error| panic!("{error}"));
         output.write(b"a".to_vec(), Kind::Essential);
@@ -435,7 +435,7 @@ mod tests {
             open: Arc::new(Mutex::new(true)),
             ..Gate::default()
         };
-        let (recover_tx, _recover) = mpsc::unbounded_channel();
+        let (recover_tx, _recover) = mpsc::channel(1);
         let output = Output::start(gate, recover_tx).unwrap_or_else(|error| panic!("{error}"));
         output.set_cap(Some(10));
         assert!(output.write(vec![b'x'; 50], Kind::Frame));

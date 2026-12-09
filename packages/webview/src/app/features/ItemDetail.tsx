@@ -262,7 +262,7 @@ export function ItemDetail({
 	);
 }
 
-/** Canonical comments can exist without legacy notes in imported snapshots; show both without mirrored duplicates. */
+/** A snapshot can carry comments and the notes that mirror them; show both without duplicates. */
 function historyNotes(item: SnapshotItem): Note[] {
 	if (!item.comments?.length) return item.notes;
 	const key = (note: { at: number; author: string; text: string }) => JSON.stringify([note.at, note.author, note.text]);
@@ -321,7 +321,7 @@ function Results({ item: it }: { item: SnapshotItem }) {
 	if (!it.completions?.length)
 		return it.state === "done" ? (
 			<Section title="Results">
-				<p className="muted">Legacy result: completion was not recorded.</p>
+				<p className="muted">No completion was recorded.</p>
 			</Section>
 		) : null;
 	return (

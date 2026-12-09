@@ -29,7 +29,7 @@ import {
 	toolList,
 	withCoreTools,
 } from "./profile-tools.ts";
-import { agentMcpAssignment, type McpDeferRole } from "../../../../mcp/src/api.ts";
+import type { McpDeferRole } from "../../../../mcp/src/api.ts";
 import { BROWSER_SERVER, mcpNamespace } from "@octocodeai/octocode-common/mcp-names";
 import { GENERAL_PROFILE } from "../shared/general-profile.ts";
 
@@ -151,10 +151,10 @@ export function loadProfiles(
 /** The name a profile file answers to when its front matter names none: the file name without `.md`. */
 export const profileFileName = (file: string): string => path.basename(file, ".md");
 
-/** A bundled agent's document fields; an MCP config that still carries an `agents` map (the legacy form, read only) answers when the entry assigns no MCP. */
+/** A bundled agent's document fields: front-matter overrides and its MCP assignment. */
 function documentFields(name: string, document: HarnessDocument): EntryFields {
 	const entry = Object.hasOwn(document.agents, name) ? entryFields(name, document.agents[name]) : undefined;
-	const assigned = entry?.assigned ?? agentMcpAssignment(name);
+	const assigned = entry?.assigned;
 	return { frontmatter: entry?.frontmatter ?? {}, ...(assigned ? { assigned } : {}) };
 }
 
@@ -204,8 +204,7 @@ export function parseProfile(
 	const linger = frontmatter.linger;
 	if (linger !== undefined && (typeof linger !== "number" || !Number.isInteger(linger) || linger < 0))
 		throw new Error(`linger must be a non-negative integer of seconds, not ${JSON.stringify(linger)}`);
-	const visibleBrowser = flag("visibleBrowser");
-	const headless = flag("headless") ?? (visibleBrowser === undefined ? undefined : !visibleBrowser);
+	const headless = flag("headless");
 	return {
 		name,
 		description: field("description") ?? "",

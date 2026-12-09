@@ -18,7 +18,7 @@ import { type ModelCommandSession, selectModel, selectThinking } from "./model-c
 /** Resolve attachment references before accepting a command, while the current session still owns them. */
 export function commandImages(
 	command: ApplicationCommand,
-	assets: ApplicationAssets,
+	assets: Pick<ApplicationAssets, "get">,
 	session: Pick<ApplicationSession, "model">,
 ): ImageContent[] | undefined {
 	if (command.action !== "prompt" && command.action !== "steer" && command.action !== "followUp") return undefined;
@@ -51,9 +51,9 @@ export function invokeCommand(
 ): unknown {
 	switch (command.action) {
 		case "setModel":
-			return selectModel(session, command.provider, command.modelId);
+			return selectModel(session, command.provider, command.modelId, command);
 		case "setThinking":
-			return selectThinking(session, command.level);
+			return selectThinking(session, command.level, command);
 		case "abort": {
 			// A Stop withdraws the queued input (`AgentSession.abort`): the receipt gives it back to the client that sent it.
 			const { steering, followUp } = session.clearQueue();

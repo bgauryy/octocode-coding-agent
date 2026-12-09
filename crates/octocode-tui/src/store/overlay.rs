@@ -90,6 +90,8 @@ pub struct PickerData {
 pub enum OverlayAction {
     Open(OverlayKind),
     Close(u64),
+    /// Closes the topmost entry, for a layer that does not know its own id.
+    CloseTop,
     /// Answer a `ui.request` dialog and close it.
     AnswerUi {
         request_id: String,
@@ -160,6 +162,11 @@ impl OverlaySlice {
             self.stack.push(entry);
             return id;
         }
+        if matches!(kind, OverlayKind::Commands { .. }) {
+            // One command list at a time: a new query replaces the old list rather than stacking under it.
+            self.stack
+                .retain(|entry| !matches!(entry.kind, OverlayKind::Commands { .. }));
+        }
         self.next_id += 1;
         self.stack.push(OverlayEntry {
             id: self.next_id,
@@ -174,6 +181,9 @@ impl OverlaySlice {
         if let OverlayKind::UiDialog { request_id } = &entry.kind {
             self.ui_requests
                 .retain(|request| request.id() != request_id);
+            if self.external_target.as_deref() == Some(request_id.as_str()) {
+                self.external_target = None;
+            }
         }
         if entry.kind == OverlayKind::ModelPicker {
             self.data.model_query = None;
@@ -214,6 +224,7 @@ impl OverlaySlice {
         self.stack
             .retain(|entry| !matches!(entry.kind, OverlayKind::UiDialog { .. }));
         self.ui_requests.clear();
+        self.external_target = None;
     }
 
     /// `ui.dismiss`: the host closed the dialog.
@@ -255,6 +266,10 @@ pub fn reduce(store: &mut Store, action: OverlayAction) -> Vec<Effect> {
             store.overlay.push(kind.clone());
             open_effects(store, &kind)
         }
+        OverlayAction::CloseTop => match store.overlay.stack.last().map(|entry| entry.id) {
+            Some(id) => reduce(store, OverlayAction::Close(id)),
+            None => Vec::new(),
+        },
         OverlayAction::Close(id) => {
             // Closing a host dialog without an answer cancels it, so the host never waits forever.
             let kind = store
@@ -353,6 +368,22 @@ mod tests {
             store,
             Action::Host(decode_host_line(&line).expect("decodes")),
         );
+    }
+
+    #[test]
+    fn a_second_commands_list_replaces_the_first() {
+        let mut slice = OverlaySlice::default();
+        slice.push(OverlayKind::Commands { query: None });
+        let id = slice.push(OverlayKind::Commands {
+            query: Some("mod".into()),
+        });
+        assert_eq!(slice.stack().len(), 1);
+        assert_eq!(slice.stack()[0].id, id);
+        let same = slice.push(OverlayKind::Commands {
+            query: Some("mod".into()),
+        });
+        assert_eq!(same, id);
+        assert_eq!(slice.stack().len(), 1);
     }
 
     #[test]
@@ -456,6 +487,32 @@ mod tests {
             store.overlay.external.as_ref().map(|edit| edit.seq),
             Some(1)
         );
+    }
+
+    #[test]
+    fn closing_a_dialog_forgets_the_editor_it_waited_for() {
+        let mut store = Store::new();
+        store.overlay.push_ui_request(
+            serde_json::from_value(
+                serde_json::json!({"id": "e", "method": "editor", "title": "t"}),
+            )
+            .expect("an editor request"),
+        );
+        reduce(
+            &mut store,
+            Action::Overlay(OverlayAction::EditExternally {
+                request_id: "e".to_string(),
+                text: "seed".to_string(),
+            }),
+        );
+        store.overlay.dismiss_ui("e");
+        store.editor.set_text("prompt");
+        reduce(
+            &mut store,
+            Action::ExternalEditorDone(Ok("late".to_string())),
+        );
+        assert_eq!(store.editor.text(), "late", "the result is the prompt's");
+        assert!(store.overlay.external.is_none());
     }
 
     #[test]

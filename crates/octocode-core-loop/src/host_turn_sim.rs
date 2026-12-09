@@ -180,7 +180,11 @@ fn label_of(call: &HostCall) -> String {
             let kind = event["type"].as_str().unwrap_or("?");
             let suffix = match kind {
                 "message_start" | "message_end" => {
-                    format!(":{}", event["message"]["role"].as_str().unwrap_or("?"))
+                    // A tool result's `message_end` names its call: the host holds the message.
+                    let role = event["message"]["role"]
+                        .as_str()
+                        .or_else(|| event["toolCallId"].as_str().map(|_| "toolResult"));
+                    format!(":{}", role.unwrap_or("?"))
                 }
                 "tool_execution_start"
                 | "tool_execution_end"
@@ -407,6 +411,37 @@ pub(crate) fn event_payloads(tl: &Timeline, kind: &str) -> Vec<Value> {
         .into_iter()
         .map(|call| call.payload["event"].clone())
         .filter(|event| event["type"] == kind)
+        .collect()
+}
+
+/// The tool result messages the runtime announced, in order, for the calls a `turn.finish` or `turn_end` names.
+pub(crate) fn results_of_ids(tl: &Timeline, ids: &Value) -> Vec<Value> {
+    let started = event_payloads(tl, "message_start");
+    ids.as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|id| {
+            started
+                .iter()
+                .find(|event| event["message"]["toolCallId"] == *id)
+                .map(|event| event["message"].clone())
+        })
+        .collect()
+}
+
+/// The messages the run recorded, in order: what each `message_end` announced (a tool result by its start).
+pub(crate) fn recorded_messages(tl: &Timeline) -> Vec<Value> {
+    let started = event_payloads(tl, "message_start");
+    event_payloads(tl, "message_end")
+        .iter()
+        .filter_map(|event| match event["toolCallId"].as_str() {
+            Some(id) => started
+                .iter()
+                .find(|start| start["message"]["toolCallId"] == id)
+                .map(|start| start["message"].clone()),
+            None => Some(event["message"].clone()),
+        })
         .collect()
 }
 

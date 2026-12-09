@@ -1,6 +1,6 @@
 /**
  * Where the Rust terminal client is and whether it can run here. `run-session.ts` asks before it
- * chooses a UI, so a machine without the client starts the Node UI with one warning instead of failing.
+ * starts the client, so a machine without it exits with a message naming `yarn build:rust` and print mode.
  */
 
 import { existsSync } from "node:fs";

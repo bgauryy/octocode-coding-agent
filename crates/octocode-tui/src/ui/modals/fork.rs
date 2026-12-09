@@ -3,8 +3,7 @@
 //! first; typing filters and keeps the highlighted message while it still matches; Enter sends RPC
 //! `fork{entryId}`.
 //!
-//! Source: `modes/interactive/components/user-message-selector.ts`,
-//! `interactive-mode/session-navigation.ts:75-110`. The host puts the chosen text in the editor draft.
+//! The host puts the chosen text in the editor draft.
 
 use ratatui::text::{Line, Span};
 

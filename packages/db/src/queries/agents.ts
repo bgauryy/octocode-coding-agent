@@ -2,7 +2,7 @@ import * as events from "./agent-events.ts";
 import type { DatabaseSync } from "node:sqlite";
 import type { Member } from "@octocodeai/octocode-contracts/team";
 import { num, type Row } from "../rows.ts";
-import { threadBusyMs } from "../sqlite.ts";
+import { setBusyTimeout as setConnectionBusyTimeout, threadBusyMs } from "../sqlite.ts";
 import * as runs from "./agent-runs.ts";
 
 /** The process a member row names: the pid and, where known, its start time, so a reused pid is not taken for it. */
@@ -296,7 +296,7 @@ export function touchSeenSince(db: DatabaseSync, team: string, floor: number, no
 
 /** How long this connection waits for a lock held by another process before it fails with "database is locked" (capped on the main thread, `threadBusyMs`). */
 export function setBusyTimeout(db: DatabaseSync, ms: number): void {
-	db.exec(`PRAGMA busy_timeout=${threadBusyMs(ms)}`);
+	setConnectionBusyTimeout(db, threadBusyMs(ms));
 }
 
 /** Live presence of this checkout only. */

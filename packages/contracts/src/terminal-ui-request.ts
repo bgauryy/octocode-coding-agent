@@ -154,6 +154,11 @@ export const TerminalUiRequestSchema = Type.Union([
 	uiRequest("set_editor_text", { text: Type.String(), prepend: Type.Optional(Type.Literal(true)) }),
 	/** Opens one of the client's own views, as a submit's `open` outcome does (`/model` search seeded by `query`). */
 	uiRequest("open_view", { view: StringEnum(TERMINAL_OPEN_VIEWS), query: Type.Optional(Type.String()) }),
+	/**
+	 * Runs a terminal program (a terminal editor) in the foreground: the client hands the terminal back, runs it with
+	 * `args`, waits for it to exit and restores its screen. Fire-and-forget; a program that cannot start shows a notice.
+	 */
+	uiRequest("run_foreground", { command: Type.String({ minLength: 1 }), args: Type.Array(Type.String()) }),
 	/** Absent `message` restores the default working text. */
 	uiRequest("setWorkingMessage", { message: Type.Optional(Type.String()) }),
 	/** No fields restores the default spinner; `frames: []` hides the indicator. */
@@ -176,6 +181,21 @@ export const TerminalUiRequestSchema = Type.Union([
 			{ minItems: 3, maxItems: 5 },
 		),
 		armDelayMs: u64(),
+	}),
+	/**
+	 * A list whose cursor previews each row as a theme: a move sends `theme.set{name: value, preview: true}`, Enter
+	 * answers the row's `value`, Esc cancels (the host then drops the preview). First-time setup asks it before a session.
+	 */
+	uiRequest("themeSelect", {
+		title: Type.String(),
+		body: Type.Optional(Type.Array(Type.String())),
+		rows: Type.Array(
+			Type.Object(
+				{ label: Type.String(), note: Type.Optional(Type.String()), value: Type.String({ minLength: 1 }) },
+				closed,
+			),
+			{ minItems: 1 },
+		),
 	}),
 	/** The session picker; its rows come through `sessions.list{picker}`. */
 	uiRequest("pickSession", {
@@ -232,6 +252,7 @@ export const TERMINAL_DIALOG_METHODS = [
 	"editor",
 	"ask",
 	"trust",
+	"themeSelect",
 	"pickSession",
 	"page",
 ] as const satisfies readonly TerminalUiRequest["method"][];

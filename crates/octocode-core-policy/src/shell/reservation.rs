@@ -117,10 +117,18 @@ pub(crate) fn without_heredoc_bodies(command: &str) -> String {
 /// parse could not read the line (and it is no plain reader), also each word that could be a path.
 pub(crate) fn reservation_targets(command: &str) -> Vec<String> {
     let found = shell_mutation(command, 0);
-    if !found.unparsed || plain_reader(command) {
+    if !found.unparsed {
         return found.writes;
     }
-    let mut targets = found.writes;
+    unparsed_targets(command, found.writes)
+}
+
+/// The targets of a line the parse could not read: none for a plain reader, else `writes` and every path-like word.
+fn unparsed_targets(command: &str, writes: Vec<String>) -> Vec<String> {
+    if plain_reader(command) {
+        return writes;
+    }
+    let mut targets = writes;
     let stripped = without_heredoc_bodies(command);
     let Some(split) = SPLIT.as_ref() else {
         return targets;
@@ -164,6 +172,93 @@ mod tests {
         assert!(kept.contains("$(rm b)"));
         assert!(!kept.contains(" y"));
         assert_eq!(without_heredoc_bodies("echo 'open"), "echo 'open");
+    }
+
+    /// The cases of `reservation-unparsed-reads.test.ts`, on the path a line takes when its parse failed.
+    #[test]
+    fn unparsed_fallback_keeps_plain_reads_and_reserves_the_rest() {
+        for command in [
+            "ls a.ts",
+            "ls -la src/a.ts",
+            "stat a.ts",
+            "rg x a.ts",
+            "rg 'two words' src/a.ts",
+            "grep -n \"x\" a.ts",
+            "cat a.ts",
+            "head -n 5 a.ts",
+            "wc -l a.ts",
+            "sed -n '1,5p' a.ts",
+            "sed -n 3p a.ts",
+            "sed -n '10,$p' a.ts",
+            "git diff a.ts",
+            "git log -n 3 a.ts",
+        ] {
+            assert!(plain_reader(command), "{command}");
+            assert!(
+                unparsed_targets(command, Vec::new()).is_empty(),
+                "{command}"
+            );
+        }
+        for command in [
+            "echo x > a.ts",
+            "echo x >> a.ts",
+            "cat b > a.ts",
+            "cat a.ts > b",
+            "tee a.ts",
+            "rm a.ts",
+            "cp b a.ts",
+            "mv b a.ts",
+            "touch a.ts",
+            "sed -i s/a/b/ a.ts",
+            "sed -i.bak s/a/b/ a.ts",
+            "sed -n '1,5p' -i a.ts",
+            "sed -n '1,5w a.ts' b",
+            "sed -n '1,5p;w a.ts' b",
+            "sed -n -f a.ts b",
+            "sed s/a/b/ a.ts",
+            "sort -o a.ts b",
+            "sort --output=a.ts b",
+            "sort --out a.ts b",
+            "uniq b a.ts",
+            "find . -name a.ts -delete",
+            "find . -fprint a.ts",
+            "rg --pre a.ts x b",
+            "tree -o a.ts",
+            "git diff --output=a.ts",
+            "git checkout a.ts",
+            "git -c core.pager=x log a.ts",
+            "ls a.ts; rm a.ts",
+            "ls a.ts && rm a.ts",
+            "ls a.ts | tee a.ts",
+            "ls a.ts\nrm a.ts",
+            "ls $(rm a.ts)",
+            "ls `rm a.ts`",
+            "FOO=1 ls a.ts",
+            "xargs rm a.ts",
+            "sudo rm a.ts",
+            "sh -c 'rm a.ts'",
+            "./ls a.ts",
+            "ls a.ts &",
+        ] {
+            assert!(!plain_reader(command), "{command}");
+            assert!(
+                unparsed_targets(command, Vec::new())
+                    .iter()
+                    .any(|t| t == "a.ts"),
+                "{command}"
+            );
+        }
+        for command in [
+            "ls $F",
+            "cat \"$F\"",
+            "ls *.ts",
+            "ls a\\ b",
+            "cat !x",
+            "echo \"a!b\"",
+            "ls ~/a #x",
+        ] {
+            assert!(!plain_reader(command), "{command}");
+        }
     }
 
     #[test]

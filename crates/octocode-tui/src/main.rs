@@ -1,4 +1,4 @@
-//! `octocode-tui`: the Rust terminal UI for Octocode (the default; `OCTOCODE_TUI=node` selects the Node UI). The TypeScript host owns all
+//! `octocode-tui`: the Rust terminal UI for Octocode (the only terminal UI). The TypeScript host owns all
 //! behaviour; this binary renders and sends intents over NDJSON (`crates/octocode-tui/WIRE.md`).
 //!
 //! Usage: `octocode-tui --ipc-fd 3 [--images]` (from the bridge), or `--demo [--theme <file>]`.
@@ -26,10 +26,10 @@ mod text;
 mod theme;
 mod ui;
 
-#[tokio::main]
+#[tokio::main(flavor = "current_thread")]
 async fn main() -> anyhow::Result<()> {
     let args = app::Args::parse(std::env::args().skip(1));
-    // 128 plus the signal after SIGTERM, SIGHUP or SIGINT; 1 when the terminal went away.
+    // 128 plus the signal after SIGTERM, SIGHUP or SIGINT; 129 when the terminal went away.
     let code = app::run(args).await?;
     if code != 0 {
         std::process::exit(code);

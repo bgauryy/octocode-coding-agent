@@ -37,15 +37,19 @@ function loadSettingsFromStorage(storage: SettingsStorage, scope: SettingsScope,
 }
 
 /**
- * Rewrites the scope's file with its earlier keys converted, under the writer lock and from the file's current content,
+ * Rewrites the scope's file with its earlier keys converted (the original is saved as `<file>.bak` first), under the writer lock and from the file's current content,
  * so a concurrent change is kept; nothing is written when another process converted it first.
  */
 function rewriteMigrated(storage: SettingsStorage, scope: SettingsScope): void {
-	storage.withLock(scope, (current) => {
-		if (current === undefined) return undefined;
-		const settings = settingsObject(JSON.parse(stripBom(current)));
-		return migrateSettings(settings, scope) ? JSON.stringify(settings, null, 2) : undefined;
-	});
+	storage.withLock(
+		scope,
+		(current) => {
+			if (current === undefined) return undefined;
+			const settings = settingsObject(JSON.parse(stripBom(current)));
+			return migrateSettings(settings, scope) ? JSON.stringify(settings, null, 2) : undefined;
+		},
+		{ backupOriginal: true },
+	);
 }
 
 export function tryLoadSettingsFromStorage(

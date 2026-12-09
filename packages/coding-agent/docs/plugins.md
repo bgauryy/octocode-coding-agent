@@ -59,7 +59,7 @@ For a marketplace plugin use `octocode plugin install` ([Marketplaces](#marketpl
 
 Set `"enabled": false` and reload to remove a plugin's skills, commands, agents, hooks and MCP servers; its data directory is kept. `--no-skills` also disables plugin skills.
 
-Readers check real-path containment, including symlinks. Skill discovery rejects directory cycles and links that escape the declared skill tree, including hidden and ignored descendants (stricter than ordinary skill scanning). Claude skills add to the default directory, explicit commands replace theirs, Claude hooks merge with the default file; a nonempty explicit Codex hook declaration replaces the default, an empty array falls back to `hooks/hooks.json`. Root `plugin.json`: inline `extensions.com.openai` replaces the Codex overlay, otherwise the overlay supplies OpenAI settings. Legacy Codex manifests with a blank name use the directory name; whitespace, separators and control characters in a name stay invalid.
+Readers check real-path containment, including symlinks. Skill discovery rejects directory cycles and links that escape the declared skill tree, including hidden and ignored descendants (stricter than ordinary skill scanning). Claude skills add to the default directory, explicit commands replace theirs, Claude hooks merge with the default file; a nonempty explicit Codex hook declaration replaces the default, an empty array falls back to `hooks/hooks.json`. Root `plugin.json`: inline `extensions.com.openai` replaces the Codex overlay, otherwise the overlay supplies OpenAI settings. Codex manifests with a blank name use the directory name; whitespace, separators and control characters in a name stay invalid.
 
 ### Components
 

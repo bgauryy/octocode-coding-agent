@@ -22,6 +22,8 @@ arboard = "3"
 # read and decoded by the client itself (`terminal/input.rs`), not by crossterm's event reader.
 crossterm = { version = "0.29.0", features = ["bracketed-paste"] }
 ignore = "0.4"
+# Display text bounds shared with the application projection (`text`).
+octocode-core-app = { path = "../octocode-core-app" }
 # Image blocks: formats match APPLICATION_IMAGE_MIME_TYPES.
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 nucleo-matcher = "0.3"
@@ -40,7 +42,7 @@ syntect = { version = "5.3", default-features = false, features = [
 	"default-themes",
 	"regex-fancy",
 ] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util", "signal"] }
+tokio = { version = "1", features = ["rt", "macros", "sync", "time", "net", "io-util", "signal"] }
 unicode-segmentation = "1.13"
 unicode-width = "0.2"
 # OSC 8 destination validation (TS uses URL.canParse).

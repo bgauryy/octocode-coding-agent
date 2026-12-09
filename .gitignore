@@ -20,7 +20,8 @@ packages/ai/src/providers/.model-generation-*/
 .env
 
 # Editor files
-.vscode/
+.vscode/*
+!.vscode/settings.json
 .zed/
 .idea/
 .claude/

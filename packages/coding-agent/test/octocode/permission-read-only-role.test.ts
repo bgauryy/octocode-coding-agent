@@ -201,14 +201,14 @@ describe.each((["full", "workspace"] as const).map((mode) => [mode]))("read-only
 			[`D=${cwd}/src; echo x > $D/a.ts`, /Changing [^ ]*src\/a\.ts from the shell/],
 			[`D=${cwd}/src && touch $D/c.ts`, /Changing [^ ]*src\/c\.ts from the shell/],
 			// Not a plain literal, set after the use, set twice, or set where it may not run: unresolved, as before.
-			[`D=$(pwd)/src; echo x > $D/a.ts`, /cannot resolve/],
-			[`echo x > $D/a.ts; D=${scratch}`, /cannot resolve/],
-			[`D=${scratch}; D=${cwd}/src; echo x > $D/a.ts`, /cannot resolve/],
-			[`false || D=${scratch}; echo x > $D/a.ts`, /cannot resolve/],
-			[`D=${scratch}; read D; echo x > $D/a.ts`, /cannot resolve/],
+			[`D=$(pwd)/src; echo x > $D/a.ts`, /cannot prove writes only places it can name/],
+			[`echo x > $D/a.ts; D=${scratch}`, /cannot prove writes only places it can name/],
+			[`D=${scratch}; D=${cwd}/src; echo x > $D/a.ts`, /cannot prove writes only places it can name/],
+			[`false || D=${scratch}; echo x > $D/a.ts`, /cannot prove writes only places it can name/],
+			[`D=${scratch}; read D; echo x > $D/a.ts`, /cannot prove writes only places it can name/],
 			// A loop over plain words runs its body once per word: the loop's value, not the earlier one, is the path.
 			[`D=${scratch}; for D in src; do echo x > $D/a.ts; done`, /Changing [^ ]*src\/a\.ts from the shell/],
-			[`(D=${scratch}); echo x > $D/a.ts`, /cannot resolve/],
+			[`(D=${scratch}); echo x > $D/a.ts`, /cannot prove writes only places it can name/],
 		] as Array<[string, RegExp]>)
 			expect(await attempt("bash", { command }), command).toMatch(expected);
 		expect(read("src/a.ts")).toBe("original");
@@ -350,11 +350,14 @@ describe.each((["full", "workspace"] as const).map((mode) => [mode]))("read-only
 	it("names what the guard could not resolve, or what the command changes, so the command can be rewritten", async () => {
 		const { attempt } = child(mode);
 		const cases: Array<[string, RegExp]> = [
-			["touch $OUT", /target the guard cannot resolve: `\$OUT` is an expansion[^]*spell the path out/],
-			["echo x > $OUT", /target the guard cannot resolve: `\$OUT` is not a plain path/],
-			["for c in $(ls); do touch $c; done", /cannot resolve: `\$c` is an expansion/],
+			[
+				"touch $OUT",
+				/cannot prove writes only places it can name: `\$OUT` is an expansion[^]*spell the path or script out/,
+			],
+			["echo x > $OUT", /cannot prove writes only places it can name: `\$OUT` is not a plain path/],
+			["for c in $(ls); do touch $c; done", /places it can name: `\$c` is an expansion/],
 			["for c in a b; do touch $c; done", /Changing a from the shell is refused/],
-			['bash -c "$X"', /cannot resolve: `bash` runs a script the guard cannot read/],
+			['bash -c "$X"', /places it can name: `bash` runs a script the guard cannot read/],
 			[
 				"git commit -m x",
 				/`git commit` \(an opaque command: it changes files or repository state without naming a path, so its effect cannot be checked; use the declared read tools, or give your coordinator the exact command/,

@@ -2,10 +2,10 @@ import { setKeybindings } from "@octocodeai/octocode-tui";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { KeybindingsManager } from "../src/core/keybindings.ts";
 import type { SessionEntry, SessionInfo, SessionTreeNode } from "../src/core/session-manager.ts";
-import { SessionSelectorComponent } from "../src/modes/interactive/components/session-selector.ts";
-import { folderTrustPrompt, worktreeTrustPrompt } from "../src/modes/interactive/components/folder-trust-prompt.ts";
-import { TreeSelectorComponent } from "../src/modes/interactive/components/tree-selector.ts";
-import { UserMessageSelectorComponent } from "../src/modes/interactive/components/user-message-selector.ts";
+import { SessionSelectorComponent } from "../src/modes/rust-tui/host/components/session-selector.ts";
+import { folderTrustPrompt, worktreeTrustPrompt } from "../src/modes/rust-tui/host/components/folder-trust-prompt.ts";
+import { TreeSelectorComponent } from "../src/modes/rust-tui/host/components/tree-selector.ts";
+import { UserMessageSelectorComponent } from "../src/modes/rust-tui/host/components/user-message-selector.ts";
 import { initTheme } from "../src/theme/theme.ts";
 
 // Model, tool and file text carrying controls a terminal would act on: a clipboard write (OSC 52), a screen clear

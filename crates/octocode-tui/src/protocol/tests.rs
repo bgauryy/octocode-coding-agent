@@ -447,17 +447,38 @@ fn encodes_client_frames_in_the_contract_shapes() {
     assert_eq!(
         serde_json::to_value(CommandBody::SetModel {
             provider: "p".to_string(),
-            model_id: "m".to_string()
+            model_id: "m".to_string(),
+            persist: false,
+            scope: None,
         })
         .unwrap(),
         json!({ "action": "setModel", "provider": "p", "modelId": "m" })
     );
     assert_eq!(
         serde_json::to_value(CommandBody::SetThinking {
-            level: ThinkingLevel::High
+            level: ThinkingLevel::High,
+            persist: false,
         })
         .unwrap(),
         json!({ "action": "setThinking", "level": "high" })
+    );
+    assert_eq!(
+        serde_json::to_value(CommandBody::SetModel {
+            provider: "p".to_string(),
+            model_id: "m".to_string(),
+            persist: true,
+            scope: Some("project".to_string()),
+        })
+        .unwrap(),
+        json!({ "action": "setModel", "provider": "p", "modelId": "m", "persist": true, "scope": "project" })
+    );
+    assert_eq!(
+        serde_json::to_value(CommandBody::SetThinking {
+            level: ThinkingLevel::High,
+            persist: true,
+        })
+        .unwrap(),
+        json!({ "action": "setThinking", "level": "high", "persist": true })
     );
 
     let rpc = ClientFrame::Rpc {
@@ -610,4 +631,17 @@ fn a_meta_without_its_folder_and_a_footer_without_usage_do_not_decode() {
             assert!(decoded.is_err(), "{line}");
         }
     }
+}
+
+#[test]
+fn a_widget_click_serializes_as_the_widget_key_and_line() {
+    let frame = ClientFrame::WidgetClick {
+        key: "octocode-agents".to_string(),
+        line: 2,
+    };
+    assert_eq!(
+        serde_json::to_value(&frame).unwrap(),
+        serde_json::json!({"type": "widget.click", "key": "octocode-agents", "line": 2})
+    );
+    assert_eq!(frame.request_id(), None);
 }

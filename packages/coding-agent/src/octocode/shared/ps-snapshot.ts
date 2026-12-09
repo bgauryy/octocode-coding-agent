@@ -181,7 +181,7 @@ export function resetPsSnapshot(): void {
 }
 
 /** Pauses before each retry of a transient `ps` failure: three reads in all, at most 3 × `PS_TIMEOUT_MS` + 1.5 s = 7.5 s. */
-export const PS_RETRY_DELAYS_MS: readonly number[] = [500, 1000];
+const PS_RETRY_DELAYS_MS: readonly number[] = [500, 1000];
 
 export interface PsRetry {
 	delaysMs?: readonly number[];

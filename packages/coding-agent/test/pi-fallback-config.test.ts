@@ -11,7 +11,7 @@ import { ModelRuntime } from "../src/core/model-runtime.ts";
 import { ModelConfig } from "../src/core/model-config.ts";
 import { configuredRequestsPerMinute } from "../src/core/model-runtime/request-rate.ts";
 import { runModelDiscoveryCommand } from "../src/main/model-discovery.ts";
-import { unsupportedPiSignIn } from "../src/modes/interactive/interactive-mode/provider-pi.ts";
+import { unsupportedPiSignIn } from "../src/modes/rust-tui/host/provider-pi.ts";
 import { providerSourceGate } from "../src/core/provider-sources/index.ts";
 import { nativeFeatureSet } from "./helpers/native-features.ts";
 

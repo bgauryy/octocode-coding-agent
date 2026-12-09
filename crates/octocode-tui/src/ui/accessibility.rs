@@ -150,6 +150,8 @@ pub fn keyboard_route(target: &Target) -> Route {
         // The preview's tooltip names the route: Up in an empty editor opens the queue list; Alt+Up
         // restores the last message.
         Target::QueueItem(_) => Route::Keys(&[cmd::CURSOR_UP, cmd::MESSAGE_DEQUEUE]),
+        // A click opens an agent's detail line; `/agents` lists the same agents with their detail.
+        Target::WidgetLine { .. } => Route::Slash("/agents"),
         Target::Scrollbar {
             owner: ScrollOwner::Transcript,
         } => Route::Keys(&[
@@ -1035,6 +1037,7 @@ mod tests {
             Target::Tab { .. } => "Tab",
             Target::LayerBody { .. } => "LayerBody",
             Target::QueueItem(_) => "QueueItem",
+            Target::WidgetLine { .. } => "WidgetLine",
             Target::Scrollbar { .. } => "Scrollbar",
             Target::MenuItem(_) => "MenuItem",
             Target::Custom { .. } => "Custom",

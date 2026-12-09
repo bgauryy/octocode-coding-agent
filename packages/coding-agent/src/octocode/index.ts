@@ -205,6 +205,7 @@ export default function octocode(host: FeatureSetup): void {
 		permission,
 		goal: process.env[AGENT_GOAL_ENV],
 		small: { call: callSmallModel, label: smallModelLabel },
+		editLog: () => team.editLog(),
 	});
 	commands.add(
 		"status",

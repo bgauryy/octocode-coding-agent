@@ -29,7 +29,7 @@ export interface AgentSessionApi
 	 * Session persistence is handled internally (saves messages on message_end).
 	 * Multiple listeners can be added. Returns unsubscribe function for this listener.
 	 */
-	subscribe(listener: AgentSessionEventListener): () => void;
+	subscribe(listener: AgentSessionEventListener, options?: { deltas?: boolean }): () => void;
 
 	/**
 	 * Remove all listeners and disconnect from agent.

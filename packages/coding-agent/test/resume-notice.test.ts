@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatResumeNotice } from "../src/modes/interactive/interactive-mode/resume-notice.ts";
+import { formatResumeNotice } from "../src/modes/rust-tui/host/resume-notice.ts";
 
 function host(name: string | undefined, types: string[], timestamp: string) {
 	return {

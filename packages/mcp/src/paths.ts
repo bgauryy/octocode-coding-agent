@@ -97,13 +97,23 @@ export function mcpConfigFiles(agentDir: string, cwd: string): McpConfigFile[] {
 	const pi = new Set(legacy.map((dir) => join(dir, "mcp.json")));
 	const globals = globalMcpConfigPaths(agentDir).map((path) => file(path, "global", pi.has(path) ? "pi" : "octocode"));
 	const firstOwn = globals.findIndex((entry) => entry.vendor === "octocode");
-	const project = [
-		...(legacy.length > 0 ? [file(join(cwd, ".pi", "mcp.json"), "project", "pi")] : []),
-		file(join(cwd, ".codex", "config.toml"), "project", "codex", "codex-toml"),
-		file(join(cwd, ".cursor", "mcp.json"), "project", "cursor", "cursor-json"),
-		file(join(cwd, ".mcp.json"), "project", "mcp-json"),
-		file(join(cwd, ".agents", "mcp.json"), "project", "agents"),
-		file(projectMcpConfigPath(cwd), "project", "octocode"),
-	];
+	const folder = resolve(cwd);
+	const root = resolve(hostVendors().repoRoot(cwd));
+	const real = (path: string) => {
+		try {
+			return realpathSync(path);
+		} catch {
+			return path;
+		}
+	};
+	const projectDirs = real(root) === real(folder) ? [cwd] : [root, cwd];
+	const project = projectDirs.flatMap((dir) => [
+		...(legacy.length > 0 ? [file(join(dir, ".pi", "mcp.json"), "project", "pi")] : []),
+		file(join(dir, ".codex", "config.toml"), "project", "codex", "codex-toml"),
+		file(join(dir, ".cursor", "mcp.json"), "project", "cursor", "cursor-json"),
+		file(join(dir, ".mcp.json"), "project", "mcp-json"),
+		file(join(dir, ".agents", "mcp.json"), "project", "agents"),
+		file(projectMcpConfigPath(dir), "project", "octocode"),
+	]);
 	return [...globals.slice(0, firstOwn), ...vendorGlobalFiles(cwd), ...globals.slice(firstOwn), ...project];
 }

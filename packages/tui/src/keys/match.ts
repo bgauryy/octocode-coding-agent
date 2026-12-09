@@ -18,7 +18,7 @@
  * - isKittyProtocolActive() - Query global Kitty protocol state
  */
 
-import type { KeyId } from "./key-id.ts";
+import type { KeyId } from "@octocodeai/octocode-common/terminal-types";
 import { matchesPrintableKey } from "./match-printable.ts";
 import {
 	isDigitKey,

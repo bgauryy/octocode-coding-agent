@@ -5,7 +5,7 @@ import { liveProcess } from "../shared/process.ts";
 /**
  * The agents-communication package lists the non-default databases its live processes use (a session started with
  * `--database <file>`) as one `<pid>.json` per process in `<Octocode home>/agents-communication/active-databases/`.
- * The package writes it and owns the format (`docs/DB.md` of the package, "Active database registry"); this only reads it:
+ * The package writes it and owns the format (`docs/DB.md` of the package, "Active database registry"); this reads it and deletes entries of gone processes:
  *
  *   { "version": 1, "database": "/abs/file.sqlite", "pid": 123, "started": "1791187200" | null, "updatedAt": 1791187200000 }
  *
@@ -51,6 +51,15 @@ function parse(file: string): Entry | undefined {
 	}
 }
 
+/** Deletes an entry of a gone process; the package would only leave it behind. A file already gone is fine. */
+function removeEntry(file: string): void {
+	try {
+		fs.unlinkSync(file);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+	}
+}
+
 /** What the last `databases` call skipped, for diagnostics: entries of gone processes, and unreadable or foreign ones. */
 export interface PeerRegistrySkipped {
 	dead: number;
@@ -59,7 +68,7 @@ export interface PeerRegistrySkipped {
 
 export class PeerRegistry {
 	private readonly dir: string;
-	/** Dead-process and invalid entries the last `databases` call ignored; Octocode never deletes the package's files. */
+	/** Dead-process and invalid entries the last `databases` call ignored; entries of gone processes are deleted, unreadable or foreign ones are left. */
 	skipped: PeerRegistrySkipped = { dead: 0, invalid: 0 };
 	constructor(dir: string) {
 		this.dir = dir;
@@ -88,7 +97,10 @@ export class PeerRegistry {
 			}
 			if (now - entry.updatedAt <= PEER_REGISTRY_GRACE_MS || liveProcess(entry.pid, entry.started, now))
 				databases.add(entry.database);
-			else skipped.dead++;
+			else {
+				skipped.dead++;
+				removeEntry(path.join(this.dir, name));
+			}
 		}
 		return [...databases].sort();
 	}

@@ -186,6 +186,7 @@ export function registerUi(api: FeatureSetup, isSubagent: boolean): void {
 	api.bus.on("session_start", async (event, ctx) => {
 		if (!ctx.hasUI) return;
 		ctx.ui.setStatus(STATUS.speed, undefined);
+		// Node-only: the banner header is a Node component (`setHeader`); the Rust client draws its own.
 		if (ctx.mode === "tui") decorate(ctx, event.reason);
 	});
 	api.bus.on("agent_start", async () => {

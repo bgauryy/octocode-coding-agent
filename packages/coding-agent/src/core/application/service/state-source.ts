@@ -23,3 +23,29 @@ export function readOnlyApplicationState(
 		},
 	};
 }
+
+/** A read-only state source that also counts active view subscriptions so the Rust projection knows views follow it. */
+export function countedApplicationState(
+	store: ApplicationStateStore,
+	observed: () => void,
+): { source: ApplicationStateSource; hasViews: () => boolean } {
+	const inner = readOnlyApplicationState(store, observed);
+	let views = 0;
+	return {
+		hasViews: () => views > 0,
+		source: {
+			getState: inner.getState,
+			subscribe: (listener) => {
+				views++;
+				const stop = inner.subscribe(listener);
+				let open = true;
+				return () => {
+					if (!open) return;
+					open = false;
+					views--;
+					stop();
+				};
+			},
+		},
+	};
+}

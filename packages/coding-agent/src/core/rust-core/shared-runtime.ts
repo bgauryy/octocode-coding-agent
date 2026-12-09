@@ -1,3 +1,5 @@
+import os from "node:os";
+import { envInt } from "@octocodeai/octocode-common/env";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { type NapiPoolHandle, requireRustCoreNapi } from "./napi-bridge.ts";
 
@@ -30,13 +32,18 @@ export interface RuntimeLimits {
  * that is not the process's own (`processRuntime`) serves one user only.
  */
 export class SharedRuntime {
-	readonly #limits: () => RuntimeLimits;
+	#limits: () => RuntimeLimits;
 	readonly #owners = new Map<string, { owner: RuntimeRunOwner; handle: NapiPoolHandle }>();
 	#handle: NapiPoolHandle | undefined;
 	#users = 0;
 
 	constructor(limits: () => RuntimeLimits) {
 		this.#limits = limits;
+	}
+
+	/** Replaces the limits provider before the pool starts; ignored once running. */
+	setLimits(limits: () => RuntimeLimits): void {
+		if (this.#handle === undefined) this.#limits = limits;
 	}
 
 	/** The limits the pool is (or will be) started with. */
@@ -68,7 +75,11 @@ export class SharedRuntime {
 		const { maxConcurrency, shellConcurrency, maxPending } = this.#limits();
 		const handle = new addon.NapiPoolHandle(maxConcurrency, shellConcurrency, maxPending);
 		this.#handle = handle;
-		handle.onEvent((line) => this.#onEvent(handle, line));
+		if (typeof handle.onEvents === "function") {
+			handle.onEvents((lines) => this.#onEvents(handle, lines));
+		} else {
+			handle.onEvent((line) => this.#onEvent(handle, line));
+		}
 		return handle;
 	}
 
@@ -99,6 +110,16 @@ export class SharedRuntime {
 		if (!handle) return;
 		this.#handle = undefined;
 		handle.shutdown();
+	}
+
+	#onEvents(handle: NapiPoolHandle, lines: string[] | null): void {
+		if (lines === null) {
+			this.#onEvent(handle, null);
+			return;
+		}
+		for (let i = 0; i < lines.length; i++) {
+			this.#onEvent(handle, lines[i]);
+		}
 	}
 
 	#onEvent(handle: NapiPoolHandle, line: string | null): void {
@@ -142,13 +163,55 @@ export class SharedRuntime {
 	}
 }
 
+const MOST_DEFAULT_SHELL_CONCURRENCY = 8;
+const MAX_SHELL_CONCURRENCY_CAP = 256;
+const MAX_SHELL_CONCURRENCY_ENV = "OCTOCODE_SHELL_CONCURRENCY";
+const FOUR_GIB = 4 * 1024 ** 3;
+
+/**
+ * Default shell concurrency for a machine: at most 8, one per CPU, and one per 4 GiB of memory (minimum 2 on
+ * multi-core machines), so pooled subagents never oversubscribe the host with heavy shell subtrees.
+ */
+export function machineShellConcurrency(cores: number, totalMemory: number): number {
+	if (cores <= 0 || totalMemory <= 0) return 1;
+	return Math.min(MOST_DEFAULT_SHELL_CONCURRENCY, Math.max(1, cores), Math.max(2, Math.floor(totalMemory / FOUR_GIB)));
+}
+
+let cachedHostShellConcurrency: number | undefined;
+const hostShellConcurrency = (): number =>
+	(cachedHostShellConcurrency ??= machineShellConcurrency(os.availableParallelism(), os.totalmem()));
+
+/** How many shell commands the Rust runtime's tools may run at once (`1..256`), overridable via `OCTOCODE_SHELL_CONCURRENCY`. */
+export function maxShellConcurrency(env: NodeJS.ProcessEnv, fallback: number = hostShellConcurrency()): number {
+	const clampedFallback = Math.min(MAX_SHELL_CONCURRENCY_CAP, Math.max(1, fallback));
+	const value = envInt(env, MAX_SHELL_CONCURRENCY_ENV, clampedFallback, { max: MAX_SHELL_CONCURRENCY_CAP });
+	return value >= 1 ? Math.min(MAX_SHELL_CONCURRENCY_CAP, value) : clampedFallback;
+}
+
+/** Default runtime limits when no session override is supplied: honors `OCTOCODE_SHELL_CONCURRENCY` and host CPU/RAM bounds. */
+export function defaultRuntimeLimits(
+	env: NodeJS.ProcessEnv = process.env,
+	cores: number = os.availableParallelism(),
+	totalMemory: number = os.totalmem(),
+): RuntimeLimits {
+	const hostCap = machineShellConcurrency(cores, totalMemory);
+	return {
+		maxConcurrency: 64,
+		shellConcurrency: maxShellConcurrency(env, hostCap),
+	};
+}
+
 let processWide: SharedRuntime | undefined;
 
 /**
  * The one runtime of the process: the main session and the subagent executor start their runs in it, so there is one
- * pool, one concurrency limit and one set of caches. `limits` is read when the pool starts; the first caller names it.
+ * pool, one concurrency limit and one set of caches. `limits` is read when the pool starts and may be updated until then.
  */
 export function processRuntime(limits?: () => RuntimeLimits): SharedRuntime {
-	processWide ??= new SharedRuntime(limits ?? (() => ({ maxConcurrency: 8, shellConcurrency: 8 })));
+	if (!processWide) {
+		processWide = new SharedRuntime(limits ?? (() => defaultRuntimeLimits()));
+	} else if (limits && processWide.handle === undefined) {
+		processWide.setLimits(limits);
+	}
 	return processWide;
 }

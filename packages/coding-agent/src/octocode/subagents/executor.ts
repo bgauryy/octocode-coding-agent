@@ -1,8 +1,9 @@
 import { envInt } from "@octocodeai/octocode-common/env";
 import { getCliInvocation } from "../../config.ts";
 import { RustRuntimeMissingError } from "../../core/rust-core/napi-bridge.ts";
+import { processRuntime } from "../../core/rust-core/shared-runtime.ts";
 import { isPoolEligible, isPoolEligibleRun, type PoolRouteFacts, routeFactsOf } from "./pool/eligibility.ts";
-import { maxPoolSubagents } from "./concurrency.ts";
+import { maxPoolSubagents, maxShellConcurrency } from "./concurrency.ts";
 import { childRunInputs } from "./pool/run-limits.ts";
 import { RustPoolExecutor } from "./pool/rust-pool.ts";
 import type {
@@ -140,13 +141,31 @@ export class SubagentRouter {
 
 	constructor(options: SubagentRouterOptions = {}) {
 		this.#configuredMode = options.mode;
+		const isDefaultProduction =
+			options.rustPool === undefined &&
+			options.processExecutor === undefined &&
+			options.runHostParent === undefined &&
+			options.mode === undefined &&
+			options.env === undefined;
+		const resolveMaxConcurrency = () => this.#poolLimit?.() ?? maxPoolSubagents(options.env ?? process.env);
+		const runtime = isDefaultProduction
+			? processRuntime(() => {
+					const maxConcurrency = resolveMaxConcurrency();
+					return {
+						maxConcurrency,
+						shellConcurrency: Math.min(maxConcurrency, maxShellConcurrency(process.env)),
+					};
+				})
+			: undefined;
 		this.#rustPool =
 			options.rustPool ??
 			(options.processExecutor === undefined
 				? new RustPoolExecutor({
+						env: options.env,
+						runtime,
 						runHostParent: options.runHostParent ?? defaultRunHostParent,
 						runInputs: (run, model) => childRunInputs(run, model),
-						maxConcurrency: () => this.#poolLimit?.() ?? maxPoolSubagents(options.env ?? process.env),
+						maxConcurrency: resolveMaxConcurrency,
 					})
 				: undefined);
 		this.#processExecutor = options.processExecutor ?? new RpcProcessExecutor();

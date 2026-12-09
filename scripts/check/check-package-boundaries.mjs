@@ -36,7 +36,7 @@ export const NO_NODE_PACKAGES = new Set(["contracts", "projections", "telemetry"
 export const HOSTED_ENTRIES = {
 	"@octocodeai/octocode-acp": new Set(["acp/src/host.ts"]),
 	"@octocodeai/octocode-db": new Set(["db/src/api.ts"]),
-	"@octocodeai/octocode-mcp": new Set(["mcp/src/api.ts"]),
+	"@octocodeai/octocode-agent-mcp": new Set(["mcp/src/api.ts"]),
 	"@octocodeai/octocode-terminal": new Set(["terminal/src/index.ts"]),
 };
 

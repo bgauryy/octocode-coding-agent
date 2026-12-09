@@ -13,6 +13,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { McpServerEntry } from "./config.ts";
 import type { McpServerConnection } from "./runtime.ts";
 import { isEnabled, type McpServer } from "./server.ts";
+import { currentSessionSlots } from "./session-scope.ts";
 import type { McpFeatureOptions } from "./options.ts";
 import type { McpFeatureState } from "./state.ts";
 
@@ -71,8 +72,20 @@ export function closeHanded(): Promise<void>[] {
 /**
  * At `session_shutdown`: hold the connections the next session may take when the session is being replaced, and
  * return the ones to close now. Connections an earlier session held and nobody took close too.
+ * In-process subagent sessions (`isolated`) never touch the host's process-wide `handed` map.
  */
-export function handOver(state: McpFeatureState, reason: unknown): { closing: Promise<void>[] } {
+export function handOver(
+	state: McpFeatureState,
+	reason: unknown,
+	isolated = currentSessionSlots() !== undefined,
+): { closing: Promise<void>[] } {
+	if (isolated) {
+		const closing: Promise<void>[] = [];
+		for (const server of state.servers) {
+			if (server.connection) closing.push(server.connection.close());
+		}
+		return { closing };
+	}
 	const closing = closeHanded();
 	const keep = SWITCHES.has(reason);
 	for (const server of state.servers) {
@@ -92,11 +105,16 @@ export function handOver(state: McpFeatureState, reason: unknown): { closing: Pr
 /**
  * At `session_start`: the held connections of the servers this session starts, by name; the others close. Each taken
  * one is then either adopted (`adoptHanded`) or closed by the start that took it.
+ * In-process subagent sessions (`isolated`) never read, steal, or close the host's handed connections.
  */
-export function takeHanded(starting: readonly McpServer[]): {
+export function takeHanded(
+	starting: readonly McpServer[],
+	isolated = currentSessionSlots() !== undefined,
+): {
 	taken: Map<string, HandedConnection>;
 	closing: Promise<void>[];
 } {
+	if (isolated) return { taken: new Map(), closing: [] };
 	const names = new Set(starting.map((server) => server.entry.name));
 	const taken = new Map<string, HandedConnection>();
 	const closing: Promise<void>[] = [];

@@ -2,6 +2,7 @@ import { renderPrompt } from "../../core/prompt-template.ts";
 import type { BacklogChange } from "../shared/backlog-change.ts";
 import type { BusEvent } from "./bus.ts";
 import { claimsPaths, type Related, type RelatedView, related } from "./related.ts";
+import { formatActor } from "./status-line.ts";
 
 /** The customType of the hidden message a peer wake carries. */
 export const BACKLOG_PEER_TYPE = "backlog-peer";
@@ -33,15 +34,18 @@ export interface PeerHost {
 	overlapWake(): boolean;
 	/** Whether this session's last run wrote `ref`: nothing is said about what it just did itself. */
 	acted(ref: string): boolean;
+	/** Resolves an audit actor id (e.g. session UUID) to a friendly team handle when known. */
+	actorName?: (id: string) => string | undefined;
 	wake(wake: PeerWake): void;
 	now(): number;
 }
 
-const fact = (related: Related, change: BacklogChange): string => {
+const fact = (related: Related, change: BacklogChange, actorName?: (id: string) => string | undefined): string => {
+	const by = formatActor(change.by, actorName) ?? change.by;
 	const base = renderPrompt(`notices/peer/${related.relation}.md`, {
 		ref: change.ref,
 		kind: change.kind,
-		by: change.by,
+		by,
 		other: related.ref,
 		paths: (related.paths ?? []).join(", "),
 	}).trim();
@@ -103,18 +107,21 @@ export class PeerNotifier {
 		const paced = last !== undefined && now - last < PEER_WAKE_WINDOW_MS;
 		if (fresh.length === 0 || paced) {
 			for (const each of fresh) quiet.push(each);
-			for (const each of quiet) this.fyiLines.push(fact(each, change));
+			for (const each of quiet) this.fyiLines.push(fact(each, change, this.host.actorName));
 			return;
 		}
-		for (const each of quiet) this.fyiLines.push(fact(each, change));
+		for (const each of quiet) this.fyiLines.push(fact(each, change, this.host.actorName));
 		this.lastWake.set(change.ref, now);
+		const by = formatActor(change.by, this.host.actorName) ?? change.by;
 		this.host.wake({
 			ref: change.ref,
 			kind: change.kind,
-			by: change.by,
+			by,
 			relation: fresh[0].relation,
 			id: change.id,
-			content: renderPrompt("notices/peer/notice.md", { facts: fresh.map((each) => fact(each, change)).join("\n") }),
+			content: renderPrompt("notices/peer/notice.md", {
+				facts: fresh.map((each) => fact(each, change, this.host.actorName)).join("\n"),
+			}),
 		});
 	}
 

@@ -11,9 +11,9 @@ use octocode_core_contracts::host::{
 use octocode_core_contracts::rpc::PoolEvent;
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
-use uuid::Uuid;
 
 /// `HostError::kind` of a call stopped by its run's cancellation or by the run ending.
 pub const KIND_CANCELLED: &str = "cancelled";
@@ -34,6 +34,7 @@ struct Pending {
 struct Shared {
     events_tx: mpsc::UnboundedSender<PoolEvent>,
     pending: Mutex<BTreeMap<String, Pending>>,
+    next_id: AtomicU64,
 }
 
 impl Shared {
@@ -120,6 +121,7 @@ impl HostPorts {
             shared: Arc::new(Shared {
                 events_tx,
                 pending: Mutex::new(BTreeMap::new()),
+                next_id: AtomicU64::new(1),
             }),
         }
     }
@@ -135,7 +137,8 @@ impl HostPorts {
         port: HostPort,
         payload: Value,
     ) -> Result<OpenCall, HostError> {
-        let call_id = Uuid::new_v4().to_string();
+        let id = self.shared.next_id.fetch_add(1, Ordering::Relaxed);
+        let call_id = format!("hc-{id}");
         let (tx, rx) = mpsc::unbounded_channel();
         self.shared.lock().insert(
             call_id.clone(),
@@ -276,4 +279,35 @@ pub fn delta_of_chunk(payload: &Value) -> AssistantDelta {
     mapped.unwrap_or_else(|| AssistantDelta::HostEvent {
         event: event.clone(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_assigns_monotonic_call_ids_without_uuid() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let ports = HostPorts::new(tx);
+        let call_a = ports
+            .open("run-1", HostPort::Echo, Value::Null)
+            .expect("open first call");
+        let call_b = ports
+            .open("run-1", HostPort::Echo, Value::Null)
+            .expect("open second call");
+
+        let first = match rx.try_recv().expect("first event") {
+            PoolEvent::HostCall(call) => call.call_id,
+            other => panic!("unexpected event: {other:?}"),
+        };
+        let second = match rx.try_recv().expect("second event") {
+            PoolEvent::HostCall(call) => call.call_id,
+            other => panic!("unexpected event: {other:?}"),
+        };
+        assert_eq!(first, "hc-1");
+        assert_eq!(second, "hc-2");
+
+        call_a.detach();
+        call_b.detach();
+    }
 }

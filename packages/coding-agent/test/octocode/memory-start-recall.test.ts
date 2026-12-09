@@ -44,6 +44,27 @@ function setup() {
 	};
 }
 
+describe("recall at task start only", () => {
+	it("searches the span's first prompt and, once that injection is in context, later prompts get nothing by their words", async () => {
+		memoryStore(cwd).set({ title: "Parser rewrite plan", body: "tokens first", author: "agent" });
+		memoryStore(cwd).set({ title: "Exporter flush rule", body: "flush before close", author: "agent" });
+		const { ctx, start } = setup();
+		const branch: unknown[] = [];
+		Object.assign(ctx.sessionManager, { getBranch: () => branch });
+		const first = await start("how is the parser rewrite going?");
+		expect(first.message.details.ids).toEqual([1]);
+		branch.push({
+			type: "custom_message",
+			id: "m1",
+			customType: first.message.customType,
+			content: first.message.content,
+			details: first.message.details,
+		});
+		// A later prompt that names another note recalls nothing by its words: the model asks with the memory tool.
+		expect(await start("and what about the exporter flush rule?")).toBeUndefined();
+	});
+});
+
 describe("start recall by the active item's goal", () => {
 	it("recalls a memory that only the goal matches; with no active item nothing changes", async () => {
 		memoryStore(cwd).set({ title: "Parquet exporter quirks", body: "flush before close", author: "agent" });

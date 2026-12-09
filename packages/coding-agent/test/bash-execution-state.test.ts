@@ -5,7 +5,7 @@
 import { GLYPH, setKeybindings, type TUI } from "@octocodeai/octocode-tui";
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import { KeybindingsManager } from "../src/core/keybindings.ts";
-import { BashExecutionComponent } from "../src/modes/interactive/components/bash-execution.ts";
+import { BashExecutionComponent } from "../src/modes/rust-tui/host/components/bash-execution.ts";
 import { STOPPED_COLOR } from "../src/octocode/render/types.ts";
 import { initTheme, theme } from "../src/theme/theme.ts";
 import { stripAnsi } from "../src/utils/ansi.ts";

@@ -1,5 +1,6 @@
-import type { Question, Reply } from "@octocodeai/octocode-contracts";
+import { knownToolDisplayBlock, type Question, type Reply } from "@octocodeai/octocode-contracts";
 import { describe, expect, it } from "vitest";
+import { displayOf } from "../../src/octocode/native/tools/render/compile.ts";
 import { registerRender } from "../../src/octocode/native/tools/render/tool.ts";
 import { fakeCtx, fakeHost } from "./fake-host.ts";
 
@@ -131,5 +132,96 @@ describe("render tool", () => {
 
 	it("is registered as a tool the main session owns", () => {
 		expect(render.name).toBe("render");
+	});
+
+	it("emits a structured table block with numeric auto-align, 160-char cells, and plain text fallback", () => {
+		const numeric = displayOf(
+			{
+				type: "table",
+				title: "Totals",
+				rows: [
+					["a", "b"],
+					["1", "22"],
+				],
+			},
+			"Shown.",
+			false,
+		);
+		const numericBlock = knownToolDisplayBlock(numeric.blocks[0]);
+		expect(numericBlock).toEqual({
+			type: "table",
+			header: ["a", "b"],
+			rows: [["1", "22"]],
+			align: ["right", "right"],
+			text: "a  b\n-  --\n1  22",
+		});
+
+		const longText = "x".repeat(80);
+		const mixed = displayOf(
+			{
+				type: "table",
+				title: "Metrics",
+				rows: [
+					["Item", "Delta", "Cost", "Rate", "Latency"],
+					[longText, "-3.5", "≈$0.41", "95%", "12ms"],
+					["second", "$12.40", "$1.00", "100%", "4ms"],
+				],
+			},
+			"Shown.",
+			false,
+		);
+		const mixedBlock = knownToolDisplayBlock(mixed.blocks[0]);
+		expect(mixedBlock?.type).toBe("table");
+		if (mixedBlock?.type === "table") {
+			expect(mixedBlock.align).toEqual(["left", "right", "right", "right", "right"]);
+			expect(mixedBlock.rows[0][0]).toBe(longText);
+			expect(mixedBlock.text).not.toContain(longText);
+		}
+	});
+
+	it("emits a markdown block for status and confirm bodies", () => {
+		const body = "## Ready\n- **Checks**: green\n- `deploy` pending";
+		const status = displayOf({ type: "status", title: "Release", body }, "Shown.", false);
+		expect(knownToolDisplayBlock(status.blocks[0])).toEqual({ type: "markdown", text: body });
+
+		const confirm = displayOf({ type: "confirm", title: "Deploy?", body }, '"Deploy?" → Yes', false);
+		expect(knownToolDisplayBlock(confirm.blocks[0])).toEqual({ type: "markdown", text: body });
+	});
+
+	it("emits a structured fields block for form answers and falls back to text when unstructured", async () => {
+		const { ctx } = session(pickFirst);
+		const params = {
+			type: "form" as const,
+			title: "Setup",
+			fields: [
+				{ id: "name", label: "Name?" },
+				{ id: "env", label: "Env?", options: ["dev", "prod"] },
+			],
+		};
+		const result = await run(params, ctx);
+		const shown = render.display({ args: params, result });
+		expect(shown.outcome?.text).toBe('"Name?" → (typed) typed');
+		expect(knownToolDisplayBlock(shown.blocks[0])).toEqual({
+			type: "fields",
+			entries: [{ label: "Env?", value: "dev" }],
+			text: '"Env?" → dev',
+		});
+
+		const colonForm = displayOf(params, "Submitted\nName: Alice\nEnv: prod", false);
+		expect(colonForm.outcome?.text).toBe("Submitted");
+		expect(knownToolDisplayBlock(colonForm.blocks[0])).toEqual({
+			type: "fields",
+			entries: [
+				{ label: "Name", value: "Alice" },
+				{ label: "Env", value: "prod" },
+			],
+			text: "Name: Alice\nEnv: prod",
+		});
+
+		const unstructured = displayOf(params, "Cancelled (declined).\nContinue work covered by authorization.", false);
+		expect(knownToolDisplayBlock(unstructured.blocks[0])).toEqual({
+			type: "text",
+			text: "Continue work covered by authorization.",
+		});
 	});
 });

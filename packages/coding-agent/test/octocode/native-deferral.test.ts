@@ -46,16 +46,12 @@ describe("native tool deferral", () => {
 		expect(nativeToolDeferred("bash", { nativeToolExposure: { bash: "deferred" } })).toBe(false);
 	});
 
-	it("never defers web, the core fetch tool: not under any exposure, and a pin naming it is ignored", () => {
+	it("defers web like any tool outside the native core: thin under usage, full under direct or a direct pin", () => {
 		agentDir();
-		for (const mcpExposure of ["usage", "recent", "direct", "deferred", undefined]) {
-			expect(nativeToolDeferred("web", { mcpExposure })).toBe(false);
-			expect(nativeToolDeferred("web", { mcpExposure, nativeToolExposure: { web: "deferred" } })).toBe(false);
-		}
-		const full = tool("web");
-		expect(
-			withNativeDeferral(api({ mcpExposure: "usage", nativeToolExposure: { web: "deferred" } }), full as never),
-		).toBe(full);
+		expect(nativeToolDeferred("web", { mcpExposure: "usage" })).toBe(true);
+		expect(nativeToolDeferred("web", { mcpExposure: "direct" })).toBe(false);
+		expect(nativeToolDeferred("web", { mcpExposure: "usage", nativeToolExposure: { web: "direct" } })).toBe(false);
+		expect(nativeToolDeferred("web", { mcpExposure: "direct", nativeToolExposure: { web: "deferred" } })).toBe(true);
 	});
 
 	it("defers backlogPlan and archive by default (no mcpExposure set) until the working directory calls them", () => {

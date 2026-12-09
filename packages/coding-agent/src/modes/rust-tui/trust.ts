@@ -1,18 +1,14 @@
 /**
  * The folder-trust question in the client (`crates/octocode-tui/WIRE.md` §4.7 `trust`): what
  * `runtime.folderAdmission.ask` asks before a running session moves into a folder nobody has decided on. The rows are
- * the Node prompt's own (`folderTrustView`).
+ * the prompt's own (`folderTrustView`).
  */
 
 import { TERMINAL_TRUST_CHOICES } from "@octocodeai/octocode-contracts";
-import {
-	folderTrustView,
-	type TrustChoice,
-	type TrustPromptInput,
-} from "../interactive/components/folder-trust-prompt.ts";
+import { folderTrustView, type TrustChoice, type TrustPromptInput } from "../../octocode/trust/prompt-view.ts";
 import { askDialog, type DialogPorts } from "./dialog.ts";
 
-/** Enter is inert this long after the question appears, as in the Node prompt (`TrustPromptComponent`). */
+/** Enter is inert this long after the question appears (`TrustPromptComponent`). */
 const TRUST_ARM_DELAY_MS = 300;
 
 const isChoice = (value: string): value is TrustChoice => (TERMINAL_TRUST_CHOICES as readonly string[]).includes(value);

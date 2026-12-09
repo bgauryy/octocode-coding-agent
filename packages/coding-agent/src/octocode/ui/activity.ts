@@ -1,5 +1,5 @@
 import { animationClock } from "@octocodeai/octocode-tui";
-import type { FeatureSetup, FeatureContext } from "../../core/features/index.ts";
+import { DeltaCursor, type FeatureSetup, type FeatureContext, sampled } from "../../core/features/index.ts";
 import { beginRun, resetRun, settleRun } from "../../utils/run-clock.ts";
 import { dialogsWaiting, onDialogsChange, promptTitle } from "../shared/locks.ts";
 import { isStaleSessionError } from "../shared/util.ts";
@@ -112,11 +112,18 @@ export function registerActivity(
 		if (options.workingLine) beginRun(now);
 		paint();
 	});
-	api.bus.on("message_update", async (event) => {
-		if (event.message.role !== "assistant" || !activity.ticking()) return;
-		const update = event.assistantMessageEvent;
-		if (activity.stream(update.type, Date.now(), update.type === "thinking_delta" ? update.delta : undefined)) paint();
-	});
+	// Sampled: the thinking text it has not seen comes from the message, not from the update's own delta.
+	const thinking = new DeltaCursor();
+	api.bus.on("message_start", async () => thinking.reset());
+	api.bus.on(
+		"message_update",
+		sampled(async (event) => {
+			if (event.message.role !== "assistant" || !activity.ticking()) return;
+			const update = event.assistantMessageEvent;
+			const fresh = update.type === "thinking_delta" ? thinking.take(event) : undefined;
+			if (activity.stream(update.type, Date.now(), fresh)) paint();
+		}),
+	);
 	api.bus.on("message_end", async (event) => {
 		if (!activity.ticking()) return;
 		if (event.message.role === "assistant") activity.messageDone(Date.now());

@@ -8,7 +8,7 @@ interface BashToken {
  * The command texts a source permission rule (`Bash(git push:*)`) is matched against, keeping the raw spelling: the whole
  * command, then the command after assignments and after each wrapper (`timeout`, `nice`, `xargs`…).
  */
-export interface BashCandidates {
+interface BashCandidates {
 	candidates: string[];
 	/** The token indexes of the commands the line may run. */
 	executables: number[];

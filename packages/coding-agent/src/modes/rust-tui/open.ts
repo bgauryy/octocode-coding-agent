@@ -1,7 +1,7 @@
 /**
  * `open` (`crates/octocode-tui/WIRE.md` §5): a link or file the user clicked opens through the shared opener (`modes/reference-opener.ts`),
  * only when the host sent that target in this session. A backlog item link of this workspace opens the item here
- * (`openItemLink`, as the Node UI's fullscreen mode routes it) instead of the browser. A terminal editor is handed back
+ * (`openItemLink` routes it) instead of the browser. A terminal editor is handed back
  * (`{run}`) for the client to run in the foreground, as it runs `$EDITOR`.
  */
 
@@ -42,14 +42,34 @@ export class SentText {
 		return this.urls.size;
 	}
 
+	/** Drops every target recorded from an earlier session (`Bridge.rebind`). */
+	clear(): void {
+		this.urls.clear();
+		this.files.clear();
+	}
+
 	/**
 	 * Keeps what `frame` shows: stream frames, reports, dialogs and notices, and the answers to the client's requests
 	 * (`/changelog`, `/diff`, `/help`, `/context`, `/btw`, history pages). A refusal is left out, since it quotes what
-	 * the client asked for and the host never showed that; so are an asset's bytes. Relative files resolve against `cwd`.
+	 * the client asked for and the host never showed that; so are an asset's bytes. Streaming deltas skip eager lexing
+	 * (`openForClient` lazily scans full session text on click misses). Relative files resolve against `cwd`.
 	 */
 	record(frame: TerminalHostFrame, cwd: string): void {
 		if (frame.type === "response" && (!frame.ok || isAssetPayload(frame.data))) return;
-		for (const text of strings(frame)) {
+		if (
+			frame.type === "event" &&
+			(frame.event.type === "message.delta" ||
+				frame.event.type === "tool.progress" ||
+				frame.event.type === "session.activity")
+		) {
+			return;
+		}
+		this.recordValue(frame, cwd);
+	}
+
+	/** Indexes every string value inside `value` against `cwd`. */
+	recordValue(value: unknown, cwd: string): void {
+		for (const text of strings(value)) {
 			if (!/[:\\/]/.test(text)) continue;
 			for (const { url } of markdownReferences(text.slice(0, MAX_SCANNED_CHARS), cwd)) this.add(url);
 		}
@@ -78,13 +98,16 @@ export class SentText {
 	}
 }
 
-interface OpenPorts {
+export interface OpenPorts {
 	sent: SentText;
 	notices: ReferenceNotices;
+	/** Lazily scans the current session's full message/tool texts when a click misses cached frame previews. */
+	scanSession?: () => void;
 }
 
 /** Opens `target`, or hands a terminal editor back; refuses a target the host never sent. */
 export async function openForClient(ports: OpenPorts, target: string): Promise<TerminalResponseData<"open">> {
+	if (!ports.sent.shows(target)) ports.scanSession?.();
 	if (!ports.sent.shows(target))
 		throw new Error("Only links and files shown in this session open from the terminal UI.");
 	let run: { command: string; args: string[] } | undefined;

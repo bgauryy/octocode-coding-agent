@@ -1,0 +1,323 @@
+//! Tool card header: title, summary, meta and links.
+
+use super::*;
+
+// ---------------------------------------------------------------------------------------------------------------
+// Header
+// ---------------------------------------------------------------------------------------------------------------
+
+/// `shortToolName` and the MCP server: `mcp__octocode__localSearch` is `localSearch` by `octocode`.
+pub(super) fn split_tool_name(name: &str) -> (String, Option<String>) {
+    match name
+        .strip_prefix("mcp__")
+        .and_then(|rest| rest.split_once("__"))
+    {
+        Some((server, tool)) if !server.is_empty() && !tool.is_empty() => {
+            (tool.to_string(), Some(server.to_string()))
+        }
+        _ => (name.to_string(), None),
+    }
+}
+
+pub(super) const TERM_KEYS: [&str; 10] = [
+    "searchText",
+    "pattern",
+    "matchString",
+    "keywords",
+    "keywordsToSearch",
+    "symbolName",
+    "packageName",
+    "query",
+    "url",
+    "name",
+];
+pub(super) const PATH_KEYS: [&str; 3] = ["path", "filePath", "uri"];
+pub(super) const PURPOSE_KEYS: [&str; 3] = ["mainGoal", "reasoning", "reason"];
+
+pub(super) fn string_value(value: Option<&Value>) -> String {
+    match value {
+        Some(Value::Array(items)) => items
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(" "),
+        Some(Value::String(text)) => text.clone(),
+        _ => String::new(),
+    }
+}
+
+/// `queryTarget`: the most telling value of one query: `term in path`, `owner/repo term`, `owner/repo/path`.
+pub(super) fn query_target(query: &serde_json::Map<String, Value>) -> String {
+    let text = |key: &str| string_value(query.get(key));
+    let repo = match (
+        query.get("owner").and_then(Value::as_str),
+        query.get("repo").and_then(Value::as_str),
+    ) {
+        (Some(owner), Some(repo)) => Some(format!("{owner}/{repo}")),
+        _ => None,
+    };
+    let term = TERM_KEYS
+        .iter()
+        .map(|key| text(key))
+        .find(|v| !v.is_empty())
+        .unwrap_or_default();
+    let path = PATH_KEYS
+        .iter()
+        .map(|key| text(key))
+        .find(|v| !v.is_empty())
+        .unwrap_or_default();
+    let place = match (&repo, path.is_empty()) {
+        (Some(repo), false) => format!("{repo}/{path}"),
+        (Some(repo), true) => repo.clone(),
+        (None, _) => path.clone(),
+    };
+    if !term.is_empty() && !path.is_empty() {
+        format!("{term} in {place}")
+    } else if !term.is_empty() {
+        match &repo {
+            Some(repo) => format!("{repo} {term}"),
+            None => term,
+        }
+    } else {
+        place
+    }
+}
+
+pub(super) fn is_empty_value(value: &Value) -> bool {
+    match value {
+        Value::Array(items) => items.iter().all(is_empty_value),
+        Value::Object(map) => map.is_empty(),
+        _ => false,
+    }
+}
+
+/// `argsSummary`: what each query looks for and where, else `key=value` pairs.
+pub(super) fn args_summary(args: Option<&Value>) -> String {
+    let Some(args) = args else {
+        return String::new();
+    };
+    let Value::Object(map) = args else {
+        return args.to_string();
+    };
+    let entries: Vec<(&String, &Value)> = map
+        .iter()
+        .filter(|(key, value)| !PURPOSE_KEYS.contains(&key.as_str()) && !is_empty_value(value))
+        .collect();
+    if let Some(Value::Array(queries)) = map.get("queries") {
+        let mut targets: Vec<String> = Vec::new();
+        for query in queries {
+            if let Value::Object(query) = query {
+                let target = query_target(query);
+                if !target.is_empty() && !targets.contains(&target) {
+                    targets.push(target);
+                }
+            }
+        }
+        if !targets.is_empty() {
+            return targets.join(", ");
+        }
+    }
+    let kept: serde_json::Map<String, Value> = entries
+        .iter()
+        .map(|(key, value)| ((*key).clone(), (*value).clone()))
+        .collect();
+    let target = query_target(&kept);
+    if !target.is_empty() {
+        return target;
+    }
+    entries
+        .iter()
+        .map(|(key, value)| {
+            let text = match value {
+                Value::String(text) => text.clone(),
+                other => other.to_string(),
+            };
+            format!("{}={text}", sanitize_terminal_text(key))
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+pub(super) struct Header {
+    title: String,
+    summary: String,
+    meta: Option<String>,
+}
+
+/// The path of an `edit` call's first query, with `+N` for further files; empty while the arguments stream in.
+pub(super) fn edit_target(args: Option<&Value>) -> String {
+    let queries = args
+        .and_then(|args| args.get("queries"))
+        .and_then(Value::as_array);
+    let Some(queries) = queries else {
+        return String::new();
+    };
+    let path = queries
+        .iter()
+        .find_map(|query| query.get("path").and_then(Value::as_str))
+        .unwrap_or("");
+    match queries.len() {
+        0 | 1 => path.to_string(),
+        n => format!("{path} +{}", n - 1),
+    }
+}
+
+pub(super) fn header_content(tool: &Tool, open: bool) -> Header {
+    let limit = if open {
+        SUMMARY_CHARS_EXPANDED
+    } else {
+        SUMMARY_CHARS
+    };
+    match tool.data.display.as_ref() {
+        Some(display) => Header {
+            title: clip(&display.title, 60),
+            summary: clip(display.summary.as_deref().unwrap_or(""), limit),
+            meta: (!display.meta.is_empty())
+                .then(|| clip(&sanitize_terminal_text(&display.meta.join(" · ")), 60)),
+        },
+        None if tool.tool_name == "edit" => Header {
+            title: "Edit".to_string(),
+            summary: clip(&edit_target(tool.data.arguments.as_ref()), limit),
+            meta: None,
+        },
+        None => {
+            let (title, server) = split_tool_name(&tool.tool_name);
+            let summary = args_summary(tool.data.arguments.as_ref());
+            let summary = if summary.is_empty() {
+                tool.hint.clone().unwrap_or_default()
+            } else {
+                summary
+            };
+            Header {
+                title: clip(&title, 60),
+                summary: clip(&summary, limit),
+                meta: server.map(|server| clip(&sanitize_terminal_text(&server), 60)),
+            }
+        }
+    }
+}
+
+/// `headerLine`: `left(summary)meta right`. The mark, name and time are always kept; meta is drawn whole or not at
+/// all and drops before the summary is cut; the summary is drawn with its parentheses as one unit or not at all.
+/// Returns the spans before any cut to `width` and, when the summary is drawn, its first column and drawn text.
+pub(super) fn header_spans(
+    left: Vec<Span<'static>>,
+    summary: &str,
+    meta: Option<Span<'static>>,
+    right: Option<Span<'static>>,
+    summary_style: Style,
+    width: usize,
+) -> (Vec<Span<'static>>, Option<(usize, String)>) {
+    let right_width = right
+        .as_ref()
+        .map_or(0, |span| str_width(&span.content) as i64);
+    let room = width as i64 - spans_width(&left) as i64 - right_width;
+    let summary_width = if summary.is_empty() {
+        0
+    } else {
+        str_width(summary) as i64 + 2
+    };
+    let meta_width = meta
+        .as_ref()
+        .map_or(0, |span| str_width(&span.content) as i64);
+    let beside_meta = room - meta_width;
+    let keep_meta = summary_width <= beside_meta
+        || (summary_width > room && beside_meta >= ((room * 2) / 3).max(6));
+    let summary_room = summary_width.min(if keep_meta { beside_meta } else { room });
+    let unit = (!summary.is_empty() && summary_room >= summary_width.min(6)).then(|| {
+        let text = truncate(summary, usize::try_from(summary_room - 2).unwrap_or(0)).into_owned();
+        vec![
+            Span::styled("(", summary_style),
+            Span::styled(text, summary_style),
+            Span::styled(")", summary_style),
+        ]
+    });
+    let unit_width = unit.as_deref().map_or(0, |unit| spans_width(unit) as i64);
+    let drawn = unit
+        .as_ref()
+        .and_then(|unit| unit.get(1))
+        .map(|text| (spans_width(&left) + 1, text.content.to_string()));
+    let mut spans = left;
+    spans.extend(unit.unwrap_or_default());
+    if let Some(meta) = meta
+        && meta_width <= room - unit_width
+    {
+        spans.push(meta);
+    }
+    spans.extend(right);
+    (spans, drawn)
+}
+
+/// `linkIn`: the first of the display's locations the drawn summary names whole, as a click target on the header row.
+pub(super) fn header_link(
+    display: &ToolDisplay,
+    drawn: Option<(usize, String)>,
+    width: usize,
+) -> Option<LinkSpan> {
+    let (col, text) = drawn?;
+    display.locations.iter().find_map(|location| {
+        let shown = sanitize_terminal_text(&location.path);
+        let at = (!shown.is_empty()).then(|| text.find(&shown)).flatten()?;
+        let start = col + str_width(&text[..at]);
+        let span = str_width(&shown);
+        (start + span <= width).then(|| LinkSpan {
+            path: location.path.clone(),
+            col: u16::try_from(start).unwrap_or(u16::MAX),
+            width: u16::try_from(span).unwrap_or(u16::MAX),
+        })
+    })
+}
+
+/// The header row and, for a display whose summary names one of its locations, that path's click target.
+pub(super) fn render_header(
+    tool: &Tool,
+    ctx: &Ctx<'_>,
+    open: bool,
+    width: usize,
+) -> (Line<'static>, Option<LinkSpan>) {
+    let (spans, drawn) = header_parts(tool, ctx, open, width);
+    let link = tool
+        .data
+        .display
+        .as_ref()
+        .and_then(|display| header_link(display, drawn, width));
+    (truncate_line(&Line::from(spans), width), link)
+}
+
+/// The header's spans before any cut to `width`: the right-hand span (the clock) is the last one when there is one.
+pub(super) fn header_parts(
+    tool: &Tool,
+    ctx: &Ctx<'_>,
+    open: bool,
+    width: usize,
+) -> (Vec<Span<'static>>, Option<(usize, String)>) {
+    let theme = ctx.theme;
+    let header = header_content(tool, open);
+    let state = shown_state(tool, ctx);
+    let left = vec![
+        light_span(tool, &state, ctx),
+        Span::raw(" "),
+        Span::styled(header.title, theme.bold(Token::ToolTitle)),
+    ];
+    let meta = header.meta.map(|meta| {
+        Span::styled(
+            format!("{}{meta}", glyphs::SEPARATOR),
+            theme.style(Token::Dim),
+        )
+    });
+    let times = time_parts(tool, ctx);
+    let right = (!times.is_empty()).then(|| {
+        Span::styled(
+            format!("{}{}", glyphs::SEPARATOR, times.join(glyphs::SEPARATOR)),
+            theme.style(Token::Dim),
+        )
+    });
+    header_spans(
+        left,
+        &header.summary,
+        meta,
+        right,
+        theme.style(Token::Muted),
+        width,
+    )
+}

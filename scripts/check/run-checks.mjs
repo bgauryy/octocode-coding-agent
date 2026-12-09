@@ -43,10 +43,25 @@ function run(name) {
 }
 
 // One full run at a time on this host; the checks inherit the lock, so a suite they start does not wait for it.
+const MAX_CONCURRENCY = Math.max(1, Number.parseInt(process.env.OCTOCODE_CHECK_CONCURRENCY ?? "4", 10) || 4);
+
+async function runBounded(items, limit, worker) {
+	const out = Array.from({ length: items.length });
+	let next = 0;
+	const lane = async () => {
+		while (next < items.length) {
+			const index = next++;
+			out[index] = await worker(items[index]);
+		}
+	};
+	await Promise.all(Array.from({ length: Math.min(limit, items.length) }, lane));
+	return out;
+}
+
 const release = await acquireRunLock({ label: `yarn run-checks ${names.join(" ")}` });
 let results;
 try {
-	results = await Promise.all(names.map(run));
+	results = await runBounded(names, MAX_CONCURRENCY, run);
 } finally {
 	release();
 }

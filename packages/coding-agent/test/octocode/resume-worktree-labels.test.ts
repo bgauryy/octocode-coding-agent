@@ -4,7 +4,7 @@ import { setKeybindings, visibleWidth } from "@octocodeai/octocode-tui";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { KeybindingsManager } from "../../src/core/keybindings.ts";
 import type { SessionInfo } from "../../src/core/session-manager.ts";
-import { SessionList } from "../../src/modes/interactive/components/session-selector/session-list.ts";
+import { SessionList } from "../../src/modes/rust-tui/host/components/session-selector/session-list.ts";
 import { checkoutLabel, octocodeWorktreeAt, worktreeRecoveryHint } from "../../src/core/worktree-path.ts";
 import { initTheme } from "../../src/theme/theme.ts";
 import { tmp } from "./helpers.ts";

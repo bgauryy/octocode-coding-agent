@@ -23,23 +23,23 @@ test("stages the host-dependency server with its dependencies for one platform, 
 			defaultConfig,
 			JSON.stringify({
 				servers: {
-					octocode: { install: { npm: "octocode-mcp", hostDependency: true } },
+					octocode: { install: { npm: "@octocodeai/octocode-mcp", hostDependency: true } },
 					other: { install: { npm: "other-mcp" } },
 					plain: { command: "x" },
 				},
 				agents: {},
 			}),
 		);
-		assert.deepEqual(hostMcpPackages(defaultConfig), ["octocode-mcp"]);
+		assert.deepEqual(hostMcpPackages(defaultConfig), ["@octocodeai/octocode-mcp"]);
 
 		const host = join(root, "host");
 		write(join(host, "package.json"), "{}");
-		const server = join(host, "node_modules", "octocode-mcp");
+		const server = join(host, "node_modules", "@octocodeai", "octocode-mcp");
 		write(
 			join(server, "package.json"),
 			JSON.stringify({
-				name: "octocode-mcp",
-				version: "20.2.0",
+				name: "@octocodeai/octocode-mcp",
+				version: "20.3.2",
 				dependencies: { "fake-tsgo": "1" },
 				optionalDependencies: {
 					"@octocodeai/octocode-native-darwin-arm64": "1",
@@ -85,11 +85,16 @@ test("stages the host-dependency server with its dependencies for one platform, 
 			listFiles: allFiles,
 		});
 		assert.deepEqual(darwin, {
-			staged: ["octocode-mcp", "fake-tsgo", "fake-tsgo-darwin-arm64", "@octocodeai/octocode-native-darwin-arm64"],
+			staged: [
+				"@octocodeai/octocode-mcp",
+				"fake-tsgo",
+				"fake-tsgo-darwin-arm64",
+				"@octocodeai/octocode-native-darwin-arm64",
+			],
 			missing: [],
 		});
 		assert.ok(statSync(join(out, "node_modules", "fake-tsgo-darwin-arm64", "lib", "tsgo")).isFile());
-		assert.ok(statSync(join(out, "node_modules", "octocode-mcp", "dist", "index.js")).isFile());
+		assert.ok(statSync(join(out, "node_modules", "@octocodeai", "octocode-mcp", "dist", "index.js")).isFile());
 		const binary = statSync(join(out, "node_modules", "@octocodeai", "octocode-native-darwin-arm64", "octocode"));
 		assert.equal(binary.mode & 0o111, 0o111);
 
@@ -100,7 +105,7 @@ test("stages the host-dependency server with its dependencies for one platform, 
 			listFiles: allFiles,
 		});
 		assert.deepEqual(linux, {
-			staged: ["octocode-mcp", "fake-tsgo"],
+			staged: ["@octocodeai/octocode-mcp", "fake-tsgo"],
 			// The glibc package is the target's (not the musl one), and it is not built here.
 			missing: ["fake-tsgo-linux-x64", "@octocodeai/octocode-native-linux-x64-gnu"],
 		});

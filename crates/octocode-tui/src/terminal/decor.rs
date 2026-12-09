@@ -4,8 +4,7 @@
 //! The event loop passes the host's `setTitle` text to `set_title`, calls `update` after each batch with whether
 //! progress should show (`SessionSlice::terminal_progress`) and writes the returned bytes; `next_in` is the delay until the next progress keepalive (`None`
 //! while idle, so an idle screen requests no frame). Progress shows exactly while the session's light is `working` (a
-//! dialog turns it off), and only with `showTerminalProgress` (off by default). Source of truth:
-//! `modes/interactive/program-status-reporter.ts` (`report`), `octocode/ui/notify.ts`.
+//! dialog turns it off), and only with `showTerminalProgress` (off by default).
 
 use std::time::{Duration, Instant};
 

@@ -5,7 +5,7 @@
  */
 
 /** Days after its last confirmation a line is marked for a recheck. */
-export const STALE_AFTER_DAYS = 90;
+const STALE_AFTER_DAYS = 90;
 
 /** `unconfirmed for 120 days` when `date` (`YYYY-MM-DD`) is more than `days` before `now`; undefined for a fresh or undated line. */
 export function unconfirmedFor(

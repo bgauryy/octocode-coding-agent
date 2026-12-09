@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, expect, it } from "vitest";
@@ -21,15 +21,16 @@ it("never waits for git on the render path when HEAD names no branch (reftable)"
 	writeFileSync(join(repo, ".git", "HEAD"), "ref: refs/heads/.invalid\n");
 	// A git that answers after a second, as one on a network filesystem can.
 	const bin = join(root, "bin");
+	const finished = join(root, "git-finished");
 	mkdirSync(bin);
-	writeFileSync(join(bin, "git"), "#!/bin/sh\nsleep 1\necho main\n");
+	writeFileSync(join(bin, "git"), `#!/bin/sh\nsleep 1\ntouch "${finished}"\necho main\n`);
 	chmodSync(join(bin, "git"), 0o755);
 	process.env.PATH = `${bin}${delimiter}${originalPath ?? ""}`;
 
 	const provider = new FooterDataProvider(repo);
-	const started = performance.now();
 	provider.getGitBranch();
-	const waited = performance.now() - started;
+	// The call returned while git was still running: had it waited, git would have finished first.
+	const waited = existsSync(finished);
 	provider.dispose();
-	expect(waited).toBeLessThan(100);
+	expect(waited).toBe(false);
 }, 20_000);

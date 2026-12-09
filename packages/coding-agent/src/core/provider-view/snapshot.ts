@@ -73,7 +73,7 @@ export interface SnapshotInput {
 }
 
 /** Why a Claude subscription token configures nothing, or undefined. The key is resolved the way a request resolves it. */
-export async function claudeSubscriptionRefusal(
+async function claudeSubscriptionRefusal(
 	runtime: Pick<ModelRuntime, "getAuth">,
 	id: string,
 ): Promise<string | undefined> {

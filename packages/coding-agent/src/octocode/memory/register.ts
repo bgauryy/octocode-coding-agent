@@ -23,7 +23,7 @@ import { recalledMemories, recallNotice } from "./recall-notice.ts";
 import { noteOnlyInjection, sessionNoteLead } from "./session-notes-inject.ts";
 import { sessionNotes } from "./session-notes.ts";
 import { memoryStore } from "./store.ts";
-import { createMemoryTool } from "../native/tools/memory/tool.ts";
+import { createMemoryTool, type RecentChanges } from "../native/tools/memory/tool.ts";
 
 /** BM25 hits injected per prompt beside the pinned memories: recall is rare and precise, and a subagent's task is narrow. */
 const TOP_K = 3;
@@ -43,8 +43,8 @@ function agentStartQuery(event: BeforeAgentStartEvent, goal: string | undefined)
 /**
  * Durable memories: the MEMORY.md files in the `memory` prompt section (`file/section.ts`) and the passes that keep them
  * (`file/reflect.ts`), the `memory` tool, which
- * also writes a workspace or global note's line to its file, automatic recall of pinned and relevant notes from the
- * database before each prompt (hidden from the transcript; `memory.recall` says for which sessions; a subagent's pins
+ * also writes a workspace or global note's line to its file, automatic recall of relevant notes from the database when
+ * a task starts (the span's first prompt) and of unseen pinned notes before later ones (hidden from the transcript; `memory.recall` says for which sessions; a subagent's pins
  * are its pinned preferences), and `/memory`. A session only starts in a trusted folder, so project memories are always
  * eligible. The user sees which memories were recalled; the notice does not reach the model. `goal` is a subagent's
  * goal (`OCTOCODE_AGENT_GOAL`), its recall query.
@@ -62,6 +62,8 @@ export function registerMemory(
 		 * (`file/reflect.ts`); without it they make no model call.
 		 */
 		small?: SmallModel;
+		/** The workspace edit log a search naming `paths` reads. */
+		editLog?: () => RecentChanges | undefined;
 	},
 ) {
 	const env = options.env ?? process.env;
@@ -129,8 +131,10 @@ export function registerMemory(
 			// The span's first injection searches the active item's goal only for a prompt that names nothing (a bare "continue").
 			const first = earlier.injected.size === 0 && !earlier.headerInContext;
 			const itemGoal = withActiveGoal && first && query ? activeItemGoal(ctx, options) : undefined;
+			// Automatic recall happens when a task starts: later prompts of the span get the unseen pinned memories only, and
+			// the model asks for more with the `memory` tool.
 			const injection = selectInjection(store, {
-				query,
+				query: first ? query : "",
 				...(itemGoal ? { goal: itemGoal } : {}),
 				scope: "all",
 				// A note whose title is a MEMORY.md line in the prompt is already in context.
@@ -243,6 +247,7 @@ export function registerMemory(
 			permission: options.permission,
 			appendEntry: (type, data) => api.session.appendEntry(type, data),
 			files,
+			...(options.editLog ? { editLog: options.editLog } : {}),
 		}),
 	);
 }

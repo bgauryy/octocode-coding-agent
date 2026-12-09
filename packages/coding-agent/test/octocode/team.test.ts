@@ -332,12 +332,12 @@ describe("agents view", () => {
 		const lines = widgetLines(list, "main-aaaaaa", now, theme, 120);
 		expect(lines.join("\n")).not.toMatch(/main-cccccc|c-0003/);
 		// The root row carries no tally; the marks say who works. A grandchild sits under its parent.
-		// Each head row has the time at the terminal's edge; the open row's current tool is on its ↳ line.
+		// Each head row has the time at the terminal's edge; the open row's current tool is on its ⎿ row; an idle agent reads `idle`.
 		expect(lines).toHaveLength(4);
 		expect(lines[0]).toBe(" 🦑 main-aaaaaa ○");
-		expect(lines[1]).toBe(`${" └ ○ a-0001".padEnd(117)}10s`);
+		expect(lines[1]).toBe(`${" └ ○ a-0001".padEnd(116)}idle`);
 		expect(lines[2]).toBe(`${"   └ ⏺ b-0002".padEnd(118)}1m`);
-		expect(lines[3].trim()).toBe("↳ → localSearch foo");
+		expect(lines[3].trim()).toBe("⎿ → localSearch foo");
 		const goalRows = widgetLines(
 			[
 				stamped("a-0001", {
@@ -353,7 +353,7 @@ describe("agents view", () => {
 			200,
 		);
 		expect(goalRows[1]).toContain("· Find where tools register");
-		expect(goalRows[2].trim()).toBe("↳ localSearch x");
+		expect(goalRows[2].trim()).toBe("⎿ localSearch x");
 		expect(widgetLines(list, undefined, now, theme, 200)).toEqual([]);
 		// This session is the root row, never one of the agent rows.
 		expect(lines[0]).toMatch(/^ 🦑 main-aaaaaa /);

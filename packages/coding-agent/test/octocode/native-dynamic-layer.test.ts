@@ -212,7 +212,10 @@ describe("a deferred native tool after it is loaded", () => {
 		const next = await payloadOf(changes, later);
 		expect(JSON.stringify(next.tools)).toBe(JSON.stringify(sent.tools));
 		expect(JSON.stringify(next.system)).toBe(JSON.stringify(sent.system));
-		expect(sent.tools?.find((tool) => tool.name === TOOL)?.input_schema).toMatchObject({ additionalProperties: true });
+		expect(sent.tools?.find((tool) => tool.name === TOOL)?.input_schema).toMatchObject({
+			type: "object",
+			required: ["reason", "op"],
+		});
 		expect(additions(sent)).toEqual([]);
 		const added = additions(next);
 		expect(added).toHaveLength(1);

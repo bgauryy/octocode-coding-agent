@@ -46,7 +46,6 @@ export {
 let currentThemeName: string | undefined;
 let themeWatcher: StopWatching | undefined;
 let themeReloadTimer: NodeJS.Timeout | undefined;
-let onThemeChangeCallback: (() => void) | undefined;
 
 export function initTheme(themeName?: string, enableWatcher: boolean = false): void {
 	const name = themeName ?? SYSTEM_THEME_NAME;
@@ -71,9 +70,6 @@ export function setTheme(name: string, enableWatcher: boolean = false): { succes
 		if (enableWatcher) {
 			startThemeWatcher();
 		}
-		if (onThemeChangeCallback) {
-			onThemeChangeCallback();
-		}
 		return { success: true };
 	} catch (error) {
 		// Theme is invalid - fall back to the system theme
@@ -91,18 +87,6 @@ export function setThemeInstance(themeInstance: Theme): void {
 	setGlobalTheme(themeInstance);
 	currentThemeName = "<in-memory>";
 	stopThemeWatcher(); // Can't watch a direct instance
-	if (onThemeChangeCallback) {
-		onThemeChangeCallback();
-	}
-}
-
-export function onThemeChange(callback: () => void): () => void {
-	onThemeChangeCallback = callback;
-	return () => {
-		if (onThemeChangeCallback === callback) {
-			onThemeChangeCallback = undefined;
-		}
-	};
 }
 
 function startThemeWatcher(): void {
@@ -148,9 +132,6 @@ function startThemeWatcher(): void {
 				const reloadedTheme = loadThemeFromPath(themeFile);
 				registeredThemes.set(watchedThemeName, reloadedTheme);
 				setGlobalTheme(reloadedTheme);
-				if (onThemeChangeCallback) {
-					onThemeChangeCallback();
-				}
 			} catch (_error) {
 				// Ignore errors (file might be in invalid state while being edited)
 			}

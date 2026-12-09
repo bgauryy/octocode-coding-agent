@@ -24,7 +24,7 @@ export const LAYER_RULES = [
 	{
 		name: "core-must-not-import-mcp",
 		from: "coding-agent/src/core/",
-		to: ["@octocodeai/octocode-mcp", "mcp/src/"],
+		to: ["@octocodeai/octocode-agent-mcp", "mcp/src/"],
 		baseline: [
 			"coding-agent/src/core/agent-session/pending-mcp-tools.ts",
 			"coding-agent/src/core/agent-session/tool-definitions.ts",
@@ -69,7 +69,7 @@ export const LAYER_RULES = [
 			"coding-agent/src/theme/",
 			"coding-agent/src/config.ts",
 			"mcp/src/",
-			"@octocodeai/octocode-mcp",
+			"@octocodeai/octocode-agent-mcp",
 			"db/src/",
 		],
 		baseline: [

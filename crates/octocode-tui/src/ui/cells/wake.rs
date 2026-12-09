@@ -3,10 +3,12 @@
 //! activity with `data.events` (`core/wake-entry.ts`).
 //!
 
+use std::collections::HashMap;
+
 use ratatui::text::{Line, Span};
 use serde_json::Value;
 
-use super::notice::{blank, sanitize, spaces, with_pad};
+use super::notice::{blank, sanitize, shorten_uuids, spaces, with_pad};
 use super::{CellLayout, CellRegion, expanded};
 use crate::protocol::Activity;
 use crate::store::Cell;
@@ -45,48 +47,127 @@ fn events(activity: &Activity) -> Vec<WakeEvent> {
             let text = |name: &str| each.get(name).and_then(Value::as_str);
             Some(WakeEvent {
                 kind: field(text("kind")?),
-                label: field(text("label")?),
-                from: text("from").map(field),
+                label: shorten_uuids(&field(text("label")?)),
+                from: text("from").map(|value| shorten_uuids(&field(value))),
                 data: each.get("data").filter(|data| data.is_object()).cloned(),
             })
         })
         .collect()
 }
 
-/// `collapsedWakeRow`: as many events as the width holds, the rest as `+N more`.
-fn collapsed_text(events: &[WakeEvent], width: usize) -> String {
-    for shown in (2..=events.len()).rev() {
-        let more = if shown < events.len() {
-            format!(" \u{b7} +{} more", events.len() - shown)
+/// Parses `message #<N> from <sender>` (stripping any trailing ` · ...` suffix from `<sender>`) into `(N, sender)`.
+fn parse_message_label(label: &str) -> Option<(u64, &str)> {
+    let rest = label.strip_prefix("message #")?;
+    let (num, after) = rest.split_once(" from ")?;
+    let id = num.parse::<u64>().ok()?;
+    let sender = after.split(" \u{b7} ").next().unwrap_or(after).trim();
+    (!sender.is_empty()).then_some((id, sender))
+}
+
+/// Groups consecutive `message #<N> from <sender>` items from the same sender into
+/// `<count> messages from <sender> (#<first>–#<last>)` when `count >= 2`, then deduplicates
+/// repeated identical labels in first-seen order with ` ×<count>` when `count >= 2`.
+fn summarize_labels(events: &[WakeEvent]) -> Vec<String> {
+    let mut grouped: Vec<String> = Vec::with_capacity(events.len());
+    let mut i = 0;
+    while i < events.len() {
+        if let Some((first_id, sender)) = parse_message_label(&events[i].label) {
+            let mut last_id = first_id;
+            let mut count = 1usize;
+            while i + count < events.len() {
+                if let Some((next_id, next_sender)) = parse_message_label(&events[i + count].label)
+                    && next_sender == sender
+                {
+                    last_id = next_id;
+                    count += 1;
+                } else {
+                    break;
+                }
+            }
+            if count >= 2 {
+                grouped.push(format!(
+                    "{count} messages from {sender} (#{first_id}\u{2013}#{last_id})"
+                ));
+                i += count;
+                continue;
+            }
+        }
+        grouped.push(events[i].label.clone());
+        i += 1;
+    }
+    let mut order: Vec<String> = Vec::with_capacity(grouped.len());
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    for item in grouped {
+        let count = counts.entry(item.clone()).or_insert(0);
+        if *count == 0 {
+            order.push(item);
+        }
+        *count += 1;
+    }
+    order
+        .into_iter()
+        .map(|label| {
+            let count = counts[&label];
+            if count >= 2 {
+                format!("{label} \u{d7}{count}")
+            } else {
+                label
+            }
+        })
+        .collect()
+}
+
+/// `collapsedWakeRow`: as many summarized items as the width holds, the rest as `+N more`.
+fn collapsed_text(events: &[WakeEvent], wake_count: usize, width: usize) -> String {
+    let prefix = if wake_count <= 1 {
+        MARK.to_string()
+    } else {
+        format!("{MARK} ({wake_count}\u{d7})")
+    };
+    let items = summarize_labels(events);
+    for shown in (2..=items.len()).rev() {
+        let more = if shown < items.len() {
+            format!(" \u{b7} +{} more", items.len() - shown)
         } else {
             String::new()
         };
-        let labels: Vec<&str> = events[..shown].iter().map(|e| e.label.as_str()).collect();
-        let text = format!("{MARK} \u{b7} {}{more}", labels.join(" \u{b7} "));
+        let text = format!("{prefix} \u{b7} {}{more}", items[..shown].join(" \u{b7} "));
         if str_width(&text) <= width {
             return text;
         }
     }
-    let more = if events.len() > 1 {
-        format!(" \u{b7} +{} more", events.len() - 1)
+    let more = if items.len() > 1 {
+        format!(" \u{b7} +{} more", items.len() - 1)
     } else {
         String::new()
     };
-    let label = events.first().map_or("", |event| event.label.as_str());
-    truncate(&format!("{MARK} \u{b7} {label}{more}"), width).into_owned()
+    let label = items.first().map_or("", String::as_str);
+    truncate(&format!("{prefix} \u{b7} {label}{more}"), width).into_owned()
 }
 
-/// The wake activity as a row; `None` when it carries no readable event.
+/// The wake activity (or coalesced run of consecutive wake activities) as a row; `None` when it carries no readable event.
 pub fn layout(cell: &Cell, activity: &Activity, ctx: &Ctx<'_>, width: u16) -> Option<CellLayout> {
-    let events = events(activity);
+    let group = ctx.store.transcript.wake_group(&cell.id);
+    let activities: Vec<&Activity> = if group.is_empty() {
+        vec![activity]
+    } else {
+        group
+    };
+    let wake_count = activities.len();
+    let events: Vec<WakeEvent> = activities.iter().flat_map(|a| events(a)).collect();
     if events.is_empty() {
         return None;
     }
     let muted = ctx.theme.style(Token::Muted);
     let text = ctx.theme.style(Token::Text);
+    let header = if wake_count <= 1 {
+        MARK.to_string()
+    } else {
+        format!("{MARK} ({wake_count}\u{d7})")
+    };
     let rows = if expanded(cell, ctx) {
         // `Text(dim(MARK), route lines dim, label, JSON payload)` with one cell of padding.
-        let mut lines = vec![(MARK.to_string(), muted)];
+        let mut lines = vec![(header, muted)];
         for event in &events {
             if let Some(from) = &event.from {
                 lines.push((
@@ -111,7 +192,7 @@ pub fn layout(cell: &Cell, activity: &Activity, ctx: &Ctx<'_>, width: u16) -> Op
         let lead = if width > 2 { spaces(1) } else { Span::raw("") };
         vec![Line::from(vec![
             lead,
-            Span::styled(collapsed_text(&events, room), muted),
+            Span::styled(collapsed_text(&events, wake_count, room), muted),
         ])]
     };
     let mut layout = CellLayout::from_lines(vec![blank()]);
@@ -213,5 +294,116 @@ mod tests {
         activity.data = Some(serde_json::json!({ "events": [{ "kind": 1 }] }));
         let layout = with_ctx(&store, |ctx| activity_layout(&cell, &activity, ctx, 80));
         assert!(rows(&layout)[1].contains("Session woke"));
+    }
+
+    #[test]
+    fn coalesced_wakes_group_message_bursts_dedup_labels_and_shorten_uuids() {
+        let mut store = Store::new();
+        let make_wake = |id: &str, events: serde_json::Value| -> Activity {
+            serde_json::from_value(serde_json::json!({
+                "id": id,
+                "kind": "octocode-wake",
+                "at": 1.0,
+                "source": "session",
+                "text": "Session woke",
+                "data": { "events": events }
+            }))
+            .expect("wake")
+        };
+        let w1 = make_wake(
+            "w1",
+            serde_json::json!([
+                {
+                    "kind": "message",
+                    "label": "message #10 from 019d5f80-1234-5678-9abc-def012345678",
+                    "from": "019d5f80-1234-5678-9abc-def012345678"
+                }
+            ]),
+        );
+        let w2 = make_wake(
+            "w2",
+            serde_json::json!([
+                {
+                    "kind": "message",
+                    "label": "message #11 from 019d5f80-1234-5678-9abc-def012345678",
+                    "from": "019d5f80-1234-5678-..."
+                },
+                { "kind": "job", "label": "job bash-1 exit 0" }
+            ]),
+        );
+        let w3 = make_wake(
+            "w3",
+            serde_json::json!([
+                { "kind": "job", "label": "job bash-1 exit 0" }
+            ]),
+        );
+        for (order, act) in [(1, w1.clone()), (2, w2), (3, w3)] {
+            let key = store.transcript.key_for_order(Some(order));
+            store.transcript.upsert(
+                CellId::Activity(act.id.clone()),
+                key,
+                CellBody::Activity(Box::new(act)),
+            );
+        }
+        let head = store
+            .transcript
+            .get(&CellId::Activity("w1".into()))
+            .unwrap()
+            .clone();
+        let collapsed = with_ctx(&store, |ctx| activity_layout(&head, &w1, ctx, 120));
+        assert_eq!(
+            rows(&collapsed),
+            vec![
+                "",
+                " \u{26a1} woke (3\u{d7}) \u{b7} 2 messages from #019d5f80 (#10\u{2013}#11) \u{b7} job bash-1 exit 0 \u{d7}2"
+            ]
+        );
+        let mut open_head = head;
+        open_head.toggled = true;
+        let expanded_layout = with_ctx(&store, |ctx| activity_layout(&open_head, &w1, ctx, 120));
+        let drawn = rows(&expanded_layout);
+        assert_eq!(drawn[1], " \u{26a1} woke (3\u{d7})");
+        assert!(
+            drawn
+                .iter()
+                .any(|r| r.contains("message \u{b7} #019d5f80 \u{2192} this session")),
+            "{drawn:?}"
+        );
+        assert!(
+            drawn
+                .iter()
+                .any(|r| r.contains("message #11 from #019d5f80")),
+            "{drawn:?}"
+        );
+        assert!(
+            !drawn.iter().any(|r| r.contains("def012345678")),
+            "{drawn:?}"
+        );
+    }
+
+    #[test]
+    fn parse_message_label_strips_trailing_middle_dot_suffix_from_sender() {
+        assert_eq!(
+            parse_message_label("message #1 from amber-ibis \u{b7} urgent"),
+            Some((1, "amber-ibis"))
+        );
+        let events = vec![
+            WakeEvent {
+                kind: "message".into(),
+                label: "message #1 from amber-ibis \u{b7} urgent".into(),
+                from: Some("amber-ibis".into()),
+                data: None,
+            },
+            WakeEvent {
+                kind: "message".into(),
+                label: "message #2 from amber-ibis \u{b7} fyi".into(),
+                from: Some("amber-ibis".into()),
+                data: None,
+            },
+        ];
+        assert_eq!(
+            summarize_labels(&events),
+            vec!["2 messages from amber-ibis (#1\u{2013}#2)".to_string()]
+        );
     }
 }

@@ -39,10 +39,7 @@ export interface ResolveModelScopeResult {
  * Every model in `models` is usable, so credentials cannot choose between providers offering the same
  * id. All of them are added, with a warning so the user can pick one with `provider/id`.
  */
-export function resolveModelScopeFromModels(
-	patterns: string[],
-	models: readonly Model<Api>[],
-): ResolveModelScopeResult {
+function resolveModelScopeFromModels(patterns: string[], models: readonly Model<Api>[]): ResolveModelScopeResult {
 	const scopedModels: ScopedModel[] = [];
 	const diagnostics: ModelScopeDiagnostic[] = [];
 	const add = (model: Model<Api>, thinkingLevel: ThinkingLevel | undefined) => {

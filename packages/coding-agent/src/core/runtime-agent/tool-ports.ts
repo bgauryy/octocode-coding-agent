@@ -96,6 +96,8 @@ export async function toolPrepare(
 	context: PortCallContext<"tool.prepare">,
 ): Promise<Prepare> {
 	const early = request.early;
+	// The partial message an early call reads is mirrored by the unacked deltas before it.
+	await run.drainEvents();
 	const signal = AbortSignal.any([run.signal, context.signal]);
 	const toolCall = findCall(run, request.toolCallId);
 	const assistantMessage = messageFor(run, early);

@@ -23,7 +23,6 @@ const ABORT_REPLY_WAIT: Duration = if cfg!(test) {
 };
 
 pub(crate) struct Streamed {
-    pub message: Value,
     pub normalized: NormalizedMessage,
 }
 
@@ -33,7 +32,6 @@ pub(crate) async fn aborted_response(ctx: &Ctx<'_>) -> Flow<Streamed> {
     announce(ctx, &message, false).await?;
     Ok(Streamed {
         normalized: aborted_normalized(),
-        message,
     })
 }
 
@@ -106,6 +104,12 @@ pub(crate) async fn stream_assistant(
         .map_err(|err| RunFailure(err.message))?;
     let mut partial: Option<Value> = None;
     let mut started = false;
+    // The message's text and thinking deltas go through the host's lane: the host said so when it started the message.
+    let mut lane_message = false;
+    // When a delta last crossed as an event: the host's wait watch and replay guard read those (`LANE_CROSSING`).
+    let mut crossed: Option<Instant> = None;
+    // Deltas the lane took since the last update that crossed: the host forwarded each, and drops those entries.
+    let mut lane_skipped: u64 = 0;
     let mut responded = false;
     let mut deadline: Option<Instant> = None;
     loop {
@@ -150,6 +154,12 @@ pub(crate) async fn stream_assistant(
                         let message = event.get("partial").cloned().unwrap_or(Value::Null);
                         partial = Some(message.clone());
                         started = true;
+                        lane_message = chunk.get("lane") == Some(&Value::Bool(true));
+                        if lane_message && ctx.lane.is_none() {
+                            return Err(RunFailure(
+                                "the host took a message's deltas through a lane the runtime does not hold".to_owned(),
+                            ));
+                        }
                         ctx.events
                             .emit(json!({ "type": "message_start", "message": message }))
                             .await?;
@@ -159,19 +169,29 @@ pub(crate) async fn stream_assistant(
                         | "thinking_delta" | "thinking_end" | "toolcall_start" | "toolcall_delta"
                         | "toolcall_end" | "content_update",
                     ) if partial.is_some() => {
-                        // The host reads the streaming message from the delta's own `partial`, sent once. A delta
-                        // the host sent without one takes the message the host kept for it, and is applied to the
-                        // partial kept here, so a cut stream ends with everything that streamed.
+                        // The host reads the streaming message from the event's own `partial`, sent once. An event
+                        // the host sent without one (a delta, a text start or end, a tool call's end) takes the
+                        // message the host kept for it, and is applied to the partial kept here, so a cut stream
+                        // ends with everything that streamed.
                         match (event.get("partial"), partial.as_mut()) {
                             (Some(message), _) => partial = Some(message.clone()),
                             (None, Some(kept)) => apply_delta(kept, event),
                             (None, None) => {}
                         }
-                        ctx.events
-                            .emit(
-                                json!({ "type": "message_update", "assistantMessageEvent": event }),
-                            )
-                            .await?;
+                        if lane_message && lane_due(&mut crossed, event) && feed_lane(ctx, event) {
+                            lane_skipped += 1;
+                            continue;
+                        }
+                        let mut update =
+                            json!({ "type": "message_update", "assistantMessageEvent": event });
+                        if lane_skipped > 0 {
+                            update["laneSkipped"] = json!(std::mem::take(&mut lane_skipped));
+                        }
+                        if lane_message {
+                            ctx.events.emit_awaited(update).await?;
+                        } else {
+                            ctx.events.emit(update).await?;
+                        }
                     }
                     _ => {}
                 }
@@ -181,7 +201,6 @@ pub(crate) async fn stream_assistant(
                     .map_err(|err| RunFailure(format!("model.stream reply is malformed: {err}")))?;
                 announce(ctx, &reply.message, started).await?;
                 return Ok(Streamed {
-                    message: reply.message,
                     normalized: reply.normalized,
                 });
             }
@@ -195,33 +214,84 @@ pub(crate) async fn stream_assistant(
     }
 }
 
-/// The block field a delta extends, and the block a delta opens when its start came without the message.
-fn delta_target(kind: &str) -> Option<(&'static str, &'static str)> {
-    match kind {
-        "text_delta" => Some(("text", "text")),
-        "thinking_delta" => Some(("thinking", "thinking")),
-        // Arguments parse only once whole: the streamed JSON is kept as the provider keeps it.
-        "toolcall_delta" => Some(("toolCall", "partialJson")),
-        _ => None,
+/// How often a delta of a lane message crosses as an event anyway: the host's model-wait watch counts the request's
+/// silence from the events it hears, and its replay guard marks an attempt that showed text by the first text delta.
+const LANE_CROSSING: Duration = Duration::from_millis(250);
+
+/// Whether this delta may go to the lane: the first non-blank text delta, and one in every [`LANE_CROSSING`], cross to
+/// the host as events (`crossed` records when).
+fn lane_due(crossed: &mut Option<Instant>, event: &Value) -> bool {
+    let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
+    if !matches!(kind, "text_delta" | "thinking_delta") {
+        return true;
     }
+    let blank = event
+        .get("delta")
+        .and_then(Value::as_str)
+        .is_none_or(|delta| delta.trim().is_empty());
+    let due = match crossed {
+        None => !blank,
+        Some(at) => at.elapsed() >= LANE_CROSSING,
+    };
+    if due {
+        *crossed = Some(Instant::now());
+    }
+    !due
 }
 
-/// Append a delta sent without its `partial` to the kept message's block at `contentIndex`, opening the block when the
-/// message does not have it yet.
+/// Gives a text or thinking delta to the host's lane; false for every other event, which goes to the host as usual.
+/// A delta the lane refuses is not sent either: the host has no record of it, and the message's end carries the text.
+fn feed_lane(ctx: &Ctx<'_>, event: &Value) -> bool {
+    let Some(lane) = &ctx.lane else {
+        return false;
+    };
+    let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
+    if !matches!(kind, "text_delta" | "thinking_delta") {
+        return false;
+    }
+    let index = event
+        .get("contentIndex")
+        .and_then(Value::as_u64)
+        .and_then(|raw| usize::try_from(raw).ok());
+    let delta = event.get("delta").and_then(Value::as_str);
+    let (Some(index), Some(delta)) = (index, delta) else {
+        return false;
+    };
+    lane.append(kind, index, delta);
+    true
+}
+
+/// Apply an event sent without its `partial` to the kept message: a delta extends its block's field, a text start
+/// opens an empty block, a text end gives the block its whole text and a tool call's end gives the whole call. The block
+/// is opened when the message does not have it yet.
 fn apply_delta(message: &mut Value, event: &Value) {
     let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
-    let (Some((block_type, field)), Some(delta), Some(index)) = (
-        delta_target(kind),
-        event.get("delta").and_then(Value::as_str),
-        event
-            .get("contentIndex")
-            .and_then(Value::as_u64)
-            .and_then(|raw| usize::try_from(raw).ok()),
-    ) else {
+    let Some(index) = event
+        .get("contentIndex")
+        .and_then(Value::as_u64)
+        .and_then(|raw| usize::try_from(raw).ok())
+    else {
         return;
     };
     let Some(content) = message.get_mut("content").and_then(Value::as_array_mut) else {
         return;
+    };
+    if kind == "toolcall_end" {
+        if let Some(call) = event.get("toolCall") {
+            if index == content.len() {
+                content.push(call.clone());
+            } else if let Some(slot) = content.get_mut(index) {
+                *slot = call.clone();
+            }
+        }
+        return;
+    }
+    let (block_type, field) = match kind {
+        "text_start" | "text_delta" | "text_end" => ("text", "text"),
+        "thinking_delta" => ("thinking", "thinking"),
+        // Arguments parse only once whole: the streamed JSON is kept as the provider keeps it.
+        "toolcall_delta" => ("toolCall", "partialJson"),
+        _ => return,
     };
     if index == content.len() {
         content.push(json!({ "type": block_type, field: "" }));
@@ -229,10 +299,16 @@ fn apply_delta(message: &mut Value, event: &Value) {
     let Some(block) = content.get_mut(index).and_then(Value::as_object_mut) else {
         return;
     };
+    let text = match kind {
+        "text_start" => return,
+        "text_end" => event.get("content").and_then(Value::as_str),
+        _ => event.get("delta").and_then(Value::as_str),
+    };
+    let Some(text) = text else { return };
     match block.get_mut(field) {
-        Some(Value::String(text)) => text.push_str(delta),
+        Some(Value::String(kept)) if kind != "text_end" => kept.push_str(text),
         _ => {
-            block.insert(field.to_owned(), Value::String(delta.to_owned()));
+            block.insert(field.to_owned(), Value::String(text.to_owned()));
         }
     }
 }
@@ -250,6 +326,5 @@ async fn cut_stream(ctx: &Ctx<'_>, partial: Option<Value>, started: bool) -> Flo
     announce(ctx, &message, started).await?;
     Ok(Streamed {
         normalized: aborted_normalized(),
-        message,
     })
 }

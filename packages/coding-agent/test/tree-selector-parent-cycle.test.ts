@@ -2,7 +2,7 @@ import { setKeybindings } from "@octocodeai/octocode-tui";
 import { beforeAll, describe, expect, it } from "vitest";
 import { KeybindingsManager } from "../src/core/keybindings.ts";
 import type { SessionTreeNode } from "../src/core/session-manager.ts";
-import { TreeList } from "../src/modes/interactive/components/tree-selector/tree-list.ts";
+import { TreeList } from "../src/modes/rust-tui/host/components/tree-selector/tree-list.ts";
 import { initTheme } from "../src/theme/theme.ts";
 
 function userEntry(id: string, parentId: string | null, text: string) {

@@ -1,3 +1,4 @@
+import { withSource } from "../events/source.ts";
 import type { Source } from "../events/source-types.ts";
 import type { Priority } from "../events/loop/types.ts";
 import type { PayloadEvent } from "../events/topics.ts";
@@ -51,6 +52,17 @@ export class Routed {
 	/** Holds a send the loop already has (one replayed from its store). */
 	adopt(held: Held): void {
 		this.held.add(held);
+	}
+
+	/** Rewrites the text of the held send whose message carries this exact `details` object, keeping its source headers. */
+	replaceContent(details: object, content: string): boolean {
+		for (const held of this.held) {
+			if ((held.message as { details?: unknown }).details !== details) continue;
+			const raw = { ...held.message, content };
+			held.message = held.sources ? withSource(raw, held.sources) : raw;
+			return true;
+		}
+		return false;
 	}
 
 	/** The loop delivered these. */

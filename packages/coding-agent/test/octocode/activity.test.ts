@@ -1,6 +1,6 @@
 import { animationClock, visibleWidth } from "@octocodeai/octocode-tui";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { WorkingStatusIndicator } from "../../src/modes/interactive/components/status-indicator.ts";
+import { WorkingStatusIndicator } from "../../src/modes/rust-tui/host/components/status-indicator.ts";
 import { initTheme } from "../../src/theme/theme.ts";
 import { stripAnsi } from "../../src/utils/ansi.ts";
 import { titledDialog, withDialog } from "../../src/octocode/shared/locks.ts";

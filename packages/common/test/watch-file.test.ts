@@ -16,9 +16,7 @@ vi.mock("../src/dir-watch.ts", async () => {
 			listener: (kind: string, name: string | null) => void,
 			options: { onError?: () => void } = {},
 		) => {
-			const watcher = nodeFs.watch(directory, { persistent: false }, (kind, name) =>
-				listener(kind, name === null ? null : String(name)),
-			);
+			const watcher = nodeFs.watch(directory, { persistent: false }, (kind, name) => listener(kind, name));
 			watcher.on("error", () => {
 				try {
 					watcher.close();
@@ -80,7 +78,7 @@ function driveNative() {
 	return {
 		native,
 		fire(file: string) {
-			for (const { directory, listener } of [...live])
+			for (const { directory, listener } of Array.from(live))
 				if (path.dirname(file) === directory) listener("rename", path.basename(file));
 		},
 	};

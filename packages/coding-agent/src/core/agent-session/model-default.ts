@@ -5,7 +5,7 @@ import type { ModelSettingsApi } from "../settings-manager/api/model.ts";
 type Selection = Pick<Model<any>, "provider" | "id">;
 
 /** The session switched successfully, but its requested startup default could not be saved. */
-export class DefaultModelSaveError extends Error {
+class DefaultModelSaveError extends Error {
 	constructor(model: Selection, cause: unknown) {
 		super(
 			`Using ${model.provider}/${model.id} for this chat. Could not save the default model: ${errorMessage(cause)}`,

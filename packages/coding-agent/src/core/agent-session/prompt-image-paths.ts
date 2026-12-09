@@ -28,7 +28,7 @@ const LEADING_PUNCTUATION = /^[(<[{"'`]+/;
 const TRAILING_PUNCTUATION = /[)>\]}"'`.,;:!?]+$/;
 
 /** Shell-style words: whitespace separates, quotes group, a backslash escapes the next character; undefined when a quote is left open. */
-export function splitPathWords(text: string): string[] | undefined {
+function splitPathWords(text: string): string[] | undefined {
 	const words: string[] = [];
 	let word = "";
 	let inWord = false;
@@ -87,7 +87,7 @@ function imagePathCandidates(text: string): string[] {
 	return [...new Set(found.map((entry) => entry.candidate))].slice(0, MAX_CANDIDATES);
 }
 
-export function resolveCandidate(candidate: string, cwd: string): string | undefined {
+function resolveCandidate(candidate: string, cwd: string): string | undefined {
 	if (!candidate.startsWith("file://")) return resolveUserFilePath(candidate, cwd);
 	try {
 		return fileURLToPath(candidate);

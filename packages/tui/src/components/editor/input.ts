@@ -116,6 +116,11 @@ export function handleEditorInput(editor: EditorModel, data: string): void {
 			const selected = editor.autocomplete.autocompleteList.getSelectedItem();
 			// An @ list that is still indexing has nothing to insert yet; Enter must not send the half-typed prompt.
 			if (!selected && editor.autocomplete.autocompleteIndexing) return;
+			// A directory opens (its entries list next); it is never the finished answer.
+			if (selected && (selected.kind === "directory" || selected.label.endsWith("/"))) {
+				editor.autocomplete.acceptCompletion(selected);
+				return;
+			}
 			const { cursorLine, cursorCol, lines } = editor.state;
 			const prefix = editor.autocomplete.autocompletePrefix;
 			const atInputStart = cursorLine === 0 && (lines[0] || "").slice(0, cursorCol - prefix.length).trim() === "";
@@ -127,7 +132,7 @@ export function handleEditorInput(editor: EditorModel, data: string): void {
 				// A command (or its `/path` argument) runs; a skill named mid-input only inserts. An argument typed in
 				// full (`/backlog tui`) runs too: a completion that changes nothing would only cost a second Enter.
 				const exact = commandArgument && editor.getText().trimEnd() === typed.trimEnd();
-				if ((prefix.startsWith("/") && !midInputSkill) || exact) {
+				if (((atInputStart || commandArgument) && prefix.startsWith("/") && !midInputSkill) || exact) {
 					editor.autocomplete.cancelAutocomplete();
 					// Fall through to submit
 				} else {

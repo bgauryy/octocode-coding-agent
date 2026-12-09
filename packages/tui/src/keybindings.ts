@@ -1,7 +1,7 @@
 import { matchesParsedKey } from "./keys/match.ts";
 import { type ParsedKeyId, parseKeyId } from "./keys/parse-key-id.ts";
 import { isKittyProtocolActive } from "./keys/state.ts";
-import type { KeyId } from "./keys/key-id.ts";
+import type { KeyId } from "@octocodeai/octocode-common/terminal-types";
 
 /**
  * Global keybinding registry.

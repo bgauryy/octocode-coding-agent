@@ -169,11 +169,11 @@ export interface AssistantMessage {
 	model: string;
 	responseModel?: string; // Concrete model reported by the provider when different from the requested `model`
 	responseId?: string; // Provider-specific response/message identifier when the upstream API exposes one
-	/** Exact provider-native effort level used for this response. Absent for legacy or unmanaged responses. */
+	/** Exact provider-native effort level used for this response. Absent for unmanaged responses. */
 	providerThinkingLevel?: string;
-	/** Octocode thinking level the agent loop requested for this response. Absent outside the agent loop and for legacy responses. */
+	/** Octocode thinking level the agent loop requested for this response. Absent outside the agent loop and when the response did not record it. */
 	thinkingLevel?: ModelThinkingLevel;
-	/** Set only when the thinking budget was reduced to fit the context. Absent when nothing was cut and for legacy responses. */
+	/** Set only when the thinking budget was reduced to fit the context. Absent when nothing was cut and when the response did not record it. */
 	thinkingBudget?: ThinkingBudgetReduction;
 	diagnostics?: AssistantMessageDiagnostic[]; // Redacted provider/runtime diagnostics for failures and recoveries.
 	usage: Usage;
@@ -197,7 +197,7 @@ export interface AssistantMessage {
 	timestamp: number;
 	/**
 	 * Milliseconds from `timestamp` until the response ended, measured with a monotonic clock. Set by
-	 * `AssistantMessageEventStream` on the final message of a response it saw start; absent for legacy messages and
+	 * `AssistantMessageEventStream` on the final message of a response it saw start; absent for messages recorded without it and
 	 * for deferred results fetched later.
 	 */
 	durationMs?: number;
@@ -278,9 +278,9 @@ export type ToolResultMessage<TDetails = JsonValue> =
 				isError: boolean;
 				/** Unix timestamp in milliseconds when the result was created. */
 				timestamp: number;
-				/** Milliseconds the tool's execution took, measured with a monotonic clock. Absent for legacy results. */
+				/** Milliseconds the tool's execution took, measured with a monotonic clock. Absent when the result did not record it. */
 				durationMs?: number;
-				/** Where the rest of the call's time went, around its execution. Absent for legacy results. */
+				/** Where the rest of the call's time went, around its execution. Absent when the result did not record it. */
 				phases?: ToolCallPhases;
 			}
 		: never;

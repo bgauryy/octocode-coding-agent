@@ -24,7 +24,7 @@ import { readRepositoryDiff, readUntrackedDiff } from "../utils/repository-diff.
  * constructor, lifecycle, session management, export and the feature system.
  */
 
-import type { AgentEvent, AgentMessage } from "@octocodeai/octocode-agent-core";
+import type { AgentEvent, AgentMessage, DeltaLaneConfig } from "@octocodeai/octocode-agent-core";
 import {
 	type AssistantMessage,
 	cleanupSessionResources,
@@ -34,6 +34,7 @@ import {
 import { emitFeatureEvent, handleAgentEvent } from "./agent-session/agent-events.ts";
 import type { AgentSessionApi } from "./agent-session/api.ts";
 import { checkCompaction } from "./agent-session/compaction-check.ts";
+import { installDeltaLane, wantsDeltas } from "./agent-session/delta-lane.ts";
 import { runDefaultCompaction } from "./agent-session/default-compaction.ts";
 import { buildFeatureRuntime, reloadFeatureRuntime } from "./agent-session/feature-host.ts";
 import type { SessionInternals } from "./agent-session/host.ts";
@@ -69,7 +70,6 @@ import type { BashOperations } from "./tools/bash.ts";
 import { noticeDisabledProvider, watchProviderSettings } from "./provider-sources/index.ts";
 import { disposeApplicationPort, getApplicationPort } from "./application/index.ts";
 
-export { type ParsedSkillBlock, parseSkillBlock } from "./agent-session/prompt-expansion.ts";
 export type {
 	AgentSessionConfig,
 	AgentSessionEvent,
@@ -118,7 +118,7 @@ export class AgentSession extends AgentSessionControl implements AgentSessionApi
 
 		// Always subscribe to agent events for internal handling
 		// (session persistence, features, auto-compaction, retry logic)
-		this._unsubscribeAgent = this.agent.subscribe(this._handleAgentEvent);
+		this._unsubscribeAgent = this.agent.subscribe(this._handleAgentEvent, { deltas: false });
 		installSessionAgentHooks(c);
 		c.models.applyContextBudget();
 
@@ -174,23 +174,30 @@ export class AgentSession extends AgentSessionControl implements AgentSessionApi
 		customInstructions?: string | SummaryFocus,
 		summaryRequest?: SummaryRequestPolicy,
 	): Promise<CompactionResult> {
-		return runDefaultCompaction(
-			{
-				session: this,
-				emit: (event) => this._emit(event),
-				getSummarizationRequestAuth: (requestModel, requestSignal) =>
-					this._getSummarizationRequestAuth(requestModel, requestSignal),
-				summarizationRetryCallbacks: (source) => this._summarizationRetryCallbacks(source),
-				cooldownWait: (wait) => this._c.agentEvents.modelWait.cooldown(wait),
-			},
-			preparation,
-			model,
-			signal,
-			reason,
-			customInstructions,
-			summaryRequest,
-		);
+		try {
+			return await runDefaultCompaction(
+				{
+					session: this,
+					emit: (event) => this._emit(event),
+					getSummarizationRequestAuth: (requestModel, requestSignal) =>
+						this._getSummarizationRequestAuth(requestModel, requestSignal),
+					summarizationRetryCallbacks: (source) => this._summarizationRetryCallbacks(source),
+					cooldownWait: (wait) => this._c?.agentEvents.modelWait.cooldown(wait),
+				},
+				preparation,
+				model,
+				signal,
+				reason,
+				customInstructions,
+				summaryRequest,
+			);
+		} finally {
+			this._c?.agentEvents.modelWait.stop();
+		}
 	}
+
+	/** Ends a `model_wait` no agent event will end. */
+	stopModelWait = (): void => this._c.agentEvents.modelWait.stop();
 
 	/** Dispatch automatic compaction after `agent_end` or before prompt submission (see `checkCompaction`). */
 	private async _checkCompaction(
@@ -207,13 +214,14 @@ export class AgentSession extends AgentSessionControl implements AgentSessionApi
 	}
 
 	// Lifecycle (documented on `AgentSessionApi`)
-
 	getTurnId(): string | undefined {
 		return this._run.logicalTurnId;
 	}
-	subscribe(listener: AgentSessionEventListener): () => void {
-		return this._listeners.subscribe(listener);
+	subscribe(listener: AgentSessionEventListener, options?: { deltas?: boolean }): () => void {
+		return this._listeners.subscribe(listener, options);
 	}
+	wantsDeltas = (): boolean => wantsDeltas(this, this._listeners);
+	setDeltaLane = (lane: DeltaLaneConfig | undefined): void => installDeltaLane(this, lane, this.wantsDeltas);
 	dispose(): void {
 		this._stopProviderWatch();
 		this._c.agentEvents.modelWait.stop();
@@ -233,7 +241,7 @@ export class AgentSession extends AgentSessionControl implements AgentSessionApi
 		this._featureHost.invalidate(
 			"This feature ctx is stale after session replacement or reload. Do not use a captured api or command ctx after ctx.newSession(), ctx.fork(), ctx.switchSession(), or ctx.reload(). For newSession, fork, and switchSession, move post-replacement work into withSession and use the ctx passed to withSession. For reload, do not use the old ctx after await ctx.reload().",
 		);
-		// Disconnect from agent events.
+		this._c.runLoop.fallback.dispose();
 		this._unsubscribeAgent?.();
 		this._unsubscribeAgent = undefined;
 		this._listeners.clear();

@@ -29,17 +29,17 @@ describe.runIf(Boolean(addon))("rust napi addon in-process", () => {
 		const guard = new (addon?.FileGuardHandle ?? Object)(dir) as NonNullable<
 			typeof addon
 		>["FileGuardHandle"]["prototype"];
-		expect(guard.readerName).toBe("read");
-		expect(() => guard.inspectMutation(file, "write")).toThrow(/not read/);
-		guard.recordRead(file);
-		const inspection = guard.inspectMutation(file, "write");
-		expect(inspection.exists).toBe(true);
-		expect(inspection.stale).toBe(false);
+		expect(guard.check(file, "write", "a.txt")).toMatch(/was not read in this session/);
+		guard.record(file);
+		expect(guard.check(file, "write", "a.txt") ?? undefined).toBeUndefined();
+		const inspection = guard.inspect(file, "write", "a.txt");
+		expect(inspection.refusal).toBeUndefined();
+		expect(inspection.current).toBeDefined();
 		fs.writeFileSync(file, "changed content\n");
-		expect(() => guard.inspectMutation(file, "write")).toThrow(/changed on disk/);
-		expect(guard.inspectMutation(path.join(dir, "new.txt"), "write").exists).toBe(false);
+		expect(guard.check(file, "write", "a.txt")).toMatch(/changed on disk/);
+		expect(guard.inspect(path.join(dir, "new.txt"), "write", "new.txt").current).toBeUndefined();
 		const badMode: unknown = "bogus";
-		expect(() => (guard.inspectMutation as (p: string, m: unknown) => unknown)(file, badMode)).toThrow(
+		expect(() => (guard.check as (p: string, m: unknown, d: string) => unknown)(file, badMode, "a.txt")).toThrow(
 			/unknown mutation mode/,
 		);
 	});
@@ -94,6 +94,7 @@ describe.runIf(Boolean(addon))("rust napi addon in-process", () => {
 						lease: { runId, agentId: "a", cwd: dir, hooks: "off" },
 						// Nothing listens here: a run that got past the refusal would fail to connect, not settle as refused.
 						endpoint: { api: "anthropic-messages", url: "http://127.0.0.1:9/v1/messages", model, provider: "p" },
+						hostModel: { provider: "p", id: model, api: "anthropic-messages" },
 					},
 				}),
 			);

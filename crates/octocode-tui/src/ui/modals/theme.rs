@@ -7,8 +7,6 @@
 //! which the picker opens on when the setting already names a pair (`themes.list.auto`). Each half picks from the
 //! themes with a preview; Esc there goes back to the pair. `Apply` saves the pair (`theme.set{name, auto}`, `name`
 //! being the half for the terminal's appearance now); `Change mode` goes back to one theme.
-//!
-//! Source: `modes/interactive/components/settings-selector/theme-submenu.ts`.
 
 use ratatui::crossterm::event::KeyEvent;
 use ratatui::text::{Line, Span};

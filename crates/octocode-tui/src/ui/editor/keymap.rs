@@ -1,5 +1,5 @@
 //! Editor commands (`tui.editor.*`, `tui.input.*` ids of `keymap.rs`) to `EditorAction`s, and the few keys the
-//! Node editor handles in code rather than through its registry.
+//! TypeScript editor handles in code rather than through its registry.
 //!
 //! Chords live in `keymap.rs` (data); this file maps command ids only. Submit, follow-up,
 //! jump-to-character, the clipboard paste and the escape chain need view or session state and are handled by
@@ -53,7 +53,7 @@ pub fn typed_char(key: &KeyEvent) -> Option<char> {
     }
 }
 
-/// Keys the Node editor takes in code: Shift+Space types a space, Shift+Backspace and Shift+Delete delete
+/// Keys the TypeScript editor takes in code: Shift+Space types a space, Shift+Backspace and Shift+Delete delete
 /// (`input.ts:163-170`, `:309-312`).
 pub fn shift_variant(key: &KeyEvent) -> Option<EditorAction> {
     if key.modifiers != KeyModifiers::SHIFT {

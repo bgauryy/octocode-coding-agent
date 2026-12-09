@@ -152,8 +152,8 @@ describe.skipIf(!tmuxAvailable)("folder trust prompt", () => {
 		const box = untrustedProject();
 		const term = terminal(box);
 		await term.until((s) => s.includes("Do you trust this folder?"), "trust prompt");
-		// The folder is shown whole: a path wider than the terminal wraps onto the next indented row.
-		expect(term.screen().replace(/\n +/g, "")).toContain(box.project);
+		// The folder is shown whole: a path wider than the dialog wraps onto the next row inside the dialog's border.
+		expect(term.screen().replace(/\s*[│\n]+\s*/g, "")).toContain(box.project);
 		expect(term.screen()).toContain("AGENTS");
 		// Nothing was read or sent yet.
 		expect(endpoint.requests).toHaveLength(0);

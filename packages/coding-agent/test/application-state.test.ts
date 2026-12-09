@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ApplicationSnapshot } from "@octocodeai/octocode-contracts";
 import type { AgentSession, AgentSessionEvent } from "../src/core/agent-session.ts";
-import { getApplicationPort, type ApplicationService } from "../src/core/application/index.ts";
+import { getApplicationPort, type ApplicationHandle } from "../src/core/application/index.ts";
 
-const services: ApplicationService[] = [];
+const services: ApplicationHandle[] = [];
 afterEach(() => {
 	for (const service of services.splice(0)) service.dispose();
 	vi.restoreAllMocks();

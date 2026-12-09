@@ -45,6 +45,7 @@ impl Harness {
         store.app.cols = width;
         store.app.rows = height;
         let mut view = ViewState::new();
+        view.transcript.unlimited_measure_budget();
         view.layers.sync(&store);
         Self {
             store,
@@ -505,6 +506,7 @@ fn banner_store(notices: usize) -> Store {
         reason: "resume".into(),
         has_messages: true,
         backlog: None,
+        strip: Vec::new(),
     });
     for index in 0..notices {
         store.transcript.push_notice(
@@ -572,6 +574,7 @@ fn a_banner_out_of_view_at_a_fresh_start_settles_without_frames() {
         reason: "startup".into(),
         has_messages: false,
         backlog: None,
+        strip: Vec::new(),
     });
     // A kept scrollbar runs no hide timer after the scroll, so any frame asked for would be the reveal's.
     store.session.meta.settings.interaction.scrollbar = "always".into();
@@ -682,15 +685,15 @@ fn widgets_draw_above_and_below_the_editor_with_colours_and_without_control_sequ
         harness.screen()
     );
 
-    // A widget shows ten lines, then says it was cut.
-    let lines: Vec<String> = (1..=12).map(|index| format!("queued {index:02}")).collect();
+    // A widget shows sixteen lines, then says it was cut.
+    let lines: Vec<String> = (1..=18).map(|index| format!("queued {index:02}")).collect();
     let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
     set_widget(&mut harness, "above", &lines, "aboveEditor");
     harness.draw();
     let first = row_of(&harness, "queued 01").expect("the first line");
-    assert_eq!(row_of(&harness, "queued 10"), Some(first + 9));
-    assert!(row_of(&harness, "queued 11").is_none());
-    assert_eq!(row_of(&harness, "... (widget truncated)"), Some(first + 10));
+    assert_eq!(row_of(&harness, "queued 16"), Some(first + 15));
+    assert!(row_of(&harness, "queued 17").is_none());
+    assert_eq!(row_of(&harness, "... (widget truncated)"), Some(first + 16));
 
     // Clearing a widget (no lines) removes it.
     let clear = json!({"type": "ui.request", "request": {
@@ -701,4 +704,45 @@ fn widgets_draw_above_and_below_the_editor_with_colours_and_without_control_sequ
     )]);
     harness.draw();
     assert!(row_of(&harness, "below line").is_none());
+}
+
+/// The agents panel's rows are a widget the host draws; a click on one goes back to the host as the line it hit, so the
+/// panel can open that agent's detail. A blank line takes no row, so the line numbers are the host's, not the screen's.
+#[test]
+fn a_click_on_a_widget_row_sends_that_widget_line_to_the_host() {
+    let mut harness = Harness::new(demo_store(), 100, 32);
+    set_widget(
+        &mut harness,
+        "octocode-agents",
+        &["🦑 lead", "", "├ ⠋ scout", "├ ✓ fixer"],
+        "belowEditor",
+    );
+    harness.draw();
+    let y = row_of(&harness, "fixer").expect("the third line is drawn");
+    harness.effects.clear();
+    harness.click(Position::new(6, y));
+    assert!(
+        harness.effects.iter().any(|effect| matches!(
+            effect,
+            Effect::Send(ClientFrame::WidgetClick { key, line })
+                if key == "octocode-agents" && *line == 3
+        )),
+        "{:?}",
+        harness.effects
+    );
+}
+
+#[test]
+fn a_click_beside_the_widget_sends_nothing() {
+    let mut harness = Harness::new(demo_store(), 100, 32);
+    set_widget(&mut harness, "w", &["only line"], "belowEditor");
+    harness.draw();
+    harness.effects.clear();
+    harness.click(Position::new(6, 0));
+    assert!(
+        !harness
+            .effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Send(ClientFrame::WidgetClick { .. })))
+    );
 }

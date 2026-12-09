@@ -30,9 +30,10 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
-use crate::protocol::{BacklogCounts, HostMeta};
+use crate::protocol::{BacklogCounts, HostMeta, WarningEntry};
 use crate::store::Store;
 use crate::text::home_tilde;
+use crate::text::sanitize::sanitized;
 use crate::text::{line_width, truncate_line};
 use crate::theme::color_mode::{ColorMode, degrade};
 use crate::theme::effects::gradient_at;
@@ -136,6 +137,252 @@ impl BacklogRow {
     }
 }
 
+/// How many actionable entries the collapsed summary names (`COLLAPSED_ENTRIES` in `warning-summary.ts`).
+const COLLAPSED_ENTRIES: usize = 2;
+
+/// One line of the warnings summary.
+#[derive(Debug, Clone, PartialEq)]
+struct WarnRow {
+    error: bool,
+    title: String,
+    command: Option<String>,
+    detail: Vec<String>,
+}
+
+/// The startup warnings summary (`WarningSummary`): the count and the entries it names. Information entries and
+/// resolved ones are neither counted nor listed. Collapsed it names the two most urgent entries that have a fix;
+/// expanded (ctrl+o) every entry with its detail.
+#[derive(Debug, Clone, PartialEq)]
+struct Summary {
+    total: usize,
+    expanded: bool,
+    rows: Vec<WarnRow>,
+}
+
+fn is_active(entry: &WarningEntry) -> bool {
+    !entry.resolved && entry.severity != "info"
+}
+
+impl Summary {
+    fn of(meta: &HostMeta, expanded: bool) -> Option<Self> {
+        let mut active: Vec<&WarningEntry> =
+            meta.warnings.iter().filter(|e| is_active(e)).collect();
+        if active.is_empty() {
+            return None;
+        }
+        // Errors before warnings; within a severity, the most recently seen first.
+        active.sort_by(|a, b| {
+            (b.severity == "error")
+                .cmp(&(a.severity == "error"))
+                .then(b.last_seen.total_cmp(&a.last_seen))
+        });
+        let has_fix =
+            |entry: &&&WarningEntry| entry.fix.as_ref().is_some_and(|fix| fix.command.is_some());
+        let shown: Vec<&WarningEntry> = if expanded {
+            active.clone()
+        } else {
+            active
+                .iter()
+                .filter(has_fix)
+                .take(COLLAPSED_ENTRIES)
+                .copied()
+                .collect()
+        };
+        let rows = shown
+            .into_iter()
+            .map(|entry| WarnRow {
+                error: entry.severity == "error",
+                title: unmarked(&entry.title),
+                command: entry
+                    .fix
+                    .as_ref()
+                    .and_then(|fix| fix.command.as_deref())
+                    .map(sanitized),
+                detail: if expanded {
+                    entry.detail.iter().map(|line| sanitized(line)).collect()
+                } else {
+                    Vec::new()
+                },
+            })
+            .collect();
+        Some(Self {
+            total: active.len(),
+            expanded,
+            rows,
+        })
+    }
+
+    /// The summary line plus one row per entry (and per detail line when expanded).
+    fn height(&self) -> u16 {
+        let rows: usize = self.rows.iter().map(|row| 1 + row.detail.len()).sum();
+        u16::try_from(1 + rows).unwrap_or(u16::MAX)
+    }
+}
+
+/// The title without the mark it may bring (`⚠`, `✗`, `✓`): the row draws its own, so there is one.
+fn unmarked(title: &str) -> String {
+    let clean = sanitized(title);
+    clean
+        .trim_start_matches(|c: char| matches!(c, '⚠' | '✗' | '✓' | '!') || c.is_whitespace())
+        .to_string()
+}
+
+fn summary_lines(theme: &Theme, summary: &Summary, fit: usize) -> Vec<Line<'static>> {
+    let set = glyphs::set();
+    let dim = theme.style(Token::Dim);
+    let noun = if summary.total == 1 {
+        "warning"
+    } else {
+        "warnings"
+    };
+    let mut lines = vec![truncate_line(
+        &Line::from(vec![
+            Span::styled(
+                format!("{} {} {noun}", set.warning, summary.total),
+                theme.style(Token::Warning),
+            ),
+            Span::styled(" · /warnings · ctrl+o details", dim),
+        ]),
+        fit,
+    )];
+    for row in &summary.rows {
+        let (mark, token) = if row.error {
+            (set.failed, Token::Error)
+        } else {
+            (set.warning, Token::Warning)
+        };
+        let mut spans = vec![
+            Span::raw("  "),
+            Span::styled(mark.to_string(), theme.style(token)),
+            Span::raw(format!(" {}", row.title)),
+        ];
+        if let Some(command) = &row.command {
+            spans.push(Span::styled(format!(" · {command}"), dim));
+        }
+        lines.push(truncate_line(&Line::from(spans), fit));
+        for detail in &row.detail {
+            lines.push(truncate_line(
+                &Line::from(Span::styled(format!("    {detail}"), dim)),
+                fit,
+            ));
+        }
+    }
+    lines
+}
+
+/// One kind of the status strip (`StatusStrip` in `startup-strip.ts`): `Skills ✓ 17`.
+#[derive(Debug, Clone, PartialEq)]
+struct StripKind {
+    label: String,
+    state: String,
+    count: Option<String>,
+    detail: Option<String>,
+}
+
+/// The status strip: collapsed, every kind on one line; expanded (ctrl+o), one line per kind with where its items came from.
+#[derive(Debug, Clone, PartialEq)]
+struct Strip {
+    expanded: bool,
+    kinds: Vec<StripKind>,
+}
+
+impl Strip {
+    fn of(meta: &HostMeta, expanded: bool) -> Option<Self> {
+        let kinds: Vec<StripKind> = meta
+            .startup
+            .as_ref()?
+            .strip
+            .iter()
+            .map(|kind| StripKind {
+                label: sanitized(&kind.label),
+                state: kind.state.clone(),
+                count: kind.count.as_deref().map(sanitized),
+                detail: kind.detail.as_deref().map(sanitized),
+            })
+            .collect();
+        (!kinds.is_empty()).then_some(Self { expanded, kinds })
+    }
+
+    fn height(&self) -> u16 {
+        if self.expanded {
+            u16::try_from(self.kinds.len()).unwrap_or(u16::MAX)
+        } else {
+            1
+        }
+    }
+}
+
+fn strip_lines(theme: &Theme, strip: &Strip, fit: usize) -> Vec<Line<'static>> {
+    let set = glyphs::set();
+    let dim = theme.style(Token::Dim);
+    let kind_spans = |kind: &StripKind| {
+        let (mark, token) = match kind.state.as_str() {
+            "broken" => (set.failed, Token::Error),
+            "attention" => (set.warning, Token::Warning),
+            "off" => (set.none, Token::Dim),
+            _ => (set.done, Token::Success),
+        };
+        let mut spans = vec![
+            Span::styled(
+                kind.label.clone(),
+                theme.style(Token::MdHeading).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(format!(" {mark}"), theme.style(token)),
+        ];
+        if let Some(count) = &kind.count {
+            spans.push(Span::styled(
+                format!(" {count}"),
+                theme.style(Token::Accent),
+            ));
+        }
+        spans
+    };
+    if strip.expanded {
+        return strip
+            .kinds
+            .iter()
+            .map(|kind| {
+                let mut spans = kind_spans(kind);
+                if let Some(detail) = &kind.detail {
+                    spans.push(Span::styled(format!("  {detail}"), dim));
+                }
+                truncate_line(&Line::from(spans), fit)
+            })
+            .collect();
+    }
+    let mut spans = Vec::new();
+    for (index, kind) in strip.kinds.iter().enumerate() {
+        if index > 0 {
+            spans.push(Span::styled(glyphs::SEPARATOR, dim));
+        }
+        spans.extend(kind_spans(kind));
+    }
+    vec![truncate_line(&Line::from(spans), fit)]
+}
+
+/// What follows the identity and backlog rows: the status strip, then the warnings summary.
+#[derive(Debug, Clone, PartialEq, Default)]
+struct Tail {
+    strip: Option<Strip>,
+    summary: Option<Summary>,
+}
+
+impl Tail {
+    fn height(&self) -> u16 {
+        self.strip.as_ref().map_or(0, Strip::height)
+            + self.summary.as_ref().map_or(0, Summary::height)
+    }
+}
+
+fn summary_of(ctx: &Ctx<'_>) -> Tail {
+    let meta = &ctx.store.session.meta;
+    let expanded = ctx.store.transcript.expand_all;
+    Tail {
+        strip: Strip::of(meta, expanded),
+        summary: Summary::of(meta, expanded),
+    }
+}
+
 fn backlog_of(meta: &HostMeta) -> Option<BacklogRow> {
     meta.startup
         .as_ref()?
@@ -145,23 +392,25 @@ fn backlog_of(meta: &HostMeta) -> Option<BacklogRow> {
 }
 
 /// What a settled banner was built from.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 struct Key {
     width: u16,
     mode: ColorMode,
     ramp: [Rgb; 4],
     styles: [Style; 7],
     backlog: Option<BacklogRow>,
+    summary: Tail,
 }
 
 impl Key {
-    fn of(theme: &Theme, width: u16, backlog: Option<BacklogRow>) -> Self {
+    fn of(theme: &Theme, width: u16, backlog: Option<BacklogRow>, summary: Tail) -> Self {
         Self {
             width,
             mode: theme.mode,
             ramp: BRAND.map(|token| theme.concrete(token)),
             styles: TEXT_TOKENS.map(|token| theme.style(token)),
             backlog,
+            summary,
         }
     }
 }
@@ -358,6 +607,7 @@ fn build(
     width: u16,
     identity: &Identity,
     backlog: Option<&BacklogRow>,
+    tail: &Tail,
     reveal: f32,
     shimmer: Option<f32>,
 ) -> Built {
@@ -394,6 +644,20 @@ fn build(
         } else {
             Line::default()
         });
+    }
+    if let Some(strip) = &tail.strip {
+        if settled {
+            lines.extend(strip_lines(theme, strip, fit));
+        } else {
+            lines.extend((0..strip.height()).map(|_| Line::default()));
+        }
+    }
+    if let Some(summary) = &tail.summary {
+        if settled {
+            lines.extend(summary_lines(theme, summary, fit));
+        } else {
+            lines.extend((0..summary.height()).map(|_| Line::default()));
+        }
     }
     Built { lines, link }
 }
@@ -492,7 +756,7 @@ impl Component for Banner {
         }
         // A spacer row, two rows of mark (or the word and a blank row) and the identity row at every width and
         // during the reveal, plus the backlog row when the host sent counts.
-        4 + u16::from(backlog_of(&ctx.store.session.meta).is_some())
+        4 + u16::from(backlog_of(&ctx.store.session.meta).is_some()) + summary_of(ctx).height()
     }
 
     fn render(&self, ctx: &Ctx<'_>, area: Rect, buf: &mut Buffer, view: &mut ViewState) {
@@ -539,6 +803,7 @@ impl Banner {
         }
         let meta = &ctx.store.session.meta;
         let backlog = backlog_of(meta);
+        let summary = summary_of(ctx);
         let state = &mut view.banner;
         if capture(state, ctx.store) {
             state.cache = None;
@@ -558,19 +823,28 @@ impl Banner {
                     area.width,
                     identity,
                     backlog.as_ref(),
+                    &summary,
                     typing,
                     shimmer,
                 );
                 &running
             }
             Reveal::Done => {
-                let key = Key::of(ctx.theme, area.width, backlog);
+                let key = Key::of(ctx.theme, area.width, backlog, summary.clone());
                 if state
                     .cache
                     .as_ref()
                     .is_none_or(|(cached, _)| *cached != key)
                 {
-                    let built = build(ctx.theme, area.width, identity, backlog.as_ref(), 1.0, None);
+                    let built = build(
+                        ctx.theme,
+                        area.width,
+                        identity,
+                        backlog.as_ref(),
+                        &summary,
+                        1.0,
+                        None,
+                    );
                     state.cache = Some((key, built));
                 }
                 match state.cache.as_ref() {
@@ -615,7 +889,7 @@ impl Banner {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::{BacklogStates, StartupInfo};
+    use crate::protocol::{BacklogStates, StartupInfo, StripEntry, WarningEntry, WarningFix};
     use crate::text::str_width;
 
     fn store(startup: Option<(&str, bool)>) -> Store {
@@ -628,6 +902,7 @@ mod tests {
             reason: reason.into(),
             has_messages: has,
             backlog: None,
+            strip: Vec::new(),
         });
         store
     }
@@ -707,6 +982,145 @@ mod tests {
 
     fn rgb(color: Rgb) -> Color {
         Color::Rgb(color.0, color.1, color.2)
+    }
+
+    fn entry(severity: &str, title: &str, command: Option<&str>, seen: f64) -> WarningEntry {
+        WarningEntry {
+            id: title.into(),
+            severity: severity.into(),
+            title: title.into(),
+            detail: vec![format!("{title} detail")],
+            fix: command.map(|command| WarningFix {
+                command: Some(command.into()),
+                url: None,
+            }),
+            last_seen: seen,
+            resolved: false,
+        }
+    }
+
+    fn rows_of(store: &Store, width: u16) -> Vec<String> {
+        let theme = Theme::default();
+        let ctx = Ctx::new(store, &theme, Instant::now(), 0.0);
+        let rows = Banner.desired_height(&ctx, width);
+        let area = Rect::new(0, 0, width, rows);
+        let mut buf = Buffer::empty(area);
+        let mut view = ViewState::new();
+        Banner::draw(&ctx, area, 0, &mut buf, &mut view);
+        (0..rows)
+            .map(|y| row(&buf, y).trim_end().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn startup_at_120_columns_is_a_strip_and_one_summary_in_at_most_11_rows() {
+        let mut store = settled();
+        with_backlog(&mut store, counts([1, 2, 3, 4], [0, 1, 0, 0]));
+        store.session.meta.warnings = vec![
+            entry("warning", "skill clash", Some("/skills"), 1.0),
+            entry("error", "⚠ settings broken", Some("/settings"), 2.0),
+            entry("warning", "no fix here", None, 9.0),
+            entry("info", "skipped duplicate", None, 9.0),
+            WarningEntry {
+                resolved: true,
+                ..entry("error", "gone", Some("/gone"), 9.0)
+            },
+        ];
+        let rows = rows_of(&store, 120);
+        assert!(rows.len() <= 11, "{rows:#?}");
+        // spacer, two rows of mark, the identity strip, backlog, the summary and its two entries
+        assert_eq!(rows.len(), 8, "{rows:#?}");
+        assert!(rows[3].starts_with("v1.3.0"), "{rows:#?}");
+        assert_eq!(
+            rows[5], "⚠ 3 warnings · /warnings · ctrl+o details",
+            "{rows:#?}"
+        );
+        // errors first, a single mark when the title brings its own, and the fix command after the title
+        assert_eq!(rows[6], "  ✗ settings broken · /settings", "{rows:#?}");
+        assert_eq!(rows[7], "  ⚠ skill clash · /skills", "{rows:#?}");
+    }
+
+    fn with_strip(store: &mut Store) {
+        let entry = |label: &str, state: &str, count: Option<&str>, detail: &str| StripEntry {
+            label: label.into(),
+            state: state.into(),
+            count: count.map(Into::into),
+            detail: Some(detail.into()),
+        };
+        store.session.meta.startup.as_mut().expect("startup").strip = vec![
+            entry("Context", "ready", None, "project 1"),
+            entry("Skills", "ready", Some("17"), "global 3 · project 14"),
+            entry("Keys", "attention", Some("2"), "1 duplicate"),
+            entry("Model", "ready", None, "gpt-x · /model"),
+        ];
+    }
+
+    #[test]
+    fn the_status_strip_is_one_line_and_ctrl_o_lists_each_kind() {
+        let mut store = settled();
+        with_strip(&mut store);
+        let rows = rows_of(&store, 120);
+        assert_eq!(rows.len(), 5, "{rows:#?}");
+        assert_eq!(
+            rows[4], "Context ✓ · Skills ✓ 17 · Keys ⚠ 2 · Model ✓",
+            "{rows:#?}"
+        );
+        store.transcript.expand_all = true;
+        let rows = rows_of(&store, 120);
+        assert_eq!(rows.len(), 4 + 4, "{rows:#?}");
+        assert_eq!(rows[5], "Skills ✓ 17  global 3 · project 14", "{rows:#?}");
+        assert_eq!(rows[7], "Model ✓  gpt-x · /model", "{rows:#?}");
+    }
+
+    #[test]
+    fn the_strip_and_summary_fit_11_rows_and_the_strip_truncates() {
+        let mut store = settled();
+        with_strip(&mut store);
+        store.session.meta.warnings = vec![
+            entry("warning", "a", Some("/a"), 1.0),
+            entry("error", "b", Some("/b"), 2.0),
+            entry("warning", "c", Some("/c"), 3.0),
+        ];
+        let rows = rows_of(&store, 120);
+        assert!(rows.len() <= 11, "{rows:#?}");
+        assert_eq!(rows.len(), 4 + 1 + 3, "{rows:#?}");
+        assert!(rows[5].starts_with("⚠ 3 warnings"), "{rows:#?}");
+        let narrow = rows_of(&store, 30);
+        assert!(narrow.iter().all(|row| str_width(row) <= 30), "{narrow:#?}");
+    }
+
+    #[test]
+    fn without_active_warnings_there_is_no_summary_row() {
+        let mut store = settled();
+        store.session.meta.warnings = vec![entry("info", "duplicate", None, 1.0)];
+        assert_eq!(height(&store), [4, 4, 4]);
+        assert_eq!(rows_of(&store, 120).len(), 4);
+    }
+
+    #[test]
+    fn the_summary_updates_in_place_and_expands_with_ctrl_o() {
+        let mut store = settled();
+        store.session.meta.warnings = vec![entry("warning", "late", Some("/fix"), 1.0)];
+        assert_eq!(
+            rows_of(&store, 120)[4],
+            "⚠ 1 warning · /warnings · ctrl+o details"
+        );
+        store
+            .session
+            .meta
+            .warnings
+            .push(entry("warning", "plain", None, 2.0));
+        assert_eq!(
+            rows_of(&store, 120)[4],
+            "⚠ 2 warnings · /warnings · ctrl+o details"
+        );
+        store.transcript.expand_all = true;
+        let rows = rows_of(&store, 120);
+        assert_eq!(rows.len(), 4 + 1 + 4, "{rows:#?}");
+        assert!(
+            rows.iter().any(|row| row == "    plain detail"),
+            "{rows:#?}"
+        );
     }
 
     #[test]

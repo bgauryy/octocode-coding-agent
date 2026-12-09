@@ -583,10 +583,11 @@ pub(crate) fn split_string(literals: &[Option<String>], start: usize) -> Option<
     let mut operands = 0usize;
     while at < literals.len() {
         let token = literals[at].clone()?;
-        if wrapper.as_deref() == Some("env") && token.starts_with('-') {
-            if let Some(split) = env_split(literals, at) {
-                return Some(split);
-            }
+        if wrapper.as_deref() == Some("env")
+            && token.starts_with('-')
+            && let Some(split) = env_split(literals, at)
+        {
+            return Some(split);
         }
         if is_wrapper(&token) {
             let name = base(&token).to_owned();

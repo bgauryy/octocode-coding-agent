@@ -2,21 +2,16 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { processAlive } from "../../src/octocode/shared/process.ts";
 import { tmp } from "./helpers.ts";
 
 const posix = process.platform !== "win32";
 const src = (rel: string): string => fileURLToPath(new URL(`../../src/${rel}`, import.meta.url));
 
-async function until(done: () => boolean, ms: number): Promise<boolean> {
-	const end = Date.now() + ms;
-	while (Date.now() < end) {
-		if (done()) return true;
-		await new Promise((resolve) => setTimeout(resolve, 100));
-	}
-	return done();
-}
+/** Resolves once `done()` holds; rejects with the failed expectation after `ms`. */
+const until = (done: () => boolean, ms: number): Promise<void> =>
+	vi.waitFor(() => expect(done()).toBe(true), { timeout: ms, interval: 100 });
 
 /** Runs `body` in a host that is then SIGKILLed; returns the pid the body published once it ran. */
 async function killedHostLeaves(body: string): Promise<number> {
@@ -31,12 +26,12 @@ setInterval(() => {}, 1000);
 `,
 	);
 	const child = spawn(process.execPath, [host], { stdio: "ignore", env: { ...process.env, REPORT: report } });
-	expect(await until(() => fs.existsSync(report), 15_000)).toBe(true);
+	await until(() => fs.existsSync(report), 15_000);
 	const pid = Number(fs.readFileSync(report, "utf8"));
 	try {
 		expect(processAlive(pid)).toBe(true);
 		child.kill("SIGKILL");
-		expect(await until(() => !processAlive(pid), 15_000)).toBe(true);
+		await until(() => !processAlive(pid), 15_000);
 	} finally {
 		try {
 			process.kill(-pid, "SIGKILL");

@@ -108,6 +108,11 @@ pub enum Outgoing {
     },
     /// A clicked link or path; the host opens it (`open`).
     Open(OpenTarget),
+    /// A click on line `line` of the component widget `key` (`widget.click`).
+    WidgetClick {
+        key: String,
+        line: usize,
+    },
     /// Shift+Tab: step the permission mode (`permission.cycle`); the chip arrives in the next `host.footer`.
     PermissionCycle,
 }
@@ -199,7 +204,7 @@ pub enum Action {
     /// The terminal answered the colour queries (startup, or a re-probe on focus-in): the theme follows them, and
     /// the host hears of a changed appearance, or of changed colours under the same one (`terminal.appearance`).
     TerminalColors(crate::theme::TerminalColors),
-    /// The terminal is gone (its input closed): quit with exit code 1.
+    /// The terminal is gone (its input closed): quit with exit code 129 (as a hangup).
     TerminalGone,
     /// SIGTERM, SIGHUP or SIGINT arrived: quit with this exit code (128 plus the signal).
     Signal(i32),

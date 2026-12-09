@@ -28,6 +28,11 @@ export function noteWorkspace(cwd: string): void {
 	workspaces.add(cwd);
 }
 
+/** Stops periodic turn-end embedding passes for a workspace whose main session shut down. */
+export function forgetWorkspace(cwd: string): void {
+	workspaces.delete(cwd);
+}
+
 /** Asks for a pass soon; `throttled` skips the request when one was made less than `TURN_INTERVAL_MS` ago. */
 export function requestEmbedding(throttled = false, now = Date.now()): void {
 	if (workspaces.size === 0) return;

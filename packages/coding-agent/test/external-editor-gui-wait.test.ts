@@ -7,7 +7,7 @@ vi.mock(import("node:child_process"), async (importOriginal) => ({
 	spawn,
 }));
 
-import { editInExternalEditor } from "../src/modes/interactive/external-editor.ts";
+import { editInExternalEditor } from "../src/modes/rust-tui/host/external-editor.ts";
 
 beforeEach(() => {
 	spawn.mockReset();

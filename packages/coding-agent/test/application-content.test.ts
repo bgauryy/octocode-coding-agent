@@ -1,10 +1,10 @@
 import { afterEach, expect, it } from "vitest";
 import type { ApplicationEvent, ApplicationFrame } from "@octocodeai/octocode-contracts";
-import { getApplicationPort, type ApplicationService } from "../src/core/application/index.ts";
+import { getApplicationPort, type ApplicationHandle } from "../src/core/application/index.ts";
 import type { AgentSession, AgentSessionEvent } from "../src/core/agent-session.ts";
 import { writtenSummary } from "./octocode/fixtures/compaction-summary.ts";
 
-const open: ApplicationService[] = [];
+const open: ApplicationHandle[] = [];
 afterEach(() => {
 	for (const service of open.splice(0)) service.dispose();
 });
@@ -34,7 +34,7 @@ function fixture(messages: unknown[] = []) {
 	open.push(service);
 	return { service, session, calls, emit: (event: unknown) => listener?.(event as AgentSessionEvent) };
 }
-async function snapshot(service: ApplicationService) {
+async function snapshot(service: ApplicationHandle) {
 	const connection = service.connect();
 	const frame = (await connection[Symbol.asyncIterator]().next()).value as ApplicationFrame;
 	connection.close();

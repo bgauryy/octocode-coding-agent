@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+import { thinParameters } from "../../../mcp/src/api.ts";
 import { getMcpSwitch } from "../../../mcp/src/switch.ts";
 import { fauxAssistantMessage, getCurrentSystemMessage, getCurrentTools } from "@octocodeai/octocode-ai";
 import type { FauxModelDefinition, SystemMessage } from "@octocodeai/octocode-ai/compat";
@@ -178,12 +180,12 @@ export function createMcpRefreshSetup(harnesses: Harness[]) {
 			await harness.session.prompt(text);
 			return systemMessages(harness, from);
 		};
-		const thin = (name: string) =>
-			(
-				getCurrentTools(harness.session.messages).find((tool) => tool.name === name)?.parameters as {
-					additionalProperties?: unknown;
-				}
-			)?.additionalProperties === true;
+		// Thin: the declaration is the thin form of the server's schema (an open `{ type: "object" }` when it lists no fields).
+		const thin = (name: string) => {
+			const declared = getCurrentTools(harness.session.messages).find((tool) => tool.name === name)?.parameters;
+			const schema = server.tools.find((tool) => `mcp__docs__${tool.name}` === name)?.inputSchema;
+			return declared !== undefined && schema !== undefined && isDeepStrictEqual(declared, thinParameters(schema));
+		};
 		return { harness, calls, callable, listChanged, reconnect, turn, thin, switchMcp };
 	};
 }

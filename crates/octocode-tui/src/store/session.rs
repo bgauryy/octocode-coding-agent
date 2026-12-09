@@ -42,6 +42,8 @@ pub struct SessionSlice {
     pub phase: Option<Phase>,
     /// While the phase is not terminal: when its job started (ms since the epoch).
     pub job_started_at: Option<f64>,
+    /// When the live session entered `Waiting`/`Resuming` after settling (`None` on fresh snapshots, which fall back to `job_started_at`).
+    pub wait_started_at: Option<std::time::Instant>,
     pub status: SessionStatus,
     pub status_detail: Option<String>,
     pub status_until: Option<f64>,

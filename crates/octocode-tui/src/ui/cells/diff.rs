@@ -1,7 +1,6 @@
 //! Diff blocks: per-file head `<op> <path> [from →] +A -R` and the patch under it, in the numbered edit form
 //! (`+12 text`) or the unified form (`@@` hunks), with line and word tints, bold word fallback, paired word diff and
-//! per-block syntax highlighting. Port of `theme/diff.ts` (`renderDiff`) and the diff case of
-//! `modes/interactive/components/tool-execution/display.ts`.
+//! per-block syntax highlighting. Port of `theme/diff.ts` (`renderDiff`).
 //!
 //! Line tints 0.16 (dark) or 0.12 (light) and
 //! word tints 0.4 or 0.3 mixed from the diff colours over the terminal background, off for 16 colours, no colour and

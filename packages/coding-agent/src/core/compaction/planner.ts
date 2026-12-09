@@ -2,7 +2,7 @@ import type { AgentMessage } from "@octocodeai/octocode-agent-core";
 import type { CompactionEntry, ProjectedSessionEntry, SessionEntry } from "../session-manager.ts";
 import { buildPathProjection } from "../session-manager/context.ts";
 import { archivedSummary } from "./checkpoint.ts";
-import { type CutPointResult, findProjectedCutPoint, recentMessageTokens } from "./cut-point.ts";
+import { type CutPointResult, cutFactEntries, cutPointFromFacts, recentMessageTokens } from "./cut-point.ts";
 import { estimateProjectedContextTokens } from "./tokens.ts";
 import { createFileOps, extractFileOpsFromMessage, type FileOperations } from "./utils.ts";
 
@@ -142,6 +142,7 @@ export function createCompactionPlanner(
 	const boundaryEnd = projectedEntries.length;
 	let cachedTokensBefore = knownTokensBefore;
 	let entryRecentTokens: number[] | undefined;
+	let cutEntryFacts: ReturnType<typeof cutFactEntries> | undefined;
 	const nonSystemPrefixCounts = new Int32Array(boundaryEnd + 1);
 	for (let i = 0; i < boundaryEnd; i++) {
 		nonSystemPrefixCounts[i + 1] =
@@ -152,9 +153,12 @@ export function createCompactionPlanner(
 		projection,
 		findCut(keepRecentTokens: number, options: PrepareOptions = {}) {
 			if (!options.summarizeAll) entryRecentTokens ??= projectedEntries.map(recentMessageTokens);
+			// The facts do not depend on the budget: fit steps that shrink it reuse them.
+			if (!options.summarizeAll)
+				cutEntryFacts ??= cutFactEntries(projectedEntries, boundaryStart, boundaryEnd, entryRecentTokens);
 			const cutPoint = options.summarizeAll
 				? { firstKeptEntryIndex: boundaryEnd - 1, turnStartIndex: -1, isSplitTurn: false }
-				: findProjectedCutPoint(projectedEntries, boundaryStart, boundaryEnd, keepRecentTokens, entryRecentTokens);
+				: cutPointFromFacts(cutEntryFacts!, boundaryStart, keepRecentTokens);
 			const firstKeptEntry = projectedEntries[cutPoint.firstKeptEntryIndex]?.sourceEntry;
 			if (!firstKeptEntry?.id) return undefined;
 			const summarizedCount =

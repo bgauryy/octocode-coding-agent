@@ -2,7 +2,12 @@ import path from "node:path";
 import { fauxAssistantMessage } from "@octocodeai/octocode-ai";
 import { afterEach, describe, expect, it } from "vitest";
 import { loadRustCoreNapi } from "../../src/core/rust-core/napi-bridge.ts";
-import { maxPoolSubagents } from "../../src/octocode/subagents/concurrency.ts";
+import { processRuntime } from "../../src/core/rust-core/shared-runtime.ts";
+import {
+	machineShellConcurrency,
+	maxPoolSubagents,
+	maxShellConcurrency,
+} from "../../src/octocode/subagents/concurrency.ts";
 import { SubagentRouter } from "../../src/octocode/subagents/executor.ts";
 import { RustPoolExecutor } from "../../src/octocode/subagents/pool/rust-pool.ts";
 import type { ChildRun } from "../../src/octocode/subagents/process/run-phase.ts";
@@ -59,11 +64,18 @@ describe.runIf(hostRuns)("the one limit of hosted runs", () => {
 		expect(pool.runtime()).toMatchObject({ running: 0, active: 0 });
 	}, 300_000);
 
-	it("the runtime's shell limit is its concurrency unless one is set on its own", () => {
+	it("bounds default shellConcurrency by host capacity and respects overrides", () => {
 		const parent = () => ({}) as never;
-		expect(new RustPoolExecutor({ runHostParent: parent, maxConcurrency: 12 }).limits()).toEqual({
-			maxConcurrency: 12,
-			shellConcurrency: 12,
+		const hostCap = maxShellConcurrency({});
+		expect(hostCap).toBeGreaterThanOrEqual(1);
+		expect(hostCap).toBeLessThanOrEqual(8);
+		expect(new RustPoolExecutor({ runHostParent: parent, env: {}, maxConcurrency: 64 }).limits()).toEqual({
+			maxConcurrency: 64,
+			shellConcurrency: hostCap,
+		});
+		expect(new RustPoolExecutor({ runHostParent: parent, env: {}, maxConcurrency: 4 }).limits()).toEqual({
+			maxConcurrency: 4,
+			shellConcurrency: Math.min(4, hostCap),
 		});
 		expect(
 			new RustPoolExecutor({
@@ -75,7 +87,7 @@ describe.runIf(hostRuns)("the one limit of hosted runs", () => {
 	});
 
 	it.runIf(Boolean(loadRustCoreNapi()))(
-		"the product router starts its runtime with the number the slot lane waits on",
+		"the product router starts its runtime with the number the slot lane waits on and host-bounded shellConcurrency",
 		async () => {
 			const router = new SubagentRouter({ env: {} });
 			let limit = 7;
@@ -86,11 +98,61 @@ describe.runIf(hostRuns)("the one limit of hosted runs", () => {
 			expect(pool).toBeInstanceOf(RustPoolExecutor);
 			// Read when the runtime starts: the lane's live number, not a copy taken earlier.
 			limit = 11;
+			const hostCap = maxShellConcurrency({});
 			expect((pool as RustPoolExecutor).limits().maxConcurrency).toBe(11);
-			expect((pool as RustPoolExecutor).limits().shellConcurrency).toBe(11);
+			expect((pool as RustPoolExecutor).limits().shellConcurrency).toBe(Math.min(11, hostCap));
+			limit = 4;
+			expect((pool as RustPoolExecutor).limits().shellConcurrency).toBe(Math.min(4, hostCap));
 			await router.close();
+
+			const envRouter = new SubagentRouter({ env: { OCTOCODE_SHELL_CONCURRENCY: "5" } });
+			envRouter.configureSession(undefined, () => 11);
+			const envPool = envRouter.select(childRunOf(probe), STANDARD_CLI);
+			expect(envPool).toBeInstanceOf(RustPoolExecutor);
+			expect((envPool as RustPoolExecutor).limits()).toEqual({
+				maxConcurrency: 11,
+				shellConcurrency: 5,
+			});
+			await envRouter.close();
 		},
 	);
+
+	it.runIf(Boolean(loadRustCoreNapi()))(
+		"default SubagentRouter shares processRuntime while custom-option routers stay isolated",
+		async () => {
+			const shared = new SubagentRouter();
+			const isolated = new SubagentRouter({ env: {} });
+			const probe = await prepareChild("lean", "lean");
+			prepared.push(probe);
+			const sharedPool = shared.select(childRunOf(probe), STANDARD_CLI);
+			const isolatedPool = isolated.select(childRunOf(probe), STANDARD_CLI);
+			expect(sharedPool).toBeInstanceOf(RustPoolExecutor);
+			expect(isolatedPool).toBeInstanceOf(RustPoolExecutor);
+			const release = processRuntime().acquire();
+			try {
+				processRuntime().ensure();
+				expect((sharedPool as RustPoolExecutor).runtime()).toBeDefined();
+				expect((isolatedPool as RustPoolExecutor).runtime()).toBeUndefined();
+			} finally {
+				release();
+				await shared.close();
+				await isolated.close();
+			}
+		},
+	);
+
+	it("computes host-bounded shellConcurrency and lets OCTOCODE_SHELL_CONCURRENCY override it", () => {
+		const GIB = 1024 ** 3;
+		expect(machineShellConcurrency(12, 32 * GIB)).toBe(8);
+		expect(machineShellConcurrency(12, 16 * GIB)).toBe(4);
+		expect(machineShellConcurrency(4, 32 * GIB)).toBe(4);
+		expect(machineShellConcurrency(12, 2 * GIB)).toBe(2);
+		expect(machineShellConcurrency(0, 0)).toBe(1);
+		expect(maxShellConcurrency({}, 6)).toBe(6);
+		expect(maxShellConcurrency({ OCTOCODE_SHELL_CONCURRENCY: "5" }, 6)).toBe(5);
+		expect(maxShellConcurrency({ OCTOCODE_SHELL_CONCURRENCY: "0" }, 6)).toBe(6);
+		expect(maxShellConcurrency({ OCTOCODE_SHELL_CONCURRENCY: "999" }, 6)).toBe(256);
+	});
 
 	it("is the subagents.maxPool setting, and the environment overrides it", () => {
 		expect(maxPoolSubagents({}, 10)).toBe(10);

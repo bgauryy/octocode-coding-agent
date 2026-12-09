@@ -2,8 +2,8 @@ import type { AssistantMessage } from "@octocodeai/octocode-ai";
 import { visibleWidth } from "@octocodeai/octocode-tui";
 import { Lexer } from "marked";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { AssistantMessageComponent } from "../src/modes/interactive/components/assistant-message.ts";
-import { resetThinkingSpans } from "../src/modes/interactive/components/reasoning-label.ts";
+import { AssistantMessageComponent } from "../src/modes/rust-tui/host/components/assistant-message.ts";
+import { resetThinkingSpans } from "../src/modes/rust-tui/host/components/reasoning-label.ts";
 import { initTheme } from "../src/theme/theme.ts";
 import { stripAnsi } from "../src/utils/ansi.ts";
 

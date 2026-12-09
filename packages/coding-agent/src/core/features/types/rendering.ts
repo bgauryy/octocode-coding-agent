@@ -10,7 +10,7 @@ import type { CommandContext } from "./context.ts";
 // Message and Entry Rendering
 // ============================================================================
 
-export interface MessageRenderOptions {
+interface MessageRenderOptions {
 	expanded: boolean;
 	/** Horizontal padding configured by the outputPad setting. */
 	outputPad: number;

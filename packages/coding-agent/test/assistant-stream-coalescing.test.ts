@@ -1,7 +1,7 @@
 import { Container, animationClock } from "@octocodeai/octocode-tui";
 import type { ApplicationMessage } from "@octocodeai/octocode-contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AssistantMessageComponent } from "../src/modes/interactive/components/assistant-message.ts";
+import { AssistantMessageComponent } from "../src/modes/rust-tui/host/components/assistant-message.ts";
 import { initTheme } from "../src/theme/theme.ts";
 import { stripAnsi } from "../src/utils/ansi.ts";
 

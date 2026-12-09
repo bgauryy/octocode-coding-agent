@@ -28,6 +28,12 @@ const provider = {
 	},
 };
 
+/**
+ * A change must arrive within the watcher's guarantee: the native event, or the 10 s backstop stat when macOS fseventsd
+ * stalls (`watchFileChanges`), plus the reload debounce.
+ */
+const SEEN_WITHIN_MS = 15_000;
+
 describe("a failed live reload is reported", () => {
 	it("keeps the old providers, reports the reason once, and clears it after a good reload", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "octocode-reload-error-"));
@@ -46,12 +52,12 @@ describe("a failed live reload is reported", () => {
 		runtime.onReloadError(listener);
 
 		writeAtomic(modelsPath, "{ not json");
-		await expect.poll(() => runtime.getReloadError(), { timeout: 5000 }).toBeTruthy();
+		await expect.poll(() => runtime.getReloadError(), { timeout: SEEN_WITHIN_MS }).toBeTruthy();
 		expect(runtime.getModel("gateway-provider", "gateway-model")).toBeDefined();
 		expect(listener).toHaveBeenCalledTimes(1);
 		expect(listener.mock.calls[0]?.[0]).toBe(runtime.getReloadError());
 
 		writeAtomic(modelsPath, JSON.stringify(provider));
-		await expect.poll(() => runtime.getReloadError(), { timeout: 5000 }).toBeUndefined();
-	});
+		await expect.poll(() => runtime.getReloadError(), { timeout: SEEN_WITHIN_MS }).toBeUndefined();
+	}, 40_000);
 });

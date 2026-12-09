@@ -141,7 +141,7 @@ export function backlogCommand(api: FeatureSetup, deps: CommandDeps): Subcommand
 			description: "open the interactive terminal board",
 			run: async (ctx, backlog, args) => {
 				if (args) return say(ctx, "Usage: /backlog tui", "warning");
-				if (ctx.hasUI && ctx.mode === "tui") return board(ctx, backlog);
+				if (ctx.hasUI && (ctx.mode === "tui" || ctx.mode === "terminal-client")) return board(ctx, backlog);
 				if (ctx.hasUI) return selectBoard(ctx, backlog);
 				say(ctx, boardText(backlog.store, backlog.session));
 			},

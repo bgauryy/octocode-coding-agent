@@ -86,6 +86,7 @@
 		"message_start": [
 			"Delivery.install@octocode/ui/delivery.ts",
 			"registerTeamEvents@octocode/team/tools/events.ts",
+			"registerActivity@octocode/ui/activity.ts",
 			"registerRepeatedProseGuard@octocode/repeated-prose.ts"
 		],
 		"message_update": [

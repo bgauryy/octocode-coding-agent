@@ -1,3 +1,4 @@
+import path from "node:path";
 import { StringEnum } from "@octocodeai/octocode-ai";
 import { type TObject, type TSchema, Type } from "typebox";
 import type { FeatureContext } from "../../../../core/features/index.ts";
@@ -6,6 +7,7 @@ import type { Permission } from "../../../permission/ask.ts";
 import { textResultDisplay } from "../../../render/display.ts";
 import { timedTool, timingOf } from "../../../render/rows.ts";
 import { resultBlock, toolHeader } from "../../../render/tool.ts";
+import { type DigestChange, digestLine } from "../../../shared/change-digest.ts";
 import { exclusive } from "../../../shared/locks.ts";
 import { clip } from "../../../shared/text.ts";
 import { contentText, textResult } from "../../../shared/util.ts";
@@ -36,6 +38,8 @@ type MemoryParams = Omit<MemoryWriteParams, "op" | "scope"> & {
 	query?: string;
 	limit?: number;
 	cursor?: string;
+	/** search: files the call works in. */
+	paths?: string[];
 	/** set/delete: several entries of the single-call fields, each written as its own call. */
 	items?: Array<Omit<MemoryParams, "op" | "items">>;
 };
@@ -58,6 +62,28 @@ function durableParams(params: MemoryParams): Omit<MemoryWriteParams, "op"> {
 	return { ...rest, ...(scope && scope !== "session" ? { scope } : {}) };
 }
 
+/** The part of the team's edit log a search reads: the newest recorded changes of files (absolute). */
+export interface RecentChanges {
+	recent(files: string[], limit: number): Map<string, DigestChange[]>;
+}
+
+/** Last changes named per path, and paths per result. */
+const CHANGES_PER_PATH = 3;
+const MAX_PATHS = 8;
+
+/** `src/a.ts changed: 2m ago swift-orca "why"` for the named `paths`; undefined when none changed. */
+function changesOf(log: RecentChanges | undefined, paths: readonly string[], cwd: string): string | undefined {
+	if (!log || paths.length === 0) return undefined;
+	const named = paths.slice(0, MAX_PATHS);
+	const absolute = (file: string) => path.resolve(cwd, file);
+	const found = log.recent(named.map(absolute), CHANGES_PER_PATH);
+	const line = digestLine(
+		new Map([...found].map(([file, rows]) => [named.find((name) => absolute(name) === file) ?? file, rows])),
+		Date.now(),
+	);
+	return line?.slice(1, -1);
+}
+
 /** `parameters` declaring `items`: entries of the other fields, shown short (`entryChecked` types them). */
 function withItems<T extends TObject>(parameters: T): T {
 	const items = {
@@ -76,6 +102,7 @@ function entryChecked(parameters: TObject): TSchema {
 		keywords: _keywords,
 		limit: _limit,
 		cursor: _cursor,
+		paths: _paths,
 		...single
 	} = parameters.properties;
 	return Type.Object({
@@ -101,7 +128,14 @@ const deletedIds = (replies: string[]) => replies.map((text) => /^Deleted (\S+)/
  */
 export function createMemoryTool(
 	storeFor: (ctx: FeatureContext) => MemoryStore,
-	options: { isSubagent: boolean; permission: Permission; appendEntry?: AppendEntry; files?: MemoryFileSync },
+	options: {
+		isSubagent: boolean;
+		permission: Permission;
+		appendEntry?: AppendEntry;
+		files?: MemoryFileSync;
+		/** The workspace's edit log: a search naming `paths` lists their last recorded changes. */
+		editLog?: () => RecentChanges | undefined;
+	},
 ) {
 	const subagent = options.isSubagent;
 	const ops = subagent ? (["search", "get", "list"] as const) : (["search", "get", "list", "set", "delete"] as const);
@@ -166,6 +200,9 @@ export function createMemoryTool(
 				}),
 		limit: Type.Optional(Type.Integer({ description: "1–50 (default 10)" })),
 		cursor: Type.Optional(Type.String({ description: "search/list: next page" })),
+		paths: Type.Optional(
+			Type.Array(Type.String(), { description: "search: files; anchored notes first, last changes" }),
+		),
 	});
 	return timedTool({
 		name: MEMORY_TOOL_NAME,
@@ -225,8 +262,12 @@ export function createMemoryTool(
 				}
 				case "search":
 				case "list": {
-					if (params.op === "search" && !params.query?.trim() && !params.keywords?.trim())
-						throw new Error("Memory search needs query or keywords.");
+					const paths = (params.paths ?? []).map((file) => file.trim()).filter(Boolean);
+					if (params.op === "search" && !params.query?.trim() && !params.keywords?.trim() && paths.length === 0)
+						throw new Error("Memory search needs query, keywords or paths.");
+					// A named path ranks the notes anchored to it, as words of the search do.
+					const words = [params.keywords?.trim() ?? "", ...paths].filter(Boolean).join(" ");
+					if (params.op === "search" && words) params.keywords = words;
 					// An invalid regular expression names the fix before any row is read.
 					if (params.query?.trim()) compileQuery(params.query.trim());
 					const { op } = params;
@@ -240,11 +281,15 @@ export function createMemoryTool(
 					const more = read.cursor
 						? `\n\nMore memories remain. Continue with cursor ${read.cursor} and the same query, keywords and scope.`
 						: "";
-					return textResult<MemoryDetails>(`${notes && notes.hits > 0 ? `${notes.text}\n\n` : ""}${read.text}${more}`, {
-						mode: op,
-						hits: read.hits + (notes?.hits ?? 0),
-						...(read.cursor ? { nextCursor: read.cursor } : {}),
-					});
+					const changed = op === "search" ? changesOf(options.editLog?.(), paths, ctx.cwd) : undefined;
+					return textResult<MemoryDetails>(
+						`${changed ? `${changed}\n\n` : ""}${notes && notes.hits > 0 ? `${notes.text}\n\n` : ""}${read.text}${more}`,
+						{
+							mode: op,
+							hits: read.hits + (notes?.hits ?? 0),
+							...(read.cursor ? { nextCursor: read.cursor } : {}),
+						},
+					);
 				}
 				default: {
 					// Unreachable by type, but the op is model input at runtime.

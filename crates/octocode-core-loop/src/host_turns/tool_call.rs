@@ -11,6 +11,7 @@ use octocode_core_contracts::host::{
     HostPort, HostToolResult, NormalizedToolCall, ToolExecuteRequest, ToolPrepareReply,
     ToolPrepareRequest, ToolRun,
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::time::Instant;
@@ -55,6 +56,8 @@ pub(crate) struct Timing {
 #[derive(Clone, Debug)]
 pub(crate) struct Outcome {
     pub call: NormalizedToolCall,
+    /// The result is the host's `tool.execute` reply: the host holds it and need not be sent it back.
+    pub from_host: bool,
     pub result: HostToolResult,
     pub is_error: bool,
     pub duration_ms: Option<u64>,
@@ -65,6 +68,7 @@ impl Outcome {
     pub(crate) fn error(call: &NormalizedToolCall, text: impl Into<String>) -> Self {
         Self {
             call: call.clone(),
+            from_host: false,
             result: error_result(text),
             is_error: true,
             duration_ms: None,
@@ -156,6 +160,7 @@ pub(crate) async fn prepare(
         return Prepared::Immediate {
             outcome: Box::new(Outcome {
                 call: call.clone(),
+                from_host: false,
                 result,
                 is_error: true,
                 duration_ms: None,
@@ -190,7 +195,8 @@ pub(crate) struct UpdateGate {
 
 struct GateState {
     attached: bool,
-    buffered: Vec<Value>,
+    /// Progress is cumulative (each partial replaces the last), so only the latest one is kept.
+    buffered: Option<Value>,
 }
 
 impl UpdateGate {
@@ -198,7 +204,7 @@ impl UpdateGate {
         Self {
             state: tokio::sync::Mutex::new(GateState {
                 attached: true,
-                buffered: Vec::new(),
+                buffered: None,
             }),
         }
     }
@@ -207,7 +213,7 @@ impl UpdateGate {
         Self {
             state: tokio::sync::Mutex::new(GateState {
                 attached: false,
-                buffered: Vec::new(),
+                buffered: None,
             }),
         }
     }
@@ -225,14 +231,14 @@ impl UpdateGate {
         if state.attached {
             let _ = send_update(ctx, call, partial).await;
         } else {
-            state.buffered.push(partial);
+            state.buffered = Some(partial);
         }
     }
 
     /// Sends what was buffered, then lets later updates through.
     pub(crate) async fn attach(&self, ctx: &Ctx<'_>, call: &NormalizedToolCall) {
         let mut state = self.state.lock().await;
-        for partial in std::mem::take(&mut state.buffered) {
+        if let Some(partial) = state.buffered.take() {
             let _ = send_update(ctx, call, partial).await;
         }
         state.attached = true;
@@ -240,7 +246,7 @@ impl UpdateGate {
 }
 
 async fn send_update(ctx: &Ctx<'_>, call: &NormalizedToolCall, partial: Value) -> Flow<()> {
-    let output = serde_json::from_value::<HostToolResult>(partial.clone())
+    let output = HostToolResult::deserialize(&partial)
         .map_or_else(|_| partial.to_string(), |result| text_of(&result));
     ctx.events.typed(AgentLoopEvent::ToolExecutionUpdate {
         tool_call_id: call.id.clone(),
@@ -283,6 +289,7 @@ pub(crate) async fn execute(
     let elapsed = || u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     let failed = |text: String| Outcome {
         call: call.clone(),
+        from_host: false,
         result: error_result(text),
         is_error: true,
         duration_ms: Some(elapsed()),
@@ -323,6 +330,7 @@ pub(crate) async fn execute(
                 // Dropping the call forgets its late reply, updates and errors.
                 return Outcome {
                     call: call.clone(),
+                    from_host: false,
                     result: error_result(ABANDONED_TEXT),
                     is_error: true,
                     duration_ms: Some(elapsed()),
@@ -335,6 +343,7 @@ pub(crate) async fn execute(
         Ok(payload) => match serde_json::from_value::<HostToolResult>(payload) {
             Ok(result) => Outcome {
                 call: call.clone(),
+                from_host: true,
                 is_error: result.is_error,
                 result,
                 duration_ms: Some(elapsed()),
@@ -355,9 +364,14 @@ pub(crate) fn end_event(outcome: &Outcome) -> Value {
         "type": "tool_execution_end",
         "toolCallId": outcome.call.id,
         "toolName": outcome.call.name,
-        "result": result_event_value(&outcome.result),
         "isError": outcome.is_error,
     });
+    // A result the host made is the host's own object: only the runtime's results are sent.
+    if !outcome.from_host
+        && let Some(map) = event.as_object_mut()
+    {
+        map.insert("result".to_owned(), result_event_value(&outcome.result));
+    }
     if let (Some(duration), Some(map)) = (outcome.duration_ms, event.as_object_mut()) {
         map.insert("durationMs".to_owned(), json!(duration));
     }

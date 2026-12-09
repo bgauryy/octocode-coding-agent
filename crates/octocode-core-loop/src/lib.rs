@@ -12,6 +12,7 @@
 
 pub mod cache_ledger;
 pub mod change_notice;
+pub mod delta_lane;
 pub mod dir_watch;
 pub mod host_ports;
 mod host_turns;

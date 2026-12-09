@@ -6,6 +6,7 @@ import { type Moving, PanelMotion } from "../../src/octocode/team/panel/motion.t
 import { panelMark, panelState } from "../../src/octocode/team/panel/state.ts";
 import { AgentsView } from "../../src/octocode/team/panel.ts";
 import { openWidgetLines as widgetLines } from "./two-line-panel.ts";
+import { initTheme, theme as liveTheme } from "../../src/theme/theme.ts";
 import { fakeCtx, theme } from "./fake-host.ts";
 import { tmp } from "./helpers.ts";
 
@@ -51,12 +52,12 @@ describe("panel state", () => {
 			member("rest-bbbb", { parentId: "main-aaaaaa" }),
 		];
 		const rows = widgetLines(team, "main-aaaaaa", NOW, theme, 120);
-		// The mark says the state; type and elapsed time stay on the head row without an empty detail row.
+		// The mark says the state; an idle agent reads `idle` in its stats, a working one its elapsed time.
 		const edge = (left: string, right: string) =>
 			`${left}${" ".repeat(120 - visibleWidth(left) - visibleWidth(right))}${right}`;
 		// Idle rows draw ○: ⏺ means running only.
 		expect(lit).toBe("⏺");
-		const drawn = [" 🦑 main-aaaaaa ○", edge(` ├ ${lit} busy-aaaa`, "1m"), edge(" └ ○ rest-bbbb", "1m")];
+		const drawn = [" 🦑 main-aaaaaa ○", edge(` ├ ${lit} busy-aaaa`, "1m"), edge(" └ ○ rest-bbbb", "idle")];
 		expect(rows).toEqual(drawn);
 		// The same rows at any later moment of the same second, with motion on: no frame to step.
 		expect(widgetLines(team, "main-aaaaaa", NOW + 250, theme, 120)).toEqual(drawn);
@@ -76,7 +77,7 @@ describe("panel state", () => {
 		expect(panelMark(theme, state)).toBe(LIGHT_GLYPH.running);
 	});
 
-	it("keeps the root row free of a tally: each agent's mark says it works, and `left` is on the ↳ line", () => {
+	it("keeps the root row free of a tally: each agent's mark says it works, and `left` is on the ⎿ line", () => {
 		const team = [
 			member("main-aaaaaa"),
 			member("a-1111", { parentId: "main-aaaaaa", status: "working" }),
@@ -91,7 +92,7 @@ describe("panel state", () => {
 			edge(` ├ ${lit} a-1111`, "1m"),
 			edge(` ├ ${lit} b-2222`, "1m"),
 			edge(" └ ○ c-3333", "59s"),
-			"     ↳ left",
+			"     ⎿ left",
 		]);
 	});
 });
@@ -260,5 +261,35 @@ describe("AgentsView motion", () => {
 		vi.advanceTimersByTime(500);
 		expect(requestRender).not.toHaveBeenCalled();
 		view.stop(ctx);
+	});
+});
+
+describe("a stalled event loop", () => {
+	// The running light's step is read from the wall clock at paint, so a repaint after a stall (no tick fired for
+	// many steps) lands on the step of that moment instead of continuing from the last tick.
+	it("draws the light step of the paint's own time, however many ticks were missed", () => {
+		initTheme("dark");
+		animationClock.setReducedMotion(false);
+		const running = panelState(
+			{ member: member("busy-aaaa", { status: "working", parentId: "main-aaaaaa" }), depth: 0 },
+			NOW,
+		);
+		const step = MOTION.spinnerMs;
+		const base = Math.ceil(NOW / (step * 4)) * step * 4;
+		const markAt = (at: number) => panelMark(liveTheme, running, at);
+		// A paint right after a stall of several steps: its step is the one of its time, and it wraps like a steady run.
+		expect(markAt(base + 3 * step + 17)).toBe(markAt(base + 3 * step));
+		expect(markAt(base + 7 * step + 5)).toBe(markAt(base + 3 * step));
+		expect(markAt(base + 4 * step + 5)).toBe(markAt(base));
+		const steps = new Set([0, 1, 2, 3].map((index) => markAt(base + index * step)));
+		expect(steps.size).toBe(4);
+		// The panel's rows use the same time: drawn after the stall, they carry that step's mark.
+		const team = [member("main-aaaaaa"), member("busy-aaaa", { parentId: "main-aaaaaa", status: "working" })];
+		const at = base + 7 * step + 5;
+		const rows = widgetLines(team, "main-aaaaaa", at, liveTheme, 80);
+		expect(rows[1]).toContain(markAt(base + 3 * step));
+		// Reduced motion holds one solid light at any time.
+		animationClock.setReducedMotion(true);
+		expect(markAt(base + step)).toBe(markAt(base + 2 * step));
 	});
 });

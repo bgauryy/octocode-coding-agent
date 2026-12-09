@@ -8,7 +8,7 @@ import { registeredWorkspace } from "../../src/storage/workspace-database.ts";
 import { KeybindingsManager } from "../../src/core/keybindings.ts";
 import type { SessionInfo } from "../../src/core/session-manager.ts";
 import type { SessionRemoval } from "../../src/core/session-picker.ts";
-import { SessionSelectorComponent } from "../../src/modes/interactive/components/session-selector.ts";
+import { SessionSelectorComponent } from "../../src/modes/rust-tui/host/components/session-selector.ts";
 import { handleDeleteSessions, handlePurge } from "../../src/modes/rpc/rpc-mode/session-delete.ts";
 import { validateRpcCommand } from "../../src/modes/rpc/rpc-command-schema.ts";
 import { pickerRemoval, sharedPickerRemoval } from "../../src/octocode/sessions/delete.ts";

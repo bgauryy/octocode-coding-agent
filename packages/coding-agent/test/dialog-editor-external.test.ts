@@ -2,11 +2,11 @@ import { TuiMainScreen } from "@octocodeai/octocode-tui";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { VirtualTerminal } from "../../tui/test/virtual-terminal.ts";
 import { KeybindingsManager } from "../src/core/keybindings.ts";
-import { DialogEditorComponent } from "../src/modes/interactive/components/dialog-editor.ts";
+import { DialogEditorComponent } from "../src/modes/rust-tui/host/components/dialog-editor.ts";
 import { initTheme } from "../src/theme/theme.ts";
 
 const edited = vi.hoisted(() => ({ contents: [] as string[] }));
-vi.mock("../src/modes/interactive/external-editor.ts", () => ({
+vi.mock("../src/modes/rust-tui/host/external-editor.ts", () => ({
 	editInExternalEditor: async ({ content }: { content: string }) => {
 		edited.contents.push(content);
 		return { status: "complete", content };

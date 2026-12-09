@@ -4,7 +4,7 @@ import { getItem } from "./reads.ts";
 import { updateItem } from "./writes.ts";
 
 /**
- * Records a Ready verdict on the exact completed version reviewed. The original completion's author and evidence stay
+ * Records an owed review's verdict, whatever it is, on the exact completed version reviewed; the item stays done. The original completion's author and evidence stay
  * intact; the note and audit identify the session that ran QA. No caller-supplied completion can use this path.
  */
 export function settleOwedReview(

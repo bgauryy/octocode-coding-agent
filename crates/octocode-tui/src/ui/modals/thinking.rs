@@ -4,14 +4,15 @@
 //! Enter sends `app setThinking` (`rpc set_thinking_level`, on the RPC allowlist, when the host lacks the
 //! capability).
 //!
-//! Source: `modes/interactive/components/thinking-selector.ts:8-61`. Not drawn: the saved-default
+//! Not drawn: the saved-default
 //! marker and `ctrl+s set as default` (the host sends neither the default nor a setter).
 
+use ratatui::crossterm::event::{KeyEvent, KeyEventKind};
 use ratatui::text::{Line, Span};
 
 use crate::keymap::cmd;
 use crate::protocol::{Capability, CommandBody, RpcCommand, ThinkingLevel};
-use crate::store::{Action, Outgoing, Store};
+use crate::store::{Action, Outgoing, OverlayAction, Store};
 use crate::theme::Token;
 use crate::ui::component::{Ctx, Hint};
 
@@ -106,11 +107,39 @@ impl PickSource for ThinkingSource {
             return Vec::new();
         };
         let outgoing = if store.session.can(&Capability::SetThinking) {
-            Outgoing::App(CommandBody::SetThinking { level })
+            Outgoing::App(CommandBody::SetThinking {
+                level,
+                persist: false,
+            })
         } else {
             Outgoing::Rpc(RpcCommand::SetThinkingLevel { level })
         };
         vec![Action::Send(outgoing)]
+    }
+
+    fn key(
+        &mut self,
+        key: &KeyEvent,
+        store: &Store,
+        current: Option<usize>,
+        _query: &str,
+    ) -> Option<Vec<Action>> {
+        if !store.keymap.is(cmd::THINKING_SAVE, key) || !store.session.can(&Capability::SetThinking)
+        {
+            return None;
+        }
+        if key.kind == KeyEventKind::Release {
+            return Some(Vec::new());
+        }
+        let level = levels(store)?.get(current?)?.clone();
+        // Switches to the level and saves it as the startup default.
+        Some(vec![
+            Action::Send(Outgoing::App(CommandBody::SetThinking {
+                level,
+                persist: true,
+            })),
+            Action::Overlay(OverlayAction::CloseTop),
+        ])
     }
 
     fn initial(&self, store: &Store, entries: &[Entry]) -> usize {
@@ -133,11 +162,18 @@ impl PickSource for ThinkingSource {
         if !has_rows {
             return vec![cancel];
         }
-        vec![
+        let mut hints = vec![
             move_hint(store, 1),
             hint(key_text(store, cmd::SELECT_CONFIRM), "select", 1),
             cancel,
-        ]
+        ];
+        if store.session.can(&Capability::SetThinking) {
+            hints.insert(
+                2,
+                hint(key_text(store, cmd::THINKING_SAVE), "set default", 2),
+            );
+        }
+        hints
     }
 }
 
@@ -218,6 +254,38 @@ mod tests {
             }))
         );
         assert_eq!(actions[1], Action::Overlay(OverlayAction::Close(7)));
+    }
+
+    #[test]
+    fn ctrl_s_saves_the_level_as_the_default_when_the_host_can() {
+        use ratatui::crossterm::event::{KeyEvent, KeyModifiers};
+        let mut store = store_with(vec![ThinkingLevel::Off, ThinkingLevel::High]);
+        let save = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
+        let mut plain = layer(&store);
+        let before = plain.handle_key(&save, &store);
+        assert!(
+            !matches!(before, crate::ui::component::KeyOutcome::Consumed(ref a) if !a.is_empty())
+        );
+        store.session.capabilities = vec![Capability::SetThinking];
+        let mut layer = layer(&store);
+        layer.handle_key(&key(KeyCode::Char('j')), &store);
+        let crate::ui::component::KeyOutcome::Consumed(actions) = layer.handle_key(&save, &store)
+        else {
+            panic!("ctrl+s was not consumed");
+        };
+        assert_eq!(
+            actions,
+            vec![
+                Action::Send(Outgoing::App(CommandBody::SetThinking {
+                    level: ThinkingLevel::High,
+                    persist: true
+                })),
+                Action::Overlay(OverlayAction::CloseTop),
+            ]
+        );
+        let (rows, _) = draw(&layer, &store, 90, 14);
+        let text = screen(&rows);
+        assert!(text.contains("set default"), "{text}");
     }
 
     #[test]

@@ -1,3 +1,4 @@
+import type { DeltaLaneConfig } from "./delta-lane.ts";
 import type {
 	AssistantMessage,
 	ImageContent,
@@ -361,11 +362,10 @@ export interface AgentLoopConfig extends SimpleStreamOptions {
 	 */
 	resolveUndeclaredTool?: (toolName: string) => AgentTool<any> | undefined;
 
-	/**
-	 * Start calls while the assistant message still streams (parallel execution only); omitted, nothing starts before the
-	 * message ends. See {@link EarlyToolStart}.
-	 */
+	/** Start calls while the message still streams (parallel execution only); omitted, none before it ends. See {@link EarlyToolStart}. */
 	earlyStart?: EarlyToolStart;
+	/** The runtime's delta lane for streamed text; see {@link DeltaLaneConfig}. */
+	deltaLane?: DeltaLaneConfig;
 
 	/** Receives a tool-update listener that threw or rejected; defaults to one line on `process.stderr`. */
 	onListenerError?: ListenerErrorReporter;

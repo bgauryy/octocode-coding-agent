@@ -252,9 +252,9 @@ describe("workspace scratch", () => {
 describe("package", () => {
 	it("finds an installed package by its node_modules folder and reads its manifest", () => {
 		const root = getPackageDir();
-		const dir = installedPackageDir(path.join(root, "src", "octocode"), "octocode-mcp");
+		const dir = installedPackageDir(path.join(root, "src", "octocode"), "@octocodeai/octocode-mcp");
 		expect(dir).toBeDefined();
-		expect(readManifest(path.join(dir!, "package.json"))?.name).toBe("octocode-mcp");
+		expect(readManifest(path.join(dir!, "package.json"))?.name).toBe("@octocodeai/octocode-mcp");
 		expect(installedPackageDir(root, "no-such-package")).toBeUndefined();
 		expect(readManifest(path.join(root, "no-such-file.json"))).toBeUndefined();
 	});

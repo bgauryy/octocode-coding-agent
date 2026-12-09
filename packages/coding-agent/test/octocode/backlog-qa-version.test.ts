@@ -12,7 +12,7 @@ import { workspaceDb } from "../../src/storage/workspace-database.ts";
 import { fakeCtx, fakeHost } from "./fake-host.ts";
 
 /**
- * A `done` that QA sends back moves the item's version (the review's note): the version read before is then stale, and
+ * A `done` whose review finds changes still completes at the version the holder read, and
  * the retry the refusal advises must be one the model can send with the schema it sees.
  */
 let tmp: string;
@@ -74,8 +74,8 @@ function setup(answers: QaReview[]) {
 	return { call, declares, store, reviewed };
 }
 
-describe("a done that QA sent back", () => {
-	it("refuses the stale version and accepts the advised retry, a call the model can send", async () => {
+describe("a done whose review finds changes required", () => {
+	it("completes at the version the holder read: the verdict moves nothing", async () => {
 		const t = setup([verdict("Changes required")]);
 		const item = { title: "Crash on save", type: "bug", priority: "p1", state: "todo" };
 		expect(await t.call("backlogPlan", { op: "add", items: [{ ...item, goal: "No crash", why: "Lost work" }] })).toBe(
@@ -84,20 +84,8 @@ describe("a done that QA sent back", () => {
 		expect(await t.call("backlog", { op: "claim", id: "B1" })).toBe(true);
 		const read = t.store().get("B1")!.version;
 
-		expect(await t.call("backlog", { op: "done", id: "B1", version: read, completion: COMPLETION })).toBe(false);
-		const sentBack = t.store().get("B1")!;
-		expect(sentBack.state).toBe("ongoing");
-		expect(sentBack.version).toBeGreaterThan(read);
-
-		// The version read before the review is stale: refused before any second review runs.
-		expect(await t.call("backlog", { op: "done", id: "B1", version: read, completion: COMPLETION })).toBe(false);
+		expect(await t.call("backlog", { op: "done", id: "B1", version: read, completion: COMPLETION })).toBe(true);
 		expect(t.reviewed).toEqual(["B1"]);
-		expect(t.store().get("B1")?.state).toBe("ongoing");
-
-		// The refreshed version is both declared to the model and accepted by the store after QA changed the item.
-		const retry = { op: "done", id: "B1", version: sentBack.version, completion: COMPLETION };
-		expect(t.declares(retry)).toBe(true);
-		expect(await t.call("backlog", retry)).toBe(true);
 		expect(t.store().get("B1")?.state).toBe("done");
 	});
 });

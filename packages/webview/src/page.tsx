@@ -7,7 +7,6 @@ import { createBacklogStore } from "./app/extension.ts";
 import { live } from "./app/live/index.ts";
 import { DaemonShell } from "./app/daemon/DaemonShell.tsx";
 import { DaemonPage } from "./app/daemon/ScopedApp.tsx";
-import { legacyScopeUrl } from "./scope.ts";
 
 /** Browser entry: read the embedded snapshot, take the launch token (live only), then render. */
 export function mountPage(): void {
@@ -19,11 +18,6 @@ export function mountPage(): void {
 	// The user-level daemon serves this page too: with no scope it is the session list, otherwise the live app on the
 	// scope in the address, which follows switches and back/forward without a reload.
 	const daemon = live !== null && document.body.dataset.daemon === "true";
-	if (daemon) {
-		// An old `/?r=<id>#x` link or bookmark: the workspace now lives in the path.
-		const moved = legacyScopeUrl(location.pathname, location.search, location.hash);
-		if (moved) history.replaceState(null, "", moved);
-	}
 	root.render(
 		<StrictMode>
 			{daemon && live ? (

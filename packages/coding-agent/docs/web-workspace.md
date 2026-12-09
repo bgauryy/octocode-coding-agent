@@ -100,7 +100,7 @@ The Tools panel has one table for the native tools (every tool registered in the
 
 Like the Harness panel, only the page opened from the terminal reads or changes the Tools panel.
 
-The Research tools panel lists every setting of the bundled research tools (`octocode-mcp`) with its value, its default and where the value comes from: the environment, your Octocode `.env`, a project `.env` or `.octocoderc`, or the default. The panel asks the research CLI and changes settings through it, so it matches `octocode-mcp config list`. Save writes your Octocode `.env`; Unset removes the key from that file only, so a value from the environment or a project file stays and is shown as such. API keys are never shown: a key row says only whether one is set and where, with a write-only field to add or replace it. Changes apply to new sessions. Only the page opened from the terminal reads or changes this panel, and a change needs the page's own origin.
+The Research tools panel lists every setting of the bundled research tools (`@octocodeai/octocode-mcp`) with its value, its default and where the value comes from: the environment, your Octocode `.env`, a project `.env` or `.octocoderc`, or the default. The panel asks the research CLI and changes settings through it, so it matches `octocode-mcp config list`. Save writes your Octocode `.env`; Unset removes the key from that file only, so a value from the environment or a project file stays and is shown as such. API keys are never shown: a key row says only whether one is set and where, with a write-only field to add or replace it. Changes apply to new sessions. Only the page opened from the terminal reads or changes this panel, and a change needs the page's own origin.
 
 ## Activity
 

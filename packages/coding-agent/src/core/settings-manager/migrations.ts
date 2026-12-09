@@ -68,6 +68,15 @@ const MIGRATIONS: readonly SettingsMigration[] = [
 			return true;
 		},
 	},
+	{
+		// `extensions` (code paths and built-in switches) belongs to a feature Octocode does not have: the key does nothing.
+		scopes: ["global", "project"],
+		run: (settings) => {
+			if (!("extensions" in settings)) return false;
+			delete (settings as Record<string, unknown>).extensions;
+			return true;
+		},
+	},
 ];
 
 /** Applies the steps for `scope` to `settings` in place; true when the file needs rewriting. */

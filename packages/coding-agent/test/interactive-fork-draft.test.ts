@@ -1,8 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-	handleCloneCommand,
-	showUserMessageSelector,
-} from "../src/modes/interactive/interactive-mode/session-navigation.ts";
+import { handleCloneCommand, showUserMessageSelector } from "../src/modes/rust-tui/host/session-navigation.ts";
 import { initTheme } from "../src/theme/theme.ts";
 import { createFakeHost } from "./interactive-mode-host.ts";
 

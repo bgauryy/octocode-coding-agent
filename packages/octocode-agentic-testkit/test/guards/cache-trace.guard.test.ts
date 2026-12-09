@@ -53,13 +53,13 @@ const notes = (lines: number) =>
 /** About 44k estimated tokens (the agent counts 2.5 characters per token for the scripted model). */
 const FILLER = notes(2000);
 /**
- * About 35k estimated tokens: with T1's filler and the session declarations it overflows the 96k window (86,400 usable), so
- * the agent compacts on its own, and the full window leaves no room for a summary inside the session's request: it is
- * written by the standalone compactor these checks read. The system prompt, tools and this turn alone stay about 4k
- * under the reply reserve, which leaves the compactor room for a summary; a larger turn (2,600 lines) leaves none and
- * the turn fails.
+ * About 52k estimated tokens: the provider count after T2 (about 38.7k with the current thin declarations) plus this
+ * turn passes the 96k window's 86,400 usable tokens, so the agent compacts on its own, and the full window leaves no
+ * room for a summary inside the session's request: it is written by the standalone compactor these checks read. The
+ * system prompt, tools and this turn alone stay under the reply reserve, which leaves the compactor room for a summary;
+ * a much larger turn leaves none and the turn fails.
  */
-const OVERFLOW = notes(1600);
+const OVERFLOW = notes(2400);
 const TURNS = [
 	`T1 read a.txt\n${FILLER}`,
 	"T2 connect docs and search it",
@@ -371,7 +371,15 @@ async function scenario(transport: Transport, compat?: Record<string, unknown>):
 	const docs = mcp(gw, "docs", [searchTool]);
 	docs.tool("search").returns("DOCS-HIT-9");
 	docsUrl = await docs.listen();
-	const home = anthropicHome({ gatewayUrl: gw.url, contextWindow: 96_000, mcp: { docs: proxy.url }, compat });
+	// A server that is up at startup: its thin tool puts the deferred-schema line in the `mcps` head from the first request,
+	// so the later `docs` connect appends only its member and does not depend on the bundled servers being reachable.
+	const anchorUrl = await mcp(gw, "anchor", [searchTool]).listen();
+	const home = anthropicHome({
+		gatewayUrl: gw.url,
+		contextWindow: 96_000,
+		mcp: { docs: proxy.url, anchor: anchorUrl },
+		compat,
+	});
 	let run: Awaited<ReturnType<typeof runOctocodeAgent>>;
 	try {
 		// One process, four user turns in one session: earlier messages go before the adapter's final prompt.

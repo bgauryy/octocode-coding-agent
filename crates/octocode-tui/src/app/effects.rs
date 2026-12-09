@@ -14,8 +14,8 @@ use crate::store::{Action, Effect};
 /// Runs non-terminal effects.
 pub struct EffectRunner {
     /// Frames to the host (socket or demo); `None` when disconnected.
-    pub host: Option<mpsc::UnboundedSender<ClientFrame>>,
-    pub actions: mpsc::UnboundedSender<Action>,
+    pub host: Option<mpsc::Sender<ClientFrame>>,
+    pub actions: mpsc::Sender<Action>,
     /// Set when the runner goes away (the client is quitting): a running file walk stops instead of holding the exit.
     cancel: Arc<AtomicBool>,
 }
@@ -27,10 +27,7 @@ impl Drop for EffectRunner {
 }
 
 impl EffectRunner {
-    pub fn new(
-        host: Option<mpsc::UnboundedSender<ClientFrame>>,
-        actions: mpsc::UnboundedSender<Action>,
-    ) -> Self {
+    pub fn new(host: Option<mpsc::Sender<ClientFrame>>, actions: mpsc::Sender<Action>) -> Self {
         Self {
             host,
             actions,
@@ -45,10 +42,13 @@ impl EffectRunner {
         }
         match effect {
             Effect::Send(frame) => {
-                if let Some(host) = &self.host
-                    && host.send(frame).is_err()
-                {
-                    self.host = None;
+                if let Some(host) = &self.host {
+                    match host.try_send(frame) {
+                        Ok(()) | Err(mpsc::error::TrySendError::Full(_)) => {}
+                        Err(mpsc::error::TrySendError::Closed(_)) => {
+                            self.host = None;
+                        }
+                    }
                 }
             }
             Effect::IndexFiles { root } => {
@@ -62,13 +62,13 @@ impl EffectRunner {
                         crate::files::INDEX_CAP,
                         &cancel,
                         move |count| {
-                            let _ = progress.send(Action::FilesProgress {
+                            let _ = progress.try_send(Action::FilesProgress {
                                 root: counted.clone(),
                                 count,
                             });
                         },
                     );
-                    let _ = actions.send(Action::FilesIndexed { root, files });
+                    let _ = actions.blocking_send(Action::FilesIndexed { root, files });
                 });
             }
             Effect::PasteClipboard(context) => {
@@ -77,7 +77,7 @@ impl EffectRunner {
                 let actions = self.actions.clone();
                 tokio::task::spawn_blocking(move || {
                     for action in crate::ui::editor::clipboard_paste(&context) {
-                        let _ = actions.send(action);
+                        let _ = actions.blocking_send(action);
                     }
                 });
             }
@@ -93,7 +93,7 @@ mod tests {
 
     #[test]
     fn dropping_the_runner_cancels_a_running_walk() {
-        let (actions, _rx) = mpsc::unbounded_channel();
+        let (actions, _rx) = mpsc::channel(16);
         let runner = EffectRunner::new(None, actions);
         let cancel = runner.cancel.clone();
         assert!(!cancel.load(Ordering::Relaxed));

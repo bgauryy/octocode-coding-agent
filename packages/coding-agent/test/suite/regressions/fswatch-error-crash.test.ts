@@ -10,7 +10,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
  * treats it as an uncaught exception and terminates the process.
  *
  * We test this by spawning a child process that:
- * 1. Sets up a custom theme with the watcher enabled
+ * 1. Sets up a custom theme with the watcher enabled, the pool's native watchers served on this thread
+ *    (`useDirWatchThread`; in production they live on a worker thread the process cannot reach)
  * 2. Finds the FSWatcher via process._getActiveHandles()
  * 3. Emits a synthetic 'error' event on it
  * 4. If the watcher has no error handler -> crash (exit != 0) -> bug present
@@ -39,6 +40,8 @@ describe("fs.watch error event crashes process", () => {
 	it("process should survive an error event on the theme FSWatcher", () => {
 		const themeModulePath = join(__dirname, "../../../src/theme/theme.ts").replace(/\\/g, "/");
 		const agentDir = join(tempRoot, "agent").replace(/\\/g, "/");
+		// The module files the theme's own import of the common package resolves to (its `import` condition).
+		const commonDist = join(__dirname, "../../../../common/dist").replace(/\\/g, "/");
 
 		// Script that sets up the watcher and emits a synthetic error on it.
 		// If no .on('error') handler is attached, EventEmitter.emit('error')
@@ -48,17 +51,29 @@ describe("fs.watch error event crashes process", () => {
 			scriptPath,
 			`
 import { setTheme, stopThemeWatcher } from "${themeModulePath}";
+import fs from "node:fs";
+import { useDirWatchThread } from "${commonDist}/dir-watch.js";
+import { serveDirWatch } from "${commonDist}/dir-watch-serve.js";
 
 process.env.OCTOCODE_CODING_AGENT_DIR = "${agentDir}";
 
+useDirWatchThread((deliver) => ({ post: serveDirWatch(deliver) }));
+
+// The pool's watchers are not persistent, so they are not among the active handles: take the one it opens.
+const opened: any[] = [];
+const realWatch = fs.watch;
+(fs as any).watch = (...args: any[]) => {
+	const watcher = (realWatch as any)(...args);
+	opened.push(watcher);
+	return watcher;
+};
+
 setTheme("custom-test", true);
 
-// Find the FSWatcher among active handles
-const handles = (process as any)._getActiveHandles();
-const fsWatcher = handles.find((h: any) => h.constructor?.name === "FSWatcher");
+const fsWatcher = opened[0];
 
 if (!fsWatcher) {
-	process.stderr.write("no FSWatcher found among active handles\\n");
+	process.stderr.write("no FSWatcher opened for the theme\\n");
 	process.exit(2);
 }
 

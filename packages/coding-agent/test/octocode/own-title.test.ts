@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { ownTitle } from "../../src/octocode/shared/process-title.ts";
-import { createEnvScope } from "../../src/octocode/subagents/run-host/scoped-env.ts";
+import { createEnvScope } from "../../src/octocode/shared/scoped-env.ts";
 
 const starting = process.title;
 afterEach(() => {

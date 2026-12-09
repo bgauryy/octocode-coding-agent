@@ -13,7 +13,11 @@ import { dirname, join } from "node:path";
 export default async function probeOctocodeMcp(): Promise<void> {
 	let entry: string;
 	try {
-		entry = join(dirname(createRequire(import.meta.url).resolve("octocode-mcp/package.json")), "dist", "index.js");
+		entry = join(
+			dirname(createRequire(import.meta.url).resolve("@octocodeai/octocode-mcp/package.json")),
+			"dist",
+			"index.js",
+		);
 	} catch {
 		return;
 	}

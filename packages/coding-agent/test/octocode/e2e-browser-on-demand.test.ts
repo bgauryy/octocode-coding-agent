@@ -10,7 +10,7 @@ import { nativeCall } from "./e2e-calls.ts";
 import { baseEnv, fixture, scriptedSession, withEnv } from "./agent-context/capture.ts";
 
 /**
- * The main session carries the built-in browser server with every tool on demand: its first request lists the tools by
+ * With `OCTOCODE_MCP_BROWSER=1` (the browser server is not a default) the main session carries the built-in browser server with every tool on demand: its first request lists the tools by
  * name and trigger in the cached `mcps` block and declares none; a first call declares the tool after the cached
  * prompt, so the earlier system message and tool declarations stay byte-identical. The scripted model never reaches
  * Chrome: `schema` answers without connecting to it, and the headless session denies the ask for `open`.
@@ -21,7 +21,7 @@ const browserTools = (context: TranscriptContext) =>
 async function run(calls: ReturnType<typeof nativeCall>[]) {
 	const fx = fixture();
 	try {
-		return await withEnv(baseEnv(fx), async () => {
+		return await withEnv({ ...baseEnv(fx), OCTOCODE_MCP_BROWSER: "1" }, async () => {
 			const { session, faux, end } = await scriptedSession(fx, {});
 			const seen: TranscriptContext[] = [];
 			const record = (reply: ReturnType<typeof fauxAssistantMessage>) => (context: TranscriptContext) => {

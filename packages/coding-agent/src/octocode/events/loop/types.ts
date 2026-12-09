@@ -37,6 +37,8 @@ export interface EventEntry<C = undefined> {
 	wake: boolean;
 	/** How soon it is delivered (`EventCatalog.priority` of its event). */
 	priority: Priority;
+	/** Waits for the run to settle: a regular entry with this flag stays queued through step boundaries (a follow-up). */
+	afterRun?: true;
 	/** An event whose dedupe key the log already holds is dropped. */
 	dedupeKey?: string;
 	/** Stored with the event so a restarted loop can rebuild `carry` (`EventLoop.replay`). */

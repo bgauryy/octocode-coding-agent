@@ -353,6 +353,9 @@ pub struct ModelStreamRequest {}
 pub struct ModelStreamChunk {
     /// An `AssistantMessageEvent`, passed through.
     pub event: Value,
+    /// On the `start` chunk of a message: its text and thinking deltas go through the run's delta lane.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lane: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -432,6 +435,9 @@ pub struct HostTurns {
     pub tool_execution: Option<ToolExecutionMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub early_start: Option<bool>,
+    /// A delta lane the host registered: messages that ask for it have their text deltas applied there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delta_lane: Option<String>,
 }
 
 /// An agent event, host-shaped. With `ack` the runtime waits for the reply before it goes on.
@@ -501,8 +507,8 @@ pub struct TurnBeginReply {
 #[serde(rename_all = "camelCase")]
 pub struct TurnFinishRequest {
     pub turn: u32,
-    pub message: Value,
-    pub tool_results: Vec<Value>,
+    /// The turn's tool calls, in order: the host holds the assistant message and the results the runtime announced.
+    pub tool_call_ids: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

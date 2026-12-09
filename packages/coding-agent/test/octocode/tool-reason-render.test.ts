@@ -7,7 +7,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import { purposeRows, reasonRow } from "../../src/octocode/ui/reason-row.ts";
 import { createToolHtmlRenderer } from "../../src/core/export-html/tool-renderer.ts";
 import type { ToolDefinition } from "../../src/core/features/types.ts";
-import { ToolExecutionComponent } from "../../src/modes/interactive/components/tool-execution.ts";
+import { ToolExecutionComponent } from "../../src/modes/rust-tui/host/components/tool-execution.ts";
 import { initTheme, loadThemeFromPath, setThemeInstance, theme } from "../../src/theme/theme.ts";
 import { stripAnsi } from "../../src/utils/ansi.ts";
 

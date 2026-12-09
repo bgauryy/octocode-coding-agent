@@ -38,6 +38,19 @@ fn closes_fence(body: &str, open: (char, usize)) -> bool {
     })
 }
 
+/// The opening line of the code fence still open at the end of `skipped`, the lines a clipped source dropped.
+pub fn open_fence(skipped: &str) -> Option<&str> {
+    let mut fence: Option<((char, usize), &str)> = None;
+    for line in skipped.lines() {
+        match fence {
+            Some((open, _)) if closes_fence(line, open) => fence = None,
+            Some(_) => {}
+            None => fence = fence_marker(line).map(|open| (open, line)),
+        }
+    }
+    fence.map(|(_, line)| line)
+}
+
 /// The byte offset where an open table at the end of `committed` begins, when one is still growing.
 fn open_table_start(committed: &str) -> Option<usize> {
     let mut fence: Option<(char, usize)> = None;
@@ -160,6 +173,7 @@ struct Key {
     code_indent: String,
     hyperlinks: bool,
     theme_rev: u64,
+    colors_rev: u64,
 }
 
 /// Rows of the stable prefix of a streaming source, kept across deltas.
@@ -199,6 +213,7 @@ pub fn render_cached(
         code_indent: cx.code_indent.to_string(),
         hyperlinks: cx.hyperlinks,
         theme_rev: ctx.store.app.theme_rev,
+        colors_rev: ctx.store.app.colors_rev,
     };
     if cache.key.as_ref() != Some(&key) {
         cache.clear();
@@ -230,6 +245,14 @@ pub fn render_cached(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_fence_a_clipped_head_leaves_open_is_named() {
+        assert_eq!(open_fence("intro\n```rust\nlet a = 1;\n"), Some("```rust"));
+        assert_eq!(open_fence("```\ncode\n```\nprose\n"), None);
+        assert_eq!(open_fence("~~~~\n```\nstill code\n"), Some("~~~~"));
+        assert_eq!(open_fence(""), None);
+    }
 
     #[test]
     fn commits_complete_lines_only() {

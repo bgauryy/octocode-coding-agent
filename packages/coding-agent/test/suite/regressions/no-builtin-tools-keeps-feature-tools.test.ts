@@ -79,9 +79,9 @@ describe("no-builtin-tools keeps extension tools enabled", () => {
 				.getAllTools()
 				.map((tool) => tool.name)
 				.sort(),
-		).toEqual(expect.arrayContaining(["bash", "dynamic_tool", "file"]));
+		).toEqual(expect.arrayContaining(["bash", "dynamic_tool", "file", "edit"]));
 		// Disabling defaults preserves native definitions without restoring replaced generic tools.
-		for (const name of ["read", "powershell", "edit", "write", "grep", "find", "ls"]) {
+		for (const name of ["read", "powershell", "write", "grep", "find", "ls"]) {
 			expect(session.getAllTools().some((tool) => tool.name === name)).toBe(false);
 		}
 		expect(session.getActiveToolNames()).toEqual(["dynamic_tool"]);

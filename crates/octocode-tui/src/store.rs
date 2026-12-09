@@ -158,6 +158,9 @@ pub struct AppFlags {
     pub quit: bool,
     /// `--demo`: no host.
     pub demo: bool,
+    /// `--pre-session`: the questions asked before a session exists. Only the host's dialogs are drawn, and the host
+    /// closing its channel is how they end (a plain exit, not a failure).
+    pub pre_session: bool,
     /// Terminal focus (FocusGained / FocusLost); animations pause without it.
     pub focused: bool,
     pub mouse_capture: bool,
@@ -181,7 +184,7 @@ pub struct AppFlags {
     /// Bumps when `terminal_colors` changed; the event loop rebuilds its `Theme` then (quietly: a host theme that
     /// does not load was reported for the change that made it).
     pub colors_rev: u64,
-    /// The process's exit code once `quit` is set: 0, 1 when the terminal went away, 128 plus the signal.
+    /// The process's exit code once `quit` is set: 0, 129 when the terminal went away, 128 plus the signal.
     pub exit_code: i32,
     /// One line the process prints to stderr after the terminal is restored, when something other than the user ended it.
     pub exit_message: Option<String>,
@@ -195,6 +198,7 @@ impl Default for AppFlags {
         Self {
             quit: false,
             demo: false,
+            pre_session: false,
             focused: true,
             mouse_capture: true,
             cols: 80,
@@ -226,7 +230,7 @@ pub struct Store {
     pub status: StatusSlice,
     pub requests: Requests,
     pub app: AppFlags,
-    /// The resolved keymap: Node defaults plus `host.meta.keybindings`.
+    /// The resolved keymap: default bindings plus `host.meta.keybindings`.
     pub keymap: Arc<Keymap>,
     /// Where drops are recorded when the host asked for a debug log; records nothing otherwise.
     pub debug: crate::debug_log::DebugLog,
@@ -405,6 +409,7 @@ impl Store {
                     target,
                 }
             }
+            Outgoing::WidgetClick { key, line } => ClientFrame::WidgetClick { key, line },
             Outgoing::PermissionCycle => ClientFrame::PermissionCycle {
                 id: self.requests.issue(Purpose::PermissionCycle),
             },
@@ -481,6 +486,10 @@ fn reduce_action(store: &mut Store, action: Action) -> Vec<Effect> {
             // The host closed its end (it exits, or it gave up on this client): leave, restoring the terminal and
             // printing the transcript, before the host's deadline stops the process (`crates/octocode-tui/WIRE.md` 3.9).
             if store.app.demo {
+                Vec::new()
+            } else if store.app.pre_session {
+                // The questions are done: the host closes the channel to end the client.
+                store.app.quit = true;
                 Vec::new()
             } else {
                 // A host that ended while the user was still here is a failure, not a plain quit.
@@ -599,6 +608,7 @@ fn reduce_action(store: &mut Store, action: Action) -> Vec<Effect> {
             store.app.terminal_colors = colors;
             if moved {
                 store.app.colors_rev += 1;
+                store.transcript.invalidate_layout();
             }
             let next = colors.detected();
             let Some(known) = store.app.appearance else {
@@ -630,7 +640,7 @@ fn reduce_action(store: &mut Store, action: Action) -> Vec<Effect> {
             }
         }
         Action::TerminalGone => {
-            store.app.exit_code = 1;
+            store.app.exit_code = 129;
             store.app.quit = true;
             Vec::new()
         }
@@ -722,7 +732,7 @@ fn mouse_notice(store: &Store, notice: MouseNotice) -> String {
 
 /// The least time between two `keypress-activity` frames.
 /// The exit code after the host closed its channel while the user was still here. The host (`HOST_ENDED_EXIT_CODE` in
-/// `packages/coding-agent/src/modes/rust-tui/index.ts`) tells it from a client crash, and starts no Node UI for it.
+/// `packages/coding-agent/src/modes/rust-tui/index.ts`) tells it from a client crash, and starts nothing after it.
 pub const HOST_ENDED_EXIT_CODE: i32 = 69;
 
 pub const KEYPRESS_ACTIVITY_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
@@ -845,7 +855,7 @@ pub fn copy_last_reply(store: &mut Store, confirm: CopyConfirm) -> Vec<Effect> {
 
 /// Stops what runs: the run (contract `abort` with its run id), else compaction, else a retry wait, else a run that has
 /// no id yet because its prompt still prepares (the compaction check, `before_agent_start`: `run.started` comes at the
-/// agent's start), which the session's own Stop ends (`stopActiveWork`), as Esc does in the Node terminal.
+/// agent's start), which the session's own Stop ends (`stopActiveWork`).
 fn interrupt(store: &mut Store) -> Vec<Effect> {
     if let Some(run_id) = store.session.run_id.clone() {
         return store

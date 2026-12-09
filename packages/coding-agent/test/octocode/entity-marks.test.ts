@@ -107,7 +107,7 @@ describe("entity marks", () => {
 			expect(row, `${width}`).not.toContain("localSearch");
 			const expanded = widgetLines(team, "main-aaaaaa", NOW, theme, width, [], undefined, [], [], true, "all");
 			expect(
-				expanded.some((line) => line.includes("↳ localSearch registerTool")),
+				expanded.some((line) => line.includes("⎿ localSearch registerTool")),
 				`${width}`,
 			).toBe(true);
 		}

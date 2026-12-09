@@ -429,8 +429,20 @@ fn unparsable_mermaid_and_latex_fences_draw_as_code() {
 #[test]
 fn parsable_mermaid_fence_draws_a_diagram_not_code() {
     let drawn = rows("```mermaid\ngraph TD\n A --> B\n```", 40);
-    assert!(drawn.iter().any(|l| l.contains('┌')), "{drawn:?}");
-    assert!(!drawn.iter().any(|l| l.contains("graph TD")), "{drawn:?}");
+    // Rows match the `grok-mermaid` renderer for `graph TD\n A --> B`.
+    assert_eq!(
+        drawn,
+        [
+            " ┌───┐",
+            " │ A │",
+            " └─┬─┘",
+            "   │",
+            "   ▼",
+            " ┌───┐",
+            " │ B │",
+            " └───┘"
+        ]
+    );
 }
 
 #[test]

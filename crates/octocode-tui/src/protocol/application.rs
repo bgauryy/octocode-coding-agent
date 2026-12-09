@@ -1370,9 +1370,24 @@ pub struct ApplicationCommand {
     rename_all_fields = "camelCase"
 )]
 pub enum CommandBody {
-    Abort { run_id: String },
-    SetModel { provider: String, model_id: String },
-    SetThinking { level: ThinkingLevel },
+    Abort {
+        run_id: String,
+    },
+    /// `persist`: also save the model as the startup default, in `scope` (global when absent).
+    SetModel {
+        provider: String,
+        model_id: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        persist: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scope: Option<String>,
+    },
+    /// `persist`: also save the level as the startup default.
+    SetThinking {
+        level: ThinkingLevel,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        persist: bool,
+    },
 }
 
 /// The `length` the contract measures: JavaScript string length (UTF-16 code units).

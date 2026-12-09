@@ -4,7 +4,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { createMcpToolRenderers } from "../../../mcp/src/tool-definition.ts";
 import type { ToolDefinition } from "../../src/core/features/types.ts";
 import { formatToolCallWithArgs } from "../../src/core/tools/render-utils.ts";
-import { ToolExecutionComponent } from "../../src/modes/interactive/components/tool-execution.ts";
+import { ToolExecutionComponent } from "../../src/modes/rust-tui/host/components/tool-execution.ts";
 import { installMcpRenderPort } from "../../src/octocode/mcp-host/render.ts";
 import { initTheme, theme } from "../../src/theme/theme.ts";
 import { stripAnsi } from "../../src/utils/ansi.ts";

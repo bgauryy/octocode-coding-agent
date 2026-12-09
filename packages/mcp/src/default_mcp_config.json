@@ -15,8 +15,8 @@
 				"OCTOCODE_ENABLE_CLONE": "true"
 			},
 			"install": {
-				"npm": "octocode-mcp",
-				"version": "20.2.0",
+				"npm": "@octocodeai/octocode-mcp",
+				"version": "20.3.2",
 				"bin": "octocode-mcp",
 				"hostDependency": true
 			},

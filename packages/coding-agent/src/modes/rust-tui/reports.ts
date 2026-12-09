@@ -1,15 +1,15 @@
 /**
  * `/share`, `/bug` and `/debug` for the terminal client: the host builds the artifact (a secret gist, a bug report, the
- * debug log) with the Node UI's own code and the client shows the result, asking its questions as dialogs. A report
+ * debug log) with the host's own code and the client shows the result, asking its questions as dialogs. A report
  * of the debug log or an upload says where it went; a failure refuses the line.
  */
 
 import type { TerminalSubmitOutcome } from "@octocodeai/octocode-contracts";
-import { reportBug, type BugReportScreen } from "../interactive/bug-report.ts";
-import { writeDebugLog } from "../interactive/interactive-mode/info-commands.ts";
-import { unsaved } from "../interactive/interactive-mode/session-file-commands.ts";
-import type { StatusText } from "../interactive/interactive-mode/types.ts";
-import { type SessionShareContext, shareSession } from "../interactive/session-share.ts";
+import { reportBug, type BugReportScreen } from "./host/bug-report.ts";
+import { writeDebugLog } from "./host/info-commands.ts";
+import { unsaved } from "./host/session-file-commands.ts";
+import type { StatusText } from "./host/types.ts";
+import { type SessionShareContext, shareSession } from "./host/session-share.ts";
 import type { Bridge } from "./bridge.ts";
 
 type Outcome = TerminalSubmitOutcome;

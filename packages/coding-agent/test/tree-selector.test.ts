@@ -8,12 +8,12 @@ import type {
 	SessionMessageEntry,
 	SessionTreeNode,
 } from "../src/core/session-manager.ts";
-import { TreeSelectorComponent } from "../src/modes/interactive/components/tree-selector.ts";
+import { TreeSelectorComponent } from "../src/modes/rust-tui/host/components/tree-selector.ts";
 import {
 	getEntryCopyText,
 	getEntryDisplayText,
 	getSearchableText,
-} from "../src/modes/interactive/components/tree-selector/entry-text.ts";
+} from "../src/modes/rust-tui/host/components/tree-selector/entry-text.ts";
 import { initTheme } from "../src/theme/theme.ts";
 
 beforeAll(() => {

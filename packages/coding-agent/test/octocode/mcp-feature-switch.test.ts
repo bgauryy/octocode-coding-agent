@@ -17,7 +17,7 @@ import { testFeatures } from "../helpers/features.ts";
 import { nativeFeatureSet } from "../helpers/native-features.ts";
 
 /**
- * A user-level `octocode` entry in the global mcp.json, as the developer has, and a leftover `extensions` key of an
+ * A user-level `fixture` entry in the global mcp.json, as the developer has, and a leftover `extensions` key of an
  * older settings file. MCP is core: the key is ignored with one settings warning, every session keeps the `mcp` tool and
  * the servers' tools, no switch lists MCP, and only `--no-mcp` turns it off.
  */
@@ -37,10 +37,10 @@ function workspace() {
 	vi.stubEnv("OCTOCODE_HOME", path.join(home, ".octocode"));
 	vi.stubEnv("OCTOCODE_CODING_AGENT_DIR", agentDir);
 	vi.stubEnv("OCTOCODE_OFFLINE", "1");
-	// The user's global file: an `octocode` entry that runs a server of its own.
+	// The user's global file: a `fixture` entry that runs a server of its own.
 	fs.writeFileSync(
 		path.join(agentDir, "mcp.json"),
-		JSON.stringify({ mcpServers: { octocode: { command: process.execPath, args: [SERVER] } } }),
+		JSON.stringify({ mcpServers: { fixture: { command: process.execPath, args: [SERVER] } } }),
 	);
 	const writeSettings = (features: string[] | undefined) =>
 		features && fs.writeFileSync(path.join(agentDir, "settings.json"), JSON.stringify({ extensions: features }));
@@ -111,7 +111,7 @@ async function startSession(role: "main" | "researcher", features: string[] | un
 				},
 			]);
 			await session.prompt("Which tools do you have?");
-			if (disabledFeatures || declared.some((name) => name.startsWith("mcp__octocode__"))) break;
+			if (disabledFeatures || declared.some((name) => name.startsWith("mcp__fixture__"))) break;
 		}
 		// Startup reports each settings diagnostic once, though the loader reloads the file.
 		const settingsWarnings = deduplicateDiagnostics(collectSettingsDiagnostics(settingsManager)).map(
@@ -124,27 +124,26 @@ async function startSession(role: "main" | "researcher", features: string[] | un
 	}
 }
 
-describe("a user `octocode` entry in the global mcp.json", () => {
+describe("a user `fixture` entry in the global mcp.json", () => {
 	it.each(["main", "researcher"] as const)(
 		"declares the mcp tool and the server's tools in the %s session",
 		async (role) => {
 			const { declared, settingsWarnings } = await startSession(role, undefined);
 			expect(declared).toContain("mcp");
-			expect(declared).toContain("mcp__octocode__lookup");
+			expect(declared).toContain("mcp__fixture__lookup");
 			expect(settingsWarnings).toEqual([]);
 		},
 		60_000,
 	);
 
 	it.each(["main", "researcher"] as const)(
-		"still declares them in the %s session when a leftover `extensions` key holds `-builtin:mcp`, which is ignored with one warning",
+		"still declares them in the %s session when a leftover `extensions` key holds `-builtin:mcp`, which is migrated away without a warning",
 		async (role) => {
 			const { declared, settingsWarnings, settingsFile } = await startSession(role, OFF);
 			expect(declared).toContain("mcp");
-			expect(declared).toContain("mcp__octocode__lookup");
-			expect(settingsWarnings).toHaveLength(1);
-			expect(settingsWarnings[0]).toContain(settingsFile);
-			expect(settingsWarnings[0]).toContain('Setting "extensions" is ignored');
+			expect(declared).toContain("mcp__fixture__lookup");
+			expect(settingsWarnings).toEqual([]);
+			expect(JSON.parse(fs.readFileSync(settingsFile, "utf8"))).not.toHaveProperty("extensions");
 		},
 		60_000,
 	);

@@ -163,7 +163,7 @@ type ShellOutput = { text: string; file?: { path: string; size: number } };
  * A long spill (up to `DISPLAY_OUTPUT_MAX_BYTES`) is shown by its ends, read in bounded parts: `previewText` of the
  * whole needs only its first and last characters, and the whole stays in the file for a view that reads it.
  */
-function completeShellOutput(source: Record<string, unknown>): ShellOutput | undefined {
+export function completeShellOutput(source: Record<string, unknown>): ShellOutput | undefined {
 	const recorded = string(source.fullOutput);
 	if (recorded !== undefined || source.truncated !== true)
 		return recorded === undefined ? undefined : { text: recorded };

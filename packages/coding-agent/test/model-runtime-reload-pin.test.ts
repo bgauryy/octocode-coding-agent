@@ -1,21 +1,45 @@
 import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { basename, dirname, join } from "node:path";
+import { useDirWatchThread } from "@octocodeai/octocode-common/dir-watch";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthStorage } from "../src/core/auth-storage.ts";
 import { ModelRuntime } from "../src/core/model-runtime.ts";
 import { loadSettledConfig } from "../src/core/model-runtime/settled-config.ts";
 
 const dirs: string[] = [];
 const runtimes: ModelRuntime[] = [];
+
+// The directory watchers are driven by hand: the native watcher's delivery time depends on the machine, and what is
+// under test is what the runtime does once a change is reported.
+const watched = new Map<number, string>();
+let report: ((message: { type: "event"; id: number; kind: "rename"; name: string | null }) => void) | undefined;
+beforeEach(() => {
+	useDirWatchThread((deliver) => {
+		report = deliver as typeof report;
+		return {
+			post(request) {
+				if (request.type === "watch") watched.set(request.id, request.directory);
+				if (request.type === "unwatch") watched.delete(request.id);
+				if (request.type === "settle") deliver({ type: "settled", token: request.token });
+			},
+		};
+	});
+});
 afterEach(() => {
 	for (const runtime of runtimes.splice(0)) runtime.dispose();
 	for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+	useDirWatchThread(undefined);
+	watched.clear();
 });
 
+/** Atomic write, then the event the native watcher reports for it. */
 function writeAtomic(path: string, text: string): void {
 	writeFileSync(`${path}.tmp`, text);
 	renameSync(`${path}.tmp`, path);
+	for (const [id, directory] of watched) {
+		if (directory === dirname(path)) report?.({ type: "event", id, kind: "rename", name: basename(path) });
+	}
 }
 
 const valid = JSON.stringify({

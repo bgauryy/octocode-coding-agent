@@ -32,6 +32,9 @@ for (const name of Object.keys(process.env)) {
 		delete process.env[name];
 }
 
+// `DEBUG=true` (set by `yarn dev`) turns on the debug feature and its prompt section, which no test expects.
+delete process.env.DEBUG;
+
 // Skills, settings and host configuration are also discovered under the user's home (~/.agents/skills,
 // ~/.claude/skills, ...), so a developer's installed skills would leak into tests that expect only their own fixtures.
 // `./test.sh` isolates HOME for the same reason; a direct `vitest` run gets an empty home too.

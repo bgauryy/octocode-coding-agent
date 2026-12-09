@@ -10,7 +10,6 @@ import {
 	PEER_APPLICATION_ID,
 	PEER_PACKAGE_VERSION,
 	PEER_SCHEMA_VERSION,
-	PEER_SCHEMA_VERSIONS,
 	PeerLeases,
 } from "../../src/octocode/team/peer-leases.ts";
 import { PEER_REGISTRY_GRACE_MS, PEER_REGISTRY_VERSION, PeerRegistry } from "../../src/octocode/team/peer-registry.ts";
@@ -90,7 +89,6 @@ describe("peer leases (agents-communication database, read-only)", () => {
 		expect(SCHEMA).toContain(`PRAGMA application_id=${PEER_APPLICATION_ID}`);
 		const version = Number(/PRAGMA user_version=(\d+)/.exec(SCHEMA)?.[1]);
 		expect(PEER_SCHEMA_VERSION).toBe(version);
-		expect(PEER_SCHEMA_VERSIONS).toContain(version);
 		// The columns the lease query selects: what makes a schema version safe to read.
 		const { DatabaseSync } = loadSqlite();
 		const db = new DatabaseSync(":memory:");
@@ -263,22 +261,7 @@ describe("peer leases (agents-communication database, read-only)", () => {
 		expect(found.conflict("/w/a.ts")?.reason).toBe("late");
 	});
 
-	it.each([7, 8, 9])(
-		"reads leases from the older schema %i, which has the same lease and session columns",
-		(version) => {
-			const file = path.join(home(), "communication.sqlite");
-			peerDb(file, [{ path: "/w/a.ts", reason: "auth" }]);
-			const raw = new (loadSqlite().DatabaseSync)(file);
-			raw.exec(`PRAGMA user_version=${version}`);
-			raw.close();
-			const warnings: string[] = [];
-			const found = peers(file, { warn: (text) => (warnings.push(text), true) });
-			expect(found.conflict("/w/a.ts")?.reason).toBe("auth");
-			expect(warnings).toEqual([]);
-		},
-	);
-
-	it.each([PEER_SCHEMA_VERSION + 1, PEER_SCHEMA_VERSION + 2])(
+	it.each([PEER_SCHEMA_VERSION + 1, PEER_SCHEMA_VERSION + 2, 7, 8, 9])(
 		"refuses unknown schema %i with one warning and retries later",
 		(version) => {
 			const file = path.join(home(), "communication.sqlite");
@@ -300,7 +283,7 @@ describe("peer leases (agents-communication database, read-only)", () => {
 			expect(found.conflict("/w/a.ts")).toBeUndefined();
 			expect(warnings).toHaveLength(1);
 			expect(warnings[0]).toContain(`schema version ${version}`);
-			expect(warnings[0]).toContain(`reads versions ${PEER_SCHEMA_VERSIONS.join(", ")}`);
+			expect(warnings[0]).toContain(`reads version ${PEER_SCHEMA_VERSION}`);
 			expect(warnings[0]).toContain(`octocode-agents-communication ${PEER_PACKAGE_VERSION}`);
 			// Once the file is the version this reads, the next attempt uses it.
 			const fixed = new (loadSqlite().DatabaseSync)(file);
@@ -445,10 +428,13 @@ describe("registry of the package's non-default databases", () => {
 		if (processStartTime(process.pid) !== undefined) entry(dir, "reused", { started: "1", updatedAt: old });
 		const registry = new PeerRegistry(dir);
 		expect(registry.databases(NOW)).toEqual(["/fresh.sqlite"]);
-		// Counted for diagnostics; the package's files stay.
+		// Counted for diagnostics, and the entries of gone processes are deleted; live entries stay.
 		expect(registry.skipped.dead).toBeGreaterThanOrEqual(2);
 		expect(registry.skipped.invalid).toBe(0);
-		expect(fs.readdirSync(dir)).toContain("dead.json");
+		const left = fs.readdirSync(dir);
+		expect(left).not.toContain("dead.json");
+		expect(left).not.toContain("dead-too.json");
+		expect(left).toContain("fresh.json");
 	});
 
 	it("ignores a missing folder, unreadable files, another version and malformed entries", () => {

@@ -4,14 +4,17 @@
  */
 
 import { createStore } from "zustand/vanilla";
-import type { InteractiveModeHost } from "../src/modes/interactive/interactive-mode/host.ts";
-import { createInteractiveModeControllers } from "../src/modes/interactive/interactive-mode/host-controllers.ts";
-import { interactiveModeMethodImplementations } from "../src/modes/interactive/interactive-mode/host-methods.ts";
-import type { CompactionQueuedMessage } from "../src/modes/interactive/interactive-mode/types.ts";
-import { getEditorSlot } from "../src/modes/interactive/interactive-mode/dialog-slot.ts";
-import { createUiStore } from "../src/modes/interactive/state/store.ts";
-
-export { bindQueueState, renderPendingMessages } from "../src/modes/interactive/state/bind-queue.ts";
+import type { InteractiveModeHost } from "../src/modes/rust-tui/host/host.ts";
+import { createInteractiveModeControllers } from "../src/modes/rust-tui/host/host-controllers.ts";
+import * as autocomplete from "../src/modes/rust-tui/host/autocomplete.ts";
+import * as display from "../src/modes/rust-tui/host/display.ts";
+import * as infoCommands from "../src/modes/rust-tui/host/info-commands.ts";
+import * as loginDialogs from "../src/modes/rust-tui/host/login-dialogs.ts";
+import * as loginFlow from "../src/modes/rust-tui/host/login-flow.ts";
+import * as sessionNavigation from "../src/modes/rust-tui/host/session-navigation.ts";
+import type { CompactionQueuedMessage } from "../src/modes/rust-tui/host/types.ts";
+import { getEditorSlot } from "../src/modes/rust-tui/host/dialog-slot.ts";
+import { createUiStore } from "../src/modes/rust-tui/host/state/store.ts";
 
 /** A stand-in for the application service's state source, fed from a fake session's queues by `sync`. */
 export function fakeQueueService(session: {
@@ -41,6 +44,41 @@ export function fakeQueueService(session: {
 export function heldStore(compaction: CompactionQueuedMessage[] = []) {
 	return createUiStore({ queue: { compaction } });
 }
+
+/** The host methods whose implementations the Rust terminal host still runs, each taking the host first. */
+const interactiveModeMethodImplementations: Record<string, unknown> = {
+	applyFullscreenScrollbarSetting: display.applyFullscreenScrollbarSetting,
+	clearEditor: display.clearEditor,
+	completeProviderAuthentication: loginDialogs.completeProviderAuthentication,
+	createBaseAutocompleteProvider: autocomplete.createBaseAutocompleteProvider,
+	ensurePngTranscoder: display.ensurePngTranscoder,
+	getLoginProviderOptions: loginFlow.getLoginProviderOptions,
+	getMarkdownThemeWithSettings: display.getMarkdownThemeWithSettings,
+	getMarkdownTransformers: display.getMarkdownTransformers,
+	getRegisteredToolDefinition: display.getRegisteredToolDefinition,
+	getSlashCommands: autocomplete.getSlashCommands,
+	getStartupExpansionState: display.getStartupExpansionState,
+	handleChangelogCommand: infoCommands.handleChangelogCommand,
+	handleCloneCommand: sessionNavigation.handleCloneCommand,
+	handleDebugCommand: infoCommands.handleDebugCommand,
+	handleHotkeysCommand: infoCommands.handleHotkeysCommand,
+	handleProvidersCommand: loginFlow.handleProvidersCommand,
+	handleResumeSession: sessionNavigation.handleResumeSession,
+	handleSessionCommand: infoCommands.handleSessionCommand,
+	setupAutocompleteProvider: autocomplete.setupAutocompleteProvider,
+	shouldShowStartupDetails: display.shouldShowStartupDetails,
+	shouldShowStartupHeader: display.shouldShowStartupHeader,
+	showAmbientAuthDialog: loginDialogs.showAmbientAuthDialog,
+	showApiKeyLoginDialog: loginDialogs.showApiKeyLoginDialog,
+	showError: display.showError,
+	showLoginDialog: loginDialogs.showLoginDialog,
+	showOAuthSelector: loginFlow.showOAuthSelector,
+	showSecretDialog: loginDialogs.showSecretDialog,
+	showSessionSelector: sessionNavigation.showSessionSelector,
+	showTreeSelector: sessionNavigation.showTreeSelector,
+	showUserMessageSelector: sessionNavigation.showUserMessageSelector,
+	showWarning: display.showWarning,
+};
 
 /**
  * Adds the missing host methods to `fake`, and a UI store when it has none (the mode's host always has one), and

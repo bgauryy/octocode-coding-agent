@@ -32,6 +32,13 @@ export const HostTurnsSchema = Type.Object(
 		toolExecution: Type.Optional(StringEnum(["parallel", "sequential"] as const)),
 		/** Calls whose block ends while the model still streams may start (parallel only). */
 		earlyStart: Type.Optional(Type.Boolean()),
+		/**
+		 * Names a delta lane the host registered with the runtime (`ApplicationProjection.openLane`). A message whose
+		 * `model.stream` start chunk says `lane` has its text and thinking deltas applied there by the runtime instead of
+		 * crossing to the host as events; the lane's frames reach the host in batches. A name the runtime does not hold
+		 * fails the run when a message asks for it.
+		 */
+		deltaLane: Type.Optional(Type.String()),
 	},
 	closed,
 );
@@ -111,10 +118,7 @@ export const TurnBeginReply = Type.Object(
  * on the run's `agent_end` event as `unreadSteering` and `unreadFollowUps` (host-shaped messages, present only when
  * there are some), so the host puts them back in its queues.
  */
-export const TurnFinishRequest = Type.Object(
-	{ turn: u32(1), message: Json(), toolResults: Type.Array(Json()) },
-	closed,
-);
+export const TurnFinishRequest = Type.Object({ turn: u32(1), toolCallIds: Type.Array(Type.String()) }, closed);
 export const TurnFinishReply = Type.Object(
 	{
 		continue: Type.Boolean(),

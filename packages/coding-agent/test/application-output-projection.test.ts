@@ -76,7 +76,8 @@ describe("application output projection", () => {
 		for (const [input] of display.mock.calls) expect(input.result).toBeUndefined();
 		f.emit({ type: "tool_execution_end", toolCallId: "b", toolName: "read", result });
 		expect(display).toHaveBeenCalledTimes(3);
-		expect(display.mock.lastCall?.[0].result).toBe(result);
+		// The display callback receives the result as data across the projection boundary: equal, not the same object.
+		expect(display.mock.lastCall?.[0].result).toEqual(result);
 		expect(f.service.getSnapshot().tools?.[1]?.display?.title).toBe("Custom");
 		expect(result.content[0].text).toBe("RAW_PAYLOAD");
 		f.service.dispose();

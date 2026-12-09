@@ -3,11 +3,10 @@
  * after its `hello` sends `host.meta` and `host.commands`, binds the features in `terminal-client`
  * mode, opens the application connection with the terminal's origin and sends the startup inputs. It answers the
  * client's frames until the client exits, then disposes the runtime, or, when the client or the host's own startup
- * fails, hands the same runtime back for the Node UI with the features torn down as a reload does. On every path the
+ * fails, hands the same runtime back to the caller (which reports the reason and exits) with the features torn down as a reload does. On every path the
  * child is gone, its pipe closed, the open dialogs closed and the runtime's hooks put back before this returns.
  */
 
-import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import type { TerminalHello } from "@octocodeai/octocode-contracts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
@@ -17,12 +16,12 @@ import { drainDbWriters } from "../../storage/database.ts";
 import { getAgentDir } from "../../config.ts";
 import { STALL_LOG, watchMainThread } from "../../utils/stall-guard.ts";
 import { foregroundChildActive } from "../../utils/foreground-child.ts";
-import type { InteractiveModeOptions } from "../interactive/interactive-mode/types.ts";
-import { formatResumeCommand } from "../interactive/interactive-mode/helpers.ts";
-import { armShutdownDeadline } from "../rpc/shutdown-deadline.ts";
+import type { InteractiveModeOptions } from "./host/types.ts";
+import { formatResumeCommand } from "./host/helpers.ts";
 import { handleTerminationSignals } from "../termination-signals.ts";
 import { openProvidersWithoutModel } from "./accounts.ts";
 import { Bridge } from "./bridge.ts";
+import { exitWithin, restoreTerminalAfter, shutdownOnSignal, stopClient } from "./client-shutdown.ts";
 import { captureClientOutput } from "./console.ts";
 import { wantsImages } from "./meta.ts";
 import { answerFrame } from "./requests.ts";
@@ -34,8 +33,8 @@ import { askFolderTrust } from "./trust.ts";
 export type { StartupInputs } from "./startup-inputs.ts";
 
 /**
- * The startup inputs (sent once after the snapshot, as the Node UI sends them) and the folder-trust asker with a way
- * to ask (`folderTrustAsker(() => appMode, prompt)`), as the Node UI takes them.
+ * The startup inputs (sent once after the snapshot) and the folder-trust asker with a way
+ * to ask (`folderTrustAsker(() => appMode, prompt)`).
  */
 export interface RustTuiOptions
 	extends StartupInputs, Pick<InteractiveModeOptions, "createFolderTrustAsker" | "verbose"> {
@@ -62,7 +61,7 @@ export type RustTuiOutcome =
 	/** The client exited on its own; the runtime is disposed and the resume hint printed. */
 	| { kind: "exited"; code: number }
 	/**
-	 * Start the Node UI on the same runtime with `inputs`. `started` says whether the client got as far as the
+	 * The caller reports `reason` and exits; the runtime is handed back with `inputs`. `started` says whether the client got as far as the
 	 * handshake: then the features were torn down, and `inputs` holds only what the client never got to (a startup
 	 * prompt is never sent twice).
 	 */
@@ -73,20 +72,12 @@ const CLOSED_GRACE_MS = 5000;
 /** How long a client may take to exit after a SIGTERM before it is killed. */
 const TERM_GRACE_MS = 2000;
 
-/**
- * What a client that died by a signal leaves on: its modes (keyboard flags, mouse and focus reports, bracketed paste,
- * alternate scroll), a hidden cursor and the alternate screen. Its own exit path writes these; after a signal death
- * nothing did, so the next UI or the shell would start on them.
- */
-const CLIENT_MODES_OFF =
-	"\x1b[<u\x1b[?1007l\x1b[?1006l\x1b[?1004l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?2004l\x1b[0m\x1b[?7h\x1b[?25h\x1b[?1049l";
-
-/** Thrown from the reload's last step: the fresh runner stays unstarted, so the Node UI starts it once. */
+/** Thrown from the reload's last step: the fresh runner stays unstarted, so the caller's rebinding starts it once. */
 class UnstartedRunner extends Error {}
 
 /**
  * Tears the features down as a reload does (`session_shutdown`, a fresh runner) but stops before the reloaded features
- * start, so the Node UI's `bindFeatures` emits the one `session_start` the fresh runner gets.
+ * start, so a later `bindFeatures` emits the one `session_start` the fresh runner gets.
  */
 async function releaseFeatures(session: AgentSession): Promise<void> {
 	// Replacing the tools under a running reply is unsafe, and nobody can see it now.
@@ -94,43 +85,12 @@ async function releaseFeatures(session: AgentSession): Promise<void> {
 	try {
 		await session.reload({
 			beforeSessionStart: () => {
-				throw new UnstartedRunner("The Node terminal UI starts the reloaded features");
+				throw new UnstartedRunner("The caller starts the reloaded features");
 			},
 		});
 	} catch (error) {
 		if (!(error instanceof UnstartedRunner)) throw error;
 	}
-}
-
-/** `exited`, or `"running"` when the client is still running after `ms`. */
-async function exitWithin(exited: Promise<number | null>, ms: number): Promise<number | null | "running"> {
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	try {
-		return await Promise.race([
-			exited,
-			new Promise<"running">((resolve) => {
-				timer = setTimeout(() => resolve("running"), ms);
-			}),
-		]);
-	} finally {
-		clearTimeout(timer);
-	}
-}
-
-/** Waits for a client that was told to stop; one still running after `ms` is killed. */
-async function stopClient(client: TerminalClient, exited: Promise<number | null>, ms: number) {
-	const code = await exitWithin(exited, ms);
-	if (code !== "running") return code;
-	client.kill("SIGKILL");
-	return exited;
-}
-
-/** A client that died by a signal restored nothing: leave its modes so the next UI or the shell starts clean. */
-function restoreTerminalAfter(code: number | null): void {
-	if (code !== null) return;
-	if (process.stdout.isTTY) process.stdout.write(CLIENT_MODES_OFF);
-	// The line discipline too: it was left raw, and a later raw-mode switch would take raw as the mode to restore.
-	if (process.stdin.isTTY) spawnSync("stty", ["sane"], { stdio: ["inherit", "ignore", "ignore"] });
 }
 
 /** What went wrong in the bridge while the client held the screen, said once the screen is free again. */
@@ -145,13 +105,19 @@ const isSpawnFailure = (error: unknown): boolean =>
 
 /**
  * The client's exit code when the host's channel ended while the user was still there (`HOST_ENDED_EXIT_CODE` in
- * `crates/octocode-tui/src/store.rs`). The host closed it, so this is not a client crash and the Node UI does not start.
+ * `crates/octocode-tui/src/store.rs`). The host closed it, so this is not a client crash and nothing starts after it.
  */
 export const HOST_ENDED_EXIT_CODE = 69;
 
+/**
+ * The client's exit code when its terminal went away without a hangup signal (`TerminalGone` in
+ * `crates/octocode-tui/src/store.rs`): the code of a hangup. Not a crash; the session ends as after SIGHUP.
+ */
+const TERMINAL_GONE_EXIT_CODE = 129;
+
 export async function runRustTuiMode(runtime: AgentSessionRuntime, options: RustTuiOptions): Promise<RustTuiOutcome> {
 	// A host whose main thread blocks cannot answer the client or stop its children: the watch records the stall and
-	// ends the session. It stops with this mode, so the Node UI a fallback starts brings its own.
+	// ends the session. It stops with this mode, so a caller that rebinds brings its own.
 	const stopWatch = watchMainThread({ notePath: join(getAgentDir(), STALL_LOG) });
 	try {
 		return await serveRustTui(runtime, options);
@@ -275,7 +241,7 @@ async function serveRustTui(runtime: AgentSessionRuntime, options: RustTuiOption
 			}
 		});
 		// The host's own startup failing after the handshake leaves a client holding the screen: it is stopped, and the
-		// Node UI starts on the same runtime with the failure as its reason.
+		// the caller gets the runtime back with the failure as its reason.
 		let startFailure: string | undefined;
 		try {
 			live.greet();
@@ -284,7 +250,7 @@ async function serveRustTui(runtime: AgentSessionRuntime, options: RustTuiOption
 			live.refreshTheme();
 			input.follow(runtime.session);
 			hooked = true;
-			// The outgoing session's queue would be discarded with it: it is carried, as the Node UI carries it.
+			// The outgoing session's queue would be discarded with it: it is carried.
 			runtime.setBeforeSessionInvalidate(() => input.carry(live.port.invoke("clearQueue")));
 			runtime.setRebindSession(() => live.rebind());
 			if (options.createFolderTrustAsker)
@@ -307,7 +273,7 @@ async function serveRustTui(runtime: AgentSessionRuntime, options: RustTuiOption
 					startupEnded(live, state);
 				}
 			});
-			// No usable model (a fresh install): the provider page opens by itself, as at the Node UI's start.
+			// No usable model (a fresh install): the provider page opens by itself, at start.
 			if (!runtime.session.model)
 				live.run(async () => {
 					await snapshotSent;
@@ -349,7 +315,10 @@ async function serveRustTui(runtime: AgentSessionRuntime, options: RustTuiOption
 			return { kind: "exited", code: 1 };
 		}
 		restoreTerminalAfter(code);
-		if (startFailure !== undefined || (code !== 0 && code !== HOST_ENDED_EXIT_CODE && !requested)) {
+		if (
+			startFailure !== undefined ||
+			(code !== 0 && code !== HOST_ENDED_EXIT_CODE && code !== TERMINAL_GONE_EXIT_CODE && !requested)
+		) {
 			// A failed start or a crash: open dialogs closed above; the startup inputs already sent are not sent again.
 			await releaseFeatures(runtime.session);
 			await live.settle(2000);
@@ -368,48 +337,11 @@ async function serveRustTui(runtime: AgentSessionRuntime, options: RustTuiOption
 		await drainDbWriters();
 		reportFaults(live);
 		// A host that ended under the client is a failed session: the process says so, and no second UI starts.
-		return { kind: "exited", code: code === HOST_ENDED_EXIT_CODE ? 1 : 0 };
+		return { kind: "exited", code: code === TERMINAL_GONE_EXIT_CODE ? code : code === HOST_ENDED_EXIT_CODE ? 1 : 0 };
 	} finally {
 		removeSignals();
 		release();
 		restoreOutput();
 		client.kill();
-	}
-}
-
-interface SignalShutdown {
-	runtime: AgentSessionRuntime;
-	client: TerminalClient;
-	exited: Promise<number | null>;
-	/** Absent when the signal came before the handshake: nothing was bound. */
-	bridge: Bridge | undefined;
-	signal: NodeJS.Signals;
-	code: number;
-	graceMs: number;
-	exit: (code: number) => void;
-}
-
-/**
- * A termination signal (`rpc-mode.ts`): stop the client and wait for it to restore the terminal, cancel the dialogs,
- * dispose, drain, exit with the signal's code. A hung dispose cannot outlive the deadline.
- */
-async function shutdownOnSignal({ runtime, client, exited, bridge, signal, code, graceMs, exit }: SignalShutdown) {
-	armShutdownDeadline(code, undefined, exit as (code?: number) => never);
-	client.kill("SIGTERM");
-	bridge?.close();
-	let status = code;
-	try {
-		const stopped = await stopClient(client, exited, graceMs);
-		// After SIGHUP the terminal is gone; there is nothing to restore.
-		if (signal !== "SIGHUP") restoreTerminalAfter(stopped);
-		await runtime.dispose();
-	} catch (error) {
-		process.stderr.write(`octocode: session cleanup failed: ${errorMessage(error)}\n`);
-		status ||= 1;
-	}
-	try {
-		await drainDbWriters();
-	} finally {
-		exit(status);
 	}
 }

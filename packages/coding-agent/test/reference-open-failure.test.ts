@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 const opener = vi.hoisted(() => ({ openTarget: vi.fn() }));
 vi.mock("@octocodeai/octocode-common/open-target", () => opener);
 
-import { openReference } from "../src/modes/interactive/reference-opener.ts";
+import { openReference } from "../src/modes/reference-opener.ts";
 
 describe("opening a web reference", () => {
 	it("hands the URL to the system opener once", async () => {

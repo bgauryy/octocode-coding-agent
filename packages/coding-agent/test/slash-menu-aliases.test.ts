@@ -1,6 +1,6 @@
 import { CombinedAutocompleteProvider } from "@octocodeai/octocode-tui";
 import { describe, expect, it } from "vitest";
-import { menuCommands } from "../src/modes/interactive/interactive-mode/command-menu.ts";
+import { menuCommands } from "../src/modes/rust-tui/host/command-menu.ts";
 import { BUILTIN_SLASH_COMMANDS, COMMAND_ALIASES, MENU_HIDDEN_COMMANDS } from "../src/core/slash-commands.ts";
 
 // Skills whose names fuzzy-match the aliases and hidden names below (`todos` → octocode-roast), as installed skills do.

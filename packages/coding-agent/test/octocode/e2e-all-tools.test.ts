@@ -260,7 +260,8 @@ const NATIVE: Record<string, { ok: Case[]; fail: Case[] }> = {
 	},
 	mcp: {
 		ok: [
-			answers(call("mcp", { intent: "list" }), /octocode: connected · \d+ tools/, /browser: connected · \d+ tools/),
+			// The browser server is not a default: it is listed, disabled, until `OCTOCODE_MCP_BROWSER=1` selects it.
+			answers(call("mcp", { intent: "list" }), /octocode: connected · \d+ tools/, /browser: disabled/),
 			answers(
 				call("mcp", { intent: "tools", server: "octocode", tool: "lspSearch" }),
 				"lspSearch",
@@ -388,7 +389,7 @@ const NATIVE: Record<string, { ok: Case[]; fail: Case[] }> = {
 		],
 		fail: [
 			answers(call("memory", { op: "get", id: "M999" }), "No memory M999"),
-			answers(call("memory", { op: "search" }), "Memory search needs query or keywords."),
+			answers(call("memory", { op: "search" }), "Memory search needs query, keywords or paths."),
 		],
 	},
 	askUser: {

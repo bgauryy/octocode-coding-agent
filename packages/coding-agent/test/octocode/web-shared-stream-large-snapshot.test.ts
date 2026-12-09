@@ -40,7 +40,7 @@ function upstreamPort(frame: ApplicationFrame): ApplicationPort {
 			execute: async () => ({ id: "c", status: "accepted" }) as never,
 		};
 	};
-	return { connect: connection, execute: async () => ({ id: "c", status: "accepted" }) as never } as ApplicationPort;
+	return { connect: connection, execute: async () => ({ id: "c", status: "accepted" }) as never };
 }
 
 describe("a snapshot larger than the live backlog bound", () => {

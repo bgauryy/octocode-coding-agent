@@ -9,7 +9,7 @@ afterEach(() => Object.defineProperty(process, "platform", platform));
 const HOOK_NAMES: Record<string, string[]> = {
 	bash: ["Bash"],
 	read: ["Read"],
-	edit: ["Edit"],
+	edit: ["Edit", "MultiEdit"],
 	write: ["Write"],
 	file: ["Edit", "Write", "MultiEdit"],
 	grep: ["Grep"],
@@ -49,6 +49,6 @@ describe("Claude Code tool names", () => {
 
 	it("agree on the base names", () => {
 		for (const tool of ["read", "edit", "write", "grep", "find", "ls", "web"])
-			expect(names(tool)).toEqual(HOOK_NAMES[tool]);
+			expect(names(tool)).toEqual(HOOK_NAMES[tool].filter((name) => name !== "MultiEdit"));
 	});
 });

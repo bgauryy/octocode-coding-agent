@@ -11,9 +11,10 @@ class FakeChild extends EventEmitter {
 	stdout = new PassThrough();
 	stderr = new PassThrough();
 	kill = vi.fn(() => true);
-	constructor() {
+	unref = vi.fn();
+	constructor(tracked = true) {
 		super();
-		children.push(this);
+		if (tracked) children.push(this);
 	}
 	ready() {
 		this.stdout.write(`${JSON.stringify({ type: "rpc_ready" })}\n`);
@@ -26,7 +27,8 @@ class FakeChild extends EventEmitter {
 
 vi.mock("node:child_process", async (importOriginal) => ({
 	...(await importOriginal<typeof ChildProcess>()),
-	spawn: vi.fn(() => new FakeChild()),
+	// Only the supervised children count: `adoptTree` also spawns a `/bin/sh` helper through this module.
+	spawn: vi.fn((command: string) => new FakeChild(command === "node")),
 }));
 
 const { StartGate, MAX_STARTING_CHILDREN } = await import("../../src/octocode/subagents/process/start-gate.ts");

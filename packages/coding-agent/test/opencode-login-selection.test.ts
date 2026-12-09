@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getBuiltinModels } from "@octocodeai/octocode-ai/providers/all";
-import { completeProviderAuthentication } from "../src/modes/interactive/interactive-mode/login-dialogs.ts";
+import { completeProviderAuthentication } from "../src/modes/rust-tui/host/login-dialogs.ts";
 import { AuthStorage } from "../src/core/auth-storage.ts";
 import { ModelRuntime } from "../src/core/model-runtime.ts";
 import { findExactModelReferenceMatch } from "../src/core/model-resolver.ts";

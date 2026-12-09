@@ -25,11 +25,6 @@ import { mapConcurrent } from "@octocodeai/octocode-common/map-concurrent";
 /** Images prepared at once: each holds a decoded copy in a worker, so the bound caps peak memory. */
 const IMAGE_PREPARATION_CONCURRENCY = 3;
 
-// Skill Block Parsing
-// ============================================================================
-
-export { type ParsedSkillBlock, parseSkillBlock } from "../skill-block.ts";
-
 export type ExpansionHost = Pick<SessionInternals, "session" | "cwd">;
 
 type CommandLookup = Pick<FeatureHost, "getCommand">;

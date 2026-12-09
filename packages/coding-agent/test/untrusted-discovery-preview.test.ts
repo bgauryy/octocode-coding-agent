@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { discoveryLines } from "../src/main/model-discovery.ts";
-import { renderPreview } from "../src/modes/interactive/components/session-selector/preview.ts";
+import { renderPreview } from "../src/modes/rust-tui/host/components/session-selector/preview.ts";
 import type { SessionInfo } from "../src/core/session-manager.ts";
 import { initTheme } from "../src/theme/theme.ts";
 

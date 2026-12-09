@@ -1,11 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { detectIde } from "@octocodeai/octocode-common/terminal-host";
-import {
-	resolveReferenceOpener,
-	windowsLaunchable,
-	type OpenerHost,
-} from "../src/modes/interactive/reference-launcher.ts";
-import { assertEditorPath, locationInvocation } from "../src/modes/interactive/reference-opener.ts";
+import { resolveReferenceOpener, windowsLaunchable, type OpenerHost } from "../src/modes/reference-launcher.ts";
+import { assertEditorPath, locationInvocation } from "../src/modes/reference-opener.ts";
 
 const MAC_CODE = "/Applications/Visual Studio Code.app/Contents";
 const MAC_CURSOR = "/Applications/Cursor.app/Contents";

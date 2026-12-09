@@ -1,6 +1,6 @@
 import { Container, MouseRegion, Text, type TUI, type TuiMouseEvent } from "@octocodeai/octocode-tui";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { ToolExecutionComponent } from "../src/modes/interactive/components/tool-execution.ts";
+import { ToolExecutionComponent } from "../src/modes/rust-tui/host/components/tool-execution.ts";
 import {
 	argsCompleted,
 	executionStarted,
@@ -8,7 +8,7 @@ import {
 	phaseArgsComplete,
 	phaseExecutionStarted,
 	resultReceived,
-} from "../src/modes/interactive/components/tool-execution/state.ts";
+} from "../src/modes/rust-tui/host/components/tool-execution/state.ts";
 import { initTheme } from "../src/theme/theme.ts";
 
 beforeAll(() => initTheme("dark"));

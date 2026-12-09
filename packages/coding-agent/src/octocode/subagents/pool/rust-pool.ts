@@ -2,7 +2,7 @@ import { isRustCoreNapiAvailable } from "../../../core/rust-core/napi-bridge.ts"
 import { SharedRuntime } from "../../../core/rust-core/shared-runtime.ts";
 import "./native-hooks.ts";
 import { requestBudgetHistory } from "../budget-history.ts";
-import { DEFAULT_MAX_POOL_SUBAGENTS } from "../concurrency.ts";
+import { DEFAULT_MAX_POOL_SUBAGENTS, maxShellConcurrency } from "../concurrency.ts";
 import type { SubagentOutcome } from "../process/outcome.ts";
 import type { ChildRun } from "../process/run-phase.ts";
 import { createChildHost, type ChildHost } from "../run-host/child.ts";
@@ -28,6 +28,7 @@ interface ActiveChild {
  */
 export class RustPoolExecutor implements SubagentExecutor {
 	readonly kind = "rust-pool" as const;
+	readonly #env: NodeJS.ProcessEnv | undefined;
 	readonly #maxConcurrency: number | (() => number);
 	readonly #shellConcurrency: number | (() => number) | undefined;
 	readonly #runInputs: NonNullable<RustPoolExecutorOptions["runInputs"]>;
@@ -38,6 +39,7 @@ export class RustPoolExecutor implements SubagentExecutor {
 	#seq = 0;
 
 	constructor(options: RustPoolExecutorOptions) {
+		this.#env = options.env;
 		this.#maxConcurrency = options.maxConcurrency ?? DEFAULT_MAX_POOL_SUBAGENTS;
 		this.#shellConcurrency = options.shellConcurrency;
 		this.#runInputs = options.runInputs ?? ((run, model) => childRunInputs(run, model));
@@ -55,7 +57,10 @@ export class RustPoolExecutor implements SubagentExecutor {
 		// The request budget is the supervisor's (`RequestBudget`): a resume continues the child's saved request count, and a
 		// peer-resumed child with nothing left runs nothing, as a process child does.
 		const history = await requestBudgetHistory(run.args, run.profile, run.identity, run.signal);
-		if (history.exhausted) return history.exhausted;
+		if (history.exhausted) {
+			run.exited?.();
+			return history.exhausted;
+		}
 		this.#ensurePoolReady();
 		this.#seq += 1;
 		const runId = `${run.identity.runId ?? run.identity.id}-${this.#seq}`;
@@ -124,10 +129,11 @@ export class RustPoolExecutor implements SubagentExecutor {
 	limits(): { readonly maxConcurrency: number; readonly shellConcurrency: number } {
 		const resolve = (limit: number | (() => number)): number => (typeof limit === "function" ? limit() : limit);
 		const maxConcurrency = resolve(this.#maxConcurrency);
-		// One limit: the shell limit follows the concurrency unless it is set on its own.
+		// Default shell concurrency is bounded by host capacity (and never exceeds maxConcurrency) unless set explicitly.
+		const defaultShell = Math.min(maxConcurrency, maxShellConcurrency(this.#env ?? process.env));
 		return {
 			maxConcurrency,
-			shellConcurrency: this.#shellConcurrency === undefined ? maxConcurrency : resolve(this.#shellConcurrency),
+			shellConcurrency: this.#shellConcurrency === undefined ? defaultShell : resolve(this.#shellConcurrency),
 		};
 	}
 

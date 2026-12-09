@@ -9,16 +9,15 @@
 //! (`overlay.data.model_query`). Enter sends `app setModel` (WIRE.md §5: the only model frame; RPC `set_model` is
 //! refused); Esc cancels.
 //!
-//! Source: `modes/interactive/components/model-selector.ts`, `model-selector/{rows,model-items,
-//! provider-filter,hints,empty-state}.ts`. Not drawn: the scope line (`scoped` shortcuts) and `ctrl+s` save, and the model
+//! Not drawn: the scope line (`scoped` shortcuts) and `ctrl+s` save, and the model
 //! details.
 
-use ratatui::crossterm::event::KeyEvent;
+use ratatui::crossterm::event::{KeyEvent, KeyEventKind};
 use ratatui::text::{Line, Span};
 
 use crate::keymap::cmd;
 use crate::protocol::{CommandBody, ModelBadge, ModelOption};
-use crate::store::{Action, Outgoing, Store};
+use crate::store::{Action, Outgoing, OverlayAction, Store};
 use crate::text::{fuzzy, str_width, truncate};
 use crate::theme::{Token, glyphs};
 use crate::ui::component::{Ctx, Hint};
@@ -323,6 +322,8 @@ impl PickSource for ModelSource {
         vec![Action::Send(Outgoing::App(CommandBody::SetModel {
             provider: model.provider.clone(),
             model_id: model.id.clone(),
+            persist: false,
+            scope: None,
         }))]
     }
 
@@ -330,9 +331,25 @@ impl PickSource for ModelSource {
         &mut self,
         key: &KeyEvent,
         store: &Store,
-        _current: Option<usize>,
+        current: Option<usize>,
         _query: &str,
     ) -> Option<Vec<Action>> {
+        if store.keymap.is(cmd::MODELS_SAVE, key) {
+            if key.kind == KeyEventKind::Release {
+                return Some(Vec::new());
+            }
+            let model = store.session.models.get(current?)?;
+            // Switches to the model and saves it as the startup default.
+            return Some(vec![
+                Action::Send(Outgoing::App(CommandBody::SetModel {
+                    provider: model.provider.clone(),
+                    model_id: model.id.clone(),
+                    persist: true,
+                    scope: None,
+                })),
+                Action::Overlay(OverlayAction::CloseTop),
+            ]);
+        }
         let forward = if store.keymap.is(cmd::CURSOR_LEFT, key) {
             false
         } else if store.keymap.is(cmd::CURSOR_RIGHT, key) {
@@ -388,6 +405,7 @@ impl PickSource for ModelSource {
         vec![
             move_hint(store, 1),
             hint(key_text(store, cmd::SELECT_CONFIRM), "switch", 1),
+            hint(key_text(store, cmd::MODELS_SAVE), "set default", 2),
             cancel,
         ]
     }
@@ -443,7 +461,7 @@ mod tests {
         assert!(anthropic < openai, "providers sort by name: {text}");
         assert!(text.contains("Provider: all  ←/→ switch"), "{text}");
         assert!(
-            text.contains("↑/↓ move · enter switch · esc/ctrl+c cancel"),
+            text.contains("↑/↓ move · enter switch · ctrl+s set default · esc/ctrl+c cancel"),
             "{text}"
         );
     }
@@ -459,9 +477,36 @@ mod tests {
             actions[0],
             Action::Send(Outgoing::App(CommandBody::SetModel {
                 provider: "anthropic".into(),
-                model_id: "claude-opus".into()
+                model_id: "claude-opus".into(),
+                persist: false,
+                scope: None,
             }))
         );
+    }
+
+    #[test]
+    fn ctrl_s_switches_and_saves_the_highlighted_model_as_the_default_then_closes() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let store = store();
+        let mut layer = layer(&store);
+        let save = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
+        let KeyOutcome::Consumed(actions) = layer.handle_key(&save, &store) else {
+            panic!("not consumed");
+        };
+        assert_eq!(
+            actions,
+            vec![
+                Action::Send(Outgoing::App(CommandBody::SetModel {
+                    provider: "anthropic".into(),
+                    model_id: "claude-opus".into(),
+                    persist: true,
+                    scope: None,
+                })),
+                Action::Overlay(OverlayAction::CloseTop),
+            ]
+        );
+        let (rows, _) = draw(&layer, &store, 90, 18);
+        assert!(screen(&rows).contains("set default"));
     }
 
     #[test]
@@ -606,7 +651,9 @@ mod tests {
             actions[0],
             Action::Send(Outgoing::App(CommandBody::SetModel {
                 provider: "openai".into(),
-                model_id: "gpt-5".into()
+                model_id: "gpt-5".into(),
+                persist: false,
+                scope: None,
             }))
         );
     }

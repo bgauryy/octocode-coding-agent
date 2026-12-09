@@ -87,7 +87,7 @@ describe("backlog implementation handoff", () => {
 			"Original investigation",
 			derived.ref,
 			"Related follow-up",
-			"follow every Next page",
+			"follow Next",
 			"grant no authority",
 		])
 			expect(message).toContain(text);

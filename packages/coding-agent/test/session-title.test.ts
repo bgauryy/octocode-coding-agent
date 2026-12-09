@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { SessionManager } from "../src/core/session-manager.ts";
 import { cleanTitle, sessionTitle } from "../src/core/session-manager/title.ts";
-import { hasSessionName } from "../src/modes/interactive/components/session-selector-search.ts";
+import { hasSessionName } from "../src/modes/rust-tui/host/components/session-selector-search.ts";
 
 const dirs: string[] = [];
 afterEach(() => {

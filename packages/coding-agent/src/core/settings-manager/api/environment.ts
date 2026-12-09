@@ -33,7 +33,7 @@ export interface EnvironmentSettingsApi {
 	getExternalAgents(): boolean;
 	/** Turns external agents and runners on or off in the global settings (`/providers`, External agents). */
 	setExternalAgents(enabled: boolean): void;
-	/** Explicit global runner selection; undefined preserves the legacy all-runners choice. */
+	/** Explicit global runner selection; undefined means no selection, so no runner is active. */
 	getEnabledExternalAgents(): string[] | undefined;
 	setEnabledExternalAgents(ids: readonly string[] | undefined): void;
 	/** The global file's own CLI or ACP agents (`externalModels`). */

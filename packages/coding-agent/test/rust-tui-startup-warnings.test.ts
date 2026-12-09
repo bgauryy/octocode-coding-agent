@@ -1,0 +1,120 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { WarningRegistry } from "../src/core/application/warnings.ts";
+import type { CrashRecord } from "../src/core/crash-log.ts";
+import { warningsReply } from "../src/core/slash/warnings.ts";
+import { startupStrip } from "../src/core/startup/strip.ts";
+import { reportSessionStartupWarnings, reportTmuxWarning } from "../src/core/startup/session-warnings.ts";
+import { createBridgeRuntime } from "./rust-tui-bridge-runtime.ts";
+
+/**
+ * Every startup warning source that files in the registry reaches the terminal UI: skill and context
+ * problems, feature problems, the tmux keyboard warning, the last crash; and `/warnings` lists them as text.
+ */
+
+const cleanups: Array<() => unknown> = [];
+afterEach(async () => {
+	for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+	vi.restoreAllMocks();
+});
+
+const crash: CrashRecord = {
+	timestamp: "2026-12-07T10:00:00.000Z",
+	version: "0.0.0",
+	kind: "uncaught_exception",
+	message: "boom",
+	stack: null,
+	sessionFile: null,
+	cwd: "/tmp",
+};
+
+describe("startup warnings on the terminal client path", () => {
+	it("files skill problems, feature problems and the last crash as registry entries", async () => {
+		const env = await createBridgeRuntime();
+		cleanups.push(env.cleanup);
+		const session = env.runtime.session;
+		vi.spyOn(session.resourceLoader, "getSkills").mockReturnValue({
+			skills: [],
+			diagnostics: [{ type: "warning", message: "description is missing", path: "/tmp/skills/bad/SKILL.md" }],
+		});
+		vi.spyOn(session.featureHost, "getCommandDiagnostics").mockReturnValue([
+			{ type: "error", message: "command failed to load", path: "/tmp/feature.ts" },
+		]);
+		const registry = new WarningRegistry();
+
+		reportSessionStartupWarnings(session, { registry, takeCrash: () => crash });
+
+		const entries = registry.list();
+		expect(entries.find((entry) => entry.source === "skills")?.title).toMatch(/skill file/);
+		expect(entries.find((entry) => entry.id === "features:feature:problems")).toMatchObject({
+			severity: "error",
+			fix: { command: "/harness" },
+		});
+		expect(entries.find((entry) => entry.id === "crash:last")).toMatchObject({
+			source: "crash",
+			fix: { command: "/bug" },
+		});
+		expect(entries.find((entry) => entry.id === "crash:last")?.title).toContain("boom");
+	});
+
+	it("files nothing when the sources are clean", async () => {
+		const env = await createBridgeRuntime();
+		cleanups.push(env.cleanup);
+		const registry = new WarningRegistry();
+		reportSessionStartupWarnings(env.runtime.session, { registry, takeCrash: () => undefined });
+		expect(registry.list().filter((entry) => !entry.resolved && entry.severity !== "info")).toEqual([]);
+	});
+
+	it("files the tmux keyboard warning when the check has one", async () => {
+		const registry = new WarningRegistry();
+		await reportTmuxWarning(async () => undefined, registry);
+		expect(registry.list()).toEqual([]);
+		await reportTmuxWarning(async () => "tmux extended-keys is off.", registry);
+		expect(registry.list()).toMatchObject([
+			{ id: "terminal:tmux", source: "terminal", title: "tmux extended-keys is off." },
+		]);
+	});
+});
+
+describe("startup status strip", () => {
+	it("names the model's state and every context kind that has items", async () => {
+		const env = await createBridgeRuntime();
+		cleanups.push(env.cleanup);
+		const strip = startupStrip(env.runtime.session);
+		expect(strip.at(-1)).toMatchObject({ label: "Model", state: "ready", detail: expect.stringContaining("faux-1") });
+		for (const entry of strip) expect(["ready", "attention", "broken", "off"]).toContain(entry.state);
+		expect(strip.map((entry) => entry.label)).not.toContain("Prompts");
+	});
+
+	it("marks the model as attention when none is selected", async () => {
+		const env = await createBridgeRuntime();
+		cleanups.push(env.cleanup);
+		const session = env.runtime.session;
+		vi.spyOn(session, "model", "get").mockReturnValue(undefined);
+		expect(startupStrip(session).at(-1)).toMatchObject({ label: "Model", state: "attention" });
+	});
+});
+
+describe("/warnings", () => {
+	const registry = new WarningRegistry();
+	registry.report({
+		id: "a",
+		source: "settings",
+		severity: "warning",
+		title: "A setting was ignored",
+		detail: ["line 3"],
+		fix: { command: "/settings" },
+	});
+
+	it("lists the unresolved entries with detail and fix", () => {
+		expect(warningsReply("", registry.list())).toEqual({
+			kind: "text",
+			text: "⚠ A setting was ignored\n    line 3\n    Fix: /settings",
+		});
+		expect(warningsReply("text", registry.list())).toMatchObject({ kind: "text" });
+	});
+
+	it("says so when nothing is unresolved and refuses other arguments", () => {
+		expect(warningsReply("", [])).toEqual({ kind: "text", text: "No warnings." });
+		expect(warningsReply("bogus", registry.list())).toEqual({ kind: "usage", text: "Usage: /warnings [text]" });
+	});
+});

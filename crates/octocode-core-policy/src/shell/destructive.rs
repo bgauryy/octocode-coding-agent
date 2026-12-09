@@ -273,9 +273,7 @@ fn git_discards(tokens: &[String]) -> Option<String> {
     let all: Vec<String> = tokens.iter().skip(1).map(|token| unhide(token)).collect();
     let as_words: Vec<Word> = all.iter().cloned().map(Some).collect();
     let end = git_options_end(&as_words);
-    let Some(sub) = all.get(end) else {
-        return None;
-    };
+    let sub = all.get(end)?;
     let rest = &all[end + 1..];
     let everything = rest
         .iter()

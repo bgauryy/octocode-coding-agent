@@ -403,11 +403,13 @@ pub fn suggest_paths(base: &Path, home: &str, prefix: &str) -> Vec<PathSuggestio
     out
 }
 
+/// A directory's entries: (name, is a directory).
+type Listing = std::sync::Arc<Vec<(String, bool)>>;
+
 /// The entries of a directory (name, is a directory; at most 5000), read off the event loop: `None` while a slow
 /// read has not landed, and for an unreadable directory.
-fn read_directory(dir: &str) -> Option<std::sync::Arc<Vec<(String, bool)>>> {
-    static LISTINGS: slow::Shared<Option<std::sync::Arc<Vec<(String, bool)>>>> =
-        std::sync::LazyLock::new(slow::Slow::new);
+fn read_directory(dir: &str) -> Option<Listing> {
+    static LISTINGS: slow::Shared<Option<Listing>> = std::sync::LazyLock::new(slow::Slow::new);
     let owned = dir.to_owned();
     LISTINGS
         .get_within(dir, slow::WAIT, move || {

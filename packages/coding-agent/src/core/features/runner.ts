@@ -211,6 +211,11 @@ export class FeatureHost {
 		return this.uiPrompts.hold(id);
 	}
 
+	/** Whether a handler of `eventType` is not marked `sampled` (`features/bus/sampled.ts`). */
+	hasUnsampledHandlers(eventType: string): boolean {
+		return this.bus.hasUnsampled(eventType as BusEventType);
+	}
+
 	hasHandlers(eventType: string): boolean {
 		return this.bus.has(eventType as BusEventType);
 	}

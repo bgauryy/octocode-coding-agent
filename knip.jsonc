@@ -3,7 +3,7 @@
 	"workspaces": {
 		".": {
 			// `scripts/build/build-workspace-state.mjs` reads Mermaid from the webview workspace's dependency (listed there).
-			// `scripts/build/stage-binary.mjs` resolves `octocode-mcp/package.json` from the coding-agent package, which lists it.
+			// `scripts/build/stage-binary.mjs` resolves `@octocodeai/octocode-mcp/package.json` from the coding-agent package, which lists it.
 			// `crates/octocode-tui/tests/fixtures/mermaid/gen.mjs` resolves `grok-mermaid` from the coding-agent package, which lists it.
 			"ignoreDependencies": ["mermaid", "grok-mermaid"],
 			// macOS `sample`: `scripts/test/rust-tui-smoke.mjs` records the host's stack beside a failed scenario's screens.
@@ -45,7 +45,7 @@
 			// the browser preset's package (`BROWSER_PACKAGE`), the native binary through its resolver (`config.ts`), and the
 			// private ACP, MCP, DB and terminal workspaces, whose sources are compiled into this package.
 			"ignoreDependencies": [
-				"octocode-mcp",
+				"@octocodeai/octocode-mcp",
 				"@octocodeai/octocode-browser-tools",
 				"@octocodeai/octocode-native",
 				"@octocodeai/octocode-acp",
@@ -54,7 +54,7 @@
 				// Imported by the private common and MCP workspaces, whose sources compile into this package.
 				"cross-spawn",
 				"@types/cross-spawn",
-				"@octocodeai/octocode-mcp",
+				"@octocodeai/octocode-agent-mcp",
 				// Imported by private MCP sources compiled into the published coding-agent package.
 				"@modelcontextprotocol/client",
 				"@modelcontextprotocol/core",

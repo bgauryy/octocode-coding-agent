@@ -1,7 +1,7 @@
 import { compactionThresholdTokens } from "../compaction/settings.ts";
 import { contentText, getCurrentSystemMessage, getCurrentTools } from "@octocodeai/octocode-ai";
 import { charsToTokens } from "@octocodeai/octocode-ai/utils/estimate";
-import { parseSkillBlock } from "./prompt-expansion.ts";
+import { parseSkillBlock } from "../skill-block.ts";
 import type { ContextUsage } from "../features/index.ts";
 import type { AgentSessionModelApi, AgentSessionStateApi } from "./api-state.ts";
 import { estimateTokens, estimateProjectedContextTokens } from "../compaction/tokens.ts";

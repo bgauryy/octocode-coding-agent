@@ -6,12 +6,11 @@
 //! child such as `$EDITOR`, is not a request to end the session (`SigintHold`: a no-op handler, so a child started
 //! meanwhile still gets the default disposition, and the previous action, the event loop's own handler included, is
 //! restored whole); `resume` re-enters every mode with a full repaint. Windows has no job control: `stop_self`
-//! reports it. The event loop pauses its input reader before calling this and resumes it after. Source of truth:
-//! `modes/interactive/interactive-mode/lifecycle.ts` (`handleCtrlZ`), `utils/foreground-child.ts`.
+//! reports it. The event loop pauses its input reader before calling this and resumes it after.
 
 use std::io;
 
-/// The notice shown where suspend is not available (the host starts the Node UI on Windows).
+/// The notice shown where suspend is not available (Windows).
 #[cfg(not(unix))]
 pub const WINDOWS_NOTICE: &str = "Suspend to background is not supported on Windows";
 

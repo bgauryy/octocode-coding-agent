@@ -8,6 +8,7 @@ import { homedir } from "node:os";
 import {
 	TERMINAL_BRIDGE_PROTOCOL_VERSION,
 	type TerminalHostMeta,
+	type WarningEntry,
 	type TerminalHostSettings,
 	U16_MAX,
 	U64_MAX,
@@ -30,6 +31,7 @@ import { VERSION } from "../../config.ts";
 import type { AgentSession } from "../../core/agent-session.ts";
 import type { KeybindingsManager } from "../../core/keybindings.ts";
 import type { SettingsManager } from "../../core/settings-manager.ts";
+import { startupStrip } from "../../core/startup/strip.ts";
 import { startupBacklogCounts } from "../../octocode/ui/backlog-status.ts";
 import { isWSL } from "../../utils/wsl.ts";
 import { applyCapabilityOverrides, type ClientTheme } from "./theme.ts";
@@ -79,7 +81,7 @@ const bounded = (value: number, min: number, max: number): number =>
 
 /**
  * Every display setting, as `core/settings-defaults.ts` and the environment resolve them now. The mouse notices name
- * `keybindings`' mouse toggle, as the Node screen's do. A `--verbose` start shows the startup header and details
+ * `keybindings`' mouse toggle. A `--verbose` start shows the startup header and details
  * whatever `quietStartup` says (`shouldShowStartupHeader`).
  */
 export function hostSettings(
@@ -116,7 +118,7 @@ export function hostSettings(
 		// The setting's owner resolves `$VISUAL`, `$EDITOR` and the platform default.
 		externalEditor: settings.getExternalEditorCommand(),
 		fullscreenExitOutput: settings.getFullscreenExitOutput(),
-		// Opt-in behaviour Node does not have.
+		// Opt-in behaviour.
 		extras,
 		// Hover needs bare pointer motion, which a multiplexer does not pass on; a screen reader reads no hover.
 		hover: !screenReader && detectMultiplexer() === null,
@@ -149,6 +151,8 @@ interface MetaInput {
 	theme: ClientTheme;
 	/** `startupFacts`, read once by the caller. */
 	startup: TerminalStartup;
+	/** The warnings registry's entries now. */
+	warnings?: readonly WarningEntry[];
 	keybindings: KeybindingsManager;
 	/** The CLI's `--verbose`: the startup header shows whatever `quietStartup` says. */
 	verbose?: boolean;
@@ -175,7 +179,12 @@ function backlog(session: AgentSession): NonNullable<TerminalHostMeta["startup"]
 /** What the banner says about the session start: read once per bound session, never again by a resend. */
 export function startupFacts(session: AgentSession, reason: StartupReason): TerminalStartup {
 	const counts = reason === "reload" ? undefined : backlog(session);
-	return { reason, hasMessages: session.messages.length > 0, ...(counts ? { backlog: counts } : {}) };
+	return {
+		reason,
+		hasMessages: session.messages.length > 0,
+		...(counts ? { backlog: counts } : {}),
+		strip: startupStrip(session),
+	};
 }
 
 export function hostMeta(input: MetaInput): TerminalHostMeta {
@@ -198,6 +207,7 @@ export function hostMeta(input: MetaInput): TerminalHostMeta {
 		theme: input.theme,
 		settings: hostSettings(settings, input.keybindings, { verbose: input.verbose }),
 		startup: input.startup,
+		...(input.warnings?.length ? { warnings: [...input.warnings] } : {}),
 		keybindings: bindings(input.keybindings),
 		// The client keeps WSL's own key defaults and display text apart from Linux.
 		platform: isWSL() ? "wsl" : process.platform,

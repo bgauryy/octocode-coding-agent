@@ -1,7 +1,7 @@
 /**
  * While the terminal client runs, the screen is its own: `console.*` output and direct stderr writes from this process
- * go to the console log in the agent folder instead of over its frame. `captureConsoleToLog` keys on the Node screen
- * owner, so the bridge keys on the child instead and writes the same log.
+ * go to the console log in the agent folder instead of over its frame. The bridge keys on the child process
+ * and writes the log.
  */
 
 import { appendConsoleLine, getConsoleLogPath } from "../../main/console-capture.ts";

@@ -18,7 +18,7 @@ import {
 	IdleStatus,
 	RetryStatusIndicator,
 	WorkingStatusIndicator,
-} from "../src/modes/interactive/components/status-indicator.ts";
+} from "../src/modes/rust-tui/host/components/status-indicator.ts";
 import { beginRun, resetRun } from "../src/utils/run-clock.ts";
 import { getEditorTheme, initTheme, theme } from "../src/theme/theme.ts";
 import { stripAnsi } from "../src/utils/ansi.ts";

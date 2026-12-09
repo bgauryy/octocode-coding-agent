@@ -193,8 +193,8 @@ const FIRST_REQUEST_CEILINGS: Record<string, OwnCeilings> = {
 		nativeTools: 16_836,
 		// Plus 515 (the `edit` declarations and its tools-list line) for every `own` below that it crossed.
 		own: 37_115,
-		// 6 measured.
-		loads: 7,
+		// 12 measured: every tool outside the native core (bash, file, edit, agent, backlog, sendMessage) is declared thin or on demand.
+		loads: 12,
 	},
 	general: {
 		system: 11_650,
@@ -203,28 +203,28 @@ const FIRST_REQUEST_CEILINGS: Record<string, OwnCeilings> = {
 		nativeTools: 8_586,
 		// Look-it-up-when-unsure and the structured-data and secrets rules, less the compression: measured 18,992.
 		own: 19_965,
-		loads: 4,
+		loads: 6,
 	},
 	researcher: {
 		system: 9_050,
 		skills: 1_550,
 		nativeTools: 8_586,
 		own: 17_765,
-		loads: 4,
+		loads: 6,
 	},
 	implementer: {
 		system: 12_000,
 		skills: 2_800,
 		nativeTools: 8_586,
 		own: 20_415,
-		loads: 4,
+		loads: 6,
 	},
 	reviewer: {
 		system: 10_100,
 		skills: 1_650,
 		nativeTools: 8_586,
 		own: 19_450,
-		loads: 4,
+		loads: 6,
 	},
 	browser: {
 		system: 9_950,
@@ -232,12 +232,12 @@ const FIRST_REQUEST_CEILINGS: Record<string, OwnCeilings> = {
 		// Plus 486 for the `edit` tool split from `file` (measured 8,081).
 		nativeTools: 8_236,
 		own: 17_965,
-		loads: 4,
+		loads: 5,
 	},
 	// Declares web since the lean role names it: nativeTools measured 5,842, system 4,234, loads 0. System plus 29 for the
 	// `edit` line of the tools list (measured 4,379).
 	// nativeTools plus 320 and own plus 349 for the `edit` declaration and tools-list line (measured 6,162 and 10,541).
-	lean: { system: 4_379, skills: 0, nativeTools: 6_270, own: 10_749, loads: 1 },
+	lean: { system: 4_379, skills: 0, nativeTools: 6_270, own: 10_749, loads: 2 },
 };
 
 /**
@@ -253,7 +253,7 @@ const LEAN_MAIN_CEILINGS: OwnCeilings = {
 	nativeTools: 16_486,
 	// Plus 515 for the `edit` declarations and tools-list line (measured 22,249).
 	own: 22_515,
-	loads: 7,
+	loads: 11,
 };
 
 /**
@@ -444,13 +444,14 @@ describe("first request with no usage data", () => {
 		const thin = named("main").tools.find((tool) => tool.name === thinOne.name)!;
 		const full = thinOne;
 		expect(full.fullBytes).toBeGreaterThan(bytes(thin.name + thin.description + JSON.stringify(thin.parameters)));
-		// Contract change: `web` became a core tool every role declares in full, so a lean child (bash, file, web, coordinate and sendMessage,
-		// asserted below) defers no declaration; it used to defer only its thin `web`.
+		// Only the native core (bash, file, edit, agent, backlog, sendMessage) is declared in full: the lean child's
+		// `web` and `coordinate` are thin.
 		expect(
 			named("lean")
 				.deferred?.filter((tool) => tool.state === "deferred")
-				.map((tool) => tool.name),
-		).toEqual([]);
+				.map((tool) => tool.name)
+				.sort(),
+		).toEqual(["coordinate", "web"]);
 	});
 
 	it("lists each child only its role's skills, and none to the browser child", () => {

@@ -1,5 +1,6 @@
 import type { Model, StreamOptions } from "../../types.ts";
 import { iterateSseMessages, throwOnSseErrorEvent } from "../../utils/server-sent-events.ts";
+import { resolveSemanticIdleTimeoutMs, resolveStreamIdleTimeoutMs } from "./stream-idle.ts";
 import { redactProviderText } from "../../utils/error-body.ts";
 import type { parseChunkUsage } from "../openai-completions/usage.ts";
 
@@ -58,7 +59,10 @@ export function normalizeCompletionsResponse(
 	let finished = false;
 	let toolCallSeen = false;
 	const frames = (async function* () {
-		for await (const event of iterateSseMessages(body, signal)) {
+		for await (const event of iterateSseMessages(body, signal, {
+			maxEventIdleMs: resolveSemanticIdleTimeoutMs(resolveStreamIdleTimeoutMs(options.streamIdleTimeoutMs)),
+			url: response.url || model.baseUrl,
+		})) {
 			throwOnSseErrorEvent(event);
 			if (event.data === "[DONE]") break;
 			let parsed: unknown;

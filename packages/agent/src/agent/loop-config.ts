@@ -32,6 +32,8 @@ type AgentLoopHost = Pick<
 	toolExecution: ToolExecutionMode;
 	/** Set by the host on the agent (not an option); see `AgentLoopConfig.earlyStart`. */
 	earlyStart?: AgentLoopConfig["earlyStart"];
+	/** Set by the host on the agent (not an option); see `DeltaLaneConfig`. */
+	deltaLane?: AgentLoopConfig["deltaLane"];
 	/** Active abort signal for the current run, if any. */
 	readonly signal: AbortSignal | undefined;
 };
@@ -70,6 +72,7 @@ export function createAgentLoopConfig(
 		resolveUndeclaredTool: agent.resolveUndeclaredTool,
 		onListenerError: agent.onListenerError,
 		earlyStart: agent.earlyStart,
+		deltaLane: agent.deltaLane,
 		finishTurn: agent.finishTurn,
 		prepareRequest: async (request, signal) => {
 			const update = await agent.prepareRequest?.(request, signal);

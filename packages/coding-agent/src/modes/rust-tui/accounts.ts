@@ -1,5 +1,5 @@
 /**
- * Sign-in, provider and model pages for the terminal client: the Node UI's provider manager, `/models`, `/logout` and
+ * Sign-in, provider and model pages for the terminal client: the provider manager, `/models`, `/logout` and
  * the OAuth and API-key logins run unchanged in the host (`interactive-mode/provider-*.ts`, `login-dialogs.ts`); the
  * client draws what they ask as its pages, selects and inputs (`crates/octocode-tui/WIRE.md` §4.7). A key typed in
  * the client goes out as an `input` with `secret` and stays out of every notice.
@@ -9,19 +9,15 @@ import type { AuthEvent, AuthPrompt } from "@octocodeai/octocode-ai";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { CredentialSynchronizationError } from "../../core/model-runtime.ts";
 import { APP_NAME } from "../../config.ts";
-import type { AuthSelectorProvider } from "../interactive/components/oauth-selector.ts";
-import { getLoginProviderOptions, showOAuthSelector } from "../interactive/interactive-mode/login-flow.ts";
-import {
-	completeProviderAuthentication,
-	type LoginSurface,
-	loginProvider,
-} from "../interactive/interactive-mode/login-dialogs.ts";
-import { showModelsPage } from "../interactive/interactive-mode/models-page.ts";
-import { noModelPageOptions } from "../interactive/interactive-mode/no-model-start.ts";
-import type { ProviderManagerHost } from "../interactive/interactive-mode/provider-manager-host.ts";
-import { showProviderManager } from "../interactive/interactive-mode/provider-manager.ts";
-import type { ProviderManagerOptions } from "../interactive/interactive-mode/provider-options.ts";
-import type { StatusText } from "../interactive/interactive-mode/types.ts";
+import type { AuthSelectorProvider } from "./host/components/oauth-selector.ts";
+import { getLoginProviderOptions, showOAuthSelector } from "./host/login-flow.ts";
+import { completeProviderAuthentication, type LoginSurface, loginProvider } from "./host/login-dialogs.ts";
+import { showModelsPage } from "./host/models-page.ts";
+import { noModelPageOptions } from "./host/no-model-start.ts";
+import type { ProviderManagerHost } from "./host/provider-manager-host.ts";
+import { showProviderManager } from "./host/provider-manager.ts";
+import type { ProviderManagerOptions } from "./host/provider-options.ts";
+import type { StatusText } from "./host/types.ts";
 import { openTarget } from "@octocodeai/octocode-common/open-target";
 import type { Bridge } from "./bridge.ts";
 import { askDialog } from "./dialog.ts";
@@ -30,7 +26,7 @@ import { uiRequest } from "./session-ui.ts";
 
 const CANCELLED = "Login cancelled";
 
-/** A status the Node UI builds from text and links, as the client's one line of text. */
+/** A status built from text and links, as the client's one line of text. */
 const statusText = (message: StatusText): string =>
 	typeof message === "string" ? message : message.map((part) => (typeof part === "string" ? part : part.url)).join("");
 
@@ -131,7 +127,7 @@ function loginSurface(bridge: Bridge, providerName: string): { surface: LoginSur
 	};
 }
 
-/** Signs in to `providerId` with the account (`oauth`) or key (`api_key`) flow, as the Node UI's login dialogs do. */
+/** Signs in to `providerId` with the account (`oauth`) or key (`api_key`) flow. */
 async function signIn(
 	bridge: Bridge,
 	host: ProviderManagerHost,
@@ -176,7 +172,7 @@ async function signIn(
  */
 function providerHost(bridge: Bridge): ProviderManagerHost {
 	const unavailable = () => {
-		throw new Error("This screen is drawn by the Node terminal UI only.");
+		throw new Error("This screen is not available in the terminal client.");
 	};
 	const host: ProviderManagerHost = {
 		get session() {
@@ -206,7 +202,10 @@ function providerHost(bridge: Bridge): ProviderManagerHost {
 		},
 		showModelSelector: (query) => chooseModel(bridge, query),
 		showModelsSelector: () => showModelsPage(host),
-		handleThinkingCommand: async () => bridge.notice("Use /effort to choose the thinking level."),
+		handleThinkingCommand: () => {
+			bridge.send(uiRequest({ method: "open_view", view: "thinking" }));
+			return Promise.resolve();
+		},
 		showStatus: (message) => bridge.status(statusText(message)),
 		showError: (message) => bridge.notice(message, "error"),
 		showWarning: (message) => bridge.notice(message, "warning"),
@@ -214,14 +213,14 @@ function providerHost(bridge: Bridge): ProviderManagerHost {
 			bridge.footer.countProviders(bridge.session);
 			bridge.commands.refresh(bridge.session);
 		},
-		// The Node components the shared pages fall back to; every screen that would use them is served above.
+		// The components the shared pages fall back to; every screen that would use them is served above.
 		showSelector: unavailable,
 		ui: { terminal: { rows: 24 }, requestRender: () => {} } as never,
 	};
 	return host;
 }
 
-/** What the client's `request` for sign-in options leaves out: `/providers` with the Node UI's page options. */
+/** What the client's `request` for sign-in options leaves out: `/providers` with the provider page's options. */
 export function openProviders(bridge: Bridge, query?: string, options: ProviderManagerOptions = {}): Promise<void> {
 	return showProviderManager(providerHost(bridge), query, options).catch((error: unknown) =>
 		bridge.notice(errorMessage(error), "error"),

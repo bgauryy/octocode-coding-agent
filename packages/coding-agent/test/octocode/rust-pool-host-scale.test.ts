@@ -174,16 +174,21 @@ describe.runIf(hostRuns)("a host-backed run's lifecycle", () => {
 		expect(new Set(ids).size).toBe(ids.length);
 	}, 120_000);
 
-	it("a run whose start gate fails releases its host and its place among the siblings", async () => {
+	it("a pooled run does not apply the launcher's start gate, and still releases its start slot once", async () => {
 		const child = await pooledChild("implementer");
 		prepared.push(child.prepared);
 		pools.push(child.pool);
 		const exited = vi.fn();
 		child.run.exited = exited;
-		child.run.ready = async () => {
+		// The runtime holds the first request itself (rust-pool.ts), so the launcher's gate is never awaited.
+		const ready = vi.fn(async () => {
 			throw new Error("stagger gate failed");
-		};
-		await expect(child.execute()).rejects.toThrow(/stagger gate failed/);
+		});
+		child.run.ready = ready;
+		child.faux.setResponses([() => fauxAssistantMessage("Done: gate ignored")]);
+		const outcome = await child.execute();
+		expect(outcome.error).toBeUndefined();
+		expect(ready).not.toHaveBeenCalled();
 		expect(exited).toHaveBeenCalledTimes(1);
 		// Released: the pool holds nothing of the run, and the runtime never got one.
 		expect(child.pool.cacheFacts("child-example")).toBeUndefined();

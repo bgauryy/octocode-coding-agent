@@ -148,22 +148,36 @@ export const SetModelCommandSchema = Type.Object(
 		action: Type.Literal("setModel"),
 		provider: Type.String({ minLength: 1, maxLength: 128 }),
 		modelId: Type.String({ minLength: 1, maxLength: 256 }),
+		/** Also save the model as the startup default, in `scope` (global by default). */
+		persist: Type.Optional(Type.Boolean()),
+		scope: Type.Optional(StringEnum(["global", "project"] as const)),
 	},
 	{ additionalProperties: false },
 );
 
 /** Ask for a thinking level; the host clamps it to the levels the current model accepts. */
 export const SetThinkingCommandSchema = Type.Object(
-	{ ...applicationCommandIdentity, action: Type.Literal("setThinking"), level: ApplicationThinkingLevelSchema },
+	{
+		...applicationCommandIdentity,
+		action: Type.Literal("setThinking"),
+		level: ApplicationThinkingLevelSchema,
+		/** Also save the level as the startup default. */
+		persist: Type.Optional(Type.Boolean()),
+	},
 	{ additionalProperties: false },
 );
 type ModelCommand = Static<typeof SetModelCommandSchema> | Static<typeof SetThinkingCommandSchema>;
 
 /** The fields after `action` that make two model commands under one id the same request. */
-export function modelCommandFields(command: ModelCommand): Record<string, string> {
+export function modelCommandFields(command: ModelCommand): Record<string, string | boolean> {
 	return command.action === "setModel"
-		? { provider: command.provider, modelId: command.modelId }
-		: { level: command.level };
+		? {
+				provider: command.provider,
+				modelId: command.modelId,
+				...(command.persist ? { persist: true } : {}),
+				...(command.scope ? { scope: command.scope } : {}),
+			}
+		: { level: command.level, ...(command.persist ? { persist: true } : {}) };
 }
 
 export const SessionUsageEventSchema = Type.Object({

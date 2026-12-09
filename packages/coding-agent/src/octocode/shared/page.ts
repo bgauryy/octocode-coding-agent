@@ -1,7 +1,7 @@
 /**
  * The list → detail → action pieces every managing command shares (commands design §3): a page shown through the
  * command's UI, the one confirmation and the one success notice. `/providers` reaches the same helpers through
- * `modes/interactive/interactive-mode/provider-ui.ts`.
+ * `modes/rust-tui/host/provider-ui.ts`.
  */
 
 import type { SessionUI, UiMode } from "../../core/features/index.ts";

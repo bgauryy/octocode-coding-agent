@@ -162,7 +162,7 @@ export function sessionChildren(entries: readonly unknown[]): SessionChild[] {
 			// The host's saved session establishes the scratch boundary; metadata cannot choose another child's file.
 			if (artifact.path && folder && path.dirname(artifact.path) === path.dirname(folder)) child.report = artifact.path;
 		} else if (report) {
-			// A legacy transcript is current evidence. An unversioned report.md may belong to an older continuation.
+			// A report in the transcript is current evidence. An unversioned report.md may belong to an older continuation.
 			delete child.report;
 			delete child.reportArtifact;
 		} else if (files.report && !children.has(child.id)) child.report = files.report;

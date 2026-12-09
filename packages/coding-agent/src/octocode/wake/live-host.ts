@@ -8,6 +8,7 @@ import type { EventStore } from "../events/loop/store.ts";
 import type { GateRoute, Held, WakeGate } from "./gate.ts";
 import { durableOf, replayOf, type SessionOf, sessionStore } from "./live-durable.ts";
 import { installLiveInput } from "./live-input.ts";
+import { afterRun } from "./send-routed.ts";
 import { wakeCatalog } from "./loop-catalog.ts";
 import { bindSessionSignals, eventWindowMs } from "./session-signals.ts";
 
@@ -96,11 +97,26 @@ export function installLive(api: FeatureSetup, gate: WakeGate, options: LiveHost
 			const stopFollowing = phase.subscribe(follow);
 			follow();
 			const route: GateRoute = ({ events, sources, priority, held }) => {
+				// Each event of a multi-event send is its own entry, so the log and the batch summary keep them all; the last
+				// one carries the message and the durable body.
+				const last = events.length - 1;
+				for (let index = 0; index < last; index++) {
+					const companion: Held = { ...held, labels: [], companion: true, done: { resolve() {}, reject() {} } };
+					void loop.take({
+						event: events[index],
+						source: sources[index] ?? sources[0],
+						wake: false,
+						priority,
+						...afterRun(held),
+						carry: companion,
+					});
+				}
 				const result = loop.take({
-					event: events[0],
-					source: sources[0],
+					event: events[last],
+					source: sources[last] ?? sources[0],
 					wake: true,
 					priority,
+					...afterRun(held),
 					carry: held,
 					...durableOf(events, held, sessionId),
 				});

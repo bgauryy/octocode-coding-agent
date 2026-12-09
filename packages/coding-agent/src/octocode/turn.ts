@@ -43,13 +43,9 @@ function environmentSurface(api: FeatureSetup, ctx: FeatureContext, isSubagent: 
 			: ctx.mode;
 	// Only a terminal this process draws in has a host worth naming; an RPC client's terminal is not this one.
 	const host = surface === "tui" || surface === "print" ? terminalHostFacts(process.env).join(", ") : "";
-	// Only the Node terminal UI draws Mermaid (`modes/interactive/components/mermaid.ts`); `final` still draws it once
-	// done. A terminal client shows a `mermaid` block as code.
+	// Both terminal UIs draw a parsable `mermaid` fence as a diagram; `final` still draws it once done.
 	const mermaid =
-		surface === "tui" &&
-		ctx.mode === "tui" &&
-		typeof api.settings.get === "function" &&
-		api.settings.get().markdown?.mermaid !== "off";
+		surface === "tui" && typeof api.settings.get === "function" && api.settings.get().markdown?.mermaid !== "off";
 	return {
 		surface,
 		host: host || undefined,

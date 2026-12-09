@@ -126,4 +126,14 @@ describe("policy section templates", () => {
 		);
 		expect(renderPolicySection("work", () => "text")).toBe("text");
 	});
+
+	it("instructs the main agent to open multi-step work with first tool calls and never stop on a plan", () => {
+		const { communication } = octocodePromptSections({
+			research: undefined,
+			profiles: [],
+			canDelegate: true,
+		});
+		expect(communication).toContain("first tool calls");
+		expect(communication).toContain("never stop on a plan");
+	});
 });

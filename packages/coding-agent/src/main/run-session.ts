@@ -3,7 +3,7 @@
  * arguments and terminal ask for (interactive, print, JSON or RPC).
  */
 
-import { captureConsoleToLog } from "./console-capture.ts";
+import { closeStartupScreen } from "../cli/startup-screen.ts";
 import { exitOnNoInput } from "./no-input-exit.ts";
 import { setCapabilityOverrides } from "@octocodeai/octocode-tui";
 import { cliStyle } from "../utils/cli-style.ts";
@@ -17,7 +17,7 @@ import {
 import { normalizePath } from "@octocodeai/octocode-common/paths";
 import { normalizeSessionName, parseArgs, printHelp } from "../cli/args.ts";
 import { listModels } from "../cli/list-models.ts";
-import { shouldRunFirstTimeSetup, showFirstTimeSetup, withStartupTuiScope } from "../cli/startup-ui.ts";
+import { shouldRunFirstTimeSetup, showFirstTimeSetup } from "../cli/startup-ui.ts";
 import { ENV_SESSION_DIR, VERSION } from "../config.ts";
 import { prepareAgentDb } from "../storage/database.ts";
 import { createAgentSessionRuntime } from "../core/agent-session-runtime.ts";
@@ -35,11 +35,9 @@ import { printTimings, time } from "../core/timings.ts";
 import { runPrintMode } from "../modes/print-mode.ts";
 import { runRpcMode } from "../modes/rpc/rpc-mode.ts";
 import { resolveRustTuiBinary } from "../modes/rust-tui/binary.ts";
-import { runChosenRustTui, type StartupInputs } from "../modes/rust-tui/start.ts";
+import { runRustTui, type StartupInputs } from "../modes/rust-tui/start.ts";
 import { folderTrustResolver } from "../octocode/trust/port.ts";
 import { initTheme, stopThemeWatcher } from "../theme/theme.ts";
-import { isTruthyEnvFlag } from "../utils/env-flag.ts";
-import { drainStdio } from "./drain-stdio.ts";
 import {
 	guideSignInFromShell,
 	onceInstalledCrashHandlers,
@@ -166,11 +164,9 @@ async function runSessionUnguarded(
 		startupSettingsManager.applyOverrides({ theme: parsed.useTheme });
 	}
 
-	// Decide the final runtime cwd before creating cwd-bound runtime services.
-	// --session and --resume may select a session from another project, so project-local
-	// settings, resources, provider registrations, and models must be resolved only after
-	// the target session cwd is known. The startup-cwd settings manager is used only for
-	// sessionDir lookup during session selection.
+	// Decide the final runtime cwd before creating cwd-bound runtime services: --session and --resume may select a
+	// session from another project, so project-local settings, resources, providers and models are resolved only after
+	// the target session cwd is known. The startup-cwd settings manager is used only for sessionDir lookup.
 	const envSessionDir = process.env[ENV_SESSION_DIR];
 	const sessionDir =
 		(parsed.sessionDir ? normalizePath(parsed.sessionDir) : undefined) ??
@@ -181,9 +177,8 @@ async function runSessionUnguarded(
 		gateStartup({ parsed, appMode, cwd: folder, settingsManager: startupSettingsManager });
 	// A new, continued or forked session runs in `cwd`, so the gate goes first and a refused run writes nothing there.
 	// `--session` and `--resume` open a saved session whose folder is known only once it is open.
-	// Share one StartupTui across sequential startup prompts (trust, resume, missing-cwd, first-time setup).
 	const gated = requireTrust && parsed.session === undefined && !parsed.resume ? cwd : undefined;
-	const sessionManager = await withStartupTuiScope(async () => {
+	const sessionManager = await (async () => {
 		if (gated) await gate(gated);
 		let manager = await createSessionManager(parsed, cwd, sessionDir, startupSettingsManager);
 		const missingSessionCwdIssue = getMissingSessionCwdIssue(manager, cwd);
@@ -203,6 +198,7 @@ async function runSessionUnguarded(
 		if (parsed.name !== undefined) {
 			const name = normalizeSessionName(parsed.name);
 			if (name === undefined) {
+				await closeStartupScreen();
 				console.error(cliStyle.error("Error: --name requires a non-empty value"));
 				process.exit(1);
 			}
@@ -214,8 +210,9 @@ async function runSessionUnguarded(
 			await showFirstTimeSetup(startupSettingsManager);
 			time("firstTimeSetup");
 		}
+		await closeStartupScreen();
 		return manager;
-	});
+	})();
 	const createRuntime = createCliRuntimeFactory({
 		parsed,
 		cwd,
@@ -310,13 +307,7 @@ async function runSessionUnguarded(
 		process.exit(1);
 	}
 
-	const startupBenchmark = isTruthyEnvFlag(process.env.OCTOCODE_STARTUP_BENCHMARK);
-	if (startupBenchmark && appMode !== "interactive") {
-		console.error(cliStyle.error("Error: OCTOCODE_STARTUP_BENCHMARK only supports interactive mode"));
-		process.exit(1);
-	}
-
-	// RPC refreshes catalogs here in the background; interactive mode starts its refresh after TUI initialization.
+	// RPC refreshes catalogs here in the background; the terminal UI starts its refresh itself.
 	if (!offlineMode && appMode === "rpc") {
 		const controller = new AbortController();
 		const timeout = setTimeout(() => controller.abort(), 15_000);
@@ -337,52 +328,19 @@ async function runSessionUnguarded(
 	} else if (appMode === "interactive") {
 		const askTrust = (prompt: Parameters<typeof folderTrustAsker>[1]) => folderTrustAsker(() => appMode, prompt);
 		const initialMessages = parsed.messages;
-		let startup: StartupInputs = {
+		const startup: StartupInputs = {
 			startupDiagnostics,
 			modelFallbackMessage,
 			initialMessage,
 			initialImages,
 			initialMessages,
 		};
-		// The Rust UI is the default; OCTOCODE_TUI=node picks the Node UI, which also starts when the Rust client cannot (or fails).
-		if (process.env.OCTOCODE_TUI !== "node") {
-			printTimings();
-			startup = await runChosenRustTui(runtime, resolveRustTuiBinary(), startup, {
-				createFolderTrustAsker: askTrust,
-				verbose: parsed.verbose,
-				tuiMode: parsed.tuiMode,
-			});
-		}
-		// Loaded only here: print, RPC and subagent processes never evaluate the terminal UI's modules (the Mermaid
-		// renderer alone builds an ICU segmenter as it loads, about 11 ms).
-		const { InteractiveMode } = await import("../modes/interactive/interactive-mode.ts");
-		const interactiveMode = new InteractiveMode(runtime, {
-			...startup,
+		printTimings();
+		await runRustTui(runtime, resolveRustTuiBinary(), startup, {
+			createFolderTrustAsker: askTrust,
 			verbose: parsed.verbose,
 			tuiMode: parsed.tuiMode,
-			initialThemeSetting: parsed.useTheme,
-			createFolderTrustAsker: askTrust,
 		});
-		if (startupBenchmark) {
-			await interactiveMode.init();
-			time("interactiveMode.init");
-			// Give the TUI's stdin handler a brief chance to consume terminal query replies
-			// (Kitty keyboard protocol, device attributes, cell size) before restoring the terminal.
-			await new Promise((resolve) => setTimeout(resolve, 150));
-			interactiveMode.stop();
-			stopThemeWatcher();
-			printTimings();
-			await drainStdio();
-			return;
-		}
-
-		printTimings();
-		const restoreConsole = captureConsoleToLog();
-		try {
-			await interactiveMode.run();
-		} finally {
-			restoreConsole();
-		}
 	} else {
 		printTimings();
 		const exitCode = await runPrintMode(runtime, {

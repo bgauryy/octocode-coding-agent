@@ -119,6 +119,11 @@ export class WakeGate {
 		this.interrupts.clear();
 	}
 
+	/** Rewrites the text of a wake the event loop still holds (sent with this exact `details`); false once it left the loop. */
+	replaceHeld(details: object, content: string): boolean {
+		return this.routed.replaceContent(details, content);
+	}
+
 	/** Whether a wake is currently held by the event loop or awaiting its turn start. */
 	hasPendingWake(): boolean {
 		return this.routed.firstLabel() !== undefined || this.sent.size > 0;
@@ -204,6 +209,7 @@ export class WakeGate {
 		onDropped?: (error: unknown) => void,
 	): Promise<void> {
 		const { held, listed } = this.heldFor(events, message, options, onDropped);
+		held.sources = sources;
 		try {
 			const taken = this.routed.take(held, events, sources, priorityOfEvents(events));
 			this.publish();

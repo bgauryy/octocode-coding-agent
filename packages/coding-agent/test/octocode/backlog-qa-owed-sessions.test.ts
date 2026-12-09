@@ -148,7 +148,7 @@ describe("an owed QA rerun of another session's item", () => {
 		expect(store().get("B1")?.completions.at(-1)?.qa).toBeUndefined();
 	});
 
-	it("does not hand the item to the session whose done ran the rerun, nor block that done", async () => {
+	it("settles a non-Ready rerun on the item without moving it or blocking the done that ran it", async () => {
 		const { reviewer, reviewed } = scriptedReviewer({
 			B1: [{ unavailable: "the reviewer could not start: down" }, changes],
 			B2: [ready],
@@ -167,8 +167,14 @@ describe("an owed QA rerun of another session's item", () => {
 
 		expect(reviewed).toEqual(["B1", "B2", "B1"]);
 		expect(store().get("B2")?.state).toBe("done");
-		const sentBack = store().get("B1")!;
-		expect(sentBack.state).not.toBe("done");
-		expect(sentBack.assignee).not.toBe("session-other");
+		const settled = store().get("B1")!;
+		expect(settled.state).toBe("done");
+		expect(settled.completions.at(-1)?.qa).toBeUndefined();
+		expect(
+			store()
+				.notes(settled, -1)
+				.map((note) => note.text)
+				.join("\n"),
+		).toMatch(/QA Changes required[^]*findings open/);
 	});
 });

@@ -40,15 +40,15 @@ const settled = async (r: Rig, turns: number) => {
 };
 
 type Sender = (r: Rig, text: string) => void | Promise<void>;
-/** Sender, the delivery it uses today, and whether the event is hidden (`display: false`). */
-const SENDERS: Array<[string, Sender]> = [
-	["graph notice (item.ready)", (r, text) => sendGraphNotice(r.api, "loop-graph", `${text} B7`)],
-	["hook feedback (hook.feedback)", (r, text) => sendHookFeedback(r.api, "loop-hook", text)],
-	["wake retry (wake.retry)", (r, text) => sendWakeRetry(r.api, "loop-retry", text, 1, "overloaded")],
-	["peer notice (peer.notice)", (r, text) => sendPeerNotice(r.api, "loop-peer", text)],
+/** Sender, and whether it sends an explicit follow-up (delivered once the run settles) rather than a steer. */
+const SENDERS: Array<[string, Sender, boolean]> = [
+	["graph notice (item.ready)", (r, text) => sendGraphNotice(r.api, "loop-graph", `${text} B7`), true],
+	["hook feedback (hook.feedback)", (r, text) => sendHookFeedback(r.api, "loop-hook", text), true],
+	["wake retry (wake.retry)", (r, text) => sendWakeRetry(r.api, "loop-retry", text, 1, "overloaded"), true],
+	["peer notice (peer.notice)", (r, text) => sendPeerNotice(r.api, "loop-peer", text), false],
 ];
 
-describe.each(SENDERS)("%s", (_name, send) => {
+describe.each(SENDERS)("%s", (_name, send, followUp) => {
 	it("wakes an idle session with one turn that carries the text", async () => {
 		const r = await rig();
 		r.harness.setResponses([r.reply("woken")]);
@@ -70,9 +70,11 @@ describe.each(SENDERS)("%s", (_name, send) => {
 		await send(r, "BUSY-WAKE");
 		slow.release();
 		await running;
-		await settled(r, 1);
-		expect(count(r.requests[0], "BUSY-WAKE")).toBe(1);
-		expect(r.harness.getPendingResponseCount()).toBe(1);
+		// Contract: a steer joins at the tool boundary; an explicit follow-up stays queued and is delivered once, after the run.
+		await settled(r, followUp ? 2 : 1);
+		expect(count(r.requests[0], "BUSY-WAKE")).toBe(followUp ? 0 : 1);
+		if (followUp) expect(count(r.requests[1], "BUSY-WAKE")).toBe(1);
+		expect(r.harness.getPendingResponseCount()).toBe(followUp ? 0 : 1);
 	});
 });
 
@@ -103,7 +105,7 @@ describe("a child's report (subagents/handoff/wake.ts:10)", () => {
 		expect(count(r.requests[0], "REPORT-quiet")).toBe(1);
 	});
 
-	it("joins the parent at the next tool boundary", async () => {
+	it("reaches the parent once, after its run", async () => {
 		const slow = blockingTool();
 		const r = await rig({ tools: [slow.tool] });
 		r.harness.setResponses([
@@ -116,9 +118,11 @@ describe("a child's report (subagents/handoff/wake.ts:10)", () => {
 		await sendAgentReport(r.api, report("late", true), {}, undefined, true);
 		slow.release();
 		await running;
-		await settled(r, 1);
-		expect(count(r.requests[0], "REPORT-late")).toBe(1);
-		expect(r.harness.getPendingResponseCount()).toBe(1);
+		// Contract: a report is an explicit follow-up: it is not injected at the tool boundary, only once after the run.
+		await settled(r, 2);
+		expect(count(r.requests[0], "REPORT-late")).toBe(0);
+		expect(count(r.requests[1], "REPORT-late")).toBe(1);
+		expect(r.harness.getPendingResponseCount()).toBe(0);
 	});
 });
 

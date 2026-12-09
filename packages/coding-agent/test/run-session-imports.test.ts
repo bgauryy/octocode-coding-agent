@@ -24,9 +24,9 @@ function modulesLoadedBy(entry: string): string[] {
 }
 
 describe("the session runner's static imports", () => {
-	it("leave out the terminal UI and its Mermaid renderer, which only interactive mode loads", () => {
+	it("leave out the terminal UI bridge and the Mermaid renderer, which only interactive mode loads", () => {
 		const loaded = modulesLoadedBy(runSession);
-		expect(loaded.filter((url) => url.includes("/modes/interactive/interactive-mode.ts"))).toEqual([]);
+		expect(loaded.filter((url) => url.includes("/modes/rust-tui/index.ts"))).toEqual([]);
 		expect(loaded.filter((url) => url.includes("/grok-mermaid/"))).toEqual([]);
 	});
 });

@@ -187,7 +187,6 @@ describe("provider serialization of a thin union field", () => {
 		expect(declared.schema).toEqual({
 			type: "object",
 			properties: { value: stringOrNumber },
-			required: [],
 		});
 	});
 });

@@ -89,6 +89,190 @@ const PathBlockSchema = Type.Object({
 	path: Type.String(),
 });
 
+/** Column alignment for structured tables (matches `octocode-tui/src/ui/rich/table.rs`). */
+export const TableAlignSchema = Type.Union([Type.Literal("left"), Type.Literal("center"), Type.Literal("right")]);
+export type TableAlign = Static<typeof TableAlignSchema>;
+
+export const TableBlockSchema = Type.Object({
+	type: Type.Literal("table"),
+	...text,
+	header: Type.Optional(Type.Array(Type.String())),
+	rows: Type.Array(Type.Array(Type.String())),
+	align: Type.Optional(Type.Array(TableAlignSchema)),
+	selected: Type.Optional(Type.Integer({ minimum: 0 })),
+});
+export type TableBlock = Static<typeof TableBlockSchema>;
+
+/** Recursive node for `TreeBlockSchema` (matches `octocode-tui/src/ui/rich/tree.rs`). */
+export const TreeNodeSchema = Type.Cyclic(
+	{
+		TreeNode: Type.Object({
+			label: Type.String(),
+			detail: Type.Optional(Type.String()),
+			state: Type.Optional(UiStateSchema),
+			tone: Type.Optional(ToneSchema),
+			collapsed: Type.Optional(Type.Boolean()),
+			children: Type.Optional(Type.Array(Type.Ref("TreeNode"))),
+		}),
+	},
+	"TreeNode",
+);
+export interface TreeNode {
+	label: string;
+	detail?: string;
+	state?: UiState;
+	tone?: Tone;
+	collapsed?: boolean;
+	children?: TreeNode[];
+}
+
+export const TreeBlockSchema = Type.Object({
+	type: Type.Literal("tree"),
+	...text,
+	nodes: Type.Array(TreeNodeSchema),
+});
+export type TreeBlock = Static<typeof TreeBlockSchema>;
+
+/** Progress or capacity gauge (matches `octocode-tui/src/ui/rich/gauge.rs`). */
+export const GaugeBlockSchema = Type.Object({
+	type: Type.Literal("gauge"),
+	...text,
+	label: Type.Optional(Type.String()),
+	ratio: Type.Number(),
+	tone: Type.Optional(ToneSchema),
+	line: Type.Optional(Type.Boolean()),
+});
+export type GaugeBlock = Static<typeof GaugeBlockSchema>;
+
+/** Inline series sparkline (matches `octocode-tui/src/ui/rich/chart.rs`). */
+export const SparklineBlockSchema = Type.Object({
+	type: Type.Literal("sparkline"),
+	...text,
+	values: Type.Array(Type.Union([Type.Integer({ minimum: 0 }), Type.Null()])),
+	max: Type.Optional(Type.Integer({ minimum: 0 })),
+	tone: Type.Optional(ToneSchema),
+});
+export type SparklineBlock = Static<typeof SparklineBlockSchema>;
+
+export const BarDataSchema = Type.Object({
+	label: Type.String(),
+	value: Type.Integer({ minimum: 0 }),
+	tone: Type.Optional(ToneSchema),
+});
+export type BarData = Static<typeof BarDataSchema>;
+
+export const BarGroupDataSchema = Type.Object({
+	label: Type.Optional(Type.String()),
+	bars: Type.Array(BarDataSchema),
+});
+export type BarGroupData = Static<typeof BarGroupDataSchema>;
+
+/** Grouped horizontal or vertical bar chart (matches `octocode-tui/src/ui/rich/chart.rs`). */
+export const BarChartBlockSchema = Type.Object({
+	type: Type.Literal("barChart"),
+	...text,
+	horizontal: Type.Optional(Type.Boolean()),
+	groups: Type.Array(BarGroupDataSchema),
+});
+export type BarChartBlock = Static<typeof BarChartBlockSchema>;
+
+const PointSchema = Type.Tuple([Type.Number(), Type.Number()]);
+
+export const ChartKindSchema = Type.Union([Type.Literal("line"), Type.Literal("scatter")]);
+export type ChartKind = Static<typeof ChartKindSchema>;
+
+export const ChartSeriesSchema = Type.Object({
+	name: Type.String(),
+	points: Type.Array(PointSchema),
+	tone: Type.Optional(ToneSchema),
+});
+export type ChartSeries = Static<typeof ChartSeriesSchema>;
+
+export const ChartAxisSpecSchema = Type.Object({
+	title: Type.Optional(Type.String()),
+	bounds: Type.Optional(PointSchema),
+});
+export type ChartAxisSpec = Static<typeof ChartAxisSpecSchema>;
+
+export const ChartMarkerSchema = Type.Union([
+	Type.Literal("braille"),
+	Type.Literal("dot"),
+	Type.Literal("block"),
+	Type.Literal("bar"),
+	Type.Literal("halfblock"),
+]);
+export type ChartMarker = Static<typeof ChartMarkerSchema>;
+
+/** Line or scatter chart (matches `octocode-tui/src/ui/rich/chart.rs`). */
+export const ChartBlockSchema = Type.Object({
+	type: Type.Literal("chart"),
+	...text,
+	kind: Type.Optional(ChartKindSchema),
+	series: Type.Array(ChartSeriesSchema),
+	x: Type.Optional(ChartAxisSpecSchema),
+	y: Type.Optional(ChartAxisSpecSchema),
+	marker: Type.Optional(ChartMarkerSchema),
+});
+export type ChartBlock = Static<typeof ChartBlockSchema>;
+
+export const CanvasShapeSchema = Type.Union([
+	Type.Object({
+		shape: Type.Literal("points"),
+		points: Type.Array(PointSchema),
+		tone: Type.Optional(ToneSchema),
+	}),
+	Type.Object({
+		shape: Type.Literal("line"),
+		x1: Type.Number(),
+		y1: Type.Number(),
+		x2: Type.Number(),
+		y2: Type.Number(),
+		tone: Type.Optional(ToneSchema),
+	}),
+	Type.Object({
+		shape: Type.Literal("rectangle"),
+		x: Type.Number(),
+		y: Type.Number(),
+		width: Type.Number(),
+		height: Type.Number(),
+		tone: Type.Optional(ToneSchema),
+	}),
+	Type.Object({
+		shape: Type.Literal("circle"),
+		x: Type.Number(),
+		y: Type.Number(),
+		radius: Type.Number(),
+		tone: Type.Optional(ToneSchema),
+	}),
+	Type.Object({
+		shape: Type.Literal("text"),
+		x: Type.Number(),
+		y: Type.Number(),
+		text: Type.String(),
+		tone: Type.Optional(ToneSchema),
+	}),
+]);
+export type CanvasShape = Static<typeof CanvasShapeSchema>;
+
+export const CanvasMarkerSchema = Type.Union([
+	Type.Literal("braille"),
+	Type.Literal("dot"),
+	Type.Literal("block"),
+	Type.Literal("halfblock"),
+]);
+export type CanvasMarker = Static<typeof CanvasMarkerSchema>;
+
+/** Vector shapes and labels on a coordinate plane (matches `octocode-tui/src/ui/rich/canvas.rs`). */
+export const CanvasBlockSchema = Type.Object({
+	type: Type.Literal("canvas"),
+	...text,
+	x: Type.Optional(PointSchema),
+	y: Type.Optional(PointSchema),
+	shapes: Type.Array(CanvasShapeSchema),
+	marker: Type.Optional(CanvasMarkerSchema),
+});
+export type CanvasBlock = Static<typeof CanvasBlockSchema>;
+
 /** The block types this version knows. */
 export const KnownToolDisplayBlockSchema = Type.Union([
 	TextBlockSchema,
@@ -98,6 +282,13 @@ export const KnownToolDisplayBlockSchema = Type.Union([
 	FieldsBlockSchema,
 	MarkdownBlockSchema,
 	PathBlockSchema,
+	TableBlockSchema,
+	TreeBlockSchema,
+	GaugeBlockSchema,
+	SparklineBlockSchema,
+	BarChartBlockSchema,
+	ChartBlockSchema,
+	CanvasBlockSchema,
 ]);
 export type KnownToolDisplayBlock = Static<typeof KnownToolDisplayBlockSchema>;
 /** Any block, including a type a newer host added: a surface that does not know it shows its `text`. */

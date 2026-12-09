@@ -40,7 +40,7 @@ export function serveDirWatch(report: (message: DirWatchReport) => void): (messa
 				const { id, directory, recursive } = message;
 				try {
 					const watcher = fs.watch(directory, { persistent: false, recursive }, (kind, name) =>
-						report({ type: "event", id, kind, name: name === null ? null : String(name) }),
+						report({ type: "event", id, kind, name: name }),
 					);
 					watcher.on("error", () => {
 						close(id);
@@ -56,11 +56,11 @@ export function serveDirWatch(report: (message: DirWatchReport) => void): (messa
 				close(message.id);
 				return;
 			case "closeAll":
-				for (const id of [...watchers.keys()]) close(id);
+				for (const id of Array.from(watchers.keys())) close(id);
 				return;
 			case "settle":
 				report({ type: "settled", token: message.token });
-				return;
+				break;
 		}
 	};
 }

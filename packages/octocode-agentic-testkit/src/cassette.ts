@@ -183,7 +183,7 @@ export class Cassette {
 		}
 		const saved = JSON.parse(readFileSync(file, "utf8")) as Partial<CassetteFile>;
 		const why = !saved.header
-			? "it has no header (older format)"
+			? "it has no header"
 			: stable(saved.header.fingerprint) === stable(fingerprint)
 				? ""
 				: diff(saved.header.fingerprint, fingerprint);

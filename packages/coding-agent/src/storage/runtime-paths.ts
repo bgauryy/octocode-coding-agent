@@ -20,6 +20,7 @@ export function sessionDirName(id: string): string {
 interface SessionLocation {
 	id?: string;
 	cwd?: string;
+	lineage?: readonly string[];
 }
 const locations = new WeakMap<object, SessionLocation>();
 const active = new AsyncLocalStorage<SessionLocation>();
@@ -34,11 +35,39 @@ export function withBackgroundSession<T>(run: () => T): T {
 	return background.run(true, run);
 }
 
+/** Whether the current async call context belongs to an in-process background subagent session. */
+export const isBackgroundSession = (): boolean => Boolean(background.getStore());
+
 /** Bind a native session. A later switch replaces its location while in-flight callbacks retain their original scope. */
 export function setCurrentSession(id: string | undefined, cwd?: string, manager?: object): void {
-	const location = id?.trim() ? { id, cwd } : {};
+	const previous = manager ? locations.get(manager)?.lineage : undefined;
+	const location: SessionLocation = id?.trim() ? { id, cwd, ...(previous ? { lineage: previous } : {}) } : {};
 	if (!background.getStore()) foreground = location;
 	if (manager) locations.set(manager, location);
+}
+
+/** Bind a session's fork lineage without letting pooled background subagents overwrite the foreground session's lineage. */
+export function setCurrentSessionLineage(ids: readonly string[], manager?: object): void {
+	const copy = [...ids];
+	if (manager) {
+		const existing = locations.get(manager) ?? {};
+		const next: SessionLocation = { ...existing, lineage: copy };
+		locations.set(manager, next);
+		if (!background.getStore()) foreground = { ...foreground, lineage: copy };
+		return;
+	}
+	const scoped = active.getStore();
+	if (scoped) {
+		scoped.lineage = copy;
+		if (!background.getStore() && scoped === foreground) foreground = { ...foreground, lineage: copy };
+		return;
+	}
+	if (!background.getStore()) foreground = { ...foreground, lineage: copy };
+}
+
+export function currentSessionLineage(manager?: object): readonly string[] {
+	if (manager) return locations.get(manager)?.lineage ?? [];
+	return (active.getStore() ?? foreground).lineage ?? [];
 }
 
 /** Keep one tool, hook or command and all of its async continuations in their initiating workspace. */

@@ -12,6 +12,7 @@ import { DefaultResourceLoader } from "../../src/core/resource-loader.ts";
 import { createTestSession } from "../helpers/session.ts";
 import { SessionManager } from "../../src/core/session-manager.ts";
 import { SettingsManager } from "../../src/core/settings-manager.ts";
+import { currentToolRoles } from "../../../mcp/src/api.ts";
 import { researchServerLaunch } from "./research-server-launch.ts";
 import { tmp } from "./helpers.ts";
 import { testFeatures } from "../helpers/features.ts";
@@ -133,9 +134,8 @@ it.each(["native", "configured-default", "configured-explicit"] as const)(
 			let result = "";
 			faux.setResponses([
 				(context) => {
-					reader = session
-						.getActiveToolNames()
-						.find((name) => /^mcp__octocode__(localFetch|localGetFileContent)$/.test(name));
+					const named = currentToolRoles().research?.reader;
+					reader = session.getActiveToolNames().find((name) => name === named);
 					expect(reader).toBeDefined();
 					expect(commands).toContain("collision");
 					expect(commands).not.toContain("model-only");

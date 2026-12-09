@@ -57,6 +57,7 @@ export class OctocodeApi {
 	readonly log = new EventLog();
 	private ctx: FeatureContext | undefined;
 	private server: ApiServer | undefined;
+	private stopDeltas: (() => void) | undefined;
 	private record: InstanceRecord | undefined;
 	private dir: string;
 	/** The last run's final assistant text, handed to `wait` callers when Octocode settles. */
@@ -153,11 +154,6 @@ export class OctocodeApi {
 			if (role === "assistant" || role === "user")
 				log.publish("message", { role, text: boundedText(contentText(event.message.content, { separator: "" })) });
 		});
-		api.bus.on("message_update", (event) => {
-			if (!this.server) return;
-			const inner = event.assistantMessageEvent as { type?: string; delta?: unknown };
-			if (inner.type === "text_delta" && typeof inner.delta === "string") this.pendingDelta += inner.delta;
-		});
 		api.bus.on("tool_execution_start", (event) => {
 			if (!this.server) return;
 			log.publish("tool.start", {
@@ -222,6 +218,11 @@ export class OctocodeApi {
 			}
 			this.server = server;
 			this.record = record;
+			// Only while the API runs, so a session without it lets the runtime take deltas aside.
+			this.stopDeltas?.();
+			this.stopDeltas = this.api.bus.on("message_update", ({ assistantMessageEvent: inner }) => {
+				if (inner.type === "text_delta") this.pendingDelta += inner.delta;
+			});
 			writeRecord(this.dir, record);
 			publishOwnInstance(record);
 		} catch (error) {
@@ -231,6 +232,7 @@ export class OctocodeApi {
 	}
 
 	async stop(): Promise<void> {
+		this.stopDeltas?.();
 		const { server, record } = this;
 		this.server = undefined;
 		this.record = undefined;

@@ -68,7 +68,10 @@ async function firstRequest(box: ReturnType<typeof sandbox>): Promise<ModelReque
 /** The skill tool's declaration: the one place the request lists skills, as `path: description` lines. */
 const skillList = (request: ModelRequest): string => request.declarations.skill?.description ?? "";
 const skillNames = (request: ModelRequest): string[] =>
-	[...skillList(request).matchAll(/(?:^|\/)([^/\n]+)\/SKILL\.md: /gm)].map((match) => match[1]);
+	// A skill under a `root:` line is listed by name; one with no root, by the path of its SKILL.md.
+	[...skillList(request).matchAll(/^(?:.*\/([^/\n]+)\/SKILL\.md|([\w.-]+)): /gm)]
+		.map((match) => match[1] ?? match[2])
+		.filter((name) => name !== "root");
 /** Native skills marked `metadata.audience: coordinator`: a subagent lacks the tools they need (src/octocode/turn.ts). */
 const NATIVE_SKILLS = path.join(import.meta.dirname, "../../src/octocode/native/skills");
 const COORDINATOR_ONLY = fs.readdirSync(NATIVE_SKILLS).filter((name) => {

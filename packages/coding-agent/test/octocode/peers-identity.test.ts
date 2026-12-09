@@ -16,7 +16,7 @@ import {
 import { ApiServer } from "../../src/octocode/api/server.ts";
 import { OctocodeBackend } from "../../src/octocode/external/octocode.ts";
 import { Peers } from "../../src/octocode/external/peers.ts";
-import { createEnvScope } from "../../src/octocode/subagents/run-host/scoped-env.ts";
+import { createEnvScope } from "../../src/octocode/shared/scoped-env.ts";
 import { tmp } from "./helpers.ts";
 
 /**

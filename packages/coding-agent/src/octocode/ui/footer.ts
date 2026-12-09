@@ -189,8 +189,20 @@ export function registerFooter(api: FeatureSetup, quotas: Pick<ProviderQuotas, "
 		const setFooterState = ctx.ui.setFooterState?.bind(ctx.ui);
 		if (!setFooterState) return;
 		const send = () => setFooterState(clientState());
-		const stops = [store.subscribe(send), chipStore.subscribe(send), liveAgentsStore.subscribe(send)];
+		// Back-to-back store changes in one tick send one state, the last.
+		let disposed = false;
+		let queued = false;
+		const schedule = () => {
+			if (queued) return;
+			queued = true;
+			queueMicrotask(() => {
+				queued = false;
+				if (!disposed) send();
+			});
+		};
+		const stops = [store.subscribe(schedule), chipStore.subscribe(schedule), liveAgentsStore.subscribe(schedule)];
 		stopClient = () => {
+			disposed = true;
 			for (const stop of stops) stop();
 		};
 		send();

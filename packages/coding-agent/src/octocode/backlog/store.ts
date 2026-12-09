@@ -307,7 +307,7 @@ export class BacklogStore {
 	}
 
 	/**
-	 * Marks a QA review of `item` as running and returns its round in the current claim. The item keeps its state and
+	 * Marks a QA review of `item` as running and returns its round in the current claim (counted for the board). The item keeps its state and
 	 * version: releasers read the marker (`isUnderReview`), and the holder's copy stays current.
 	 */
 	startReview(item: Pick<Item, "rowId">, signal?: AbortSignal): Promise<number> {

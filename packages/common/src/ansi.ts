@@ -124,9 +124,6 @@ export function stripTerminalSequences(str: string): string {
 	return result;
 }
 
-/** The one strip function every package uses under this name. */
-export const stripAnsi = stripTerminalSequences;
-
 /**
  * Index of the first escape sequence at or after `from` that the text ends inside (a sequence a later chunk could
  * finish, such as `ESC [ 3` or an OSC without its terminator), or -1 when the text ends outside any sequence.

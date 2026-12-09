@@ -95,9 +95,10 @@ fn long(word: Option<&str>, names: &[&str]) -> bool {
 
 /// Subcommand options that name a program git runs: the long names (any abbreviation) and the short letter that ends a
 /// cluster of flags (`clone -qu x`), as `^-[lsqvn]*[uc]` (clone) or `^-[a-zA-Z]*x` (rebase, difftool).
-fn program_options(
-    sub: &str,
-) -> Option<(&'static [&'static str], Option<fn(&str) -> Option<usize>>)> {
+/// Where a short flag cluster's program value starts (`clone -qu x`), when the cluster ends in the program letter.
+type ShortProgram = fn(&str) -> Option<usize>;
+
+fn program_options(sub: &str) -> Option<(&'static [&'static str], Option<ShortProgram>)> {
     fn clone_short(word: &str) -> Option<usize> {
         let rest = word.strip_prefix('-')?;
         let skip = rest

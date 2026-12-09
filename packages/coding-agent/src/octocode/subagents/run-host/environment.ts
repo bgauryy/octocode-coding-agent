@@ -12,7 +12,8 @@ import {
 import { subagentProcessEnv, writeNonceFile } from "../process/env.ts";
 import type { ChildRun } from "../process/run-phase.ts";
 import { createRunScope } from "./run-scope.ts";
-import { type EnvScope, outsideRunEnv } from "./scoped-env.ts";
+import { type EnvScope } from "../../shared/scoped-env.ts";
+import { outsideRunEnv } from "./outside-run.ts";
 import type { RunHostParent } from "./session.ts";
 
 /** What a child run needs around its session, as a process child is given it: its environment, handoff files and secret. */

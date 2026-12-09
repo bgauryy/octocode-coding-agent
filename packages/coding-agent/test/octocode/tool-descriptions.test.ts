@@ -41,7 +41,7 @@ describe("tool descriptions say when to use the tool", () => {
 		const declared = (name: string) => context.tools.find((tool) => tool.name === name)!;
 
 		it("file asks for exactly one of queries or patch and describes path", () => {
-			expect(declared("file").description).toMatch(/exactly one of `queries` or `patch`/);
+			expect(declared("file").description).toMatch(/^One of `queries` or `patch`/);
 			const query = (declared("file").parameters as { properties: { queries: { items: Schema } } }).properties.queries
 				.items;
 			expect(query.properties.path?.description).toBeTruthy();

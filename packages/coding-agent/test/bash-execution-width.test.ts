@@ -4,7 +4,7 @@
  */
 import { visibleWidth } from "@octocodeai/octocode-tui";
 import { beforeAll, describe, expect, it } from "vitest";
-import { BashExecutionComponent } from "../src/modes/interactive/components/bash-execution.ts";
+import { BashExecutionComponent } from "../src/modes/rust-tui/host/components/bash-execution.ts";
 import { initTheme } from "../src/theme/theme.ts";
 
 /** Minimal TUI stub that only exposes terminal.columns */

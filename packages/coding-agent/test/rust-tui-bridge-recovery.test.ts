@@ -246,7 +246,7 @@ describe("the Rust terminal UI bridge under trouble", () => {
 		expect(await outcome).toMatchObject({ kind: "exited" });
 	}, 60_000);
 
-	it("stops the client, restores the terminal and starts the Node UI when the features fail to bind", async () => {
+	it("stops the client, restores the terminal and starts the fallback when the features fail to bind", async () => {
 		const stdoutTty = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
 		Object.defineProperty(process.stdout, "isTTY", { value: true, configurable: true });
 		cleanups.push(() =>
@@ -259,7 +259,7 @@ describe("the Rust terminal UI bridge under trouble", () => {
 			written.push(String(chunk));
 			return true;
 		});
-		const { env, client, outcome } = await start({ initialMessage: "kept for the Node UI", exitGraceMs: 2000 });
+		const { env, client, outcome } = await start({ initialMessage: "kept for the fallback", exitGraceMs: 2000 });
 		vi.spyOn(env.runtime.session, "bindFeatures").mockRejectedValueOnce(new Error("a feature could not start"));
 		client.send(helloFrame());
 
@@ -267,16 +267,16 @@ describe("the Rust terminal UI bridge under trouble", () => {
 			kind: "fallback",
 			started: true,
 			reason: "The Rust terminal UI did not start: a feature could not start",
-			inputs: { initialMessage: "kept for the Node UI" },
+			inputs: { initialMessage: "kept for the fallback" },
 		});
 		// The client was stopped by a signal and restored nothing: the host leaves its screen and modes.
 		expect(written.join("")).toContain("\x1b[?1049l");
-		// The runtime is the Node UI's now: its binding starts the features.
+		// The runtime is the fallback's now: its binding starts the features.
 		await env.runtime.session.bindFeatures({ mode: "tui" });
 		expect(env.recorded.lifecycle.filter((entry) => entry.type === "session_start")).toHaveLength(1);
 	}, 60_000);
 
-	it("says what failed in the bridge before it hands a crashed client's session to the Node UI", async () => {
+	it("says what failed in the bridge before it hands a crashed client's session to the fallback", async () => {
 		const stderr: string[] = [];
 		vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
 			stderr.push(String(chunk));

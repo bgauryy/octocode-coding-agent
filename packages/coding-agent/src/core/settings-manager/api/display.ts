@@ -33,7 +33,7 @@ export interface DisplaySettingsApi {
 	setLatencyFence(value: boolean | "auto"): void;
 	getEmojiMarks(): boolean;
 	setEmojiMarks(enabled: boolean): void;
-	/** `terminal.rustTuiExtras`: the Rust terminal UI's behaviour the Node one does not have. */
+	/** `terminal.rustTuiExtras`: the Rust terminal UI's optional behaviour (context menus, middle click, horizontal wheel, sixel images). */
 	getRustTuiExtras(): boolean;
 	setRustTuiExtras(enabled: boolean): void;
 	getTuiMode(): TuiMode;

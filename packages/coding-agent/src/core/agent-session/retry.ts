@@ -311,7 +311,23 @@ export class SessionRetry {
 			return "no_retry";
 		}
 
+		// The controller exists before the probe so `abort()` during it is not lost.
+		const controller = new AbortController();
+		this._abortController = controller;
+		try {
+			return await this.prepareWith(message, controller);
+		} finally {
+			if (this._abortController === controller) this._abortController = undefined;
+		}
+	}
+
+	private async prepareWith(message: AssistantMessage, controller: AbortController): Promise<RetryDecision> {
+		const settings = this.host.session.settingsManager.getRetrySettings();
 		const offline = await offlineFailure(message.errorMessage ?? "");
+		if (controller.signal.aborted) {
+			if (this.attempt > 0) this.finishOpen("cancelled", "Retry cancelled", true);
+			return "cancelled";
+		}
 		if (!offline && this._offlineSince !== undefined) {
 			// The network is back and another failure took over: it gets the ordinary budget from the start.
 			this.endOutage("network_back");
@@ -335,32 +351,26 @@ export class SessionRetry {
 		}
 		const { delayMs } = plan;
 
-		const controller = new AbortController();
-		this._abortController = controller;
-		try {
-			this.host.emit({
-				type: "auto_retry_start",
-				attempt: this.attempt,
-				maxAttempts: plan.maxAttempts,
-				delayMs,
-				// Offline, the machine's own network is down: the line names the outage, not one endpoint.
-				errorMessage: plan.offline
-					? message.errorMessage || "Unknown error"
-					: retryFailureText(message, this.host.modelForMessage(message)?.baseUrl),
-				...(plan.offline ? { offlineSince: since } : {}),
-			});
+		this.host.emit({
+			type: "auto_retry_start",
+			attempt: this.attempt,
+			maxAttempts: plan.maxAttempts,
+			delayMs,
+			// Offline, the machine's own network is down: the line names the outage, not one endpoint.
+			errorMessage: plan.offline
+				? message.errorMessage || "Unknown error"
+				: retryFailureText(message, this.host.modelForMessage(message)?.baseUrl),
+			...(plan.offline ? { offlineSince: since } : {}),
+		});
 
-			const omittedId = this.host.omitRecoveryAttempt(message);
-			try {
-				await sleepUnlessAborted(delayMs, controller.signal, createAbortError);
-			} catch (error) {
-				if (!controller.signal.aborted) throw error;
-				if (omittedId) this.host.session.sessionManager.appendCustomEntry(RETRY_CANCELLED_ENTRY, omittedId);
-				this.finishOpen("cancelled", "Retry cancelled", true);
-				return "cancelled";
-			}
-		} finally {
-			this._abortController = undefined;
+		const omittedId = this.host.omitRecoveryAttempt(message);
+		try {
+			await sleepUnlessAborted(delayMs, controller.signal, createAbortError);
+		} catch (error) {
+			if (!controller.signal.aborted) throw error;
+			if (omittedId) this.host.session.sessionManager.appendCustomEntry(RETRY_CANCELLED_ENTRY, omittedId);
+			this.finishOpen("cancelled", "Retry cancelled", true);
+			return "cancelled";
 		}
 
 		// Back online: the note goes in before the retry, so the resumed request already knows how long it was away.

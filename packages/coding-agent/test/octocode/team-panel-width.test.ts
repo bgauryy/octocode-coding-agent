@@ -95,13 +95,18 @@ describe("agents panel width", () => {
 			expect(headOf(lines, ME)).toBe(" 🦑 sneaky-tide ⏺");
 			for (const child of children) {
 				const at = lines.indexOf(headOf(lines, child.id));
-				expect(lines[at]).toMatch(/ {2}8m26s · 60k tok$/);
-				expect(lines[at]).toContain("[implementer]");
-				expect(lines[at]).not.toMatch(/≈\$|cached/);
-				// Model and remaining spend stay below without repeating the head-row type, clock or tokens.
-				expect(lines[at + 1]).toMatch(/^ [│ ] {3}claude-opus-5-5:high {2,}≈\$3\.34 · 100% cached · /);
-				expect(lines[at + 1]).not.toMatch(/8m26s|60k tok/);
-				expect(visibleWidth(lines[at + 1])).toBe(width);
+				// Contract: the head's stats are time, tokens and cost; the role is a plain column.
+				expect(lines[at]).toMatch(
+					child.status === "idle" ? / {2}idle · 60k tok · ≈\$3\.34$/ : / {2}8m26s · 60k tok · ≈\$3\.34$/,
+				);
+				expect(lines[at]).toContain(" implementer ");
+				expect(lines[at]).not.toMatch(/\[implementer\]|cached/);
+				// Model and cache cells share the action row's right edge, without repeating the head-row type, clock or tokens.
+				if (width >= 120) {
+					expect(lines[at + 1]).toMatch(/^ [│ ] {3}(⎿ .*?)? {2,}claude-opus-5-5:high · 100% cached · /);
+					expect(lines[at + 1]).not.toMatch(/8m26s|60k tok/);
+					expect(visibleWidth(lines[at + 1])).toBe(width);
+				} else expect(lines[at + 1]).not.toContain("claude-opus");
 			}
 			const job = lines.find((line) => line.includes("bash-28"))!;
 			expect(job.endsWith("  10m17s")).toBe(true);
@@ -123,10 +128,12 @@ describe("agents panel width", () => {
 	it("keeps the narrow form under the grid's minimum width", () => {
 		const lines = scene(50);
 		for (const line of lines) expect(visibleWidth(line)).toBeLessThanOrEqual(50);
-		// Each agent's goal takes a line of its own under the name.
+		// Contract: the same two rows as on a wide terminal: the head (goal cut first, then stats), then the `⎿` row.
 		for (const child of children) {
 			const head = lines.indexOf(headOf(lines, child.id));
-			expect(plain(lines[head + 1])).toContain(child.goal!.slice(0, 10));
+			expect(plain(lines[head])).toMatch(/\d+m\d+s|idle/);
+			// A working agent's action is the row under its head; an idle one takes one row.
+			if (child.status !== "idle") expect(plain(lines[head + 1])).toMatch(/^ [│ ] {3}⎿ /);
 		}
 	});
 });

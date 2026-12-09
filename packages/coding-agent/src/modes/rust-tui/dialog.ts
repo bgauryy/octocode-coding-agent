@@ -39,6 +39,13 @@ export class OpenDialogs {
 		for (const id of this.requests.keys()) if (!this.pending.has(id)) this.requests.delete(id);
 		return [...this.requests.values()];
 	}
+
+	/** Clears tracked open dialogs, returning those still waiting so a session switch can dismiss them. */
+	clear(): TerminalUiRequest[] {
+		const open = this.open();
+		this.requests.clear();
+		return open;
+	}
 }
 
 type DialogRequest = TerminalUiRequest extends infer R

@@ -171,19 +171,19 @@ describe("what the team shows about an agent", () => {
 		// Idle agents draw ○: ⏺ means running only.
 		const edge = (left: string, right: string) =>
 			`${left}${" ".repeat(150 - visibleWidth(left) - visibleWidth(right))}${right}`;
+		// Contract: a head row (name, plain role column, goal, time · cost) and, for a working agent, a `⎿ action` row
+		// whose right edge holds the model and counts from 120 columns; an idle agent takes one row and reads `idle`.
 		expect(lines).toEqual([
-			" 🦑 salty-squid ○              · ship the release",
-			edge(" ├ ⏺ inky-kraken [implementer] · audit auth token refresh", "8m38s"),
-			edge(" │   claude-opus-5-5", "≈$2.28 · 56 tool calls · 20 locks"),
-			" │                               ↳ Thinking",
-			edge(" └ ○ deep-nautilus [reviewer]  · review parser changes", "45s"),
+			" 🦑 salty-squid ○ · ship the release",
+			edge(" ├ ⏺ inky-kraken    implementer · audit auth token refresh", "8m38s · ≈$2.28"),
+			edge(" │   ⎿ Thinking", "claude-opus-5-5 · 56 tool calls · 20 locks"),
+			edge(" └ ○ deep-nautilus  reviewer    · review parser changes", "idle"),
 		]);
-		for (const index of [1, 2, 4]) expect(visibleWidth(lines[index])).toBe(150);
-		// The goals start in one column on every row, and each real type is visible on its head row.
-		expect(lines[1].indexOf("audit")).toBe(lines[0].indexOf("ship the release"));
-		expect(lines[4].indexOf("review parser")).toBe(lines[0].indexOf("ship the release"));
-		expect(lines[1]).toContain("[implementer]");
-		expect(lines[4]).toContain("[reviewer]");
+		for (const index of [1, 2, 3]) expect(visibleWidth(lines[index])).toBe(150);
+		// The goals of the agents start in one column, and each real type is visible on its head row.
+		expect(lines[1].indexOf("audit")).toBe(lines[3].indexOf("review parser"));
+		expect(lines[1]).toContain(" implementer ");
+		expect(lines[3]).toContain(" reviewer ");
 		for (const width of [150, 100, 70, 60, 59, 54, 50, 40])
 			for (const line of widgetLines(team, "salty-squid", NOW, theme, width))
 				expect(visibleWidth(line)).toBeLessThanOrEqual(width);
@@ -194,39 +194,37 @@ describe("what the team shows about an agent", () => {
 			m.id === "inky-kraken" ? { ...m, input: 1_200_000, cacheRead: 1_128_000, output: 35_000 } : m,
 		);
 		const at = (width: number, members = busy) => widgetLines(members, "salty-squid", NOW, theme, width);
-		const head = " ├ ⏺ inky-kraken [implementer] · audit auth token refresh";
-		const edge = (width: number, left: string, right: string) =>
-			`${left}${" ".repeat(width - visibleWidth(left) - visibleWidth(right))}${right}`;
+		// Contract: below 120 columns no detail cells; the head keeps time and tokens (cost leaves first) and the thinking
+		// is the `⎿` row under the name.
 		for (const width of [104, 100, 80]) {
 			const lines = at(width);
-			expect(lines[1]).toBe(edge(width, head, "8m38s · 107k tok"));
+			expect(lines[1]).toMatch(/^ ├ ⏺ inky-kraken +implementer · audit auth .* {2}8m38s · 107k tok( · ≈\$2\.28)?$/);
+			expect(visibleWidth(lines[1])).toBe(width);
 			expect(lines[1]).not.toContain("Thinking");
-			expect(lines[2]).toContain("claude-opus-5-5");
-			expect(lines[2]).toContain("20 locks");
-			expect(lines[2]).not.toMatch(/8m38s|107k tok/);
-			expect(lines[3]).toMatch(/^ │ +↳ Thinking$/);
+			expect(lines.join("\n")).not.toContain("claude-opus-5-5");
+			expect(lines[2]).toMatch(/^ │ +⎿ Thinking$/);
 		}
+		const wide = at(150);
+		expect(wide[2]).toContain("claude-opus-5-5 · 94% cached · 56 tool calls · 20 locks");
+		expect(wide[2]).not.toMatch(/8m38s|107k tok/);
 		for (const width of [70, 60]) {
 			const tight = at(width);
-			expect(tight[1]).toMatch(/^ ├ ⏺ inky-kraken \[implementer\] .* {2}8m38s · 107k tok$/);
+			expect(tight[1]).toMatch(/^ ├ ⏺ inky-kraken +implementer .* {2}8m38s · 107k tok( · ≈\$2\.28)?$/);
 			expect(tight[1]).toContain("…");
 		}
 		const acting = busy.map((m) =>
 			m.id === "inky-kraken" ? { ...m, activity: "→ localSearch refreshToken in packages/auth/src" } : m,
 		);
 		const below = at(90, acting);
-		expect(below[3]).toMatch(/^ │ +↳ → localSearch refreshToken in packages\/auth\/src$/);
-		expect(below[3].indexOf("↳")).toBe(below[1].indexOf("audit"));
-		expect(at(60, acting)[3]).toBe(" │   ↳ → localSearch refreshToken in packages/auth/src");
-		// Below 60 columns the goal and detail stay on their own rows, with time and tokens still on the head.
+		expect(below[2]).toMatch(/^ │ +⎿ → localSearch refreshToken in packages\/auth\/src$/);
+		expect(below[2].indexOf("⎿")).toBe(below[1].indexOf("inky-kraken"));
+		expect(at(60, acting)[2]).toBe(" │   ⎿ → localSearch refreshToken in packages/auth/src");
+		// Below 60 columns the same two rows hold: the goal is cut first, time and tokens stay on the head.
 		const compact = at(59);
-		expect(compact[1]).toBe(edge(59, " ├ ⏺ inky-kraken [implementer]", "8m38s · 107k tok"));
-		expect(compact[2]).toBe(" │   audit auth token refresh");
-		expect(compact[3]).toContain("claude-opus-5-5");
-		expect(compact[3]).toContain("20 locks");
-		expect(compact[3]).not.toMatch(/8m38s|107k tok/);
-		expect(compact[4]).toBe(" │   ↳ Thinking");
-		expect(compact.join("\n")).not.toMatch(/working/);
+		expect(compact[1]).toMatch(/^ ├ ⏺ inky-kraken +implementer.*8m38s · 107k tok$/);
+		expect(visibleWidth(compact[1])).toBe(59);
+		expect(compact[2]).toBe(" │   ⎿ Thinking");
+		expect(compact.join("\n")).not.toMatch(/working|claude-opus/);
 	});
 
 	it("lists name, role and goal in `coordinate list` and /agents", () => {

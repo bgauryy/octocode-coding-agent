@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { createMcpToolDefinition } from "../../../mcp/src/tool-definition.ts";
 import { installMcpRenderPort } from "../../src/octocode/mcp-host/render.ts";
-import { installMcpUiPort } from "../../src/modes/interactive/mcp-ui.ts";
+import { installMcpUiPort } from "../../src/octocode/mcp-host/ui.ts";
 import { initTheme, theme } from "../../src/theme/theme.ts";
 
 beforeAll(() => {

@@ -213,21 +213,23 @@ struct DemoHost {
     sequence: u64,
     order: u64,
     runs: u64,
-    actions: mpsc::UnboundedSender<Action>,
+    actions: mpsc::Sender<Action>,
 }
 
 impl DemoHost {
-    fn send(&self, value: Value) {
-        let _ = self.actions.send(decode(value));
+    async fn send(&self, value: Value) {
+        let _ = self.actions.send(decode(value)).await;
     }
 
-    fn event(&mut self, event: Value) {
+    async fn event(&mut self, event: Value) {
         self.sequence += 1;
-        self.send(json!({ "type": "event", "protocolVersion": 1, "cursor": cursor(self.sequence), "at": 0.0, "event": event }));
+        self.send(json!({ "type": "event", "protocolVersion": 1, "cursor": cursor(self.sequence), "at": 0.0, "event": event }))
+            .await;
     }
 
-    fn respond(&self, id: &str, data: Value) {
-        self.send(json!({ "type": "response", "id": id, "ok": true, "data": data }));
+    async fn respond(&self, id: &str, data: Value) {
+        self.send(json!({ "type": "response", "id": id, "ok": true, "data": data }))
+            .await;
     }
 
     async fn reply(&mut self, prompt: &str) {
@@ -239,13 +241,16 @@ impl DemoHost {
         let user_order = self.order;
         self.event(json!({ "type": "message.started", "message": {
             "id": user, "role": "user", "text": prompt, "complete": true, "order": user_order,
-            "content": [{ "id": "c", "type": "text", "text": prompt }] } }));
-        self.event(json!({ "type": "run.started", "runId": run }));
+            "content": [{ "id": "c", "type": "text", "text": prompt }] } }))
+            .await;
+        self.event(json!({ "type": "run.started", "runId": run }))
+            .await;
         self.order += 1;
         let order = self.order;
         self.event(json!({ "type": "message.started", "message": {
             "id": assistant, "role": "assistant", "text": "", "complete": false, "order": order, "status": "streaming",
-            "content": [{ "id": "c", "type": "text", "text": "" }] } }));
+            "content": [{ "id": "c", "type": "text", "text": "" }] } }))
+        .await;
         let reply = format!(
             "You said: *{prompt}*\n\nThis demo host streams a reply line by line.\n- try `/model`\n- try `ctrl+o`\n"
         );
@@ -255,67 +260,87 @@ impl DemoHost {
             self.event(
                 json!({ "type": "message.delta", "messageId": assistant, "delta": word,
                 "block": { "index": 0, "length": js_length(&sent) } }),
-            );
+            )
+            .await;
             sent.push_str(word);
         }
         self.event(json!({ "type": "message.completed", "message": {
             "id": assistant, "role": "assistant", "text": sent, "complete": true, "order": order, "status": "completed",
-            "content": [{ "id": "c", "type": "text", "text": sent }] } }));
-        self.event(json!({ "type": "run.settled", "runId": run, "aborted": false }));
+            "content": [{ "id": "c", "type": "text", "text": sent }] } }))
+        .await;
+        self.event(json!({ "type": "run.settled", "runId": run, "aborted": false }))
+            .await;
     }
 
     async fn handle(&mut self, frame: ClientFrame) {
         match frame {
             ClientFrame::Hello { .. } | ClientFrame::Resync { .. } => {
                 for value in initial_frames() {
-                    self.send(value);
+                    self.send(value).await;
                 }
                 self.sequence = 0;
                 self.order = 10;
             }
             ClientFrame::App { id, command } => {
-                self.respond(&id, json!({ "id": id, "status": "accepted" }));
-                if let CommandBody::SetModel { provider, model_id } = command.body {
+                self.respond(&id, json!({ "id": id, "status": "accepted" }))
+                    .await;
+                if let CommandBody::SetModel {
+                    provider, model_id, ..
+                } = command.body
+                {
                     self.event(json!({ "type": "session.model", "model": {
-                        "provider": provider, "id": model_id, "name": model_id, "input": ["text"] } }));
+                        "provider": provider, "id": model_id, "name": model_id, "input": ["text"] } }))
+                    .await;
                 }
             }
             ClientFrame::Submit { id, text, .. } => {
-                if let Some(outcome) = text.starts_with('/').then(|| slash_outcome(&text)).flatten() {
-                    self.respond(&id, outcome);
+                if let Some(outcome) = text
+                    .starts_with('/')
+                    .then(|| slash_outcome(&text))
+                    .flatten()
+                {
+                    self.respond(&id, outcome).await;
                 } else if text.trim().is_empty() {
-                    self.respond(&id, json!({ "kind": "editor", "text": "" }));
+                    self.respond(&id, json!({ "kind": "editor", "text": "" }))
+                        .await;
                 } else {
-                    self.respond(&id, json!({ "kind": "sent" }));
+                    self.respond(&id, json!({ "kind": "sent" })).await;
                     self.reply(&text).await;
                 }
             }
             ClientFrame::Rpc { id, command } => {
                 let data = match command {
-                    RpcCommand::GetAvailableThinkingLevels => json!({ "levels": ["off", "low", "medium", "high"] }),
+                    RpcCommand::GetAvailableThinkingLevels => {
+                        json!({ "levels": ["off", "low", "medium", "high"] })
+                    }
                     _ => json!({}),
                 };
-                self.respond(&id, data);
+                self.respond(&id, data).await;
             }
-            ClientFrame::SessionsList { id, .. } => self.respond(&id, json!({ "sessions": [{
-                "path": "/tmp/demo.jsonl", "id": "s1", "cwd": "/tmp", "name": "Earlier demo session",
-                "created": "2026-12-01T10:00:00.000Z", "modified": "2026-12-01T11:00:00.000Z",
-                "messageCount": 12, "firstMessage": "hello" }] })),
-            ClientFrame::PermissionCycle { id } => self.respond(&id, json!({ "changed": false })),
+            ClientFrame::SessionsList { id, .. } => {
+                self.respond(&id, json!({ "sessions": [{
+                    "path": "/tmp/demo.jsonl", "id": "s1", "cwd": "/tmp", "name": "Earlier demo session",
+                    "created": "2026-12-01T10:00:00.000Z", "modified": "2026-12-01T11:00:00.000Z",
+                    "messageCount": 12, "firstMessage": "hello" }] }))
+                .await;
+            }
+            ClientFrame::PermissionCycle { id } => {
+                self.respond(&id, json!({ "changed": false })).await;
+            }
             // Every other request gets an empty answer, and a notification none, so a new frame or field needs no
             // change here.
             other => {
                 if let Some(id) = other.request_id().map(str::to_string) {
-                    self.respond(&id, json!({}));
+                    self.respond(&id, json!({})).await;
                 }
             }
         }
     }
 }
 
-/// Starts the demo host; returns its frame sender (the same shape as the socket transport).
-pub fn spawn(actions: mpsc::UnboundedSender<Action>) -> mpsc::UnboundedSender<ClientFrame> {
-    let (tx, mut rx) = mpsc::unbounded_channel::<ClientFrame>();
+/// Starts the demo host; returns its bounded frame sender (the same shape as the socket transport).
+pub fn spawn(actions: mpsc::Sender<Action>) -> mpsc::Sender<ClientFrame> {
+    let (tx, mut rx) = mpsc::channel::<ClientFrame>(1024);
     tokio::spawn(async move {
         let mut host = DemoHost {
             sequence: 0,
@@ -344,11 +369,11 @@ mod tests {
 
     /// Sends what `store` asked for to the demo host and reduces what comes back, until the host is quiet.
     async fn round_trip(store: &mut Store, effects: Vec<Effect>) -> Vec<Effect> {
-        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (tx, mut rx) = mpsc::channel(64);
         let host = spawn(tx);
         for effect in effects {
             if let Effect::Send(frame) = effect {
-                let _ = host.send(frame);
+                let _ = host.send(frame).await;
             }
         }
         let mut out = Vec::new();

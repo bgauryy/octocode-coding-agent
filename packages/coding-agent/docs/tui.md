@@ -241,38 +241,36 @@ Octocode marks who is working the same way everywhere: 🦑 is the main agent (y
 
 ## Rust terminal UI
 
-Octocode draws interactive sessions with a terminal UI written in Rust. It is the default; `OCTOCODE_TUI=node` selects the Node terminal UI described above, and Octocode falls back to the Node one whenever the Rust one cannot run.
+Octocode draws interactive sessions with a terminal UI written in Rust. It is the only interactive UI; print mode (`-p`) and RPC mode need no terminal client.
 
 ```sh
-cargo build --release -p octocode-tui   # once, from an Octocode source checkout
-octocode                                # Rust terminal UI
-OCTOCODE_TUI=node octocode              # Node terminal UI
+yarn build:rust   # once, from an Octocode source checkout
+octocode          # Rust terminal UI
 ```
 
 Octocode looks for the binary in the `target/release` and `target/debug` folders of the checkout it runs from. To use one built elsewhere, set `OCTOCODE_RUST_TUI_BIN` to its path; when that path does not exist, Octocode does not look anywhere else.
 
-Octocode starts the Node terminal UI instead, with one startup warning naming the reason (in its startup summary and `/warnings`), when:
+When the Rust UI cannot run, Octocode prints the reason and exits with code 1, pointing at `yarn build:rust` and print mode:
 
-| Situation                                                              | What happens                                                                                                                          |
-| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| Windows                                                                | The Rust UI needs a Unix terminal                                                                                                     |
-| The binary is not found, or `OCTOCODE_RUST_TUI_BIN` names no file      | Build it, or set `OCTOCODE_RUST_TUI_BIN` to the binary                                                                                |
-| The binary does not start, or does not greet Octocode within 5 seconds | The session starts in the Node UI with nothing sent yet                                                                               |
-| The Rust UI crashes                                                    | Open questions close with their safe default, and the session goes on in the Node UI; a startup prompt already sent is not sent again |
+| Situation                                                              | What happens                                                                    |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Windows                                                                | The Rust UI needs a Unix terminal; use print mode                               |
+| The binary is not found, or `OCTOCODE_RUST_TUI_BIN` names no file      | Build it with `yarn build:rust`, or set `OCTOCODE_RUST_TUI_BIN` to the binary   |
+| The binary does not start, or does not greet Octocode within 5 seconds | Octocode exits with the reason; nothing was sent                                |
+| The Rust UI crashes                                                    | Open questions close with their safe default and Octocode exits with the reason |
 
-The session itself is the same: prompts, tools, permissions, queued messages, `/` commands and `!` commands run in Octocode, and the Rust UI only draws and sends what you type. Questions asked before the session starts (trusting the starting folder, first-time setup) use the Node screen; after that the Rust UI draws everything until it exits. It draws both modes: fullscreen, and regular with `--tui-mode regular` or `"tuiMode": "regular"`. In regular mode it stays on your terminal's main screen: each message, once finished, is written into the terminal's scrollback, and only the reply still streaming, the editor and the footer are redrawn below it. A resize, a theme change or a session switch clears the screen and scrollback and writes the transcript again. Images show as text there, and the terminal keeps the mouse, so `/mouse` changes nothing. `OCTOCODE_TUI_INLINE` is ignored with a warning. While it runs, Octocode's own console output goes to `octocode-console.log` in the agent folder instead of over the screen. On exit from fullscreen it prints the transcript or the resume command as `fullscreenExitOutput` says; in regular mode the transcript is already in scrollback, and the rest of it (a reply cut short included) is written there. Both then print `To resume this session: …`.
+The session itself is the same: prompts, tools, permissions, queued messages, `/` commands and `!` commands run in Octocode, and the Rust UI only draws and sends what you type. Questions asked before the session starts (trusting the starting folder, first-time setup) use the Rust UI's start screen (plain prompts without a terminal); after that the Rust UI draws everything until it exits. It draws both modes: fullscreen, and regular with `--tui-mode regular` or `"tuiMode": "regular"`. In regular mode it stays on your terminal's main screen: each message, once finished, is written into the terminal's scrollback, and only the reply still streaming, the editor and the footer are redrawn below it. A resize, a theme change or a session switch clears the screen and scrollback and writes the transcript again. Images show as text there, and the terminal keeps the mouse, so `/mouse` changes nothing. `OCTOCODE_TUI_INLINE` is ignored with a warning. While it runs, Octocode's own console output goes to `octocode-console.log` in the agent folder instead of over the screen. On exit from fullscreen it prints the transcript or the resume command as `fullscreenExitOutput` says; in regular mode the transcript is already in scrollback, and the rest of it (a reply cut short included) is written there. Both then print `To resume this session: …`.
 
 What the Rust UI does not draw, and what to use instead:
 
 | Not drawn                           | Instead                                             |
 | ----------------------------------- | --------------------------------------------------- |
-| The `/mcp` manager                  | Its text and list forms                             |
 | Inline images inside tmux or screen | Run outside the multiplexer, or open the image file |
 
-The agents panel, the phase line and other widgets a feature mounts as a component show above or below the editor: Octocode renders them to text at your terminal's width and redraws them as they change, so they carry text and colours but no mouse or keys. Screens that Octocode draws itself, such as the `/backlog` board, the `/harness` picker and `/design`, open as panels: Octocode renders their lines and the Rust UI shows them and passes your keys on.
+The agents panel, the phase line and other widgets a feature mounts as a component show above or below the editor: Octocode renders them to text at your terminal's width and redraws them as they change, so they carry text and colours and no keys. A left click on a row reaches the widget: in the agents panel it opens or closes that agent's detail line. Screens that Octocode draws itself, such as the `/backlog` board, the `/harness` picker and `/design`, open as panels: Octocode renders their lines and the Rust UI shows them and passes your keys on.
 
 With no usable model yet, the provider page opens by itself. `/providers` (`/login`), `/logout` and `/models` draw their pages, and `/share`, `/bug` and `/debug` run in the Rust UI. `/import` asks for its confirmation in the Rust UI and switches to the imported session; `/changelog` shows the entries as a report. Pages such as `/permissions`, `/memory`, `/trust` and `/guard` draw as pages. In `/settings`, settings with a structured value show it read-only; change one with `/settings set <key> <json>`.
 
-Rows and links highlight under the pointer and show their tooltips, except inside tmux, screen or zellij (they do not pass bare pointer movement on) and in screen-reader mode. With reduced motion, status lights hold still and the startup banner skips its reveal. The `terminal.rustTuiExtras` setting (off by default) adds what the Node UI does not have: right-click menus, middle click, the horizontal wheel, and sixel images when `OCTOCODE_IMAGE_PROTOCOL=sixel`. Turn it on in `/settings` or with `"terminal": { "rustTuiExtras": true }` ([settings](settings.md)).
+Rows and links highlight under the pointer and show their tooltips, except inside tmux, screen or zellij (they do not pass bare pointer movement on) and in screen-reader mode. With reduced motion, status lights hold still and the startup banner skips its reveal. The `terminal.rustTuiExtras` setting (off by default) adds right-click menus, middle click, the horizontal wheel, and sixel images when `OCTOCODE_IMAGE_PROTOCOL=sixel`. Turn it on in `/settings` or with `"terminal": { "rustTuiExtras": true }` ([settings](settings.md)).
 
 Other front ends: [web workspace](web-workspace.md), [remote](remote.md), [RPC](rpc.md), [ACP](acp.md), [local session API](session-api.md).

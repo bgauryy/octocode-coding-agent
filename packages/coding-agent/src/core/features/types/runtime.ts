@@ -104,7 +104,7 @@ type SetLabelHandler = (entryId: string, label: string | undefined) => void;
  * Shared state created by loader, used during registration and runtime.
  */
 interface FeatureRuntimeState {
-	/** Legacy provider-config registrations queued during feature loading, processed when runner binds. */
+	/** Provider-config registrations queued during feature loading, processed when runner binds. */
 	pendingProviderRegistrations: Array<{ name: string; config: ProviderConfig; source: string }>;
 	/** Native octocode-ai provider registrations queued during feature loading, processed when runner binds. */
 	pendingNativeProviderRegistrations: Array<{ provider: Provider; source: string }>;

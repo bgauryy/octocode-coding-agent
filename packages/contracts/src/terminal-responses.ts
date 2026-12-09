@@ -129,6 +129,8 @@ export const TerminalSessionRemovalSchema = Type.Object(
 );
 
 const SettingValueSchema = Type.Union([Type.Boolean(), Type.Number(), Type.String()]);
+/** A row's value; `null` is a setting no file sets, which the client shows as unset and clears by submitting nothing. */
+const SettingRowValueSchema = Type.Union([SettingValueSchema, Type.Null()]);
 /** The `/settings` rows the bridge builds from `SettingsConfig`. */
 export const TerminalSettingsCatalogSchema = Type.Object(
 	{
@@ -140,7 +142,7 @@ export const TerminalSettingsCatalogSchema = Type.Object(
 					description: Type.String(),
 					/** `json`: a structured value, shown read-only as its JSON text (`value`); `/settings` edits it. */
 					kind: StringEnum(["boolean", "enum", "number", "string", "json"] as const),
-					value: SettingValueSchema,
+					value: SettingRowValueSchema,
 					/** For `enum`: the values Enter cycles through. */
 					values: Type.Optional(Type.Array(SettingValueSchema)),
 					section: Type.Optional(Type.String()),

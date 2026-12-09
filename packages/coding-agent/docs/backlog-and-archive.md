@@ -75,7 +75,7 @@ stateDiagram-v2
   backlog --> ongoing: claim
   todo --> ongoing: claim
   ongoing --> todo: release / holder exits
-  ongoing --> backlog: release / QA: verification incomplete
+  ongoing --> backlog: release
   ongoing --> done: done + completion
   todo --> closed: close
   backlog --> closed: close
@@ -121,7 +121,7 @@ Steps are created and dropped on the board (`/backlog`, `/web backlogs`); the ag
 
 A receipt records the command, state, exit code and whether it is _stale_ (a later edit or another process moved the workspace on). The item shows **Recorded check** (exit 0, nothing changed since), **Reported** (no receipt or a nonzero exit), **Skipped** (QA did not run), **QA owed** or **Stale**. A zero exit proves the command succeeded, not that the goal is met.
 
-Before the write, `done` runs, in order: the held-resource check, the unmerged-change check, the `TaskCompleted` hooks (see [hooks](hooks.md)) and the [QA review](#qa-review); the open-step check runs inside the write itself. `backlog.qa` (`important` default, `all`, `off`) picks which items a small reviewer model checks: _Ready_ completes the item; _Changes required_ keeps it `ongoing` with findings noted and refuses the call; _Verification incomplete_ does the same (the holder runs the missing checks, then marks it done again). With no reviewer available the item completes with `qa: skipped` or `qa: owed`. Subagents do not run reviews; the coordinating session does.
+Before the write, `done` runs, in order: the held-resource check, the unmerged-change check, the `TaskCompleted` hooks (see [hooks](hooks.md)) and the [QA review](#qa-review); the open-step check runs inside the write itself. `backlog.qa` (`important` default, `all`, `off`) picks which items a small reviewer model checks: The review is advisory: `done` always completes, and the verdict and findings are recorded on the item and shown in the reply. When findings are open the reply says to file a follow-up or reopen the item. With no reviewer available the item completes with `qa: skipped` or `qa: owed`. Subagents do not run reviews; the coordinating session does.
 
 ### The `done` check and the state-change line
 
@@ -141,7 +141,7 @@ Every state change (claim, release, done, close, reopen, a state edit), from the
 
 ### QA review
 
-When an agent marks an important item done, a small reviewer model checks the work first: it gets the item's goal, the completion summary, the verification, the reported files and their diff, and runs read-only with the `octocode-code-review` skill. It needs a connected small model with known pricing; with none, or when the reviewer cannot start, the item still completes but its completion is marked `qa: owed` and the note says why. Each such item records a `qa.unavailable` event (`item`, `cause`; one per item version) that hooks, the web view and `wait` with `on` can follow. The owed reviews run by themselves, oldest first and at most five per start, the next time a reviewer starts for a later `done`; a Ready verdict records the review on the item, any other verdict reopens it like an ordinary failed review. A review whose reviewer answers off its format or schema twice is owed the same way, and the `qa.unavailable` cause then carries the rejection reason and where in the answer it failed (shortened). The `backlog.qa` setting chooses the items:
+When an agent marks an important item done, a small reviewer model checks the work first: it gets the item's goal, the completion summary, the verification, the reported files and their diff, and runs read-only with the `octocode-code-review` skill. It needs a connected small model with known pricing; with none, or when the reviewer cannot start, the item still completes but its completion is marked `qa: owed` and the note says why. Each such item records a `qa.unavailable` event (`item`, `cause`; one per item version) that hooks, the web view and `wait` with `on` can follow. The owed reviews run by themselves, oldest first and at most five per start, the next time a reviewer starts for a later `done`; any verdict is recorded on the item and does not reopen it. A review whose reviewer answers off its format or schema twice is owed the same way, and the `qa.unavailable` cause then carries the rejection reason and where in the answer it failed (shortened). The `backlog.qa` setting chooses the items:
 
 | Value                 | Reviewed before `done`                                                       |
 | --------------------- | ---------------------------------------------------------------------------- |
@@ -149,11 +149,11 @@ When an agent marks an important item done, a small reviewer model checks the wo
 | `all`                 | every item except epics                                                      |
 | `off`                 | none                                                                         |
 
-| Verdict                 | Result                                                                                                                             |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| Ready                   | The item completes, with the verdict, model and cost noted on it.                                                                  |
-| Changes required        | The item stays ongoing with the findings noted, and the call that asked for `done` is refused with them.                           |
-| Verification incomplete | The item stays ongoing with the findings noted, like Changes required; the holder runs the missing checks and marks it done again. |
+| Verdict                 | Result                                                                                                                 |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Ready                   | The item completes, with the verdict, model and cost noted on it.                                                      |
+| Changes required        | The item completes; the findings are recorded and shown in the reply, so the holder can file a follow-up or reopen it. |
+| Verification incomplete | The item completes with the missing checks recorded in the findings, like Changes required.                            |
 
 Each review is a small-model run; its cost is in the note and counts toward the session's spend. Subagents do not run reviews: the session that coordinates them does, when it completes the item. Headless and print runs review the same way, since the gate sits in the `backlog` tool, not in the interface.
 

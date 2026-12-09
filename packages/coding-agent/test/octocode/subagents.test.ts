@@ -226,7 +226,7 @@ describe("subagents", () => {
 		).toBe("all");
 		expect(parseProfile("x", "---\nhooks: true\n---\nbody").hooks).toBe("all");
 		// Switches take YAML booleans only; a quoted string is refused rather than read as a guess.
-		expect(parseProfile("x", "---\nvisibleBrowser: false\n---\nbody")).toMatchObject({ headless: true });
+		expect(parseProfile("x", "---\nvisibleBrowser: false\n---\nbody").headless).toBeUndefined();
 		for (const value of ['"true"', '"false"', "1", "yes"])
 			expect(() => parseProfile("x", `---\nheadless: ${value}\n---\nbody`), value).toThrow(
 				/headless must be true or false/,

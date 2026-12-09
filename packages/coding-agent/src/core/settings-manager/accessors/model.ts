@@ -153,7 +153,7 @@ export abstract class ModelSettingsAccessors extends SettingsAccessorBase implem
 	setModelThinkingLevel(provider: string, modelId: string, level: ThinkingLevel): void {
 		this.globalSettings.modelThinkingLevels ??= {};
 		this.globalSettings.modelThinkingLevels[`${provider}/${modelId}`] = level;
-		this.markModified("modelThinkingLevels");
+		this.markModified("modelThinkingLevels", `${provider}/${modelId}`);
 		this.save();
 	}
 
@@ -163,7 +163,7 @@ export abstract class ModelSettingsAccessors extends SettingsAccessorBase implem
 		if (Object.keys(this.globalSettings.modelThinkingLevels).length === 0) {
 			delete this.globalSettings.modelThinkingLevels;
 		}
-		this.markModified("modelThinkingLevels");
+		this.markModified("modelThinkingLevels", `${provider}/${modelId}`);
 		this.save();
 	}
 

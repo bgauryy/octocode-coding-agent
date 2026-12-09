@@ -28,7 +28,7 @@ use crate::ui::pointer::PointerEvent;
 use super::list_kit::{VimStep, frame, modal_rect, vim_step};
 pub use super::list_kit::{draw_lines, draw_search, hint, hint_line, key_text, move_key, position};
 
-/// The widest picker (Node pickers fill the terminal; this keeps rows readable on a wide one).
+/// The widest picker (this keeps rows readable on a wide terminal).
 pub const MAX_WIDTH: u16 = 110;
 
 /// Untrusted text (a message, label, name or path) as one row (`plainText`): every terminal control, bidi and

@@ -1,5 +1,5 @@
 import { AGENT_ID_ENV, AGENT_ROLE_ENV, envFlag, SUBAGENT_ENV } from "@octocodeai/octocode-common/env";
-import { currentRunEnv } from "../subagents/run-host/scoped-env.ts";
+import { currentRunEnv } from "./scoped-env.ts";
 import { escapeRegExp } from "@octocodeai/octocode-common/regexp";
 
 /**
@@ -100,7 +100,7 @@ export function setProcessTitle(title: string): void {
 
 /**
  * Whether this code owns the OS process, so only it names the process: false inside an in-process (pooled) child, whose
- * code runs in its parent's process under a private environment (`subagents/run-host/scoped-env.ts`).
+ * code runs in its parent's process under a private environment (`scoped-env.ts`).
  */
 export function ownsProcess(): boolean {
 	return currentRunEnv() === undefined;

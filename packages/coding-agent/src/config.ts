@@ -98,12 +98,14 @@ export function getNativeSkillsDir(): string {
 
 /**
  * The public Octocode skill collection (`octocode-research`, `octocode-roast`, ...): `skills/` of the installed
- * `octocode-mcp` package, or `skills/` next to a standalone executable, which `stage-binary` fills from it.
+ * `@octocodeai/octocode-mcp` package, or `skills/` next to a standalone executable, which `stage-binary` fills from it.
  * Undefined when neither exists, so a build without the research CLI lists no collection.
  */
 export function getOctocodeSkillsDir(): string | undefined {
 	// Found by folder: the package's `exports` do not list `package.json`, so `require.resolve` cannot.
-	const root = isBunBinary ? getPackageDir() : installedPackageDir(dirname(getPackageJsonPath()), "octocode-mcp");
+	const root = isBunBinary
+		? getPackageDir()
+		: installedPackageDir(dirname(getPackageJsonPath()), "@octocodeai/octocode-mcp");
 	if (root === undefined) return undefined; // The research CLI package is not installed.
 	const dir = join(root, "skills");
 	return existsSync(dir) ? dir : undefined;

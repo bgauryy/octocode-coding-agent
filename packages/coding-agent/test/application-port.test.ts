@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getApplicationPort, getApplicationPortForSession } from "../src/core/application/index.ts";
+import { ApplicationService, getApplicationPort, getApplicationPortForSession } from "../src/core/application/index.ts";
 import type { AgentSession, AgentSessionEvent } from "../src/core/agent-session.ts";
 function fixture() {
 	let listener: ((event: AgentSessionEvent) => void) | undefined;
@@ -73,7 +73,8 @@ describe("application port", () => {
 	});
 	it("keeps the replay buffer within 256 KB of serialized frames while text streams", () => {
 		const f = fixture();
-		const service = getApplicationPort(f.session);
+		// The TypeScript projection's own replay buffer (the Rust projection's window is tested in its crate).
+		const service = new ApplicationService(f.session);
 		// Frames are kept for replay once a view has connected.
 		service.connect();
 		for (let i = 0; i < 40; i++)

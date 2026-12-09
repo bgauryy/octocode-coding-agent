@@ -1,4 +1,4 @@
-import type { KeyId } from "./key-id.ts";
+import type { KeyId } from "@octocodeai/octocode-common/terminal-types";
 
 export const SYMBOL_KEYS = new Set([
 	"`",

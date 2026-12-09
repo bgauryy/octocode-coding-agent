@@ -3,11 +3,11 @@ import { setKeybindings, visibleWidth } from "@octocodeai/octocode-tui";
 import { beforeEach, describe, expect, it } from "vitest";
 import { KeybindingsManager } from "../src/core/keybindings.ts";
 import type { SessionInfo } from "../src/core/session-manager.ts";
-import { SessionList } from "../src/modes/interactive/components/session-selector/session-list.ts";
+import { SessionList } from "../src/modes/rust-tui/host/components/session-selector/session-list.ts";
 import {
 	buildSessionTree,
 	flattenSessionTree,
-} from "../src/modes/interactive/components/session-selector/session-tree.ts";
+} from "../src/modes/rust-tui/host/components/session-selector/session-tree.ts";
 import { initTheme } from "../src/theme/theme.ts";
 
 function session(n: number, patch: Partial<SessionInfo> = {}): SessionInfo {

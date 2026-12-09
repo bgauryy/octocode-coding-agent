@@ -5,7 +5,7 @@
 import { type Keybinding, setKeybindings } from "@octocodeai/octocode-tui";
 import { describe, expect, it } from "vitest";
 import { KeybindingsManager } from "../src/core/keybindings.ts";
-import { hotkeysMarkdown } from "../src/modes/interactive/interactive-mode/hotkeys-table.ts";
+import { hotkeysMarkdown } from "../src/modes/rust-tui/host/hotkeys-table.ts";
 import { keyText } from "../src/theme/theme-tui-helpers.ts";
 
 const section = (markdown: string, title: string): string =>

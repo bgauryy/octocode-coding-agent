@@ -1,7 +1,7 @@
 import { applicationNotice, type ApplicationSnapshot, type UiState } from "@octocodeai/octocode-contracts";
 import { asRecord } from "@octocodeai/octocode-contracts/guards";
 import type { WorkspaceEvent, WorkspaceSnapshot } from "@octocodeai/octocode-contracts/workspace";
-import { stripAnsi } from "@octocodeai/octocode-common/ansi";
+import { stripTerminalSequences as stripAnsi } from "@octocodeai/octocode-common/ansi";
 import type { FeedEvent } from "@octocodeai/octocode-projections";
 import { type JobPhase, jobPhaseOf } from "./phase-words.ts";
 export { ApplicationProjection, type FeedEvent } from "@octocodeai/octocode-projections";

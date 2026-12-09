@@ -2,8 +2,8 @@ import { setKeybindings, visibleWidth } from "@octocodeai/octocode-tui";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { KeybindingsManager } from "../src/core/keybindings.ts";
 import type { SessionInfo } from "../src/core/session-manager.ts";
-import { SessionSelectorComponent } from "../src/modes/interactive/components/session-selector.ts";
-import type { SessionExtras } from "../src/modes/interactive/components/session-selector/types.ts";
+import { SessionSelectorComponent } from "../src/modes/rust-tui/host/components/session-selector.ts";
+import type { SessionExtras } from "../src/modes/rust-tui/host/components/session-selector/types.ts";
 import { initTheme } from "../src/theme/theme.ts";
 
 const DOWN = "\x1b[B";

@@ -4,8 +4,8 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { KeybindingsManager } from "../src/core/keybindings.ts";
 import type { SessionInfo } from "../src/core/session-manager.ts";
 import type { SessionExtras } from "../src/core/session-picker.ts";
-import { renderSessionRow } from "../src/modes/interactive/components/session-selector/row.ts";
-import { SessionList } from "../src/modes/interactive/components/session-selector/session-list.ts";
+import { renderSessionRow } from "../src/modes/rust-tui/host/components/session-selector/row.ts";
+import { SessionList } from "../src/modes/rust-tui/host/components/session-selector/session-list.ts";
 import { initTheme } from "../src/theme/theme.ts";
 import { tmp } from "./octocode/helpers.ts";
 

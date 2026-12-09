@@ -45,6 +45,12 @@ const provider: Provider<"openai-completions"> = {
 	},
 };
 
+/**
+ * A change must arrive within the watcher's guarantee: the native event, or the 10 s backstop stat when macOS fseventsd
+ * stalls (`watchFileChanges`), plus the reload debounce.
+ */
+const SEEN_WITHIN_MS = 15_000;
+
 describe("credentials saved by another process", () => {
 	it("a running runtime sees a credential another store adds, then removes", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "octocode-auth-watch-"));
@@ -62,12 +68,12 @@ describe("credentials saved by another process", () => {
 		const other = AuthStorage.create(authPath);
 		await other.modify("shared", async () => ({ type: "api_key", key: "!keychain-reference" }));
 		await expect
-			.poll(() => running.getAvailableSnapshot().map((entry) => entry.provider), { timeout: 5000 })
+			.poll(() => running.getAvailableSnapshot().map((entry) => entry.provider), { timeout: SEEN_WITHIN_MS })
 			.toContain("shared");
 
 		await other.delete("shared");
 		await expect
-			.poll(() => running.getAvailableSnapshot().map((entry) => entry.provider), { timeout: 5000 })
+			.poll(() => running.getAvailableSnapshot().map((entry) => entry.provider), { timeout: SEEN_WITHIN_MS })
 			.not.toContain("shared");
-	});
+	}, 40_000);
 });

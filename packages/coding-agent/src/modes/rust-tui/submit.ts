@@ -1,5 +1,5 @@
 /**
- * `submit` (`crates/octocode-tui/WIRE.md` §5.1): a typed line runs the Node editor's submit order
+ * `submit` (`crates/octocode-tui/WIRE.md` §5.1): a typed line runs the editor's submit order
  * (`setupEditorSubmitHandler`) under the terminal's origin with the default source `interactive`, never as an RPC
  * prompt. Empty: the carried lines. `/`: a refusal, a built-in's slash-table row, or the session's own command path.
  * `!`/`!!`: user bash. While the startup inputs run, or during compaction: held. While streaming: queued. Otherwise: a
@@ -12,13 +12,14 @@ import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { isCommandLine } from "../../core/agent-session/prompt-expansion.ts";
 import { withInputOrigin } from "../../core/input-origin.ts";
 import { getBuiltinCommand, parseSlashCommand } from "../../core/slash-commands.ts";
-import { REFUSAL_SEND_HINT, slashRefusal } from "../interactive/interactive-mode/slash-refusal.ts";
+import { REFUSAL_SEND_HINT, slashRefusal } from "./host/slash-refusal.ts";
 import { formatKeyText } from "../../theme/hints.ts";
 import type { Bridge } from "./bridge.ts";
 import { commandList } from "./commands.ts";
 import { type BridgeQueue, promptAccepted } from "./queue.ts";
 import { uiRequest } from "./session-ui.ts";
 import { runBuiltin } from "./slash-table.ts";
+import { warnings } from "./surfaces.ts";
 
 type Outcome = TerminalSubmitOutcome;
 type SubmitFrame = TerminalClientFrameOf<"submit">;
@@ -47,13 +48,13 @@ export const submitState = (queue: BridgeQueue): SubmitState => ({
 	turn: Promise.resolve(),
 });
 
-/** The interrupt key as the Node hints name it (`interruptKey`), from the keybindings the client was sent. */
+/** The interrupt key as the key hints name it (`interruptKey`), from the keybindings the client was sent. */
 const interruptKeyText = (bridge: Bridge): string =>
 	formatKeyText(bridge.keybindings.getKeys("app.interrupt").join("/"));
 
 /**
- * Whether a typed line waits for startup: only while no run is going. The Node UI holds a line until its own startup is
- * done (`handleStartupSubmit`) and queues one typed during a startup prompt's run into that run, as at any other time;
+ * Whether a typed line waits for startup: only while no run is going. A line is held until startup is
+ * done, and one typed during a startup prompt's run is queued into that run, as at any other time;
  * a line typed between two startup prompts waits for them all.
  */
 const holdsForStartup = (bridge: Bridge, state: SubmitState): boolean => state.starting && !bridge.session.isStreaming;
@@ -109,15 +110,18 @@ function returnIfUnsent(bridge: Bridge, state: SubmitState, text: string): () =>
 	const session = bridge.session;
 	const aborts = state.clientAborts;
 	let reached = false;
-	const unsubscribe = session.subscribe((event) => {
-		if (event.type === "message_start" && event.message.role === "user") reached = true;
-		if (event.type !== "agent_settled") return;
-		stop();
-		if (reached || !event.aborted || state.clientAborts === aborts || bridge.session !== session) return;
-		// Ahead of whatever was typed since, as Node's `prependToEditorDraft` keeps that draft.
-		bridge.send(uiRequest({ method: "set_editor_text", text, prepend: true }));
-		bridge.notice(SUBMIT.cancelledBeforeModel, "warning");
-	});
+	const unsubscribe = session.subscribe(
+		(event) => {
+			if (event.type === "message_start" && event.message.role === "user") reached = true;
+			if (event.type !== "agent_settled") return;
+			stop();
+			if (reached || !event.aborted || state.clientAborts === aborts || bridge.session !== session) return;
+			// Ahead of whatever was typed since, so that draft is kept.
+			bridge.send(uiRequest({ method: "set_editor_text", text, prepend: true }));
+			bridge.notice(SUBMIT.cancelledBeforeModel, "warning");
+		},
+		{ deltas: false },
+	);
 	const stop = () => {
 		unsubscribe();
 		if (state.unwatchPrompt === stop) state.unwatchPrompt = undefined;
@@ -126,7 +130,7 @@ function returnIfUnsent(bridge: Bridge, state: SubmitState, text: string): () =>
 	return stop;
 }
 
-/** Why `/name args` does not run, as the Node editor asks it (`slashRefusal`), over the commands the menu lists. */
+/** Why `/name args` does not run, as `slashRefusal` decides it, over the commands the menu lists. */
 const refusalOf = (bridge: Bridge, text: string, name: string, args: string): string | undefined =>
 	slashRefusal(
 		{ getSlashCommands: () => commandList(bridge.session, true), session: bridge.session },
@@ -177,7 +181,7 @@ async function submitInOrder(bridge: Bridge, state: SubmitState, frame: SubmitFr
 			await promptAccepted(bridge, text, {
 				attachImagePaths: true,
 				expandPromptTemplates: false,
-				...(session.isStreaming ? { streamingBehavior: "steer" as const } : {}),
+				...(session.isStreaming ? { streamingBehavior: mode } : {}),
 			});
 			return { kind: "sent" };
 		}
@@ -190,6 +194,8 @@ async function submitInOrder(bridge: Bridge, state: SubmitState, frame: SubmitFr
 				return { kind: "refused", message: errorMessage(error) };
 			}
 		}
+		// The registry lists in the terminal; the feature command of the same name opens the web page instead.
+		if (parsed.name === "warnings") return warnings(parsed.args);
 	} else state.refused = undefined;
 
 	if (text.startsWith("!")) {

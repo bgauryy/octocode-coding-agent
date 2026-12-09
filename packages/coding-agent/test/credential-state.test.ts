@@ -6,7 +6,7 @@ import { AuthStorage } from "../src/core/auth-storage.ts";
 import type { KeychainBackend } from "../src/core/auth-storage/keychain.ts";
 import { credentialState } from "../src/core/provider-composer/credential-state.ts";
 import { buildProviderSnapshot } from "../src/core/provider-view/snapshot.ts";
-import { providerRows } from "../src/modes/interactive/interactive-mode/provider-rows.ts";
+import { providerRows } from "../src/modes/rust-tui/host/provider-rows.ts";
 
 const NOW = 1_000_000;
 const oauth = (extra: object) => ({ type: "oauth" as const, access: "a", refresh: "r", expires: NOW + 1, ...extra });

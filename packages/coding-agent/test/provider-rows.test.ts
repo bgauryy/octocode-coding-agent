@@ -4,7 +4,7 @@ import { getAgentDir, getModelsPath } from "../src/config.ts";
 import { homeTilde } from "@octocodeai/octocode-common/home-tilde";
 import type { AuthStatus } from "../src/core/provider-composer/types.ts";
 import { buildProviderSnapshot } from "../src/core/provider-view/snapshot.ts";
-import { providerRows } from "../src/modes/interactive/interactive-mode/provider-rows.ts";
+import { providerRows } from "../src/modes/rust-tui/host/provider-rows.ts";
 
 interface Options {
 	status: AuthStatus;

@@ -1,7 +1,7 @@
 /**
  * `SessionUI.pickSession` in the client (`crates/octocode-tui/WIRE.md` §4.7 `pickSession`, §5 `sessions.list`,
  * `sessions.remove`): the picker opens as one `ui.request`, and its rows, extras and deletions are served by the
- * request's id from the ports the caller (the native `/resume`) passed, as the Node picker uses them.
+ * request's id from the ports the caller (the native `/resume`) passed.
  */
 
 import { listByScope } from "../../core/session-ops/session-list.ts";
@@ -9,7 +9,7 @@ import type { TerminalResponseData } from "@octocodeai/octocode-contracts";
 import { type SessionInfo, SessionManager } from "../../core/session-manager.ts";
 import type { SessionPickerOptions, SessionRemoval, SessionScope } from "../../core/session-picker.ts";
 import { checkoutText } from "../../core/worktree-path.ts";
-import { isTranscriptOnlyMatch } from "../interactive/components/session-selector-search.ts";
+import { isTranscriptOnlyMatch } from "./host/components/session-selector-search.ts";
 import { askDialog, type DialogPorts } from "./dialog.ts";
 
 type SessionList = TerminalResponseData<"sessions.list">;
@@ -43,14 +43,20 @@ interface OpenPicker {
 	checkouts: Map<string, string | undefined>;
 }
 
+/** What the picker asks of the session manager: where sessions live, and the one file naming it renames through itself. */
+export type PickerManager = Pick<
+	SessionManager,
+	"getCwd" | "getSessionDir" | "usesDefaultSessionDir" | "getSessionFile" | "appendSessionInfo"
+>;
+
 export class SessionPickers {
 	private readonly open = new Map<string, OpenPicker>();
 	private readonly ports: DialogPorts;
-	private readonly manager: () => SessionManager;
+	private readonly manager: () => PickerManager;
 	/** Names the open session: through the session, so its `session_info_changed` event runs. */
 	private readonly nameOpenSession: (name: string) => void;
 
-	constructor(ports: DialogPorts, manager: () => SessionManager, nameOpenSession?: (name: string) => void) {
+	constructor(ports: DialogPorts, manager: () => PickerManager, nameOpenSession?: (name: string) => void) {
 		this.ports = ports;
 		this.manager = manager;
 		this.nameOpenSession = nameOpenSession ?? ((name) => void this.manager().appendSessionInfo(name));
@@ -85,7 +91,7 @@ export class SessionPickers {
 		const info = answer && picker?.known.get(answer.path);
 		if (!info) return undefined;
 		if (answer.action === undefined) return info;
-		// A host action runs once the picker has closed, as in the Node picker; the pick itself resolves nothing.
+		// A host action runs once the picker has closed; the pick itself resolves nothing.
 		const action = options.actions?.find((candidate) => candidate.label === answer.action);
 		if (action) await action.run(info);
 		return undefined;
@@ -93,9 +99,9 @@ export class SessionPickers {
 
 	/**
 	 * `sessions.list`: a picker's rows (with its extras) by its request id, or a plain listing without one. With `query` (the picker's
-	 * search text), rows that match it only in their messages carry `matchedTranscript`, as the Node picker marks them
+	 * search text), rows that match it only in their messages carry `matchedTranscript`
 	 * (`isTranscriptOnlyMatch`); the client has no message text. Each row's folder carries its checkout (`worktree`),
-	 * which the Node picker reads from disk.
+	 * which is read from disk.
 	 */
 	async list(request: { picker?: string; scope?: SessionScope; all?: true; query?: string }): Promise<SessionList> {
 		const scope: SessionScope = request.scope ?? (request.all ? "all" : "current");
@@ -151,7 +157,7 @@ export class SessionPickers {
 	}
 
 	/**
-	 * `sessions.rename`: names one session the picker listed, as the Node picker's rename does (the open session through
+	 * `sessions.rename`: names one session the picker listed (the open session through
 	 * itself, any other file by appending to it). Answers the renamed row.
 	 */
 	async rename(request: { picker: string; path: string; name: string }): Promise<SessionRow> {

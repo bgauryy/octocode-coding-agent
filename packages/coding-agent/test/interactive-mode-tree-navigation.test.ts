@@ -2,13 +2,13 @@ import { Container } from "@octocodeai/octocode-tui";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionManager } from "../src/core/session-manager.ts";
 import { SettingsManager } from "../src/core/settings-manager.ts";
-import type { StatusIndicator } from "../src/modes/interactive/components/status-indicator.ts";
-import type { TreeSelectorComponent } from "../src/modes/interactive/components/tree-selector.ts";
-import { showTreeSelector } from "../src/modes/interactive/interactive-mode/session-navigation.ts";
+import type { StatusIndicator } from "../src/modes/rust-tui/host/components/status-indicator.ts";
+import type { TreeSelectorComponent } from "../src/modes/rust-tui/host/components/tree-selector.ts";
+import { showTreeSelector } from "../src/modes/rust-tui/host/session-navigation.ts";
 import { initTheme } from "../src/theme/theme.ts";
 import { createFakeHost } from "./interactive-mode-host.ts";
 import { assistantMsg, userMsg } from "./utilities.ts";
-import { createUiStore } from "../src/modes/interactive/state/store.ts";
+import { createUiStore } from "../src/modes/rust-tui/host/state/store.ts";
 
 const busyMessage = "Wait for the current compaction or tree navigation to finish before navigating the session tree.";
 

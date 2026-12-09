@@ -85,7 +85,7 @@ export function applicationModels(
 ): ApplicationModelOption[] | undefined {
 	const runtime = session.modelRuntime;
 	if (!runtime) return undefined;
-	// The row marks the Node picker draws (`model-selector/rows.ts`): the startup default, a catalog addition, a
+	// The row marks of the model picker: the startup default, a catalog addition, a
 	// deprecated model.
 	const badges = (model: { provider: string; id: string }): ApplicationModelBadge[] => [
 		...(startup?.id !== undefined && startup.provider === model.provider && startup.id === model.id

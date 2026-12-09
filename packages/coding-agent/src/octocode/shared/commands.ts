@@ -40,9 +40,6 @@ export function cancelledText(verb: string): string {
 	return `${CANCELLED}${verb}.`;
 }
 
-/** Whether a notice is `cancelledText`'s line: the command stopped at the user's word and did nothing. */
-export const isCancelledText = (text: string): boolean => text.startsWith(CANCELLED);
-
 /** A native command registered once under its canonical name. */
 export interface Subcommand {
 	/** One sentence of at most 50 characters; usage goes in `argumentHint`. */

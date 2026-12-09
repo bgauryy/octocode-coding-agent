@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from "node:util";
 import type { HostRequest } from "@octocodeai/octocode-contracts/host-ports";
 import type { AgentEvent, AgentMessage, AgentToolResult } from "@octocodeai/octocode-agent-core";
 import type { RunState } from "./run-state.ts";
@@ -19,6 +18,77 @@ function canonical(run: RunState, message: AgentMessage): AgentMessage {
 	return message;
 }
 
+function isJsonOmitted(value: unknown): boolean {
+	return value === undefined || typeof value === "function" || typeof value === "symbol";
+}
+
+function unwrapJson(value: unknown): unknown {
+	let current = value;
+	if (
+		current !== null &&
+		typeof current === "object" &&
+		typeof (current as { toJSON?: unknown }).toJSON === "function"
+	) {
+		current = (current as { toJSON(): unknown }).toJSON();
+	}
+	if (typeof current === "number" && !Number.isFinite(current)) return null;
+	return current;
+}
+
+/**
+ * Deep equality matching `JSON.parse(JSON.stringify(a))` vs `JSON.parse(JSON.stringify(b))` in place without
+ * allocating JSON strings or cloned objects.
+ */
+export function equalAsJson(a: unknown, b: unknown): boolean {
+	if (a === b) return true;
+	const av = unwrapJson(a);
+	const bv = unwrapJson(b);
+	if (av === bv) return true;
+	if (av === null || bv === null || typeof av !== "object" || typeof bv !== "object") return false;
+
+	const aIsArr = Array.isArray(av);
+	const bIsArr = Array.isArray(bv);
+	if (aIsArr !== bIsArr) return false;
+
+	if (aIsArr) {
+		const arrA = av as unknown[];
+		const arrB = bv as unknown[];
+		if (arrA.length !== arrB.length) return false;
+		for (let i = 0; i < arrA.length; i++) {
+			const ea = isJsonOmitted(arrA[i]) ? null : arrA[i];
+			const eb = isJsonOmitted(arrB[i]) ? null : arrB[i];
+			if (!equalAsJson(ea, eb)) return false;
+		}
+		return true;
+	}
+
+	const objA = av as Record<string, unknown>;
+	const objB = bv as Record<string, unknown>;
+	const keysA = Object.keys(objA);
+	const keysB = Object.keys(objB);
+
+	let countA = 0;
+	for (let i = 0; i < keysA.length; i++) {
+		if (!isJsonOmitted(objA[keysA[i]])) countA++;
+	}
+	let countB = 0;
+	for (let i = 0; i < keysB.length; i++) {
+		if (!isJsonOmitted(objB[keysB[i]])) countB++;
+	}
+	if (countA !== countB) return false;
+
+	for (let i = 0; i < keysA.length; i++) {
+		const key = keysA[i];
+		const valA = objA[key];
+		if (isJsonOmitted(valA)) continue;
+		if (!Object.prototype.hasOwnProperty.call(objB, key)) return false;
+		const valB = objB[key];
+		if (isJsonOmitted(valB)) return false;
+		if (!equalAsJson(valA, valB)) return false;
+	}
+	return true;
+}
+
 /**
  * Index of the host's own announced message the runtime's event is about, by identity or content. The runtime's copy
  * went through JSON, which drops a field the host holds as `undefined`: the host's message is compared as JSON too.
@@ -27,9 +97,7 @@ function announcedIndex(run: RunState, message: AgentMessage): number {
 	return run.announced.findIndex(
 		(held) =>
 			held === message ||
-			(held.role === message.role &&
-				held.timestamp === message.timestamp &&
-				isDeepStrictEqual(JSON.parse(JSON.stringify(held)), message)),
+			(held.role === message.role && held.timestamp === message.timestamp && equalAsJson(held, message)),
 	);
 }
 
@@ -105,34 +173,50 @@ function mirror(run: RunState, event: AgentEvent): AgentEvent {
 
 /**
  * `event`: an agent event the runtime sequences; delivered to the agent's listeners after the host mirrors it. An
- * event sent without `ack` (a streaming delta after a cancel) is answered at once: the runtime does not wait for the
- * listeners, and a listener's failure then fails the run when it ends, as it fails the loop.
+ * event sent without `ack` (a streaming delta) is answered at once and joins the run's serial queue: the listeners
+ * hear it in order, before any later event, and a listener's failure fails the run when it ends, as it fails the loop.
+ * The runtime bounds the queue: every so many unacked events it sends one with `ack`, which waits here for the queue to
+ * drain. An acked event waits for the queue too, so nothing overtakes a delta.
  */
 export async function deliverRuntimeEvent(run: RunState, request: HostRequest<"event">): Promise<void> {
-	if (request.ack) {
-		try {
-			return await deliver(run, request);
-		} catch (error) {
-			// Preserve the host's error, including a listener that rejects the runtime's failure report. The wire
-			// carries only its message, and a cancelled stream may settle before its reply is read.
-			run.listenerFailure = { error };
-			throw error;
-		}
+	if (!request.ack) {
+		run.enqueueEvent(() =>
+			deliver(run, request).catch((error: unknown) => {
+				run.listenerFailure ??= { error };
+			}),
+		);
+		return;
 	}
-	void deliver(run, request).catch((error: unknown) => {
-		run.listenerFailure ??= { error };
-	});
+	await run.drainEvents();
+	try {
+		return await deliver(run, request);
+	} catch (error) {
+		// Preserve the host's error, including a listener that rejects the runtime's failure report. The wire
+		// carries only its message, and a cancelled stream may settle before its reply is read.
+		run.listenerFailure = { error };
+		throw error;
+	}
 }
 
 /**
  * A `message_update` the runtime sent without `message`: the streaming message is its delta's `partial`. A delta the
  * host forwarded without one (`modelStreamChunk`) takes the message the host kept for it, in order.
  */
-function withStreamingMessage(run: RunState, event: AgentEvent): AgentEvent {
-	if (event.type !== "message_update" || (event as { message?: AgentMessage | null }).message != null) return event;
+function withStreamingMessage(run: RunState, incoming: AgentEvent): AgentEvent {
+	if (incoming.type !== "message_update") return incoming;
+	// The deltas the runtime's lane took since its last update: their entries are dropped, nothing hears them as events.
+	const { laneSkipped, ...rest } = incoming as AgentEvent & { laneSkipped?: number };
+	const event = rest as AgentEvent & { type: "message_update" };
+	for (let skipped = laneSkipped ?? 0; skipped > 0; skipped--) {
+		if (!run.streamingDeltas[run.streamingRead])
+			throw new Error("The runtime's lane took a delta the host did not stream");
+		run.streamingDeltas[run.streamingRead++] = undefined;
+	}
+	if ((event as { message?: AgentMessage | null }).message != null) return event;
 	const update = event.assistantMessageEvent as { type: string; contentIndex?: number; partial?: AgentMessage };
 	if (update.partial) return { ...event, message: { ...update.partial } };
-	const kept = run.streamingDeltas.shift();
+	const kept = run.streamingDeltas[run.streamingRead];
+	run.streamingDeltas[run.streamingRead++] = undefined;
 	if (
 		!kept ||
 		kept.event.type !== update.type ||
@@ -146,9 +230,40 @@ function withStreamingMessage(run: RunState, event: AgentEvent): AgentEvent {
 	};
 }
 
+/**
+ * An event the runtime sent without what the host already holds: a tool result's `message_end` and a finished
+ * host-made tool's `tool_execution_end` name the call, a `turn_end` names its results. The host's own objects fill them.
+ */
+function withHostObjects(run: RunState, event: AgentEvent): AgentEvent {
+	const slim = event as { toolCallId?: string; toolCallIds?: string[]; message?: unknown; result?: unknown };
+	switch (event.type) {
+		case "message_end": {
+			if (slim.message != null || slim.toolCallId === undefined) return event;
+			const message = run.startedResults.get(slim.toolCallId);
+			if (!message) throw new Error(`The runtime ended a result for ${slim.toolCallId} it never started`);
+			return { ...event, message };
+		}
+		case "tool_execution_end": {
+			if (slim.result !== undefined) return event;
+			const outcome = run.outcomes.get(event.toolCallId);
+			if (!outcome) throw new Error(`The runtime ended ${event.toolCallId} without a result the host made`);
+			return { ...event, result: outcome.result };
+		}
+		case "turn_end": {
+			if (slim.message != null || !slim.toolCallIds) return event;
+			const toolResults = slim.toolCallIds.map((id) => run.results.get(id));
+			if (!run.lastAssistant || toolResults.some((result) => !result))
+				throw new Error("The runtime ended a turn the host did not record");
+			return { ...event, message: run.lastAssistant, toolResults } as AgentEvent;
+		}
+		default:
+			return event;
+	}
+}
+
 async function deliver(run: RunState, request: HostRequest<"event">): Promise<void> {
 	const raw = request.event as AgentEvent | { type: "tool_call_discarded"; toolCallId: string };
-	const event = raw.type === "tool_call_discarded" ? raw : withStreamingMessage(run, raw);
+	const event = raw.type === "tool_call_discarded" ? raw : withHostObjects(run, withStreamingMessage(run, raw));
 	if (event.type === "tool_call_discarded") {
 		// A call that started early and was dropped before the batch took it: its policy hears of it.
 		run.reportDiscarded(event.toolCallId);

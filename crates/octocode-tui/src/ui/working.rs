@@ -270,10 +270,17 @@ fn raw_model(ctx: &Ctx<'_>) -> Option<Model> {
         }) => format!(" · in {}", format_duration(ms_duration(due - ctx.wall_ms))),
         _ => String::new(),
     };
-    let clock = session
-        .job_started_at
-        .map(|started| format!(" ({})", format_duration(ms_duration(ctx.wall_ms - started))))
-        .unwrap_or_default();
+    let clock = if let Some(started) = session.wait_started_at {
+        format!(
+            " ({})",
+            format_duration(ctx.now.saturating_duration_since(started))
+        )
+    } else {
+        session
+            .job_started_at
+            .map(|started| format!(" ({})", format_duration(ms_duration(ctx.wall_ms - started))))
+            .unwrap_or_default()
+    };
     Some(Model {
         kind: Kind::Phase,
         detail: format!("{words}{left}{clock}"),
@@ -692,7 +699,10 @@ impl Component for WorkingRow {
         }
         if model.kind == Kind::Phase {
             let session = &ctx.store.session;
-            if let Some(started) = session
+            if let Some(started) = session.wait_started_at {
+                let elapsed_ms = ctx.now.saturating_duration_since(started).as_secs_f64() * 1000.0;
+                want(rising_wait(elapsed_ms));
+            } else if let Some(started) = session
                 .job_started_at
                 .filter(|started| *started <= ctx.wall_ms)
             {
@@ -1341,5 +1351,34 @@ mod tests {
         assert_eq!(dim.spans[1].style, theme.style(Token::Dim));
         let open = turn_line(&ctx, text, true, 80);
         assert_eq!(open.spans[1].style, theme.style(Token::Warning));
+    }
+
+    #[test]
+    fn live_wait_started_at_overrides_stale_job_started_at_for_phase_clock() {
+        let mut store = Store::new();
+        let started = store.now;
+        store.session.phase = Some(Phase::Waiting(PhaseWaiting {
+            agents: 1,
+            queued: 0,
+            bash: 0,
+            external: 0,
+            names: None,
+            words: Some("Waiting on 1 agent".to_string()),
+        }));
+        // 14h32m stale job_started_at on the wire, but live wait started at `started`.
+        let now_ms = 1_700_000_000_000.0;
+        store.session.job_started_at =
+            Some(now_ms - 14.0 * 3600.0 * 1_000.0 - 32.0 * 60.0 * 1_000.0);
+        store.session.wait_started_at = Some(started);
+        let (rows_0, _) = draw(&store, started, 80, now_ms, true);
+        assert_eq!(rows_0[1], "⏺ Waiting on 1 agent (0s)");
+        let (rows_5, _) = draw(
+            &store,
+            started + Duration::from_secs(5),
+            80,
+            now_ms + 5_000.0,
+            true,
+        );
+        assert_eq!(rows_5[1], "⏺ Waiting on 1 agent (5s)");
     }
 }

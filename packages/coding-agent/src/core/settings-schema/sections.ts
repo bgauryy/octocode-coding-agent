@@ -204,7 +204,7 @@ export const TerminalSettingsSchema = Type.Object({
 	rustTuiExtras: Type.Optional(
 		Type.Boolean({
 			description:
-				"Rust terminal UI: right-click menus, middle click, the horizontal wheel and sixel images (with OCTOCODE_IMAGE_PROTOCOL=sixel). The Node terminal UI has none of them.",
+				"Rust terminal UI: right-click menus, middle click, the horizontal wheel and sixel images (with OCTOCODE_IMAGE_PROTOCOL=sixel).",
 			default: SETTINGS_DEFAULTS.terminal.rustTuiExtras,
 		}),
 	),

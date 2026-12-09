@@ -15,6 +15,7 @@ import type { QaReviewer } from "./qa-gate.ts";
 import { countsText } from "./format.ts";
 import { sessionProgressText } from "./progress.ts";
 import { refreshItemTitles } from "./title-lookup.ts";
+import { setItemTitles } from "../render/item-titles.ts";
 import { registerBacklogPlanTool } from "../native/tools/backlog-plan/tool.ts";
 import { registerBacklogTool } from "../native/tools/backlog/tool.ts";
 import { sharedWorkspaceWeb } from "./shared-web.ts";
@@ -181,6 +182,7 @@ export function registerBacklog(api: FeatureSetup, options: RegisterBacklogOptio
 		board = undefined;
 		// A reload continues this session; any other end returns its claims (a subagent holds none).
 		if (options.isSubagent || event.reason === "reload") return;
+		setItemTitles(new Map());
 		try {
 			const { store, actor } = openBacklog(ctx, backlogOptions);
 			releaseOwn(store, actor);

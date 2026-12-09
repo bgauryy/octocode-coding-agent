@@ -35,16 +35,16 @@ flowchart LR
 
 The screen in the report shows, in order: banner (2 rows), the beta notice, a backlog line, the resource table (6 to 8 rows), a legend, two duplicate-skill lines and five notices, each after a blank line. Producers:
 
-| Block                | Owner                                                                                          | Problem                                                                                     |
-| -------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| Beta notice          | `octocode/ui/banner.ts` (`noticeLine`)                                                         | `BETA version ; please assign issues here`: stray `;`, wrong verb                           |
-| Resource table       | `modes/interactive/interactive-mode/loaded-resources.ts`, `loaded-row.ts`, `discovery-rows.ts` | Duplicates mark the Skills row as needing action though nothing needs action                |
-| Legend               | `theme/page-kit.ts` `legend`                                                                   | Explains marks on every start                                                               |
-| Duplicate skills     | `core/discovery/context-view.ts` and `discovery-rows.ts` `startupWarnings`                     | The same fact three times (row, "58 duplicate", "1 duplicate")                              |
-| Notices              | `modes/interactive/interactive-mode/display.ts`                                                | Label `⚠ ▲` (state glyph plus tone mark); a blank line before every notice                  |
-| MCP failure          | `packages/mcp/src/report.ts`                                                                   | Repeats the MCP row's failure in 3 to 4 rows, after the first frame                         |
-| Ignored settings key | `core/settings-manager/ignored-keys.ts`                                                        | Flagged `web.workspaces`, a key the web page writes itself (fixed: the schema now lists it) |
-| Security, crash      | `octocode/guard/registry.ts`, `interactive-mode/startup.ts`                                    | The only actionable notices sit below routine ones                                          |
+| Block                | Owner                                                                | Problem                                                                                     |
+| -------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Beta notice          | `octocode/ui/banner.ts` (`noticeLine`)                               | `BETA version ; please assign issues here`: stray `;`, wrong verb                           |
+| Resource table       | `modes/rust-tui/startup-inputs.ts`, `core/discovery/context-view.ts` | Duplicates mark the Skills row as needing action though nothing needs action                |
+| Legend               | `theme/page-kit.ts` `legend`                                         | Explains marks on every start                                                               |
+| Duplicate skills     | `core/discovery/context-view.ts` `startupWarnings`                   | The same fact three times (row, "58 duplicate", "1 duplicate")                              |
+| Notices              | `modes/rust-tui/host/display.ts`                                     | Label `⚠ ▲` (state glyph plus tone mark); a blank line before every notice                  |
+| MCP failure          | `packages/mcp/src/report.ts`                                         | Repeats the MCP row's failure in 3 to 4 rows, after the first frame                         |
+| Ignored settings key | `core/settings-manager/ignored-keys.ts`                              | Flagged `web.workspaces`, a key the web page writes itself (fixed: the schema now lists it) |
+| Security, crash      | `octocode/guard/registry.ts`, `interactive-mode/startup.ts`          | The only actionable notices sit below routine ones                                          |
 
 ### States and motion disagree across surfaces
 
@@ -69,7 +69,7 @@ Each source prints its warning once. Only warning- and error-level notices reach
 
 ### Opening has three policies
 
-`resolveReferenceOpener` (`modes/interactive/reference-launcher.ts`) opens files in the IDE; `planOpen` (`octocode/browser/host-opener.ts`) handles SSH only for item links; `web.window` (`octocode/browser/app-window.ts`) decides `/web`. HTTP links in `reference-opener.ts`, fullscreen clicks in `tui-renderer.ts`, login dialogs and MCP sign-in call the system opener directly.
+`resolveReferenceOpener` (`modes/reference-launcher.ts`) opens files in the IDE; `planOpen` (`octocode/browser/host-opener.ts`) handles SSH only for item links; `web.window` (`octocode/browser/app-window.ts`) decides `/web`. HTTP links in `reference-opener.ts`, fullscreen clicks in `tui-renderer.ts`, login dialogs and MCP sign-in call the system opener directly.
 
 ## Design
 

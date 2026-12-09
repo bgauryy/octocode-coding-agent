@@ -24,13 +24,21 @@ export const NATIVE_PINNABLE_TOOLS = ["archive", "models", "backlogPlan", "confi
  * Native tools deferred only under `mcpExposure: "usage"` or by a `nativeToolExposure` setting, never by `recent`. With
  * `NATIVE_PINNABLE_TOOLS` they are the one list of tools the coding agent can defer.
  */
-export const NATIVE_USAGE_ONLY_TOOLS = ["memory", "notify", "codemode"] as const;
+export const NATIVE_USAGE_ONLY_TOOLS = [
+	"memory",
+	"notify",
+	"codemode",
+	"askUser",
+	"compact",
+	"coordinate",
+	"skill",
+	"web",
+] as const;
 
 /**
  * Native tools a session leaves undeclared until first use (`onDemand`) when it would otherwise declare them deferred,
  * on a transport that adds declarations after the cached prefix. A `nativeToolExposure` pin opts a tool out. Shows as
- * `deferred` on the Tools panel. `web` is core, never deferred or pinned: a model asked for live content without naming
- * a tool fetches it through the shell instead of calling an undeclared or thin `web`.
+ * `deferred` on the Tools panel.
  */
 export const NATIVE_ON_DEMAND_TOOLS = ["archive", "models", "configuration"] as const;
 
@@ -47,25 +55,26 @@ export type ToolTier = (typeof TOOL_TIERS)[number];
 /** The tier of every native tool; MCP tools are `common` unless the user's server configuration says otherwise. */
 export const NATIVE_TOOL_TIERS: Readonly<Record<string, ToolTier>> = {
 	agent: "core",
-	askUser: "core",
 	backlog: "core",
 	bash: "core",
-	compact: "core",
-	coordinate: "core",
 	edit: "core",
 	file: "core",
-	mcp: "core",
 	sendMessage: "core",
-	skill: "core",
-	web: "core",
+	// The host's client that loads deferred tools: it cannot be deferred itself.
+	mcp: "core",
 	archive: "common",
+	askUser: "common",
 	backlogPlan: "common",
 	codemode: "common",
+	compact: "common",
 	configuration: "common",
+	coordinate: "common",
 	memory: "common",
 	models: "common",
 	notify: "common",
 	render: "common",
+	skill: "common",
+	web: "common",
 };
 
 /**

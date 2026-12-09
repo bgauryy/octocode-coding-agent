@@ -20,7 +20,7 @@ import { createHistoryTool, pattern } from "./history.ts";
 import { RECORD_DOC_SOURCES } from "./record-docs.ts";
 import { registerDocSources } from "../../../history/vectors/doc.ts";
 import { announceFallback, resetAnnouncement } from "../../../history/vectors/notice.ts";
-import { noteWorkspace, requestEmbedding } from "../../../history/vectors/schedule.ts";
+import { forgetWorkspace, noteWorkspace, requestEmbedding } from "../../../history/vectors/schedule.ts";
 import { useNoticeSink } from "../../../history/vectors/status.ts";
 import { useVectorSettings } from "../../../history/vectors/settings.ts";
 import { scheduleArchiveIndexSync } from "../../../history/index/startup.ts";
@@ -89,7 +89,7 @@ const DIAGNOSTIC_SOURCES = ["events", "profile", "terminal"] as const;
  */
 export function registerArchiveTool(api: FeatureSetup, options: { isSubagent?: boolean } = {}): void {
 	const subagent = options.isSubagent === true;
-	useVectorSettings(() => api.settings.get());
+	if (!subagent) useVectorSettings(() => api.settings.get());
 	// One background index sync per main session; subagents of the same workspace share that index.
 	registerDocSources(RECORD_DOC_SOURCES);
 	if (!subagent) {
@@ -98,6 +98,9 @@ export function registerArchiveTool(api: FeatureSetup, options: { isSubagent?: b
 			useNoticeSink(ctx.ui);
 			noteWorkspace(ctx.cwd);
 			scheduleArchiveIndexSync(ctx.cwd);
+		});
+		api.bus.on("session_shutdown", (_event, ctx) => {
+			forgetWorkspace(ctx.cwd);
 		});
 		// A finished turn has stored transcript entries: embed them soon, at most every couple of minutes.
 		api.bus.on("turn_end", (_event, ctx) => {

@@ -33,6 +33,7 @@ export async function ask(ctx: AskContext, questions: Question[], opts: AskOptio
 	if (opts.signal?.aborted) return cancelledAll(questions, "aborted");
 	if (!ctx.hasUI) return cancelledAll(questions, "unavailable");
 	const host = ctx.ui.ask;
+	// Node-only: the tabbed dialog is a Node component; the Rust client draws `ui.ask` itself.
 	const drawn =
 		ctx.mode === "tui" && questions.every((q) => q.type === "text" || q.type === "choice" || q.type === "multi");
 	// The terminal dialog counts down itself (a key press stops it); every other host is dismissed when the time is up.

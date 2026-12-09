@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentSession, AgentSessionEvent } from "../src/core/agent-session.ts";
 import { getApplicationPort } from "../src/core/application/registry.ts";
-import type { ApplicationService } from "../src/core/application/service.ts";
+import type { ApplicationHandle } from "../src/core/application/handle.ts";
 
-const services: ApplicationService[] = [];
+const services: ApplicationHandle[] = [];
 afterEach(() => {
 	for (const service of services.splice(0)) service.dispose();
 });
@@ -60,7 +60,7 @@ describe("application state notifications", () => {
 		// The view reads the event's whole state when it is told.
 		let seen: string | undefined;
 		const stopReading = port.stateSource.subscribe(() => {
-			seen = [...port.stateSource.getState().messages.values()].at(-1)?.text;
+			seen = port.getSnapshot().messages.at(-1)?.text;
 		});
 		emit({
 			type: "message_update",

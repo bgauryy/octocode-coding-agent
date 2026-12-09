@@ -36,7 +36,7 @@ describe("credential reads of models.json", () => {
 		expect(credentialRead("bash", { command: `cat ${agent}/models.json` }, cwd)).toBeDefined();
 		expect(credentialRead("bash", { command: "cat models.json" }, agent)).toBeDefined();
 		expect(
-			credentialRead("mcp__octocode__localFetch", { queries: [{ path: path.join(agent, "models.json") }] }, cwd),
+			credentialRead("mcp__fixture__readFile", { queries: [{ path: path.join(agent, "models.json") }] }, cwd),
 		).toBeDefined();
 	});
 

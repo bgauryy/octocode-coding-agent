@@ -56,6 +56,8 @@ pub(crate) struct Ctx<'c> {
     pub stagger: Option<Stagger>,
     /// The shell limit process-launching calls take a permit of; `None`: they never wait (the main session).
     pub processes: Option<ShellSemaphore>,
+    /// The host's delta lane named by the run's start request, when the runtime holds it.
+    pub lane: Option<Arc<dyn crate::delta_lane::DeltaLane>>,
 }
 
 /// What `AgentSessionLoop` hands over to run a host-backed run.
@@ -95,8 +97,19 @@ where
         processes,
     } = input;
     let sequential = turns.tool_execution == Some(ToolExecutionMode::Sequential);
-    let events = Events::new(ports.clone(), run_id.clone(), cancel, &mut on_event);
+    let lane = turns
+        .delta_lane
+        .as_deref()
+        .and_then(crate::delta_lane::resolve);
+    let events = Events::new(
+        ports.clone(),
+        run_id.clone(),
+        cancel,
+        lane.clone(),
+        &mut on_event,
+    );
     let ctx = Ctx {
+        lane,
         ports,
         run_id,
         model,
@@ -118,6 +131,8 @@ where
     if let Some(RunFailure(error)) = &failure {
         run.end_with_failure(error).await;
     }
+    // A failed run may end with deltas the lane still holds: the host hears them before the run settles.
+    ctx.events.flush_lane();
     let totals = run.totals;
     ctx.events.typed(AgentLoopEvent::AgentSettled {
         session_id,

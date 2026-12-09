@@ -90,7 +90,11 @@ export interface Row {
 	cost: string;
 	tokens: string;
 	cached: string;
+	/** True for a live agent that is idle: its stats read `idle` instead of a clock. */
+	idle: boolean;
+	/** The goal; this session's row shows its current activity here instead, inline after its name. */
 	goal: string;
+	/** What a working subagent does now (its action row); empty for this session and peers. */
 	activity: string;
 	/** `✉ N`: messages waiting for this agent's answer; drawn at the end of the goal cell and never cut. */
 	pending: string;
@@ -105,6 +109,7 @@ export function row(entry: PanelEntry, kind: RowKind, now: number, theme: Theme,
 	const working = state.state === "running";
 	const where = worktreeBadge(entry);
 	const { role, effort } = roleParts(member);
+	const activity = working ? safe(activityText(member.activity, [member.cwd, member.checkout])) : "";
 	return {
 		entry,
 		kind,
@@ -119,8 +124,9 @@ export function row(entry: PanelEntry, kind: RowKind, now: number, theme: Theme,
 		cost: kind === "root" ? "" : formatCost(member),
 		tokens: tokensText(member),
 		cached: cachedShare(member),
-		goal: safe(member.goal),
-		activity: working ? safe(activityText(member.activity, [member.cwd, member.checkout])) : "",
+		idle: state.label === "idle",
+		goal: kind === "root" && activity ? activity : safe(member.goal),
+		activity: kind === "root" ? "" : activity,
 		pending: member.pending ? `${GLYPH.message} ${member.pending}` : "",
 		detail: {
 			model: modelLabel(member.model),

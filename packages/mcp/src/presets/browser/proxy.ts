@@ -266,7 +266,7 @@ function reusedBrowser(result: CallToolResult): boolean {
 let shared: BrowserGuard | undefined;
 
 /** The session's guard: one proxy for the browser server, shared by the tool and the preset's `dispose`. */
-export const browserGuard = (): BrowserGuard => (shared ??= createBrowserGuard());
+const browserGuard = (): BrowserGuard => (shared ??= createBrowserGuard());
 
 /**
  * The one helper the browser tool calls: `const call = await guardBrowserCall(tool.name, params, ctx.cwd)`, send

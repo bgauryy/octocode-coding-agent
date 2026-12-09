@@ -2,10 +2,10 @@ import { setKeybindings } from "@octocodeai/octocode-tui";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { KeybindingsManager } from "../src/core/keybindings.ts";
 import type { SessionEntry, SessionInfo } from "../src/core/session-manager.ts";
-import { SessionSelectorComponent } from "../src/modes/interactive/components/session-selector.ts";
-import { groupNodes } from "../src/modes/interactive/components/session-selector/groups.ts";
-import type { FlatSessionNode } from "../src/modes/interactive/components/session-selector/session-tree.ts";
-import { TreeSelectorComponent } from "../src/modes/interactive/components/tree-selector.ts";
+import { SessionSelectorComponent } from "../src/modes/rust-tui/host/components/session-selector.ts";
+import { groupNodes } from "../src/modes/rust-tui/host/components/session-selector/groups.ts";
+import type { FlatSessionNode } from "../src/modes/rust-tui/host/components/session-selector/session-tree.ts";
+import { TreeSelectorComponent } from "../src/modes/rust-tui/host/components/tree-selector.ts";
 import { initTheme } from "../src/theme/theme.ts";
 
 // The same hostile string as selector-untrusted-text.test.ts: OSC 52, ESC and C1 CSI screen clears, a title, bidi.

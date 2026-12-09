@@ -169,7 +169,7 @@ async function waitFor(pattern, ms = 20_000) {
 const quote = (value) => `'${String(value).replaceAll("'", "'\\''")}'`;
 function startSession(project, extraEnv = {}) {
 	spawnSync("tmux", ["-L", socket, "kill-server"]);
-	const vars = { HOME: home, OCTOCODE_OFFLINE: "1", OCTOCODE_TUI: "rust", OCTOCODE_RUST_TUI_BIN: binary, ...extraEnv };
+	const vars = { HOME: home, OCTOCODE_OFFLINE: "1", OCTOCODE_RUST_TUI_BIN: binary, ...extraEnv };
 	const command = `env ${Object.entries(vars)
 		.map(([key, value]) => `${key}=${quote(value)}`)
 		.join(
@@ -208,7 +208,6 @@ function paneProcess(part) {
 	return matches[0]?.pid;
 }
 const clientPid = () => paneProcess(`${binary} --ipc-fd`);
-const hostPid = () => paneProcess(cli.at(-1));
 // `ps -o time=`: `M:SS.ss` on macOS, `[DD-]HH:MM:SS` on Linux.
 const cpuSeconds = (pid) =>
 	spawnSync("ps", ["-o", "time=", "-p", pid], { encoding: "utf8" })
@@ -368,7 +367,7 @@ await scenario("Ctrl+C twice exits with the resume hint and a sane terminal", as
 });
 
 startSession(newProject("crash"));
-await scenario("a killed client hands the session to the Node UI", async () => {
+await scenario("a killed client ends the session with an error", async () => {
 	if (!(await waitFor(idleFooter, 40_000))) return "no start";
 	type("hi there");
 	keys("Enter");
@@ -376,23 +375,18 @@ await scenario("a killed client hands the session to the Node UI", async () => {
 	const pid = clientPid();
 	if (!pid) return "no client process";
 	process.kill(Number(pid), "SIGKILL");
-	if (!(await waitFor(/Resumed /, 30_000))) {
-		// Where the host waits: its stack (macOS `sample`) beside the screens.
-		const host = hostPid();
-		if (host && process.platform === "darwin")
-			spawnSync("sample", [host, "2", "-file", join(out, "host-stack.txt")], { stdio: "ignore" });
-		return `the Node UI did not resume the session (client ${pid} ${clientPid() === pid ? "still runs" : "is gone"})`;
-	}
-	type("hello node");
-	keys("Enter");
-	return waitFor(/hello node[\s\S]*END-HI/);
+	if (!(await waitFor(/EXIT=\d+/, 30_000))) return "the host did not exit after the client died";
+	const text = screen();
+	return /EXIT=[1-9]/.test(text) && /Rust terminal UI exited/.test(text)
+		? true
+		: "the exit was not reported as an error";
 });
 
 startSession(newProject("missing"), { OCTOCODE_RUST_TUI_BIN: join(work, "missing-client") });
-await scenario("a missing client starts the Node UI with a warning", async () => {
-	if (!(await waitFor(idleFooter, 40_000))) return "no start";
-	// The startup summary counts the warning that names the missing client.
-	return (await waitFor(/\d+ warnings? · \/warnings/, 20_000)) && !clientPid();
+await scenario("a missing client exits with an error that names the build step", async () => {
+	if (!(await waitFor(/EXIT=\d+/, 40_000))) return "did not exit";
+	const text = screen();
+	return /EXIT=1/.test(text) && /yarn build:rust/.test(text) && !clientPid() ? true : "no build hint or a client ran";
 });
 
 // The last session's processes outlive the server for a moment: a host still closing its database would write into the

@@ -158,14 +158,20 @@ describe("the panel's activity rows", () => {
 					member(`kid-000${i}`, { parentId: "main-aaaaaa", goal: "fix it", activity: lineOf(i) }),
 				);
 				const team = [member("main-aaaaaa", { status: "idle" }), ...kids];
-				const collapsed = widgetLines(team, "main-aaaaaa", NOW, theme, width).map(stripAnsi).join("\n");
-				expect(collapsed).not.toContain("Running bash yarn");
+				// Contract: every live agent shows its command on its `⎿` row, collapsed or open. The panel takes at most
+				// 10 rows, so of 5 agents four keep their two rows and the last is counted in `+N more`.
+				const collapsedLines = widgetLines(team, "main-aaaaaa", NOW, theme, width).map(stripAnsi);
+				const collapsed = collapsedLines.join("\n");
+				const listed = Math.min(count, 4);
+				expect(collapsed.match(/Running bash yarn/g)?.length ?? 0).toBe(listed);
+				expect(collapsedLines.length).toBeLessThanOrEqual(10);
 				const rows = openWidgetLines(team, "main-aaaaaa", NOW, theme, width);
 				for (const row of rows) expect(visibleWidth(row)).toBeLessThanOrEqual(width);
 				const text = rows.map(stripAnsi).join("\n");
-				for (let i = 0; i < count; i++) expect(text).toContain(`kid-000${i}`);
-				// Expanding one child shows its command even when expanding all would exceed the row budget.
-				for (const kid of kids) {
+				for (let i = 0; i < listed; i++) expect(text).toContain(`kid-000${i}`);
+				if (count > listed) expect(text).toContain("+1 more");
+				// Opening one child keeps every shown command in place: the detail cells join the same row.
+				for (const kid of kids.slice(0, listed)) {
 					const expanded = widgetLines(
 						team,
 						"main-aaaaaa",
@@ -180,7 +186,7 @@ describe("the panel's activity rows", () => {
 						new Set([kid.id]),
 					);
 					const shown = expanded.map(stripAnsi).join("\n");
-					expect(shown.match(/Running bash yarn/g)?.length ?? 0).toBe(1);
+					expect(shown.match(/Running bash yarn/g)?.length ?? 0).toBe(listed);
 				}
 			});
 		}
@@ -314,11 +320,13 @@ describe("a child's activity stays on the screen", () => {
 			handleMouse: (event: typeof click) => { handled?: boolean } | undefined;
 		};
 		const component = factory({ requestRender: () => undefined }, theme);
-		const text = () => component.render(100).map(stripAnsi).join("\n");
+		const text = () => component.render(140).map(stripAnsi).join("\n");
 		expect(text()).toContain("kid-0001");
 		expect(text()).toContain("1.2k tok");
-		expect(text()).not.toContain("Thinking:");
-		const childRow = component.render(100).findIndex((line) => line.includes("kid-0001"));
+		// Contract: the current thinking is the `⎿` row under the agent; a click adds the detail cells to that row.
+		expect(text()).toContain("⎿ Thinking: compare the footer rows");
+		expect(text()).not.toContain("claude-sonnet-5-5:medium");
+		const childRow = component.render(140).findIndex((line) => line.includes("kid-0001"));
 		expect(childRow).toBeGreaterThan(0);
 		const click = {
 			type: "click",
@@ -327,17 +335,18 @@ describe("a child's activity stays on the screen", () => {
 			y: childRow,
 			screenX: 1,
 			screenY: 1,
-			width: 100,
-			height: component.render(100).length,
+			width: 140,
+			height: component.render(140).length,
 			shift: false,
 			alt: false,
 			ctrl: false,
 		} as const;
 		expect(component.handleMouse(click)).toEqual({ handled: true });
 		expect(text()).toContain("claude-sonnet-5-5:medium");
-		expect(text()).toContain("↳ Thinking: compare the footer rows");
+		expect(text()).toContain("⎿ Thinking: compare the footer rows");
 		expect(component.handleMouse(click)).toEqual({ handled: true });
-		expect(text()).not.toContain("Thinking:");
+		expect(text()).not.toContain("claude-sonnet-5-5:medium");
+		expect(text()).toContain("⎿ Thinking: compare the footer rows");
 		view.stop(base);
 	});
 });

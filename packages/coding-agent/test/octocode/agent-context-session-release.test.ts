@@ -6,6 +6,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import type { Identity } from "../../src/octocode/subagents/process/env.ts";
 import { baseEnv, type Fixture, fixture, scriptedSession, withEnv } from "./agent-context/capture.ts";
 import { assign, runChild } from "./agent-context/child-run.ts";
+import { AuthStorage } from "../../src/core/auth-storage.ts";
 
 /**
  * Harness sessions end as the product ends them: each scripted session's model runtime stops watching the credential
@@ -34,10 +35,37 @@ function trackHandles(kinds: string[]) {
 	return { count, created: (kind: string) => created.get(kind) ?? 0, stop: () => hook.disable() };
 }
 
+/**
+ * Credential-file watches started and not yet stopped. The native watchers live on the directory-watch pool's own
+ * thread (one per directory, shared), so a watch is counted where it is subscribed.
+ */
+function trackCredentialWatches() {
+	const counter = { live: 0, created: 0 };
+	const watch = AuthStorage.prototype.watch;
+	const spy = vi.spyOn(AuthStorage.prototype, "watch").mockImplementation(function (
+		this: AuthStorage,
+		onChange,
+		intervalMs,
+	) {
+		const stop = watch.call(this, onChange, intervalMs);
+		counter.live++;
+		counter.created++;
+		let stopped = false;
+		return () => {
+			if (!stopped) counter.live--;
+			stopped = true;
+			stop();
+		};
+	});
+	return { counter, stop: () => spy.mockRestore() };
+}
+
 const fixtures: Fixture[] = [];
-const handles = trackHandles(["FSEVENTWRAP", "PROCESSWRAP"]);
+const handles = trackHandles(["PROCESSWRAP"]);
+const credentialWatches = trackCredentialWatches();
 afterAll(() => {
 	handles.stop();
+	credentialWatches.stop();
 	for (const fx of fixtures.splice(0))
 		fs.rmSync(fx.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
@@ -70,7 +98,7 @@ function childIdentity(fx: Fixture, i: number) {
 async function expectBackTo(baseline: { watchers: number; processes: number }): Promise<void> {
 	await vi.waitFor(
 		() => {
-			expect({ watchers: handles.count("FSEVENTWRAP"), processes: handles.count("PROCESSWRAP") }).toEqual(baseline);
+			expect({ watchers: credentialWatches.counter.live, processes: handles.count("PROCESSWRAP") }).toEqual(baseline);
 		},
 		{ timeout: 10_000, interval: 100 },
 	);
@@ -81,17 +109,17 @@ describe("harness sessions release what they start", () => {
 	it(`${SESSIONS} scripted sessions and ${CHILDREN} children leave no credential watcher and no process`, async () => {
 		const fx = fixture();
 		fixtures.push(fx);
-		const baseline = { watchers: handles.count("FSEVENTWRAP"), processes: handles.count("PROCESSWRAP") };
-		const watchersBefore = handles.created("FSEVENTWRAP");
+		const baseline = { watchers: credentialWatches.counter.live, processes: handles.count("PROCESSWRAP") };
+		const watchersBefore = credentialWatches.counter.created;
 		const processesBefore = handles.created("PROCESSWRAP");
 
 		for (let i = 1; i <= SESSIONS; i++) await oneSession(fx, i);
 		// Not vacuous: every session watched the credential file and started its MCP servers.
-		expect(handles.created("FSEVENTWRAP") - watchersBefore).toBeGreaterThanOrEqual(SESSIONS);
+		expect(credentialWatches.counter.created - watchersBefore).toBeGreaterThanOrEqual(SESSIONS);
 		expect(handles.created("PROCESSWRAP") - processesBefore).toBeGreaterThanOrEqual(SESSIONS);
 		await expectBackTo(baseline);
 
-		const childWatchersBefore = handles.created("FSEVENTWRAP");
+		const childWatchersBefore = credentialWatches.counter.created;
 		for (let i = 1; i <= CHILDREN; i++) {
 			const run = childIdentity(fx, i);
 			const result = await runChild(
@@ -102,7 +130,7 @@ describe("harness sessions release what they start", () => {
 			);
 			expect(result.final).toContain(`Probed ${i}.`);
 		}
-		expect(handles.created("FSEVENTWRAP") - childWatchersBefore).toBeGreaterThanOrEqual(CHILDREN);
+		expect(credentialWatches.counter.created - childWatchersBefore).toBeGreaterThanOrEqual(CHILDREN);
 		await expectBackTo(baseline);
 	}, 120_000);
 });

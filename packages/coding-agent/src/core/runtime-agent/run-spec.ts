@@ -6,7 +6,7 @@ export function buildRunSpec(
 	mode: RuntimeRunSpec["mode"],
 	inputKind: RuntimeRunSpec["inputKind"],
 	prompts: readonly AgentMessage[],
-	context: AgentContext,
+	_context: AgentContext,
 	config: AgentLoopConfig,
 	cwd: string = process.cwd(),
 ): RuntimeRunSpec {
@@ -16,14 +16,10 @@ export function buildRunSpec(
 		promptCount: prompts.length,
 		toolExecution: config.toolExecution ?? "parallel",
 		earlyStart: config.earlyStart !== undefined && config.toolExecution !== "sequential",
+		...(config.deltaLane ? { deltaLane: config.deltaLane.id } : {}),
 		model: { api: config.model.api, provider: config.model.provider, id: config.model.id },
 		thinkingLevel: config.reasoning ?? "off",
 		input: prompts,
-		tools: (context.tools ?? []).map((tool) => ({
-			name: tool.name,
-			description: tool.description,
-			parameters: tool.parameters,
-		})),
 		cwd,
 	};
 }

@@ -9,7 +9,7 @@ import { Subcommands } from "../../../src/octocode/shared/commands.ts";
 import { processStartTime } from "../../../src/octocode/shared/process.ts";
 import { fakeCtx, fakeHost } from "../fake-host.ts";
 import { tmp } from "../helpers.ts";
-import { createEnvScope } from "../../../src/octocode/subagents/run-host/scoped-env.ts";
+import { createEnvScope } from "../../../src/octocode/shared/scoped-env.ts";
 import { TEST_WORKER_TITLE } from "../../helpers/worker-title.ts";
 
 const startingTitle = process.title;

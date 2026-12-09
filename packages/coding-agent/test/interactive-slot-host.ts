@@ -11,7 +11,8 @@ import type { SessionUI } from "../src/core/features/types.ts";
 import { KeybindingsManager } from "../src/core/keybindings.ts";
 import { CustomEditor } from "../src/theme/custom-editor.ts";
 import { getEditorTheme } from "../src/theme/theme.ts";
-import { createUiStore } from "../src/modes/interactive/state/store.ts";
+import type { InteractiveModeHost } from "../src/modes/rust-tui/host/host.ts";
+import { createUiStore } from "../src/modes/rust-tui/host/state/store.ts";
 import { createFakeHost } from "./interactive-mode-host.ts";
 
 export const PENDING = Symbol("pending");
@@ -30,7 +31,7 @@ export function createSlotHost() {
 	const editorContainer = new Container();
 	editorContainer.addChild(editor);
 	ui.addChild(editorContainer);
-	const host = createFakeHost({
+	const host: InteractiveModeHost = createFakeHost({
 		ui,
 		editor,
 		defaultEditor: editor,

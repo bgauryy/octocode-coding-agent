@@ -19,7 +19,7 @@ function split(where: string): { path: string; search: string } {
 
 /**
  * What this page is bound to (the user-level daemon): a session from `?s=<id>` or `/w/<ws>/s/<id>/`, else a
- * workspace from `/w/<id>/` or the legacy `?r=<id>`; otherwise the host's own session.
+ * workspace from `/w/<id>/`; otherwise the host's own session.
  */
 export function pageScope(where = here()): PageScope {
 	const { path, search } = split(where);
@@ -32,8 +32,6 @@ export function pageScope(where = here()): PageScope {
 		if (pathSession !== undefined) return SCOPE_ID.test(pathSession) ? { kind: "session", id: pathSession } : undefined;
 		return SCOPE_ID.test(workspace) ? { kind: "repo", id: workspace } : undefined;
 	}
-	const repo = params.get("r");
-	if (repo && SCOPE_ID.test(repo)) return { kind: "repo", id: repo };
 	return undefined;
 }
 
@@ -46,17 +44,6 @@ export function scopedRoute(route: string, where = here()): string {
 /** The page path of a workspace: `/w/<id>/`. */
 export function workspacePath(id: string): string {
 	return `/w/${encodeURIComponent(id)}/`;
-}
-
-/** The address of an old `/?r=<id>#x` link as `/w/<id>/#x`, keeping other query parameters; undefined for any other address. */
-export function legacyScopeUrl(path: string, search: string, hash: string): string | undefined {
-	if (path !== "/") return undefined;
-	const params = new URLSearchParams(search);
-	const repo = params.get("r");
-	if (params.has("s") || !repo || !SCOPE_ID.test(repo)) return undefined;
-	params.delete("r");
-	const rest = params.toString();
-	return `${workspacePath(repo)}${rest ? `?${rest}` : ""}${hash}`;
 }
 
 /** Where a switch to workspace `id` goes: the same view, without filters or an open item, which name values of the old one. */

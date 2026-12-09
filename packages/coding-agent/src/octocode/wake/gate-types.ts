@@ -36,6 +36,10 @@ export interface Held {
 	labels: string[];
 	message: Message;
 	options: SendOptions;
+	/** The sources whose headers the message carries, to put them on a rewrite of its text. */
+	sources?: readonly Source[];
+	/** Stands for one more event of a multi-event send: it carries no message, the send's last entry does. */
+	companion?: true;
 	done: { resolve: () => void; reject: (error: unknown) => void };
 }
 

@@ -185,7 +185,7 @@ describe("done through the backlog tool", () => {
 		expect(t.store().get("B5")?.state).toBe("done");
 	});
 
-	it("refuses one entry without aborting the others, and a send-back names the item's new version", async () => {
+	it("completes every entry whatever a verdict says, and shows the open findings of the one that found changes", async () => {
 		const t = setup(async (request: QaRequest) =>
 			request.ref === "B2"
 				? { verdict: { verdict: "Changes required", summary: "no", findings: ["a.ts:1 bug"] }, model: "m", cost: 0 }
@@ -193,10 +193,10 @@ describe("done through the backlog tool", () => {
 		);
 		await t.open(3);
 		const text = await t.call({ op: "done", items: [1, 2, 3].map((n) => ({ id: `B${n}`, completion: DONE(n) })) });
-		expect(text).toContain("Done 2 of 3; 1 refused.");
-		const version = t.store().get("B2")!.version;
-		expect(text).toContain(`B2: refused - B2 was not completed`);
-		expect(text).toContain(`now at version ${version}`);
+		expect(text).toContain("Done 3 of 3.");
+		expect(text).toMatch(/QA Changes required[^]*a\.ts:1 bug[^]*findings open/);
+		expect(text).not.toContain("refused");
+		expect(t.store().get("B2")?.state).toBe("done");
 		expect(t.store().get("B3")?.state).toBe("done");
 	});
 

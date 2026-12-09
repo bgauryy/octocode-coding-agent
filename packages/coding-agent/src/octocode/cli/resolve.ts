@@ -5,15 +5,15 @@ import { installedPackageDir, readManifest } from "@octocodeai/octocode-common/p
 import { RESEARCH_CLI } from "./research-cli.ts";
 import { isBunBinary } from "../../config.ts";
 
-/** The research CLI, the `octocode-mcp` package `@octocodeai/octocode-agent` depends on: its entry script and package version. */
+/** The research CLI, the `@octocodeai/octocode-mcp` package `@octocodeai/octocode-agent` depends on: its entry script and package version. */
 export interface OctocodeCli {
 	bin: string;
 	version: string;
 }
 
 /**
- * The `octocode-mcp` dependency's bin: the `link:` build in a checkout, the npm version in a release. Undefined when the
- * package is not installed, its manifest is unreadable or not named `octocode-mcp`, names no bin, or the bin file is absent
+ * The `@octocodeai/octocode-mcp` dependency's bin: the `link:` build in a checkout, the npm version in a release. Undefined when the
+ * package is not installed, its manifest is unreadable or not named `@octocodeai/octocode-mcp`, names no bin, or the bin file is absent
  * (an unbuilt sibling checkout). The package is found by folder, whatever its `exports`, so resolution never throws.
  * `from`: the file or file URL resolution starts at; tests point it at a fixture.
  */

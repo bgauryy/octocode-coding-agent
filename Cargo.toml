@@ -5,6 +5,7 @@ members = [
 	"crates/octocode-core-policy",
 	"crates/octocode-core-tools",
 	"crates/octocode-core-session",
+	"crates/octocode-core-app",
 	"crates/octocode-core-loop",
 	"crates/octocode-core-napi",
 	"crates/octocode-tui",
@@ -72,7 +73,7 @@ redundant_closure_for_method_calls = "warn"
 semicolon_if_nothing_returned = "warn"
 
 [profile.release]
-lto = "thin"
+lto = "fat"
 codegen-units = 1
 strip = "symbols"
 

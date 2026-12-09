@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { processAlive } from "../../src/octocode/shared/process.ts";
 import { tmp } from "./helpers.ts";
 
@@ -10,14 +10,9 @@ const posix = process.platform !== "win32";
 const src = (rel: string): string => fileURLToPath(new URL(`../../src/${rel}`, import.meta.url));
 const mcp = (rel: string): string => fileURLToPath(new URL(`../../../mcp/src/${rel}`, import.meta.url));
 
-async function until(done: () => boolean, ms: number): Promise<boolean> {
-	const end = Date.now() + ms;
-	while (Date.now() < end) {
-		if (done()) return true;
-		await new Promise((resolve) => setTimeout(resolve, 100));
-	}
-	return done();
-}
+/** Resolves once `done()` holds; rejects with the failed expectation after `ms`. */
+const until = (done: () => boolean, ms: number): Promise<void> =>
+	vi.waitFor(() => expect(done()).toBe(true), { timeout: ms, interval: 100 });
 
 describe.skipIf(!posix)("MCP stdio servers die with a SIGKILLed host", () => {
 	it("no other session has to start a server first", async () => {
@@ -41,11 +36,11 @@ setInterval(() => {}, 1000);
 		});
 		let pid = 0;
 		try {
-			expect(await until(() => fs.existsSync(report), 20_000)).toBe(true);
+			await until(() => fs.existsSync(report), 20_000);
 			pid = Number(fs.readFileSync(report, "utf8"));
 			expect(processAlive(pid)).toBe(true);
 			child.kill("SIGKILL");
-			expect(await until(() => !processAlive(pid), 15_000)).toBe(true);
+			await until(() => !processAlive(pid), 15_000);
 		} finally {
 			child.kill("SIGKILL");
 			if (pid) {

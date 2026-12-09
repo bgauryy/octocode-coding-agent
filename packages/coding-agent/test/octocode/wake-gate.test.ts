@@ -270,13 +270,18 @@ describe("hold window", () => {
 		]);
 	});
 
-	it("delivers the wake at the next tool boundary while a run is in progress", async () => {
+	// Contract: an explicit follow-up stays queued across tool boundaries and goes out once the run settles.
+	it("delivers a follow-up wake once the run in progress settles, not at a tool boundary", async () => {
 		vi.useFakeTimers();
 		const s = await active({ runtime: { eventWindowSeconds: 2 } });
 		await s.fake.emit("agent_start", {}, s.ctx);
 		await s.gate.emit(reportOn(undefined, "a"), msg(1), { triggerTurn: true, deliverAs: "followUp" });
 		expect(s.fake.sent).toHaveLength(0);
 		await s.fake.emit("turn_end", { toolResults: [{}] }, s.ctx);
+		expect(s.fake.sent).toHaveLength(0);
+		await s.fake.emit("agent_settled", { aborted: false }, s.ctx);
+		await s.fake.emit("agent_settle_end", {}, s.ctx);
+		await vi.advanceTimersByTimeAsync(3_000);
 		expect(s.fake.sent).toHaveLength(1);
 	});
 

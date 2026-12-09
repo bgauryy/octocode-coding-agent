@@ -21,9 +21,6 @@ export const PEER_APPLICATION_ID = 1329678147;
 /** The `user_version` the package creates, and the package release that creates it (a contract test follows both). */
 export const PEER_SCHEMA_VERSION = 1;
 export const PEER_PACKAGE_VERSION = "0.1.0";
-/** Older databases with the same application_id and the same lease and session columns. */
-const PEER_LEGACY_SCHEMA_VERSIONS = [7, 8, 9];
-export const PEER_SCHEMA_VERSIONS: readonly number[] = [PEER_SCHEMA_VERSION, ...PEER_LEGACY_SCHEMA_VERSIONS];
 export const PEER_AUTOBIND_ENV = "OCTOCODE_PEER_AUTOBIND";
 const PEER_SESSION_TTL_MS = 300_000;
 const PEER_BIND_RENEW_MS = 60_000;
@@ -61,7 +58,7 @@ function openWritablePeerDb(file: string): DatabaseSync | undefined {
 		db.exec(`PRAGMA busy_timeout=${BUSY_MS}`);
 		const id = (db.prepare("PRAGMA application_id").get() as { application_id: number }).application_id;
 		const version = (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
-		if (id !== PEER_APPLICATION_ID || !PEER_SCHEMA_VERSIONS.includes(version)) {
+		if (id !== PEER_APPLICATION_ID || version !== PEER_SCHEMA_VERSION) {
 			closeDb(db);
 			return undefined;
 		}
@@ -235,11 +232,11 @@ class PeerDatabase {
 				this.retryAt = now + RETRY_MS;
 				return undefined;
 			}
-			if (id !== PEER_APPLICATION_ID || !PEER_SCHEMA_VERSIONS.includes(version)) {
+			if (id !== PEER_APPLICATION_ID || version !== PEER_SCHEMA_VERSION) {
 				db.close();
 				this.fail(
 					now,
-					`has application_id ${id} and schema version ${version}; this reads versions ${PEER_SCHEMA_VERSIONS.join(", ")} (octocode-agents-communication ${PEER_PACKAGE_VERSION} creates version ${PEER_SCHEMA_VERSION})`,
+					`has application_id ${id} and schema version ${version}; this reads version ${PEER_SCHEMA_VERSION} (octocode-agents-communication ${PEER_PACKAGE_VERSION} creates it)`,
 				);
 				return undefined;
 			}
@@ -330,9 +327,11 @@ export class PeerLeases {
 		return this.first((row) => keysOverlap(row.pathKey, row.kind, (key ??= absoluteKey(file)), kind));
 	}
 
-	/** The first live lease of another package session, whatever it covers, or undefined. */
-	any(): PeerLease | undefined {
-		return this.first(() => true);
+	/** The first live lease of another package session (within `root` when given), whatever it covers, or undefined. */
+	any(root?: string): PeerLease | undefined {
+		if (!root) return this.first(() => true);
+		let key: string | undefined;
+		return this.first((row) => keysOverlap(row.pathKey, row.kind, (key ??= absoluteKey(root)), "tree"));
 	}
 
 	private first(covers: (row: Row) => boolean): PeerLease | undefined {

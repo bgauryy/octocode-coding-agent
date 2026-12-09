@@ -10,7 +10,7 @@ import { createTestSession } from "./helpers/session.ts";
 import { SessionManager } from "../src/core/session-manager.ts";
 import { SettingsManager } from "../src/core/settings-manager.ts";
 import { exportSessionToJsonl } from "../src/core/session-export.ts";
-import { createShareTrailingEntries } from "../src/modes/interactive/session-share.ts";
+import { createShareTrailingEntries } from "../src/modes/rust-tui/host/session-share.ts";
 import { assistantMsg, userMsg } from "./utilities.ts";
 
 describe("JSONL share export", () => {

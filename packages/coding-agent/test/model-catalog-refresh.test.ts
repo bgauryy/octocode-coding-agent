@@ -1,6 +1,6 @@
 import type { ModelsRefreshOptions, ModelsRefreshResult } from "@octocodeai/octocode-ai";
 import { describe, expect, it, vi } from "vitest";
-import { refreshModelCatalogs } from "../src/modes/interactive/model-catalog-refresh.ts";
+import { refreshModelCatalogs } from "../src/core/model-catalog-refresh.ts";
 
 interface Deferred<T> {
 	promise: Promise<T>;

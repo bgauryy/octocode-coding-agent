@@ -4,7 +4,7 @@
 //! with `values` steps to the next value and wraps; the change is `settings.set{key, value}`, then the list is fetched
 //! again. The picker stays open; a click only selects (`clickConfirms: false`).
 //!
-//! Source: `modes/interactive/components/settings-selector.ts:49-235`, `settings-list-view.ts:29-168`.
+//!
 //! A number or string row without `values` opens a one-line input in place of its value (Enter saves through
 //! `settings.set`, Esc leaves the row as it was, a paste goes into it); an entry outside the row's bounds (`minimum`,
 //! `maximum`, `integer`, `maxLength`) stays open with the reason under the list. Rows are grouped under their
@@ -38,9 +38,21 @@ pub fn value_text(value: &Value) -> String {
     }
 }
 
+/// The value as a row shows it: a setting no file sets reads `(unset)`.
+fn display_value(value: &Value) -> String {
+    match value {
+        Value::Null => "(unset)".to_string(),
+        other => value_text(other),
+    }
+}
+
 /// What a typed entry means for `item`: the value to save, or why the setting's schema refuses it (its bounds come
 /// with the row: `minimum`, `maximum`, `integer`, `maxLength`; the host checks again when it saves).
 fn parse_input(item: &SettingItem, text: &str) -> Result<Value, String> {
+    // An empty entry clears the setting.
+    if text.trim().is_empty() && (item.kind == "number" || text.is_empty()) {
+        return Ok(Value::Null);
+    }
     if item.kind != "number" {
         // The schema counts UTF-16 code units (`maxLength`).
         if let Some(max) = item.max_length
@@ -217,7 +229,7 @@ impl PickSource for SettingsSource {
                     let pad = column.saturating_sub(str_width(&head));
                     let value = match self.editing.as_ref().filter(|edit| edit.id == index) {
                         Some(edit) => field(&edit.text),
-                        None => plain(&value_text(&item.value)),
+                        None => plain(&display_value(&item.value)),
                     };
                     let mut entry = Entry::new(
                         index,
@@ -474,6 +486,36 @@ mod tests {
             section: None,
             ..SettingItem::default()
         }
+    }
+
+    #[test]
+    fn an_unset_value_reads_unset_and_an_empty_entry_clears_it() {
+        let text = item(
+            "defaultModel",
+            "Default model",
+            "string",
+            Value::Null,
+            vec![],
+        );
+        assert_eq!(display_value(&text.value), "(unset)");
+        assert_eq!(value_text(&text.value), "");
+        assert_eq!(parse_input(&text, ""), Ok(Value::Null));
+        assert_eq!(parse_input(&text, "gpt"), Ok(json!("gpt")));
+        let number = item("n", "N", "number", Value::Null, vec![]);
+        assert_eq!(parse_input(&number, "  "), Ok(Value::Null));
+        assert_eq!(parse_input(&number, "3"), Ok(json!(3.0)));
+    }
+
+    #[test]
+    fn enter_on_an_unset_enum_picks_the_first_value() {
+        let row = item(
+            "defaultThinkingLevel",
+            "Thinking",
+            "enum",
+            Value::Null,
+            vec![json!("off"), json!("high")],
+        );
+        assert_eq!(next_value(&row), Some(json!("off")));
     }
 
     fn store() -> Store {

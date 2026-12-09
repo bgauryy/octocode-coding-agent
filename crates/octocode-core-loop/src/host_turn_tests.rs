@@ -21,12 +21,13 @@
 #![allow(clippy::field_reassign_with_default)]
 
 use crate::host_turn_sim::{
-    Act, Script, Sim, assistant_message, chunk, event_payloads, later, model_reply, tool_ok,
-    tool_use, user,
+    Act, Handler, Script, Sim, assistant_message, chunk, event_payloads, later, model_reply,
+    recorded_messages, tool_ok, tool_use, user,
 };
 use octocode_core_contracts::host::{HostPort, HostTurns, InputKind};
 use octocode_core_contracts::messages::QueueDrainMode;
 use serde_json::{Value, json};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 fn begin_payloads(sim: &Sim) -> Vec<Value> {
@@ -116,17 +117,20 @@ async fn a_plain_run_announces_every_message_in_order_and_ends_with_all_new_mess
             "ev:agent_end",
         ]
     );
-    let end = &event_payloads(&sim.tl, "agent_end")[0];
-    let roles: Vec<&str> = end["messages"]
-        .as_array()
-        .unwrap()
+    assert!(
+        event_payloads(&sim.tl, "agent_end")[0]
+            .get("messages")
+            .is_none()
+    );
+    let recorded = recorded_messages(&sim.tl);
+    let roles: Vec<&str> = recorded
         .iter()
         .map(|m| m["role"].as_str().unwrap())
         .collect();
     assert_eq!(roles, ["user", "assistant", "toolResult", "assistant"]);
     let turn_end = &event_payloads(&sim.tl, "turn_end")[0];
-    assert_eq!(turn_end["toolResults"][0]["toolCallId"], "a");
-    assert_eq!(turn_end["message"]["role"], "assistant");
+    assert_eq!(turn_end["toolCallIds"][0], "a");
+    assert!(turn_end.get("message").is_none() && turn_end.get("toolResults").is_none());
     assert_eq!(summary.requests, 2);
     assert_eq!(summary.text, "done");
     assert_eq!(summary.usage.total_tokens, 30);
@@ -204,31 +208,61 @@ async fn the_loop_waits_for_the_host_to_acknowledge_each_event_before_it_goes_on
     );
 }
 
-#[tokio::test]
-async fn a_stalled_listener_of_a_streaming_delta_does_not_hold_a_cancel() {
+/// A script that streams `count` text deltas after the start, and has the host answer events with `event`.
+fn streaming(count: usize, event: Handler<Vec<Act>>) -> Script {
     let partial = json!({ "role": "assistant", "content": [] });
-    let mut script = Script {
+    Script {
         model: Box::new(move |_, _| {
-            vec![
-                chunk(json!({ "type": "start", "partial": partial })),
+            let mut chunks = vec![chunk(json!({ "type": "start", "partial": partial }))];
+            chunks.extend((0..count).map(|_| {
                 chunk(
                     json!({ "type": "text_delta", "contentIndex": 0, "delta": "x", "partial": partial }),
-                ),
-                chunk(
-                    json!({ "type": "text_delta", "contentIndex": 0, "delta": "y", "partial": partial }),
-                ),
-            ]
+                )
+            }));
+            chunks.push(Act::Reply(model_reply("done", &[], "stop")));
+            chunks
         }),
-        // The listener of a message_update never answers.
-        event: Box::new(|call| {
-            if call.payload["event"]["type"] == "message_update" {
+        event,
+        ..Script::default()
+    }
+}
+
+fn updates(sim: &Sim) -> Vec<bool> {
+    sim.tl
+        .calls_of(HostPort::Event)
+        .iter()
+        .filter(|call| call.payload["event"]["type"] == "message_update")
+        .map(|call| call.payload["ack"] == true)
+        .collect()
+}
+
+#[tokio::test]
+async fn streaming_deltas_go_unacknowledged_and_every_sixty_fourth_is_awaited() {
+    let mut sim = Sim::new(streaming(200, Box::new(|_| vec![Act::Reply(json!({}))])));
+    sim.run(Sim::host_turns(vec![user("go")])).await;
+    let acks = updates(&sim);
+    assert_eq!(acks.len(), 200);
+    let awaited: Vec<usize> = (0..acks.len()).filter(|i| acks[*i]).collect();
+    assert_eq!(awaited, vec![63, 127, 191], "the host's queue is bounded");
+    // The message end is awaited, so it comes after every delta the host queued.
+    let labels = sim.tl.labels();
+    let last_delta = labels.iter().rposition(|l| l == "ev:message_update");
+    assert!(last_delta < Some(sim.tl.at("ev:message_end:assistant")));
+}
+
+#[tokio::test]
+async fn a_stalled_listener_of_an_awaited_delta_does_not_hold_a_cancel() {
+    // The listener of an awaited message_update never answers.
+    let mut script = streaming(
+        70,
+        Box::new(|call| {
+            if call.payload["event"]["type"] == "message_update" && call.payload["ack"] == true {
                 vec![Act::Silent]
             } else {
                 vec![Act::Reply(json!({}))]
             }
         }),
-        ..Script::default()
-    };
+    );
     script.on_cancel = Box::new(|label| {
         if label == "model" {
             vec![Act::Reply(json!({
@@ -243,23 +277,16 @@ async fn a_stalled_listener_of_a_streaming_delta_does_not_hold_a_cancel() {
     let mut sim = Sim::new(script);
     let (tl, cancel) = (sim.tl.clone(), sim.cancel.clone());
     tokio::spawn(async move {
-        tl.wait_for("ev:message_update").await;
+        while !tl.calls_of(HostPort::Event).iter().any(|call| {
+            call.payload["event"]["type"] == "message_update" && call.payload["ack"] == true
+        }) {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
         cancel.cancel();
     });
     let (summary, _) = sim.run(Sim::host_turns(vec![user("go")])).await;
     assert!(summary.cancelled);
-    assert!(sim.tl.has("cancel:model"));
     assert!(sim.tl.has("ev:agent_end"));
-    // The later delta went out without waiting for an answer.
-    let released = sim
-        .tl
-        .calls_of(HostPort::Event)
-        .iter()
-        .filter(|call| {
-            call.payload["event"]["type"] == "message_update" && call.payload["ack"] == false
-        })
-        .count();
-    assert_eq!(released, 1);
 }
 
 #[tokio::test]
@@ -519,7 +546,7 @@ async fn steering_queued_mid_batch_waits_for_the_whole_batch_and_follows_its_res
     sim.run(Sim::host_turns(vec![user("go")])).await;
     // Both calls finished and were reported before the steering message was committed.
     assert_eq!(
-        sim.tl.calls_of(HostPort::TurnFinish)[0].payload["toolResults"]
+        sim.tl.calls_of(HostPort::TurnFinish)[0].payload["toolCallIds"]
             .as_array()
             .unwrap()
             .len(),
@@ -726,14 +753,10 @@ async fn a_failing_model_request_or_listener_ends_the_run_with_a_failure_message
     let mut sim = Sim::new(script);
     let (summary, _) = sim.run(Sim::host_turns(vec![user("go")])).await;
     assert_eq!(summary.error.as_deref(), Some("provider exploded"));
-    let end = &event_payloads(&sim.tl, "agent_end")[0];
-    assert_eq!(
-        end["messages"].as_array().unwrap().len(),
-        1,
-        "only the failure message"
-    );
-    assert_eq!(end["messages"][0]["stopReason"], "error");
-    assert_eq!(end["messages"][0]["errorMessage"], "provider exploded");
+    let recorded = recorded_messages(&sim.tl);
+    assert_eq!(recorded.len(), 2, "the input and the failure message");
+    assert_eq!(recorded[1]["stopReason"], "error");
+    assert_eq!(recorded[1]["errorMessage"], "provider exploded");
 
     let mut script = Script::default();
     script.event = Box::new(|call| {
@@ -1168,4 +1191,112 @@ async fn a_full_pool_refuses_the_next_child_as_overloaded_and_keeps_the_main_lan
         "capacity returns after shutdown"
     );
     assert_eq!(pool.active_runs(), 0);
+}
+
+/// A lane that records what it is given.
+#[derive(Default)]
+struct RecordingLane(Mutex<Vec<String>>);
+
+impl crate::delta_lane::DeltaLane for RecordingLane {
+    fn append(&self, kind: &str, index: usize, delta: &str) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .push(format!("{kind}:{index}:{delta}"));
+        true
+    }
+
+    fn flush(&self) {
+        self.0.lock().unwrap().push("flush".to_owned());
+    }
+}
+
+fn lane_turns(id: &str) -> HostTurns {
+    let mut turns = Sim::host_turns(vec![user("go")]);
+    turns.delta_lane = Some(id.to_owned());
+    turns
+}
+
+/// Streams a message whose start chunk asks for the lane (`lane`), with three text deltas, then a tool call end.
+fn lane_script(
+    lane: bool,
+    seen_at_end: Arc<Mutex<Vec<String>>>,
+    log: Arc<RecordingLane>,
+) -> Script {
+    let partial = json!({ "role": "assistant", "content": [{ "type": "text", "text": "" }] });
+    let mut script = Script {
+        model: Box::new(move |_, _| {
+            let mut start = json!({ "event": { "type": "start", "partial": partial } });
+            if lane {
+                start["lane"] = json!(true);
+            }
+            let mut acts = vec![Act::Chunk(start)];
+            for delta in ["a", "b", "c"] {
+                acts.push(chunk(
+                    json!({ "type": "text_delta", "contentIndex": 0, "delta": delta }),
+                ));
+            }
+            acts.push(Act::Reply(model_reply("abc", &[], "stop")));
+            acts
+        }),
+        ..Script::default()
+    };
+    script.event = Box::new(move |call| {
+        if call.payload["event"]["type"] == "message_end"
+            && call.payload["event"]["message"]["role"] == "assistant"
+        {
+            *seen_at_end.lock().unwrap() = log.0.lock().unwrap().clone();
+        }
+        vec![Act::Reply(json!({}))]
+    });
+    script
+}
+
+#[tokio::test]
+async fn a_message_taken_through_the_lane_sends_its_deltas_there_and_the_host_hears_them_first() {
+    let log = Arc::new(RecordingLane::default());
+    crate::delta_lane::register("lane-a", log.clone());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let mut sim = Sim::new(lane_script(true, seen.clone(), log.clone()));
+    sim.run(lane_turns("lane-a")).await;
+    crate::delta_lane::unregister("lane-a");
+    // The first text delta crosses (the host's replay guard and wait watch read it); the other two go to the lane.
+    assert_eq!(updates(&sim).len(), 1, "only the first delta crossed");
+    // Flushed before the message's end reached the host: the lane held both by then.
+    let at_end = seen.lock().unwrap().clone();
+    assert_eq!(
+        at_end
+            .iter()
+            .filter(|line| line.starts_with("text_delta"))
+            .count(),
+        2
+    );
+    assert_eq!(at_end.last().map(String::as_str), Some("flush"));
+}
+
+#[tokio::test]
+async fn a_message_not_asking_for_the_lane_sends_every_delta_to_the_host() {
+    let log = Arc::new(RecordingLane::default());
+    crate::delta_lane::register("lane-b", log.clone());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let mut sim = Sim::new(lane_script(false, seen, log.clone()));
+    sim.run(lane_turns("lane-b")).await;
+    crate::delta_lane::unregister("lane-b");
+    assert_eq!(updates(&sim).len(), 3);
+    assert!(log.0.lock().unwrap().iter().all(|line| line == "flush"));
+}
+
+#[tokio::test]
+async fn a_message_that_asks_for_a_lane_the_runtime_does_not_hold_fails_the_run() {
+    let mut sim = Sim::new(lane_script(
+        true,
+        Arc::default(),
+        Arc::new(RecordingLane::default()),
+    ));
+    let (summary, _) = sim.run(lane_turns("no-such-lane")).await;
+    assert!(
+        summary.error.as_deref().is_some_and(|e| e.contains("lane")),
+        "{:?}",
+        summary.error
+    );
 }

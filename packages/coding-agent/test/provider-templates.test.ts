@@ -22,8 +22,8 @@ import {
 } from "../src/core/provider-templates/models.ts";
 import { removeTemplateKey, templateKeyAccount } from "../src/core/provider-templates/key-store.ts";
 import { PROVIDER_TEMPLATES, type ProviderTemplate } from "../src/core/provider-templates/templates.ts";
-import { removeCustomProvider } from "../src/modes/interactive/interactive-mode/provider-custom-edit.ts";
-import { showProviderTemplates } from "../src/modes/interactive/interactive-mode/provider-template.ts";
+import { removeCustomProvider } from "../src/modes/rust-tui/host/provider-custom-edit.ts";
+import { showProviderTemplates } from "../src/modes/rust-tui/host/provider-template.ts";
 import { createSandbox, type Sandbox, write } from "./discovery/fixtures.ts";
 import { createFakeHost } from "./interactive-mode-host.ts";
 import { createModelRegistry, getModelRuntime } from "./model-runtime-test-utils.ts";

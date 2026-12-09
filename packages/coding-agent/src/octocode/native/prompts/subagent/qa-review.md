@@ -30,10 +30,7 @@ The diff of those files {{scope}}{{diffNote}}:
 {{diff}}
 ```
 
-{{#if previous}}An earlier review of this claim sent the item back with these findings. Recheck each first and say which remain; raise a new finding only for a defect in the item's own changes:
-{{previous}}
-
-{{/if}}{{#if unreported}}Other files changed in the tree since the claim and are not this item's report: {{unreported}}. They are other agents' work.
+{{#if unreported}}Other files changed in the tree since the claim and are not this item's report: {{unreported}}. They are other agents' work.
 
 {{/if}}Judge only the item's own changes. Edits by others, and failures their work caused or that predate the item, go in `context`: name them there, and never let them decide the verdict. If the summary says the goal is not met or only partly met, answer `Changes required`.
 

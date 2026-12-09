@@ -1,0 +1,60 @@
+import type { AgentEvent, AgentLoopConfig } from "@octocodeai/octocode-agent-core";
+import type { AssistantMessage, Model } from "@octocodeai/octocode-ai";
+import { describe, expect, it } from "vitest";
+import { deliverRuntimeEvent } from "../src/core/runtime-agent/event-port.ts";
+import { buildRunSpec, RunState } from "../src/core/runtime-agent/index.ts";
+
+const model = { api: "openai-responses", provider: "fixture", id: "mock" } as Model<"openai-responses">;
+const partial = { role: "assistant", content: [{ type: "text", text: "" }], stopReason: "stop" } as AssistantMessage;
+
+function runWith(emit: (event: AgentEvent) => Promise<void> | void): RunState {
+	const config: AgentLoopConfig = { model, convertToLlm: (messages) => messages as never };
+	const context = { messages: [], tools: [] };
+	return new RunState(
+		buildRunSpec("prompt", "initial", [], context, config),
+		[],
+		context,
+		config,
+		(() => undefined) as never,
+		new AbortController().signal,
+		emit,
+	);
+}
+
+const update = (delta: string): AgentEvent => ({
+	type: "message_update",
+	message: partial,
+	assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta, partial },
+});
+
+describe("unacknowledged streaming deltas", () => {
+	it("reach a slow listener in order, and an acknowledged event waits behind them", async () => {
+		const heard: string[] = [];
+		const run = runWith(async (event) => {
+			const label =
+				event.type === "message_update" ? (event.assistantMessageEvent as { delta: string }).delta : event.type;
+			// An earlier event takes longer: only a serial queue keeps the order.
+			await new Promise((resolve) => setTimeout(resolve, label === "a" ? 30 : 1));
+			heard.push(label);
+		});
+		for (const delta of ["a", "b", "c"]) await deliverRuntimeEvent(run, { event: update(delta), ack: false });
+		// The unacked calls return before any listener finished.
+		expect(heard).toEqual([]);
+		await deliverRuntimeEvent(run, { event: { type: "message_end", message: partial }, ack: true });
+		expect(heard).toEqual(["a", "b", "c", "message_end"]);
+		expect(run.listenerFailure).toBeUndefined();
+	});
+
+	it("record a listener's failure for the run to throw when it ends, and later deltas still arrive", async () => {
+		const heard: string[] = [];
+		const run = runWith((event) => {
+			const delta = event.type === "message_update" ? (event.assistantMessageEvent as { delta: string }).delta : "";
+			if (delta === "b") throw new Error("listener broke");
+			heard.push(delta || event.type);
+		});
+		for (const delta of ["a", "b", "c"]) await deliverRuntimeEvent(run, { event: update(delta), ack: false });
+		await deliverRuntimeEvent(run, { event: { type: "agent_end", messages: [] }, ack: true });
+		expect(heard).toEqual(["a", "c", "agent_end"]);
+		expect(String(run.listenerFailure?.error)).toContain("listener broke");
+	});
+});

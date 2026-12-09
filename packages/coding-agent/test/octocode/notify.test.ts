@@ -13,11 +13,11 @@ import {
 } from "../../src/octocode/ui/notify.ts";
 import type { AgentSession } from "../../src/core/agent-session.ts";
 import { getApplicationPort } from "../../src/core/application/registry.ts";
-import type { ApplicationService } from "../../src/core/application/service.ts";
+import type { ApplicationHandle } from "../../src/core/application/handle.ts";
 import { fakeCtx, fakeHost } from "./fake-host.ts";
 
 /** Application ports the tests opened, disposed after each. */
-const ports: ApplicationService[] = [];
+const ports: ApplicationHandle[] = [];
 
 /**
  * The session's application port, as the host opens it: the feature's phase reaches it (`registerPhasePort`) and the tab

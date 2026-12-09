@@ -186,7 +186,7 @@ export class Sequencer {
 			}
 		}
 		const abortedBefore = this.signal.aborted;
-		const finish = await this.call("turn.finish", { turn, message, toolResults: results });
+		const finish = await this.call("turn.finish", { turn, toolCallIds: results.map((result) => result.toolCallId) });
 		await this.event({ type: "turn_end", message, toolResults: results });
 		return { finish, abortedBefore };
 	}

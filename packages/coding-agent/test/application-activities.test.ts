@@ -1,8 +1,9 @@
+import { clearSecretValues, registerSecretValue } from "@octocodeai/octocode-common/sanitize";
 import { afterEach, expect, it } from "vitest";
 import type { ApplicationEvent, ApplicationFrame } from "@octocodeai/octocode-contracts";
 import type { AgentSession, AgentSessionEvent } from "../src/core/agent-session.ts";
 import type { SessionEntry } from "../src/core/session-manager.ts";
-import { getApplicationPort, type ApplicationService } from "../src/core/application/index.ts";
+import { getApplicationPort, type ApplicationHandle } from "../src/core/application/index.ts";
 import { ApplicationActivities } from "../src/core/application/service/activities.ts";
 import { createApplicationState } from "../src/core/application/state.ts";
 import { ApplicationAssets } from "../src/core/application/assets.ts";
@@ -12,7 +13,7 @@ import type { BashOperations } from "../src/core/tools/bash.ts";
 import type { FeatureSetup } from "../src/core/features/index.ts";
 import { testFeatures } from "./helpers/features.ts";
 
-const services: ApplicationService[] = [];
+const services: ApplicationHandle[] = [];
 afterEach(() => {
 	for (const service of services.splice(0)) service.dispose();
 });
@@ -34,7 +35,7 @@ function fixture(entries: unknown[] = [], messages: unknown[] = []) {
 	service.subscribe((event) => events.push(event));
 	return { service, session, events, emit: (event: unknown) => listener?.(event as AgentSessionEvent) };
 }
-async function snapshot(service: ApplicationService) {
+async function snapshot(service: ApplicationHandle) {
 	const connection = service.connect();
 	const frame = (await connection[Symbol.asyncIterator]().next()).value as ApplicationFrame;
 	connection.close();
@@ -519,6 +520,20 @@ it("lists a memory pass by the line it told the user, a failed one as a failure,
 			data: { customType: "octocode-memory-pass", privateDataStored: true },
 		},
 	]);
+});
+
+it("redacts a credential registered after the service started from the notices it publishes", async () => {
+	const f = fixture();
+	const secret = "k9Zx2Qv7Lm4Rt8Wp3Yb6Nc1Hd5Gs0Jf";
+	try {
+		registerSecretValue(secret);
+		f.service.publishNotice(`Open https://host/#access=${secret} on the other device`, "info");
+		const seen = JSON.stringify(await snapshot(f.service));
+		expect(seen).toContain("#access=");
+		expect(seen).not.toContain(secret);
+	} finally {
+		clearSecretValues();
+	}
 });
 
 it("sends a UI notice as a live activity once within the repeat window, and forgets it on reset", async () => {

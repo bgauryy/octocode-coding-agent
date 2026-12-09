@@ -6,7 +6,7 @@
 import type * as ChildProcess from "node:child_process";
 import { EventEmitter } from "node:events";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { openFileWithSystem, type OpenerHost } from "../src/modes/interactive/reference-launcher.ts";
+import { openFileWithSystem, type OpenerHost } from "../src/modes/reference-launcher.ts";
 
 const { spawn } = vi.hoisted(() => ({ spawn: vi.fn() }));
 vi.mock("node:child_process", async (importOriginal) => ({
@@ -14,7 +14,7 @@ vi.mock("node:child_process", async (importOriginal) => ({
 	spawn,
 }));
 
-import { openReference } from "../src/modes/interactive/reference-opener.ts";
+import { openReference } from "../src/modes/reference-opener.ts";
 
 class FakeChild extends EventEmitter {
 	unref = vi.fn();

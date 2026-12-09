@@ -56,15 +56,23 @@ export async function turnBegin(run: RunState, request: HostRequest<"turn.begin"
 		return stop ? { proceed: false, stop: { reason: "input" }, messages: outbox } : { proceed: true, messages: outbox };
 	};
 	let staged: Staged;
+	// The first turn's prompt commit already synced the tools: an empty steering batch has nothing left to commit.
+	let committedPrompt = false;
 	if (request.first) {
 		if (run.spec.mode === "prompt") {
+			committedPrompt = true;
 			const kind = run.spec.inputKind;
 			if (run.prompts.length) config.onInputSelected?.({ kind, messages: run.prompts });
 			const commit = inputCommitter(run.context, run.newMessages, collect, config.syncTools);
 			if (await commitInputBatch({ kind, messages: run.prompts }, [], config, signal, commit)) return finish(true);
 		}
 		// `runLoop` starts by picking up steering queued while the run was starting.
-		run.pending = { kind: "steer", messages: (await config.getSteeringMessages?.()) ?? [] };
+		// The runtime's own queue (`PoolCommand::Steer`) arrives in `pendingInput` after the prompt: it follows the host's.
+		const runtimeSteer = request.pendingInput.slice(
+			request.promptCount ?? (run.spec.mode === "prompt" ? run.prompts.length : 0),
+		) as AgentMessage[];
+		const hostSteer = (await config.getSteeringMessages?.()) ?? [];
+		run.pending = { kind: "steer", messages: runtimeSteer.length > 0 ? [...hostSteer, ...runtimeSteer] : hostSteer };
 		await stage(run, request.aborted === true, false);
 		staged = run.staged!;
 	} else {
@@ -76,9 +84,14 @@ export async function turnBegin(run: RunState, request: HostRequest<"turn.begin"
 	run.staged = undefined;
 	run.inputSelected = staged.pending.length > 0 || run.firstTurnDrained;
 	run.firstTurnDrained = false;
-	const commit = inputCommitter(run.context, run.newMessages, collect, run.config.syncTools);
-	if (await commitInputBatch({ kind: staged.kind, messages: staged.pending }, staged.prepared, config, signal, commit))
-		return finish(true);
+	const idle = request.first && committedPrompt && staged.pending.length === 0 && staged.prepared.length === 0;
+	if (!idle) {
+		const commit = inputCommitter(run.context, run.newMessages, collect, run.config.syncTools);
+		if (
+			await commitInputBatch({ kind: staged.kind, messages: staged.pending }, staged.prepared, config, signal, commit)
+		)
+			return finish(true);
+	}
 	// The request's own preparation (it may refresh the input and stop the run) belongs to this step: the stop is
 	// a `turn.begin` reply, the only place the ports can say it.
 	run.requestUpdate = undefined;
@@ -165,22 +178,33 @@ async function stage(run: RunState, aborted: boolean, later: boolean): Promise<A
 	return polled;
 }
 
-/** Stream events that only extend a block: the whole message is not sent with each. */
-const DELTAS: ReadonlySet<AssistantMessageEvent["type"]> = new Set(["text_delta", "thinking_delta", "toolcall_delta"]);
+/** Stream events the runtime applies to the message it keeps: the whole message is not sent with each. */
+const SLIM: ReadonlySet<AssistantMessageEvent["type"]> = new Set([
+	"text_start",
+	"text_delta",
+	"text_end",
+	"thinking_delta",
+	"toolcall_delta",
+	"toolcall_end",
+]);
 
-function isDelta(
-	event: AssistantMessageEvent,
-): event is Extract<AssistantMessageEvent, { type: "text_delta" | "thinking_delta" | "toolcall_delta" }> {
-	return DELTAS.has(event.type);
+type SlimEvent = Extract<
+	AssistantMessageEvent,
+	{ type: "text_start" | "text_delta" | "text_end" | "thinking_delta" | "toolcall_delta" | "toolcall_end" }
+>;
+
+function isSlim(event: AssistantMessageEvent): event is SlimEvent {
+	return SLIM.has(event.type);
 }
 
 /**
- * The `model.stream` chunk that forwards one provider stream event to the runtime. A delta goes without its `partial`,
- * which is the whole message so far: the runtime keeps the partial of the last other event, and the host gives the
- * delta's listeners the message it kept for it (`streamingSnapshot`).
+ * The `model.stream` chunk that forwards one provider stream event to the runtime. A delta, a text start or end and a
+ * tool call's end go without their `partial`, which is the whole message so far: the runtime applies them to the
+ * partial of the last other event, and the host gives the listeners the message it kept for them
+ * (`streamingSnapshot`).
  */
 export function modelStreamChunk(event: AssistantMessageEvent): HostChunkPayload<"model.stream"> {
-	if (!isDelta(event)) return { event };
+	if (!isSlim(event)) return { event };
 	const { partial: _partial, ...rest } = event;
 	return { event: rest };
 }
@@ -190,7 +214,7 @@ export function modelStreamChunk(event: AssistantMessageEvent): HostChunkPayload
  * proportional to its blocks, not its text. Providers replace a block's text and arguments as they stream (strings are
  * immutable) but count usage in place, so the message, its blocks and its usage are copied.
  */
-export function streamingSnapshot(partial: AssistantMessage): AssistantMessage {
+function streamingSnapshot(partial: AssistantMessage): AssistantMessage {
 	const snapshot: AssistantMessage = { ...partial, content: partial.content.map((block) => ({ ...block })) };
 	if (partial.usage) snapshot.usage = { ...partial.usage, cost: { ...partial.usage.cost } };
 	return snapshot;
@@ -210,12 +234,15 @@ export async function modelStream(
 	const requestConfig = toolChoice ? { ...run.config, toolChoice } : run.config;
 	const { response, result } = await openAssistantStream(run.context, requestConfig, signal, run.streamFn);
 	run.streamingDeltas.length = 0;
+	run.streamingRead = 0;
 	let started = false;
 	for await (const event of response) {
 		// The runtime announces deltas only after `start`, one `message_update` each, in order.
 		if (event.type === "start") started = true;
-		else if (started && isDelta(event)) run.streamingDeltas.push({ event, message: streamingSnapshot(event.partial) });
-		context.chunk(modelStreamChunk(event));
+		else if (started && isSlim(event)) run.streamingDeltas.push({ event, message: streamingSnapshot(event.partial) });
+		// The runtime takes this message's text deltas aside when nothing reads them one by one (`DeltaLaneConfig`).
+		const lane = event.type === "start" && run.config.deltaLane?.active() === true;
+		context.chunk(lane ? { ...modelStreamChunk(event), lane: true } : modelStreamChunk(event));
 		if (event.type === "done" || event.type === "error") break;
 	}
 	const message: AssistantMessage = await result();
@@ -234,9 +261,11 @@ export async function turnFinish(
 ): Promise<HostReplyPayload<"turn.finish">> {
 	const { config, signal } = run;
 	const message = run.lastAssistant!;
-	const toolResults: ToolResultMessage[] = (request.toolResults as ToolResultMessage[]).map(
-		(entry) => run.results.get(entry.toolCallId) ?? entry,
-	);
+	const toolResults: ToolResultMessage[] = request.toolCallIds.map((id) => {
+		const result = run.results.get(id);
+		if (!result) throw new Error(`The runtime finished a turn with a result for ${id} the host never recorded`);
+		return result;
+	});
 	const turn: PrepareNextTurnContext = { message, toolResults, context: run.context, newMessages: run.newMessages };
 	run.lastCompletedTurn = turn;
 	const abortedBefore = signal.aborted;

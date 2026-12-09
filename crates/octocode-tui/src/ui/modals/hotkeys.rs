@@ -3,7 +3,7 @@
 //! `keybindings`, printed as hints print them). A row whose actions have no key is left out; so is a section left
 //! empty. Arrow keys scroll; Esc or Enter closes.
 //!
-//! Source: `modes/interactive/interactive-mode/hotkeys-table.ts:20-126`. The Fullscreen section always
+//! The Fullscreen section always
 //! shows: the Rust UI is the fullscreen UI.
 
 use ratatui::text::{Line, Span};

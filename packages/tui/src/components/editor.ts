@@ -3,7 +3,13 @@ import type { Component, Focusable, TuiMouseEvent, TuiMouseEventResult } from ".
 import { CURSOR_MARKER, renderFakeCursor } from "../tui/cursor.ts";
 import type { TUI } from "../tui/types.ts";
 import { truncateToWidth, visibleWidth } from "@octocodeai/octocode-common/terminal-width";
-import { type DraftText, insertTextAtCursorInternal, prependedDraft, submitValue } from "./editor/editing.ts";
+import {
+	type DraftText,
+	insertTextAtCursorInternal,
+	prependedDraft,
+	restoreDraft,
+	submitValue,
+} from "./editor/editing.ts";
 import { dimGhost, ghostSuffix } from "./editor/ghost.ts";
 import { addToHistory, clearHistory } from "./editor/history.ts";
 import { type EditorWordHighlight, linePainter } from "./editor/highlight.ts";
@@ -359,18 +365,7 @@ export class Editor implements Component, Focusable {
 			this.setText(text);
 			return;
 		}
-		this.model.submitted = undefined;
-		this.model.autocomplete.cancelAutocomplete();
-		this.model.inlineSuggestion = undefined;
-		this.model.lastAction = null;
-		this.model.exitHistoryBrowsing();
-		this.model.state = draft.state;
-		this.model.pastes = draft.pastes;
-		this.model.pasteCounter = draft.pasteCounter;
-		this.model.undoStack = draft.undo;
-		this.model.setCursorCol(draft.state.cursorCol);
-		this.model.scrollOffset = 0;
-		this.model.notifyChange();
+		restoreDraft(this.model, draft);
 	}
 
 	/**

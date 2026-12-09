@@ -27,7 +27,7 @@ export interface UiResponse {
 export type PendingRequests = Map<string, { resolve: (response: UiResponse) => void }>;
 
 /** What a run host tells the runtime factory about the run it hosts. */
-export interface RunHostRuntimeOptions {
+interface RunHostRuntimeOptions {
 	parsed: Args;
 	cwd: string;
 	folderTrust: FolderTrustResolver;

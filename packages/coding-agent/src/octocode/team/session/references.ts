@@ -177,6 +177,16 @@ export async function closeQuestionsTo(host: ReferenceHost, child: string): Prom
 	}
 }
 
+/** Closes the open questions `child` asked: its follow-up window closed, so nothing can resume it to answer; housekeeping like `closeQuestionsTo`. */
+export async function closeAsksFrom(host: ReferenceHost, child: string): Promise<void> {
+	try {
+		const db = host.store();
+		await patiently(db, () => db.refs.closeAsksFrom(child));
+	} catch {
+		/* The window is closed either way. */
+	}
+}
+
 /**
  * How many `replyRequired` questions agent `agentId` sent to agents other than this session (its parent) that are still
  * unanswered; 0 when the database cannot be read (a measurement never fails the run it describes), said once.

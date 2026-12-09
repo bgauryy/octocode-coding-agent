@@ -40,7 +40,7 @@ export interface ClientUi {
 	ui: SessionUI;
 	/** Delivers a client event to the listeners under the terminal's origin; resolves with their results. */
 	emit(event: ClientUiEvent): Promise<unknown[]>;
-	/** Removes every widget the features set, before a reload or a session switch (Node's `resetFeatureUI`). */
+	/** Removes every widget the features set, before a reload or a session switch (`resetFeatureUI`). */
 	clearWidgets(): void;
 	/** The client frames for panels, raw keys and the prompt editor hooks (`handle`). */
 	extension: ExtensionUi;
@@ -72,7 +72,7 @@ function boundRequest(request: Record<string, unknown>): void {
 }
 
 /**
- * The owner the host's status lines share, as the Node UI's `showStatus` lines do: the client replaces a last row of
+ * The owner the host's status lines share, the client replaces a last row of
  * this owner with the next one, so back-to-back statuses (`Model: …`, then `Thinking level: …`) do not pile up.
  */
 export const STATUS_OWNER = "status";
@@ -108,12 +108,37 @@ export function createClientUi(ports: ClientUiPorts): ClientUi {
 		}
 	};
 	const base = createSessionUI(output, ports.pending, { ask: true, signal: ports.signal });
+	const sentWidgetLines = new Map<string, { lines: readonly string[]; placement: string }>();
+	const sendLinesWidget = (
+		key: string,
+		lines: string[] | undefined,
+		options?: Parameters<SessionUI["setWidget"]>[2],
+	) => {
+		if (lines === undefined) {
+			sentWidgetLines.delete(key);
+			base.setWidget(key, undefined, options);
+			return;
+		}
+		const placement = options?.placement ?? "aboveEditor";
+		const prev = sentWidgetLines.get(key);
+		if (
+			prev &&
+			prev.placement === placement &&
+			prev.lines.length === lines.length &&
+			prev.lines.every((l, i) => l === lines[i])
+		) {
+			return;
+		}
+		sentWidgetLines.set(key, { lines: [...lines], placement });
+		base.setWidget(key, lines, options);
+	};
 	/** Component widgets, rendered here to the lines the client draws. */
-	const components = createWidgetHost((key, lines, options) => base.setWidget(key, lines, options));
+	const components = createWidgetHost((key, lines, options) => sendLinesWidget(key, lines, options));
 	const extension = createExtensionUi({
 		send: ports.send,
 		keybindings: ports.keybindings,
 		resized: (columns, rows) => components.resize(columns, rows),
+		widgetClicked: (key, line) => components.click(key, line),
 	});
 	/**
 	 * A dialog with a timeout counts down here instead of inside `createSessionUI`, so `ui.hold` (the person started
@@ -150,7 +175,7 @@ export function createClientUi(ports: ClientUiPorts): ClientUi {
 			components.unmount(key);
 			if (content === undefined) widgets.delete(key);
 			else widgets.add(key);
-			base.setWidget(key, content as string[] | undefined, options);
+			sendLinesWidget(key, content as string[] | undefined, options);
 		},
 		...(ask
 			? {
@@ -195,6 +220,7 @@ export function createClientUi(ports: ClientUiPorts): ClientUi {
 		withInputOrigin("terminal", () => Promise.all([...listeners].map((listener) => listener(event))));
 	const clearWidgets = () => {
 		for (const key of widgets) ui.setWidget(key, undefined);
+		sentWidgetLines.clear();
 		components.dispose();
 		extension.reset();
 	};

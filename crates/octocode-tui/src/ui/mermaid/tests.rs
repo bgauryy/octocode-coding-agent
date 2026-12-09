@@ -1,4 +1,4 @@
-//! Expected rows come from the Node UI's renderer (`grok-mermaid`). Generated: edit and run
+//! Expected rows come from the `grok-mermaid` renderer. Generated: edit and run
 //! `tests/fixtures/mermaid/gen.mjs` instead of this file.
 
 use super::render;

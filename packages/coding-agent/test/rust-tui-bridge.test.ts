@@ -179,13 +179,41 @@ describe("the Rust terminal UI bridge", () => {
 		expect(await client.request({ type: "submit", text: "/model", intent: "send" })).toMatchObject({
 			data: { kind: "open", view: "model" },
 		});
-		// A form the client does not draw says so in a warning and is done: the editor clears (`/diff --editor`).
-		const excludedFrom = client.frames.length;
+		// A form the host serves with the client's notices and dialogs: `/diff --editor` without files says its usage.
+		const servedFrom = client.frames.length;
 		expect(await client.request({ type: "submit", text: "/diff --editor", intent: "send" })).toMatchObject({
 			ok: true,
-			data: { kind: "ran", command: "diff --editor" },
+			data: { kind: "ran", command: "diff" },
 		});
-		expect(await noticeWith(client, "/diff --editor", excludedFrom)).toMatchObject({ notifyType: "warning" });
+		expect(await noticeWith(client, "Usage: /diff --editor", servedFrom)).toMatchObject({ notifyType: "warning" });
+		// `/fork window` outside tmux is an error notice; `/fork` alone still opens the client's fork picker.
+		const forkFrom = client.frames.length;
+		expect(await client.request({ type: "submit", text: "/fork window", intent: "send" })).toMatchObject({
+			data: { kind: "ran", command: "fork" },
+		});
+		expect(await noticeWith(client, "/fork", forkFrom)).toMatchObject({
+			notifyType: expect.stringMatching(/error|warning/),
+		});
+		expect(await client.request({ type: "submit", text: "/fork", intent: "send" })).toMatchObject({
+			data: { kind: "open", view: "fork" },
+		});
+		// A `/copy` kind and a `/links` scope run on the host; with no answer yet they say so instead of opening nothing.
+		const copyFrom = client.frames.length;
+		expect(await client.request({ type: "submit", text: "/copy code", intent: "send" })).toMatchObject({
+			data: { kind: "ran", command: "copy" },
+		});
+		expect(await noticeWith(client, "No fenced code blocks in the last answer", copyFrom)).toMatchObject({
+			notifyType: "warning",
+		});
+		expect(await client.request({ type: "submit", text: "/copy", intent: "send" })).toMatchObject({
+			data: { kind: "copy" },
+		});
+		expect(await client.request({ type: "submit", text: "/links", intent: "send" })).toMatchObject({
+			data: { kind: "open", view: "links" },
+		});
+		expect(await client.request({ type: "submit", text: "/links all", intent: "send" })).toMatchObject({
+			data: { kind: "ran", command: "links" },
+		});
 		expect(await client.request({ type: "submit", text: "/frobnicate", intent: "send" })).toMatchObject({
 			data: { kind: "refused", message: expect.stringContaining("Unknown command /frobnicate") },
 		});
@@ -334,7 +362,7 @@ describe("the Rust terminal UI bridge", () => {
 });
 
 describe("the bridge's answers to typed commands", () => {
-	it("runs /model, /effort and the cycle keys as the Node UI does, each status replacing the last", async () => {
+	it("runs /model, /effort and the cycle keys as the host does, each status replacing the last", async () => {
 		const { env, client, outcome } = await start(commandFeature);
 		client.send(helloFrame());
 		await client.wait((frame) => frame.type === "snapshot");
@@ -422,7 +450,7 @@ describe("the bridge's answers to typed commands", () => {
 		await outcome;
 	}, 60_000);
 
-	it("answers /help, /status and /new with what the Node UI shows", async () => {
+	it("answers /help, /status and /new with what the host shows", async () => {
 		const { env, client, outcome } = await start(commandFeature);
 		client.send(helloFrame());
 		await client.wait((frame) => frame.type === "snapshot");

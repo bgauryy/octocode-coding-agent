@@ -23,7 +23,7 @@ import { TeamState } from "./session/state.ts";
 import { AGENT_ID_ENV, PARENT_HOLDS_LEASES_ENV } from "./store/env.ts";
 import { declareEditing, editingNotice } from "./session/editing-notice.ts";
 import { patiently } from "./store/patient.ts";
-import { openRunnerBridge } from "./runner-bridge.ts";
+import { openTrackedRunnerBridge } from "./session/runner-bridges.ts";
 import type { RunnerMemberInput } from "./runner-member.ts";
 import { wakeGateOf } from "../wake/gate.ts";
 
@@ -31,27 +31,10 @@ import { wakeGateOf } from "../wake/gate.ts";
 export class Team extends TeamState {
 	private readonly runnerBridgeIds = new Set<string>();
 	/** Restricts an external turn to its own team identity and cooperative mailbox. */
-	async runnerBridge(input: RunnerMemberInput) {
-		if (this.runnerBridgeIds.has(input.id)) throw new Error(`The runner mailbox ${input.id} is already open.`);
-		this.runnerBridgeIds.add(input.id);
-		try {
-			const bridge = await openRunnerBridge(this.sendHost(), input, (id, secret) => this.vouch(id, secret));
-			let closing: Promise<void> | undefined;
-			return {
-				...bridge,
-				close: () =>
-					(closing ??= (async () => {
-						try {
-							await bridge.close();
-						} finally {
-							this.runnerBridgeIds.delete(input.id);
-						}
-					})()),
-			};
-		} catch (error) {
-			this.runnerBridgeIds.delete(input.id);
-			throw error;
-		}
+	runnerBridge(input: RunnerMemberInput) {
+		return openTrackedRunnerBridge(this.runnerBridgeIds, this.sendHost(), input, (id, secret) =>
+			this.vouch(id, secret),
+		);
 	}
 	/** Aborted while an interrupt waits for this agent's run to stop, or a question from its coordinator for its model (`agent_before_settle` waits end early on it). */
 	get interrupted(): AbortSignal {
@@ -230,6 +213,9 @@ export class Team extends TeamState {
 
 	/** Closes this session's open questions to `child`: its report answered them (`references.ts`). */
 	closeQuestionsTo = (child: string): Promise<void> => refs.closeQuestionsTo(this.sendHost(), child);
+
+	/** Closes the open questions `child` asked once it can no longer be resumed to answer (`references.ts`). */
+	closeAsksFrom = (child: string): Promise<void> => refs.closeAsksFrom(this.sendHost(), child);
 
 	/** Queue a message for the agents `to` resolves to; returns who got it and the message id, or an error text. */
 	async send(

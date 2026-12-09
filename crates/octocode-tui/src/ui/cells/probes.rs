@@ -226,8 +226,8 @@ fn a_tool_call_without_a_result_shows_its_running_row() {
 }
 
 #[test]
-fn blank_reasoning_keeps_only_the_spacer_the_node_ui_draws() {
-    // Parity with the Node UI's `hasVisibleContent`: a blank thinking block still counts, so one spacer row stays.
+fn blank_reasoning_keeps_only_the_spacer_the_terminal_draws() {
+    // A blank thinking block still counts, so one spacer row stays.
     let blank = message_cell(json!({
         "id": "m", "role": "assistant", "text": "", "complete": true,
         "content": [{ "type": "thinking", "id": "t", "text": "" }]
@@ -353,10 +353,10 @@ fn notice_store_with(notices: &[(&str, &str)], tones: &[(&str, &str)]) -> Store 
         {
             target.extend(extra.clone());
         }
-        if let Some((_, tone)) = tones.iter().find(|(type_, _)| type_ == kind) {
-            if text.contains("j8") {
-                value["tone"] = json!(tone);
-            }
+        if let Some((_, tone)) = tones.iter().find(|(type_, _)| type_ == kind)
+            && text.contains("j8")
+        {
+            value["tone"] = json!(tone);
         }
         let message: crate::protocol::Message =
             serde_json::from_value(value).expect("message json");

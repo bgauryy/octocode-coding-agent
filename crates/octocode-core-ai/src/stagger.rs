@@ -8,6 +8,9 @@ use std::time::{Duration, Instant};
 use tokio::sync::Notify;
 use tokio::sync::futures::OwnedNotified;
 
+/// The share of a cache entry's lifetime a sibling may rely on.
+const WARM_MARGIN: f64 = 0.9;
+
 struct FlightState {
     warm_until: Option<Instant>,
     in_flight: bool,
@@ -88,7 +91,8 @@ impl StaggerPermit {
         if let Some(key) = &self.key
             && let Ok(mut flights) = self.stagger.inner.lock()
         {
-            flights.release(key, Some(Instant::now() + self.ttl));
+            // The entry's last tenth is not trusted: a sibling that starts then would still miss.
+            flights.release(key, Some(Instant::now() + self.ttl.mul_f64(WARM_MARGIN)));
         }
     }
 }
@@ -236,6 +240,30 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
+
+    #[tokio::test]
+    async fn prefix_stagger_does_not_trust_the_last_tenth_of_the_ttl() {
+        let stagger = PrefixStagger::new();
+        let cancel = Cancellation::new();
+        let ttl = Duration::from_millis(400);
+        let mut leader = stagger
+            .acquire(Some("prefix-M"), ttl, None, &cancel)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        leader.mark_warm();
+        let early = stagger
+            .acquire(Some("prefix-M"), ttl, None, &cancel)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(early.key.is_none(), "a warm key is skipped");
+        // Past 90% of the ttl, before the ttl itself: the key leads again.
+        tokio::time::sleep(Duration::from_millis(380)).await;
+        let late = stagger
+            .acquire(Some("prefix-M"), ttl, None, &cancel)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(late.key.is_some(), "the last tenth of the ttl is not warm");
+    }
 
     #[tokio::test]
     async fn prefix_stagger_holds_siblings_until_leader_warms() {

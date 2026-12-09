@@ -3,20 +3,10 @@ import type { Member, Traffic } from "@octocodeai/octocode-contracts/team";
 import type { Theme } from "../../../theme/theme.ts";
 import { ENTITY } from "../../shared/entity.ts";
 import { row, type RowKind } from "./cells.ts";
-import {
-	actionLine,
-	detailLine,
-	type Grid,
-	GRID_MIN_WIDTH,
-	type GridRow,
-	headLine,
-	measureGrid,
-	narrowAction,
-	narrowLines,
-} from "./grid.ts";
+import { actionBody, belowLine, type Grid, type GridRow, headLine, measureGrid } from "./grid.ts";
 import { paintAgentLight } from "./light.ts";
 import { type PanelEntry, panelState } from "./state.ts";
-import { continuation, hasPriority, messageBlock, reasonLine, shownMessage } from "./traffic.ts";
+import { continuation, hasPriority, messageBlock, reasonBody, shownMessage } from "./traffic.ts";
 
 /** Tree connectors for each entry: `├ ` with later siblings, `└ ` for the last, `│ ` beside a deeper row. */
 function treePrefixes(tree: PanelEntry[]): string[] {
@@ -88,18 +78,18 @@ export function collapsedRows(tree: PanelEntry[], now: number, theme: Theme, wid
 		trunk: continuation(prefixes[index]),
 	}));
 	const f = frame(rows, theme, width, now);
-	return rows.flatMap((r) => head(f, r, false));
+	return rows.map((r) => headLine(f.theme, r, f.grid));
 }
 
 /** What an agent's group of lines keeps at one step of the row budget. */
 export interface Detail {
 	/** Message bodies: every agent's, or only those whose line is worth a short terminal (`hasPriority`). */
 	bodies: "all" | "priority";
-	/** Expanded rows' `↳ activity` lines. */
+	/** The `⎿ action` of working agents. */
 	actions: boolean;
-	/** `↳` reason, message and detail lines: every agent's, only those worth a short terminal (`hasPriority`), or none. */
+	/** The `⎿` reason, detail cells and message lines: every agent's, only those worth a short terminal (`hasPriority`), or none. */
 	lines: "all" | "needs" | "none";
-	/** False: message blocks leave too, the `↳` reasons stay. */
+	/** False: message blocks leave too, the `⎿` reasons stay. */
 	messages?: boolean;
 }
 
@@ -109,44 +99,34 @@ export interface Frame {
 	theme: Theme;
 	width: number;
 	now: number;
-	narrow: boolean;
 }
 
 export function frame(rows: readonly GridRow[], theme: Theme, width: number, now: number): Frame {
-	return { grid: measureGrid(rows, width), theme, width, now, narrow: width < GRID_MIN_WIDTH };
+	return { grid: measureGrid(rows, width), theme, width, now };
 }
 
-/** A row's head line (and, narrow, its goal line when `goal`). */
-const head = (f: Frame, r: GridRow, goal: boolean): string[] =>
-	f.narrow ? narrowLines(f.theme, r, f.width, goal) : [headLine(f.theme, r, f.grid)];
-
-const action = (f: Frame, r: GridRow): string | undefined =>
-	f.narrow ? narrowAction(f.theme, r, f.width) : actionLine(f.theme, r, f.grid);
-
-/** This session's lines: its grid row and its current activity below it. */
-export function rootLines(f: Frame, r: GridRow, detail: Detail): string[] {
-	const below = detail.actions ? action(f, r) : undefined;
-	return [...head(f, r, false), ...(below ? [below] : [])];
-}
+/** This session's line: its grid row, with its current activity inline after its name. */
+export const rootLines = (f: Frame, r: GridRow): string[] => [headLine(f.theme, r, f.grid)];
 
 /**
- * One agent's lines: its grid row, then while `detail` keeps them its detail line (when `open`), its `↳ action`, its
- * reason (`↳ waits for your approval`) and its message block.
+ * One agent's lines: its grid row, then while `detail` keeps them the line under it (its `⎿` reason, else its `⎿` action,
+ * with the detail cells at the right edge when `open`) and its message block.
  */
 export function agentLines(f: Frame, r: GridRow, sent: Traffic | undefined, open: boolean, detail: Detail): string[] {
 	const { entry } = r;
+	const lines = [headLine(f.theme, r, f.grid)];
 	const extras = detail.lines === "all" || (detail.lines === "needs" && hasPriority(entry, f.now));
-	const lines = head(f, r, detail.lines === "all");
 	if (!extras) return lines;
-	const stats = open && detail.lines === "all" ? detailLine(f.theme, r, f.width) : undefined;
-	if (stats) lines.push(stats);
-	const below = open && detail.actions ? action(f, r) : undefined;
-	if (below) lines.push(below);
-	const reason = reasonLine(entry, f.now, f.theme, f.width, r.trunk);
-	if (reason) lines.push(reason);
+	const below = reasonBody(entry, f.now, f.theme) ?? (detail.actions ? actionBody(f.theme, r) : undefined);
+	// A head too narrow for the worktree word hands it to the row under it.
+	const badge =
+		r.detail.whereShort && !lines[0].includes(r.detail.whereShort) ? f.theme.fg("accent", r.detail.whereShort) : "";
+	const body = [badge, below].filter(Boolean).join(f.theme.fg("dim", SEPARATOR)) || undefined;
+	const under = belowLine(f.theme, r, f.width, body, open && detail.lines === "all");
+	if (under) lines.push(under);
 	const message = detail.messages === false ? undefined : shownMessage(entry, sent);
-	const body = detail.bodies === "all" || hasPriority(entry, f.now);
-	if (message) lines.push(...messageBlock(message, f.now, f.theme, f.width, r.trunk, body));
+	const bodyShown = detail.bodies === "all" || hasPriority(entry, f.now);
+	if (message) lines.push(...messageBlock(message, f.now, f.theme, f.width, r.trunk, bodyShown));
 	return lines;
 }
 
@@ -160,7 +140,7 @@ export function peerLines(f: Frame, peers: readonly GridRow[], hidden: number, o
 		return [truncateToWidth(line, Math.max(1, f.width), "…")];
 	}
 	const label = f.theme.fg("dim", `   peers${hidden > 0 ? ` +${hidden}` : ""}`);
-	return [label, ...peers.flatMap((r) => head(f, r, false))];
+	return [label, ...peers.map((r) => headLine(f.theme, r, f.grid))];
 }
 
 /** Each state's mark in the order the `+N more` row counts them: what waits first. */

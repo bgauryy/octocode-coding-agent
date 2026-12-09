@@ -4,7 +4,7 @@
 //!
 //! Cells are committed in transcript order, up to the first one still changing: a streaming reply, a running tool,
 //! anything with animated rows. The banner goes with the first committed cell. A committed cell is never drawn again,
-//! as in the Node UI's regular mode: rows in scrollback stay as the terminal holds them, until a replay (a resize, a
+//! as in regular mode: rows in scrollback stay as the terminal holds them, until a replay (a resize, a
 //! theme or session change) commits everything again at the new width.
 
 use std::collections::HashSet;

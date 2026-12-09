@@ -11,10 +11,12 @@ import {
 	U32_MAX,
 	U64_MAX,
 } from "@octocodeai/octocode-contracts";
-import { Errors } from "typebox/value";
 import type { AgentSession } from "../../core/agent-session.ts";
 import { FooterDataProvider, type StatusTone } from "../../core/footer-data-provider.ts";
+import { compileLazily } from "../../utils/compile-lazily.ts";
 import { footerDerived } from "../../octocode/ui/footer/derived.ts";
+
+const footerValidator = compileLazily(TerminalFooterStateSchema);
 
 type HostFooterFrame = Extract<TerminalHostFrame, { type: "host.footer" }>;
 
@@ -24,7 +26,7 @@ const emptyState = (): TerminalFooterState => ({
 });
 
 /**
- * What the footer feature keeps in its store for the Node footer but the wire does not carry: the folder, home and
+ * What the footer feature keeps in its store for the footer but the wire does not carry: the folder, home and
  * session name are `host.meta`'s, and the activity light and the busy flag are derived by the client.
  */
 const HOST_OWNED = ["cwd", "home", "sessionName", "running", "activity", "activitySince"] as const;
@@ -53,7 +55,7 @@ function boundCounts(state: Record<string, unknown>): void {
 
 /** The state with the values the client draws but does not compute (`footerDerived`): one composer, in TypeScript. */
 function withDerived(state: TerminalFooterState): TerminalFooterState {
-	const derived = footerDerived({ ...state, reported: new Set(state.reported ?? []) });
+	const derived = footerDerived({ ...state, reported: new Set(state.reported) });
 	return {
 		...state,
 		...(derived.contextAlarmAt === undefined ? {} : { contextAlarmAt: derived.contextAlarmAt }),
@@ -101,7 +103,8 @@ export class BridgeFooter {
 		boundCounts(copy);
 		const name = typeof copy.sessionName === "string" ? copy.sessionName : undefined;
 		for (const key of HOST_OWNED) delete copy[key];
-		const [first] = Errors(TerminalFooterStateSchema, copy);
+		const validator = footerValidator();
+		const [first] = validator.Check(copy) ? [] : validator.Errors(copy);
 		if (first) throw new Error(`Invalid footer state at ${first.instancePath || "/"}: ${first.message}`);
 		this.state = Object.freeze(withDerived(copy as TerminalFooterState)) as TerminalFooterState;
 		this.rebound = false;
@@ -119,7 +122,7 @@ export class BridgeFooter {
 		this.countProviders(session);
 	}
 
-	/** Unique providers with available models, as the Node footer counts them (`updateAvailableProviderCount`). */
+	/** Unique providers with available models, as the footer counts them (`updateAvailableProviderCount`). */
 	countProviders(session: AgentSession): void {
 		const models =
 			session.scopedModels.length > 0

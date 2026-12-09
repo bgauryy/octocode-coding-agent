@@ -65,67 +65,63 @@ describe("agents panel rows", () => {
 	beforeEach(() => animationClock.setReducedMotion(true));
 	afterEach(() => animationClock.setReducedMotion(false));
 
+	// Contract: this session's row is its name and mark (its goal or activity inline after them); an agent's head row has
+	// the role as a plain column and the stats with cost; the `⎿` action is the row under its name, and an open agent
+	// shows model, cache, tool and lock cells at that row's right edge from 120 columns.
 	it("roots the tree at this session: name and mark, with no role, no clock, no cost and no tally", () => {
 		const lines = widgetLines(team, "tidal-whale", NOW, theme, 200);
 		expect(lines[0]).toBe(" 🦑 tidal-whale ○");
-		expect(lines.join("\n")).not.toMatch(/working|idle|≈\$0\.00/);
+		expect(lines[0]).not.toMatch(/working|idle|≈\$/);
 	});
 
-	it("shows who, goal, time and tokens on the head; detail and activity stay on separate rows below", () => {
+	it("shows who, goal, time, tokens and cost on the head; the action sits on the row below", () => {
 		const lines = widgetLines(team, "tidal-whale", NOW, theme, 200);
 		expect(rowOf(lines, "inky-kraken")).toBe(
-			edge(200, " ├ ⏺ inky-kraken [researcher]  · Checking vision routing refusal", "4m49s · 46.1k tok"),
+			edge(200, " ├ ⏺ inky-kraken   researcher · Checking vision routing refusal", "4m49s · 46.1k tok · ≈$0.41"),
 		);
 		expect(rowOf(lines, "plucky-otter")).toContain("Checking timeout handling in serve_client.rs ✉ 1");
-		expect(rowOf(lines, "plucky-otter")).toMatch(/ {2}4m49s · 74.4k tok$/);
+		expect(rowOf(lines, "plucky-otter")).toMatch(/ {2}4m49s · 74.4k tok · ≈\$0\.41$/);
 		expect(rowOf(lines, "plucky-otter")).not.toContain("localFetch");
 		expect(detailOf(lines, "inky-kraken")).toBe(
-			edge(200, " │   claude-sonnet-4-5", "≈$0.41 · 74% cached · 14 tool calls"),
+			edge(200, " │   ⎿ localSearch vision_route", "claude-sonnet-4-5 · 74% cached · 14 tool calls"),
 		);
+		// An idle agent has no action: its detail cells take the row alone.
 		expect(detailOf(lines, "brave-squid")).toBe(
-			edge(200, "     claude-sonnet-4-5", "≈$0.41 · 74% cached · 3 tool calls · 1 lock"),
+			edge(200, "     ", "claude-sonnet-4-5 · 74% cached · 3 tool calls · 1 lock"),
 		);
-		const detailAt = lines.indexOf(detailOf(lines, "inky-kraken"));
-		expect(lines[detailAt + 1]).toMatch(/^ │ +↳ localSearch vision_route$/);
 		expect(lines.join("\n")).not.toContain("anthropic/");
 	});
 
-	it("starts the detail line under the name: the tree line continues beside it, blank under the last agent", () => {
+	it("starts the action under the name: the tree line continues beside it, blank under the last agent", () => {
 		const lines = widgetLines(team, "tidal-whale", NOW, theme, 120);
-		expect(detailOf(lines, "inky-kraken")).toMatch(/^ │ {3}claude-sonnet/);
-		expect(detailOf(lines, "brave-squid")).toMatch(/^ {5}claude-sonnet/);
+		expect(detailOf(lines, "inky-kraken")).toMatch(/^ │ {3}⎿ localSearch/);
+		expect(detailOf(lines, "brave-squid")).toMatch(/^ {5} *claude-sonnet/);
 	});
 
-	it("keeps head-row goals, messages, time and tokens from 60 to 120 columns while detail cells give way", () => {
+	it("keeps head-row goals, messages, time and tokens from 60 to 120 columns; detail cells need 120", () => {
 		for (const width of [60, 70, 80, 90, 120]) {
 			const lines = widgetLines(team, "tidal-whale", NOW, theme, width);
 			expect(lines.every((line) => visibleWidth(line) <= width)).toBe(true);
 			for (const id of ["inky-kraken", "plucky-otter", "brave-squid"]) {
 				expect(rowOf(lines, id)).toMatch(
-					new RegExp(`^ [├└] [⏺○] ${id} +${id === "brave-squid" ? "" : "\\[researcher\\] +"}· [A-Z]`),
+					new RegExp(`^ [├└] [⏺○] ${id} +${id === "brave-squid" ? "" : "researcher +"}·`),
 				);
-				expect(rowOf(lines, id)).toMatch(new RegExp(` {2}4m49s · ${id === "plucky-otter" ? "74.4k" : "46.1k"} tok$`));
-				expect(rowOf(lines, id)).not.toMatch(/≈\$|local(Search|Fetch)/);
-				expect(detailOf(lines, id)).toMatch(/^ [│ ] {3}claude-sonnet-4-5/);
-				expect(detailOf(lines, id)).not.toMatch(/4m49s|46.1k tok|74.4k tok/);
+				const tokens = id === "plucky-otter" ? "74.4k" : "46.1k";
+				expect(rowOf(lines, id)).toMatch(new RegExp(` {2}(4m49s|idle) · ${tokens} tok( · ≈\\$0\\.41)?$`));
+				expect(rowOf(lines, id)).not.toMatch(/local(Search|Fetch)/);
 			}
-			expect(rowOf(lines, "plucky-otter")).toContain("✉ 1");
-			expect(lines.join("\n")).toContain("localFetch serve_client.rs");
+			// Every working agent's action stays visible; the model cells wait for 120 columns.
+			expect(lines.join("\n")).toContain("⎿ localFetch serve_client.rs");
+			expect(lines.join("\n").includes("claude-sonnet-4-5")).toBe(width >= 120);
+			expect(rowOf(lines, "plucky-otter")).toMatch(width >= 70 ? /✉ 1/ : /plucky-otter/);
 		}
 		const at = (width: number) => widgetLines(team, "tidal-whale", NOW, theme, width);
 		for (const width of [120, 80, 60]) {
 			expect(rowOf(at(width), "inky-kraken")).not.toContain("localSearch");
-			expect(at(width).some((line) => /^ │ +↳ localSearch vision_route$/.test(line))).toBe(true);
+			expect(at(width).some((line) => /^ │ +⎿ localSearch vision_route/.test(line))).toBe(true);
 		}
-		expect(rowOf(at(60), "inky-kraken")).toMatch(
-			/^ ├ ⏺ inky-kraken \[researcher\] {2}· Check.*… {2}4m49s · 46.1k tok$/,
-		);
-		expect(detailOf(at(80), "inky-kraken")).toBe(
-			edge(80, " │   claude-sonnet-4-5", "≈$0.41 · 74% cached · 14 tool calls"),
-		);
-		expect(detailOf(at(60), "inky-kraken")).toBe(
-			edge(60, " │   claude-sonnet-4-5", "≈$0.41 · 74% cached · 14 tool calls"),
-		);
+		expect(detailOf(at(80), "inky-kraken")).toBe(" │   ⎿ localSearch vision_route");
+		expect(detailOf(at(60), "inky-kraken")).toBe(" │   ⎿ localSearch vision_route");
 	});
 
 	it("lines up every column down the list", () => {
@@ -164,7 +160,7 @@ describe("token count of a row", () => {
 			200,
 		);
 		// 1M new prompt tokens + 200k output; 9M of the 10M prompt tokens were cache reads.
-		expect(rowOf(lines, "x-0001")).toMatch(/ {2}4m49s · 1.2M tok$/);
+		expect(rowOf(lines, "x-0001")).toMatch(/ {2}4m49s · 1.2M tok · ≈\$0\.41$/);
 		expect(detailOf(lines, "x-0001")).toContain("90% cached");
 		expect(detailOf(lines, "x-0001")).not.toContain("1.2M tok");
 	});

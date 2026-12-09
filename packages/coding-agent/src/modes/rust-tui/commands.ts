@@ -1,7 +1,7 @@
 /**
- * `host.commands` (`crates/octocode-tui/WIRE.md` §4.5): every command the `/` menu lists, as the Node menu lists them
+ * `host.commands` (`crates/octocode-tui/WIRE.md` §4.5): every command the `/` menu lists, as the menu lists them
  * (`menuCommands`): built-ins, feature, prompt-template and skill commands, aliases on their target's row, in
- * `SLASH_MENU_ORDER` with skills last, each with the argument values the Node menu completes (the session's models, the
+ * `SLASH_MENU_ORDER` with skills last, each with the argument values the menu completes (the session's models, the
  * model's thinking levels, the features' completions) and, on skill rows, the words that point to the skill. The client
  * completes and ranks; the host runs.
  */
@@ -14,18 +14,14 @@ import { getPromptCommands } from "../../core/prompt-templates.ts";
 import { getSkillCommands } from "../../core/skill-commands.ts";
 import { BUILTIN_SLASH_COMMANDS } from "../../core/slash-commands.ts";
 import { buildSkillVocabulary } from "../../octocode/ui/skill-words.ts";
-import {
-	getAutocompleteSourceTag,
-	getSlashCommands,
-	type SlashCommandSource,
-} from "../interactive/interactive-mode/autocomplete.ts";
-import { MENU_ALIASES, menuAliasesOf as aliasesOf, menuRank } from "../interactive/interactive-mode/command-menu.ts";
+import { getAutocompleteSourceTag, getSlashCommands, type SlashCommandSource } from "./host/autocomplete.ts";
+import { MENU_ALIASES, menuAliasesOf as aliasesOf, menuRank } from "./host/command-menu.ts";
 
 type HostCommands = Extract<TerminalHostFrame, { type: "host.commands" }>;
 type HostCommand = HostCommands["commands"][number];
 
 /**
- * The Node menu's commands with their completers (`getSlashCommands`), skills included, for a session the Node UI does
+ * The menu's commands with their completers (`getSlashCommands`), skills included, for a session that does
  * not draw: only the session is read, and the sign-in completer of `/providers` lists none: its page offers the choices.
  */
 export function menuCommandsOf(session: AgentSession): SlashCommand[] {
@@ -39,7 +35,7 @@ export function menuCommandsOf(session: AgentSession): SlashCommand[] {
 }
 
 /**
- * Built-ins whose arguments the Node menu completes from live data; `/help` completes from the menu the client already
+ * Built-ins whose arguments the menu completes from live data; `/help` completes from the menu the client already
  * has, and `/providers` opens its page, which offers the providers.
  */
 const LIVE_ARGUMENTS: ReadonlySet<string> = new Set(["model", "effort", "resume", "agents", "permissions", "plan"]);
@@ -49,7 +45,7 @@ const failedCompleters = new WeakMap<AgentSession, Set<string>>();
 
 /**
  * The values `command`'s completer offers for an empty argument; none from one that answers later (a promise) or fails.
- * The Node menu runs a feature's completer only while its own command is typed, so a failing one costs that command its
+ * The menu runs a feature's completer only while its own command is typed, so a failing one costs that command its
  * completions and nothing else; here every completer runs for the whole menu, which must not fail with it. A completer
  * is the feature's own code, so whatever it throws is its failure: reported once as that feature's error, never ours.
  */
@@ -200,13 +196,16 @@ export class HostCommandsFeed {
 	/** Follows `session`'s model and thinking-level changes from now on. */
 	follow(session: AgentSession): void {
 		this.unsubscribe?.();
-		this.unsubscribe = session.subscribe((event) => {
-			if (
-				event.type === "thinking_level_changed" ||
-				(event.type === "entry_appended" && event.entry.type === "model_change")
-			)
-				this.refresh(session);
-		});
+		this.unsubscribe = session.subscribe(
+			(event) => {
+				if (
+					event.type === "thinking_level_changed" ||
+					(event.type === "entry_appended" && event.entry.type === "model_change")
+				)
+					this.refresh(session);
+			},
+			{ deltas: false },
+		);
 	}
 
 	dispose(): void {

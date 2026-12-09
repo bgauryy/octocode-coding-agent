@@ -487,6 +487,18 @@ async function uiRequestFrames(): Promise<TerminalHostFrame[]> {
 		{ type: "extension_ui_request", id: "p2", method: "pickSession", initialScope: "all", actions: [] },
 		{
 			type: "extension_ui_request",
+			id: "th1",
+			method: "themeSelect",
+			title: "Welcome. Pick a theme:",
+			body: ["Moving the cursor previews a theme; nothing is saved until you finish."],
+			rows: [
+				{ label: "System (matches your terminal colors)", value: "system" },
+				{ label: "Dark", value: "dark" },
+				{ label: "Light", note: "for bright terminals", value: "light" },
+			],
+		},
+		{
+			type: "extension_ui_request",
 			id: "t3",
 			method: "trust",
 			title: "Do you trust this worktree?",
@@ -508,6 +520,7 @@ async function uiRequestFrames(): Promise<TerminalHostFrame[]> {
 			prepend: true,
 		},
 		{ type: "extension_ui_request", id: "v1", method: "open_view", view: "model", query: "acme/" },
+		{ type: "extension_ui_request", id: "f1", method: "run_foreground", command: "nvim", args: ["-d", "a.ts", "b.ts"] },
 		{
 			type: "extension_ui_request",
 			id: "g1",
@@ -628,7 +641,24 @@ function hostFrames(application: { history: unknown; asset: unknown; payload: un
 					epics: { backlog: 1, todo: 0, ongoing: 1, done: 2 },
 					closed: 3,
 				},
+				strip: [
+					{ label: "Skills", state: "ready", count: "17", detail: "global 3 · project 14" },
+					{ label: "Model", state: "attention", detail: "none selected · /providers" },
+				],
 			},
+			warnings: [
+				{
+					id: "mcp:browser",
+					source: "mcp",
+					severity: "error",
+					title: "MCP server browser failed",
+					detail: ["spawn ENOENT"],
+					fix: { command: "/mcp" },
+					firstSeen: 1,
+					lastSeen: 2,
+					count: 2,
+				},
+			],
 			keybindings: { "app.tools.expand": ["ctrl+o"], "app.model.select": [] },
 			platform: "darwin",
 			terminal: {
@@ -1205,6 +1235,7 @@ const CLIENT_FRAMES: TerminalClientFrame[] = [
 	{ type: "panel.key", id: "panel-1", data: "\u001b[A" },
 	{ type: "panel.size", id: "panel-1", width: 100, height: 30 },
 	{ type: "terminal.size", columns: 100, rows: 30 },
+	{ type: "widget.click", key: "octocode-agents", line: 2 },
 	{ type: "input.key", data: "\u001b" },
 	{ type: "editor.change", text: "!git st", cursor: 7 },
 	{ type: "editor.complete", id: "complete-1", text: "!git sta", cursor: 8 },
@@ -1331,7 +1362,7 @@ describe("rust tui wire fixtures", () => {
 			expectValid(TerminalMultiplexerSchema, multiplexerFacts(env), JSON.stringify(env));
 	});
 
-	it("shows the startup header under --verbose whatever quietStartup says, as the Node terminal does", () => {
+	it("shows the startup header under --verbose whatever quietStartup says", () => {
 		const settings = SettingsManager.inMemory({ quietStartup: true });
 		expect(hostSettings(settings).quietStartup).toBe(true);
 		expect(hostSettings(settings, undefined, { verbose: true }).quietStartup).toBe(false);
@@ -1354,7 +1385,7 @@ describe("rust tui wire fixtures", () => {
 			entryActivity({ id: "e1", parentId: null, timestamp: new Date(NOW).toISOString(), ...fields } as SessionEntry);
 		const custom = (customType: string, data: unknown) => entry({ type: "custom", customType, data });
 		const native = (event: Record<string, unknown>) => nativeActivity(event as unknown as AgentSessionEvent);
-		// Each sample with whether the Node terminal UI draws it in its chat.
+		// Each sample with whether the chat draws it.
 		const samples: Array<[boolean, ActivityData | undefined]> = [
 			[false, entry({ type: "model_change", provider: "faux", modelId: "faux-1" })],
 			[false, entry({ type: "thinking_level_change", thinkingLevel: "off" })],

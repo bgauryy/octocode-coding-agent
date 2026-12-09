@@ -2,7 +2,7 @@ import { stripVTControlCharacters } from "node:util";
 import "../../src/octocode/mcp-host/core-install.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConfigEntry, ConfigOp, ConfigResult } from "../../src/configuration/index.ts";
-import { ConfigurationSelectorComponent } from "../../src/modes/interactive/components/configuration-selector.ts";
+import { ConfigurationSelectorComponent } from "../../src/theme/configuration-selector.ts";
 import { initTheme } from "../../src/theme/theme.ts";
 import { type Sandbox, createSandbox } from "../discovery/fixtures.ts";
 import { configuration, globalSettingsFile, projectSettingsFile, readJson } from "./helpers.ts";

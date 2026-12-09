@@ -164,7 +164,7 @@ See [packages](packages.md), [skills](skills.md), [plugins](plugins.md) and [hoo
 | `terminal.surfaceFills` | boolean | `false` | Paint user messages and notice panels with a quiet tint blended into the terminal background instead of the theme's panel colors. |
 | `terminal.toolBands` | boolean | `false` | Tint each tool row with a quiet band blended from its state color into the terminal background. Themes that declare their own tool backgrounds keep them. |
 | `terminal.emojiMarks` | boolean | `false` | Use the emoji marks (🐚 🦀 🦈 beside notices, 🦑 in the terminal title) instead of the width-safe glyphs. Emoji width varies by terminal. |
-| `terminal.rustTuiExtras` | boolean | `false` | Rust terminal UI: right-click menus, middle click, the horizontal wheel and sixel images (with OCTOCODE_IMAGE_PROTOCOL=sixel). The Node terminal UI has none of them. |
+| `terminal.rustTuiExtras` | boolean | `false` | Rust terminal UI: right-click menus, middle click, the horizontal wheel and sixel images (with OCTOCODE_IMAGE_PROTOCOL=sixel). |
 | `terminal.hyperlinks` | `boolean \| "auto"` |  | OSC 8 hyperlinks: `true`, `false` or `auto`. `OCTOCODE_HYPERLINKS` overrides detection. |
 | `terminal.images` | `"kitty" \| "iterm2" \| "auto" \| false` |  | Inline image protocol: `"kitty"`, `"iterm2"`, `"auto"` or `false`. See [terminal images](configuration.md#terminal-images). |
 | `terminal.trueColor` | `boolean \| "auto"` |  | Truecolor output: `true`, `false` or `auto`. `OCTOCODE_TRUE_COLOR` overrides detection. |

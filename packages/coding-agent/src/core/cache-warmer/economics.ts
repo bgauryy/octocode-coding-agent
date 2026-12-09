@@ -105,7 +105,7 @@ export function getPromptCacheLifetime(
 				: retention;
 	const seconds = lifetimes[history];
 	if (!validSeconds(seconds)) return undefined;
-	// Legacy options leave the instructions to follow a long history; explicit mode then marks them at the long tier.
+	// Without an explicit instruction tier, the instructions follow a long history; explicit mode then marks them at the long tier.
 	const instructionTier = instructions ?? (longInstructionsOnly ? retention : undefined);
 	const layered =
 		instructionTier === "long" && history === "short" && validSeconds(lifetimes.long) && lifetimes.long > seconds;

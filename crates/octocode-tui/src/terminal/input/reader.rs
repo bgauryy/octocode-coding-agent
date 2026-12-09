@@ -129,6 +129,17 @@ mod sys {
         unsafe { libc::isatty(fd) == 1 }
     }
 
+    /// Waits up to `timeout_ms` for `fd` to become readable.
+    pub fn poll_readable(fd: RawFd, timeout_ms: i32) -> bool {
+        let mut pfd = libc::pollfd {
+            fd,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: one valid pollfd for the duration of the call.
+        unsafe { libc::poll(&mut pfd, 1, timeout_ms) > 0 && pfd.revents != 0 }
+    }
+
     /// The terminal to read: stdin when it is one, else the controlling terminal.
     pub fn open_terminal() -> io::Result<(RawFd, Option<OwnedFd>)> {
         let stdin = io::stdin().as_raw_fd();
@@ -146,19 +157,45 @@ const PAUSE: u8 = b'p';
 const RESUME: u8 = b'r';
 
 #[cfg(unix)]
+fn handle_control(
+    control: std::os::fd::RawFd,
+    paused: &mut bool,
+    acks: &std_mpsc::Sender<()>,
+) -> bool {
+    let mut commands = [0u8; 16];
+    match sys::read(control, &mut commands) {
+        // The handle was dropped.
+        Ok(0) => false,
+        Ok(count) => {
+            for command in &commands[..count] {
+                match *command {
+                    PAUSE => *paused = true,
+                    RESUME => *paused = false,
+                    _ => {}
+                }
+                let _ = acks.send(());
+            }
+            true
+        }
+        Err(error) if error.kind() == io::ErrorKind::Interrupted => true,
+        Err(_) => false,
+    }
+}
+
+#[cfg(unix)]
 fn run(
     input: std::os::fd::RawFd,
     _owned: Option<std::os::fd::OwnedFd>,
     control: std::os::fd::OwnedFd,
     acks: std_mpsc::Sender<()>,
-    events: mpsc::UnboundedSender<ReaderEvent>,
+    events: mpsc::Sender<ReaderEvent>,
 ) {
     use std::os::fd::AsRawFd;
     let control = control.as_raw_fd();
     let mut paused = false;
     let mut buffer = vec![0u8; 4096];
     let closed = |why: String| {
-        let _ = events.send(ReaderEvent::Closed(why));
+        let _ = events.blocking_send(ReaderEvent::Closed(why));
     };
     loop {
         let (control_ready, input_ready) = match sys::wait(control, (!paused).then_some(input)) {
@@ -167,25 +204,11 @@ fn run(
             Err(error) => return closed(format!("waiting for input failed: {error}")),
         };
         if control_ready {
-            let mut commands = [0u8; 16];
-            match sys::read(control, &mut commands) {
-                // The handle was dropped.
-                Ok(0) => return,
-                Ok(count) => {
-                    for command in &commands[..count] {
-                        match *command {
-                            PAUSE => paused = true,
-                            RESUME => paused = false,
-                            _ => {}
-                        }
-                        let _ = acks.send(());
-                    }
-                    // A pause wins over input that arrived with it.
-                    continue;
-                }
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                Err(_) => return,
+            if !handle_control(control, &mut paused, &acks) {
+                return;
             }
+            // A pause wins over input that arrived with it.
+            continue;
         }
         if !input_ready || paused {
             continue;
@@ -193,11 +216,21 @@ fn run(
         match sys::read(input, &mut buffer) {
             Ok(0) => return closed("the terminal closed its input".to_string()),
             Ok(count) => {
-                if events
-                    .send(ReaderEvent::Bytes(buffer[..count].to_vec()))
-                    .is_err()
-                {
-                    return;
+                let mut event = ReaderEvent::Bytes(buffer[..count].to_vec());
+                loop {
+                    match events.try_send(event) {
+                        Ok(()) => break,
+                        Err(mpsc::error::TrySendError::Closed(_)) => return,
+                        Err(mpsc::error::TrySendError::Full(unsent)) => {
+                            event = unsent;
+                            // Backpressure without blocking control commands (`pause` / drop).
+                            if sys::poll_readable(control, 5)
+                                && !handle_control(control, &mut paused, &acks)
+                            {
+                                return;
+                            }
+                        }
+                    }
                 }
             }
             Err(error)
@@ -212,7 +245,7 @@ fn run(
 
 impl Reader {
     /// Starts reading the terminal (stdin, or `/dev/tty` when stdin is not one). Fails when there is no terminal.
-    pub fn spawn(events: mpsc::UnboundedSender<ReaderEvent>) -> io::Result<Self> {
+    pub fn spawn(events: mpsc::Sender<ReaderEvent>) -> io::Result<Self> {
         #[cfg(unix)]
         {
             let (input, owned) = sys::open_terminal()?;
@@ -233,7 +266,7 @@ impl Reader {
     pub fn spawn_on(
         input: std::os::fd::RawFd,
         owned: Option<std::os::fd::OwnedFd>,
-        events: mpsc::UnboundedSender<ReaderEvent>,
+        events: mpsc::Sender<ReaderEvent>,
     ) -> io::Result<Self> {
         let (control_read, control_write) = sys::pipe()?;
         let (ack_tx, acks) = std_mpsc::channel();
@@ -283,7 +316,7 @@ mod tests {
     use std::os::fd::AsRawFd;
     use std::time::Instant;
 
-    fn next(rx: &mut mpsc::UnboundedReceiver<ReaderEvent>) -> Option<ReaderEvent> {
+    fn next(rx: &mut mpsc::Receiver<ReaderEvent>) -> Option<ReaderEvent> {
         let deadline = Instant::now() + Duration::from_secs(5);
         while Instant::now() < deadline {
             match rx.try_recv() {
@@ -300,7 +333,7 @@ mod tests {
     #[test]
     fn input_is_passed_on_and_end_of_input_is_reported_once() {
         let (read, write) = sys::pipe().unwrap_or_else(|error| panic!("{error}"));
-        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (tx, mut rx) = mpsc::channel(64);
         let reader = Reader::spawn_on(read.as_raw_fd(), Some(read), tx)
             .unwrap_or_else(|error| panic!("{error}"));
         assert!(sys::write(write.as_raw_fd(), b"ab").is_ok());
@@ -320,7 +353,7 @@ mod tests {
     fn a_paused_reader_leaves_input_for_another_program() {
         let (read, write) = sys::pipe().unwrap_or_else(|error| panic!("{error}"));
         let input = read.as_raw_fd();
-        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (tx, mut rx) = mpsc::channel(64);
         let reader =
             Reader::spawn_on(input, Some(read), tx).unwrap_or_else(|error| panic!("{error}"));
         reader.pause();
@@ -333,5 +366,38 @@ mod tests {
         reader.resume();
         assert!(sys::write(write.as_raw_fd(), b"y").is_ok());
         assert_eq!(next(&mut rx), Some(ReaderEvent::Bytes(b"y".to_vec())));
+    }
+
+    #[test]
+    fn bounded_input_applies_backpressure_without_deadlocking_pause() {
+        let (read, write) = sys::pipe().unwrap_or_else(|error| panic!("{error}"));
+        let (tx, mut rx) = mpsc::channel(2);
+        let reader = Reader::spawn_on(read.as_raw_fd(), Some(read), tx)
+            .unwrap_or_else(|error| panic!("{error}"));
+        // Fill the bounded queue (capacity 2) plus one in-flight read waiting on backpressure.
+        for byte in [b"1", b"2", b"3"] {
+            assert!(sys::write(write.as_raw_fd(), byte).is_ok());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // `pause` must complete promptly even while the bounded channel is full.
+        let started = Instant::now();
+        reader.pause();
+        assert!(
+            started.elapsed() < Duration::from_millis(250),
+            "pause blocked while input channel was full: {:?}",
+            started.elapsed()
+        );
+        // Drain what arrived and resume.
+        let mut received = Vec::new();
+        while let Ok(ReaderEvent::Bytes(bytes)) = rx.try_recv() {
+            received.extend(bytes);
+        }
+        assert!(
+            received.len() >= 2,
+            "expected buffered bytes, got {received:?}"
+        );
+        reader.resume();
+        drop(write);
+        drop(reader);
     }
 }

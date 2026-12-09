@@ -66,7 +66,7 @@ describe("tool schemas", () => {
 	}
 
 	it("requires the skill names its execute reads", async () => {
-		const fake = fakeHost();
+		const fake = fakeHost({ mcpExposure: "direct" });
 		Object.assign(fake.api.session, { getName: () => undefined });
 		await octocode(fake.api);
 		const ctx = fakeCtx({ cwd: tmp(), hasUI: true });

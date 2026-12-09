@@ -22,10 +22,10 @@ export function stageCodingAgentSkills(packageDir, target) {
 	const require = createRequire(join(packageDir, "package.json"));
 	// The package's `exports` do not list `package.json`, so find its folder on the module search path.
 	const root = require.resolve
-		.paths("octocode-mcp")
-		?.map((dir) => join(dir, "octocode-mcp"))
+		.paths("@octocodeai/octocode-mcp")
+		?.map((dir) => join(dir, "@octocodeai/octocode-mcp"))
 		.find((dir) => existsSync(join(dir, "package.json")));
-	if (!root) throw new Error("The octocode-mcp research package is not installed.");
+	if (!root) throw new Error("The @octocodeai/octocode-mcp research package is not installed.");
 	const source = join(root, "skills");
 	const names = readdirSync(source).filter((name) => existsSync(join(source, name, "SKILL.md")));
 	if (names.length === 0) throw new Error(`The installed Octocode research package has no skills: ${source}`);

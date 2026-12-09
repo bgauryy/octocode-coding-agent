@@ -3,9 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { ENV_AGENT_DIR, getDebugLogPath } from "../src/config.ts";
-import { handleDebugCommand } from "../src/modes/interactive/interactive-mode/info-commands.ts";
+import { handleDebugCommand } from "../src/modes/rust-tui/host/info-commands.ts";
 import { initTheme } from "../src/theme/theme.ts";
-import { createUiStore } from "../src/modes/interactive/state/store.ts";
+import { createUiStore } from "../src/modes/rust-tui/host/state/store.ts";
 
 const SECRET = "sk-ant-api03-" + "A".repeat(40);
 

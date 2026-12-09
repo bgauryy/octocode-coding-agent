@@ -2,7 +2,7 @@ import { activeRates, type AssistantMessage, type ModelCost, type ModelPromptCac
 import type { SessionEntry } from "./session-manager.ts";
 
 /** The minimum cacheable prompt for a model whose catalog entry lists none: the 1,024-token blocks providers cache in. */
-export const DEFAULT_MIN_CACHEABLE_TOKENS = 1024;
+const DEFAULT_MIN_CACHEABLE_TOKENS = 1024;
 
 /**
  * The model's minimum cacheable prompt in tokens: the catalog's `promptCache.minTokens`, else
@@ -138,7 +138,7 @@ export interface ModelPriceSource {
 }
 
 /** The model's cache-read price per token at the time `message` was billed, 0 when the model is unknown. */
-export function cacheReadRatePerToken(
+function cacheReadRatePerToken(
 	models: ModelPriceSource,
 	message: Pick<AssistantMessage, "provider" | "model" | "timestamp">,
 ): number {

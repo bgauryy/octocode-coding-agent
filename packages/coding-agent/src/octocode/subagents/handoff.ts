@@ -1,10 +1,11 @@
-import { renderPrompt } from "../../core/prompt-template.ts";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import type { FeatureSetup } from "../../core/features/index.ts";
 import { claimSuffix } from "../shared/claims.ts";
 import { onSecond } from "../shared/clock.ts";
 import { rewriteClaim } from "./handoff/claim-file.ts";
+import { markSuperseded } from "./handoff/supersede.ts";
+import { wakeGateOf } from "../wake/gate.ts";
 import { CLAIM_MARKER, claims, type Report, savePendingReport } from "./handoff/pending.ts";
 import { type ReceiptSession, ReportReceipts } from "./handoff/receipts.ts";
 import { sessionPhaseOf } from "../shared/session-phase.ts";
@@ -50,6 +51,8 @@ export class ReportQueue {
 	private replaceQueued: (details: object, content: string) => boolean = () => false;
 	/** The `details` object of each report's latest send: what identifies it in the session's queue. */
 	private readonly sent = new WeakMap<Report, object>();
+	/** The reports of each wave digest by its `details` object: what a rebuild of the digest reads. */
+	private readonly waves = new WeakMap<object, readonly Report[]>();
 	/** Reports whose notice was sent. */
 	private readonly noticed = new Set<string>();
 	/** Notices waiting for the parent's next step (`stepEnded`). */
@@ -205,6 +208,7 @@ export class ReportQueue {
 		}
 		if (batch.length > WAVE_DIGEST_THRESHOLD) {
 			const wave = buildWaveDigest(batch, this.items);
+			this.waves.set(wave.details, batch);
 			for (const report of batch) this.sent.set(report, wave.details);
 			try {
 				const sending = sendAgentReport(this.api, wave.report, wave.details, undefined, wake);
@@ -254,14 +258,13 @@ export class ReportQueue {
 	 */
 	supersede(id: string): void {
 		this.recorded();
-		for (const report of this.pending.values()) {
-			if (report.details.id !== id || report.superseded) continue;
-			report.superseded = true;
-			report.content = `${report.content}\n\n${renderPrompt("notices/subagents/superseded.md", { id })}`;
-			rewriteClaim(report);
+		for (const report of markSuperseded(this.pending.values(), id)) {
 			const details = this.sent.get(report);
+			// A wave digest is rebuilt from every report of its batch, never overwritten by one child's text.
+			const batch = details ? this.waves.get(details) : undefined;
+			const content = batch ? buildWaveDigest(batch, this.items).report.content : report.content;
 			try {
-				if (details) this.replaceQueued(details, report.content);
+				if (details && !this.replaceQueued(details, content)) wakeGateOf(this.api).replaceHeld(details, content);
 			} catch {
 				// The session was replaced: the report goes to the next one from its recovery copy, marked.
 			}

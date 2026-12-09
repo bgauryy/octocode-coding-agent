@@ -6,8 +6,7 @@
 //! Enter sends `invoke navigateTree [entryId]`; the host asks the branch-summary question itself
 //! (`ui.request select`).
 //!
-//! Source: `modes/interactive/components/tree-selector.ts`, `tree-selector/{structure,filter,row,
-//! entry-text}.ts`, `tree-selector/chrome.ts` (`TreeHelp`, `LabelInput`). `app.tree.editLabel` (shift+l) edits the
+//! `app.tree.editLabel` (shift+l) edits the
 //! highlighted entry's label in a one-line input under the list (Enter saves, an empty label removes it) with
 //! `invoke setEntryLabel [entryId, label | null]`, then fetches the tree again; the rows pan sideways together when the
 //! selected entry's text would otherwise start too far right to read (`renderHorizontalViewport`).

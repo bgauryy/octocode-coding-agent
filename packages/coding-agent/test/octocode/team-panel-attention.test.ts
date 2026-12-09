@@ -42,7 +42,9 @@ const lines = (members: Member[], traffic: Traffic[] = [], width = 120, rows?: n
 		line.replace(/\x1b\[[0-9;]*m/g, ""),
 	);
 
-const messageRow = (out: string[]) => out.find((line) => line.includes("↳"))!;
+// Contract: a live agent's reason (`⎿ asks parent`, `⎿ waits for your approval`) is the row under its head row, with the
+// open detail cells at its right edge; an agent without a reason or action gets only a detail row.
+const messageRow = (out: string[]) => out.find((line) => line.includes("⎿"))!;
 
 describe("agents panel: the agent that needs you", () => {
 	it("marks an agent with an unanswered question to this session, keeps its place and leads the header with the count", () => {
@@ -58,16 +60,16 @@ describe("agents panel: the agent that needs you", () => {
 		const row = out.findIndex((line) => /^ [├└] ◐ plucky-otter/.test(line));
 		// After busy-0001 and quiet-0002, each with its detail line: the order they joined in.
 		expect(row).toBe(5);
-		// The parent agent owns this answer, not the user: the reason, then the question, follow the open detail line.
-		expect(out[row + 2]).toContain("↳ asks parent");
-		expect(out[row + 3]).toContain(`✉ #11 → ${ME} · awaiting reply`);
-		expect(out[row + 4]).toContain('"Should I delete');
+		// The parent agent owns this answer, not the user: the reason, then the question, follow the head row.
+		expect(out[row + 1]).toContain("⎿ asks parent");
+		expect(out[row + 2]).toContain(`✉ #11 → ${ME} · awaiting reply`);
+		expect(out[row + 3]).toContain('"Should I delete');
 	});
 
 	it("treats a member waiting for an approval as needing the user", () => {
 		const out = lines([member("calm-heron", { waiting: "approval" }), member("swift-lynx")]);
 		expect(out[1]).toContain("◐ calm-heron");
-		expect(out[3]).toContain("↳ waits for your approval");
+		expect(out[2]).toContain("⎿ waits for your approval");
 	});
 
 	it("keeps user question dialogs distinct from messages awaiting the parent", () => {
@@ -75,8 +77,8 @@ describe("agents panel: the agent that needs you", () => {
 			[member("calm-heron", { waiting: "reply" }), member("plucky-otter")],
 			[ask("calm-heron"), ask("plucky-otter")],
 		);
-		expect(out.join("\n")).toContain("↳ waits for your answer");
-		expect(out.join("\n")).toContain("↳ asks parent");
+		expect(out.join("\n")).toContain("⎿ waits for your answer");
+		expect(out.join("\n")).toContain("⎿ asks parent");
 	});
 
 	it("reports approval, with the question's message and count, when a member waits for both", () => {
@@ -120,11 +122,11 @@ describe("agents panel: the agent that needs you", () => {
 						(/◐ .*asks parent/.test(line) && !line.includes("🦑")),
 				);
 				expect(at, `${width}x${rows}`).toBeGreaterThan(0);
-				// The mark and the count stay on the row; the reason on its ↳ line outlasts every other line.
+				// The mark and the count stay on the row; the reason on its ⎿ line outlasts every other line.
 				// The agent that needs you draws the waiting light: ⏺ means running only.
 				expect(out[at]).toContain("◐");
 				expect(out[at]).toContain("✉ 2");
-				expect(out.join("\n")).toContain("↳ asks parent");
+				expect(out.join("\n")).toContain("⎿ asks parent");
 				for (const line of out) expect(visibleWidth(line), `${width}x${rows}: ${line}`).toBeLessThanOrEqual(width);
 			}
 		}
@@ -142,7 +144,7 @@ describe("agents panel: the agent that needs you", () => {
 		const wide = lines([member("plucky-otter")], [ask("plucky-otter")], 140).join("\n");
 		const slim = lines([member("plucky-otter")], [ask("plucky-otter")], 56);
 		expect(wide).toContain('"Should I delete the legacy timeout path?"');
-		expect(messageRow(slim)).toContain("↳ asks parent");
+		expect(messageRow(slim)).toContain("⎿ asks parent");
 		expect(slim.join("\n")).not.toContain("→ you");
 	});
 });
@@ -176,19 +178,20 @@ describe("agents panel: messages under their sender", () => {
 	});
 
 	it("keeps every message line when the terminal allows, and only the waiting ones when it does not", () => {
-		const agents = [member("a-0001"), member("b-0002"), member("c-0003"), member("d-0004")];
-		const traffic = ["a-0001", "b-0002", "c-0003"].map((from, i) => ({
+		// The panel takes at most 10 rows: three open agents with two messages fit, four with three do not.
+		const agents = [member("a-0001"), member("b-0002"), member("c-0003")];
+		const traffic = ["a-0001", "b-0002"].map((from, i) => ({
 			id: i + 1,
 			from,
-			to: ["d-0004"],
+			to: ["c-0003"],
 			text: "hello there",
 			at: NOW - 1_000,
 			state: "delivered" as const,
 		}));
-		expect(lines(agents, traffic, 120, 60).filter((line) => line.includes("✉ #"))).toHaveLength(3);
-		const tight = lines(agents, [...traffic, ask("d-0004", 7)], 120, 18);
+		expect(lines(agents, traffic, 120, 60).filter((line) => line.includes("✉ #"))).toHaveLength(2);
+		const tight = lines(agents, [...traffic, ask("c-0003", 7)], 120, 18);
 		expect(tight.length).toBeLessThanOrEqual(6);
-		expect(tight.filter((line) => line.includes("↳"))).toEqual([expect.stringContaining("↳ asks parent")]);
+		expect(tight.filter((line) => line.includes("⎿"))).toEqual([expect.stringContaining("⎿ asks parent")]);
 	});
 });
 
@@ -204,23 +207,22 @@ describe("agents panel: finished rows", () => {
 		expect(done[1]).toMatch(/◉ old-gecko/);
 		// Elapsed time stays on the head; the expanded detail keeps only its remaining counts.
 		expect(done[1]).toMatch(/◉ old-gecko .* {2}1m39s$/);
-		expect(done[2]).toMatch(/^ +3 tool calls$/);
+		expect(done[2]).toMatch(/^ +⎿ 3 gaps found; fix plan in report +3 tool calls$/);
 		expect(visibleWidth(done[2])).toBe(120);
-		expect(done[3]).toContain("↳ 3 gaps found; fix plan in report");
 		expect(done[0]).not.toContain("done");
 		const failed = lines([], [], 120, undefined, finished("failed", "vitest: 4 failures") as never);
 		expect(failed[1]).toMatch(/⊗ old-gecko/);
-		expect(failed[3]).toContain("↳ vitest: 4 failures");
+		expect(failed[2]).toContain("⎿ vitest: 4 failures");
 		const stopped = lines([], [], 120, undefined, finished("stopped") as never);
 		expect(stopped[1]).toMatch(/⊘ old-gecko/);
-		expect(stopped.join("\n")).not.toContain("↳");
+		expect(stopped.join("\n")).not.toContain("⎿");
 		const blocked = lines([], [], 120, undefined, finished("blocked", "needs a decision") as never);
 		expect(blocked.join("\n")).not.toContain("needs you");
 		expect(blocked[1]).toMatch(/◐ old-gecko/);
-		expect(blocked[3]).toContain("↳ blocked: needs a decision");
+		expect(blocked[2]).toContain("⎿ blocked: needs a decision");
 		const unknown = lines([], [], 120, undefined, [{ member: gone, at: NOW - 1_000 }] as never);
 		expect(unknown[1]).toMatch(/○ old-gecko/);
-		expect(unknown[3]).toContain("↳ left");
+		expect(unknown[2]).toContain("⎿ left");
 	});
 
 	it("keeps the outcome the host reports after the row left, for FINISHED_MS", () => {

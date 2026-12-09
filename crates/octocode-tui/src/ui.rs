@@ -45,6 +45,7 @@ use crate::theme::{Theme, Token};
 
 pub use component::{Component, Ctx, Layer};
 pub use interact::InteractionRegistry;
+use interact::{Accepts, Region, Target};
 pub use pointer::{PointerEvent, PointerState};
 
 /// The cursor a component asks for.
@@ -102,7 +103,7 @@ pub struct DrawReport {
 }
 
 /// Lines a lines widget shows (`MAX_WIDGET_LINES`); a longer one ends in `... (widget truncated)`.
-const MAX_WIDGET_LINES: usize = 10;
+const MAX_WIDGET_LINES: usize = 16;
 
 /// One widget line as Node's `Text(line, 1, 0)` draws it: its SGR colours kept and every other control sequence
 /// removed, tabs as three spaces, wrapped with one column of padding on each side (`fitHorizontalPadding`). A blank
@@ -138,43 +139,72 @@ fn widget_text_rows(text: &str, base: Style, width: u16) -> Vec<Line<'static>> {
 /// The rows of the lines widgets at `placement` (`setFeatureWidget`): each widget's first `MAX_WIDGET_LINES` lines in
 /// the terminal's own colours, then a muted `... (widget truncated)` when it has more. The rows above the editor lead
 /// with one blank row, with or without widgets (`renderWidgetContainer`'s spacer).
+#[cfg(test)]
 fn widget_rows(
     store: &Store,
     theme: &Theme,
     placement: WidgetPlacement,
     width: u16,
 ) -> Vec<Line<'static>> {
-    let mut rows = Vec::new();
+    widget_rows_owned(store, theme, placement, width)
+        .into_iter()
+        .map(|(line, _)| line)
+        .collect()
+}
+
+/// A widget row and the widget line it draws (`(key, index)`; none for the spacer and the truncation note).
+type OwnedRow = (Line<'static>, Option<(String, usize)>);
+
+fn widget_rows_owned(
+    store: &Store,
+    theme: &Theme,
+    placement: WidgetPlacement,
+    width: u16,
+) -> Vec<OwnedRow> {
+    let mut rows: Vec<OwnedRow> = Vec::new();
     if placement == WidgetPlacement::AboveEditor {
-        rows.push(Line::default());
+        rows.push((Line::default(), None));
     }
-    for widget in store
-        .status
-        .widgets
-        .values()
-        .filter(|widget| widget.placement == placement)
-    {
-        for line in widget.lines.iter().take(MAX_WIDGET_LINES) {
-            rows.extend(widget_text_rows(line, Style::default(), width));
+    for (key, widget) in store.status.widgets.iter_keyed() {
+        if widget.placement != placement {
+            continue;
+        }
+        for (index, line) in widget.lines.iter().take(MAX_WIDGET_LINES).enumerate() {
+            let owner = Some((key.to_string(), index));
+            rows.extend(
+                widget_text_rows(line, Style::default(), width)
+                    .into_iter()
+                    .map(|row| (row, owner.clone())),
+            );
         }
         if widget.lines.len() > MAX_WIDGET_LINES {
-            rows.extend(widget_text_rows(
-                "... (widget truncated)",
-                theme.style(Token::Muted),
-                width,
-            ));
+            rows.extend(
+                widget_text_rows("... (widget truncated)", theme.style(Token::Muted), width)
+                    .into_iter()
+                    .map(|row| (row, None)),
+            );
         }
     }
     rows
 }
 
-fn rows_height(rows: &[Line<'static>]) -> u16 {
-    u16::try_from(rows.len()).unwrap_or(u16::MAX)
-}
-
-fn render_rows(rows: &[Line<'static>], area: Rect, buf: &mut Buffer) {
-    for (y, line) in (area.top()..area.bottom()).zip(rows) {
+/// Draws widget rows and makes each row that shows a widget line clickable: a click reaches the widget's component
+/// (the agents panel opens an agent's detail).
+fn render_widget_rows(rows: &[OwnedRow], area: Rect, buf: &mut Buffer, view: &mut ViewState) {
+    for (y, (line, owner)) in (area.top()..area.bottom()).zip(rows) {
         buf.set_line(area.x, y, line, area.width);
+        if let Some((key, index)) = owner {
+            view.interact.add(
+                Region::new(
+                    Rect::new(area.x, y, area.width, 1),
+                    Target::WidgetLine {
+                        key: key.clone(),
+                        line: *index,
+                    },
+                )
+                .accepts(Accepts::CLICK),
+            );
+        }
     }
 }
 
@@ -192,6 +222,35 @@ fn take_bottom(area: &mut Rect, height: u16) -> Rect {
 }
 
 /// Draws the whole UI into `buf` (the testable core of `draw`).
+/// Before a session exists: nothing but the host's dialogs, over a blank screen (`--pre-session`).
+fn render_pre_session(
+    ctx: &Ctx<'_>,
+    view: &mut ViewState,
+    area: Rect,
+    buf: &mut Buffer,
+) -> DrawReport {
+    let layers = std::mem::take(&mut view.layers);
+    for (index, (id, layer)) in layers.iter().enumerate() {
+        let z = u16::try_from(index + 1)
+            .unwrap_or(u16::MAX / 100)
+            .saturating_mul(100);
+        view.interact.set_z(z);
+        if layer.modal() {
+            view.interact.blocker(area, id);
+        }
+        layer.render(ctx, area, buf, view);
+        if let Some(delay) = layer.next_frame_in(ctx, view) {
+            view.request_frame_in(delay);
+        }
+    }
+    view.layers = layers;
+    DrawReport {
+        next_frame_in: view.next_frame.take(),
+        rehovered: false,
+        top: area.y,
+    }
+}
+
 pub fn render_root(
     store: &Store,
     theme: &Theme,
@@ -208,23 +267,28 @@ pub fn render_root(
     view.pointer.options = pointer::PointerOptions::for_store(store);
     view.popup.sync(store);
 
+    if store.app.pre_session {
+        return render_pre_session(&ctx, view, area, buf);
+    }
+
     let width = area.width;
     let footer = footer::Footer;
     let editor = editor::Editor;
     let working = working::WorkingRow;
     let queue = queue::QueueArea;
 
-    let above_rows = widget_rows(store, theme, WidgetPlacement::AboveEditor, width);
-    let below_rows = widget_rows(store, theme, WidgetPlacement::BelowEditor, width);
+    let above_owned = widget_rows_owned(store, theme, WidgetPlacement::AboveEditor, width);
+    let below_owned = widget_rows_owned(store, theme, WidgetPlacement::BelowEditor, width);
+    let (above_len, below_len) = (above_owned.len(), below_owned.len());
 
     let mut rest = area;
     let footer_area = take_bottom(&mut rest, footer.desired_height(&ctx, width));
-    let below_area = take_bottom(&mut rest, rows_height(&below_rows));
+    let below_area = take_bottom(&mut rest, u16::try_from(below_len).unwrap_or(u16::MAX));
     // The completion list draws itself under the editor box; its rows are kept free here.
     take_bottom(&mut rest, view.popup.height(store));
     let editor_area = take_bottom(&mut rest, editor.desired_height(&ctx, width));
     // Node's chrome: the queued messages, the status, then the widgets right above the editor.
-    let above_area = take_bottom(&mut rest, rows_height(&above_rows));
+    let above_area = take_bottom(&mut rest, u16::try_from(above_len).unwrap_or(u16::MAX));
     let working_area = take_bottom(&mut rest, working.desired_height(&ctx, width));
     let queue_area = take_bottom(&mut rest, queue.desired_height(&ctx, width));
     // Regular mode: the live transcript takes only its own rows, right above the chrome.
@@ -245,11 +309,11 @@ pub fn render_root(
     };
 
     transcript::Transcript.render(&ctx, main_area, buf, view);
-    render_rows(&above_rows, above_area, buf);
+    render_widget_rows(&above_owned, above_area, buf, view);
     queue.render(&ctx, queue_area, buf, view);
     working.render(&ctx, working_area, buf, view);
     editor.render(&ctx, editor_area, buf, view);
-    render_rows(&below_rows, below_area, buf);
+    render_widget_rows(&below_owned, below_area, buf, view);
     footer.render(&ctx, footer_area, buf, view);
 
     view.interact.set_z(10);

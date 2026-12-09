@@ -1,7 +1,7 @@
 import { REVIEW_MARKER_MS } from "@octocodeai/octocode-contracts/backlogs";
 import type { Item } from "./item.ts";
 
-export { QA_ROUND_CAP, REVIEW_MARKER_MS } from "@octocodeai/octocode-contracts/backlogs";
+export { REVIEW_MARKER_MS } from "@octocodeai/octocode-contracts/backlogs";
 
 /**
  * Whether a QA review runs on `item` now: it is ongoing and carries a fresh review marker. Every code path that

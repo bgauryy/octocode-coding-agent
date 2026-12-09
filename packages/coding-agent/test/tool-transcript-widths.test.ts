@@ -3,7 +3,7 @@ import { visibleWidth } from "@octocodeai/octocode-tui";
 import { beforeAll, describe, expect, test } from "vitest";
 
 import type { ToolDefinition } from "../src/core/features/types.ts";
-import { ToolExecutionComponent } from "../src/modes/interactive/components/tool-execution.ts";
+import { ToolExecutionComponent } from "../src/modes/rust-tui/host/components/tool-execution.ts";
 import { resultBlock, toolHeader } from "../src/octocode/render/tool.ts";
 import { initTheme, theme } from "../src/theme/theme.ts";
 import { stripAnsi } from "../src/utils/ansi.ts";

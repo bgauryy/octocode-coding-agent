@@ -39,8 +39,7 @@
 		],
 		"registry": {
 			"@octocodeai/octocode-browser-tools": "0.1.0",
-			"@octocodeai/octocode-native": "20.1.0",
-			"octocode-mcp": "20.2.0"
+			"@octocodeai/octocode-native": "20.1.0"
 		}
 	},
 	"scripts": {
@@ -72,6 +71,7 @@
 		"@octocodeai/octocode-browser-tools": "link:../../../octocode/packages/octocode-browser-tools",
 		"@octocodeai/octocode-common": "1.3.0",
 		"@octocodeai/octocode-contracts": "1.3.0",
+		"@octocodeai/octocode-mcp": "20.3.2",
 		"@octocodeai/octocode-native": "link:../../../octocode/packages/octocode-native",
 		"@octocodeai/octocode-projections": "1.3.0",
 		"@octocodeai/octocode-tui": "1.3.0",
@@ -86,7 +86,6 @@
 		"hosted-git-info": "^10.1.1",
 		"ignore": "^7.0.16",
 		"minimatch": "^11",
-		"octocode-mcp": "link:../../../octocode/packages/octocode-mcp",
 		"proper-lockfile": "^4.1.2",
 		"quickjs-wasi": "3.7.0",
 		"semver": "^7.8.6",
@@ -103,8 +102,8 @@
 	},
 	"devDependencies": {
 		"@octocodeai/octocode-acp": "workspace:*",
+		"@octocodeai/octocode-agent-mcp": "workspace:*",
 		"@octocodeai/octocode-db": "workspace:*",
-		"@octocodeai/octocode-mcp": "workspace:*",
 		"@octocodeai/octocode-sandbox-runtime": "link:../../../octocode-sandbox-runtime",
 		"@octocodeai/octocode-terminal": "workspace:*",
 		"@opencode-ai/models": "0.0.149",

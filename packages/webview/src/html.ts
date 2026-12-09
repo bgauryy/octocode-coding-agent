@@ -46,7 +46,7 @@ WorkspaceView.mountPage();</script>
 
 /**
  * The page the user-level daemon serves at every page path: live, with no data embedded. The scope comes from the URL
- * (`/w/<id>/`, `/w/<id>/s/<session>/`, or the older `?s=` and `?r=`), and the token from the launch link.
+ * (`/w/<id>/`, `/w/<id>/s/<session>/`, or `?s=`), and the token from the launch link.
  */
 export function renderDaemonHtml(): string {
 	return renderBacklogHtml(

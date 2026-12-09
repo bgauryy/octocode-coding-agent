@@ -1,6 +1,6 @@
 import { CountdownTimer, type TUI, animationClock, rgbColor, styleText } from "@octocodeai/octocode-tui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { WorkingStatusIndicator } from "../src/modes/interactive/components/status-indicator.ts";
+import { WorkingStatusIndicator } from "../src/modes/rust-tui/host/components/status-indicator.ts";
 import { initTheme } from "../src/theme/theme.ts";
 import { bannerHeader } from "../src/octocode/ui/chrome.ts";
 import { stripAnsi } from "../src/utils/ansi.ts";

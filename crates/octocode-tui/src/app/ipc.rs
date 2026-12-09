@@ -33,19 +33,13 @@ pub fn parse_fd(value: &str) -> Result<i32> {
 /// stdout or stderr. It gets `FD_CLOEXEC` before anything reads it, so `$EDITOR` and every other child the client
 /// spawns never inherits the host's channel. Call it before anything spawns a process, inside the tokio runtime.
 #[cfg(unix)]
-pub fn connect_fd(
-    fd: i32,
-    actions: mpsc::UnboundedSender<Action>,
-) -> Result<mpsc::UnboundedSender<ClientFrame>> {
+pub fn connect_fd(fd: i32, actions: mpsc::Sender<Action>) -> Result<mpsc::Sender<ClientFrame>> {
     let stream = UnixStream::from_std(adopt_fd(fd)?)?;
     Ok(start(stream, actions))
 }
 
 #[cfg(not(unix))]
-pub fn connect_fd(
-    _fd: i32,
-    _actions: mpsc::UnboundedSender<Action>,
-) -> Result<mpsc::UnboundedSender<ClientFrame>> {
+pub fn connect_fd(_fd: i32, _actions: mpsc::Sender<Action>) -> Result<mpsc::Sender<ClientFrame>> {
     anyhow::bail!("--ipc-fd needs a Unix system")
 }
 
@@ -107,13 +101,10 @@ fn adopt_fd(fd: i32) -> Result<std::os::unix::net::UnixStream> {
     Ok(stream)
 }
 
-/// Starts the reader and writer tasks over `stream`. Returns the frame sender.
-fn start(
-    stream: UnixStream,
-    actions: mpsc::UnboundedSender<Action>,
-) -> mpsc::UnboundedSender<ClientFrame> {
+/// Starts the reader and writer tasks over `stream`. Returns the bounded frame sender.
+fn start(stream: UnixStream, actions: mpsc::Sender<Action>) -> mpsc::Sender<ClientFrame> {
     let (read_half, mut write_half) = stream.into_split();
-    let (frames_tx, mut frames_rx) = mpsc::unbounded_channel::<ClientFrame>();
+    let (frames_tx, mut frames_rx) = mpsc::channel::<ClientFrame>(1024);
 
     let reader_actions = actions.clone();
     tokio::spawn(async move {
@@ -122,7 +113,7 @@ fn start(
             match lines.next_line().await {
                 Ok(Some(line)) => {
                     if let Some(action) = line_action(&line)
-                        && reader_actions.send(action).is_err()
+                        && reader_actions.send(action).await.is_err()
                     {
                         return;
                     }
@@ -131,7 +122,7 @@ fn start(
                 Err(error) => break error.to_string(),
             }
         };
-        let _ = reader_actions.send(Action::Disconnected { reason });
+        let _ = reader_actions.send(Action::Disconnected { reason }).await;
     });
 
     tokio::spawn(async move {
@@ -139,10 +130,12 @@ fn start(
             let line = match encode_client_frame(&frame) {
                 Ok(line) => line,
                 Err(error) => {
-                    let _ = actions.send(Action::Notice {
-                        level: crate::store::NoticeLevel::Error,
-                        text: format!("Could not encode a frame for the host: {error}"),
-                    });
+                    let _ = actions
+                        .send(Action::Notice {
+                            level: crate::store::NoticeLevel::Error,
+                            text: format!("Could not encode a frame for the host: {error}"),
+                        })
+                        .await;
                     continue;
                 }
             };
@@ -198,7 +191,7 @@ mod tests {
     #[tokio::test]
     async fn the_inherited_socket_carries_frames_both_ways() {
         let (host, fd) = inherited_end();
-        let (actions_tx, mut actions_rx) = mpsc::unbounded_channel();
+        let (actions_tx, mut actions_rx) = mpsc::channel(64);
         let frames = connect_fd(fd, actions_tx).unwrap();
         assert_ne!(descriptor_flags(fd) & libc::FD_CLOEXEC, 0);
 
@@ -211,6 +204,7 @@ mod tests {
             .send(ClientFrame::Resync {
                 reason: "test".to_string(),
             })
+            .await
             .unwrap();
         let line = lines.next_line().await.unwrap().unwrap();
         assert_eq!(line, r#"{"type":"resync","reason":"test"}"#);
@@ -262,5 +256,40 @@ mod tests {
         // The descriptor stays open here; a child (as `$EDITOR` would be) finds it closed.
         assert_eq!(child_sees(fd), "closed");
         assert_eq!(stream.as_raw_fd(), fd);
+    }
+
+    #[tokio::test]
+    async fn bounded_action_channel_applies_backpressure_under_host_flood() {
+        let (host, fd) = inherited_end();
+        let (actions_tx, mut actions_rx) = mpsc::channel(4);
+        let _frames = connect_fd(fd, actions_tx).unwrap();
+        let mut host = UnixStream::from_std({
+            host.set_nonblocking(true).unwrap();
+            host
+        })
+        .unwrap();
+        // Send 32 frames while the receiver is paused; queue length must never exceed capacity (4).
+        let line = "{\"type\":\"response\",\"id\":\"flood\",\"ok\":true,\"data\":{}}\n";
+        for _ in 0..32 {
+            host.write_all(line.as_bytes()).await.unwrap();
+        }
+        host.flush().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        assert!(
+            actions_rx.len() <= 4,
+            "bounded channel exceeded capacity: {}",
+            actions_rx.len()
+        );
+        // Draining receives all 32 frames cleanly once the consumer resumes.
+        let mut count = 0;
+        while count < 32 {
+            let action = tokio::time::timeout(Duration::from_secs(2), actions_rx.recv())
+                .await
+                .expect("timed out draining flooded frames")
+                .expect("channel closed early");
+            assert!(matches!(action, Action::Host(HostFrame::Response(_))));
+            count += 1;
+        }
+        assert_eq!(count, 32);
     }
 }

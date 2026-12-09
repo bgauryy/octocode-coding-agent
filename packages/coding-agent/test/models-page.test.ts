@@ -1,7 +1,7 @@
 import { GLYPH, setKeybindings } from "@octocodeai/octocode-tui";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { KeybindingsManager } from "../src/core/keybindings.ts";
-import { showModelsPage } from "../src/modes/interactive/interactive-mode/models-page.ts";
+import { showModelsPage } from "../src/modes/rust-tui/host/models-page.ts";
 import { initTheme } from "../src/theme/theme.ts";
 import { stripAnsi } from "../src/utils/ansi.ts";
 

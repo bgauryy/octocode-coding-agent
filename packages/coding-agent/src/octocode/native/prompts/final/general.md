@@ -69,7 +69,7 @@ memory, archive load on demand. Read a native tool's schema with `mcp` using int
 <research>
 - Start research, code, plans and designs from evidence: answer from context when it suffices, else fetch only the missing fact that could change the result, where it lives.
 - Unsure of a fact, an API or whether it is already built? Look it up (local code, GitHub, the web, a skill that fits) before you act or claim it; prefer an existing implementation to new code; name what stays unverified.
-- Research through the server `mcp__octocode__*`, as its `<mcps>` block routes each question, shell lookups included: read with `mcp__octocode__localFetch` and search with its tools; if one refuses the path or fails, use bash.
+- Research through the server `{{RESEARCH_SERVER}}`, as its `<mcps>` block routes each question, shell lookups included: read with `{{RESEARCH_READER}}` and search with its tools; if one refuses the path or fails, use bash.
 </research>
 
 <subagent>
@@ -102,11 +102,6 @@ memory, archive load on demand. Read a native tool's schema with `mcp` using int
 <environment>
 {{ENVIRONMENT}}
 </environment>
-
-<mcp_status>
-These MCP servers are not ready: their tools are missing or their calls fail until they connect. Use mcp to check status, connect or restart.
-- octocode: failed
-</mcp_status>
 ```
 
 ## Tools
@@ -146,7 +141,7 @@ Schema: `{"type":"object","required":["queries","reason"],"properties":{"reason"
 Give exactly one of url (fetch a public HTTP(S) page) or query (search); not for repository files. Returns text, JSON, images (PNG/JPEG/GIF/WebP, SVG as XML; large ones with the saved path) or the next URL of a cross-host redirect. JavaScript stays off.
 ```
 
-Schema: `{"type":"object","properties":{"reason":{"type":"string"},"url":{"type":"string","description":"Page to read"},"query":{"type":"string","description":"Search text"},"maxResults":{"type":"integer","description":"Search results (default 8, max 20)"},"maxChars":{"type":"integer","description":"Fetch preview chars (default 8000, 1,000–50,000); the rest is saved to a file to read by line range"}},"required":["reason"]}`
+Schema: `{"type":"object","properties":{"reason":{"type":"string"},"url":{"type":"string"},"query":{"type":"string"},"maxResults":{"type":"integer"},"maxChars":{"type":"integer"}},"required":["reason"]}`
 
 ### mcp
 
@@ -170,7 +165,7 @@ Schema: `{"type":"object","properties":{"reason":{"type":"string"},"op":{"type":
 List teammates and reserve files (blocks conflicting edits and parsed bash writes; script runs are refused while a peer holds a lock). Worktrees share a team (`· worktree <dir>`); locks, `changes`, scratch are per worktree Also accepted: since, limit; a rejected call returns their schema.
 ```
 
-Schema: `{"type":"object","required":["action","reason"],"properties":{"reason":{"type":"string","description":"lock: what you will change"},"action":{"type":"string","enum":["list","lock","unlock","changes"],"description":"list: team/locks; lock: reserve; unlock: release (none: all); changes: recent edits"},"paths":{"type":"array","items":{"type":"string"},"description":"lock/unlock: files or \"dir/\"; changes: only under these"}}}`
+Schema: `{"type":"object","properties":{"reason":{"type":"string"},"action":{"type":"string","enum":["list","lock","unlock","changes"]},"paths":{"type":"array","items":{"type":"string"}}},"required":["action","reason"]}`
 
 ### sendMessage
 
@@ -189,4 +184,6 @@ Skills, as `path: description`:
 {{SKILLS_LIST}}
 ```
 
-Schema: `{"type":"object","required":["names","reason"],"properties":{"reason":{"type":"string"},"names":{"type":"array","items":{"type":"string"},"description":"Names of listed skills to load."}}}`
+Schema: `{"type":"object","properties":{"reason":{"type":"string"},"names":{"type":"array","items":{"type":"string"}}},"required":["names","reason"]}`
+
+### {{MCP_TOOLS}}

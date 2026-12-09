@@ -3,8 +3,8 @@
  * queues, and the input the bridge holds itself: lines typed while compaction runs (sent when it ends) and lines carried
  * over a session switch (sent on Enter in an empty editor). Every change of any of them goes out as `host.queue`, whole, with the ids the queue list's operations take: it is the
  * only queue the client reads.
- * The queue list's operations reach a held line by its `held-N` id, as the Node queue list reaches its compaction queue
- * (`modes/interactive/interactive-mode/queue-manager.ts`); session ids go to the session.
+ * The queue list's operations reach a held line by its `held-N` id.
+ * Compaction-queue lines are held in the host; session ids go to the session.
  */
 
 import type { TerminalHostFrame } from "@octocodeai/octocode-contracts";
@@ -89,13 +89,16 @@ export class BridgeQueue {
 	 */
 	follow(session: AgentSession): void {
 		this.unsubscribe?.();
-		this.unsubscribe = session.subscribe((event) => {
-			if (event.type === "queue_update" || event.type === "compaction_start") this.publish();
-			else if (event.type === "compaction_end") {
-				this.publish();
-				this.host.run(() => this.deliver(false));
-			}
-		});
+		this.unsubscribe = session.subscribe(
+			(event) => {
+				if (event.type === "queue_update" || event.type === "compaction_start") this.publish();
+				else if (event.type === "compaction_end") {
+					this.publish();
+					this.host.run(() => this.deliver(false));
+				}
+			},
+			{ deltas: false },
+		);
 	}
 
 	dispose(): void {
@@ -120,7 +123,7 @@ export class BridgeQueue {
 
 	/**
 	 * Another session is about to be bound: what was held, and the outgoing session's own queues (`queued`, taken from it
-	 * before it is invalidated), wait for the person there (`carried`), in order and by kind, as in the Node UI.
+	 * before it is invalidated), wait for the person there (`carried`), in order and by kind.
 	 */
 	carry(queued: { steering: readonly string[]; followUp: readonly string[] } = { steering: [], followUp: [] }): void {
 		const of = (mode: QueueMode, texts: readonly string[]): Held[] => [
@@ -264,7 +267,7 @@ export class BridgeQueue {
 
 	/**
 	 * A session message released with no run to wait for (`idle`): it is sent now with its kind, images and source, as
-	 * the Node queue list sends it (`sendReleased`); during compaction a text-only one waits with the held lines.
+	 * a queue release sends it; during compaction a text-only one waits with the held lines.
 	 */
 	sendReleased(released: ReleasedQueuedInput): ClientRelease {
 		if (released.outcome !== "idle") return { outcome: released.outcome };

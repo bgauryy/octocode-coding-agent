@@ -37,7 +37,7 @@ pub enum Stop {
     Length,
 }
 
-/// The stop reason, read from `stopReason` alone as the Node UI does (`appendStopReasonFooter`): `status` is derived
+/// The stop reason, read from `stopReason` alone as the host does: `status` is derived
 /// from it on the host (`length` reads `interrupted` there), so it adds nothing.
 pub fn stop_of(message: &Message) -> Option<Stop> {
     match message.stop_reason.as_deref() {
@@ -127,7 +127,7 @@ impl std::fmt::Debug for StreamCaches {
 
 impl StreamCaches {
     /// The committed part of a streaming block as Markdown, through the block's stream cache.
-    fn markdown(
+    pub(super) fn markdown(
         &mut self,
         key: &str,
         committed: &str,
@@ -168,6 +168,109 @@ impl StreamCaches {
     }
 }
 
+/// Per-cell render budgets for assistant markdown so one huge response cannot stall a frame.
+/// While streaming, keep a tight 32 KiB / 2,000-line TAIL so the live end stays visible and fast;
+/// once settled, allow up to 256 KiB / 8,000 lines so normal long replies render unclipped.
+const MAX_STREAMING_MARKDOWN_BYTES: usize = 32 * 1024;
+const MAX_STREAMING_MARKDOWN_LINES: usize = 2_000;
+const MAX_SETTLED_MARKDOWN_BYTES: usize = 256 * 1024;
+const MAX_SETTLED_MARKDOWN_LINES: usize = 8_000;
+
+/// How far a streaming clip's start moves at once: the clipped source keeps its start (so the stream cache keeps its
+/// prefix) for this many bytes of growth instead of moving on every new line.
+const STREAMING_CLIP_STEP: usize = 8 * 1024;
+
+/// `start`, the earliest start that fits the budget, moved forward to the next multiple of `STREAMING_CLIP_STEP`
+/// (then to the next line start when `start` was one). The result depends on `text`'s head alone, so it holds while
+/// the text grows at its end.
+fn coarse_start(text: &str, start: usize) -> usize {
+    if start == 0 {
+        return 0;
+    }
+    let mut stepped = start.div_ceil(STREAMING_CLIP_STEP) * STREAMING_CLIP_STEP;
+    if stepped >= text.len() {
+        return start;
+    }
+    if text.as_bytes()[start - 1] == b'\n' {
+        match text.as_bytes()[stepped - 1..]
+            .iter()
+            .position(|&b| b == b'\n')
+        {
+            Some(offset) if stepped + offset < text.len() => return stepped + offset,
+            _ => return start,
+        }
+    }
+    while !text.is_char_boundary(stepped) {
+        stepped += 1;
+    }
+    stepped
+}
+
+fn clip_markdown_budget(text: &str, streaming: bool) -> (&str, Option<(usize, usize)>) {
+    let (max_bytes, max_lines) = if streaming {
+        (MAX_STREAMING_MARKDOWN_BYTES, MAX_STREAMING_MARKDOWN_LINES)
+    } else {
+        (MAX_SETTLED_MARKDOWN_BYTES, MAX_SETTLED_MARKDOWN_LINES)
+    };
+    let bytes = text.as_bytes();
+    let over_bytes = bytes.len() > max_bytes;
+    let mut over_lines = false;
+    if !over_bytes {
+        let mut lines = 1usize;
+        for &byte in bytes {
+            if byte == b'\n' {
+                lines += 1;
+                if lines > max_lines {
+                    over_lines = true;
+                    break;
+                }
+            }
+        }
+        if !over_lines {
+            return (text, None);
+        }
+    }
+    // Keep the TAIL (last `max_lines` lines / `max_bytes` bytes), snapped forward to a valid UTF-8 / line boundary.
+    let mut start = bytes.len();
+    let mut kept_lines = 0usize;
+    let mut pos = bytes.len();
+    if pos > 0 && bytes[pos - 1] == b'\n' {
+        pos -= 1;
+    }
+    while pos > 0 {
+        let line_start = bytes[..pos]
+            .iter()
+            .rposition(|&b| b == b'\n')
+            .map_or(0, |idx| idx + 1);
+        let span = bytes.len() - line_start;
+        if kept_lines >= max_lines || (span > max_bytes && kept_lines > 0) {
+            break;
+        }
+        if kept_lines == 0 && span > max_bytes {
+            let mut limit = bytes.len() - max_bytes;
+            while limit < bytes.len() && !text.is_char_boundary(limit) {
+                limit += 1;
+            }
+            start = limit;
+            break;
+        }
+        start = line_start;
+        kept_lines += 1;
+        if line_start == 0 {
+            break;
+        }
+        pos = line_start - 1;
+    }
+    if streaming {
+        start = coarse_start(text, start);
+    }
+    let kept = &text[start..];
+    let skipped = &text[..start];
+    let omitted_bytes = skipped.len();
+    let omitted_lines = skipped.as_bytes().iter().filter(|&&b| b == b'\n').count();
+    (kept, Some((omitted_lines, omitted_bytes)))
+}
+
 /// Markdown while final; committed lines as Markdown and the partial last line as plain text while streaming.
 /// The text is trimmed as `contentText(..).trim()` is; a streaming text keeps its end, which the commit
 /// boundary reads.
@@ -182,20 +285,57 @@ fn text_layout(
     let pad = pad_of(ctx);
     let base = ctx.theme.style(Token::Text);
     let inner = width.saturating_sub(pad);
-    let text = sanitize(text);
-    if !streaming {
+    let whole = text;
+    let (clipped, omitted) = clip_markdown_budget(text, streaming);
+    // A fence the clipped head opened stays open in what is kept: it opens again there.
+    let reopened = omitted.and_then(|(_, bytes)| {
+        markdown::stream::open_fence(&whole[..bytes]).map(|open| format!("{open}\n"))
+    });
+    let text = sanitize(clipped);
+    let text = match reopened {
+        Some(open) => format!("{open}{text}"),
+        None => text,
+    };
+    let mut layout = if !streaming {
         streams.forget(key);
-        return markdown::render(text.trim(), ctx, inner, base, pad);
-    }
-    let split = markdown::stream::split(text.trim_start());
-    let mut layout = streams.markdown(key, split.committed, ctx, inner, base, pad);
-    if !split.tail.trim().is_empty() {
-        layout.lines.extend(wrap_plain(
-            split.tail,
-            base,
+        markdown::render(text.trim(), ctx, inner, base, pad)
+    } else {
+        let split = markdown::stream::split(text.trim_start());
+        let mut layout = streams.markdown(key, split.committed, ctx, inner, base, pad);
+        if !split.tail.trim().is_empty() {
+            layout.lines.extend(wrap_plain(
+                split.tail,
+                base,
+                inner,
+                &WrapOptions::indent(spaces(pad)),
+            ));
+        }
+        layout
+    };
+    if let Some((omitted_lines, omitted_bytes)) = omitted {
+        let kib = omitted_bytes.div_ceil(1024).max(1);
+        let reason = if streaming {
+            "while streaming"
+        } else {
+            "for frame budget"
+        };
+        let notice = if omitted_lines > 0 {
+            format!(
+                "… +{omitted_lines} earlier {} ({kib} KiB) omitted {reason}",
+                if omitted_lines == 1 { "line" } else { "lines" }
+            )
+        } else {
+            format!("… +{kib} KiB earlier output omitted {reason}")
+        };
+        let notice_rows = wrap_plain(
+            &notice,
+            ctx.theme.style(Token::Dim),
             inner,
             &WrapOptions::indent(spaces(pad)),
-        ));
+        );
+        let mut out = CellLayout::from_lines(notice_rows);
+        out.append(layout);
+        layout = out;
     }
     layout
 }
@@ -359,7 +499,8 @@ pub fn layout(
                     has_visible_after,
                 };
                 runs += 1;
-                layout.append(thinking::layout(cell, &run, ctx, width));
+                let cached = streaming.then_some(&mut *streams);
+                layout.append(thinking::layout_cached(cell, &run, ctx, width, cached));
             }
             // Tool calls draw as their own tool cells.
             Piece::Block(ContentBlock::ToolCall(_)) => index += 1,
@@ -902,5 +1043,138 @@ mod tests {
         assert!(!is_abort_wording(Some("aborted by the proxy")));
         assert_eq!(interrupted_text(Some("Retrying in 3s")), "Retrying in 3s");
         assert_eq!(interrupted_text(None), "Interrupted");
+    }
+
+    #[test]
+    fn streaming_budget_keeps_live_tail_and_settled_allows_64kib_unclipped() {
+        let store = Store::new();
+        let mut body = String::with_capacity(68 * 1024);
+        body.push_str("HEAD_MARKER_FIRST_LINE\n");
+        for i in 0..1_200 {
+            body.push_str(&format!(
+                "line {i:04}: filler text to push past thirty-two kibibytes\n"
+            ));
+        }
+        body.push_str("TAIL_MARKER_LIVE_END");
+        assert!(body.len() > 64 * 1024);
+
+        // Streaming: keeps the live tail and prepends a dim streaming notice.
+        let streaming_cell = assistant(
+            json!([text_block("s1", &body)]),
+            json!({ "complete": false, "status": "streaming" }),
+        );
+        let streaming_rows = rows(&lay(&streaming_cell, &store, 80));
+        assert!(
+            streaming_rows
+                .iter()
+                .any(|r| r.contains("omitted while streaming")),
+            "expected leading streaming omission notice: {:?}",
+            streaming_rows.first()
+        );
+        assert!(
+            streaming_rows
+                .iter()
+                .any(|r| r.contains("TAIL_MARKER_LIVE_END")),
+            "streaming cell must keep its live tail"
+        );
+        assert!(
+            !streaming_rows
+                .iter()
+                .any(|r| r.contains("HEAD_MARKER_FIRST_LINE")),
+            "streaming cell should omit earlier lines past 32 KiB"
+        );
+
+        // Settled 64 KiB reply: renders unclipped (both head and tail present, no budget notice).
+        let settled_cell = assistant(
+            json!([text_block("f1", &body)]),
+            json!({ "complete": true }),
+        );
+        let settled_rows = rows(&lay(&settled_cell, &store, 80));
+        assert!(
+            !settled_rows.iter().any(|r| r.contains("omitted")),
+            "64 KiB settled reply should not be clipped"
+        );
+        assert!(
+            settled_rows
+                .iter()
+                .any(|r| r.contains("HEAD_MARKER_FIRST_LINE")),
+            "64 KiB settled reply must keep its head"
+        );
+        assert!(
+            settled_rows
+                .iter()
+                .any(|r| r.contains("TAIL_MARKER_LIVE_END")),
+            "64 KiB settled reply must keep its tail"
+        );
+    }
+
+    /// A streamed text of `lines` lines of 60 bytes, the opening fence on the first.
+    fn fenced(lines: usize) -> String {
+        let mut body = String::from("```rust\n");
+        for i in 0..lines {
+            body.push_str(&format!(
+                "let value_{i:04} = {i}; // filler padding to sixty b\n"
+            ));
+        }
+        body
+    }
+
+    #[test]
+    fn a_streaming_clip_keeps_its_start_while_the_text_grows_by_lines() {
+        let mut text = fenced(700);
+        assert!(text.len() > MAX_STREAMING_MARKDOWN_BYTES);
+        let first = text.len() - clip_markdown_budget(&text, true).0.len();
+        assert!(first > 0);
+        for i in 0..100 {
+            text.push_str(&format!(
+                "let more_{i:04} = {i}; // filler padding to sixty by\n"
+            ));
+            let clipped = clip_markdown_budget(&text, true).0;
+            assert_eq!(text.len() - clipped.len(), first, "line {i}");
+            assert!(clipped.len() <= MAX_STREAMING_MARKDOWN_BYTES);
+        }
+        let mut long = text.clone();
+        while long.len() < 3 * MAX_STREAMING_MARKDOWN_BYTES {
+            long.push_str("let again = 0; // filler padding to sixty bytes of text\n");
+        }
+        let clipped = clip_markdown_budget(&long, true).0;
+        assert!(clipped.len() <= MAX_STREAMING_MARKDOWN_BYTES);
+        assert!(clipped.len() + STREAMING_CLIP_STEP > MAX_STREAMING_MARKDOWN_BYTES);
+        assert!(
+            long.len() - clipped.len() > first,
+            "the start moves on once the budget needs it"
+        );
+    }
+
+    #[test]
+    fn a_fence_opened_before_the_clip_still_draws_as_code_in_what_is_kept() {
+        let store = Store::new();
+        let body = fenced(900);
+        assert!(body.len() > MAX_STREAMING_MARKDOWN_BYTES);
+        let streaming = assistant(
+            json!([text_block("f1", &body)]),
+            json!({ "complete": false, "status": "streaming" }),
+        );
+        let layout = lay(&streaming, &store, 100);
+        let shown = rows(&layout);
+        // The kept rows are code: the pad of a code row, not prose, and no fence marker leaks as text.
+        let code = shown
+            .iter()
+            .find(|row| row.contains("let value_0899"))
+            .expect("tail row");
+        let prose = rows(&lay(
+            &assistant(
+                json!([text_block("p1", "let value_0899 = 899;")]),
+                json!({ "complete": false, "status": "streaming" }),
+            ),
+            &store,
+            100,
+        ));
+        assert_ne!(
+            code,
+            &prose[prose.len() - 1],
+            "code rows draw with the code indent"
+        );
+        assert!(!shown.iter().any(|row| row.contains("```")), "{shown:?}");
     }
 }

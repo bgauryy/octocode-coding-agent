@@ -67,7 +67,8 @@ describe("phase-feed and wake settlement when willContinue is false despite pend
 		await fake.emit("agent_settle_end", { type: "agent_settle_end" }, ctx);
 
 		expect(phase.phase()).toEqual({ state: "failed", error: "uncaught run failure" });
-		expect(loopSettled).toEqual([[false, false]]);
+		// The run failed, so the loop hears it as stopped (`aborted`): nothing queued starts on top of it.
+		expect(loopSettled).toEqual([[false, true]]);
 		expect(getRunClock()).toBeUndefined();
 		wakeGate.dispose();
 	});

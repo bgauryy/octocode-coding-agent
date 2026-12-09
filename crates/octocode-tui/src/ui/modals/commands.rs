@@ -4,8 +4,7 @@
 //! typed search seeded with `query` that keeps the highlighted command while it still matches. Enter puts `/name ` in
 //! the editor.
 //!
-//! Source: `modes/interactive/interactive-mode/command-dispatch.ts:149-168`, `command-menu.ts:51-70`,
-//! `components/searchable-selector.ts:21-44`. A query that names a command exactly shows that command's usage in the
+//! A query that names a command exactly shows that command's usage in the
 //! chat; the host decides that before it opens this view.
 
 use ratatui::text::{Line, Span};

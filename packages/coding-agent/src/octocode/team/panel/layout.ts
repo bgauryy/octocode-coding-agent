@@ -23,16 +23,20 @@ const workMarks = (theme: Theme): Marks => ({
 type Step = Detail & { peers: "rows" | "one" | "none" };
 /**
  * What the panel keeps, from most to least, until it fits its budget: everything; message bodies only of agents worth a
- * short terminal; no `↳ action` lines; peers on one row; lines only of those agents. Past the last, the rows
- * after the first `budget - 2` leave for a `+N more` row. Every step keeps the grid, so no row changes form.
+ * short terminal; peers on one row; lines only of those agents; then no `⎿ action` lines. Before the action rows go, the
+ * least urgent agents leave for a `+N more` row (live agents keep their action rows, idle and finished ones are one row
+ * each and leave first). Every step keeps the grid, so no row changes form.
  */
 const STEPS: readonly Step[] = [
 	{ bodies: "all", actions: true, lines: "all", peers: "rows" },
 	{ bodies: "priority", actions: true, lines: "all", peers: "rows" },
+	{ bodies: "priority", actions: true, lines: "all", peers: "one" },
 	{ bodies: "priority", actions: false, lines: "all", peers: "rows" },
 	{ bodies: "priority", actions: false, lines: "all", peers: "one" },
 	{ bodies: "priority", actions: false, lines: "needs", peers: "one" },
 ];
+/** The steps that keep every shown agent's `⎿ action`: the budget gives up agents (`+N more`) before it gives up these. */
+const KEEPING = 3;
 
 /**
  * Rows for the widget under the editor; empty when this session has no live subagents. A grid: this session, its agents
@@ -90,7 +94,7 @@ export function widgetRows(
 				owner: r.entry.member.id,
 			})),
 		);
-		const head = rootLines(f, grid.root, step);
+		const head = rootLines(f, grid.root);
 		const listed = new Set(agents);
 		const hidden = tree.filter((entry) => !listed.has(entry));
 		const more = hidden.length > 0 ? [moreLine(hidden, now, theme, width)] : [];
@@ -107,7 +111,14 @@ export function widgetRows(
 	});
 	const agentBudget = Math.max(3, budget - workBlock.length);
 	const shown = keepRows(tree, MAX_AGENTS, now);
-	for (const step of STEPS) {
+	for (let limit = shown.length; limit >= 1; limit--) {
+		const listed = limit === shown.length ? shown : keepRows(tree, limit, now);
+		for (const step of STEPS.slice(0, KEEPING)) {
+			const block = build(step, listed);
+			if (block.lines.length <= agentBudget) return withWork(block);
+		}
+	}
+	for (const step of STEPS.slice(KEEPING)) {
 		const block = build(step, shown);
 		if (block.lines.length <= agentBudget) return withWork(block);
 	}

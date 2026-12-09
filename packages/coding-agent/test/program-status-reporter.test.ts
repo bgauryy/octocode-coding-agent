@@ -1,7 +1,7 @@
 import type { ActivityFacts } from "@octocodeai/octocode-projections";
 import type { ProgramStatus, Terminal } from "@octocodeai/octocode-tui";
 import { describe, expect, it } from "vitest";
-import { SessionStatusReporter } from "../src/modes/interactive/program-status-reporter.ts";
+import { SessionStatusReporter } from "../src/modes/rust-tui/host/program-status-reporter.ts";
 
 /**
  * Contract change (RFC 2026-11-23-app-state, T2): the reporter keeps no run or compaction state machine of its own. It

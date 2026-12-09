@@ -204,7 +204,7 @@ function ItemTools({ item, index }: ComponentProps<HierarchyControls["ItemTools"
 	const { api } = useLive();
 	const { run, pending, error } = useEdit();
 	const epics = epicsFor(index, item);
-	const legacyParent = item.parentId && !epics.some((epic) => epic.ref === item.parentId) ? item.parentId : undefined;
+	const nonEpicParent = item.parentId && !epics.some((epic) => epic.ref === item.parentId) ? item.parentId : undefined;
 	return (
 		<div className="tree-tools">
 			{isEpic(item) ? (
@@ -221,7 +221,7 @@ function ItemTools({ item, index }: ComponentProps<HierarchyControls["ItemTools"
 						disabled={pending}
 						options={[
 							{ value: "", label: "No epic" },
-							...(legacyParent ? [{ value: legacyParent, label: `${legacyParent} (not an epic)` }] : []),
+							...(nonEpicParent ? [{ value: nonEpicParent, label: `${nonEpicParent} (not an epic)` }] : []),
 							...epics.map((epic) => ({ value: epic.ref, label: `${epic.ref} · ${epic.title}` })),
 						]}
 						onChange={(event) =>

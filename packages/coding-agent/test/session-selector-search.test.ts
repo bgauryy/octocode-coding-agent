@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { SessionInfo } from "../src/core/session-manager.ts";
-import { emptyFor } from "../src/modes/interactive/components/session-selector/list-chrome.ts";
+import { emptyFor } from "../src/modes/rust-tui/host/components/session-selector/list-chrome.ts";
 import {
 	filterAndSortSessions,
 	searchQueryError,
-} from "../src/modes/interactive/components/session-selector-search.ts";
+} from "../src/modes/rust-tui/host/components/session-selector-search.ts";
 
 function makeSession(
 	overrides: Partial<SessionInfo> & { id: string; modified: Date; allMessagesText: string },

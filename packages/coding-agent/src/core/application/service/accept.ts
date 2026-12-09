@@ -31,7 +31,7 @@ export interface CommandOrigin {
 /** What accepting a command reads and calls on its service. */
 export interface AcceptCommandHost extends CommandOrigin {
 	state: ApplicationStateStore;
-	assets: ApplicationAssets;
+	assets: Pick<ApplicationAssets, "get">;
 	session: ApplicationSession;
 	receiptStore: ApplicationReceiptStore | undefined;
 	/** Commands whose durable receipt is being recorded, by id; owned by the service. */

@@ -35,8 +35,6 @@ pub(crate) struct Run<'x, 'c> {
     pub ctx: &'x Ctx<'c>,
     pub queues: TurnQueues,
     pub ledger: Option<Arc<Mutex<CacheLedger>>>,
-    /// Every message the run added: committed input, assistant messages, tool results (`agent_end`'s `messages`).
-    new_messages: Vec<Value>,
     pub totals: Totals,
     /// Steering the host's last `turn.finish` reply held; read at the poll that follows it.
     host_steering: Vec<Value>,
@@ -63,7 +61,6 @@ impl<'x, 'c> Run<'x, 'c> {
             ctx,
             queues,
             ledger,
-            new_messages: Vec::new(),
             totals: Totals {
                 usage: TokenUsage::default(),
                 cost: None,
@@ -108,8 +105,8 @@ impl<'x, 'c> Run<'x, 'c> {
 
     async fn agent_end(&mut self) -> Flow<()> {
         self.agent_end_sent = true;
-        let messages = self.new_messages.clone();
-        let mut event = json!({ "type": "agent_end", "messages": messages });
+        // The host recorded every message of the run as it was announced: `agent_end` does not repeat them.
+        let mut event = json!({ "type": "agent_end" });
         // Messages a host reply drained that no poll read: the host puts them back in its queues.
         let steering = std::mem::take(&mut self.host_steering);
         let follow_ups: Vec<Value> = self.host_follow_ups.drain(..).flatten().collect();
@@ -139,7 +136,6 @@ impl<'x, 'c> Run<'x, 'c> {
                 .events
                 .emit(json!({ "type": "message_end", "message": message }))
                 .await?;
-            self.new_messages.push(message);
         }
         Ok(())
     }
@@ -273,11 +269,7 @@ impl<'x, 'c> Run<'x, 'c> {
                         }
                     }
                 };
-                let Streamed {
-                    message,
-                    normalized,
-                } = streamed;
-                self.new_messages.push(message.clone());
+                let Streamed { normalized } = streamed;
                 self.totals.requests += 1;
                 let usage = TokenUsage {
                     input: normalized.usage.input,
@@ -311,8 +303,7 @@ impl<'x, 'c> Run<'x, 'c> {
                             HostPort::TurnFinish,
                             &TurnFinishRequest {
                                 turn,
-                                message: message.clone(),
-                                tool_results: Vec::new(),
+                                tool_call_ids: Vec::new(),
                             },
                         )
                         .await?;
@@ -322,7 +313,7 @@ impl<'x, 'c> Run<'x, 'c> {
                         .typed(AgentLoopEvent::TurnEnd { turn, usage });
                     self.ctx
                         .events
-                        .emit(json!({ "type": "turn_end", "message": message, "toolResults": [] }))
+                        .emit(json!({ "type": "turn_end", "toolCallIds": [] }))
                         .await?;
                     return self.agent_end().await;
                 }
@@ -354,16 +345,20 @@ impl<'x, 'c> Run<'x, 'c> {
                     halted = batch.halted;
                 }
                 has_more = !terminate && !calls.is_empty();
-                self.new_messages.extend(results.iter().cloned());
 
+                // The host holds the messages it was sent as they were announced: the turn's end names its results.
+                let tool_call_ids: Vec<String> = results
+                    .iter()
+                    .filter_map(|result| result.get("toolCallId").and_then(Value::as_str))
+                    .map(str::to_owned)
+                    .collect();
                 let aborted_before = self.ctx.cancel.is_cancelled();
                 let finish: TurnFinishReply = self
                     .call(
                         HostPort::TurnFinish,
                         &TurnFinishRequest {
                             turn,
-                            message: message.clone(),
-                            tool_results: results.clone(),
+                            tool_call_ids: tool_call_ids.clone(),
                         },
                     )
                     .await?;
@@ -372,7 +367,7 @@ impl<'x, 'c> Run<'x, 'c> {
                     .typed(AgentLoopEvent::TurnEnd { turn, usage });
                 self.ctx
                     .events
-                    .emit(json!({ "type": "turn_end", "message": message, "toolResults": results }))
+                    .emit(json!({ "type": "turn_end", "toolCallIds": tool_call_ids }))
                     .await?;
                 let decision = self.take_decision(finish);
                 // A run cancelled during its tools goes on to record the interruption; one cancelled by the turn
@@ -460,11 +455,9 @@ impl<'x, 'c> Run<'x, 'c> {
                 .emit(json!({ "type": "message_end", "message": message }))
                 .await?;
             events
-                .emit(json!({ "type": "turn_end", "message": message, "toolResults": [] }))
+                .emit(json!({ "type": "turn_end", "toolCallIds": [] }))
                 .await?;
-            events
-                .emit(json!({ "type": "agent_end", "messages": [message] }))
-                .await
+            events.emit(json!({ "type": "agent_end" })).await
         }
         .await;
     }

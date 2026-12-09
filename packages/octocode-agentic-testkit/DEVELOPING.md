@@ -46,7 +46,7 @@ and OpenAI Completions protocols. Both use injected fetch and an in-memory MCP s
 thin declarations, a loaded contract, and a restored contract.
 
 ```sh
-yarn workspace @octocodeai/octocode-mcp vitest run test/mcp-tool-call-replay.test.ts
+yarn workspace @octocodeai/octocode-agent-mcp vitest run test/mcp-tool-call-replay.test.ts
 ```
 
 Set `MCP_REPLAY_REPORT` to a writable file path to save the synthetic stage records, counts by declaration state,

@@ -247,7 +247,6 @@ function copyAssets(hostedWorkspaces) {
 			copy(join(from, name), join(to, name));
 	};
 	copyMatching("theme", "theme", /\.json$/);
-	copyMatching("modes/interactive/assets", "modes/interactive/assets", /\.png$/);
 	copyMatching("core/export-html", "core/export-html", /^template\.(html|css)$/);
 	copyMatching("core/export-html/script", "core/export-html/script", /\.js$/);
 	copyMatching("core/export-html/vendor", "core/export-html/vendor", /\.js$/);

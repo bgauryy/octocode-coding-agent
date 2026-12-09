@@ -5,7 +5,7 @@
 import { ProcessTerminal, type TUI, TuiMainScreen } from "@octocodeai/octocode-tui";
 import type { ConfigCatalog } from "../configuration/index.ts";
 import type { SettingsManager } from "../core/settings-manager.ts";
-import { ConfigurationSelectorComponent } from "../modes/interactive/components/configuration-selector.ts";
+import { ConfigurationSelectorComponent } from "../theme/configuration-selector.ts";
 import { initTheme, stopThemeWatcher } from "../theme/theme.ts";
 
 interface ConfigurationSelectorOptions {

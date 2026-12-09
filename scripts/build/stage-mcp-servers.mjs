@@ -91,7 +91,7 @@ function stageWithDependencies(name, from, outDir, target, listFiles, result) {
 }
 
 /**
- * Stages every host-dependency server with its production dependencies for `platform`: `octocode-mcp` brings its
+ * Stages every host-dependency server with its production dependencies for `platform`: `@octocodeai/octocode-mcp` brings its
  * native binary and TypeScript's `tsgo` as per-platform optional packages. A server the coding agent does not resolve
  * fails the build. A platform package that is not built or installed here (another platform's) is reported: that
  * binary's server fetches its native binary on first start, and goes without that language server.

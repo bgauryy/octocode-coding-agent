@@ -203,12 +203,14 @@ fn every_host_fixture_line_decodes_to_a_known_frame() {
             "open_view",
             "page",
             "pickSession",
+            "run_foreground",
             "select",
             "setTitle",
             "setWidget",
             "setWorkingIndicator",
             "setWorkingMessage",
             "set_editor_text",
+            "themeSelect",
             "trust",
         ])
     );
@@ -230,6 +232,20 @@ fn the_new_frames_decode_with_their_fields() {
         panic!("no host.meta with startup in the fixtures");
     };
     assert_eq!(meta.protocol, BRIDGE_PROTOCOL_VERSION);
+    let strip = &meta.startup.as_ref().expect("startup").strip;
+    assert_eq!(strip.len(), 2);
+    assert_eq!(strip[0].label, "Skills");
+    assert_eq!(strip[0].count.as_deref(), Some("17"));
+    assert_eq!(strip[1].state, "attention");
+    assert_eq!(meta.warnings.len(), 1);
+    assert_eq!(meta.warnings[0].severity, "error");
+    assert_eq!(
+        meta.warnings[0]
+            .fix
+            .as_ref()
+            .and_then(|fix| fix.command.as_deref()),
+        Some("/mcp")
+    );
     assert!(
         meta.theme
             .as_ref()
@@ -568,6 +584,7 @@ fn every_client_fixture_line_round_trips_unchanged() {
         "panel.key",
         "panel.size",
         "terminal.size",
+        "widget.click",
         "input.key",
         "editor.change",
         "editor.complete",
@@ -634,12 +651,15 @@ fn rust_client_frames() -> Vec<ClientFrame> {
             CommandBody::SetModel {
                 provider: "openai".to_string(),
                 model_id: "gpt-x".to_string(),
+                persist: false,
+                scope: None,
             },
         ),
         (
             5,
             CommandBody::SetThinking {
                 level: ThinkingLevel::parse("high"),
+                persist: false,
             },
         ),
     ] {
@@ -867,6 +887,10 @@ fn rust_client_frames() -> Vec<ClientFrame> {
         ClientFrame::TerminalSize {
             columns: 100,
             rows: 30,
+        },
+        ClientFrame::WidgetClick {
+            key: "octocode-agents".to_string(),
+            line: 2,
         },
         ClientFrame::InputKey {
             data: "\u{1b}".to_string(),

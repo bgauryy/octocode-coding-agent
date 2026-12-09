@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { editInExternalEditor } from "../src/modes/interactive/external-editor.ts";
+import { editInExternalEditor } from "../src/modes/rust-tui/host/external-editor.ts";
 
 describe("external editor", () => {
 	afterEach(() => {

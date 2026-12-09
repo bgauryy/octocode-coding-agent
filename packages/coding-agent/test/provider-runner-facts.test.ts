@@ -15,7 +15,7 @@ vi.mock("../src/octocode/external/runner-status.ts", () => ({
 }));
 vi.mock("@octocodeai/octocode-common/find-on-path", () => ({ findOnPath: () => "/fixture/vendor-cli" }));
 
-import { listedRunners, runnerSection } from "../src/modes/interactive/interactive-mode/provider-runners.ts";
+import { listedRunners, runnerSection } from "../src/modes/rust-tui/host/provider-runners.ts";
 import { runnerRows } from "../src/octocode/external/connected.ts";
 import { launchOf } from "../src/octocode/external/runner-session.ts";
 import { runnerSpec } from "../src/octocode/external/runners.ts";

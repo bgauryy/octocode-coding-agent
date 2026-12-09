@@ -3,7 +3,6 @@ import {
 	getToolStateChanges,
 	type SystemMessage,
 	type ToolStateChanges,
-	toToolDeclaration,
 } from "@octocodeai/octocode-ai";
 import type { AgentContext, AgentLoopConfig, AgentMessage, AgentTool, InputBatch } from "../types.ts";
 import type { AgentEventSink } from "./events.ts";
@@ -29,11 +28,11 @@ export function inputCommitter(
 		if (refreshedTools) context.tools = refreshedTools;
 		for (const message of declareToolChanges(context, pending)) {
 			if (signal?.aborted) break;
+			await emit({ type: "message_start", message });
+			await emit({ type: "message_end", message });
 			committed.add(message);
 			const source = replacedSystem.get(message);
 			if (source) committed.add(source);
-			await emit({ type: "message_start", message });
-			await emit({ type: "message_end", message });
 			context.messages.push(message);
 			recorded.push(message);
 		}
@@ -99,9 +98,10 @@ function declareToolChanges(context: AgentContext, pendingMessages: AgentMessage
 	const baseline = pending
 		? pendingMessages.map((message, index) => (index === systemIndex ? withToolChanges(pending, NO_CHANGES) : message))
 		: pendingMessages;
+	// Raw tools go in: the per-tool serialized-declaration cache in `@octocodeai/octocode-ai` hits for each of them.
 	const delta = getToolStateChanges(
-		getCurrentTools([...context.messages, ...baseline]),
-		(context.tools ?? []).map(declarationOf),
+		getCurrentTools(baseline.length === 0 ? context.messages : [...context.messages, ...baseline]),
+		context.tools ?? [],
 	);
 	// Pending tools keep their previous declaration until they register or the host drops them.
 	const awaiting = context.pendingToolNames?.();
@@ -125,43 +125,6 @@ function declareToolChanges(context: AgentContext, pendingMessages: AgentMessage
 }
 
 const NO_CHANGES: ToolStateChanges = { toolsAdded: [], toolsRemoved: [] };
-
-type Declared = NonNullable<AgentContext["tools"]>[number];
-const declarations = new WeakMap<
-	Declared,
-	{
-		source: Pick<Declared, "name" | "description" | "parameters" | "constrainedSampling">;
-		declaration: ReturnType<typeof toToolDeclaration>;
-	}
->();
-
-/**
- * The declaration of an executable tool, built once per tool object and reused while its name, description,
- * parameters object and sampling flag are the same: this runs for every tool before every request, and each
- * `toToolDeclaration` copies the whole schema. A declaration is never edited after it is built.
- */
-function declarationOf(tool: Declared): ReturnType<typeof toToolDeclaration> {
-	const known = declarations.get(tool);
-	if (
-		known &&
-		known.source.name === tool.name &&
-		known.source.description === tool.description &&
-		known.source.parameters === tool.parameters &&
-		known.source.constrainedSampling === tool.constrainedSampling
-	)
-		return known.declaration;
-	const declaration = toToolDeclaration(tool);
-	declarations.set(tool, {
-		source: {
-			name: tool.name,
-			description: tool.description,
-			parameters: tool.parameters,
-			constrainedSampling: tool.constrainedSampling,
-		},
-		declaration,
-	});
-	return declaration;
-}
 
 /** Copy a system message with its tool fields replaced by `changes`; empty lists omit the field. */
 function withToolChanges(message: SystemMessage, { toolsAdded, toolsRemoved }: ToolStateChanges): SystemMessage {

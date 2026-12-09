@@ -56,6 +56,8 @@ pub enum Target {
     QueueItem(usize),
     /// A scrollbar (drag to scroll).
     Scrollbar { owner: ScrollOwner },
+    /// A row of a feature widget (the agents panel): `line` is the index in the lines the host sent.
+    WidgetLine { key: String, line: usize },
     /// A row of the context menu (see `pointer::paint_menu`).
     MenuItem(usize),
     /// Escape hatch for a package's own targets until it adds a variant.
@@ -74,7 +76,7 @@ pub enum HoverPolicy {
     /// Every hover style a component registered: rows, cards, links (`host.settings.hover`, on by default except
     /// inside a multiplexer and under a screen reader; the host decides).
     All,
-    /// Only what the Node UI paints: scrollbars, the transcript's search buttons and the context menu (the host's
+    /// Only what the host's terminal view paints: scrollbars, the transcript's search buttons and the context menu (the host's
     /// `hover` off, as inside tmux, screen or zellij, where bare motion is never tracked).
     #[default]
     Parity,
@@ -107,7 +109,7 @@ impl HoverPolicy {
 /// The `Target::Custom` owner of the transcript's search navigation buttons (`ui/transcript.rs`).
 const TRANSCRIPT_OWNER: &str = "transcript";
 
-/// Whether the Node UI paints a hover style on `target` (the `Parity` policy).
+/// Whether the `Parity` policy paints a hover style on `target`.
 pub fn is_parity_hover(target: &Target) -> bool {
     match target {
         Target::Scrollbar { .. } | Target::MenuItem(_) => true,

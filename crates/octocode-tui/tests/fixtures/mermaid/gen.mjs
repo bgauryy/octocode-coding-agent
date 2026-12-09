@@ -1,4 +1,4 @@
-// Regenerates `crates/octocode-tui/src/ui/mermaid/tests.rs` from the Node UI's renderer (`grok-mermaid`, the
+// Regenerates `crates/octocode-tui/src/ui/mermaid/tests.rs` from the `grok-mermaid` renderer (the
 // dependency `packages/coding-agent` draws Mermaid with). From the repo root, after `yarn install`:
 //
 //   node crates/octocode-tui/tests/fixtures/mermaid/gen.mjs > crates/octocode-tui/src/ui/mermaid/tests.rs
@@ -45,7 +45,7 @@ const cases = {
 
 const q = (s) => 'r####"' + s + '"####'
 let out = [
-  "//! Expected rows come from the Node UI's renderer (`grok-mermaid`). Generated: edit and run",
+  "//! Expected rows come from the `grok-mermaid` renderer. Generated: edit and run",
   '//! `tests/fixtures/mermaid/gen.mjs` instead of this file.',
   '',
   'use super::render;',

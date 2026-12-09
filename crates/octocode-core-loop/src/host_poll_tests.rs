@@ -10,7 +10,7 @@
 #![allow(clippy::field_reassign_with_default)]
 
 use crate::host_turn_sim::{
-    Act, Script, Sim, event_payloads, later, model_reply, tool_ok, tool_use, user,
+    Act, Script, Sim, event_payloads, later, model_reply, results_of_ids, tool_ok, tool_use, user,
 };
 use octocode_core_contracts::host::HostPort;
 use serde_json::{Value, json};
@@ -106,10 +106,10 @@ async fn steering_the_poll_returns_is_committed_by_the_next_turn_and_the_poll_sa
 }
 
 fn results_of(sim: &Sim) -> Vec<Value> {
-    event_payloads(&sim.tl, "turn_end")[0]["toolResults"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default()
+    results_of_ids(
+        &sim.tl,
+        &event_payloads(&sim.tl, "turn_end")[0]["toolCallIds"],
+    )
 }
 
 #[tokio::test]

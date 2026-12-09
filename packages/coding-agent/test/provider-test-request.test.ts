@@ -2,7 +2,7 @@ import { createAssistantMessageEventStream } from "@octocodeai/octocode-ai/compa
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AuthStorage } from "../src/core/auth-storage.ts";
 import { ModelRegistry } from "../src/core/model-registry.ts";
-import { testProviderCredential } from "../src/modes/interactive/interactive-mode/provider-test.ts";
+import { testProviderCredential } from "../src/modes/rust-tui/host/provider-test.ts";
 import { providerHealth } from "../src/octocode/subagents/provider-health.ts";
 import { createInMemoryModelRegistry, getModelRuntime } from "./model-runtime-test-utils.ts";
 

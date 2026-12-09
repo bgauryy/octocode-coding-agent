@@ -110,12 +110,12 @@ export class ProviderLayers {
 
 	/** Store a feature registration and return the effective configuration. */
 	setFeatureProvider(providerId: string, config: ProviderConfigInput): ProviderConfigInput {
-		// Validate the incoming registration on its own, like the legacy registry:
+		// Validate the incoming registration on its own, as a registry does:
 		// a broken re-registration must throw without touching the stored config.
 		validateFeatureProvider(providerId, this.builtins.get(providerId), this.config.getProvider(providerId), config);
 		this.nativeFeatureProviders.delete(providerId);
 		// Re-registration merges defined values over the previous registration and
-		// preserves undefined ones, matching the legacy ModelRegistry contract.
+		// preserves undefined ones, as the registration contract states.
 		const previous = this.featureProviders.get(providerId);
 		const effective: ProviderConfigInput = { ...previous };
 		for (const [key, value] of Object.entries(config)) {

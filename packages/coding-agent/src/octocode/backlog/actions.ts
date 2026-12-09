@@ -6,7 +6,7 @@ import { type BacklogStore, COMPLETION_GUIDANCE, type Item } from "./store.ts";
 /** Read authoritative, unpaginated context while the dispatch transaction holds the item's claim. */
 const brief = (item: Item, store: BacklogStore) => {
 	const comments = store.comments(item.ref);
-	// Comment entities retain their identity; avoid repeating their mirrored legacy notes.
+	// Comment entities retain their identity; avoid repeating the notes that mirror them.
 	const commentNotes = new Set(comments.map(({ at, author, text }) => JSON.stringify([at, author, text])));
 	const notes = store
 		.notes(item, -1)

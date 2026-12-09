@@ -46,20 +46,13 @@ export interface RuntimeRunSpec {
 	toolExecution: "sequential" | "parallel";
 	/** The host allows calls to start while their message still streams. */
 	earlyStart: boolean;
+	/** The runtime's delta lane the host opened for this agent (`DeltaLaneConfig.id`); see `HostTurns.deltaLane`. */
+	deltaLane?: string;
 	model: { api: string; provider: string; id: string };
 	thinkingLevel: string;
 	/** The prompt messages the run starts with (empty for a continue). */
 	input: readonly unknown[];
-	/** The run's tools as it starts; later turns may change them, the host builds each request. */
-	tools: readonly RuntimeToolDeclaration[];
 	cwd: string;
-}
-
-/** A tool as the runtime is told of it when a run starts (`ToolDeclaration`). */
-interface RuntimeToolDeclaration {
-	name: string;
-	description: string;
-	parameters: unknown;
 }
 
 /** The runtime that sequences runs. It calls the handlers; a handler that throws fails the run with that error. */

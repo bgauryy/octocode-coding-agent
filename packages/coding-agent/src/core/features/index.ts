@@ -5,6 +5,8 @@
 export { createFeatureRuntime } from "./runtime.ts";
 export type { FeatureErrorListener, ShutdownHandler } from "./runner.ts";
 export { FeatureHost } from "./runner.ts";
+export { DeltaCursor } from "./bus/delta-cursor.ts";
+export { sampled } from "./bus/sampled.ts";
 export { readsMessagesOnly } from "./runner/clone-messages.ts";
 export type {
 	AgentActivityOutcome,

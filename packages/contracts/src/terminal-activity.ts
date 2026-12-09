@@ -2,7 +2,7 @@ import { APPLICATION_NOTICE_KIND } from "./application-notice.ts";
 import type { ApplicationActivity } from "./application-activity.ts";
 
 /**
- * Which session activities (`ApplicationActivity`) a terminal transcript draws as rows: what the Node terminal UI
+ * Which session activities (`ApplicationActivity`) a terminal transcript draws as rows: what a terminal
  * shows in its chat. That is a notice, a failure, a user shell's live output, a wake, a retry series that did not
  * succeed (`Retry cancelled`, `Retry failed after N attempts: …`), a compaction the user cancelled, and the lines
  * features write for the user (a job's `Worked …` line, a backlog change, a once-only note, a memory pass, a

@@ -169,6 +169,10 @@ pub enum ClientFrame {
     /// response.
     #[serde(rename = "terminal.size")]
     TerminalSize { columns: u16, rows: u16 },
+    /// A left click on line `line` (0-based, in the lines the host sent) of component widget `key`; the host hands it to
+    /// the component. No response.
+    #[serde(rename = "widget.click")]
+    WidgetClick { key: String, line: usize },
     /// A key press while `input.watch` is on. No response.
     #[serde(rename = "input.key")]
     InputKey { data: String },
@@ -303,6 +307,7 @@ impl ClientFrame {
             | Self::PanelKey { .. }
             | Self::PanelSize { .. }
             | Self::TerminalSize { .. }
+            | Self::WidgetClick { .. }
             | Self::InputKey { .. }
             | Self::EditorChange { .. }
             | Self::EditorComplete { .. } => None,

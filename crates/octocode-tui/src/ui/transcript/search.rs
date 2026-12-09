@@ -22,7 +22,7 @@ use crate::text::{clip, str_width};
 use crate::ui::cells::{self, RowText};
 
 /// Cells indexed per frame (each may need a layout): a 5,000-cell session is searched in about a second at the
-/// frame cap, near the Node UI's 10 ms frame budget plus 8 ms slices between frames.
+/// frame cap, near a 10 ms frame budget plus 8 ms slices between frames.
 pub const CELLS_PER_FRAME: usize = 48;
 /// Corpus bytes indexed per frame (at least one cell always is).
 pub const BYTES_PER_FRAME: usize = 192 * 1024;

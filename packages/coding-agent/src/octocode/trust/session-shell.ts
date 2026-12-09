@@ -52,7 +52,8 @@ function processTable(): ReadonlyMap<number, ProcessRow> | undefined {
  * unset this. It costs one `ps` of the whole table, so it is for the rare command that records trust. Fails open: a
  * platform that cannot say keeps today's check of the variable.
  */
-export function belowSession(start: number = process.ppid, row?: (pid: number) => ProcessRow | undefined): boolean {
+export function belowSession(start: number = process.ppid, rowOf?: (pid: number) => ProcessRow | undefined): boolean {
+	let row = rowOf;
 	if (!row) {
 		const table = processTable();
 		if (!table) return false;

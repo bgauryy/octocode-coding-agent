@@ -14,9 +14,9 @@ afterEach(() => setShellPathEntries(() => []));
 /** A project with an `octocode` dependency whose manifest is `manifest`; returns a file to resolve from. */
 function project(manifest: Record<string, unknown>, binFile?: string): string {
 	const dir = tmp();
-	const pkg = path.join(dir, "node_modules", "octocode-mcp");
+	const pkg = path.join(dir, "node_modules", "@octocodeai", "octocode-mcp");
 	fs.mkdirSync(path.join(pkg, "out"), { recursive: true });
-	fs.writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ name: "octocode-mcp", ...manifest }));
+	fs.writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ name: "@octocodeai/octocode-mcp", ...manifest }));
 	if (binFile) fs.writeFileSync(path.join(pkg, binFile), "");
 	return path.join(dir, "index.js");
 }
@@ -27,7 +27,7 @@ describe("resolveOctocodeCli", () => {
 		const cli = resolveOctocodeCli(from);
 		expect(cli?.version).toBe("9.9.9");
 		expect(fs.realpathSync(cli!.bin)).toBe(
-			fs.realpathSync(path.join(path.dirname(from), "node_modules/octocode-mcp/out/octocode.js")),
+			fs.realpathSync(path.join(path.dirname(from), "node_modules/@octocodeai/octocode-mcp/out/octocode.js")),
 		);
 		expect(
 			resolveOctocodeCli(project({ version: "1.0.0", bin: { "octocode-mcp": "out/x.js" } }, "out/x.js"))?.version,
@@ -54,8 +54,8 @@ describe("resolveOctocodeCli", () => {
 
 	it("is undefined, without throwing, for a malformed or foreign manifest", () => {
 		const from = project({ version: "1.0.0", bin: "./out/octocode.js" }, "out/octocode.js");
-		const manifest = path.join(path.dirname(from), "node_modules", "octocode-mcp", "package.json");
-		fs.writeFileSync(manifest, '{"name": "octocode-mcp", "bin": ');
+		const manifest = path.join(path.dirname(from), "node_modules", "@octocodeai", "octocode-mcp", "package.json");
+		fs.writeFileSync(manifest, '{"name": "@octocodeai/octocode-mcp", "bin": ');
 		expect(resolveOctocodeCli(from)).toBeUndefined();
 		fs.writeFileSync(manifest, JSON.stringify({ name: "other", version: "1.0.0", bin: "./out/octocode.js" }));
 		expect(resolveOctocodeCli(from)).toBeUndefined();

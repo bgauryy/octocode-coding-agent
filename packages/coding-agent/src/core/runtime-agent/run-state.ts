@@ -54,7 +54,9 @@ export class RunState {
 	 * The deltas the host forwarded without their message, oldest first, each with the message as it stood then. The
 	 * runtime's `message_update` for each comes back in the same order and takes its entry.
 	 */
-	readonly streamingDeltas: Array<{ event: AssistantMessageEvent; message: AssistantMessage }> = [];
+	readonly streamingDeltas: Array<{ event: AssistantMessageEvent; message: AssistantMessage } | undefined> = [];
+	/** Index of the next entry of `streamingDeltas` to hand out; taken entries are cleared, not shifted off. */
+	streamingRead = 0;
 	/**
 	 * Input messages the host committed and announced to listeners itself, while its input hook ran (a committed
 	 * prefix is visible at once and kept when the hook is interrupted). The runtime announces them again from the
@@ -87,6 +89,19 @@ export class RunState {
 	readonly withdrawn = new Set<string>();
 	/** Early calls actually observed by beforeToolCall; a cancelled preparation may never reach that hook. */
 	readonly earlyPolicySeen = new Set<string>();
+	/** The unacked events not yet delivered to the listeners, serially: each step settles, so the chain never rejects. */
+	private eventChain: Promise<void> = Promise.resolve();
+
+	/** Delivers `step` after every event queued before it; `step` must handle its own failure. */
+	enqueueEvent(step: () => Promise<void>): void {
+		this.eventChain = this.eventChain.then(step);
+	}
+
+	/** Resolves once every event queued so far has been delivered. */
+	drainEvents(): Promise<void> {
+		return this.eventChain;
+	}
+
 	/** A listener's original error, preserved across the runtime wire, including a failed failure-report delivery. */
 	listenerFailure?: { error: unknown };
 	/** A call of the current message ended in preparation with a halt. */

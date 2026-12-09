@@ -140,7 +140,7 @@ const isPeerGone = (error: Error): boolean => {
 
 /**
  * Starts `binary` with `--ipc-fd 3` before `args`, the terminal on stdin, stdout and stderr, and a socketpair end as
- * fd 3. Unix only: on Windows the caller starts the Node UI instead.
+ * fd 3. Unix only: Windows has no Rust terminal UI: print mode is the way there.
  */
 export function spawnClient(binary: string, args: readonly string[], options: SpawnClientOptions = {}): TerminalClient {
 	if (process.platform === "win32") throw new Error("The Rust terminal client needs a Unix system");

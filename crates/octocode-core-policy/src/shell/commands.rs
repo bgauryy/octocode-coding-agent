@@ -151,7 +151,8 @@ fn feeds_stdin<'t>(ast: Ast<'_>, root: Node<'t>, redirect: Node<'t>) -> bool {
         && descriptor
             .trim()
             .parse::<f64>()
-            .map_or(true, |value| value != 0.0)
+            .ok()
+            .is_none_or(|value| value != 0.0)
     {
         return false;
     }

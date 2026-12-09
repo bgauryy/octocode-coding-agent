@@ -141,7 +141,7 @@ pub struct Widget {
     pub placement: WidgetPlacement,
 }
 
-/// The feature widgets by key, in the order they were first set (the Node UI keeps them in a `Map`): setting a key
+/// The feature widgets by key, in the order they were first set (the host keeps them in a `Map`): setting a key
 /// again replaces its widget in place; a cleared key that is set again goes last.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Widgets(Vec<(String, Widget)>);
@@ -158,7 +158,13 @@ impl Widgets {
         self.0.retain(|(known, _)| known != key);
     }
 
+    /// The widgets with their keys, in the order they were first set.
+    pub fn iter_keyed(&self) -> impl Iterator<Item = (&str, &Widget)> {
+        self.0.iter().map(|(key, widget)| (key.as_str(), widget))
+    }
+
     /// The widgets in the order they were first set.
+    #[cfg(test)]
     pub fn values(&self) -> impl Iterator<Item = &Widget> {
         self.0.iter().map(|(_, widget)| widget)
     }

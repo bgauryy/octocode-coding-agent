@@ -316,7 +316,7 @@ impl MouseModes {
             return None;
         }
         self.capture = capture;
-        // Hover tracking restarts from off, as in the Node UI.
+        // Hover tracking restarts from off, as at start.
         self.any_motion = false;
         self.deferred = None;
         self.reassert_deferred = false;

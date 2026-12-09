@@ -87,9 +87,12 @@ export class ResumeTimer {
 		const sessionId = this.host.sessionId();
 		this.isArmed = true;
 		this.release.push(
-			this.host.agent.subscribe((event) => {
-				if (event.type === "agent_start") this.cancel();
-			}),
+			this.host.agent.subscribe(
+				(event) => {
+					if (event.type === "agent_start") this.cancel();
+				},
+				{ deltas: false },
+			),
 			registerSessionResourceCleanup((ended) => {
 				if (ended === undefined || ended === sessionId) this.cancel();
 			}),

@@ -46,7 +46,7 @@ describe("the QA reviewer's answer off the schema", () => {
 		const review = await qaReviewer({} as never)(request, fakeCtx({ cwd: "/tmp" }));
 		expect(spawnAgent).toHaveBeenCalledTimes(2);
 		expect(review).toHaveProperty("unavailable");
-		const note = await applyReview({} as never, review, async () => undefined);
+		const note = applyReview(review);
 		expect(note).toMatch(/^QA owed: .*no valid verdict twice/);
 	});
 });
@@ -56,7 +56,7 @@ describe("a reviewer that cannot run", () => {
 		spawnAgent.mockRejectedValue(new Error("spawn ENOENT"));
 		const review = await qaReviewer({} as never)(request, fakeCtx({ cwd: "/tmp" }));
 		expect(review).toEqual({ unavailable: "the reviewer could not start: spawn ENOENT" });
-		const note = await applyReview({} as never, review, async () => undefined);
+		const note = applyReview(review);
 		expect(note).toMatch(/^QA owed: .*spawn ENOENT.*it reruns when a reviewer can start/);
 	});
 
@@ -81,7 +81,6 @@ describe("the QA review's scope", () => {
 	});
 
 	it("keeps findings that are only context from blocking: a Ready verdict completes and shows them", async () => {
-		const sendBack = vi.fn();
 		const review = {
 			verdict: {
 				verdict: "Ready" as const,
@@ -92,8 +91,7 @@ describe("the QA review's scope", () => {
 			model: "m",
 			cost: 0,
 		};
-		const note = await applyReview({ ref: "B1" } as never, review, sendBack);
-		expect(sendBack).not.toHaveBeenCalled();
+		const note = await applyReview(review);
 		expect(note).toContain("Context, not blocking:\n- x.test.ts fails from a sibling's edit");
 	});
 });

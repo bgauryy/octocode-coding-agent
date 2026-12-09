@@ -114,9 +114,9 @@ export async function spawnAgent(
 	const artifactAccess = plan.profile?.lean ? "none" : "local";
 	const unhold = holdItem(runs, linked, id);
 	const place = chained ? runs.chain!.reserve(linked?.ref, after) : undefined;
-	const slotLane = runs.slots.lane(
-		!runner && defaultSubagentRouter().willDispatchToPool(plan.profile, { apps: params.apps, relay: ctx.hasUI }),
-	);
+	const pooled =
+		!runner && defaultSubagentRouter().willDispatchToPool(plan.profile, { apps: params.apps, relay: ctx.hasUI });
+	const slotLane = runs.slots.lane(pooled);
 	const slot = { held: false, lane: slotLane };
 	const held = startGate.holds(plan.route);
 	let referenced = "";
@@ -303,7 +303,12 @@ export async function spawnAgent(
 				return env.record(run, details, session, tracking.withScreenshots(work));
 			};
 			return {
-				staggered: staggeredLaunch(prefix, run.identity.cacheTtlMs, launch, run.identity.staggers === true && !runner),
+				staggered: staggeredLaunch(
+					prefix,
+					run.identity.cacheTtlMs,
+					launch,
+					run.identity.staggers === true && !runner && !pooled,
+				),
 				warning: worktree?.warning ? `\n\n${worktree.warning}` : "",
 			};
 		};

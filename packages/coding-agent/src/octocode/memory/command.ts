@@ -5,7 +5,7 @@ import { confirmAction, drawsPages, successNotice } from "../shared/page.ts";
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";
 import { dismissReviews, pendingReviews } from "./db-pass/review-queue.ts";
 import type { DbPassOutcome } from "./db-pass/pass.ts";
-import { neverInjected, unusedNotes } from "./db-pass/select.ts";
+import { reviewDryRun } from "./review-dry-run.ts";
 import { type MemoryFileSync, syncDeletedMemory, syncSavedMemory } from "./file/sync.ts";
 import { embeddingsCommand } from "./embeddings-command.ts";
 import { lastInjection, lastInjectionIds } from "./inject.ts";
@@ -241,33 +241,6 @@ async function review(ctx: CommandContext, store: MemoryStore, args: string, dep
 			`${title}:`,
 			...due.map((memory) => `  ${memoryLine(memory, 80)} (${why(memory)})`),
 			"Edit or delete one in the TUI: /memory, then pick it.",
-		].join("\n"),
-		"info",
-	);
-}
-
-/**
- * `/memory review --dry-run`: what consolidation would archive as unused, and which notes were never injected after 14
- * days (candidates for a person to review). Nothing is changed and no model is called.
- */
-function reviewDryRun(ctx: CommandContext, store: MemoryStore): void {
-	const now = Date.now();
-	const unused = unusedNotes(store, now);
-	const unusedIds = new Set(unused.map((memory) => memory.id));
-	const never = neverInjected(store, now).filter((memory) => !unusedIds.has(memory.id));
-	if (unused.length + never.length === 0)
-		return say(ctx, "Dry run: no memory would be archived. Nothing was changed.", "info");
-	const lines = (memories: Memory[]) =>
-		memories.map((memory) => `  ${memoryLine(memory, 80)} (updated ${memoryAge(memory, now)} ago)`);
-	say(
-		ctx,
-		[
-			"Dry run (nothing was changed):",
-			...(unused.length > 0 ? ["Consolidation would archive these unused agent notes:", ...lines(unused)] : []),
-			...(never.length > 0
-				? ["Never injected after 14 days (archive candidates; review them yourself):", ...lines(never)]
-				: []),
-			"Run /memory review to consolidate; the model's own merge proposals are not previewed.",
 		].join("\n"),
 		"info",
 	);

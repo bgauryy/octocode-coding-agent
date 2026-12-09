@@ -1,6 +1,6 @@
 import { CURSOR_MARKER } from "@octocodeai/octocode-tui";
 import { beforeAll, describe, expect, it } from "vitest";
-import { DialogSelectorComponent } from "../src/modes/interactive/components/dialog-selector.ts";
+import { DialogSelectorComponent } from "../src/modes/rust-tui/host/components/dialog-selector.ts";
 import { initTheme } from "../src/theme/theme.ts";
 
 describe("dialog selector message draft", () => {

@@ -1,10 +1,10 @@
-import { isDeepStrictEqual } from "node:util";
 import type { AgentMessage } from "@octocodeai/octocode-agent-core";
+import { equalAsJson } from "./event-port.ts";
 import type { RunState } from "./run-state.ts";
 
 /** The host's own object for a message the runtime sent back, when the host holds one equal to it. */
 function ownOr(held: readonly AgentMessage[], message: AgentMessage): AgentMessage {
-	return held.find((own) => own === message || isDeepStrictEqual(own, message)) ?? message;
+	return held.find((own) => own === message || equalAsJson(own, message)) ?? message;
 }
 
 /** The host's messages first, then the runtime's that the host does not hold (by content), without repeats. */

@@ -18,6 +18,8 @@ The system prompt and tool declarations each agent receives with its first model
 | `{{MCP_SERVERS}}` | The `<mcps>` block: the instructions of every MCP server the user enabled, one `<mcp>` element each. | `packages/mcp/src/section.ts` (`renderMcpsSection`) |
 | `{{MCP_TOOL_SUMMARIES}}` | The `- mcp__<server>__*: ...` lines of the `<tools>` list, one per enabled MCP server. | `packages/mcp/src/section.ts` and the tool snippets of `src/octocode/native/tools/` |
 | `{{MCP_TOOLS}}` | The `mcp__<server>__<tool>` declarations (description and schema) of the enabled MCP servers. | `packages/mcp/src/tool-definition.ts`; the servers come from the user's MCP configuration |
+| `{{RESEARCH_SERVER}}` | The tool-name prefix of the research server the session is configured with, in the research-routes line. | `src/octocode/native/prompts/shared/research-routes.md`; the server comes from the `research` setting |
+| `{{RESEARCH_READER}}` | The research server's file-reading tool, named in the research-routes line. | `src/octocode/native/prompts/shared/research-routes.md`; the tool comes from the `research` setting |
 | `{{CWD}}` | The absolute path of the working directory. | `src/core/system-prompt.ts` |
 | `{{PROJECT_CONTEXT}}` | The `<project_context>` block: the AGENTS.md / CLAUDE.md files of the working directory and its ancestors. | `src/octocode/native/prompts/system/project-context.md`, files loaded by `src/core/resource-loader.ts` |
 | `{{SKILLS_LIST}}` | The `path: description` lines at the end of the `skill` tool's description: the skills this agent may load (bundled, user and project skills). | `src/octocode/native/tools/skill/description.md` and `src/core/skills/listing.ts` |

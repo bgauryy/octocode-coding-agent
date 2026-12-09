@@ -7,7 +7,7 @@ import { McpManagerView } from "../../../mcp/src/ui.ts";
 import { KeybindingsManager } from "../../src/core/keybindings.ts";
 import type { Member } from "@octocodeai/octocode-contracts/team";
 import type { CommandContext } from "../../src/core/features/index.ts";
-import { installMcpUiPort } from "../../src/modes/interactive/mcp-ui.ts";
+import { installMcpUiPort } from "../../src/octocode/mcp-host/ui.ts";
 import { memoryDetailPage, memoryListPage } from "../../src/octocode/memory/page.ts";
 import type { Memory } from "../../src/octocode/memory/store.ts";
 import { Subcommands } from "../../src/octocode/shared/commands.ts";

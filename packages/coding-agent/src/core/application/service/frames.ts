@@ -89,28 +89,106 @@ export function joinDeltaFrame(pending: DeltaFrame, next: DeltaFrame): DeltaFram
 	};
 }
 
+/**
+ * A run of consecutive deltas of one message (and block, for append-only deltas) joined into one frame. The pieces are
+ * kept apart and joined once by `frame()`, so a run of k deltas costs one join and one encoding, not k.
+ */
+class DeltaRun {
+	private readonly first: DeltaFrame;
+	private last: DeltaFrame;
+	private readonly pieces: string[];
+	private full: NonNullable<DeltaFrame["event"]["block"]>["full"];
+	/** A replacement delta carries the whole text: it owns the run's result and nothing appends to it after. */
+	private replaced: boolean;
+	private count = 1;
+
+	constructor(frame: DeltaFrame) {
+		this.first = frame;
+		this.last = frame;
+		this.pieces = [frame.event.delta];
+		this.full = frame.event.block?.full;
+		this.replaced = !frame.event.block;
+	}
+
+	/** Whether the run holds more than the frame it started with. */
+	get joined(): boolean {
+		return this.count > 1;
+	}
+
+	/** Takes `next` into the run; false (the run unchanged) when it belongs to another message or block. */
+	add(next: DeltaFrame): boolean {
+		if (this.first.event.messageId !== next.event.messageId) return false;
+		if (next.event.block) {
+			if (this.replaced || this.first.event.block?.index !== next.event.block.index) return false;
+			this.pieces.push(next.event.delta);
+			this.full = next.event.block.full ?? this.full;
+		} else {
+			this.replaced = true;
+		}
+		this.last = next;
+		this.count++;
+		return true;
+	}
+
+	/** The run as one frame: the first delta's `fromSequence` through the last one's cursor. */
+	frame(): DeltaFrame {
+		if (this.count === 1) return this.first;
+		const fromSequence = this.first.fromSequence ?? this.first.cursor.sequence;
+		const { block } = this.first.event;
+		if (this.replaced || !block) return { ...this.last, fromSequence };
+		return {
+			...this.last,
+			fromSequence,
+			event: {
+				...this.last.event,
+				delta: this.pieces.join(""),
+				block: { ...block, ...(this.full ? { full: this.full } : {}) },
+			},
+		};
+	}
+}
+
+/** The frame a run made: redacted again when joined (a secret may span pieces), then encoded once. */
+function finishDeltaRun(run: DeltaRun): ApplicationFrame {
+	const frame = run.frame();
+	return run.joined ? cacheApplicationFrame(frame) : frame;
+}
+
 function compactQueuedDeltas(entries: { frame: ApplicationFrame; size: number }[]): {
 	queue: { frame: ApplicationFrame; size: number }[];
 	bytes: number;
 } {
 	const compacted: { frame: ApplicationFrame; size: number }[] = [];
 	let total = 0;
-	for (const entry of entries) {
-		const prev = compacted.at(-1);
-		if (prev && isDeltaFrame(prev.frame) && isDeltaFrame(entry.frame)) {
-			const joined = joinDeltaFrame(prev.frame, entry.frame);
-			if (joined) {
-				const bothEncoded = encoded.has(prev.frame) && encoded.has(entry.frame);
-				const prepared = bothEncoded ? markApplicationFrameRedacted(joined) : cacheApplicationFrame(joined);
-				const size = encodeApplicationFrame(prepared).length;
-				total = total - prev.size + size;
-				compacted[compacted.length - 1] = { frame: prepared, size };
-				continue;
-			}
+	let run: DeltaRun | undefined;
+	let single: { frame: ApplicationFrame; size: number } | undefined;
+	const settle = () => {
+		if (!run) return;
+		if (run.joined) {
+			const frame = finishDeltaRun(run);
+			const size = encodeApplicationFrame(frame).length;
+			compacted.push({ frame, size });
+			total += size;
+		} else if (single) {
+			compacted.push(single);
+			total += single.size;
 		}
+		run = undefined;
+		single = undefined;
+	};
+	for (const entry of entries) {
+		if (isDeltaFrame(entry.frame)) {
+			if (run?.add(entry.frame)) continue;
+			settle();
+			run = new DeltaRun(entry.frame);
+			single = entry;
+			continue;
+		}
+		settle();
 		compacted.push(entry);
 		total += entry.size;
 	}
+	settle();
 	return { queue: compacted, bytes: total };
 }
 

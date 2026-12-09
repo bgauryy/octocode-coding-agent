@@ -379,16 +379,3 @@ export function problemSummary(group: ContextGroup): string {
 		.filter(Boolean)
 		.join(" · ");
 }
-
-/**
- * `Found Pi configuration: 2 skills, 1 context file. Run /harness config ...`; undefined when nothing came from Pi. Code that is
- * not loaded is left out: its own row and the Not loaded hint already say so.
- */
-export function piNoticeText(view: ContextView): string | undefined {
-	const found = view.groups.flatMap((group) => {
-		const count = group.entries.filter((entry) => entry.product === "pi" && entry.state !== "ignored").length;
-		return count > 0 ? [`${count} ${group.noun[count === 1 ? 0 : 1]}`] : [];
-	});
-	if (found.length === 0) return undefined;
-	return `Found Pi configuration: ${found.join(", ")}. Run /harness config to see where each item came from.`;
-}

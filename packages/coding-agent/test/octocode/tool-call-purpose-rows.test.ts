@@ -3,7 +3,7 @@ import { Type } from "typebox";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createMcpToolRenderers } from "../../../mcp/src/tool-definition.ts";
 import type { ToolDefinition } from "../../src/core/features/types.ts";
-import { ToolExecutionComponent } from "../../src/modes/interactive/components/tool-execution.ts";
+import { ToolExecutionComponent } from "../../src/modes/rust-tui/host/components/tool-execution.ts";
 import { installMcpRenderPort } from "../../src/octocode/mcp-host/render.ts";
 import { renderAgentCall } from "../../src/octocode/subagents/render.ts";
 import { initTheme } from "../../src/theme/theme.ts";

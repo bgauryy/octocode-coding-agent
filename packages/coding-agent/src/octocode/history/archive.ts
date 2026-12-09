@@ -5,6 +5,7 @@ import { atomicWriteFileSync } from "@octocodeai/octocode-common/atomic-file";
 import { PARENT_SESSION_ENV, TEAM_WORKSPACE_ENV } from "@octocodeai/octocode-common/env";
 import { formatTokens } from "../shared/format.ts";
 import { sessionFolder, sessionOutputDir } from "../shared/home.ts";
+import { currentSessionLineage, setCurrentSessionLineage } from "../../storage/runtime-paths.ts";
 import { visibleControls } from "@octocodeai/octocode-common/sanitize";
 import { RECORD_FILE } from "./archive/record.ts";
 import { MESSAGES_HEADING, oneLine } from "./archive/text.ts";
@@ -42,16 +43,13 @@ export function archiveFolder(id?: string, env: NodeJS.ProcessEnv = process.env,
 	return sessionFolder("archive", id, env, cwd ?? (parent && path.isAbsolute(parent) ? parent : undefined));
 }
 
-/** The sessions this one was forked from, nearest first (`setSessionLineage`). */
-let lineage: readonly string[] = [];
-
 /** Records the sessions this one was forked from, nearest first: their history is this session's own (`ownArchives`). */
-export function setSessionLineage(ids: readonly string[]): void {
-	lineage = [...ids];
+export function setSessionLineage(ids: readonly string[], manager?: object): void {
+	setCurrentSessionLineage(ids, manager);
 }
 
 /** The sessions this one was forked from, nearest first. */
-export const sessionLineage = (): readonly string[] => lineage;
+export const sessionLineage = (manager?: object): readonly string[] => currentSessionLineage(manager);
 
 /**
  * The archives this session reads as its own history: its own, those of the sessions it was forked from (their history
@@ -60,7 +58,7 @@ export const sessionLineage = (): readonly string[] => lineage;
  */
 export function ownArchives(env: NodeJS.ProcessEnv = process.env): string[] {
 	const folders = [archiveFolder(undefined, env)];
-	for (const id of [...lineage, env[PARENT_SESSION_ENV]?.trim()]) {
+	for (const id of [...sessionLineage(), env[PARENT_SESSION_ENV]?.trim()]) {
 		if (!id) continue;
 		try {
 			folders.push(archiveFolder(id, env));

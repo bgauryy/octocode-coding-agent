@@ -8,7 +8,7 @@ installExportToolRows(async () => {
 	const [rows, { withBuiltInRenderers }, { callFallback, rendererFailure }] = await Promise.all([
 		import("../octocode/ui/reason-row.ts"),
 		import("../octocode/files/built-in-renderers.ts"),
-		import("../modes/interactive/components/tool-execution/fallback.ts"),
+		import("../modes/rust-tui/host/components/tool-execution/fallback.ts"),
 	]);
 	return {
 		reasonRow: rows.reasonRow,

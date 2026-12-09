@@ -215,6 +215,10 @@ export class SessionFallback {
 		}
 		return undefined;
 	}
+
+	dispose(): void {
+		this.usageLimit.dispose();
+	}
 }
 
 /** Forget recorded failures; for tests. */

@@ -7,6 +7,7 @@ import {
 	isRecoverableLength,
 	type Model,
 } from "@octocodeai/octocode-ai/compat";
+import { getCurrentSystemMessage } from "@octocodeai/octocode-ai";
 import { calculateContextTokens } from "@octocodeai/octocode-ai/utils/estimate";
 import {
 	estimateContextTokens,
@@ -300,7 +301,9 @@ interface StoredPrefixMemo {
 	length: number;
 	first: AgentMessage | undefined;
 	last: AgentMessage | undefined;
+	/** Tokens of the non-system messages; the system messages are replayed into one, sized apart. */
 	tokens: number;
+	systems: readonly AgentMessage[];
 }
 
 const storedPrefixMemos = new WeakMap<object, StoredPrefixMemo>();
@@ -317,6 +320,7 @@ function estimateStoredPrefixTokens(
 	const prev = storedPrefixMemos.get(session);
 	let start = 0;
 	let tokens = 0;
+	let systems: AgentMessage[] = [];
 	if (
 		prev &&
 		prev.modelKey === modelKey &&
@@ -327,16 +331,23 @@ function estimateStoredPrefixTokens(
 	) {
 		start = prev.length;
 		tokens = prev.tokens;
+		systems = [...prev.systems];
 	}
-	for (let i = start; i < end; i++) tokens += estimateTokens(stored[i], model);
+	for (let i = start; i < end; i++) {
+		// A superseded system message is not sent: the transcript's system messages count once, as one replayed message.
+		if (stored[i].role === "system") systems.push(stored[i]);
+		else tokens += estimateTokens(stored[i], model);
+	}
 	storedPrefixMemos.set(session, {
 		modelKey,
 		length: end,
 		first: stored[0],
 		last: stored[end - 1],
 		tokens,
+		systems,
 	});
-	return tokens;
+	const system = getCurrentSystemMessage(systems);
+	return system ? tokens + estimateTokens(system, model) : tokens;
 }
 
 /** Estimated tokens of the messages after `assistantMessage`, whose provider usage does not include them. */

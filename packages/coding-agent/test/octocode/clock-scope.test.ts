@@ -4,7 +4,7 @@ import { DatabaseFollower } from "../../src/octocode/shared/database-follower.ts
 import { onDialogsChange, withDialog } from "../../src/octocode/shared/locks.ts";
 import { onEvery } from "../../src/octocode/shared/clock.ts";
 import { createRunScope } from "../../src/octocode/subagents/run-host/run-scope.ts";
-import { currentRunEnv } from "../../src/octocode/subagents/run-host/scoped-env.ts";
+import { currentRunEnv } from "../../src/octocode/shared/scoped-env.ts";
 
 // Real timers on purpose: fake timers do not carry the async context a real interval does.
 const EVERY_MS = 5;

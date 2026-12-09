@@ -20,7 +20,9 @@ const agent = openDatabase({
 try {
 	agent.transaction(() => {
 		process.stdout.write("held\n");
-		const deadline = Date.now() + 5_000;
+		// A safety stop for a test that never releases, well past the 5 s a patient writer keeps retrying
+		// (`PATIENT_BUSY_MS`): a lock that lapsed while the writer still waits would turn its expected busy failure into a race.
+		const deadline = Date.now() + 30_000;
 		while (!fs.existsSync(release)) {
 			if (Date.now() > deadline) throw new Error("Write-lock fixture deadline");
 			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);

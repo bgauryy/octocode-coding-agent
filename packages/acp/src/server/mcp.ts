@@ -13,9 +13,9 @@ import {
 	ACP_MCP_READY_FILE,
 	type AcpMcpManifest,
 	type AcpMcpServerDefinition,
-} from "@octocodeai/octocode-mcp/acp-session-servers";
-import { loadMcpConfig } from "@octocodeai/octocode-mcp/config";
-import { getDefaultEnvironment } from "@octocodeai/octocode-mcp";
+} from "@octocodeai/octocode-agent-mcp/acp-session-servers";
+import { loadMcpConfig } from "@octocodeai/octocode-agent-mcp/config";
+import { getDefaultEnvironment } from "@octocodeai/octocode-agent-mcp";
 import type { AcpServerHost } from "../host-types.ts";
 
 export interface AcpMcpServers {

@@ -12137,7 +12137,7 @@
    "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":12},\"at\":0,\"type\":\"event\",\"event\":{\"toolCallId\":\"call-1\",\"toolName\":\"read\",\"arguments\":{\"path\":\"src/index.ts\"},\"messageId\":\"187d8fb64bb8e98bdf053f3e\",\"order\":1,\"text\":\"reading\",\"status\":\"running\",\"display\":{\"title\":\"read\",\"summary\":\"src/index.ts\",\"blocks\":[{\"type\":\"text\",\"text\":\"reading\",\"preview\":\"tail\"}]},\"hint\":\"src/index.ts\",\"startedAt\":0,\"content\":[{\"id\":\"tool:call-1:0\",\"type\":\"text\",\"text\":\"reading\"}],\"type\":\"tool.progress\"}}",
    "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":13},\"at\":0,\"type\":\"event\",\"event\":{\"toolCallId\":\"call-1\",\"toolName\":\"read\",\"arguments\":{\"path\":\"src/index.ts\"},\"messageId\":\"187d8fb64bb8e98bdf053f3e\",\"order\":1,\"text\":\"export {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\n\",\"status\":\"completed\",\"display\":{\"title\":\"read\",\"summary\":\"src/index.ts\",\"outcome\":{\"text\":\"export {};\"},\"blocks\":[{\"type\":\"text\",\"text\":\"export {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\n\"}]},\"hint\":\"src/index.ts\",\"startedAt\":0,\"content\":[{\"id\":\"tool:call-1:0\",\"type\":\"text\",\"text\":\"export {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\n\"}],\"details\":{},\"durationMs\":12,\"type\":\"tool.completed\",\"failed\":false}}",
    "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":14},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.started\",\"message\":{\"id\":\"8d904550db2d4b6607a9868f\",\"role\":\"toolResult\",\"content\":[{\"id\":\"8d904550db2d4b6607a9868f:0\",\"type\":\"text\",\"text\":\"export {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\n\"}],\"text\":\"export {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\n\",\"complete\":false,\"status\":\"streaming\",\"stopReason\":\"pending\",\"toolCallId\":\"call-1\",\"timestamp\":2000,\"order\":2}}}",
-   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":15},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.completed\",\"message\":{\"id\":\"1a0a24972bd481a4bf261c99\",\"role\":\"toolResult\",\"content\":[{\"id\":\"1a0a24972bd481a4bf261c99:0\",\"type\":\"text\",\"text\":\"export {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\n\"}],\"text\":\"export {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\n\",\"complete\":true,\"status\":\"completed\",\"toolCallId\":\"call-1\",\"timestamp\":2000,\"order\":3}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":15},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.completed\",\"message\":{\"id\":\"8d904550db2d4b6607a9868f\",\"role\":\"toolResult\",\"content\":[{\"id\":\"8d904550db2d4b6607a9868f:0\",\"type\":\"text\",\"text\":\"export {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\n\"}],\"text\":\"export {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\n\",\"complete\":true,\"status\":\"completed\",\"toolCallId\":\"call-1\",\"timestamp\":2000,\"order\":2}}}",
    "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":16},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"queue.changed\",\"steering\":[\"also check tests\"],\"followUp\":[]}}",
    "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":17},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"run.settled\",\"runId\":\"<uuid>\",\"aborted\":false}}"
   ],
@@ -12155,9 +12155,1794 @@
    "{\"toolCallId\":\"call-1\",\"toolName\":\"read\",\"arguments\":{\"path\":\"src/index.ts\"},\"messageId\":\"187d8fb64bb8e98bdf053f3e\",\"order\":1,\"text\":\"reading\",\"status\":\"running\",\"display\":{\"title\":\"read\",\"summary\":\"src/index.ts\",\"blocks\":[{\"type\":\"text\",\"text\":\"reading\",\"preview\":\"tail\"}]},\"hint\":\"src/index.ts\",\"startedAt\":0,\"content\":[{\"id\":\"tool:call-1:0\",\"type\":\"text\",\"text\":\"reading\"}],\"type\":\"tool.progress\"}",
    "{\"toolCallId\":\"call-1\",\"toolName\":\"read\",\"arguments\":{\"path\":\"src/index.ts\"},\"messageId\":\"187d8fb64bb8e98bdf053f3e\",\"order\":1,\"text\":\"export {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\n\",\"status\":\"completed\",\"display\":{\"title\":\"read\",\"summary\":\"src/index.ts\",\"outcome\":{\"text\":\"export {};\"},\"blocks\":[{\"type\":\"text\",\"text\":\"export {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\n\"}]},\"hint\":\"src/index.ts\",\"startedAt\":0,\"content\":[{\"id\":\"tool:call-1:0\",\"type\":\"text\",\"text\":\"export {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\n\"}],\"details\":{},\"durationMs\":12,\"type\":\"tool.completed\",\"failed\":false}",
    "{\"type\":\"message.started\",\"message\":{\"id\":\"8d904550db2d4b6607a9868f\",\"role\":\"toolResult\",\"content\":[{\"id\":\"8d904550db2d4b6607a9868f:0\",\"type\":\"text\",\"text\":\"export {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\n\"}],\"text\":\"export {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\n\",\"complete\":false,\"status\":\"streaming\",\"stopReason\":\"pending\",\"toolCallId\":\"call-1\",\"timestamp\":2000,\"order\":2}}",
-   "{\"type\":\"message.completed\",\"message\":{\"id\":\"1a0a24972bd481a4bf261c99\",\"role\":\"toolResult\",\"content\":[{\"id\":\"1a0a24972bd481a4bf261c99:0\",\"type\":\"text\",\"text\":\"export {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\n\"}],\"text\":\"export {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\n\",\"complete\":true,\"status\":\"completed\",\"toolCallId\":\"call-1\",\"timestamp\":2000,\"order\":3}}",
+   "{\"type\":\"message.completed\",\"message\":{\"id\":\"8d904550db2d4b6607a9868f\",\"role\":\"toolResult\",\"content\":[{\"id\":\"8d904550db2d4b6607a9868f:0\",\"type\":\"text\",\"text\":\"export {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\n\"}],\"text\":\"export {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\nexport {};\\n\",\"complete\":true,\"status\":\"completed\",\"toolCallId\":\"call-1\",\"timestamp\":2000,\"order\":2}}",
    "{\"type\":\"queue.changed\",\"steering\":[\"also check tests\"],\"followUp\":[]}",
    "{\"type\":\"run.settled\",\"runId\":\"<uuid>\",\"aborted\":false}"
+  ]
+ },
+ "a view joins while a tool runs": {
+  "input": [
+   {
+    "type": "agent_start"
+   },
+   {
+    "type": "turn_start"
+   },
+   {
+    "type": "message_start",
+    "message": {
+     "role": "assistant",
+     "content": [],
+     "stopReason": "stop",
+     "timestamp": 1000,
+     "usage": {
+      "input": 10,
+      "output": 5,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "totalTokens": 15,
+      "cost": {
+       "input": 0,
+       "output": 0,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "total": 0
+      }
+     }
+    }
+   },
+   {
+    "type": "message_update",
+    "message": {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "text",
+       "text": ""
+      }
+     ],
+     "stopReason": "stop",
+     "timestamp": 1000,
+     "usage": {
+      "input": 10,
+      "output": 5,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "totalTokens": 15,
+      "cost": {
+       "input": 0,
+       "output": 0,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "total": 0
+      }
+     }
+    },
+    "assistantMessageEvent": {
+     "type": "text_start",
+     "contentIndex": 0,
+     "partial": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": ""
+       }
+      ],
+      "stopReason": "stop",
+      "timestamp": 1000,
+      "usage": {
+       "input": 10,
+       "output": 5,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "totalTokens": 15,
+       "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+       }
+      }
+     }
+    }
+   },
+   {
+    "type": "message_update",
+    "message": {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "text",
+       "text": "t0 "
+      }
+     ],
+     "stopReason": "stop",
+     "timestamp": 1000,
+     "usage": {
+      "input": 10,
+      "output": 5,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "totalTokens": 15,
+      "cost": {
+       "input": 0,
+       "output": 0,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "total": 0
+      }
+     }
+    },
+    "assistantMessageEvent": {
+     "type": "text_delta",
+     "contentIndex": 0,
+     "delta": "t0 ",
+     "partial": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "t0 "
+       }
+      ],
+      "stopReason": "stop",
+      "timestamp": 1000,
+      "usage": {
+       "input": 10,
+       "output": 5,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "totalTokens": 15,
+       "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+       }
+      }
+     }
+    }
+   },
+   {
+    "type": "message_update",
+    "message": {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "text",
+       "text": "t0 t1 "
+      }
+     ],
+     "stopReason": "stop",
+     "timestamp": 1000,
+     "usage": {
+      "input": 10,
+      "output": 5,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "totalTokens": 15,
+      "cost": {
+       "input": 0,
+       "output": 0,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "total": 0
+      }
+     }
+    },
+    "assistantMessageEvent": {
+     "type": "text_delta",
+     "contentIndex": 0,
+     "delta": "t1 ",
+     "partial": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "t0 t1 "
+       }
+      ],
+      "stopReason": "stop",
+      "timestamp": 1000,
+      "usage": {
+       "input": 10,
+       "output": 5,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "totalTokens": 15,
+       "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+       }
+      }
+     }
+    }
+   },
+   {
+    "type": "message_update",
+    "message": {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "text",
+       "text": "t0 t1 t2 "
+      }
+     ],
+     "stopReason": "stop",
+     "timestamp": 1000,
+     "usage": {
+      "input": 10,
+      "output": 5,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "totalTokens": 15,
+      "cost": {
+       "input": 0,
+       "output": 0,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "total": 0
+      }
+     }
+    },
+    "assistantMessageEvent": {
+     "type": "text_delta",
+     "contentIndex": 0,
+     "delta": "t2 ",
+     "partial": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "t0 t1 t2 "
+       }
+      ],
+      "stopReason": "stop",
+      "timestamp": 1000,
+      "usage": {
+       "input": 10,
+       "output": 5,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "totalTokens": 15,
+       "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+       }
+      }
+     }
+    }
+   },
+   {
+    "type": "message_update",
+    "message": {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "text",
+       "text": "t0 t1 t2 "
+      }
+     ],
+     "stopReason": "stop",
+     "timestamp": 1000,
+     "usage": {
+      "input": 10,
+      "output": 5,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "totalTokens": 15,
+      "cost": {
+       "input": 0,
+       "output": 0,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "total": 0
+      }
+     }
+    },
+    "assistantMessageEvent": {
+     "type": "text_end",
+     "contentIndex": 0,
+     "content": "t0 t1 t2 ",
+     "partial": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "t0 t1 t2 "
+       }
+      ],
+      "stopReason": "stop",
+      "timestamp": 1000,
+      "usage": {
+       "input": 10,
+       "output": 5,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "totalTokens": 15,
+       "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+       }
+      }
+     }
+    }
+   },
+   {
+    "type": "message_update",
+    "message": {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "text",
+       "text": "t0 t1 t2 "
+      },
+      {
+       "type": "toolCall",
+       "id": "call-1",
+       "name": "read",
+       "arguments": {},
+       "partialJson": ""
+      }
+     ],
+     "stopReason": "stop",
+     "timestamp": 1000,
+     "usage": {
+      "input": 10,
+      "output": 5,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "totalTokens": 15,
+      "cost": {
+       "input": 0,
+       "output": 0,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "total": 0
+      }
+     }
+    },
+    "assistantMessageEvent": {
+     "type": "toolcall_start",
+     "contentIndex": 0,
+     "partial": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "t0 t1 t2 "
+       },
+       {
+        "type": "toolCall",
+        "id": "call-1",
+        "name": "read",
+        "arguments": {},
+        "partialJson": ""
+       }
+      ],
+      "stopReason": "stop",
+      "timestamp": 1000,
+      "usage": {
+       "input": 10,
+       "output": 5,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "totalTokens": 15,
+       "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+       }
+      }
+     }
+    }
+   },
+   {
+    "type": "message_update",
+    "message": {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "text",
+       "text": "t0 t1 t2 ",
+       "partialJson": "{\"path\":"
+      },
+      {
+       "type": "toolCall",
+       "id": "call-1",
+       "name": "read",
+       "arguments": {},
+       "partialJson": ""
+      }
+     ],
+     "stopReason": "stop",
+     "timestamp": 1000,
+     "usage": {
+      "input": 10,
+      "output": 5,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "totalTokens": 15,
+      "cost": {
+       "input": 0,
+       "output": 0,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "total": 0
+      }
+     }
+    },
+    "assistantMessageEvent": {
+     "type": "toolcall_delta",
+     "contentIndex": 0,
+     "delta": "{\"path\":",
+     "partial": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "t0 t1 t2 ",
+        "partialJson": "{\"path\":"
+       },
+       {
+        "type": "toolCall",
+        "id": "call-1",
+        "name": "read",
+        "arguments": {},
+        "partialJson": ""
+       }
+      ],
+      "stopReason": "stop",
+      "timestamp": 1000,
+      "usage": {
+       "input": 10,
+       "output": 5,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "totalTokens": 15,
+       "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+       }
+      }
+     }
+    }
+   },
+   {
+    "type": "message_update",
+    "message": {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "text",
+       "text": "t0 t1 t2 ",
+       "partialJson": "{\"path\":\"src/ind"
+      },
+      {
+       "type": "toolCall",
+       "id": "call-1",
+       "name": "read",
+       "arguments": {},
+       "partialJson": ""
+      }
+     ],
+     "stopReason": "stop",
+     "timestamp": 1000,
+     "usage": {
+      "input": 10,
+      "output": 5,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "totalTokens": 15,
+      "cost": {
+       "input": 0,
+       "output": 0,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "total": 0
+      }
+     }
+    },
+    "assistantMessageEvent": {
+     "type": "toolcall_delta",
+     "contentIndex": 0,
+     "delta": "\"src/ind",
+     "partial": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "t0 t1 t2 ",
+        "partialJson": "{\"path\":\"src/ind"
+       },
+       {
+        "type": "toolCall",
+        "id": "call-1",
+        "name": "read",
+        "arguments": {},
+        "partialJson": ""
+       }
+      ],
+      "stopReason": "stop",
+      "timestamp": 1000,
+      "usage": {
+       "input": 10,
+       "output": 5,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "totalTokens": 15,
+       "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+       }
+      }
+     }
+    }
+   },
+   {
+    "type": "message_update",
+    "message": {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "text",
+       "text": "t0 t1 t2 ",
+       "partialJson": "{\"path\":\"src/index.ts\"}",
+       "arguments": {
+        "path": "src/index.ts"
+       }
+      },
+      {
+       "type": "toolCall",
+       "id": "call-1",
+       "name": "read",
+       "arguments": {},
+       "partialJson": ""
+      }
+     ],
+     "stopReason": "stop",
+     "timestamp": 1000,
+     "usage": {
+      "input": 10,
+      "output": 5,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "totalTokens": 15,
+      "cost": {
+       "input": 0,
+       "output": 0,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "total": 0
+      }
+     }
+    },
+    "assistantMessageEvent": {
+     "type": "toolcall_delta",
+     "contentIndex": 0,
+     "delta": "ex.ts\"}",
+     "partial": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "t0 t1 t2 ",
+        "partialJson": "{\"path\":\"src/index.ts\"}",
+        "arguments": {
+         "path": "src/index.ts"
+        }
+       },
+       {
+        "type": "toolCall",
+        "id": "call-1",
+        "name": "read",
+        "arguments": {},
+        "partialJson": ""
+       }
+      ],
+      "stopReason": "stop",
+      "timestamp": 1000,
+      "usage": {
+       "input": 10,
+       "output": 5,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "totalTokens": 15,
+       "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+       }
+      }
+     }
+    }
+   },
+   {
+    "type": "message_update",
+    "message": {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "text",
+       "text": "t0 t1 t2 ",
+       "arguments": {
+        "path": "src/index.ts"
+       }
+      },
+      {
+       "type": "toolCall",
+       "id": "call-1",
+       "name": "read",
+       "arguments": {},
+       "partialJson": ""
+      }
+     ],
+     "stopReason": "stop",
+     "timestamp": 1000,
+     "usage": {
+      "input": 10,
+      "output": 5,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "totalTokens": 15,
+      "cost": {
+       "input": 0,
+       "output": 0,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "total": 0
+      }
+     }
+    },
+    "assistantMessageEvent": {
+     "type": "toolcall_end",
+     "contentIndex": 0,
+     "toolCall": {
+      "type": "toolCall",
+      "id": "call-1",
+      "name": "read",
+      "arguments": {
+       "path": "src/index.ts"
+      }
+     },
+     "partial": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "t0 t1 t2 ",
+        "arguments": {
+         "path": "src/index.ts"
+        }
+       },
+       {
+        "type": "toolCall",
+        "id": "call-1",
+        "name": "read",
+        "arguments": {},
+        "partialJson": ""
+       }
+      ],
+      "stopReason": "stop",
+      "timestamp": 1000,
+      "usage": {
+       "input": 10,
+       "output": 5,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "totalTokens": 15,
+       "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+       }
+      }
+     }
+    }
+   },
+   {
+    "type": "message_end",
+    "message": {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "text",
+       "text": "t0 t1 t2 ",
+       "arguments": {
+        "path": "src/index.ts"
+       }
+      },
+      {
+       "type": "toolCall",
+       "id": "call-1",
+       "name": "read",
+       "arguments": {},
+       "partialJson": ""
+      }
+     ],
+     "stopReason": "toolUse",
+     "timestamp": 1000,
+     "usage": {
+      "input": 10,
+      "output": 5,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "totalTokens": 15,
+      "cost": {
+       "input": 0,
+       "output": 0,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "total": 0
+      }
+     }
+    }
+   },
+   {
+    "type": "tool_execution_start",
+    "toolCallId": "call-1",
+    "toolName": "read",
+    "args": {
+     "path": "src/index.ts"
+    }
+   },
+   {
+    "type": "tool_execution_update",
+    "toolCallId": "call-1",
+    "toolName": "read",
+    "args": {
+     "path": "src/index.ts"
+    },
+    "partialResult": {
+     "content": [
+      {
+       "type": "text",
+       "text": "reading"
+      }
+     ]
+    }
+   },
+   {
+    "type": "queue_update",
+    "steering": [
+     "also check tests"
+    ],
+    "followUp": [
+     "then lint"
+    ]
+   },
+   {
+    "type": "tool_execution_end",
+    "toolCallId": "call-1",
+    "toolName": "read",
+    "result": {
+     "content": [
+      {
+       "type": "text",
+       "text": "export {};\n"
+      }
+     ],
+     "details": {}
+    },
+    "isError": false,
+    "durationMs": 12
+   },
+   {
+    "type": "agent_settled",
+    "aborted": false
+   }
+  ],
+  "joinAt": 17,
+  "frames": [
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":0},\"at\":0,\"type\":\"snapshot\",\"snapshot\":{\"sessionId\":\"parity\",\"messages\":[],\"tools\":[],\"activities\":[],\"hasMoreActivities\":false,\"errors\":[],\"status\":\"idle\",\"streaming\":false,\"steering\":[],\"followUp\":[],\"receipts\":[],\"capabilities\":[\"prompt\",\"steer\",\"followUp\",\"abort\",\"answer\",\"setModel\",\"setThinking\"]}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":1},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"run.started\",\"runId\":\"<uuid>\"}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":2},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"session.activity\",\"activity\":{\"id\":\"activity:<uuid>\",\"at\":0,\"source\":\"live\",\"kind\":\"turn_start\",\"text\":\"Turn started\"}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":3},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.started\",\"message\":{\"id\":\"187d8fb64bb8e98bdf053f3e\",\"role\":\"assistant\",\"content\":[],\"text\":\"\",\"complete\":false,\"status\":\"streaming\",\"stopReason\":\"pending\",\"timestamp\":1000,\"usage\":{\"input\":10,\"output\":5,\"cacheRead\":0,\"cacheWrite\":0,\"totalTokens\":15,\"cost\":{\"input\":0,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0,\"total\":0}},\"order\":0}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":4},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.delta\",\"messageId\":\"187d8fb64bb8e98bdf053f3e\",\"delta\":\"\",\"text\":\"\",\"content\":[{\"id\":\"187d8fb64bb8e98bdf053f3e:0\",\"type\":\"text\",\"text\":\"\"}]}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":5},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.delta\",\"messageId\":\"187d8fb64bb8e98bdf053f3e\",\"delta\":\"t0 \",\"block\":{\"index\":0,\"length\":0}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":6},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.delta\",\"messageId\":\"187d8fb64bb8e98bdf053f3e\",\"delta\":\"t1 \",\"block\":{\"index\":0,\"length\":3}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":7},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.delta\",\"messageId\":\"187d8fb64bb8e98bdf053f3e\",\"delta\":\"t2 \",\"block\":{\"index\":0,\"length\":6}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":8},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.delta\",\"messageId\":\"187d8fb64bb8e98bdf053f3e\",\"delta\":\"\",\"text\":\"t0 t1 t2 \",\"content\":[{\"id\":\"187d8fb64bb8e98bdf053f3e:0\",\"type\":\"text\",\"text\":\"t0 t1 t2 \"}]}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":9},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.delta\",\"messageId\":\"187d8fb64bb8e98bdf053f3e\",\"delta\":\"\",\"text\":\"t0 t1 t2 \\n[Tool call: read]\",\"content\":[{\"id\":\"187d8fb64bb8e98bdf053f3e:0\",\"type\":\"text\",\"text\":\"t0 t1 t2 \"},{\"id\":\"187d8fb64bb8e98bdf053f3e:1\",\"type\":\"toolCall\",\"toolCallId\":\"call-1\",\"name\":\"read\",\"arguments\":{}}]}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":10},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.completed\",\"message\":{\"id\":\"187d8fb64bb8e98bdf053f3e\",\"role\":\"assistant\",\"content\":[{\"id\":\"187d8fb64bb8e98bdf053f3e:0\",\"type\":\"text\",\"text\":\"t0 t1 t2 \"},{\"id\":\"187d8fb64bb8e98bdf053f3e:1\",\"type\":\"toolCall\",\"toolCallId\":\"call-1\",\"name\":\"read\",\"arguments\":{}}],\"text\":\"t0 t1 t2 \\n[Tool call: read]\",\"complete\":true,\"status\":\"completed\",\"stopReason\":\"toolUse\",\"timestamp\":1000,\"usage\":{\"input\":10,\"output\":5,\"cacheRead\":0,\"cacheWrite\":0,\"totalTokens\":15,\"cost\":{\"input\":0,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0,\"total\":0}},\"order\":0}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":11},\"at\":0,\"type\":\"event\",\"event\":{\"toolCallId\":\"call-1\",\"toolName\":\"read\",\"arguments\":{\"path\":\"src/index.ts\"},\"messageId\":\"187d8fb64bb8e98bdf053f3e\",\"order\":1,\"text\":\"\",\"status\":\"running\",\"display\":{\"title\":\"read\",\"blocks\":[]},\"hint\":\"src/index.ts\",\"startedAt\":0,\"type\":\"tool.started\"}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":12},\"at\":0,\"type\":\"event\",\"event\":{\"toolCallId\":\"call-1\",\"toolName\":\"read\",\"arguments\":{\"path\":\"src/index.ts\"},\"messageId\":\"187d8fb64bb8e98bdf053f3e\",\"order\":1,\"text\":\"reading\",\"status\":\"running\",\"display\":{\"title\":\"read\",\"summary\":\"src/index.ts\",\"blocks\":[{\"type\":\"text\",\"text\":\"reading\",\"preview\":\"tail\"}]},\"hint\":\"src/index.ts\",\"startedAt\":0,\"content\":[{\"id\":\"tool:call-1:0\",\"type\":\"text\",\"text\":\"reading\"}],\"type\":\"tool.progress\"}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":13},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"queue.changed\",\"steering\":[\"also check tests\"],\"followUp\":[\"then lint\"]}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":14},\"at\":0,\"type\":\"event\",\"event\":{\"toolCallId\":\"call-1\",\"toolName\":\"read\",\"arguments\":{\"path\":\"src/index.ts\"},\"messageId\":\"187d8fb64bb8e98bdf053f3e\",\"order\":1,\"text\":\"export {};\\n\",\"status\":\"completed\",\"display\":{\"title\":\"read\",\"summary\":\"src/index.ts\",\"outcome\":{\"text\":\"export {};\"},\"blocks\":[{\"type\":\"text\",\"text\":\"export {};\\n\"}]},\"hint\":\"src/index.ts\",\"startedAt\":0,\"content\":[{\"id\":\"tool:call-1:0\",\"type\":\"text\",\"text\":\"export {};\\n\"}],\"details\":{},\"durationMs\":12,\"type\":\"tool.completed\",\"failed\":false}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":15},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"run.settled\",\"runId\":\"<uuid>\",\"aborted\":false}}"
+  ],
+  "events": [
+   "{\"type\":\"run.started\",\"runId\":\"<uuid>\"}",
+   "{\"type\":\"session.activity\",\"activity\":{\"id\":\"activity:<uuid>\",\"at\":0,\"source\":\"live\",\"kind\":\"turn_start\",\"text\":\"Turn started\"}}",
+   "{\"type\":\"message.started\",\"message\":{\"id\":\"187d8fb64bb8e98bdf053f3e\",\"role\":\"assistant\",\"content\":[],\"text\":\"\",\"complete\":false,\"status\":\"streaming\",\"stopReason\":\"pending\",\"timestamp\":1000,\"usage\":{\"input\":10,\"output\":5,\"cacheRead\":0,\"cacheWrite\":0,\"totalTokens\":15,\"cost\":{\"input\":0,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0,\"total\":0}},\"order\":0}}",
+   "{\"type\":\"message.delta\",\"messageId\":\"187d8fb64bb8e98bdf053f3e\",\"delta\":\"\",\"text\":\"\",\"content\":[{\"id\":\"187d8fb64bb8e98bdf053f3e:0\",\"type\":\"text\",\"text\":\"\"}]}",
+   "{\"type\":\"message.delta\",\"messageId\":\"187d8fb64bb8e98bdf053f3e\",\"delta\":\"t0 \",\"text\":\"t0 \",\"content\":[{\"id\":\"187d8fb64bb8e98bdf053f3e:0\",\"type\":\"text\",\"text\":\"t0 \"}]}",
+   "{\"type\":\"message.delta\",\"messageId\":\"187d8fb64bb8e98bdf053f3e\",\"delta\":\"t1 \",\"text\":\"t0 t1 \",\"content\":[{\"id\":\"187d8fb64bb8e98bdf053f3e:0\",\"type\":\"text\",\"text\":\"t0 t1 \"}]}",
+   "{\"type\":\"message.delta\",\"messageId\":\"187d8fb64bb8e98bdf053f3e\",\"delta\":\"t2 \",\"text\":\"t0 t1 t2 \",\"content\":[{\"id\":\"187d8fb64bb8e98bdf053f3e:0\",\"type\":\"text\",\"text\":\"t0 t1 t2 \"}]}",
+   "{\"type\":\"message.delta\",\"messageId\":\"187d8fb64bb8e98bdf053f3e\",\"delta\":\"\",\"text\":\"t0 t1 t2 \\n[Tool call: read]\",\"content\":[{\"id\":\"187d8fb64bb8e98bdf053f3e:0\",\"type\":\"text\",\"text\":\"t0 t1 t2 \"},{\"id\":\"187d8fb64bb8e98bdf053f3e:1\",\"type\":\"toolCall\",\"toolCallId\":\"call-1\",\"name\":\"read\",\"arguments\":{}}]}",
+   "{\"type\":\"message.completed\",\"message\":{\"id\":\"187d8fb64bb8e98bdf053f3e\",\"role\":\"assistant\",\"content\":[{\"id\":\"187d8fb64bb8e98bdf053f3e:0\",\"type\":\"text\",\"text\":\"t0 t1 t2 \"},{\"id\":\"187d8fb64bb8e98bdf053f3e:1\",\"type\":\"toolCall\",\"toolCallId\":\"call-1\",\"name\":\"read\",\"arguments\":{}}],\"text\":\"t0 t1 t2 \\n[Tool call: read]\",\"complete\":true,\"status\":\"completed\",\"stopReason\":\"toolUse\",\"timestamp\":1000,\"usage\":{\"input\":10,\"output\":5,\"cacheRead\":0,\"cacheWrite\":0,\"totalTokens\":15,\"cost\":{\"input\":0,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0,\"total\":0}},\"order\":0}}",
+   "{\"toolCallId\":\"call-1\",\"toolName\":\"read\",\"arguments\":{\"path\":\"src/index.ts\"},\"messageId\":\"187d8fb64bb8e98bdf053f3e\",\"order\":1,\"text\":\"\",\"status\":\"running\",\"display\":{\"title\":\"read\",\"blocks\":[]},\"hint\":\"src/index.ts\",\"startedAt\":0,\"type\":\"tool.started\"}",
+   "{\"toolCallId\":\"call-1\",\"toolName\":\"read\",\"arguments\":{\"path\":\"src/index.ts\"},\"messageId\":\"187d8fb64bb8e98bdf053f3e\",\"order\":1,\"text\":\"reading\",\"status\":\"running\",\"display\":{\"title\":\"read\",\"summary\":\"src/index.ts\",\"blocks\":[{\"type\":\"text\",\"text\":\"reading\",\"preview\":\"tail\"}]},\"hint\":\"src/index.ts\",\"startedAt\":0,\"content\":[{\"id\":\"tool:call-1:0\",\"type\":\"text\",\"text\":\"reading\"}],\"type\":\"tool.progress\"}",
+   "{\"type\":\"queue.changed\",\"steering\":[\"also check tests\"],\"followUp\":[\"then lint\"]}",
+   "{\"toolCallId\":\"call-1\",\"toolName\":\"read\",\"arguments\":{\"path\":\"src/index.ts\"},\"messageId\":\"187d8fb64bb8e98bdf053f3e\",\"order\":1,\"text\":\"export {};\\n\",\"status\":\"completed\",\"display\":{\"title\":\"read\",\"summary\":\"src/index.ts\",\"outcome\":{\"text\":\"export {};\"},\"blocks\":[{\"type\":\"text\",\"text\":\"export {};\\n\"}]},\"hint\":\"src/index.ts\",\"startedAt\":0,\"content\":[{\"id\":\"tool:call-1:0\",\"type\":\"text\",\"text\":\"export {};\\n\"}],\"details\":{},\"durationMs\":12,\"type\":\"tool.completed\",\"failed\":false}",
+   "{\"type\":\"run.settled\",\"runId\":\"<uuid>\",\"aborted\":false}"
+  ],
+  "joined": [
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":13},\"at\":0,\"type\":\"snapshot\",\"snapshot\":{\"sessionId\":\"parity\",\"messages\":[{\"id\":\"187d8fb64bb8e98bdf053f3e\",\"role\":\"assistant\",\"content\":[{\"id\":\"187d8fb64bb8e98bdf053f3e:0\",\"type\":\"text\",\"text\":\"t0 t1 t2 \"},{\"id\":\"187d8fb64bb8e98bdf053f3e:1\",\"type\":\"toolCall\",\"toolCallId\":\"call-1\",\"name\":\"read\",\"arguments\":{}}],\"text\":\"t0 t1 t2 \\n[Tool call: read]\",\"complete\":true,\"status\":\"completed\",\"stopReason\":\"toolUse\",\"timestamp\":1000,\"usage\":{\"input\":10,\"output\":5,\"cacheRead\":0,\"cacheWrite\":0,\"totalTokens\":15,\"cost\":{\"input\":0,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0,\"total\":0}},\"order\":0}],\"tools\":[{\"toolCallId\":\"call-1\",\"toolName\":\"read\",\"arguments\":{\"path\":\"src/index.ts\"},\"messageId\":\"187d8fb64bb8e98bdf053f3e\",\"order\":1,\"text\":\"reading\",\"status\":\"running\",\"display\":{\"title\":\"read\",\"summary\":\"src/index.ts\",\"blocks\":[{\"type\":\"text\",\"text\":\"reading\",\"preview\":\"tail\"}]},\"hint\":\"src/index.ts\",\"startedAt\":0,\"content\":[{\"id\":\"tool:call-1:0\",\"type\":\"text\",\"text\":\"reading\"}]}],\"activities\":[{\"id\":\"activity:<uuid>\",\"at\":0,\"source\":\"live\",\"kind\":\"turn_start\",\"text\":\"Turn started\"}],\"activityBefore\":\"activity:<uuid>\",\"hasMoreActivities\":false,\"errors\":[],\"status\":\"idle\",\"runId\":\"<uuid>\",\"streaming\":true,\"steering\":[\"also check tests\"],\"followUp\":[\"then lint\"],\"receipts\":[],\"capabilities\":[\"prompt\",\"steer\",\"followUp\",\"abort\",\"answer\",\"setModel\",\"setThinking\"]}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":14},\"at\":0,\"type\":\"event\",\"event\":{\"toolCallId\":\"call-1\",\"toolName\":\"read\",\"arguments\":{\"path\":\"src/index.ts\"},\"messageId\":\"187d8fb64bb8e98bdf053f3e\",\"order\":1,\"text\":\"export {};\\n\",\"status\":\"completed\",\"display\":{\"title\":\"read\",\"summary\":\"src/index.ts\",\"outcome\":{\"text\":\"export {};\"},\"blocks\":[{\"type\":\"text\",\"text\":\"export {};\\n\"}]},\"hint\":\"src/index.ts\",\"startedAt\":0,\"content\":[{\"id\":\"tool:call-1:0\",\"type\":\"text\",\"text\":\"export {};\\n\"}],\"details\":{},\"durationMs\":12,\"type\":\"tool.completed\",\"failed\":false}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":15},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"run.settled\",\"runId\":\"<uuid>\",\"aborted\":false}}"
+  ]
+ },
+ "tools with their own display": {
+  "input": [
+   {
+    "type": "agent_start"
+   },
+   {
+    "type": "tool_execution_start",
+    "toolCallId": "c1",
+    "toolName": "custom_view",
+    "args": {
+     "path": "a.ts"
+    }
+   },
+   {
+    "type": "tool_execution_end",
+    "toolCallId": "c1",
+    "toolName": "custom_view",
+    "result": {
+     "content": [
+      {
+       "type": "text",
+       "text": "one\ntwo\nthree"
+      }
+     ],
+     "details": {}
+    },
+    "isError": false
+   },
+   {
+    "type": "tool_execution_start",
+    "toolCallId": "c2",
+    "toolName": "broken_view",
+    "args": {
+     "path": "b.ts"
+    }
+   },
+   {
+    "type": "tool_execution_end",
+    "toolCallId": "c2",
+    "toolName": "broken_view",
+    "result": {
+     "content": [
+      {
+       "type": "text",
+       "text": "old shape"
+      }
+     ]
+    },
+    "isError": false
+   },
+   {
+    "type": "agent_settled",
+    "aborted": false
+   }
+  ],
+  "joinAt": 6,
+  "frames": [
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":0},\"at\":0,\"type\":\"snapshot\",\"snapshot\":{\"sessionId\":\"parity\",\"messages\":[],\"tools\":[],\"activities\":[],\"hasMoreActivities\":false,\"errors\":[],\"status\":\"idle\",\"streaming\":false,\"steering\":[],\"followUp\":[],\"receipts\":[],\"capabilities\":[\"prompt\",\"steer\",\"followUp\",\"abort\",\"answer\",\"setModel\",\"setThinking\"]}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":1},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"run.started\",\"runId\":\"<uuid>\"}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":2},\"at\":0,\"type\":\"event\",\"event\":{\"toolCallId\":\"c1\",\"toolName\":\"custom_view\",\"arguments\":{\"path\":\"a.ts\"},\"hint\":\"a.ts\",\"startedAt\":0,\"order\":0,\"text\":\"\",\"status\":\"running\",\"display\":{\"title\":\"Custom custom_view\",\"summary\":\"a.ts\",\"blocks\":[]},\"type\":\"tool.started\"}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":3},\"at\":0,\"type\":\"event\",\"event\":{\"toolCallId\":\"c1\",\"toolName\":\"custom_view\",\"arguments\":{\"path\":\"a.ts\"},\"hint\":\"a.ts\",\"startedAt\":0,\"order\":0,\"text\":\"one\\ntwo\\nthree\",\"status\":\"completed\",\"display\":{\"title\":\"Custom custom_view\",\"summary\":\"a.ts\",\"blocks\":[{\"type\":\"text\",\"text\":\"lines: 3\"}],\"outcome\":{\"text\":\"done\"}},\"content\":[{\"id\":\"tool:c1:0\",\"type\":\"text\",\"text\":\"one\\ntwo\\nthree\"}],\"details\":{},\"type\":\"tool.completed\",\"failed\":false}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":4},\"at\":0,\"type\":\"event\",\"event\":{\"toolCallId\":\"c2\",\"toolName\":\"broken_view\",\"arguments\":{\"path\":\"b.ts\"},\"hint\":\"b.ts\",\"startedAt\":0,\"order\":1,\"text\":\"\",\"status\":\"running\",\"display\":{\"title\":\"broken_view\",\"summary\":\"b.ts\",\"blocks\":[],\"outcome\":{\"text\":\"broken_view display failed: Error: cannot read this result\",\"tone\":\"error\"}},\"type\":\"tool.started\"}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":5},\"at\":0,\"type\":\"event\",\"event\":{\"toolCallId\":\"c2\",\"toolName\":\"broken_view\",\"arguments\":{\"path\":\"b.ts\"},\"hint\":\"b.ts\",\"startedAt\":0,\"order\":1,\"text\":\"old shape\",\"status\":\"completed\",\"display\":{\"title\":\"broken_view\",\"summary\":\"b.ts\",\"outcome\":{\"text\":\"broken_view display failed: Error: cannot read this result · showing plain output\",\"tone\":\"error\"},\"blocks\":[{\"type\":\"text\",\"text\":\"old shape\"}]},\"content\":[{\"id\":\"tool:c2:0\",\"type\":\"text\",\"text\":\"old shape\"}],\"type\":\"tool.completed\",\"failed\":false}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":6},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"run.settled\",\"runId\":\"<uuid>\",\"aborted\":false}}"
+  ],
+  "events": [
+   "{\"type\":\"run.started\",\"runId\":\"<uuid>\"}",
+   "{\"toolCallId\":\"c1\",\"toolName\":\"custom_view\",\"arguments\":{\"path\":\"a.ts\"},\"hint\":\"a.ts\",\"startedAt\":0,\"order\":0,\"text\":\"\",\"status\":\"running\",\"display\":{\"title\":\"Custom custom_view\",\"summary\":\"a.ts\",\"blocks\":[]},\"type\":\"tool.started\"}",
+   "{\"toolCallId\":\"c1\",\"toolName\":\"custom_view\",\"arguments\":{\"path\":\"a.ts\"},\"hint\":\"a.ts\",\"startedAt\":0,\"order\":0,\"text\":\"one\\ntwo\\nthree\",\"status\":\"completed\",\"display\":{\"title\":\"Custom custom_view\",\"summary\":\"a.ts\",\"blocks\":[{\"type\":\"text\",\"text\":\"lines: 3\"}],\"outcome\":{\"text\":\"done\"}},\"content\":[{\"id\":\"tool:c1:0\",\"type\":\"text\",\"text\":\"one\\ntwo\\nthree\"}],\"details\":{},\"type\":\"tool.completed\",\"failed\":false}",
+   "{\"toolCallId\":\"c2\",\"toolName\":\"broken_view\",\"arguments\":{\"path\":\"b.ts\"},\"hint\":\"b.ts\",\"startedAt\":0,\"order\":1,\"text\":\"\",\"status\":\"running\",\"display\":{\"title\":\"broken_view\",\"summary\":\"b.ts\",\"blocks\":[],\"outcome\":{\"text\":\"broken_view display failed: Error: cannot read this result\",\"tone\":\"error\"}},\"type\":\"tool.started\"}",
+   "{\"toolCallId\":\"c2\",\"toolName\":\"broken_view\",\"arguments\":{\"path\":\"b.ts\"},\"hint\":\"b.ts\",\"startedAt\":0,\"order\":1,\"text\":\"old shape\",\"status\":\"completed\",\"display\":{\"title\":\"broken_view\",\"summary\":\"b.ts\",\"outcome\":{\"text\":\"broken_view display failed: Error: cannot read this result · showing plain output\",\"tone\":\"error\"},\"blocks\":[{\"type\":\"text\",\"text\":\"old shape\"}]},\"content\":[{\"id\":\"tool:c2:0\",\"type\":\"text\",\"text\":\"old shape\"}],\"type\":\"tool.completed\",\"failed\":false}",
+   "{\"type\":\"run.settled\",\"runId\":\"<uuid>\",\"aborted\":false}"
+  ],
+  "joined": []
+ },
+ "a failed tool and a stopped response": {
+  "input": [
+   {
+    "type": "agent_start"
+   },
+   {
+    "type": "message_start",
+    "message": {
+     "role": "assistant",
+     "content": [],
+     "stopReason": "stop",
+     "timestamp": 1000,
+     "usage": {
+      "input": 10,
+      "output": 5,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "totalTokens": 15,
+      "cost": {
+       "input": 0,
+       "output": 0,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "total": 0
+      }
+     }
+    }
+   },
+   {
+    "type": "message_update",
+    "message": {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "toolCall",
+       "id": "call-2",
+       "name": "bash",
+       "arguments": {},
+       "partialJson": ""
+      }
+     ],
+     "stopReason": "stop",
+     "timestamp": 1000,
+     "usage": {
+      "input": 10,
+      "output": 5,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "totalTokens": 15,
+      "cost": {
+       "input": 0,
+       "output": 0,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "total": 0
+      }
+     }
+    },
+    "assistantMessageEvent": {
+     "type": "toolcall_start",
+     "contentIndex": 0,
+     "partial": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "toolCall",
+        "id": "call-2",
+        "name": "bash",
+        "arguments": {},
+        "partialJson": ""
+       }
+      ],
+      "stopReason": "stop",
+      "timestamp": 1000,
+      "usage": {
+       "input": 10,
+       "output": 5,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "totalTokens": 15,
+       "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+       }
+      }
+     }
+    }
+   },
+   {
+    "type": "message_update",
+    "message": {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "toolCall",
+       "id": "call-2",
+       "name": "bash",
+       "arguments": {},
+       "partialJson": "{\"comman"
+      }
+     ],
+     "stopReason": "stop",
+     "timestamp": 1000,
+     "usage": {
+      "input": 10,
+      "output": 5,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "totalTokens": 15,
+      "cost": {
+       "input": 0,
+       "output": 0,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "total": 0
+      }
+     }
+    },
+    "assistantMessageEvent": {
+     "type": "toolcall_delta",
+     "contentIndex": 0,
+     "delta": "{\"comman",
+     "partial": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "toolCall",
+        "id": "call-2",
+        "name": "bash",
+        "arguments": {},
+        "partialJson": "{\"comman"
+       }
+      ],
+      "stopReason": "stop",
+      "timestamp": 1000,
+      "usage": {
+       "input": 10,
+       "output": 5,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "totalTokens": 15,
+       "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+       }
+      }
+     }
+    }
+   },
+   {
+    "type": "message_update",
+    "message": {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "toolCall",
+       "id": "call-2",
+       "name": "bash",
+       "arguments": {},
+       "partialJson": "{\"command\":\"fals"
+      }
+     ],
+     "stopReason": "stop",
+     "timestamp": 1000,
+     "usage": {
+      "input": 10,
+      "output": 5,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "totalTokens": 15,
+      "cost": {
+       "input": 0,
+       "output": 0,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "total": 0
+      }
+     }
+    },
+    "assistantMessageEvent": {
+     "type": "toolcall_delta",
+     "contentIndex": 0,
+     "delta": "d\":\"fals",
+     "partial": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "toolCall",
+        "id": "call-2",
+        "name": "bash",
+        "arguments": {},
+        "partialJson": "{\"command\":\"fals"
+       }
+      ],
+      "stopReason": "stop",
+      "timestamp": 1000,
+      "usage": {
+       "input": 10,
+       "output": 5,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "totalTokens": 15,
+       "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+       }
+      }
+     }
+    }
+   },
+   {
+    "type": "message_update",
+    "message": {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "toolCall",
+       "id": "call-2",
+       "name": "bash",
+       "arguments": {
+        "command": "false"
+       },
+       "partialJson": "{\"command\":\"false\"}"
+      }
+     ],
+     "stopReason": "stop",
+     "timestamp": 1000,
+     "usage": {
+      "input": 10,
+      "output": 5,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "totalTokens": 15,
+      "cost": {
+       "input": 0,
+       "output": 0,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "total": 0
+      }
+     }
+    },
+    "assistantMessageEvent": {
+     "type": "toolcall_delta",
+     "contentIndex": 0,
+     "delta": "e\"}",
+     "partial": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "toolCall",
+        "id": "call-2",
+        "name": "bash",
+        "arguments": {
+         "command": "false"
+        },
+        "partialJson": "{\"command\":\"false\"}"
+       }
+      ],
+      "stopReason": "stop",
+      "timestamp": 1000,
+      "usage": {
+       "input": 10,
+       "output": 5,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "totalTokens": 15,
+       "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+       }
+      }
+     }
+    }
+   },
+   {
+    "type": "message_update",
+    "message": {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "toolCall",
+       "id": "call-2",
+       "name": "bash",
+       "arguments": {
+        "command": "false"
+       }
+      }
+     ],
+     "stopReason": "stop",
+     "timestamp": 1000,
+     "usage": {
+      "input": 10,
+      "output": 5,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "totalTokens": 15,
+      "cost": {
+       "input": 0,
+       "output": 0,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "total": 0
+      }
+     }
+    },
+    "assistantMessageEvent": {
+     "type": "toolcall_end",
+     "contentIndex": 0,
+     "toolCall": {
+      "type": "toolCall",
+      "id": "call-2",
+      "name": "bash",
+      "arguments": {
+       "command": "false"
+      }
+     },
+     "partial": {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "toolCall",
+        "id": "call-2",
+        "name": "bash",
+        "arguments": {
+         "command": "false"
+        }
+       }
+      ],
+      "stopReason": "stop",
+      "timestamp": 1000,
+      "usage": {
+       "input": 10,
+       "output": 5,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "totalTokens": 15,
+       "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+       }
+      }
+     }
+    }
+   },
+   {
+    "type": "message_end",
+    "message": {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "toolCall",
+       "id": "call-2",
+       "name": "bash",
+       "arguments": {
+        "command": "false"
+       }
+      }
+     ],
+     "stopReason": "error",
+     "timestamp": 1000,
+     "usage": {
+      "input": 10,
+      "output": 5,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "totalTokens": 15,
+      "cost": {
+       "input": 0,
+       "output": 0,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "total": 0
+      }
+     }
+    }
+   },
+   {
+    "type": "tool_execution_end",
+    "toolCallId": "call-2",
+    "toolName": "bash",
+    "result": {
+     "content": [
+      {
+       "type": "text",
+       "text": "exit 1"
+      }
+     ],
+     "details": {}
+    },
+    "isError": true
+   },
+   {
+    "type": "agent_settled",
+    "aborted": true,
+    "outcome": {
+     "status": "error",
+     "errorMessage": "boom"
+    }
+   }
+  ],
+  "frames": [
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":0},\"at\":0,\"type\":\"snapshot\",\"snapshot\":{\"sessionId\":\"parity\",\"messages\":[],\"tools\":[],\"activities\":[],\"hasMoreActivities\":false,\"errors\":[],\"status\":\"idle\",\"streaming\":false,\"steering\":[],\"followUp\":[],\"receipts\":[],\"capabilities\":[\"prompt\",\"steer\",\"followUp\",\"abort\",\"answer\",\"setModel\",\"setThinking\"]}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":1},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"run.started\",\"runId\":\"<uuid>\"}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":2},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.started\",\"message\":{\"id\":\"187d8fb64bb8e98bdf053f3e\",\"role\":\"assistant\",\"content\":[],\"text\":\"\",\"complete\":false,\"status\":\"streaming\",\"stopReason\":\"pending\",\"timestamp\":1000,\"usage\":{\"input\":10,\"output\":5,\"cacheRead\":0,\"cacheWrite\":0,\"totalTokens\":15,\"cost\":{\"input\":0,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0,\"total\":0}},\"order\":0}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":3},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.delta\",\"messageId\":\"187d8fb64bb8e98bdf053f3e\",\"delta\":\"\",\"text\":\"[Tool call: bash]\",\"content\":[{\"id\":\"187d8fb64bb8e98bdf053f3e:0\",\"type\":\"toolCall\",\"toolCallId\":\"call-2\",\"name\":\"bash\",\"arguments\":{}}]}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":4},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.delta\",\"messageId\":\"187d8fb64bb8e98bdf053f3e\",\"delta\":\"\",\"text\":\"[Tool call: bash]\",\"content\":[{\"id\":\"187d8fb64bb8e98bdf053f3e:0\",\"type\":\"toolCall\",\"toolCallId\":\"call-2\",\"name\":\"bash\",\"arguments\":{\"command\":\"false\"}}]}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":5},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.completed\",\"message\":{\"id\":\"187d8fb64bb8e98bdf053f3e\",\"role\":\"assistant\",\"content\":[{\"id\":\"187d8fb64bb8e98bdf053f3e:0\",\"type\":\"toolCall\",\"toolCallId\":\"call-2\",\"name\":\"bash\",\"arguments\":{\"command\":\"false\"}}],\"text\":\"[Tool call: bash]\",\"complete\":true,\"status\":\"failed\",\"stopReason\":\"error\",\"timestamp\":1000,\"usage\":{\"input\":10,\"output\":5,\"cacheRead\":0,\"cacheWrite\":0,\"totalTokens\":15,\"cost\":{\"input\":0,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0,\"total\":0}},\"order\":0}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":6},\"at\":0,\"type\":\"event\",\"event\":{\"text\":\"exit 1\",\"toolCallId\":\"call-2\",\"toolName\":\"bash\",\"arguments\":{\"command\":\"false\"},\"messageId\":\"187d8fb64bb8e98bdf053f3e\",\"order\":1,\"status\":\"failed\",\"display\":{\"title\":\"bash\",\"outcome\":{\"text\":\"exit 1\",\"tone\":\"error\"},\"blocks\":[{\"type\":\"text\",\"text\":\"exit 1\"}]},\"content\":[{\"id\":\"tool:call-2:0\",\"type\":\"text\",\"text\":\"exit 1\"}],\"details\":{},\"type\":\"tool.completed\",\"failed\":true}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":7},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"run.settled\",\"runId\":\"<uuid>\",\"aborted\":true,\"outcome\":{\"status\":\"error\",\"errorMessage\":\"boom\"}}}"
+  ],
+  "events": [
+   "{\"type\":\"run.started\",\"runId\":\"<uuid>\"}",
+   "{\"type\":\"message.started\",\"message\":{\"id\":\"187d8fb64bb8e98bdf053f3e\",\"role\":\"assistant\",\"content\":[],\"text\":\"\",\"complete\":false,\"status\":\"streaming\",\"stopReason\":\"pending\",\"timestamp\":1000,\"usage\":{\"input\":10,\"output\":5,\"cacheRead\":0,\"cacheWrite\":0,\"totalTokens\":15,\"cost\":{\"input\":0,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0,\"total\":0}},\"order\":0}}",
+   "{\"type\":\"message.delta\",\"messageId\":\"187d8fb64bb8e98bdf053f3e\",\"delta\":\"\",\"text\":\"[Tool call: bash]\",\"content\":[{\"id\":\"187d8fb64bb8e98bdf053f3e:0\",\"type\":\"toolCall\",\"toolCallId\":\"call-2\",\"name\":\"bash\",\"arguments\":{}}]}",
+   "{\"type\":\"message.delta\",\"messageId\":\"187d8fb64bb8e98bdf053f3e\",\"delta\":\"\",\"text\":\"[Tool call: bash]\",\"content\":[{\"id\":\"187d8fb64bb8e98bdf053f3e:0\",\"type\":\"toolCall\",\"toolCallId\":\"call-2\",\"name\":\"bash\",\"arguments\":{\"command\":\"false\"}}]}",
+   "{\"type\":\"message.completed\",\"message\":{\"id\":\"187d8fb64bb8e98bdf053f3e\",\"role\":\"assistant\",\"content\":[{\"id\":\"187d8fb64bb8e98bdf053f3e:0\",\"type\":\"toolCall\",\"toolCallId\":\"call-2\",\"name\":\"bash\",\"arguments\":{\"command\":\"false\"}}],\"text\":\"[Tool call: bash]\",\"complete\":true,\"status\":\"failed\",\"stopReason\":\"error\",\"timestamp\":1000,\"usage\":{\"input\":10,\"output\":5,\"cacheRead\":0,\"cacheWrite\":0,\"totalTokens\":15,\"cost\":{\"input\":0,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0,\"total\":0}},\"order\":0}}",
+   "{\"text\":\"exit 1\",\"toolCallId\":\"call-2\",\"toolName\":\"bash\",\"arguments\":{\"command\":\"false\"},\"messageId\":\"187d8fb64bb8e98bdf053f3e\",\"order\":1,\"status\":\"failed\",\"display\":{\"title\":\"bash\",\"outcome\":{\"text\":\"exit 1\",\"tone\":\"error\"},\"blocks\":[{\"type\":\"text\",\"text\":\"exit 1\"}]},\"content\":[{\"id\":\"tool:call-2:0\",\"type\":\"text\",\"text\":\"exit 1\"}],\"details\":{},\"type\":\"tool.completed\",\"failed\":true}",
+   "{\"type\":\"run.settled\",\"runId\":\"<uuid>\",\"aborted\":true,\"outcome\":{\"status\":\"error\",\"errorMessage\":\"boom\"}}"
+  ]
+ },
+ "session entries as activities": {
+  "input": [
+   {
+    "type": "entry_appended",
+    "entry": {
+     "id": "e1",
+     "parentId": null,
+     "timestamp": "2026-12-05T10:00:01.250Z",
+     "type": "usage",
+     "kind": "cache_warm",
+     "provider": "p",
+     "model": "m",
+     "note": "warmed",
+     "usage": {
+      "input": 1,
+      "output": 2,
+      "cacheRead": 3,
+      "cacheWrite": 4,
+      "totalTokens": 10,
+      "cost": {
+       "input": 0,
+       "output": 0,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "total": 0.5
+      }
+     }
+    }
+   },
+   {
+    "type": "entry_appended",
+    "entry": {
+     "id": "e2",
+     "parentId": null,
+     "timestamp": "2026-12-05T10:00:02.250Z",
+     "type": "thinking_level_change",
+     "thinkingLevel": "high"
+    }
+   },
+   {
+    "type": "entry_appended",
+    "entry": {
+     "id": "e3",
+     "parentId": null,
+     "timestamp": "2026-12-05T10:00:03.250Z",
+     "type": "model_change",
+     "provider": "p",
+     "modelId": "m2"
+    }
+   },
+   {
+    "type": "entry_appended",
+    "entry": {
+     "id": "e4",
+     "parentId": null,
+     "timestamp": "2026-12-05T10:00:04.250Z",
+     "type": "session_info",
+     "name": "demo"
+    }
+   },
+   {
+    "type": "entry_appended",
+    "entry": {
+     "id": "e5",
+     "parentId": null,
+     "timestamp": "2026-12-05T10:00:05.250Z",
+     "type": "label",
+     "targetId": "e1",
+     "label": ""
+    }
+   },
+   {
+    "type": "entry_appended",
+    "entry": {
+     "id": "e6",
+     "parentId": null,
+     "timestamp": "2026-12-05T10:00:06.250Z",
+     "type": "context_edit",
+     "targetId": "e1",
+     "replacement": null
+    }
+   },
+   {
+    "type": "entry_appended",
+    "entry": {
+     "id": "e7",
+     "parentId": null,
+     "timestamp": "2026-12-05T10:00:07.250Z",
+     "type": "compaction",
+     "summary": "short",
+     "firstKeptEntryId": "e1",
+     "tokensBefore": 99,
+     "details": {
+      "estimatedTokensAfter": 7,
+      "lifted": [
+       1,
+       2
+      ]
+     }
+    }
+   },
+   {
+    "type": "entry_appended",
+    "entry": {
+     "id": "e8",
+     "parentId": null,
+     "timestamp": "2026-12-05T10:00:08.250Z",
+     "type": "branch_summary",
+     "fromId": "e1",
+     "summary": "branch"
+    }
+   },
+   {
+    "type": "entry_appended",
+    "entry": {
+     "id": "e9",
+     "parentId": null,
+     "timestamp": "2026-12-05T10:00:09.250Z",
+     "type": "custom",
+     "customType": "octocode-turn",
+     "data": {
+      "ms": 134000,
+      "tools": 3,
+      "cost": 0.12
+     }
+    }
+   },
+   {
+    "type": "entry_appended",
+    "entry": {
+     "id": "e10",
+     "parentId": null,
+     "timestamp": "2026-12-05T10:00:01.250Z",
+     "type": "custom",
+     "customType": "octocode-wake",
+     "data": {
+      "events": [
+       {
+        "kind": "backlog",
+        "label": "B1  done‮",
+        "from": "other​"
+       },
+       {
+        "bad": true
+       }
+      ]
+     }
+    }
+   },
+   {
+    "type": "entry_appended",
+    "entry": {
+     "id": "e11",
+     "parentId": null,
+     "timestamp": "2026-12-05T10:00:01.250Z",
+     "type": "custom",
+     "customType": "octocode-compaction-note",
+     "data": {
+      "kind": "thrash-stop",
+      "reason": "Stopped compacting"
+     }
+    }
+   },
+   {
+    "type": "entry_appended",
+    "entry": {
+     "id": "e12",
+     "parentId": null,
+     "timestamp": "2026-12-05T10:00:01.250Z",
+     "type": "custom",
+     "customType": "octocode-memory-pass",
+     "data": {
+      "text": "memory failed",
+      "pass": 2,
+      "trigger": "idle",
+      "error": "x"
+     }
+    }
+   },
+   {
+    "type": "entry_appended",
+    "entry": {
+     "id": "e13",
+     "parentId": null,
+     "timestamp": "2026-12-05T10:00:01.250Z",
+     "type": "custom",
+     "customType": "octocode-retry-cancelled",
+     "data": "target-1"
+    }
+   },
+   {
+    "type": "entry_appended",
+    "entry": {
+     "id": "e14",
+     "parentId": null,
+     "timestamp": "2026-12-05T10:00:01.250Z",
+     "type": "custom",
+     "customType": "octocode-fallback",
+     "data": {}
+    }
+   },
+   {
+    "type": "entry_appended",
+    "entry": {
+     "id": "e15",
+     "parentId": null,
+     "timestamp": "2026-12-05T10:00:01.250Z",
+     "type": "custom",
+     "customType": "someone-elses",
+     "data": {
+      "secret": 1
+     }
+    }
+   },
+   {
+    "type": "entry_appended",
+    "entry": {
+     "id": "e16",
+     "parentId": null,
+     "timestamp": "2026-12-05T10:00:01.250Z",
+     "type": "message",
+     "message": {
+      "role": "user",
+      "content": "x"
+     }
+    }
+   }
+  ],
+  "frames": [
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":0},\"at\":0,\"type\":\"snapshot\",\"snapshot\":{\"sessionId\":\"parity\",\"messages\":[],\"tools\":[],\"activities\":[],\"hasMoreActivities\":false,\"errors\":[],\"status\":\"idle\",\"streaming\":false,\"steering\":[],\"followUp\":[],\"receipts\":[],\"capabilities\":[\"prompt\",\"steer\",\"followUp\",\"abort\",\"answer\",\"setModel\",\"setThinking\"]}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":1},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"session.activity\",\"activity\":{\"id\":\"entry:e1\",\"entryId\":\"e1\",\"at\":0,\"source\":\"session\",\"kind\":\"usage\",\"text\":\"cache_warm usage: warmed\",\"data\":{\"kind\":\"cache_warm\",\"provider\":\"p\",\"model\":\"m\",\"note\":\"warmed\",\"usage\":{\"input\":1,\"output\":2,\"cacheRead\":3,\"cacheWrite\":4,\"totalTokens\":10,\"cost\":{\"input\":0,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0,\"total\":0.5}}}}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":2},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"session.activity\",\"activity\":{\"id\":\"entry:e2\",\"entryId\":\"e2\",\"at\":0,\"source\":\"session\",\"kind\":\"thinking_level_change\",\"text\":\"Thinking level: high\",\"data\":{\"level\":\"high\"}}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":3},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"session.activity\",\"activity\":{\"id\":\"entry:e3\",\"entryId\":\"e3\",\"at\":0,\"source\":\"session\",\"kind\":\"model_change\",\"text\":\"Model: p/m2\",\"data\":{\"provider\":\"p\",\"modelId\":\"m2\"}}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":4},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"session.activity\",\"activity\":{\"id\":\"entry:e4\",\"entryId\":\"e4\",\"at\":0,\"source\":\"session\",\"kind\":\"session_info\",\"text\":\"Session: demo\",\"data\":{\"name\":\"demo\"}}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":5},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"session.activity\",\"activity\":{\"id\":\"entry:e5\",\"entryId\":\"e5\",\"at\":0,\"source\":\"session\",\"kind\":\"label\",\"text\":\"Label removed\",\"data\":{\"targetId\":\"e1\",\"label\":\"\"}}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":6},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"session.activity\",\"activity\":{\"id\":\"entry:e6\",\"entryId\":\"e6\",\"at\":0,\"source\":\"session\",\"kind\":\"context_edit\",\"text\":\"Context entry omitted\",\"data\":{\"targetId\":\"e1\",\"operation\":\"omit\"}}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":7},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"session.activity\",\"activity\":{\"id\":\"entry:e7\",\"entryId\":\"e7\",\"at\":0,\"source\":\"session\",\"kind\":\"compaction\",\"text\":\"Context compacted\",\"data\":{\"summary\":\"**Compacted 99 tokens into a ~2-token summary**\\n\\nshort\",\"firstKeptEntryId\":\"e1\",\"tokensBefore\":99,\"privateDetailsStored\":true,\"estimatedTokensAfter\":7,\"liftedCount\":2}}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":8},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"session.activity\",\"activity\":{\"id\":\"entry:e8\",\"entryId\":\"e8\",\"at\":0,\"source\":\"session\",\"kind\":\"branch_summary\",\"text\":\"Branch summarized\",\"data\":{\"summary\":\"branch\",\"fromId\":\"e1\"}}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":9},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"session.activity\",\"activity\":{\"id\":\"entry:e9\",\"entryId\":\"e9\",\"at\":0,\"source\":\"session\",\"kind\":\"custom\",\"text\":\"Worked 2m14s\",\"data\":{\"customType\":\"octocode-turn\",\"ms\":134000,\"tools\":3,\"cost\":0.12}}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":10},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"session.activity\",\"activity\":{\"id\":\"entry:e10\",\"entryId\":\"e10\",\"at\":0,\"source\":\"session\",\"kind\":\"octocode-wake\",\"text\":\"Session woke\\nB1 done · other → this session\",\"data\":{\"events\":[{\"kind\":\"backlog\",\"label\":\"B1 done\",\"from\":\"other\"}]}}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":11},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"session.activity\",\"activity\":{\"id\":\"entry:e11\",\"entryId\":\"e11\",\"at\":0,\"source\":\"session\",\"kind\":\"custom\",\"text\":\"Stopped compacting\",\"outcome\":\"failed\",\"data\":{\"customType\":\"octocode-compaction-note\",\"kind\":\"thrash-stop\"}}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":12},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"session.activity\",\"activity\":{\"id\":\"entry:e12\",\"entryId\":\"e12\",\"at\":0,\"source\":\"session\",\"kind\":\"custom\",\"text\":\"memory failed\",\"outcome\":\"failed\",\"data\":{\"customType\":\"octocode-memory-pass\",\"pass\":2,\"trigger\":\"idle\"}}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":13},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"session.activity\",\"activity\":{\"id\":\"entry:e13\",\"entryId\":\"e13\",\"at\":0,\"source\":\"session\",\"kind\":\"custom\",\"text\":\"Retry cancelled\",\"data\":{\"customType\":\"octocode-retry-cancelled\",\"targetId\":\"target-1\"}}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":14},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"session.activity\",\"activity\":{\"id\":\"entry:e15\",\"entryId\":\"e15\",\"at\":0,\"source\":\"session\",\"kind\":\"custom\",\"text\":\"Feature state: someone-elses\",\"data\":{\"customType\":\"someone-elses\",\"privateDataStored\":true}}}}"
+  ],
+  "events": [
+   "{\"type\":\"session.activity\",\"activity\":{\"id\":\"entry:e1\",\"entryId\":\"e1\",\"at\":0,\"source\":\"session\",\"kind\":\"usage\",\"text\":\"cache_warm usage: warmed\",\"data\":{\"kind\":\"cache_warm\",\"provider\":\"p\",\"model\":\"m\",\"note\":\"warmed\",\"usage\":{\"input\":1,\"output\":2,\"cacheRead\":3,\"cacheWrite\":4,\"totalTokens\":10,\"cost\":{\"input\":0,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0,\"total\":0.5}}}}}",
+   "{\"type\":\"session.activity\",\"activity\":{\"id\":\"entry:e2\",\"entryId\":\"e2\",\"at\":0,\"source\":\"session\",\"kind\":\"thinking_level_change\",\"text\":\"Thinking level: high\",\"data\":{\"level\":\"high\"}}}",
+   "{\"type\":\"session.activity\",\"activity\":{\"id\":\"entry:e3\",\"entryId\":\"e3\",\"at\":0,\"source\":\"session\",\"kind\":\"model_change\",\"text\":\"Model: p/m2\",\"data\":{\"provider\":\"p\",\"modelId\":\"m2\"}}}",
+   "{\"type\":\"session.activity\",\"activity\":{\"id\":\"entry:e4\",\"entryId\":\"e4\",\"at\":0,\"source\":\"session\",\"kind\":\"session_info\",\"text\":\"Session: demo\",\"data\":{\"name\":\"demo\"}}}",
+   "{\"type\":\"session.activity\",\"activity\":{\"id\":\"entry:e5\",\"entryId\":\"e5\",\"at\":0,\"source\":\"session\",\"kind\":\"label\",\"text\":\"Label removed\",\"data\":{\"targetId\":\"e1\",\"label\":\"\"}}}",
+   "{\"type\":\"session.activity\",\"activity\":{\"id\":\"entry:e6\",\"entryId\":\"e6\",\"at\":0,\"source\":\"session\",\"kind\":\"context_edit\",\"text\":\"Context entry omitted\",\"data\":{\"targetId\":\"e1\",\"operation\":\"omit\"}}}",
+   "{\"type\":\"session.activity\",\"activity\":{\"id\":\"entry:e7\",\"entryId\":\"e7\",\"at\":0,\"source\":\"session\",\"kind\":\"compaction\",\"text\":\"Context compacted\",\"data\":{\"summary\":\"**Compacted 99 tokens into a ~2-token summary**\\n\\nshort\",\"firstKeptEntryId\":\"e1\",\"tokensBefore\":99,\"privateDetailsStored\":true,\"estimatedTokensAfter\":7,\"liftedCount\":2}}}",
+   "{\"type\":\"session.activity\",\"activity\":{\"id\":\"entry:e8\",\"entryId\":\"e8\",\"at\":0,\"source\":\"session\",\"kind\":\"branch_summary\",\"text\":\"Branch summarized\",\"data\":{\"summary\":\"branch\",\"fromId\":\"e1\"}}}",
+   "{\"type\":\"session.activity\",\"activity\":{\"id\":\"entry:e9\",\"entryId\":\"e9\",\"at\":0,\"source\":\"session\",\"kind\":\"custom\",\"text\":\"Worked 2m14s\",\"data\":{\"customType\":\"octocode-turn\",\"ms\":134000,\"tools\":3,\"cost\":0.12}}}",
+   "{\"type\":\"session.activity\",\"activity\":{\"id\":\"entry:e10\",\"entryId\":\"e10\",\"at\":0,\"source\":\"session\",\"kind\":\"octocode-wake\",\"text\":\"Session woke\\nB1 done · other → this session\",\"data\":{\"events\":[{\"kind\":\"backlog\",\"label\":\"B1 done\",\"from\":\"other\"}]}}}",
+   "{\"type\":\"session.activity\",\"activity\":{\"id\":\"entry:e11\",\"entryId\":\"e11\",\"at\":0,\"source\":\"session\",\"kind\":\"custom\",\"text\":\"Stopped compacting\",\"outcome\":\"failed\",\"data\":{\"customType\":\"octocode-compaction-note\",\"kind\":\"thrash-stop\"}}}",
+   "{\"type\":\"session.activity\",\"activity\":{\"id\":\"entry:e12\",\"entryId\":\"e12\",\"at\":0,\"source\":\"session\",\"kind\":\"custom\",\"text\":\"memory failed\",\"outcome\":\"failed\",\"data\":{\"customType\":\"octocode-memory-pass\",\"pass\":2,\"trigger\":\"idle\"}}}",
+   "{\"type\":\"session.activity\",\"activity\":{\"id\":\"entry:e13\",\"entryId\":\"e13\",\"at\":0,\"source\":\"session\",\"kind\":\"custom\",\"text\":\"Retry cancelled\",\"data\":{\"customType\":\"octocode-retry-cancelled\",\"targetId\":\"target-1\"}}}",
+   "{\"type\":\"session.activity\",\"activity\":{\"id\":\"entry:e15\",\"entryId\":\"e15\",\"at\":0,\"source\":\"session\",\"kind\":\"custom\",\"text\":\"Feature state: someone-elses\",\"data\":{\"customType\":\"someone-elses\",\"privateDataStored\":true}}}"
+  ]
+ },
+ "status: compaction, retry and a quiet model": {
+  "input": [
+   {
+    "type": "agent_start"
+   },
+   {
+    "type": "compaction_start",
+    "reason": "threshold"
+   },
+   {
+    "type": "compaction_progress",
+    "reason": "threshold",
+    "elapsedMs": 1500,
+    "receivedChars": 420
+   },
+   {
+    "type": "compaction_end",
+    "reason": "threshold",
+    "aborted": false,
+    "willRetry": false
+   },
+   {
+    "type": "auto_retry_start",
+    "attempt": 1,
+    "maxAttempts": 3,
+    "delayMs": 60000,
+    "errorMessage": "overloaded"
+   },
+   {
+    "type": "model_wait",
+    "idleMs": 25000
+   },
+   {
+    "type": "auto_retry_end",
+    "success": false,
+    "attempt": 3,
+    "finalError": "overloaded"
+   },
+   {
+    "type": "thinking_level_changed",
+    "level": "high"
+   },
+   {
+    "type": "session_info_changed",
+    "name": "demo"
+   },
+   {
+    "type": "agent_end",
+    "messages": [],
+    "willRetry": false
+   }
+  ],
+  "joinAt": 3,
+  "frames": [
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":0},\"at\":0,\"type\":\"snapshot\",\"snapshot\":{\"sessionId\":\"parity\",\"messages\":[],\"tools\":[],\"activities\":[],\"hasMoreActivities\":false,\"errors\":[],\"status\":\"idle\",\"streaming\":false,\"steering\":[],\"followUp\":[],\"receipts\":[],\"capabilities\":[\"prompt\",\"steer\",\"followUp\",\"abort\",\"answer\",\"setModel\",\"setThinking\"]}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":1},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"run.started\",\"runId\":\"<uuid>\"}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":2},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"session.status\",\"status\":\"compacting\",\"compaction\":{\"reason\":\"threshold\"}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":3},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"session.activity\",\"activity\":{\"id\":\"activity:<uuid>\",\"at\":0,\"source\":\"live\",\"kind\":\"compaction_start\",\"text\":\"Compaction started\",\"data\":{\"reason\":\"threshold\"}}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":4},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"session.status\",\"status\":\"compacting\",\"compaction\":{\"reason\":\"threshold\",\"elapsedMs\":1500,\"receivedChars\":420}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":5},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"session.status\",\"status\":\"idle\"}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":6},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"session.activity\",\"activity\":{\"id\":\"activity:<uuid>\",\"at\":0,\"source\":\"live\",\"kind\":\"compaction_end\",\"text\":\"Compaction finished\",\"data\":{\"reason\":\"threshold\",\"aborted\":false,\"willRetry\":false}}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":7},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"session.status\",\"status\":\"retrying\",\"detail\":\"Retry 1 of 3\",\"until\":0,\"retry\":{\"kind\":\"attempt\",\"attempt\":1,\"max\":3,\"label\":\"Retrying (1/3)\"}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":8},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"session.activity\",\"activity\":{\"id\":\"activity:<uuid>\",\"at\":0,\"source\":\"live\",\"kind\":\"auto_retry_start\",\"text\":\"Retry 1/3 scheduled\",\"data\":{\"attempt\":1,\"maxAttempts\":3,\"delayMs\":60000,\"errorMessage\":\"overloaded\"}}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":9},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"session.status\",\"status\":\"stalled\",\"detail\":\"Model not answering for 25s\"}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":10},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"session.activity\",\"activity\":{\"id\":\"activity:<uuid>\",\"at\":0,\"source\":\"live\",\"kind\":\"auto_retry_end\",\"text\":\"Retry failed after 3 attempts: overloaded\",\"outcome\":\"failed\",\"data\":{\"success\":false,\"attempt\":3,\"finalError\":\"overloaded\"}}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":11},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"session.activity\",\"activity\":{\"id\":\"activity:<uuid>\",\"at\":0,\"source\":\"live\",\"kind\":\"thinking_level_changed\",\"text\":\"Thinking level: high\",\"data\":{\"level\":\"high\"}}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":12},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"session.activity\",\"activity\":{\"id\":\"activity:<uuid>\",\"at\":0,\"source\":\"live\",\"kind\":\"session_info_changed\",\"text\":\"Session: demo\",\"data\":{\"name\":\"demo\"}}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":13},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"session.activity\",\"activity\":{\"id\":\"activity:<uuid>\",\"at\":0,\"source\":\"live\",\"kind\":\"agent_end\",\"text\":\"Agent attempt ended\",\"data\":{\"messageCount\":0,\"willRetry\":false}}}}"
+  ],
+  "events": [
+   "{\"type\":\"run.started\",\"runId\":\"<uuid>\"}",
+   "{\"type\":\"session.status\",\"status\":\"compacting\",\"compaction\":{\"reason\":\"threshold\"}}",
+   "{\"type\":\"session.activity\",\"activity\":{\"id\":\"activity:<uuid>\",\"at\":0,\"source\":\"live\",\"kind\":\"compaction_start\",\"text\":\"Compaction started\",\"data\":{\"reason\":\"threshold\"}}}",
+   "{\"type\":\"session.status\",\"status\":\"compacting\",\"compaction\":{\"reason\":\"threshold\",\"elapsedMs\":1500,\"receivedChars\":420}}",
+   "{\"type\":\"session.status\",\"status\":\"idle\"}",
+   "{\"type\":\"session.activity\",\"activity\":{\"id\":\"activity:<uuid>\",\"at\":0,\"source\":\"live\",\"kind\":\"compaction_end\",\"text\":\"Compaction finished\",\"data\":{\"reason\":\"threshold\",\"aborted\":false,\"willRetry\":false}}}",
+   "{\"type\":\"session.status\",\"status\":\"retrying\",\"detail\":\"Retry 1 of 3\",\"until\":0,\"retry\":{\"kind\":\"attempt\",\"attempt\":1,\"max\":3,\"label\":\"Retrying (1/3)\"}}",
+   "{\"type\":\"session.activity\",\"activity\":{\"id\":\"activity:<uuid>\",\"at\":0,\"source\":\"live\",\"kind\":\"auto_retry_start\",\"text\":\"Retry 1/3 scheduled\",\"data\":{\"attempt\":1,\"maxAttempts\":3,\"delayMs\":60000,\"errorMessage\":\"overloaded\"}}}",
+   "{\"type\":\"session.status\",\"status\":\"stalled\",\"detail\":\"Model not answering for 25s\"}",
+   "{\"type\":\"session.activity\",\"activity\":{\"id\":\"activity:<uuid>\",\"at\":0,\"source\":\"live\",\"kind\":\"auto_retry_end\",\"text\":\"Retry failed after 3 attempts: overloaded\",\"outcome\":\"failed\",\"data\":{\"success\":false,\"attempt\":3,\"finalError\":\"overloaded\"}}}",
+   "{\"type\":\"session.activity\",\"activity\":{\"id\":\"activity:<uuid>\",\"at\":0,\"source\":\"live\",\"kind\":\"thinking_level_changed\",\"text\":\"Thinking level: high\",\"data\":{\"level\":\"high\"}}}",
+   "{\"type\":\"session.activity\",\"activity\":{\"id\":\"activity:<uuid>\",\"at\":0,\"source\":\"live\",\"kind\":\"session_info_changed\",\"text\":\"Session: demo\",\"data\":{\"name\":\"demo\"}}}",
+   "{\"type\":\"session.activity\",\"activity\":{\"id\":\"activity:<uuid>\",\"at\":0,\"source\":\"live\",\"kind\":\"agent_end\",\"text\":\"Agent attempt ended\",\"data\":{\"messageCount\":0,\"willRetry\":false}}}"
+  ],
+  "joined": [
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":4},\"at\":0,\"type\":\"snapshot\",\"snapshot\":{\"sessionId\":\"parity\",\"messages\":[],\"tools\":[],\"activities\":[{\"id\":\"activity:<uuid>\",\"at\":0,\"source\":\"live\",\"kind\":\"compaction_start\",\"text\":\"Compaction started\",\"data\":{\"reason\":\"threshold\"}}],\"activityBefore\":\"activity:<uuid>\",\"hasMoreActivities\":false,\"errors\":[],\"status\":\"compacting\",\"statusCompaction\":{\"reason\":\"threshold\",\"elapsedMs\":1500,\"receivedChars\":420},\"runId\":\"<uuid>\",\"streaming\":true,\"steering\":[],\"followUp\":[],\"receipts\":[],\"capabilities\":[\"prompt\",\"steer\",\"followUp\",\"abort\",\"answer\",\"setModel\",\"setThinking\"]}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":5},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"session.status\",\"status\":\"idle\"}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":6},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"session.activity\",\"activity\":{\"id\":\"activity:<uuid>\",\"at\":0,\"source\":\"live\",\"kind\":\"compaction_end\",\"text\":\"Compaction finished\",\"data\":{\"reason\":\"threshold\",\"aborted\":false,\"willRetry\":false}}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":7},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"session.status\",\"status\":\"retrying\",\"detail\":\"Retry 1 of 3\",\"until\":0,\"retry\":{\"kind\":\"attempt\",\"attempt\":1,\"max\":3,\"label\":\"Retrying (1/3)\"}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":8},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"session.activity\",\"activity\":{\"id\":\"activity:<uuid>\",\"at\":0,\"source\":\"live\",\"kind\":\"auto_retry_start\",\"text\":\"Retry 1/3 scheduled\",\"data\":{\"attempt\":1,\"maxAttempts\":3,\"delayMs\":60000,\"errorMessage\":\"overloaded\"}}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":9},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"session.status\",\"status\":\"stalled\",\"detail\":\"Model not answering for 25s\"}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":10},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"session.activity\",\"activity\":{\"id\":\"activity:<uuid>\",\"at\":0,\"source\":\"live\",\"kind\":\"auto_retry_end\",\"text\":\"Retry failed after 3 attempts: overloaded\",\"outcome\":\"failed\",\"data\":{\"success\":false,\"attempt\":3,\"finalError\":\"overloaded\"}}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":11},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"session.activity\",\"activity\":{\"id\":\"activity:<uuid>\",\"at\":0,\"source\":\"live\",\"kind\":\"thinking_level_changed\",\"text\":\"Thinking level: high\",\"data\":{\"level\":\"high\"}}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":12},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"session.activity\",\"activity\":{\"id\":\"activity:<uuid>\",\"at\":0,\"source\":\"live\",\"kind\":\"session_info_changed\",\"text\":\"Session: demo\",\"data\":{\"name\":\"demo\"}}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":13},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"session.activity\",\"activity\":{\"id\":\"activity:<uuid>\",\"at\":0,\"source\":\"live\",\"kind\":\"agent_end\",\"text\":\"Agent attempt ended\",\"data\":{\"messageCount\":0,\"willRetry\":false}}}}"
+  ]
+ },
+ "a user shell command and a compaction summary": {
+  "input": [
+   {
+    "type": "bash_execution_update",
+    "delta": "hi\n"
+   },
+   {
+    "type": "message_start",
+    "message": {
+     "role": "bashExecution",
+     "command": "echo hi",
+     "output": "hi\n",
+     "exitCode": 0,
+     "cancelled": false,
+     "truncated": false,
+     "timestamp": 7
+    }
+   },
+   {
+    "type": "message_end",
+    "message": {
+     "role": "bashExecution",
+     "command": "echo hi",
+     "output": "hi\n",
+     "exitCode": 0,
+     "cancelled": false,
+     "truncated": false,
+     "timestamp": 7
+    }
+   },
+   {
+    "type": "message_start",
+    "message": {
+     "role": "compactionSummary",
+     "summary": "The user asked for tests.\n\n## User Messages (verbatim, oldest first)\n<user-message>\nadd tests\n</user-message>",
+     "tokensBefore": 12345,
+     "timestamp": 8
+    }
+   },
+   {
+    "type": "message_end",
+    "message": {
+     "role": "compactionSummary",
+     "summary": "The user asked for tests.\n\n## User Messages (verbatim, oldest first)\n<user-message>\nadd tests\n</user-message>",
+     "tokensBefore": 12345,
+     "timestamp": 8
+    }
+   },
+   {
+    "type": "compaction_end",
+    "reason": "manual",
+    "aborted": false,
+    "willRetry": false,
+    "result": {
+     "summary": "The user asked for tests.\n\n## User Messages (verbatim, oldest first)\n<user-message>\nadd tests\n</user-message>",
+     "firstKeptEntryId": "e1",
+     "tokensBefore": 12345
+    }
+   }
+  ],
+  "frames": [
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":0},\"at\":0,\"type\":\"snapshot\",\"snapshot\":{\"sessionId\":\"parity\",\"messages\":[],\"tools\":[],\"activities\":[],\"hasMoreActivities\":false,\"errors\":[],\"status\":\"idle\",\"streaming\":false,\"steering\":[],\"followUp\":[],\"receipts\":[],\"capabilities\":[\"prompt\",\"steer\",\"followUp\",\"abort\",\"answer\",\"setModel\",\"setThinking\"]}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":1},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"session.activity\",\"activity\":{\"id\":\"bash:<uuid>\",\"at\":0,\"source\":\"live\",\"kind\":\"bash_execution_update\",\"text\":\"hi\\n\"}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":2},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.started\",\"message\":{\"id\":\"2709b478c306b1b612d5d93d\",\"role\":\"bashExecution\",\"content\":[{\"id\":\"2709b478c306b1b612d5d93d:0\",\"type\":\"text\",\"text\":\"$ echo hi\"},{\"id\":\"2709b478c306b1b612d5d93d:1\",\"type\":\"text\",\"text\":\"hi\\n\"}],\"text\":\"$ echo hi\\nhi\\n\",\"complete\":false,\"status\":\"streaming\",\"stopReason\":\"pending\",\"timestamp\":7,\"details\":{\"command\":\"echo hi\",\"exitCode\":0,\"cancelled\":false,\"truncated\":false},\"order\":0}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":3},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.completed\",\"message\":{\"id\":\"2709b478c306b1b612d5d93d\",\"role\":\"bashExecution\",\"content\":[{\"id\":\"2709b478c306b1b612d5d93d:0\",\"type\":\"text\",\"text\":\"$ echo hi\"},{\"id\":\"2709b478c306b1b612d5d93d:1\",\"type\":\"text\",\"text\":\"hi\\n\"}],\"text\":\"$ echo hi\\nhi\\n\",\"complete\":true,\"status\":\"completed\",\"timestamp\":7,\"details\":{\"command\":\"echo hi\",\"exitCode\":0,\"cancelled\":false,\"truncated\":false},\"order\":0}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":4},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.started\",\"message\":{\"id\":\"ea88af3aeb79bb48a694bf96\",\"role\":\"compactionSummary\",\"content\":[{\"id\":\"ea88af3aeb79bb48a694bf96:0\",\"type\":\"text\",\"text\":\"**Compacted 12,345 tokens into a ~44-token summary**\\n\\nThe user asked for tests.\\n\\nKept 1 user message word for word:\\n- add tests\"}],\"text\":\"**Compacted 12,345 tokens into a ~44-token summary**\\n\\nThe user asked for tests.\\n\\nKept 1 user message word for word:\\n- add tests\",\"complete\":false,\"status\":\"streaming\",\"stopReason\":\"pending\",\"timestamp\":8,\"details\":{\"tokensBefore\":12345},\"order\":1}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":5},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.completed\",\"message\":{\"id\":\"ea88af3aeb79bb48a694bf96\",\"role\":\"compactionSummary\",\"content\":[{\"id\":\"ea88af3aeb79bb48a694bf96:0\",\"type\":\"text\",\"text\":\"**Compacted 12,345 tokens into a ~44-token summary**\\n\\nThe user asked for tests.\\n\\nKept 1 user message word for word:\\n- add tests\"}],\"text\":\"**Compacted 12,345 tokens into a ~44-token summary**\\n\\nThe user asked for tests.\\n\\nKept 1 user message word for word:\\n- add tests\",\"complete\":true,\"status\":\"completed\",\"timestamp\":8,\"details\":{\"tokensBefore\":12345},\"order\":1}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":6},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"session.activity\",\"activity\":{\"id\":\"activity:<uuid>\",\"at\":0,\"source\":\"live\",\"kind\":\"compaction_end\",\"text\":\"Compaction finished\",\"data\":{\"reason\":\"manual\",\"aborted\":false,\"willRetry\":false,\"result\":{\"summary\":\"**Compacted 12,345 tokens into a ~44-token summary**\\n\\nThe user asked for tests.\\n\\nKept 1 user message word for word:\\n- add tests\",\"firstKeptEntryId\":\"e1\",\"tokensBefore\":12345}}}}}"
+  ],
+  "events": [
+   "{\"type\":\"session.activity\",\"activity\":{\"id\":\"bash:<uuid>\",\"at\":0,\"source\":\"live\",\"kind\":\"bash_execution_update\",\"text\":\"hi\\n\"}}",
+   "{\"type\":\"message.started\",\"message\":{\"id\":\"2709b478c306b1b612d5d93d\",\"role\":\"bashExecution\",\"content\":[{\"id\":\"2709b478c306b1b612d5d93d:0\",\"type\":\"text\",\"text\":\"$ echo hi\"},{\"id\":\"2709b478c306b1b612d5d93d:1\",\"type\":\"text\",\"text\":\"hi\\n\"}],\"text\":\"$ echo hi\\nhi\\n\",\"complete\":false,\"status\":\"streaming\",\"stopReason\":\"pending\",\"timestamp\":7,\"details\":{\"command\":\"echo hi\",\"exitCode\":0,\"cancelled\":false,\"truncated\":false},\"order\":0}}",
+   "{\"type\":\"message.completed\",\"message\":{\"id\":\"2709b478c306b1b612d5d93d\",\"role\":\"bashExecution\",\"content\":[{\"id\":\"2709b478c306b1b612d5d93d:0\",\"type\":\"text\",\"text\":\"$ echo hi\"},{\"id\":\"2709b478c306b1b612d5d93d:1\",\"type\":\"text\",\"text\":\"hi\\n\"}],\"text\":\"$ echo hi\\nhi\\n\",\"complete\":true,\"status\":\"completed\",\"timestamp\":7,\"details\":{\"command\":\"echo hi\",\"exitCode\":0,\"cancelled\":false,\"truncated\":false},\"order\":0}}",
+   "{\"type\":\"message.started\",\"message\":{\"id\":\"ea88af3aeb79bb48a694bf96\",\"role\":\"compactionSummary\",\"content\":[{\"id\":\"ea88af3aeb79bb48a694bf96:0\",\"type\":\"text\",\"text\":\"**Compacted 12,345 tokens into a ~44-token summary**\\n\\nThe user asked for tests.\\n\\nKept 1 user message word for word:\\n- add tests\"}],\"text\":\"**Compacted 12,345 tokens into a ~44-token summary**\\n\\nThe user asked for tests.\\n\\nKept 1 user message word for word:\\n- add tests\",\"complete\":false,\"status\":\"streaming\",\"stopReason\":\"pending\",\"timestamp\":8,\"details\":{\"tokensBefore\":12345},\"order\":1}}",
+   "{\"type\":\"message.completed\",\"message\":{\"id\":\"ea88af3aeb79bb48a694bf96\",\"role\":\"compactionSummary\",\"content\":[{\"id\":\"ea88af3aeb79bb48a694bf96:0\",\"type\":\"text\",\"text\":\"**Compacted 12,345 tokens into a ~44-token summary**\\n\\nThe user asked for tests.\\n\\nKept 1 user message word for word:\\n- add tests\"}],\"text\":\"**Compacted 12,345 tokens into a ~44-token summary**\\n\\nThe user asked for tests.\\n\\nKept 1 user message word for word:\\n- add tests\",\"complete\":true,\"status\":\"completed\",\"timestamp\":8,\"details\":{\"tokensBefore\":12345},\"order\":1}}",
+   "{\"type\":\"session.activity\",\"activity\":{\"id\":\"activity:<uuid>\",\"at\":0,\"source\":\"live\",\"kind\":\"compaction_end\",\"text\":\"Compaction finished\",\"data\":{\"reason\":\"manual\",\"aborted\":false,\"willRetry\":false,\"result\":{\"summary\":\"**Compacted 12,345 tokens into a ~44-token summary**\\n\\nThe user asked for tests.\\n\\nKept 1 user message word for word:\\n- add tests\",\"firstKeptEntryId\":\"e1\",\"tokensBefore\":12345}}}}"
   ]
  },
  "a user image and a custom message": {
@@ -12222,15 +14007,15 @@
   "frames": [
    "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":0},\"at\":0,\"type\":\"snapshot\",\"snapshot\":{\"sessionId\":\"parity\",\"messages\":[],\"tools\":[],\"activities\":[],\"hasMoreActivities\":false,\"errors\":[],\"status\":\"idle\",\"streaming\":false,\"steering\":[],\"followUp\":[],\"receipts\":[],\"capabilities\":[\"prompt\",\"steer\",\"followUp\",\"abort\",\"answer\",\"setModel\",\"setThinking\"]}}",
    "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":1},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.started\",\"message\":{\"id\":\"8c6296e0362e94d7f79568d7\",\"role\":\"user\",\"content\":[{\"id\":\"8c6296e0362e94d7f79568d7:0\",\"type\":\"text\",\"text\":\"what is this?\"},{\"id\":\"8c6296e0362e94d7f79568d7:1\",\"type\":\"image\",\"asset\":{\"id\":\"606fe05fa14a0f7c43114bc1c15be7308326cba75fc9a62f3a61f052fd5e9cd9\",\"mimeType\":\"image/png\",\"size\":70,\"revision\":\"31bf91d36c8e1b21148ae79261e54227698fcd86f5766cc9b37c25e6d7cc8a2f\"}}],\"text\":\"what is this?\\n[Image: image/png]\",\"complete\":false,\"status\":\"streaming\",\"stopReason\":\"pending\",\"timestamp\":5,\"order\":0}}}",
-   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":2},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.completed\",\"message\":{\"id\":\"61767286c4cd84ebbb688295\",\"role\":\"user\",\"content\":[{\"id\":\"61767286c4cd84ebbb688295:0\",\"type\":\"text\",\"text\":\"what is this?\"},{\"id\":\"61767286c4cd84ebbb688295:1\",\"type\":\"image\",\"asset\":{\"id\":\"31bf91d36c8e1b21148ae79261e54227698fcd86f5766cc9b37c25e6d7cc8a2f\",\"mimeType\":\"image/png\",\"size\":70}}],\"text\":\"what is this?\\n[Image: image/png]\",\"complete\":true,\"status\":\"completed\",\"timestamp\":5,\"order\":1}}}",
-   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":3},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.started\",\"message\":{\"id\":\"893d6994e5fdcdcf97e51671\",\"role\":\"custom\",\"content\":[{\"id\":\"893d6994e5fdcdcf97e51671:0\",\"type\":\"text\",\"text\":\"Recalled 2 notes\"}],\"text\":\"Recalled 2 notes\",\"complete\":false,\"status\":\"streaming\",\"stopReason\":\"pending\",\"customType\":\"recall-notice\",\"timestamp\":6,\"display\":true,\"order\":2}}}",
-   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":4},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.completed\",\"message\":{\"id\":\"bd8d398d3c7987135b4994fe\",\"role\":\"custom\",\"content\":[{\"id\":\"bd8d398d3c7987135b4994fe:0\",\"type\":\"text\",\"text\":\"Recalled 2 notes\"}],\"text\":\"Recalled 2 notes\",\"complete\":true,\"status\":\"completed\",\"customType\":\"recall-notice\",\"timestamp\":6,\"display\":true,\"order\":3}}}"
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":2},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.completed\",\"message\":{\"id\":\"8c6296e0362e94d7f79568d7\",\"role\":\"user\",\"content\":[{\"id\":\"8c6296e0362e94d7f79568d7:0\",\"type\":\"text\",\"text\":\"what is this?\"},{\"id\":\"8c6296e0362e94d7f79568d7:1\",\"type\":\"image\",\"asset\":{\"id\":\"31bf91d36c8e1b21148ae79261e54227698fcd86f5766cc9b37c25e6d7cc8a2f\",\"mimeType\":\"image/png\",\"size\":70}}],\"text\":\"what is this?\\n[Image: image/png]\",\"complete\":true,\"status\":\"completed\",\"timestamp\":5,\"order\":0}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":3},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.started\",\"message\":{\"id\":\"e91248d4fdcaea0513bebf72\",\"role\":\"custom\",\"content\":[{\"id\":\"e91248d4fdcaea0513bebf72:0\",\"type\":\"text\",\"text\":\"Recalled 2 notes\"}],\"text\":\"Recalled 2 notes\",\"complete\":false,\"status\":\"streaming\",\"stopReason\":\"pending\",\"customType\":\"recall-notice\",\"timestamp\":6,\"display\":true,\"order\":1}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":4},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.completed\",\"message\":{\"id\":\"e91248d4fdcaea0513bebf72\",\"role\":\"custom\",\"content\":[{\"id\":\"e91248d4fdcaea0513bebf72:0\",\"type\":\"text\",\"text\":\"Recalled 2 notes\"}],\"text\":\"Recalled 2 notes\",\"complete\":true,\"status\":\"completed\",\"customType\":\"recall-notice\",\"timestamp\":6,\"display\":true,\"order\":1}}}"
   ],
   "events": [
    "{\"type\":\"message.started\",\"message\":{\"id\":\"8c6296e0362e94d7f79568d7\",\"role\":\"user\",\"content\":[{\"id\":\"8c6296e0362e94d7f79568d7:0\",\"type\":\"text\",\"text\":\"what is this?\"},{\"id\":\"8c6296e0362e94d7f79568d7:1\",\"type\":\"image\",\"asset\":{\"id\":\"606fe05fa14a0f7c43114bc1c15be7308326cba75fc9a62f3a61f052fd5e9cd9\",\"mimeType\":\"image/png\",\"size\":70,\"revision\":\"31bf91d36c8e1b21148ae79261e54227698fcd86f5766cc9b37c25e6d7cc8a2f\"}}],\"text\":\"what is this?\\n[Image: image/png]\",\"complete\":false,\"status\":\"streaming\",\"stopReason\":\"pending\",\"timestamp\":5,\"order\":0}}",
-   "{\"type\":\"message.completed\",\"message\":{\"id\":\"61767286c4cd84ebbb688295\",\"role\":\"user\",\"content\":[{\"id\":\"61767286c4cd84ebbb688295:0\",\"type\":\"text\",\"text\":\"what is this?\"},{\"id\":\"61767286c4cd84ebbb688295:1\",\"type\":\"image\",\"asset\":{\"id\":\"31bf91d36c8e1b21148ae79261e54227698fcd86f5766cc9b37c25e6d7cc8a2f\",\"mimeType\":\"image/png\",\"size\":70}}],\"text\":\"what is this?\\n[Image: image/png]\",\"complete\":true,\"status\":\"completed\",\"timestamp\":5,\"order\":1}}",
-   "{\"type\":\"message.started\",\"message\":{\"id\":\"893d6994e5fdcdcf97e51671\",\"role\":\"custom\",\"content\":[{\"id\":\"893d6994e5fdcdcf97e51671:0\",\"type\":\"text\",\"text\":\"Recalled 2 notes\"}],\"text\":\"Recalled 2 notes\",\"complete\":false,\"status\":\"streaming\",\"stopReason\":\"pending\",\"customType\":\"recall-notice\",\"timestamp\":6,\"display\":true,\"order\":2}}",
-   "{\"type\":\"message.completed\",\"message\":{\"id\":\"bd8d398d3c7987135b4994fe\",\"role\":\"custom\",\"content\":[{\"id\":\"bd8d398d3c7987135b4994fe:0\",\"type\":\"text\",\"text\":\"Recalled 2 notes\"}],\"text\":\"Recalled 2 notes\",\"complete\":true,\"status\":\"completed\",\"customType\":\"recall-notice\",\"timestamp\":6,\"display\":true,\"order\":3}}"
+   "{\"type\":\"message.completed\",\"message\":{\"id\":\"8c6296e0362e94d7f79568d7\",\"role\":\"user\",\"content\":[{\"id\":\"8c6296e0362e94d7f79568d7:0\",\"type\":\"text\",\"text\":\"what is this?\"},{\"id\":\"8c6296e0362e94d7f79568d7:1\",\"type\":\"image\",\"asset\":{\"id\":\"31bf91d36c8e1b21148ae79261e54227698fcd86f5766cc9b37c25e6d7cc8a2f\",\"mimeType\":\"image/png\",\"size\":70}}],\"text\":\"what is this?\\n[Image: image/png]\",\"complete\":true,\"status\":\"completed\",\"timestamp\":5,\"order\":0}}",
+   "{\"type\":\"message.started\",\"message\":{\"id\":\"e91248d4fdcaea0513bebf72\",\"role\":\"custom\",\"content\":[{\"id\":\"e91248d4fdcaea0513bebf72:0\",\"type\":\"text\",\"text\":\"Recalled 2 notes\"}],\"text\":\"Recalled 2 notes\",\"complete\":false,\"status\":\"streaming\",\"stopReason\":\"pending\",\"customType\":\"recall-notice\",\"timestamp\":6,\"display\":true,\"order\":1}}",
+   "{\"type\":\"message.completed\",\"message\":{\"id\":\"e91248d4fdcaea0513bebf72\",\"role\":\"custom\",\"content\":[{\"id\":\"e91248d4fdcaea0513bebf72:0\",\"type\":\"text\",\"text\":\"Recalled 2 notes\"}],\"text\":\"Recalled 2 notes\",\"complete\":true,\"status\":\"completed\",\"customType\":\"recall-notice\",\"timestamp\":6,\"display\":true,\"order\":1}}"
   ]
  },
  "a view resumes from its cursor mid-stream": {
@@ -14433,38 +16218,38 @@
   "frames": [
    "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":2},\"at\":0,\"type\":\"snapshot\",\"snapshot\":{\"sessionId\":\"parity\",\"messages\":[{\"id\":\"896da4dc116ab33b1f45b596\",\"role\":\"user\",\"content\":[{\"id\":\"896da4dc116ab33b1f45b596:0\",\"type\":\"text\",\"text\":\"first\"}],\"text\":\"first\",\"complete\":true,\"status\":\"completed\",\"timestamp\":1,\"order\":0},{\"id\":\"897ab6727a2beaca7e530d43\",\"role\":\"assistant\",\"content\":[{\"id\":\"897ab6727a2beaca7e530d43:0\",\"type\":\"text\",\"text\":\"answer\"}],\"text\":\"answer\",\"complete\":true,\"status\":\"completed\",\"stopReason\":\"stop\",\"timestamp\":2,\"usage\":{\"input\":10,\"output\":5,\"cacheRead\":0,\"cacheWrite\":0,\"totalTokens\":15,\"cost\":{\"input\":0,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0,\"total\":0}},\"order\":1}],\"tools\":[],\"activities\":[],\"hasMoreActivities\":false,\"errors\":[],\"status\":\"idle\",\"streaming\":false,\"steering\":[],\"followUp\":[],\"receipts\":[],\"capabilities\":[\"prompt\",\"steer\",\"followUp\",\"abort\",\"answer\",\"setModel\",\"setThinking\"]}}",
    "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":3},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.started\",\"message\":{\"id\":\"64c310eddbd1af21ad3b8713\",\"role\":\"user\",\"content\":[{\"id\":\"64c310eddbd1af21ad3b8713:0\",\"type\":\"text\",\"text\":\"second\"}],\"text\":\"second\",\"complete\":false,\"status\":\"streaming\",\"stopReason\":\"pending\",\"timestamp\":3,\"order\":2}}}",
-   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":4},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.completed\",\"message\":{\"id\":\"8b307ed2bb9809171349352a\",\"role\":\"user\",\"content\":[{\"id\":\"8b307ed2bb9809171349352a:0\",\"type\":\"text\",\"text\":\"second\"}],\"text\":\"second\",\"complete\":true,\"status\":\"completed\",\"timestamp\":3,\"order\":3}}}",
-   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":5},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.started\",\"message\":{\"id\":\"02425bdcdf651c37d574a263\",\"role\":\"assistant\",\"content\":[],\"text\":\"\",\"complete\":false,\"status\":\"streaming\",\"stopReason\":\"pending\",\"timestamp\":1000,\"usage\":{\"input\":10,\"output\":5,\"cacheRead\":0,\"cacheWrite\":0,\"totalTokens\":15,\"cost\":{\"input\":0,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0,\"total\":0}},\"order\":4}}}",
-   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":6},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.delta\",\"messageId\":\"02425bdcdf651c37d574a263\",\"delta\":\"\",\"text\":\"\",\"content\":[{\"id\":\"02425bdcdf651c37d574a263:0\",\"type\":\"text\",\"text\":\"\"}]}}",
-   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":7},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.delta\",\"messageId\":\"02425bdcdf651c37d574a263\",\"delta\":\"r0 \",\"block\":{\"index\":0,\"length\":0}}}",
-   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":8},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.delta\",\"messageId\":\"02425bdcdf651c37d574a263\",\"delta\":\"r1 \",\"block\":{\"index\":0,\"length\":3}}}",
-   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":9},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.delta\",\"messageId\":\"02425bdcdf651c37d574a263\",\"delta\":\"r2 \",\"block\":{\"index\":0,\"length\":6}}}",
-   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":10},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.delta\",\"messageId\":\"02425bdcdf651c37d574a263\",\"delta\":\"r3 \",\"block\":{\"index\":0,\"length\":9}}}",
-   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":11},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.delta\",\"messageId\":\"02425bdcdf651c37d574a263\",\"delta\":\"r4 \",\"block\":{\"index\":0,\"length\":12}}}",
-   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":12},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.delta\",\"messageId\":\"02425bdcdf651c37d574a263\",\"delta\":\"r5 \",\"block\":{\"index\":0,\"length\":15}}}",
-   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":13},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.delta\",\"messageId\":\"02425bdcdf651c37d574a263\",\"delta\":\"r6 \",\"block\":{\"index\":0,\"length\":18}}}",
-   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":14},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.delta\",\"messageId\":\"02425bdcdf651c37d574a263\",\"delta\":\"r7 \",\"block\":{\"index\":0,\"length\":21}}}",
-   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":15},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.delta\",\"messageId\":\"02425bdcdf651c37d574a263\",\"delta\":\"r8 \",\"block\":{\"index\":0,\"length\":24}}}",
-   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":16},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.delta\",\"messageId\":\"02425bdcdf651c37d574a263\",\"delta\":\"r9 \",\"block\":{\"index\":0,\"length\":27}}}",
-   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":17},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.delta\",\"messageId\":\"02425bdcdf651c37d574a263\",\"delta\":\"\",\"text\":\"r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 \",\"content\":[{\"id\":\"02425bdcdf651c37d574a263:0\",\"type\":\"text\",\"text\":\"r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 \"}]}}",
-   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":18},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.completed\",\"message\":{\"id\":\"02425bdcdf651c37d574a263\",\"role\":\"assistant\",\"content\":[{\"id\":\"02425bdcdf651c37d574a263:0\",\"type\":\"text\",\"text\":\"r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 \"}],\"text\":\"r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 \",\"complete\":true,\"status\":\"completed\",\"stopReason\":\"stop\",\"timestamp\":1000,\"usage\":{\"input\":10,\"output\":5,\"cacheRead\":0,\"cacheWrite\":0,\"totalTokens\":15,\"cost\":{\"input\":0,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0,\"total\":0}},\"order\":4}}}"
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":4},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.completed\",\"message\":{\"id\":\"64c310eddbd1af21ad3b8713\",\"role\":\"user\",\"content\":[{\"id\":\"64c310eddbd1af21ad3b8713:0\",\"type\":\"text\",\"text\":\"second\"}],\"text\":\"second\",\"complete\":true,\"status\":\"completed\",\"timestamp\":3,\"order\":2}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":5},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.started\",\"message\":{\"id\":\"94c0c16479189a2a8c248735\",\"role\":\"assistant\",\"content\":[],\"text\":\"\",\"complete\":false,\"status\":\"streaming\",\"stopReason\":\"pending\",\"timestamp\":1000,\"usage\":{\"input\":10,\"output\":5,\"cacheRead\":0,\"cacheWrite\":0,\"totalTokens\":15,\"cost\":{\"input\":0,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0,\"total\":0}},\"order\":3}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":6},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.delta\",\"messageId\":\"94c0c16479189a2a8c248735\",\"delta\":\"\",\"text\":\"\",\"content\":[{\"id\":\"94c0c16479189a2a8c248735:0\",\"type\":\"text\",\"text\":\"\"}]}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":7},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.delta\",\"messageId\":\"94c0c16479189a2a8c248735\",\"delta\":\"r0 \",\"block\":{\"index\":0,\"length\":0}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":8},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.delta\",\"messageId\":\"94c0c16479189a2a8c248735\",\"delta\":\"r1 \",\"block\":{\"index\":0,\"length\":3}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":9},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.delta\",\"messageId\":\"94c0c16479189a2a8c248735\",\"delta\":\"r2 \",\"block\":{\"index\":0,\"length\":6}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":10},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.delta\",\"messageId\":\"94c0c16479189a2a8c248735\",\"delta\":\"r3 \",\"block\":{\"index\":0,\"length\":9}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":11},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.delta\",\"messageId\":\"94c0c16479189a2a8c248735\",\"delta\":\"r4 \",\"block\":{\"index\":0,\"length\":12}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":12},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.delta\",\"messageId\":\"94c0c16479189a2a8c248735\",\"delta\":\"r5 \",\"block\":{\"index\":0,\"length\":15}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":13},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.delta\",\"messageId\":\"94c0c16479189a2a8c248735\",\"delta\":\"r6 \",\"block\":{\"index\":0,\"length\":18}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":14},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.delta\",\"messageId\":\"94c0c16479189a2a8c248735\",\"delta\":\"r7 \",\"block\":{\"index\":0,\"length\":21}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":15},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.delta\",\"messageId\":\"94c0c16479189a2a8c248735\",\"delta\":\"r8 \",\"block\":{\"index\":0,\"length\":24}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":16},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.delta\",\"messageId\":\"94c0c16479189a2a8c248735\",\"delta\":\"r9 \",\"block\":{\"index\":0,\"length\":27}}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":17},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.delta\",\"messageId\":\"94c0c16479189a2a8c248735\",\"delta\":\"\",\"text\":\"r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 \",\"content\":[{\"id\":\"94c0c16479189a2a8c248735:0\",\"type\":\"text\",\"text\":\"r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 \"}]}}",
+   "{\"protocolVersion\":1,\"cursor\":{\"sessionId\":\"parity\",\"epoch\":\"epoch-0\",\"sequence\":18},\"at\":0,\"type\":\"event\",\"event\":{\"type\":\"message.completed\",\"message\":{\"id\":\"94c0c16479189a2a8c248735\",\"role\":\"assistant\",\"content\":[{\"id\":\"94c0c16479189a2a8c248735:0\",\"type\":\"text\",\"text\":\"r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 \"}],\"text\":\"r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 \",\"complete\":true,\"status\":\"completed\",\"stopReason\":\"stop\",\"timestamp\":1000,\"usage\":{\"input\":10,\"output\":5,\"cacheRead\":0,\"cacheWrite\":0,\"totalTokens\":15,\"cost\":{\"input\":0,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0,\"total\":0}},\"order\":3}}}"
   ],
   "events": [
    "{\"type\":\"message.started\",\"message\":{\"id\":\"64c310eddbd1af21ad3b8713\",\"role\":\"user\",\"content\":[{\"id\":\"64c310eddbd1af21ad3b8713:0\",\"type\":\"text\",\"text\":\"second\"}],\"text\":\"second\",\"complete\":false,\"status\":\"streaming\",\"stopReason\":\"pending\",\"timestamp\":3,\"order\":2}}",
-   "{\"type\":\"message.completed\",\"message\":{\"id\":\"8b307ed2bb9809171349352a\",\"role\":\"user\",\"content\":[{\"id\":\"8b307ed2bb9809171349352a:0\",\"type\":\"text\",\"text\":\"second\"}],\"text\":\"second\",\"complete\":true,\"status\":\"completed\",\"timestamp\":3,\"order\":3}}",
-   "{\"type\":\"message.started\",\"message\":{\"id\":\"02425bdcdf651c37d574a263\",\"role\":\"assistant\",\"content\":[],\"text\":\"\",\"complete\":false,\"status\":\"streaming\",\"stopReason\":\"pending\",\"timestamp\":1000,\"usage\":{\"input\":10,\"output\":5,\"cacheRead\":0,\"cacheWrite\":0,\"totalTokens\":15,\"cost\":{\"input\":0,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0,\"total\":0}},\"order\":4}}",
-   "{\"type\":\"message.delta\",\"messageId\":\"02425bdcdf651c37d574a263\",\"delta\":\"\",\"text\":\"r0 \",\"content\":[{\"id\":\"02425bdcdf651c37d574a263:0\",\"type\":\"text\",\"text\":\"r0 \"}]}",
-   "{\"type\":\"message.delta\",\"messageId\":\"02425bdcdf651c37d574a263\",\"delta\":\"r0 \",\"text\":\"r0 \",\"content\":[{\"id\":\"02425bdcdf651c37d574a263:0\",\"type\":\"text\",\"text\":\"r0 \"}]}",
-   "{\"type\":\"message.delta\",\"messageId\":\"02425bdcdf651c37d574a263\",\"delta\":\"r1 \",\"text\":\"r0 r1 \",\"content\":[{\"id\":\"02425bdcdf651c37d574a263:0\",\"type\":\"text\",\"text\":\"r0 r1 \"}]}",
-   "{\"type\":\"message.delta\",\"messageId\":\"02425bdcdf651c37d574a263\",\"delta\":\"r2 \",\"text\":\"r0 r1 r2 \",\"content\":[{\"id\":\"02425bdcdf651c37d574a263:0\",\"type\":\"text\",\"text\":\"r0 r1 r2 \"}]}",
-   "{\"type\":\"message.delta\",\"messageId\":\"02425bdcdf651c37d574a263\",\"delta\":\"r3 \",\"text\":\"r0 r1 r2 r3 \",\"content\":[{\"id\":\"02425bdcdf651c37d574a263:0\",\"type\":\"text\",\"text\":\"r0 r1 r2 r3 \"}]}",
-   "{\"type\":\"message.delta\",\"messageId\":\"02425bdcdf651c37d574a263\",\"delta\":\"r4 \",\"text\":\"r0 r1 r2 r3 r4 \",\"content\":[{\"id\":\"02425bdcdf651c37d574a263:0\",\"type\":\"text\",\"text\":\"r0 r1 r2 r3 r4 \"}]}",
-   "{\"type\":\"message.delta\",\"messageId\":\"02425bdcdf651c37d574a263\",\"delta\":\"r5 \",\"text\":\"r0 r1 r2 r3 r4 r5 \",\"content\":[{\"id\":\"02425bdcdf651c37d574a263:0\",\"type\":\"text\",\"text\":\"r0 r1 r2 r3 r4 r5 \"}]}",
-   "{\"type\":\"message.delta\",\"messageId\":\"02425bdcdf651c37d574a263\",\"delta\":\"r6 \",\"text\":\"r0 r1 r2 r3 r4 r5 r6 \",\"content\":[{\"id\":\"02425bdcdf651c37d574a263:0\",\"type\":\"text\",\"text\":\"r0 r1 r2 r3 r4 r5 r6 \"}]}",
-   "{\"type\":\"message.delta\",\"messageId\":\"02425bdcdf651c37d574a263\",\"delta\":\"r7 \",\"text\":\"r0 r1 r2 r3 r4 r5 r6 r7 \",\"content\":[{\"id\":\"02425bdcdf651c37d574a263:0\",\"type\":\"text\",\"text\":\"r0 r1 r2 r3 r4 r5 r6 r7 \"}]}",
-   "{\"type\":\"message.delta\",\"messageId\":\"02425bdcdf651c37d574a263\",\"delta\":\"r8 \",\"text\":\"r0 r1 r2 r3 r4 r5 r6 r7 r8 \",\"content\":[{\"id\":\"02425bdcdf651c37d574a263:0\",\"type\":\"text\",\"text\":\"r0 r1 r2 r3 r4 r5 r6 r7 r8 \"}]}",
-   "{\"type\":\"message.delta\",\"messageId\":\"02425bdcdf651c37d574a263\",\"delta\":\"r9 \",\"text\":\"r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 \",\"content\":[{\"id\":\"02425bdcdf651c37d574a263:0\",\"type\":\"text\",\"text\":\"r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 \"}]}",
-   "{\"type\":\"message.completed\",\"message\":{\"id\":\"02425bdcdf651c37d574a263\",\"role\":\"assistant\",\"content\":[{\"id\":\"02425bdcdf651c37d574a263:0\",\"type\":\"text\",\"text\":\"r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 \"}],\"text\":\"r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 \",\"complete\":true,\"status\":\"completed\",\"stopReason\":\"stop\",\"timestamp\":1000,\"usage\":{\"input\":10,\"output\":5,\"cacheRead\":0,\"cacheWrite\":0,\"totalTokens\":15,\"cost\":{\"input\":0,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0,\"total\":0}},\"order\":4}}"
+   "{\"type\":\"message.completed\",\"message\":{\"id\":\"64c310eddbd1af21ad3b8713\",\"role\":\"user\",\"content\":[{\"id\":\"64c310eddbd1af21ad3b8713:0\",\"type\":\"text\",\"text\":\"second\"}],\"text\":\"second\",\"complete\":true,\"status\":\"completed\",\"timestamp\":3,\"order\":2}}",
+   "{\"type\":\"message.started\",\"message\":{\"id\":\"94c0c16479189a2a8c248735\",\"role\":\"assistant\",\"content\":[],\"text\":\"\",\"complete\":false,\"status\":\"streaming\",\"stopReason\":\"pending\",\"timestamp\":1000,\"usage\":{\"input\":10,\"output\":5,\"cacheRead\":0,\"cacheWrite\":0,\"totalTokens\":15,\"cost\":{\"input\":0,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0,\"total\":0}},\"order\":3}}",
+   "{\"type\":\"message.delta\",\"messageId\":\"94c0c16479189a2a8c248735\",\"delta\":\"\",\"text\":\"r0 \",\"content\":[{\"id\":\"94c0c16479189a2a8c248735:0\",\"type\":\"text\",\"text\":\"r0 \"}]}",
+   "{\"type\":\"message.delta\",\"messageId\":\"94c0c16479189a2a8c248735\",\"delta\":\"r0 \",\"text\":\"r0 \",\"content\":[{\"id\":\"94c0c16479189a2a8c248735:0\",\"type\":\"text\",\"text\":\"r0 \"}]}",
+   "{\"type\":\"message.delta\",\"messageId\":\"94c0c16479189a2a8c248735\",\"delta\":\"r1 \",\"text\":\"r0 r1 \",\"content\":[{\"id\":\"94c0c16479189a2a8c248735:0\",\"type\":\"text\",\"text\":\"r0 r1 \"}]}",
+   "{\"type\":\"message.delta\",\"messageId\":\"94c0c16479189a2a8c248735\",\"delta\":\"r2 \",\"text\":\"r0 r1 r2 \",\"content\":[{\"id\":\"94c0c16479189a2a8c248735:0\",\"type\":\"text\",\"text\":\"r0 r1 r2 \"}]}",
+   "{\"type\":\"message.delta\",\"messageId\":\"94c0c16479189a2a8c248735\",\"delta\":\"r3 \",\"text\":\"r0 r1 r2 r3 \",\"content\":[{\"id\":\"94c0c16479189a2a8c248735:0\",\"type\":\"text\",\"text\":\"r0 r1 r2 r3 \"}]}",
+   "{\"type\":\"message.delta\",\"messageId\":\"94c0c16479189a2a8c248735\",\"delta\":\"r4 \",\"text\":\"r0 r1 r2 r3 r4 \",\"content\":[{\"id\":\"94c0c16479189a2a8c248735:0\",\"type\":\"text\",\"text\":\"r0 r1 r2 r3 r4 \"}]}",
+   "{\"type\":\"message.delta\",\"messageId\":\"94c0c16479189a2a8c248735\",\"delta\":\"r5 \",\"text\":\"r0 r1 r2 r3 r4 r5 \",\"content\":[{\"id\":\"94c0c16479189a2a8c248735:0\",\"type\":\"text\",\"text\":\"r0 r1 r2 r3 r4 r5 \"}]}",
+   "{\"type\":\"message.delta\",\"messageId\":\"94c0c16479189a2a8c248735\",\"delta\":\"r6 \",\"text\":\"r0 r1 r2 r3 r4 r5 r6 \",\"content\":[{\"id\":\"94c0c16479189a2a8c248735:0\",\"type\":\"text\",\"text\":\"r0 r1 r2 r3 r4 r5 r6 \"}]}",
+   "{\"type\":\"message.delta\",\"messageId\":\"94c0c16479189a2a8c248735\",\"delta\":\"r7 \",\"text\":\"r0 r1 r2 r3 r4 r5 r6 r7 \",\"content\":[{\"id\":\"94c0c16479189a2a8c248735:0\",\"type\":\"text\",\"text\":\"r0 r1 r2 r3 r4 r5 r6 r7 \"}]}",
+   "{\"type\":\"message.delta\",\"messageId\":\"94c0c16479189a2a8c248735\",\"delta\":\"r8 \",\"text\":\"r0 r1 r2 r3 r4 r5 r6 r7 r8 \",\"content\":[{\"id\":\"94c0c16479189a2a8c248735:0\",\"type\":\"text\",\"text\":\"r0 r1 r2 r3 r4 r5 r6 r7 r8 \"}]}",
+   "{\"type\":\"message.delta\",\"messageId\":\"94c0c16479189a2a8c248735\",\"delta\":\"r9 \",\"text\":\"r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 \",\"content\":[{\"id\":\"94c0c16479189a2a8c248735:0\",\"type\":\"text\",\"text\":\"r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 \"}]}",
+   "{\"type\":\"message.completed\",\"message\":{\"id\":\"94c0c16479189a2a8c248735\",\"role\":\"assistant\",\"content\":[{\"id\":\"94c0c16479189a2a8c248735:0\",\"type\":\"text\",\"text\":\"r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 \"}],\"text\":\"r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 \",\"complete\":true,\"status\":\"completed\",\"stopReason\":\"stop\",\"timestamp\":1000,\"usage\":{\"input\":10,\"output\":5,\"cacheRead\":0,\"cacheWrite\":0,\"totalTokens\":15,\"cost\":{\"input\":0,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0,\"total\":0}},\"order\":3}}"
   ]
  }
 }

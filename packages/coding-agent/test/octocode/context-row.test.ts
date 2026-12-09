@@ -27,7 +27,9 @@ describe("context rows", () => {
 	it("expands to the whole text the model received", () => {
 		const row = renderers().get("backlog-digest")({ content }, { expanded: true }, theme);
 		const out = rendered(row);
-		expect(out).toContain("· backlog: [src ");
+		// The source header says who sent it, so the row leaves it out (ui/context-row.ts).
+		expect(out).toContain("· backlog: Routing changed: small now runs p/flash.");
+		expect(out).not.toContain("[src ");
 		expect(out).toContain("Second line.");
 	});
 });

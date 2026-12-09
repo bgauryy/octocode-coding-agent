@@ -455,7 +455,7 @@ describe("source layout", () => {
 	// day. When the count falls, lower the limit with it; raising it needs a reason in the commit. The shared host shrinks
 	// through narrow per-collaborator hosts, as `core/agent-session` shows.
 	it("does not grow the uses of the interactive mode's shared host (measured 2,199)", () => {
-		const uses = walk(path.join(packageRoot, "src", "modes", "interactive", "interactive-mode")).reduce(
+		const uses = walk(path.join(packageRoot, "src", "modes", "rust-tui", "host")).reduce(
 			(count, file) => count + (fs.readFileSync(file, "utf8").match(/\bhost\./g)?.length ?? 0),
 			0,
 		);

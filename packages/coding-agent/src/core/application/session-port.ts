@@ -9,6 +9,7 @@ import type {
 	ApplicationOperationArgs,
 	ApplicationOperationResult,
 } from "@octocodeai/octocode-contracts";
+import type { DeltaLaneConfig } from "@octocodeai/octocode-agent-core";
 import type { AgentSessionApi } from "../agent-session/api.ts";
 
 const APPLICATION_OPERATIONS = [
@@ -79,7 +80,7 @@ export type ApplicationSession = SessionOperations &
 	// Optional so a session without tools (a fixture) still projects; its calls then use the generic display. A session
 	// without a model runtime publishes no thinking levels, billing, spend split or model list, and refuses `setModel`;
 	// one without settings publishes no startup default.
-	Partial<
+	{ setDeltaLane?: (lane: DeltaLaneConfig | undefined) => void } & Partial<
 		Pick<
 			AgentSessionApi,
 			| "getToolRenderers"

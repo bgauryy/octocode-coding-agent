@@ -226,7 +226,7 @@ const DYNAMIC_TARGET = "dynamic file target";
  * `resolveToolPath` expands from the same `HOME` the shell sees; undefined for any other spelling (`~user`, a quoted
  * `"~/x"`, other variables, globs).
  */
-export function homeSpelling(raw: string): string | undefined {
+function homeSpelling(raw: string): string | undefined {
 	if (/^~(?:\/[^$`*?[\\"'{}]*)?$/.test(raw)) return raw;
 	const match = /^\$(?:HOME|\{HOME\})(\/[^$`*?[\\'{}]*)?$/.exec(raw.replaceAll('"', ""));
 	return match ? `~${match[1] ?? ""}` : undefined;

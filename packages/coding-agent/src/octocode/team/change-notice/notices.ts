@@ -301,7 +301,7 @@ export class ChangeNotices {
 		this.deferred = plan.deferred;
 		this.arm(plan.dueMs);
 		const reasons = writerReasons(edits);
-		const children = new Set(this.ports.children?.() ?? []);
+		const children = new Set(this.ports.children?.());
 		const text = renderPlan(plan, reasons, children);
 		if (text) this.ports.deliver(text, selfExplained(plan, reasons, children));
 		this.fireHooks([...plan.notices, ...plan.related]);

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { WORKSPACE_ROUTES } from "@octocodeai/octocode-contracts";
-import { legacyScopeUrl, pageScope, scopedRoute, workspaceUrl } from "../src/scope.ts";
+import { pageScope, scopedRoute, workspaceUrl } from "../src/scope.ts";
 
 it("keeps host routes unchanged when the page has no daemon scope", () => {
 	expect(pageScope("")).toBeUndefined();
@@ -11,12 +11,12 @@ it("keeps host routes unchanged when the page has no daemon scope", () => {
 it("prefixes every route with the session or repository the page is bound to", () => {
 	expect(pageScope("?s=abc-123")).toEqual({ kind: "session", id: "abc-123" });
 	expect(scopedRoute(WORKSPACE_ROUTES.application, "?s=abc-123")).toBe("/s/abc-123/api/application");
-	expect(scopedRoute(WORKSPACE_ROUTES.reports, "?r=0123abcd")).toBe("/r/0123abcd/api/reports");
-	expect(scopedRoute(WORKSPACE_ROUTES.live, "?s=abc&r=zzz")).toBe("/s/abc/api/backlogs/live");
+	expect(scopedRoute(WORKSPACE_ROUTES.reports, "/w/0123abcd/")).toBe("/r/0123abcd/api/reports");
+	expect(scopedRoute(WORKSPACE_ROUTES.live, "?s=abc")).toBe("/s/abc/api/backlogs/live");
 });
 
 it("ignores a scope that is not a plain identifier, so a query cannot reach another path", () => {
-	for (const search of ["?s=../etc", "?s=a/b", "?s=", "?r=%2e%2e%2f", `?s=${"x".repeat(200)}`, "?s=a%20b"]) {
+	for (const search of ["?s=../etc", "?s=a/b", "?s=", `?s=${"x".repeat(200)}`, "?s=a%20b"]) {
 		expect(pageScope(search), search).toBeUndefined();
 		expect(scopedRoute("/api/backlogs", search)).toBe("/api/backlogs");
 	}
@@ -34,12 +34,8 @@ it("reads a workspace scope from the path: /w/<id>/ maps to /r/<id>/api", () => 
 	}
 });
 
-it("rewrites a legacy ?r= link to the workspace path and leaves other addresses alone", () => {
-	expect(legacyScopeUrl("/", "?r=ws-1", "#board")).toBe("/w/ws-1/#board");
-	expect(legacyScopeUrl("/", "?r=ws-1&x=1", "#B12")).toBe("/w/ws-1/?x=1#B12");
-	expect(legacyScopeUrl("/", "?s=abc", "#activity")).toBeUndefined();
-	expect(legacyScopeUrl("/", "?r=../etc", "")).toBeUndefined();
-	expect(legacyScopeUrl("/w/ws-1/", "?r=other", "")).toBeUndefined();
+it("does not read a ?r=<id> address as a workspace", () => {
+	expect(pageScope("/?r=ws-1")).toBeUndefined();
 });
 
 it("keeps the view and drops item and filter state when switching workspaces", () => {

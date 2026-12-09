@@ -72,7 +72,7 @@ function dbKey(machine: AgentDb, workspace: Registration): string {
 				workspace.id,
 		);
 	if (key === undefined) throw new Error(`Workspace ${workspace.id} is not registered in ${machine.file}.`);
-	boundKeys.set(bound, key);
+	if (known !== undefined || workspace.git !== undefined) boundKeys.set(bound, key);
 	return key;
 }
 

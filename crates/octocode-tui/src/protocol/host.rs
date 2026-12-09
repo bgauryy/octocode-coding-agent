@@ -34,6 +34,10 @@ pub struct HostMeta {
     #[serde(default)]
     pub settings: HostSettings,
     pub startup: Option<StartupInfo>,
+    /// The warnings registry as the host keeps it (`WarningEntry`, `packages/contracts/src/warnings.ts`); the startup
+    /// summary reads it, and a change arrives as a new `host.meta`.
+    #[serde(default)]
+    pub warnings: Vec<WarningEntry>,
     /// Resolved keymap: action id -> key ids (`KeybindingsManager.getResolvedBindings()`, arrays normalized).
     #[serde(default)]
     pub keybindings: BTreeMap<String, Vec<String>>,
@@ -304,6 +308,28 @@ impl From<WireTerminal> for HostTerminal {
     }
 }
 
+/// One entry of the host's warnings registry (`WarningEntrySchema`). Only what the summary draws is kept.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct WarningEntry {
+    pub id: String,
+    /// `error` | `warning` | `info`.
+    pub severity: String,
+    pub title: String,
+    pub detail: Vec<String>,
+    pub fix: Option<WarningFix>,
+    pub last_seen: f64,
+    pub resolved: bool,
+}
+
+/// `WarningFix`: the command (or link) that settles a warning.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct WarningFix {
+    pub command: Option<String>,
+    pub url: Option<String>,
+}
+
 /// `host.meta.startup`: why this session started, for the banner's one-time reveal.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -315,6 +341,19 @@ pub struct StartupInfo {
     /// `octocode/ui/backlog-status.ts`), sent as `BacklogCounts` (`octocode/backlog/counts.ts`); absent when the board
     /// cannot be read. The banner's backlog row.
     pub backlog: Option<BacklogCounts>,
+    /// The status strip's kinds in order (`TerminalStripEntrySchema`); empty when the host has none.
+    pub strip: Vec<StripEntry>,
+}
+
+/// One kind of the startup status strip.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct StripEntry {
+    pub label: String,
+    /// `ready` | `attention` | `broken` | `off`.
+    pub state: String,
+    pub count: Option<String>,
+    pub detail: Option<String>,
 }
 
 /// `BacklogCounts` (`octocode/backlog/counts.ts`): items by state, epics by derived state, closed items.
@@ -714,6 +753,15 @@ pub struct OpenViewRequest {
     pub query: Option<String>,
 }
 
+/// `run_foreground`: a terminal program (a terminal editor) the client runs in the foreground, like `$EDITOR`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct RunForegroundRequest {
+    pub id: String,
+    pub command: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+}
+
 /// `setWorkingMessage`: absent `message` restores the default working text.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct SetWorkingMessageRequest {
@@ -753,6 +801,26 @@ pub struct TrustRequest {
     pub footnote: Option<String>,
     pub rows: Vec<TrustRow>,
     pub arm_delay_ms: u64,
+}
+
+/// One row of the theme select: its `value` names the theme the cursor previews.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ThemeSelectRow {
+    pub label: String,
+    /// Empty when the row has none.
+    #[serde(default)]
+    pub note: String,
+    pub value: String,
+}
+
+/// `themeSelect`: a list whose cursor previews each row as a theme (`theme.set{preview}`); Enter answers the `value`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ThemeSelectRequest {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub body: Vec<String>,
+    pub rows: Vec<ThemeSelectRow>,
 }
 
 /// `pickSession`: the session picker; rows come through `sessions.list{picker}`.
@@ -844,9 +912,11 @@ tagged_union! {
         "setTitle" => SetTitle(SetTitleRequest),
         "set_editor_text" => SetEditorText(SetEditorTextRequest),
         "open_view" => OpenView(OpenViewRequest),
+        "run_foreground" => RunForeground(RunForegroundRequest),
         "setWorkingMessage" => SetWorkingMessage(SetWorkingMessageRequest),
         "setWorkingIndicator" => SetWorkingIndicator(SetWorkingIndicatorRequest),
         "trust" => Trust(Box<TrustRequest>),
+        "themeSelect" => ThemeSelect(Box<ThemeSelectRequest>),
         "pickSession" => PickSession(PickSessionRequest),
         "page" => Page(Box<PageRequest>),
     }
@@ -866,9 +936,11 @@ impl UiRequest {
             Self::SetTitle(r) => &r.id,
             Self::SetEditorText(r) => &r.id,
             Self::OpenView(r) => &r.id,
+            Self::RunForeground(r) => &r.id,
             Self::SetWorkingMessage(r) => &r.id,
             Self::SetWorkingIndicator(r) => &r.id,
             Self::Trust(r) => &r.id,
+            Self::ThemeSelect(r) => &r.id,
             Self::PickSession(r) => &r.id,
             Self::Page(r) => &r.id,
             Self::Unknown { raw, .. } => raw.get("id").and_then(Value::as_str).unwrap_or(""),

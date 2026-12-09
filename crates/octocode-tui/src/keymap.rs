@@ -1,4 +1,4 @@
-//! The keymap as data: `(context, chord) -> command id`, with the Node UI's defaults (`packages/tui/src/
+//! The keymap as data: `(context, chord) -> command id`, with the TypeScript defaults (`packages/tui/src/
 //! keybindings.ts` `TUI_KEYBINDINGS`, `packages/coding-agent/src/core/keybindings.ts` `KEYBINDINGS`, non-Windows
 //! defaults) and the host's resolved overrides from `host.meta.keybindings` (same ids, same key-id syntax).
 //!
@@ -307,7 +307,7 @@ pub struct Binding {
     pub specs: Vec<String>,
 }
 
-/// Where the keymap runs; picks the Node defaults that differ by platform (`core/keybindings.ts`).
+/// Where the keymap runs; picks the default bindings that differ by platform (`core/keybindings.ts`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum KeyPlatform {
     /// Linux and anything else.
@@ -560,12 +560,12 @@ impl Default for Keymap {
 }
 
 impl Keymap {
-    /// The Node defaults (non-Windows).
+    /// The default bindings (non-Windows).
     pub fn defaults() -> Self {
         Self::build(KeyPlatform::Unix, &BTreeMap::new())
     }
 
-    /// The Node defaults on `platform`.
+    /// The default bindings on `platform`.
     #[cfg(test)]
     pub fn for_platform(platform: KeyPlatform) -> Self {
         Self::build(platform, &BTreeMap::new())

@@ -1,6 +1,6 @@
 import { fauxAssistantMessage } from "@octocodeai/octocode-ai";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { handleSessionCommand } from "../src/modes/interactive/interactive-mode/info-commands.ts";
+import { handleSessionCommand } from "../src/modes/rust-tui/host/info-commands.ts";
 import { initTheme } from "../src/theme/theme.ts";
 import { createHarness, type Harness } from "./suite/harness.ts";
 

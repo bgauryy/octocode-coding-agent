@@ -6,7 +6,7 @@ import { AuthStorage } from "../src/core/auth-storage.ts";
 import { ModelRuntime } from "../src/core/model-runtime.ts";
 import { templateProviderEntry } from "../src/core/provider-templates/apply.ts";
 import { PROVIDER_TEMPLATES } from "../src/core/provider-templates/templates.ts";
-import { showProviderTemplates } from "../src/modes/interactive/interactive-mode/provider-template.ts";
+import { showProviderTemplates } from "../src/modes/rust-tui/host/provider-template.ts";
 import { createSandbox, type Sandbox } from "./discovery/fixtures.ts";
 import { createFakeHost } from "./interactive-mode-host.ts";
 

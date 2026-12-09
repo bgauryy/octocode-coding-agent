@@ -1,8 +1,9 @@
+import type * as ChildProcess from "node:child_process";
 import { describe, expect, it, vi } from "vitest";
 
 const { spawns } = vi.hoisted(() => ({ spawns: { count: 0 } }));
 vi.mock("node:child_process", async (original) => {
-	const real = await original<typeof import("node:child_process")>();
+	const real = await original<typeof ChildProcess>();
 	return {
 		...real,
 		execFileSync: ((...args: Parameters<typeof real.execFileSync>) => {

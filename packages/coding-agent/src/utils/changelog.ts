@@ -108,7 +108,7 @@ export function normalizeChangelogLinks(markdown: string, version: string | Chan
  * Parse changelog entries from CHANGELOG.md
  * Scans for ## lines and collects content until next ## or EOF
  */
-export function parseChangelog(changelogPath: string): ChangelogEntry[] {
+function parseChangelog(changelogPath: string): ChangelogEntry[] {
 	if (!existsSync(changelogPath)) {
 		return [];
 	}
@@ -164,30 +164,6 @@ export function parseChangelog(changelogPath: string): ChangelogEntry[] {
 	}
 }
 
-/**
- * Compare versions. Returns: -1 if v1 < v2, 0 if v1 === v2, 1 if v1 > v2
- */
-function compareVersions(v1: ChangelogEntry, v2: ChangelogEntry): number {
-	if (v1.major !== v2.major) return v1.major - v2.major;
-	if (v1.minor !== v2.minor) return v1.minor - v2.minor;
-	return v1.patch - v2.patch;
-}
-
-/**
- * Get entries newer than lastVersion
- */
-export function getNewEntries(entries: ChangelogEntry[], lastVersion: string): ChangelogEntry[] {
-	const parts = lastVersion.split(".").map(Number);
-	const last: ChangelogEntry = {
-		major: parts[0] || 0,
-		minor: parts[1] || 0,
-		patch: parts[2] || 0,
-		content: "",
-	};
-
-	return entries.filter((entry) => compareVersions(entry, last) > 0);
-}
-
 /** Every entry of the changelog, newest first, as one Markdown document with its links made absolute. */
 export function changelogMarkdown(changelogPath: string = getChangelogPath()): string {
 	const entries = parseChangelog(changelogPath);
@@ -198,5 +174,3 @@ export function changelogMarkdown(changelogPath: string = getChangelogPath()): s
 				.join("\n\n")
 		: "No changelog entries found.";
 }
-
-export { getChangelogPath } from "../config.ts";

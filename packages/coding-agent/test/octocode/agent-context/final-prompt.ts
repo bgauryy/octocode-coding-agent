@@ -30,6 +30,16 @@ export const PLACEHOLDERS: Array<{ name: string; stands: string; renderedBy: str
 		renderedBy: "`packages/mcp/src/tool-definition.ts`; the servers come from the user's MCP configuration",
 	},
 	{
+		name: "RESEARCH_SERVER",
+		stands: "The tool-name prefix of the research server the session is configured with, in the research-routes line.",
+		renderedBy: "`src/octocode/native/prompts/shared/research-routes.md`; the server comes from the `research` setting",
+	},
+	{
+		name: "RESEARCH_READER",
+		stands: "The research server's file-reading tool, named in the research-routes line.",
+		renderedBy: "`src/octocode/native/prompts/shared/research-routes.md`; the tool comes from the `research` setting",
+	},
+	{
 		name: "CWD",
 		stands: "The absolute path of the working directory.",
 		renderedBy: "`src/core/system-prompt.ts`",
@@ -80,6 +90,10 @@ function swapBlock(text: string, tag: string, placeholder: string): string {
 export function templatedSystem(context: AgentContext): string {
 	let text = systemText(context);
 	text = text.replace(/^- mcp__.*(?:\n- mcp__.*)*$/m, "{{MCP_TOOL_SUMMARIES}}");
+	text = text.replace(
+		/^(- Research through the server )`[^`]+`(.*?read with )`[^`]+`/m,
+		"$1`{{RESEARCH_SERVER}}`$2`{{RESEARCH_READER}}`",
+	);
 	text = swapBlock(text, "mcps", "MCP_SERVERS");
 	text = swapBlock(text, "cwd", "CWD");
 	text = swapBlock(text, "project_context", "PROJECT_CONTEXT");

@@ -9,9 +9,6 @@ import { killTrackedDetachedChildren } from "../utils/shell.ts";
  */
 const EXIT_CODES: Partial<Record<NodeJS.Signals, number>> = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 };
 
-/** The conventional exit code after `signal` (128 + its number), which every mode exits with when a signal ends it. */
-export const signalExitCode = (signal: NodeJS.Signals): number => EXIT_CODES[signal] ?? 1;
-
 export function handleTerminationSignals(
 	onSignal: (signal: NodeJS.Signals, exitCode: number) => void,
 	handles: (signal: NodeJS.Signals) => boolean = () => true,

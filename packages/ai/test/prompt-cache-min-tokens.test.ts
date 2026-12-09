@@ -4,19 +4,18 @@ import { applyPromptCacheMetadata, promptCacheMinTokens } from "../scripts/gener
 import { ModelPromptCacheSchema } from "../src/providers/model-schema.ts";
 import type { Api, Model } from "../src/types.ts";
 
-const model = (provider: string, api: Api, id: string): Model<Api> =>
-	({
-		id,
-		name: id,
-		provider,
-		api,
-		baseUrl: "https://example.invalid",
-		reasoning: false,
-		input: ["text"],
-		cost: { input: 1, output: 1, cacheRead: 0.1, cacheWrite: 1 },
-		contextWindow: 100_000,
-		maxTokens: 1000,
-	}) as Model<Api>;
+const model = (provider: string, api: Api, id: string): Model<Api> => ({
+	id,
+	name: id,
+	provider,
+	api,
+	baseUrl: "https://example.invalid",
+	reasoning: false,
+	input: ["text"],
+	cost: { input: 1, output: 1, cacheRead: 0.1, cacheWrite: 1 },
+	contextWindow: 100_000,
+	maxTokens: 1000,
+});
 
 describe("prompt cache minimum in the catalog", () => {
 	it("accepts a positive minTokens next to the lifetimes and rejects zero", () => {

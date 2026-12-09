@@ -1,3 +1,4 @@
+import { closeStartupScreen } from "../cli/startup-screen.ts";
 import { createInterface } from "node:readline";
 import { dirname } from "node:path";
 import { canonicalPath } from "@octocodeai/octocode-common/canonical-path";
@@ -226,6 +227,7 @@ async function confirmSessionNotRunning(
 			],
 		);
 		if (!confirmed) {
+			await closeStartupScreen();
 			console.log(cliStyle.dim("Resume cancelled"));
 			process.exit(0);
 		}
@@ -327,9 +329,11 @@ export async function createSessionManager(
 			const selectedPath = await selectSession(
 				(onProgress, signal) => SessionManager.list(cwd, sessionDir, onProgress, signal),
 				(onProgress, signal) => SessionManager.listAll(sessionDir, onProgress, signal),
-				settingsManager,
+				undefined,
+				{ settings: settingsManager, cwd, sessionDir },
 			);
 			if (!selectedPath) {
+				await closeStartupScreen();
 				console.log(cliStyle.dim("No session selected"));
 				process.exit(0);
 			}

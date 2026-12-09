@@ -1,0 +1,1403 @@
+use super::*;
+use std::time::Instant;
+
+use serde_json::json;
+
+use crate::store::transcript::CellBody;
+use crate::store::{CellId, Store};
+use crate::theme::Theme;
+
+fn cell_of(tool: Value) -> Cell {
+    let tool: Tool = serde_json::from_value(tool).unwrap_or_else(|error| panic!("tool: {error}"));
+    Cell {
+        id: CellId::Tool(tool.tool_call_id.clone()),
+        key: Default::default(),
+        rev: 1,
+        toggled: false,
+        body: CellBody::Tool(Box::new(tool)),
+    }
+}
+
+struct Rendered {
+    rows: Vec<String>,
+    layout: CellLayout,
+}
+
+fn render_with(cell: &Cell, width: u16, wall_ms: f64, tweak: impl FnOnce(&mut Store)) -> Rendered {
+    let mut store = Store::default();
+    tweak(&mut store);
+    let theme = Theme::octocode_dark(ColorMode::TrueColor);
+    let ctx = Ctx::new(&store, &theme, Instant::now(), wall_ms);
+    let CellBody::Tool(tool) = &cell.body else {
+        panic!("not a tool");
+    };
+    let layout = layout(cell, tool, &ctx, width);
+    let rows = layout
+        .lines
+        .iter()
+        .map(|line| {
+            line.spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect::<String>()
+                .trim_end()
+                .to_string()
+        })
+        .collect();
+    Rendered { rows, layout }
+}
+
+fn render(cell: &Cell, width: u16) -> Rendered {
+    render_with(cell, width, 0.0, |_| {})
+}
+
+fn open(mut cell: Cell) -> Cell {
+    cell.toggled = true;
+    cell
+}
+
+fn bash_tool(extra: Value) -> Value {
+    let mut tool = json!({
+        "toolCallId": "t1", "toolName": "bash", "status": "completed", "text": "", "durationMs": 3400.0,
+        "display": {
+            "title": "Bash", "summary": "cargo test", "meta": ["timeout 60s"],
+            "outcome": { "text": "42 passed" },
+            "blocks": [{ "type": "output", "command": "cargo test", "exitCode": 0,
+                "text": "running 42 tests\n...\ntest result: ok" }]
+        }
+    });
+    if let (Some(base), Some(extra)) = (tool.as_object_mut(), extra.as_object()) {
+        for (key, value) in extra {
+            base.insert(key.clone(), value.clone());
+        }
+    }
+    tool
+}
+
+#[test]
+fn success_with_a_summary_closes_to_the_summary_and_a_hint() {
+    let rendered = render(&cell_of(bash_tool(json!({}))), 80);
+    assert_eq!(
+        rendered.rows,
+        vec![
+            " ◉ Bash(cargo test) · timeout 60s · 3.4s",
+            "   ⎿  42 passed (ctrl+o or click to expand)",
+        ]
+    );
+}
+
+#[test]
+fn expanded_success_hangs_the_body_under_the_gutter() {
+    let rendered = render(&open(cell_of(bash_tool(json!({})))), 80);
+    assert_eq!(
+        rendered.rows,
+        vec![
+            " ◉ Bash(cargo test) · timeout 60s · 3.4s",
+            "   ⎿  42 passed",
+            "      running 42 tests",
+            "      ...",
+            "      test result: ok",
+        ]
+    );
+}
+
+#[test]
+fn hint_names_only_what_works() {
+    let cell = cell_of(bash_tool(json!({})));
+    let no_mouse = render_with(&cell, 80, 0.0, |store| store.app.mouse_capture = false);
+    assert_eq!(no_mouse.rows[1], "   ⎿  42 passed (ctrl+o to expand)");
+}
+
+#[test]
+fn failure_shows_five_tail_lines_with_an_earlier_count() {
+    let output: String = (1..=20).map(|i| format!("line {i}\n")).collect();
+    let tool = bash_tool(json!({
+        "status": "failed",
+        "display": {
+            "title": "Bash", "summary": "make",
+            "outcome": { "text": "exit 2", "tone": "error" },
+            "blocks": [{ "type": "output", "text": output, "exitCode": 2 }]
+        }
+    }));
+    let rows = render(&cell_of(tool), 80).rows;
+    assert_eq!(rows[0], " ⊗ Bash(make) · 3.4s");
+    assert_eq!(rows[1], "   ⎿  Error: exit 2");
+    assert!(
+        rows[2].contains("… +15 earlier lines (ctrl+o or click to expand)"),
+        "{rows:?}"
+    );
+    assert_eq!(
+        &rows[3..],
+        &[
+            "      line 16",
+            "      line 17",
+            "      line 18",
+            "      line 19",
+            "      line 20",
+        ]
+    );
+}
+
+#[test]
+fn short_failure_shows_the_whole_body() {
+    let tool = bash_tool(json!({
+        "status": "failed",
+        "display": {
+            "title": "Bash", "outcome": { "text": "failed to run", "tone": "error" },
+            "blocks": [{ "type": "output", "text": "a\nb\nc\nd\ne\nf\ng\nh" }]
+        }
+    }));
+    let rows = render(&cell_of(tool), 80).rows;
+    assert_eq!(rows.len(), 1 + 1 + 8, "{rows:?}");
+    assert_eq!(rows[1], "   ⎿  failed to run");
+    assert!(!rows.iter().any(|row| row.contains("to expand")));
+}
+
+#[test]
+fn without_a_summary_one_output_line_shows_and_many_fold() {
+    let one = json!({
+        "toolCallId": "t2", "toolName": "read", "status": "completed", "text": "",
+        "display": { "title": "Read", "summary": "a.txt", "blocks": [{ "type": "output", "text": "only line" }] }
+    });
+    assert_eq!(render(&cell_of(one), 60).rows[1], "   ⎿  only line");
+    let many = json!({
+        "toolCallId": "t3", "toolName": "read", "status": "completed", "text": "",
+        "display": { "title": "Read", "blocks": [{ "type": "output", "text": "a\nb\nc" }] }
+    });
+    let rows = render(&cell_of(many), 60).rows;
+    assert_eq!(
+        rows[1],
+        "   ⎿  … +3 earlier lines (ctrl+o or click to expand)"
+    );
+    assert_eq!(rows.len(), 2);
+}
+
+#[test]
+fn stopped_calls_use_the_stopped_light_and_drop_the_error_prefix() {
+    let tool = json!({
+        "toolCallId": "t4", "toolName": "bash", "status": "failed", "text": "",
+        "display": { "title": "Bash", "summary": "sleep 99", "outcome": { "text": "Error: aborted", "tone": "error" }, "blocks": [] }
+    });
+    let rows = render(&cell_of(tool), 60).rows;
+    assert_eq!(rows[0], " ⊘ Bash(sleep 99)");
+    assert_eq!(rows[1], "   ⎿  aborted");
+}
+
+#[test]
+fn running_light_clock_and_waiting() {
+    let running = json!({
+        "toolCallId": "t5", "toolName": "bash", "status": "running", "text": "", "startedAt": 1000.0,
+        "display": { "title": "Bash", "summary": "npm test", "blocks": [] }
+    });
+    let rows = render_with(&cell_of(running.clone()), 60, 4300.0, |_| {}).rows;
+    assert_eq!(rows[0], " ⏺ Bash(npm test) · 3.3s");
+    assert_eq!(rows.len(), 1);
+    let waiting = json!({
+        "toolCallId": "t6", "toolName": "bash", "status": "running", "text": "",
+        "display": { "title": "Bash", "blocks": [] }
+    });
+    assert_eq!(render(&cell_of(waiting), 60).rows[0], " ◐ Bash · waiting");
+}
+
+#[test]
+fn fast_calls_show_no_duration_and_waits_follow_the_time() {
+    let fast = bash_tool(json!({ "durationMs": 400.0 }));
+    assert_eq!(
+        render(&cell_of(fast), 80).rows[0],
+        " ◉ Bash(cargo test) · timeout 60s"
+    );
+    let waited = bash_tool(json!({ "details": { "checkMs": 1200.0, "queuedMs": 100.0 } }));
+    assert!(render(&cell_of(waited), 80).rows[0].ends_with("· 3.4s · checks 1.2s"));
+}
+
+#[test]
+fn meta_drops_before_the_summary_is_cut_and_the_time_stays() {
+    let tool = bash_tool(json!({}));
+    let rows = render(&cell_of(tool.clone()), 34).rows;
+    assert_eq!(rows[0], " ◉ Bash(cargo test) · 3.4s");
+    let long = json!({
+        "toolCallId": "t7", "toolName": "bash", "status": "completed", "text": "", "durationMs": 2000.0,
+        "display": { "title": "Bash", "summary": "a very long command line that does not fit the row", "meta": ["background"], "blocks": [] }
+    });
+    let rows = render(&cell_of(long), 30).rows;
+    assert!(
+        rows[0].ends_with("… · 2s") || rows[0].ends_with(") · 2s"),
+        "{rows:?}"
+    );
+    assert!(str_width(&rows[0]) <= 30, "{rows:?}");
+}
+
+#[test]
+fn sub_lines_fold_above_four() {
+    let subjects: Vec<String> = (1..=6).map(|i| format!("query {i}")).collect();
+    let tool = json!({
+        "toolCallId": "t8", "toolName": "search", "status": "completed", "text": "",
+        "display": { "title": "Search", "subjects": subjects, "blocks": [] }
+    });
+    let rows = render(&cell_of(tool.clone()), 60).rows;
+    assert_eq!(rows[1], "   query 1");
+    assert_eq!(rows[3], "   query 3");
+    assert_eq!(rows[4], "   … +3 more (ctrl+o or click to expand)");
+    let open_rows = render(&open(cell_of(tool)), 60).rows;
+    assert_eq!(open_rows.len(), 7);
+    let four = json!({
+        "toolCallId": "t9", "toolName": "search", "status": "completed", "text": "",
+        "display": { "title": "Search", "subjects": ["1", "2", "3", "4"], "blocks": [] }
+    });
+    assert_eq!(render(&cell_of(four), 60).rows.len(), 5);
+}
+
+#[test]
+fn reason_row_is_one_line_collapsed_and_wrapped_open() {
+    let reason = "Check that the change compiles and passes before moving on to the next step";
+    let tool = json!({
+        "toolCallId": "t10", "toolName": "bash", "status": "completed", "text": "",
+        "display": { "title": "Bash", "reason": reason, "blocks": [] }
+    });
+    let rows = render(&cell_of(tool.clone()), 40).rows;
+    assert!(rows[1].starts_with("   ↳ Check that"), "{rows:?}");
+    assert!(rows[1].ends_with('…'), "{rows:?}");
+    assert!(rows[2].contains("… +"), "{rows:?}");
+    let open_rows = render(&open(cell_of(tool)), 40).rows;
+    assert!(open_rows.len() >= 3);
+    assert!(open_rows.iter().all(|row| str_width(row) <= 40));
+    assert!(open_rows.last().is_some_and(|row| row.contains("step")));
+}
+
+#[test]
+fn diff_blocks_show_heads_and_toggle_to_the_patch() {
+    let tool = json!({
+        "toolCallId": "t11", "toolName": "file", "status": "completed", "text": "", "durationMs": 20.0,
+        "display": {
+            "title": "File", "summary": "edit src/a.rs", "outcome": { "text": "Applied 1 change" },
+            "blocks": [{ "type": "diff", "text": "x", "files": [{
+                "path": "src/a.rs", "operation": "modify", "additions": 1, "removals": 1,
+                "patch": "@@ -1 +1 @@\n-old\n+new" }] }]
+        }
+    });
+    let collapsed = render(&cell_of(tool.clone()), 70);
+    assert_eq!(
+        collapsed.rows[1],
+        "   ⎿  Applied 1 change (ctrl+o or click to expand)"
+    );
+    let expanded = render(&open(cell_of(tool)), 70);
+    assert_eq!(expanded.rows[2], "      modify src/a.rs +1 -1");
+    assert_eq!(expanded.rows[3], "      @@ -1 +1 @@");
+    assert_eq!(expanded.rows[4], "      -old");
+    assert_eq!(expanded.rows[5], "      +new");
+    let path = expanded
+        .layout
+        .regions
+        .iter()
+        .find(|region| matches!(region.target, Target::Path { .. }))
+        .unwrap_or_else(|| panic!("a path region"));
+    assert_eq!((path.row, path.col, path.width), (2, 6 + 7, 8));
+}
+
+#[test]
+fn list_fields_and_unknown_blocks_use_their_forms() {
+    let tool = json!({
+        "toolCallId": "t12", "toolName": "agent", "status": "completed", "text": "",
+        "display": { "title": "Agent", "blocks": [
+            { "type": "list", "text": "x", "items": [
+                { "text": "first", "state": "done" }, { "text": "second", "state": "failed", "detail": "why" } ] },
+            { "type": "fields", "text": "x", "entries": [{ "label": "model", "value": "m1" }] },
+            { "type": "sparkline", "text": "fallback text" } ] }
+    });
+    let rows = render(&open(cell_of(tool)), 60).rows;
+    assert_eq!(rows[1], "   ⎿  ✓ first");
+    assert_eq!(rows[2], "      ✗ second");
+    assert_eq!(rows[3], "        why");
+    assert_eq!(rows[4], "      model: m1");
+    assert_eq!(rows[5], "      fallback text");
+}
+
+#[test]
+fn saved_output_path_shows_only_when_expanded() {
+    let tool = bash_tool(json!({
+        "display": {
+            "title": "Bash", "summary": "x", "outcome": { "text": "exit 0" },
+            "blocks": [
+                { "type": "output", "text": "out" },
+                { "type": "path", "text": "saved", "label": "saved", "path": "/tmp/full.log" } ]
+        }
+    }));
+    let collapsed = render(&cell_of(tool.clone()), 80).rows;
+    assert_eq!(collapsed[1], "   ⎿  exit 0 (ctrl+o or click to expand)");
+    let expanded = render(&open(cell_of(tool)), 80);
+    assert_eq!(
+        expanded.rows.last().map(String::as_str),
+        Some("      saved: /tmp/full.log")
+    );
+}
+
+#[test]
+fn generic_call_has_a_key_value_header_and_plain_output() {
+    let tool = json!({
+        "toolCallId": "t13", "toolName": "mcp__octocode__localSearch", "status": "completed",
+        "text": "one\ntwo", "durationMs": 10.0,
+        "arguments": { "queries": [{ "pattern": "foo", "path": "src" }, { "pattern": "foo", "path": "src" }], "reason": "why" }
+    });
+    let rows = render(&cell_of(tool.clone()), 70).rows;
+    assert_eq!(rows[0], " ◉ localSearch(foo in src) · octocode");
+    assert_eq!(rows[1], "   ⎿  … +2 lines (ctrl+o or click to expand)");
+    let open_rows = render(&open(cell_of(tool)), 70).rows;
+    assert_eq!(open_rows[1], "   queries: [");
+    assert!(
+        open_rows.iter().any(|row| row == "   ⎿  one"),
+        "{open_rows:?}"
+    );
+    assert!(
+        open_rows.iter().any(|row| row == "      two"),
+        "{open_rows:?}"
+    );
+    let plain = json!({
+        "toolCallId": "t14", "toolName": "custom", "status": "completed", "text": "", "hint": "x",
+        "arguments": { "a": 1, "b": "two" }
+    });
+    assert_eq!(render(&cell_of(plain), 70).rows[0], " ◉ custom(a=1 b=two)");
+}
+
+#[test]
+fn json_output_is_highlighted_as_a_language_when_nothing_else_applies() {
+    let tool = json!({
+        "toolCallId": "t15", "toolName": "x", "status": "failed", "text": "{\"a\": 1}"
+    });
+    let rows = render(&cell_of(tool), 60).rows;
+    assert_eq!(rows[1], "   ⎿  {\"a\": 1}");
+}
+
+#[test]
+fn progress_and_sanitized_text() {
+    let tool = json!({
+        "toolCallId": "t16", "toolName": "bash", "status": "completed", "text": "",
+        "display": { "title": "Ba\u{1b}]0;x\u{7}sh", "summary": "ls\u{1b}[31m red", "blocks": [] }
+    });
+    assert_eq!(render(&cell_of(tool), 60).rows[0], " ◉ Bash(ls red)");
+}
+
+#[test]
+fn every_row_toggles_and_the_header_is_registered_last() {
+    let cell = cell_of(bash_tool(json!({})));
+    let rendered = render(&cell, 80);
+    let toggles: Vec<usize> = rendered
+        .layout
+        .regions
+        .iter()
+        .filter(|region| matches!(region.target, Target::ToggleCell(_)))
+        .map(|region| region.row)
+        .collect();
+    assert_eq!(toggles, vec![1, 0]);
+    let running = json!({
+        "toolCallId": "t17", "toolName": "bash", "status": "running", "text": "", "startedAt": 1.0,
+        "display": { "title": "Bash", "blocks": [] }
+    });
+    assert!(
+        render(&cell_of(running), 60).layout.regions.is_empty(),
+        "nothing to expand yet"
+    );
+}
+
+#[test]
+fn narrow_and_wide_widths_never_overflow() {
+    let tool = json!({
+        "toolCallId": "t18", "toolName": "bash", "status": "failed", "text": "", "durationMs": 5000.0,
+        "display": {
+            "title": "日本語ツール", "summary": "コマンド😀😀😀 --flag", "meta": ["メタ"],
+            "reason": "理由の説明がここに入ります。😀",
+            "outcome": { "text": "終了コード 1 エラーが発生しました", "tone": "error" },
+            "blocks": [{ "type": "output", "text": "出力行その一\n出力行その二 😀😀😀😀😀😀\nsecond" }]
+        }
+    });
+    for width in [1u16, 4, 10, 20, 33, 80] {
+        for cell in [cell_of(tool.clone()), open(cell_of(tool.clone()))] {
+            for row in render(&cell, width).layout.lines {
+                let text: String = row.spans.iter().map(|s| s.content.as_ref()).collect();
+                assert!(str_width(&text) <= usize::from(width), "{width}: {text:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn output_pad_and_bands_follow_the_host_settings() {
+    let cell = cell_of(bash_tool(json!({})));
+    let flush = render_with(&cell, 60, 0.0, |store| {
+        store.session.meta.settings.output_pad = 0;
+    });
+    assert!(flush.rows[0].starts_with("◉ Bash"));
+    let banded = render_with(&cell, 60, 0.0, |store| {
+        store.session.meta.settings.tool_bands = true;
+    });
+    assert!(
+        banded.layout.lines[0]
+            .spans
+            .iter()
+            .all(|span| span.style.bg.is_some())
+    );
+    assert_eq!(
+        banded.layout.lines[0]
+            .spans
+            .iter()
+            .map(|s| str_width(&s.content))
+            .sum::<usize>(),
+        60
+    );
+    let plain = render(&cell, 60);
+    assert!(
+        plain.layout.lines[0]
+            .spans
+            .iter()
+            .all(|span| span.style.bg.is_none())
+    );
+}
+
+#[test]
+fn animation_ticks_the_light_or_the_clock() {
+    let running = json!({
+        "toolCallId": "t19", "toolName": "bash", "status": "running", "text": "", "startedAt": 1000.0,
+        "display": { "title": "Bash", "blocks": [] }
+    });
+    let cell = cell_of(running);
+    let CellBody::Tool(tool) = &cell.body else {
+        panic!("not a tool");
+    };
+    let store = Store::default();
+    let theme = Theme::octocode_dark(ColorMode::TrueColor);
+    let ctx = Ctx::new(&store, &theme, Instant::now(), 1450.0);
+    let (tick, next) = animation(tool, &ctx).unwrap_or_else(|| panic!("animates"));
+    assert_eq!((tick, next), (7, Duration::from_millis(150)));
+    let mut reduced = ctx;
+    reduced.reduced_motion = true;
+    let (tick, next) = animation(tool, &reduced).unwrap_or_else(|| panic!("clock"));
+    assert_eq!((tick, next), (0, Duration::from_millis(550)));
+    // Unfocused, the light slows to the 500 ms grid (1450 ms is 50 ms short of 1500).
+    let mut unfocused = ctx;
+    unfocused.focused = false;
+    let (_, slow) = animation(tool, &unfocused).unwrap_or_else(|| panic!("slows"));
+    assert_eq!(slow, Duration::from_millis(50));
+    let mut still = unfocused;
+    still.reduced_motion = true;
+    assert!(
+        animation(tool, &still).is_some(),
+        "the clock keeps counting"
+    );
+    let done = cell_of(bash_tool(json!({})));
+    let CellBody::Tool(done) = &done.body else {
+        panic!("not a tool");
+    };
+    assert!(animation(done, &ctx).is_none());
+}
+
+#[test]
+fn shell_output_keeps_sgr_colours_and_drops_links_and_titles() {
+    let tool = json!({
+        "toolCallId": "t22", "toolName": "bash", "status": "completed", "text": "",
+        "display": { "title": "Bash", "outcome": { "text": "exit 0" }, "blocks": [{ "type": "output",
+            "text": "\u{1b}[31mred\u{1b}[0m ok \u{1b}]8;;http://evil\u{7}link\u{1b}]8;;\u{7}\u{1b}]0;title\u{7}" }] }
+    });
+    let rendered = render(&open(cell_of(tool)), 60);
+    assert_eq!(rendered.rows[2], "      red ok link");
+    assert!(
+        rendered
+            .rows
+            .iter()
+            .all(|row| !row.contains('\u{1b}') && !row.contains("evil"))
+    );
+    let colour = rendered.layout.lines[2]
+        .spans
+        .iter()
+        .find(|span| span.content.contains("red"))
+        .and_then(|span| span.style.fg);
+    assert_eq!(colour, Some(ratatui::style::Color::Red));
+}
+
+/// The MCP tool-name split follows the table TypeScript tests too: server up to the first `__`, the tool the rest.
+#[test]
+fn mcp_tool_names_split_as_the_shared_table_says() {
+    let table: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../../../../packages/common/test/fixtures/mcp-tool-names.json"
+    ))
+    .unwrap_or_else(|error| panic!("{error}"));
+    assert!(!table.is_empty());
+    for row in table {
+        let name = row["name"].as_str().unwrap_or_else(|| panic!("{row}"));
+        let expected = match (row["server"].as_str(), row["tool"].as_str()) {
+            (Some(server), Some(tool)) => (tool.to_string(), Some(server.to_string())),
+            _ => (name.to_string(), None),
+        };
+        assert_eq!(split_tool_name(name), expected, "{name}");
+    }
+}
+
+/// A carriage return redraws its line, as a terminal shows it: a progress bar leaves its last state, coloured or
+/// not, instead of a row per step.
+#[test]
+fn shell_output_keeps_only_the_last_state_of_a_redrawn_line() {
+    for (id, text) in [
+        ("t23", "get 10%\rget 50%\rget 100%\r\ndone"),
+        ("t24", "\u{1b}[32mget 10%\rget 100%\u{1b}[0m\r\ndone"),
+    ] {
+        let tool = json!({
+            "toolCallId": id, "toolName": "bash", "status": "completed", "text": "",
+            "display": { "title": "Bash", "outcome": { "text": "exit 0" }, "blocks": [{ "type": "output",
+                "text": text }] }
+        });
+        let rendered = render(&open(cell_of(tool)), 60);
+        assert_eq!(
+            rendered.rows[2], "      get 100%",
+            "{text:?}: {:?}",
+            rendered.rows
+        );
+        assert_eq!(
+            rendered.rows[3], "      done",
+            "{text:?}: {:?}",
+            rendered.rows
+        );
+    }
+}
+
+#[test]
+fn running_progress_shows_under_the_header() {
+    let tool = json!({
+        "toolCallId": "t21", "toolName": "bash", "status": "running", "text": "", "startedAt": 1000.0,
+        "progress": { "progress": 3.0, "total": 10.0, "message": "indexing" },
+        "display": { "title": "Index", "blocks": [] }
+    });
+    let rows = render_with(&cell_of(tool), 60, 2000.0, |_| {}).rows;
+    assert_eq!(rows[1], "      3/10 (30%) · indexing");
+}
+
+#[test]
+fn not_run_calls_are_stopped() {
+    let tool = json!({
+        "toolCallId": "t20", "toolName": "bash", "status": "failed", "text": "Not run", "notRun": true,
+        "display": { "title": "Bash", "outcome": { "text": "Not run", "tone": "error" }, "blocks": [] }
+    });
+    let cell = cell_of(tool);
+    let CellBody::Tool(tool) = &cell.body else {
+        panic!("not a tool");
+    };
+    assert_eq!(state(tool), UiState::Stopped);
+}
+
+fn tool_of(cell: &Cell) -> &Tool {
+    match &cell.body {
+        CellBody::Tool(tool) => tool,
+        _ => panic!("not a tool"),
+    }
+}
+
+/// The layout's lines drawn into a buffer `width` wide, as the transcript draws a cell's rows.
+fn draw(layout: &CellLayout, width: u16) -> ratatui::buffer::Buffer {
+    let height = u16::try_from(layout.lines.len()).unwrap_or(u16::MAX).max(1);
+    let area = ratatui::layout::Rect::new(0, 0, width, height);
+    let mut buf = ratatui::buffer::Buffer::empty(area);
+    for (row, line) in layout.lines.iter().enumerate() {
+        let y = u16::try_from(row).unwrap_or(u16::MAX);
+        buf.set_line(0, y, line, width);
+    }
+    buf
+}
+
+/// A buffer row's text: a wide glyph once, without the cell it hides.
+fn buffer_row(buf: &ratatui::buffer::Buffer, y: u16) -> String {
+    let mut text = String::new();
+    let mut x = 0;
+    while x < buf.area.width {
+        let symbol = buf[(x, y)].symbol();
+        text.push_str(symbol);
+        x += u16::try_from(str_width(symbol).max(1)).unwrap_or(1);
+    }
+    text.trim_end().to_string()
+}
+
+fn file_change(path: &str, additions: u64, removals: u64) -> Value {
+    json!({ "path": path, "operation": "modify", "additions": additions, "removals": removals,
+        "patch": "@@ -1 +1 @@\n-old\n+new" })
+}
+
+#[test]
+fn edit_calls_draw_like_file_edits_with_title_path_and_counts() {
+    let tool = json!({
+        "toolCallId": "e1", "toolName": "edit", "status": "completed", "text": "",
+        "display": { "title": "Edit", "summary": "src/a.rs", "meta": ["+4 -1"], "blocks": [
+            { "type": "diff", "text": "x", "files": [file_change("src/a.rs", 4, 1)] } ] }
+    });
+    let collapsed = render(&cell_of(tool.clone()), 60);
+    assert!(collapsed.rows[0].contains("Edit"), "{:?}", collapsed.rows);
+    assert!(
+        collapsed.rows[0].contains("src/a.rs"),
+        "{:?}",
+        collapsed.rows
+    );
+    assert_eq!(collapsed.rows[1], "   ⎿  +4 -1 (ctrl+o or click to expand)");
+    let expanded = render(&open(cell_of(tool)), 60);
+    assert!(expanded.rows.iter().any(|row| row.ends_with("+new")));
+}
+
+#[test]
+fn edit_calls_without_a_display_are_titled_edit_and_name_their_path() {
+    let tool = json!({
+        "toolCallId": "e2", "toolName": "edit", "status": "completed", "text": "Applied 1 change",
+        "arguments": { "queries": [{ "path": "src/a.rs", "edits": [{ "oldText": "a", "newText": "b" }] }] }
+    });
+    let rows = render(&cell_of(tool), 60).rows;
+    assert!(rows[0].contains("Edit"), "{rows:?}");
+    assert!(rows[0].contains("src/a.rs"), "{rows:?}");
+    assert!(!rows[0].contains("oldText"), "{rows:?}");
+}
+
+#[test]
+fn a_single_file_change_closes_to_its_counts() {
+    let tool = json!({
+        "toolCallId": "f1", "toolName": "file", "status": "completed", "text": "",
+        "display": { "title": "File", "summary": "edit src/a.rs", "blocks": [
+            { "type": "diff", "text": "x", "files": [file_change("src/a.rs", 4, 1)] } ] }
+    });
+    let collapsed = render(&cell_of(tool.clone()), 60);
+    assert_eq!(collapsed.rows.len(), 2, "{:?}", collapsed.rows);
+    assert_eq!(collapsed.rows[1], "   ⎿  +4 -1 (ctrl+o or click to expand)");
+    let theme = Theme::octocode_dark(ColorMode::TrueColor);
+    let colours: Vec<_> = collapsed.layout.lines[1]
+        .spans
+        .iter()
+        .filter(|span| span.content.starts_with(['+', '-']))
+        .map(|span| span.style)
+        .collect();
+    assert_eq!(
+        colours,
+        vec![
+            theme.style(Token::ToolDiffAdded),
+            theme.style(Token::ToolDiffRemoved)
+        ]
+    );
+    let expanded = render(&open(cell_of(tool)), 60);
+    assert!(expanded.rows.iter().any(|row| row.ends_with("-old")));
+    assert!(expanded.rows.iter().any(|row| row.ends_with("+new")));
+}
+
+#[test]
+fn several_changes_list_a_row_per_file_and_count_the_diff_lines() {
+    let tool = json!({
+        "toolCallId": "f2", "toolName": "file", "status": "completed", "text": "",
+        "display": { "title": "File", "summary": "3 changes",
+            "outcome": { "text": "Applied 2 of 3 changes", "tone": "warning" },
+            "blocks": [
+                { "type": "diff", "text": "x", "files": [file_change("a.rs", 1, 1), file_change("b.rs", 2, 0)] },
+                { "type": "list", "text": "x", "items": [{ "text": "edit c.rs: boom", "state": "failed" }] } ] }
+    });
+    let collapsed = render(&cell_of(tool.clone()), 70);
+    assert_eq!(
+        &collapsed.rows[1..],
+        &[
+            "   ⎿  Applied 2 of 3 changes",
+            "      modify a.rs +1 -1",
+            "      modify b.rs +2",
+            "      ✗ edit c.rs: boom",
+            "      … +6 diff lines (ctrl+o or click to expand)",
+        ]
+    );
+    let paths: Vec<(usize, u16, &str)> = collapsed
+        .layout
+        .regions
+        .iter()
+        .filter_map(|region| match &region.target {
+            Target::Path { path, .. } => Some((region.row, region.col, path.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(paths, vec![(2, 6 + 7, "a.rs"), (3, 6 + 7, "b.rs")]);
+    let expanded = render(&open(cell_of(tool)), 70).rows;
+    assert!(
+        expanded.iter().any(|row| row == "      @@ -1 +1 @@"),
+        "{expanded:?}"
+    );
+    assert!(!expanded.iter().any(|row| row.contains("diff lines")));
+}
+
+#[test]
+fn only_an_error_toned_outcome_reads_as_a_failure() {
+    let warned = json!({
+        "toolCallId": "s1", "toolName": "x", "status": "failed", "text": "",
+        "display": { "title": "X", "outcome": { "text": "aborted", "tone": "warning" }, "blocks": [] }
+    });
+    let cell = cell_of(warned);
+    assert_eq!(state(tool_of(&cell)), UiState::Failed);
+    assert_eq!(render(&cell, 40).rows[1], "   ⎿  aborted");
+    let plain = json!({
+        "toolCallId": "s2", "toolName": "x", "status": "failed", "text": "",
+        "display": { "title": "X", "outcome": { "text": "it broke" }, "blocks": [] }
+    });
+    assert_eq!(render(&cell_of(plain), 40).rows[1], "   ⎿  it broke");
+    let untoned_stop = json!({
+        "toolCallId": "s3", "toolName": "x", "status": "failed", "text": "",
+        "display": { "title": "X", "blocks": [] }
+    });
+    assert_eq!(state(tool_of(&cell_of(untoned_stop))), UiState::Failed);
+}
+
+#[test]
+fn the_running_light_ramps_and_other_lights_tick_only_the_clock() {
+    let store = Store::default();
+    let theme = Theme::octocode_dark(ColorMode::TrueColor);
+    let running = cell_of(json!({
+        "toolCallId": "r1", "toolName": "bash", "status": "running", "text": "", "startedAt": 0.0,
+        "display": { "title": "Bash", "blocks": [] }
+    }));
+    let light = |wall: f64| {
+        let ctx = Ctx::new(&store, &theme, Instant::now(), wall);
+        light_span(tool_of(&running), &state(tool_of(&running)), &ctx).style
+    };
+    assert_eq!(
+        light(100.0),
+        theme.style(Token::Success),
+        "the first step is plain"
+    );
+    assert_ne!(light(500.0), light(100.0), "a later step is brighter");
+    let held = cell_of(json!({
+        "toolCallId": "r2", "toolName": "ask", "status": "running", "text": "", "startedAt": 0.0,
+        "display": { "title": "Ask", "state": "waiting", "blocks": [] }
+    }));
+    let ctx = Ctx::new(&store, &theme, Instant::now(), 1450.0);
+    assert_eq!(
+        animation(tool_of(&held), &ctx),
+        Some((1, Duration::from_millis(550))),
+        "a waiting light does not move: only the clock"
+    );
+    let plain = Theme::octocode_dark(ColorMode::NoColor);
+    let ctx = Ctx::new(&store, &plain, Instant::now(), 1450.0);
+    assert_eq!(
+        animation(tool_of(&running), &ctx),
+        Some((1, Duration::from_millis(550)))
+    );
+}
+
+#[test]
+fn a_cut_reason_or_folded_sub_lines_make_a_running_card_toggle() {
+    let long = "A reason long enough that the one-line row at eighty columns has to cut it, and say how much";
+    let reasoned = cell_of(json!({
+        "toolCallId": "h1", "toolName": "bash", "status": "running", "text": "", "startedAt": 1.0,
+        "display": { "title": "Bash", "reason": long, "blocks": [] }
+    }));
+    let regions = render(&reasoned, 100).layout.regions;
+    assert!(
+        regions
+            .iter()
+            .any(|region| region.row == 0 && matches!(region.target, Target::ToggleCell(_)))
+    );
+    let folded = cell_of(json!({
+        "toolCallId": "h2", "toolName": "search", "status": "running", "text": "", "startedAt": 1.0,
+        "display": { "title": "Search", "subjects": ["1", "2", "3", "4", "5"], "blocks": [] }
+    }));
+    assert!(!render(&folded, 60).layout.regions.is_empty());
+    let short = cell_of(json!({
+        "toolCallId": "h3", "toolName": "bash", "status": "running", "text": "", "startedAt": 1.0,
+        "display": { "title": "Bash", "reason": "short", "subjects": ["1", "2", "3", "4"], "blocks": [] }
+    }));
+    assert!(render(&short, 60).layout.regions.is_empty());
+}
+
+#[test]
+fn expanded_arguments_wrap_instead_of_being_cut() {
+    let value = "alpha beta gamma delta epsilon zeta eta theta iota kappa";
+    let tool = json!({
+        "toolCallId": "g1", "toolName": "custom", "status": "completed", "text": "",
+        "arguments": { "note": value, "n": [1, 2] }
+    });
+    let rows = render(&open(cell_of(tool)), 24).rows;
+    assert!(rows.iter().all(|row| str_width(row) <= 24), "{rows:?}");
+    // Argument order is the map's: find the note's rows wherever they sit.
+    let note: Vec<&String> = rows
+        .iter()
+        .skip_while(|row| !row.starts_with("   note: "))
+        .take_while(|row| !row.starts_with("   n: "))
+        .collect();
+    assert!(
+        note.first().is_some_and(|row| row.starts_with("   note: ")),
+        "{rows:?}"
+    );
+    let joined = note
+        .iter()
+        .map(|row| row.trim())
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert_eq!(joined, format!("note: {value}"));
+    assert!(
+        note[1..]
+            .iter()
+            .all(|row| row.starts_with("   ") && !row.starts_with("    "))
+    );
+}
+
+#[test]
+fn the_saved_path_is_relative_to_the_working_directory() {
+    let tool = bash_tool(json!({
+        "display": { "title": "Bash", "outcome": { "text": "exit 0" }, "blocks": [
+            { "type": "output", "text": "out" },
+            { "type": "path", "text": "saved", "label": "saved", "path": "/work/logs/full.log" } ] }
+    }));
+    let rendered = render_with(&open(cell_of(tool)), 80, 0.0, |store| {
+        store.session.meta.cwd = "/work".to_string();
+        store.session.meta.home = Some("/home/me".to_string());
+    });
+    assert_eq!(
+        rendered.rows.last().map(String::as_str),
+        Some("      saved: logs/full.log")
+    );
+    let link = rendered
+        .layout
+        .regions
+        .iter()
+        .find_map(|region| match &region.target {
+            Target::Path { path, .. } => Some((region.col, region.width, path.clone())),
+            _ => None,
+        });
+    assert_eq!(
+        link,
+        Some((1 + 5 + 7, 13, "/work/logs/full.log".to_string()))
+    );
+}
+
+#[test]
+fn images_show_after_a_spacer_only_where_the_host_allows_them() {
+    let tool = json!({
+        "toolCallId": "i1", "toolName": "screenshot", "status": "completed", "text": "[image]",
+        "content": [{ "type": "image", "id": "c1", "asset": { "id": "a1", "mimeType": "image/png", "size": 10 } }],
+        "display": { "title": "Screenshot", "outcome": { "text": "1 image" }, "blocks": [] }
+    });
+    let cell = cell_of(tool);
+    let shown = render_with(&cell, 60, 0.0, |store| {
+        store.session.meta.settings.show_images = true;
+        store.session.meta.terminal.images = true;
+    });
+    assert_eq!(shown.layout.blocks.len(), 1);
+    let block = &shown.layout.blocks[0];
+    assert_eq!(block.row, 3, "header, outcome, spacer, then the image");
+    assert_eq!(shown.rows[2], "");
+    assert!(
+        shown
+            .layout
+            .regions
+            .iter()
+            .any(|region| region.row == block.row)
+    );
+    let hidden = render_with(&cell, 60, 0.0, |store| {
+        store.session.meta.settings.show_images = false;
+        store.session.meta.terminal.images = true;
+    });
+    assert!(hidden.layout.blocks.is_empty());
+    let unsupported = render_with(&cell, 60, 0.0, |store| {
+        store.session.meta.settings.show_images = true;
+        store.session.meta.terminal.images = false;
+    });
+    assert!(unsupported.layout.blocks.is_empty());
+}
+
+#[test]
+fn host_durations_too_large_for_a_duration_do_not_panic() {
+    let tool = bash_tool(json!({ "durationMs": 1e300, "details": { "checkMs": 1e308 } }));
+    let rows = render(&cell_of(tool), 80).rows;
+    assert!(rows[0].starts_with(" ◉ Bash(cargo test)"), "{rows:?}");
+}
+
+#[test]
+fn cards_draw_into_a_buffer_at_every_width_with_wide_text() {
+    let tool = json!({
+        "toolCallId": "w1", "toolName": "bash", "status": "failed", "text": "", "durationMs": 2500.0,
+        "display": {
+            "title": "検索", "summary": "絵文字😀を探す --all", "meta": ["メタ"],
+            "outcome": { "text": "見つかりません 😀", "tone": "error" },
+            "blocks": [{ "type": "output", "text": "一行目\n二行目😀😀\nthird" }]
+        }
+    });
+    for width in [1u16, 7, 13, 24, 80] {
+        for cell in [cell_of(tool.clone()), open(cell_of(tool.clone()))] {
+            let layout = render(&cell, width).layout;
+            let buf = draw(&layout, width);
+            let first = buffer_row(&buf, 0);
+            assert!(width < 4 || first.starts_with(" ⊗"), "{width}: {first:?}");
+            // A wide character takes two cells: the second is left empty, never a half glyph.
+            for y in 0..buf.area.height {
+                for x in 0..buf.area.width {
+                    let symbol = buf[(x, y)].symbol();
+                    if str_width(symbol) == 2 {
+                        assert!(
+                            x + 1 < buf.area.width,
+                            "{width}: a wide glyph overflows row {y}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+    let buf = draw(&render(&cell_of(tool), 80).layout, 80);
+    assert_eq!(
+        buffer_row(&buf, 0),
+        " ⊗ 検索(絵文字😀を探す --all) · メタ · 2.5s"
+    );
+    assert_eq!(buffer_row(&buf, 1), "   ⎿  Error: 見つかりません 😀");
+    assert_eq!(buf[(3, 0)].symbol(), "検");
+    assert_eq!(buf[(5, 0)].symbol(), "索");
+}
+
+#[test]
+fn a_location_the_summary_names_is_a_click_target_over_the_header() {
+    let tool = json!({
+        "toolCallId": "l1", "toolName": "file", "status": "completed", "text": "",
+        "display": { "title": "File", "summary": "edit src/a.rs · 2 edits", "locations": [{ "path": "src/a.rs" }],
+            "outcome": { "text": "+4 -1" }, "blocks": [] }
+    });
+    let rendered = render(&cell_of(tool.clone()), 60);
+    let last = rendered
+        .layout
+        .regions
+        .last()
+        .unwrap_or_else(|| panic!("regions"));
+    assert_eq!((last.row, last.col, last.width), (0, 1 + 6 + 1 + 5, 8));
+    assert!(matches!(&last.target, Target::Path { path, .. } if path == "src/a.rs"));
+    let text = &rendered.rows[0];
+    let before: String = text.chars().take(usize::from(last.col)).collect();
+    assert_eq!(before, " ◉ File(edit ");
+    // Cut out of the drawn summary, the path is not a target.
+    let narrow = render(&cell_of(tool), 14);
+    assert!(
+        !narrow
+            .layout
+            .regions
+            .iter()
+            .any(|region| matches!(region.target, Target::Path { .. }))
+    );
+}
+
+#[test]
+fn shell_notices_stay_visible_under_a_collapsed_result() {
+    let output: String = (1..=9).map(|i| format!("line {i}\n")).collect();
+    let tool = json!({
+        "toolCallId": "n1", "toolName": "bash", "status": "failed", "text": "", "durationMs": 2000.0,
+        "display": { "title": "Bash", "summary": "make", "kind": "execute",
+            "outcome": { "text": "exit 2", "tone": "error" },
+            "blocks": [
+                { "type": "output", "text": output },
+                { "type": "text", "text": "Ran in the sandbox", "tone": "muted" } ] }
+    });
+    let rows = render(&cell_of(tool.clone()), 60).rows;
+    assert_eq!(rows[1], "   ⎿  Error: exit 2");
+    // The output keeps its tail preview: the whole body (9 lines) shows, as a short failure.
+    assert_eq!(rows[2], "      line 1");
+    assert_eq!(rows[10], "      line 9");
+    assert_eq!(
+        rows.last().map(String::as_str),
+        Some("     Ran in the sandbox")
+    );
+    let job = json!({
+        "toolCallId": "n2", "toolName": "bash", "status": "completed", "text": "",
+        "display": { "title": "Bash", "kind": "execute", "outcome": { "text": "job bash-1 started (pid 7)" },
+            "blocks": [
+                { "type": "text", "text": "note one", "tone": "muted" },
+                { "type": "path", "text": "log", "label": "log", "path": "/tmp/job.log" } ] }
+    });
+    let rows = render(&cell_of(job.clone()), 70).rows;
+    assert_eq!(
+        &rows[1..],
+        &[
+            "   ⎿  job bash-1 started (pid 7) (ctrl+o or click to expand)",
+            "     note one",
+        ]
+    );
+    let open_rows = render(&open(cell_of(job)), 60).rows;
+    assert_eq!(
+        &open_rows[2..],
+        &["      log: /tmp/job.log", "     note one"]
+    );
+}
+
+fn searched(preface: Value, status: &str) -> Value {
+    json!({
+        "toolCallId": "q1", "toolName": "localSearch", "status": status, "text": "", "durationMs": 1200.0,
+        "display": {
+            "title": "Search", "summary": "4 queries", "reason": "1 · Where is the loop",
+            "outcome": { "text": "12 matches" }, "blocks": [], "preface": preface
+        }
+    })
+}
+
+fn reasons() -> Value {
+    json!([{ "type": "list", "text": "\u{21b3} 1 · Where is the loop",
+        "items": [
+            { "text": "1 \u{b7} Where is the loop", "detail": "it decides retries" },
+            { "text": "2 \u{b7} Who calls it" },
+            { "text": "3 \u{b7} What tests pin it" },
+            { "text": "4 \u{b7} What docs mention it" },
+        ] }])
+}
+
+#[test]
+fn each_query_has_its_reason_line_and_the_rest_fold_into_a_count() {
+    let cell = cell_of(searched(reasons(), "completed"));
+    let rows = render(&cell, 80).rows;
+    assert_eq!(
+        &rows[1..6],
+        &[
+            "   \u{21b3} 1 \u{b7} Where is the loop \u{b7} it decides retries",
+            "   \u{21b3} 2 \u{b7} Who calls it",
+            "   \u{21b3} 3 \u{b7} What tests pin it",
+            "   \u{2026} +1 more query (ctrl+o or click to expand)",
+            "   \u{23bf}  12 matches",
+        ],
+        "{rows:?}"
+    );
+    // The list is the reason row, not a block: expanded it lists all four wrapped, once.
+    let open = render(&open(cell), 80).rows;
+    assert_eq!(
+        open.iter()
+            .filter(|row| row.contains("Where is the loop"))
+            .count(),
+        1,
+        "{open:?}"
+    );
+    assert!(
+        open.contains(&"   \u{21b3} 4 \u{b7} What docs mention it".to_string()),
+        "{open:?}"
+    );
+    assert!(
+        !open.iter().any(|row| row.contains("more quer")),
+        "{open:?}"
+    );
+}
+
+#[test]
+fn a_running_call_toggles_when_its_reason_list_is_cut_and_not_when_it_fits() {
+    // Running with no output yet: only the reason rows can hold more (`hasHiddenContent` draws them at 80).
+    let running = |detail: &str| {
+        let mut tool = searched(
+            json!([{ "type": "list", "text": "\u{21b3} 1 \u{b7} Where is the loop",
+                "items": [
+                    { "text": "1 \u{b7} Where is the loop", "detail": detail },
+                    { "text": "2 \u{b7} Who calls it" },
+                ] }]),
+            "running",
+        );
+        tool["display"]["outcome"] = Value::Null;
+        cell_of(tool)
+    };
+    let toggles = |cell: &Cell| {
+        render(cell, 120)
+            .layout
+            .regions
+            .iter()
+            .any(|region| matches!(region.target, Target::ToggleCell(_)))
+    };
+    assert!(!toggles(&running("short")));
+    assert!(toggles(&running(&"why ".repeat(30))));
+}
+
+#[test]
+fn an_agents_whole_goal_leads_only_the_expanded_reason_rows() {
+    let preface = json!([{ "type": "list", "text": "\u{21b3} the whole goal",
+        "items": [
+            { "text": "Audit every public entry point of the retry loop", "tone": "muted" },
+            { "text": "Needs a second pair of eyes" },
+        ] }]);
+    let cell = cell_of(searched(preface, "completed"));
+    let closed = render(&cell, 80).rows;
+    assert!(
+        !closed.iter().any(|row| row.contains("Audit every")),
+        "{closed:?}"
+    );
+    assert!(
+        closed.iter().any(|row| row.contains("Needs a second pair")),
+        "{closed:?}"
+    );
+    let open = render(&open(cell), 80).rows;
+    assert_eq!(
+        open[1], "   \u{21b3} Audit every public entry point of the retry loop",
+        "{open:?}"
+    );
+}
+
+#[test]
+fn a_finished_tool_whose_display_has_nothing_to_show_draws_nothing() {
+    let empty = |status: &str| {
+        json!({ "toolCallId": "e1", "toolName": "silent", "status": status, "text": "",
+            "display": { "title": "", "blocks": [] } })
+    };
+    assert!(render(&cell_of(empty("completed")), 80).rows.is_empty());
+    assert!(render(&cell_of(empty("failed")), 80).rows.is_empty());
+    // Still running it keeps its row, and a display with any content keeps it too.
+    assert!(!render(&cell_of(empty("running")), 80).rows.is_empty());
+    let titled = json!({ "toolCallId": "e2", "toolName": "silent", "status": "completed", "text": "",
+        "display": { "title": "Silent", "blocks": [] } });
+    assert!(!render(&cell_of(titled), 80).rows.is_empty());
+    // An untitled display that still says something (an error outcome, a reason) keeps its row, so a failure is
+    // never hidden.
+    let failed = json!({ "toolCallId": "e3", "toolName": "silent", "status": "failed", "text": "",
+        "display": { "title": "", "outcome": { "text": "Error: boom", "tone": "error" }, "blocks": [] } });
+    let rows = render(&cell_of(failed), 80).rows;
+    assert!(
+        rows.iter().any(|row| row.contains("Error: boom")),
+        "{rows:?}"
+    );
+    let reasoned = json!({ "toolCallId": "e4", "toolName": "silent", "status": "completed", "text": "",
+        "display": { "title": "", "reason": "Check the config first", "blocks": [] } });
+    let rows = render(&cell_of(reasoned), 80).rows;
+    assert!(
+        rows.iter()
+            .any(|row| row.contains("Check the config first")),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn a_display_that_failed_on_the_host_reads_as_a_failed_card_with_the_plain_output() {
+    // `buildToolDisplay` after a throwing `display()`: the generic display under an error outcome; the call itself
+    // succeeded, so its light stays done (`rendererFailureRow` keeps the call's header).
+    let tool = json!({ "toolCallId": "f1", "toolName": "web", "status": "completed", "text": "page",
+        "display": { "title": "web",
+            "outcome": { "text": "web display failed: Error: old shape \u{b7} showing plain output", "tone": "error" },
+            "blocks": [{ "type": "text", "text": "page" }] } });
+    let rendered = render(&cell_of(tool), 80);
+    let rows = &rendered.rows;
+    assert_eq!(rows[0], " \u{25c9} web");
+    assert_eq!(
+        rows[1],
+        "   \u{23bf}  web display failed: Error: old shape \u{b7} showing plain output"
+    );
+    // The failure line is in the error colour, and the plain output shows under it even collapsed.
+    let theme = Theme::octocode_dark(ColorMode::TrueColor);
+    let failure = rendered.layout.lines[1]
+        .spans
+        .iter()
+        .find(|span| span.content.contains("display failed"))
+        .and_then(|span| span.style.fg);
+    assert_eq!(failure, theme.style(Token::Error).fg);
+    assert!(rows[2..].iter().any(|row| row.trim() == "page"), "{rows:?}");
+}
+
+#[test]
+fn a_real_subagent_display_reads_agent_goal_model_then_done_with_its_report() {
+    // Built by the host (`agentTaskDisplay`, `tool-display-cards.test.ts`) from a finished run with denials, a
+    // compaction, a notice and a session line.
+    let display: Value = serde_json::from_str(include_str!(
+        "../../../../fixtures/cards/subagent-done.json"
+    ))
+    .unwrap_or_else(|error| panic!("fixture: {error}"));
+    let tool = json!({ "toolCallId": "a1", "toolName": "agent", "status": "completed", "text": "",
+        "durationMs": 38000.0, "display": display });
+    let cell = cell_of(tool);
+    let closed = render(&cell, 100).rows;
+    assert_eq!(
+        closed[0],
+        " \u{25c9} Agent(Audit the retry loop \u{b7} claude-sonnet) \u{b7} 38s"
+    );
+    assert!(
+        closed[1]
+            .starts_with("   \u{23bf}  Done \u{b7} jolly-reef \u{b7} 4 tool calls \u{b7} 2 denied"),
+        "{closed:?}"
+    );
+    let open = render(&open(cell), 100).rows;
+    let all = open.join("\n");
+    // The prompt leads the expanded view, then the report and the usage line.
+    let at = |needle: &str| {
+        all.find(needle)
+            .unwrap_or_else(|| panic!("{needle:?} in {all}"))
+    };
+    assert!(at("Read the loop and list its retry rules.") < at("The loop retries 3 times."));
+    assert!(at("The loop retries 3 times.") < at("1 compaction"));
+    assert!(all.contains("\u{2193}2k"), "{all}");
+}
+
+#[test]
+fn a_call_that_just_finished_settles_its_light_once_and_a_still_light_holds_under_reduced_motion() {
+    let theme = Theme::octocode_dark(ColorMode::TrueColor);
+    let done = cell_of(json!({
+        "toolCallId": "d1", "toolName": "bash", "status": "completed", "text": "",
+        "startedAt": 10_000.0, "durationMs": 500.0,
+        "display": { "title": "Bash", "blocks": [] }
+    }));
+    let mut store = Store::default();
+    store.app.focused = true;
+    let tool = tool_of(&done);
+    let at = |store: &Store, wall: f64| {
+        let ctx = Ctx::new(store, &theme, Instant::now(), wall);
+        (
+            light_span(tool, &state(tool), &ctx).style,
+            animation(tool, &ctx),
+        )
+    };
+    let (fresh, moving) = at(&store, 10_510.0);
+    let (settled, still) = at(&store, 11_500.0);
+    assert_ne!(fresh, settled, "the light starts bright");
+    assert_eq!(settled, theme.style(Token::Success));
+    assert!(moving.is_some(), "the settle schedules frames");
+    assert!(still.is_none(), "a settled card stops animating");
+    // Reduced motion: no ramp, no frames, even right after the call.
+    store.session.meta.settings.reduced_motion = true;
+    let (held, frozen) = at(&store, 10_510.0);
+    assert_eq!(held, theme.style(Token::Success));
+    assert!(frozen.is_none());
+    // A card loaded long after the call never flashes.
+    store.session.meta.settings.reduced_motion = false;
+    assert_eq!(at(&store, 99_999_999.0).0, theme.style(Token::Success));
+    // A finished call whose display still names a running state is not on the clock: no frames while idle.
+    let stale = cell_of(json!({
+        "toolCallId": "d2", "toolName": "agent", "status": "completed", "text": "",
+        "startedAt": 10_000.0, "durationMs": 500.0,
+        "display": { "title": "Agent", "state": "running", "blocks": [] }
+    }));
+    let ctx = Ctx::new(&store, &theme, Instant::now(), 10_510.0);
+    assert!(animation(tool_of(&stale), &ctx).is_none());
+}
+
+#[test]
+fn huge_tool_output_stays_within_frame_budget_and_shows_truncation_notice() {
+    let mut huge = String::with_capacity(1_100_000);
+    for n in 0..20_000 {
+        huge.push_str(&format!(
+            "line {n:05}: output payload padding text for frame budget check\n"
+        ));
+    }
+    assert!(huge.len() >= 1_000_000);
+
+    let shell_cell = open(cell_of(bash_tool(json!({
+        "display": {
+            "title": "Bash",
+            "summary": "cat big.log",
+            "outcome": { "text": "20000 lines" },
+            "blocks": [{ "type": "output", "command": "cat big.log", "exitCode": 0, "text": huge }]
+        }
+    }))));
+    let start = Instant::now();
+    let rendered = render(&shell_cell, 100);
+    let elapsed = start.elapsed();
+    assert!(
+        rendered
+            .rows
+            .iter()
+            .any(|row| row.contains("omitted for frame budget")),
+        "expected truncation notice in huge expanded shell output, got {} rows in {elapsed:?}",
+        rendered.rows.len()
+    );
+    assert!(
+        rendered.rows.len() <= 2_050,
+        "rendered rows unbounded: {} rows in {elapsed:?}",
+        rendered.rows.len()
+    );
+    let budget = if cfg!(debug_assertions) {
+        Duration::from_millis(500)
+    } else {
+        Duration::from_millis(25)
+    };
+    assert!(
+        elapsed < budget,
+        "1 MB shell tool layout took {elapsed:?} (budget {budget:?})"
+    );
+
+    let generic_cell = open(cell_of(json!({
+        "toolCallId": "t-generic-huge",
+        "toolName": "read",
+        "status": "completed",
+        "text": huge
+    })));
+    let start = Instant::now();
+    let rendered = render(&generic_cell, 100);
+    let elapsed = start.elapsed();
+    assert!(
+        rendered
+            .rows
+            .iter()
+            .any(|row| row.contains("omitted for frame budget")),
+        "expected truncation notice in huge generic tool output"
+    );
+    assert!(
+        rendered.rows.len() <= 2_050,
+        "generic rendered rows unbounded: {}",
+        rendered.rows.len()
+    );
+    assert!(
+        elapsed < budget,
+        "1 MB generic tool layout took {elapsed:?} (budget {budget:?})"
+    );
+}
+
+#[test]
+fn render_tool_with_table_places_rich_block_and_renders_cells_while_collapsed() {
+    let cell = cell_of(json!({
+        "toolCallId": "t-render-table",
+        "toolName": "render",
+        "status": "completed",
+        "text": "",
+        "display": {
+            "title": "Render",
+            "summary": "table",
+            "outcome": { "text": "Shown." },
+            "blocks": [
+                {
+                    "type": "table",
+                    "text": "Name | Count\nalpha | 42",
+                    "header": ["Name", "Count"],
+                    "rows": [["alpha", "42"]]
+                }
+            ]
+        }
+    }));
+    let store = Store::new();
+    let theme = crate::theme::Theme::default();
+    let ctx = Ctx::new(&store, &theme, Instant::now(), 0.0);
+    let tool = cell.tool().expect("tool");
+    let cell_layout = layout(&cell, tool, &ctx, 60);
+    assert_eq!(cell_layout.blocks.len(), 1, "expected 1 RichBlock");
+    let placed = &cell_layout.blocks[0];
+    assert!(matches!(&*placed.block, RichBlock::Table(_)));
+    let mut buf =
+        ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 60, placed.height));
+    let mut view = crate::ui::ViewState::new();
+    placed.block.render(
+        &ctx,
+        ratatui::layout::Rect::new(0, 0, 60, placed.height),
+        &mut buf,
+        &mut view,
+    );
+    let rendered: String = (0..placed.height)
+        .map(|y| (0..60u16).map(|x| buf[(x, y)].symbol()).collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        rendered.contains("Name") && rendered.contains("Count"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("alpha") && rendered.contains("42"),
+        "{rendered}"
+    );
+}
+
+#[test]
+fn render_tool_with_markdown_body_shows_content_while_collapsed() {
+    let cell = cell_of(json!({
+        "toolCallId": "t-render-md",
+        "toolName": "render",
+        "status": "completed",
+        "text": "",
+        "display": {
+            "title": "Render",
+            "summary": "status",
+            "outcome": { "text": "Shown." },
+            "blocks": [
+                {
+                    "type": "markdown",
+                    "text": "**Build status**: all checks green"
+                }
+            ]
+        }
+    }));
+    let rendered = render(&cell, 80);
+    assert!(
+        rendered
+            .rows
+            .iter()
+            .any(|row| row.contains("Build status") && row.contains("all checks green")),
+        "{:?}",
+        rendered.rows
+    );
+}

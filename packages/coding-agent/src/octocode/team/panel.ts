@@ -27,14 +27,10 @@ export { trafficRow, widgetLines };
 /** The panel widget's key. The widget is static text only: its rows are pure in (members, width, now), so repainting never moves the transcript. */
 const WIDGET_KEY = "octocode-agents";
 
-/**
- * Keeps the below-editor widget in step with the team while there is something to show. The footer segment names this
- * session once it joined the team (peers and messages address it by that name), or says when the team is off; the
- * widget already counts the agents. It reads nothing itself: the team session's ticker refreshes a cached view and calls back once a second.
- * The same widget lists the other running work (bash jobs, timers, background subagents the team does not list) from the
- * session's `RunningWork`, and the footer's `running` segment counts it all by type. Those rows repaint when their owner
- * publishes a change. While a row runs the panel repaints once a second and its clocks count seconds; with only timers left they repaint once a minute (whole minutes), and nothing repaints when no work has a clock.
- */
+/** Modes whose host renders the below-editor `octocode-agents` widget. */
+const drawsWidget = (ctx: FeatureContext): boolean => ctx.mode === "tui" || ctx.mode === "terminal-client";
+
+/** Syncs the below-editor `octocode-agents` widget, running-work rows, and footer status with the team ticker. */
 export class AgentsView {
 	private unwatch: (() => void) | undefined;
 	private members: Member[] = [];
@@ -128,10 +124,10 @@ export class AgentsView {
 			if (this.painting) return;
 			this.showRunning(ctx);
 			// A change of work mounts or repaints the widget now; the team's ticker is not what moves it.
-			if (ctx.mode === "tui") this.paint(ctx, true);
+			if (drawsWidget(ctx)) this.paint(ctx, true);
 		});
-		// A terminal widget: RPC clients ignore component factories, so there the ticker only keeps the live agents and the footer count.
-		if (ctx.mode !== "tui") {
+		// A terminal widget: RPC/json/print clients ignore component factories, so there the ticker only keeps the live agents and the footer count.
+		if (!drawsWidget(ctx)) {
 			this.unwatch = this.team.watch(() => this.track(ctx));
 			return;
 		}
@@ -299,8 +295,7 @@ export class AgentsView {
 					render: (width: number) => {
 						const now = Date.now();
 						const rows = tui.terminal?.rows;
-						// Rows change with the second (elapsed clocks), with the green ramp step when concrete colors animate, and
-						// with the revision: a frame between ticks while the assistant streams reuses the same rows.
+						// Rows change with the second, or spinner tick when concrete colors animate, and with the revision.
 						const animatesLight =
 							this.motion.precise &&
 							!animationClock.isReducedMotion() &&
@@ -308,8 +303,13 @@ export class AgentsView {
 						const tick = animatesLight ? Math.floor(now / MOTION.spinnerMs) : Math.floor(now / 1000);
 						const key = `${this.revision}|${tick}|${width}|${rows}|${this.motion.precise}`;
 						if (this.drawn?.key === key && this.drawn.theme === theme) return this.drawn.lines;
+						const members = this.hold.apply(this.members, now);
+						const singleChild =
+							members.filter((m) => m.id !== this.team.id && Boolean(m.parentId)).length +
+								this.finished.finished.filter((entry) => now - entry.at <= FINISHED_MS).length <=
+							1;
 						const drawn = widgetRows(
-							this.hold.apply(this.members, now),
+							members,
 							this.team.id,
 							now,
 							theme,
@@ -319,7 +319,7 @@ export class AgentsView {
 							this.finished.finished,
 							this.workItems(),
 							this.motion.precise,
-							this.expanded,
+							ctx.mode === "terminal-client" && singleChild ? "all" : this.expanded,
 						);
 						this.owners = drawn.owners;
 						this.drawn = { key, theme, lines: drawn.lines };

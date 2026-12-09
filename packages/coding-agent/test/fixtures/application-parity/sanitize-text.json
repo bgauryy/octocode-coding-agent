@@ -1,0 +1,62 @@
+[
+ {
+  "text": "plain",
+  "shown": "plain"
+ },
+ {
+  "text": "a\u001b]0;title\u0007b",
+  "shown": "ab"
+ },
+ {
+  "text": "\u001b[31mred\u001b[0m x",
+  "shown": "red x"
+ },
+ {
+  "text": "a\r\nb\rc d",
+  "shown": "a\nb\nc\nd"
+ },
+ {
+  "text": "a​b‮c",
+  "shown": "abc"
+ },
+ {
+  "text": "👩‍💻 ok ‍ x",
+  "shown": "👩‍💻 ok  x"
+ },
+ {
+  "text": "1️ ok a️",
+  "shown": "1️ ok a"
+ },
+ {
+  "text": "\u0001z",
+  "shown": ""
+ },
+ {
+  "text": "\u001bP data\u001b\\ after",
+  "shown": " after"
+ },
+ {
+  "text": "xx\nnext",
+  "shown": "\nnext"
+ },
+ {
+  "text": "tags 󠁁󠁂 gone",
+  "shown": "tags  gone"
+ },
+ {
+  "text": "­soft⁠join",
+  "shown": "softjoin"
+ },
+ {
+  "text": "👍🏽️ thumbs",
+  "shown": "👍🏽️ thumbs"
+ },
+ {
+  "text": "\u001b[?25l hide cursor",
+  "shown": " hide cursor"
+ },
+ {
+  "text": "tab\there\u000bvt",
+  "shown": "tab\therevt"
+ }
+]

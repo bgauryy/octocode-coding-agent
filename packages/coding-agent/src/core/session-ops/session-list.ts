@@ -1,4 +1,4 @@
-/** Listing sessions by scope, once: the Node picker, the session selector and the Rust UI's picker all list this way. */
+/** Listing sessions by scope, once: the session selector and the Rust UI's picker all list this way. */
 
 import { type SessionInfo, type SessionListProgress, SessionManager } from "../session-manager.ts";
 

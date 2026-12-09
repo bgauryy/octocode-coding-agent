@@ -5,7 +5,10 @@ import { measureContract } from "../src/contract.mjs";
 
 const helperUrl = process.env.HARNESS_AUDIT_SURFACE_HELPER
 	? pathToFileURL(process.env.HARNESS_AUDIT_SURFACE_HELPER)
-	: new URL("../../../../node_modules/octocode-mcp/skills/octocode-agentic/scripts/mcp-surface.mjs", import.meta.url);
+	: new URL(
+			"../../../../node_modules/@octocodeai/octocode-mcp/skills/octocode-agentic/scripts/mcp-surface.mjs",
+			import.meta.url,
+		);
 const { sizeCapture } = await import(helperUrl.href).catch(() => {
 	throw new Error("Contract tests require the installed octocode-agentic helper or HARNESS_AUDIT_SURFACE_HELPER.");
 });

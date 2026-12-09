@@ -4,9 +4,8 @@ import { harnessSource } from "../events/source.ts";
 import type { Backlog } from "./context.ts";
 import type { Item } from "./item.ts";
 import { qaItemContext } from "./qa-context.ts";
-import { linkedPullRequest, qaNote, type QaReviewer } from "./qa-gate.ts";
+import { applyReview, linkedPullRequest, type QaReviewer } from "./qa-gate.ts";
 import { qaVerification } from "./receipts.ts";
-import { runBacklog } from "./tool-run.ts";
 import { oneWrite } from "./tool-support.ts";
 
 /** The topic a review owed because no reviewer could start is recorded under. */
@@ -34,9 +33,8 @@ export function recordUnavailable(backlog: Backlog, item: Item, cause: string, s
 
 /**
  * Called when a reviewer has just started and answered: reviews the items whose review is owed, oldest first and one at a
- * time (at most `OWED_PER_START`). A Ready verdict records the review on the item and clears the debt; any other verdict
- * sends the item back like an ordinary QA failure when this session completed it, and to todo, unassigned, when another
- * session did. Stops at the first review that cannot run. Returns the lines to show the caller, empty when
+ * time (at most `OWED_PER_START`). Any verdict records the review on the item and clears the debt; one that is not Ready leaves
+ * its findings open in the note and never moves the item. Stops at the first review that cannot run. Returns the lines to show the caller, empty when
  * nothing was owed.
  */
 export async function reviewOwed(
@@ -76,37 +74,21 @@ export async function reviewOwed(
 			lines.push(`${owed.length - lines.length} owed review(s), from ${item.ref}, still wait: ${why}`);
 			return lines;
 		}
-		const note = `Owed review, now run. ${qaNote(outcome)}`;
+		const note = `Owed review, now run. ${applyReview(outcome)}`;
 		const word = outcome.verdict.verdict;
+		// Any verdict settles the debt on the reviewed version; one that is not Ready leaves its findings open in the note.
 		const applied = await oneWrite(() =>
-			backlog.store.transactionWhenReady(() => {
-				if (word === "Ready") return backlog.store.settleOwedReview(item.ref, item.version, note, backlog.actor);
-				const current = backlog.store.get(item.ref);
-				if (current?.version !== item.version || current.completions.at(-1)?.id !== completion.id) return false;
-				runBacklog(
-					backlog,
-					{
-						op: "update",
-						id: item.ref,
-						version: item.version,
-						state: completion.actor === backlog.actor.id ? "ongoing" : "todo",
-						note,
-					},
-					{ subagent: false, word: "done" },
-				);
-				return true;
-			}, signal),
+			backlog.store.transactionWhenReady(
+				() => backlog.store.settleOwedReview(item.ref, item.version, note, backlog.actor),
+				signal,
+			),
 		);
 		if (!applied) {
 			lines.push(`${item.ref}: changed during owed QA; the verdict was not applied. Review the current item.`);
 		} else if (word === "Ready") {
 			lines.push(`${item.ref}: owed QA review ran, Ready`);
-		} else if (completion.actor === backlog.actor.id) {
-			lines.push(`${item.ref}: owed QA review ran, ${word}: the item was reopened (see its note)`);
 		} else {
-			lines.push(
-				`${item.ref}: owed QA review ran, ${word}: another session completed it, so it went back to todo, unassigned (see its note)`,
-			);
+			lines.push(`${item.ref}: owed QA review ran, ${word}: the findings are open in its note`);
 		}
 	}
 	if (owed.length > OWED_PER_START)

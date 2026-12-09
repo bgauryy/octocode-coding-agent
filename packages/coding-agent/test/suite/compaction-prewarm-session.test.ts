@@ -160,7 +160,7 @@ it("passes the last successful forced system prefix into the real near-threshold
 		await pending;
 		expect(forced).toBe("Use this exact transient prompt.");
 		const summary = requests.find((request) =>
-			JSON.stringify(request.messages.at(-1)).includes("Stop here and write a context checkpoint"),
+			JSON.stringify(request.messages.at(-1)).includes("Stop and write a context checkpoint"),
 		);
 		expect(summary).toBeDefined();
 		expect(JSON.stringify(summary!.messages.slice(0, live.messages.length))).toBe(JSON.stringify(live.messages));

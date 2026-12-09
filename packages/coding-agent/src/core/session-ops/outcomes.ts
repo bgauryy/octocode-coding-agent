@@ -1,6 +1,5 @@
 /**
- * The texts the Node UI and the Rust UI's host say for the same slash and submit outcomes, written once: both import
- * them, so the two screens never word one outcome two ways.
+ * The texts the host says for slash and submit outcomes, written once so every surface words one outcome the same way.
  */
 
 import { errorMessage } from "@octocodeai/octocode-contracts/guards";

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionManager } from "../../src/core/session-manager.ts";
-import { offerForkOfTornSession } from "../../src/modes/interactive/interactive-mode/session-navigation.ts";
+import { offerForkOfTornSession } from "../../src/modes/rust-tui/host/session-navigation.ts";
 
 describe("the notice for a session opened with a torn tail", () => {
 	let dir: string;

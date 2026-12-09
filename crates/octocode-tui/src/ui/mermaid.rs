@@ -1,5 +1,5 @@
 //! Mermaid diagrams as Unicode box-drawing art: flowchart (`graph`/`flowchart`, with `subgraph`), `stateDiagram`,
-//! `sequenceDiagram`, `classDiagram` and `erDiagram`. Ported from the Node UI's renderer so both draw the same rows.
+//! `sequenceDiagram`, `classDiagram` and `erDiagram`. Ported from the `grok-mermaid` renderer so both draw the same rows.
 //!
 //! `render` lays a diagram out at the size it needs and reports `Art::width`; the caller decides what to do when that
 //! exceeds the space (the transcript draws the source as a code fence). `None` means there is nothing to draw: blank

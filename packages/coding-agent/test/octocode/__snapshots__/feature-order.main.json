@@ -136,13 +136,13 @@
 			"Delivery.install@octocode/ui/delivery.ts",
 			"registerTeamEvents@octocode/team/tools/events.ts",
 			"registerUi@octocode/ui/chrome.ts",
+			"registerActivity@octocode/ui/activity.ts",
 			"registerRepeatedProseGuard@octocode/repeated-prose.ts"
 		],
 		"message_update": [
 			"registerTeamEvents@octocode/team/tools/events.ts",
 			"registerActivity@octocode/ui/activity.ts",
-			"registerRepeatedProseGuard@octocode/repeated-prose.ts",
-			"OctocodeApi.observe@octocode/api/bridge.ts"
+			"registerRepeatedProseGuard@octocode/repeated-prose.ts"
 		],
 		"model_select": [
 			"withNativePermissionOwners@octocode/permission/native-tools.ts",
@@ -265,6 +265,7 @@
 			"registerSessionEndHook@octocode/hooks/register/events.ts",
 			"registerChangeNotices@octocode/team/change-notice/register.ts",
 			"registerCompaction@octocode/compaction/register.ts",
+			"registerArchiveTool@octocode/native/tools/archive/tool.ts",
 			"registerNotify@octocode/ui/notify.ts",
 			"registerMonitor@octocode/monitor/register.ts",
 			"registerUsageRecording@octocode/usage/record.ts",

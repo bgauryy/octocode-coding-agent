@@ -1,7 +1,7 @@
 import { setKeybindings, setKittyProtocolActive, type TUI } from "@octocodeai/octocode-tui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { KeybindingsManager } from "../../src/core/keybindings.ts";
-import { DialogSelectorComponent } from "../../src/modes/interactive/components/dialog-selector.ts";
+import { DialogSelectorComponent } from "../../src/modes/rust-tui/host/components/dialog-selector.ts";
 import { initTheme } from "../../src/theme/theme.ts";
 
 beforeEach(() => {

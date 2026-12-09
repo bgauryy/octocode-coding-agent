@@ -114,6 +114,7 @@ function startRequest(runId: string, spec: RuntimeRunSpec, { cwd, lane, extras }
 			...(spec.mode === "continue" ? { continueFromContext: true } : {}),
 			toolExecution: spec.toolExecution,
 			earlyStart: spec.earlyStart,
+			...(spec.deltaLane ? { deltaLane: spec.deltaLane } : {}),
 		},
 	};
 }

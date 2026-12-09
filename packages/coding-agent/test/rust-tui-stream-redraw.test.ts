@@ -1,5 +1,4 @@
 import type { ApplicationFrame, ApplicationMessage } from "@octocodeai/octocode-contracts";
-import { Text } from "@octocodeai/octocode-tui";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { ClientStream } from "../src/modes/rust-tui/stream.ts";
 import { initTheme } from "../src/theme/theme.ts";

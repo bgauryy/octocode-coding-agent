@@ -13,7 +13,7 @@ import {
 	type QaReviewer,
 	type QaVerdictWord,
 } from "../../src/octocode/backlog/qa-gate.ts";
-import { QA_ROUND_CAP, isUnderReview } from "../../src/octocode/backlog/review-marker.ts";
+import { isUnderReview } from "../../src/octocode/backlog/review-marker.ts";
 import { BacklogStore } from "../../src/octocode/backlog/store.ts";
 import { Subcommands } from "../../src/octocode/shared/commands.ts";
 import { backlogToolName } from "./backlog-fixture.ts";
@@ -77,10 +77,16 @@ function setup(options: { qa?: QaMode; reviewer?: QaReviewer | undefined } = {})
 		});
 		await call({ op: "claim", id: "B1" });
 	};
+	/** A person reopens the finished item and the holder claims it again. */
+	const reopen = async (note: string) => {
+		store().update("B1", { state: "todo", note }, { id: "user", kind: "human" });
+		await call({ op: "claim", id: "B1" });
+	};
 	return {
 		call,
 		store,
 		open,
+		reopen,
 		requests,
 		answer: (next: QaReview) => (reply = next),
 		queue: (...next: QaReview[]) => queue.push(...next),
@@ -129,40 +135,37 @@ describe("done on an important item", () => {
 		expect(text).toMatch(/QA Ready/);
 	});
 
-	it("returns to ongoing on Changes required: findings noted, nothing completed, the holder told", async () => {
+	it("completes on Changes required: the findings are recorded with the completion and shown in the reply as open", async () => {
 		const t = setup();
 		await t.open();
 		t.answer(verdict("Changes required", ["src/a.ts:4 drops the error"]));
-		await expect(t.call({ op: "done", id: "B1", completion: DONE })).rejects.toThrow(
-			/B1 was not completed: QA found changes required.*src\/a\.ts:4 drops the error/s,
-		);
+		const text = await t.call({ op: "done", id: "B1", completion: DONE });
 		const item = t.store().get("B1")!;
-		expect(item.state).toBe("ongoing");
-		expect(item.assignee).toBeDefined();
-		expect(item.completions).toHaveLength(0);
-		expect(notes(t.store())).toMatch(/QA Changes required.*src\/a\.ts:4 drops the error/s);
+		expect(item.state).toBe("done");
+		expect(item.completions).toHaveLength(1);
+		expect(notes(t.store())).toMatch(/QA Changes required.*src\/a\.ts:4 drops the error.*findings open/s);
+		expect(text).toMatch(/QA Changes required.*src\/a\.ts:4 drops the error.*findings open/s);
+		expect(text).not.toMatch(/was not completed/);
 	});
 
-	it("stays ongoing on Verification incomplete: claim kept, findings noted, same fix-then-done text", async () => {
+	it("completes on Verification incomplete with its findings recorded as open", async () => {
 		const t = setup();
 		await t.open();
 		t.answer(verdict("Verification incomplete", ["no test exercises the failure path"]));
-		await expect(t.call({ op: "done", id: "B1", completion: DONE })).rejects.toThrow(
-			/B1 was not completed: QA could not verify it.*no test exercises the failure path.*stays ongoing: fix these, then mark it done again/s,
-		);
-		const item = t.store().get("B1")!;
-		expect(item.state).toBe("ongoing");
-		expect(item.assignee).toBeDefined();
+		const text = await t.call({ op: "done", id: "B1", completion: DONE });
+		expect(t.store().get("B1")?.state).toBe("done");
 		expect(notes(t.store())).toMatch(/QA Verification incomplete.*no test exercises the failure path/s);
+		expect(text).toMatch(/QA Verification incomplete.*no test exercises the failure path.*findings open/s);
 	});
 
-	it("passes again after a fix: the second done is reviewed anew", async () => {
+	it("reviews a reopened item anew: its second done is reviewed and may pass", async () => {
 		const t = setup();
 		await t.open();
 		t.answer(verdict("Changes required", ["bug"]));
-		await expect(t.call({ op: "done", id: "B1", completion: DONE })).rejects.toThrow();
-		t.answer(verdict("Ready"));
 		await t.call({ op: "done", id: "B1", completion: DONE });
+		await t.reopen("fixing the finding");
+		t.answer(verdict("Ready"));
+		await t.call({ op: "done", id: "B1", completion: { ...DONE, summary: "fixed it" } });
 		expect(t.requests).toHaveLength(2);
 		expect(t.store().get("B1")?.state).toBe("done");
 	});
@@ -246,14 +249,16 @@ describe("done on an important item", () => {
 			expect(noteText(t)).toMatch(/Owed review, now run\. QA Ready/);
 		});
 
-		it("reopens the item when the rerun finds changes required, like an ordinary QA failure", async () => {
+		it("keeps the item done when the rerun finds changes required: the debt is settled and the findings stay open in the note", async () => {
 			const t = setup({ qa: "all" });
 			await owe(t);
 			t.queue(verdict("Ready"), verdict("Changes required", ["src/a.ts:1 wrong"]));
 			const text = await t.call({ op: "done", id: "B2", completion: DONE });
-			expect(t.store().get("B1")?.state).toBe("ongoing");
-			expect(noteText(t)).toMatch(/Owed review, now run\. QA Changes required[^]*src\/a\.ts:1 wrong/);
-			expect(text).toMatch(/B1: owed QA review ran, Changes required: the item was reopened/);
+			const one = t.store().get("B1")!;
+			expect(one.state).toBe("done");
+			expect(one.completions.at(-1)?.qa).toBeUndefined();
+			expect(noteText(t)).toMatch(/Owed review, now run\. QA Changes required[^]*src\/a\.ts:1 wrong[^]*findings open/);
+			expect(text).toMatch(/B1: owed QA review ran, Changes required: the findings are open in its note/);
 			expect(t.store().get("B2")?.state).toBe("done");
 		});
 	});
@@ -262,11 +267,14 @@ describe("done on an important item", () => {
 		const t = setup();
 		await t.open({ priority: "p2" });
 		t.answer(verdict("Changes required", ["goal not met"]));
-		await expect(
-			t.call({ op: "done", id: "B1", completion: { ...DONE, summary: "goal not met: ps still spawns twice" } }),
-		).rejects.toThrow(/not completed/);
+		const text = await t.call({
+			op: "done",
+			id: "B1",
+			completion: { ...DONE, summary: "goal not met: ps still spawns twice" },
+		});
 		expect(t.requests).toHaveLength(1);
-		expect(t.store().get("B1")?.state).toBe("ongoing");
+		expect(text).toMatch(/QA Changes required.*goal not met/s);
+		expect(t.store().get("B1")?.state).toBe("done");
 	});
 
 	it("completes as before when the session has no reviewer at all (a child session)", async () => {
@@ -324,7 +332,7 @@ describe("the backlog.qa setting", () => {
 	});
 });
 
-describe("the review marker and QA rounds", () => {
+describe("the review marker", () => {
 	it("marks the item under review while the reviewer runs, then clears it and keeps the verdict", async () => {
 		const seen: unknown[] = [];
 		const t: ReturnType<typeof setup> = setup({
@@ -340,28 +348,17 @@ describe("the review marker and QA rounds", () => {
 		expect(t.store().get("B1")!.review).toEqual({ round: 1, verdict: "Ready" });
 	});
 
-	it("gives the next review the earlier findings to recheck", async () => {
-		const t = setup();
-		await t.open();
-		t.queue(verdict("Changes required", ["src/a.ts:4 drops the error"]), verdict("Ready"));
-		await expect(t.call({ op: "done", id: "B1", completion: DONE })).rejects.toThrow(
-			new RegExp(`round 1 of ${QA_ROUND_CAP}`),
-		);
-		await t.call({ op: "done", id: "B1", completion: DONE });
-		expect(t.requests[0].previous).toBeUndefined();
-		expect(t.requests[1].previous).toEqual(["src/a.ts:4 drops the error"]);
-	});
-
-	it(`after ${QA_ROUND_CAP} send-backs in one claim, done completes without a review and keeps the findings open`, async () => {
+	it("never withholds a review: every done of a reopened item is reviewed and completes whatever the verdict", async () => {
 		const t = setup();
 		await t.open();
 		t.answer(verdict("Changes required", ["still wrong"]));
-		for (let round = 1; round <= QA_ROUND_CAP; round++)
-			await expect(t.call({ op: "done", id: "B1", completion: DONE })).rejects.toThrow(/not completed/);
-		const reply = await t.call({ op: "done", id: "B1", completion: DONE });
-		expect(reply).toMatch(/past the review cap[^]*still wrong/);
-		expect(t.requests).toHaveLength(QA_ROUND_CAP);
-		expect(t.store().get("B1")!.state).toBe("done");
+		for (let round = 1; round <= 4; round++) {
+			const reply = await t.call({ op: "done", id: "B1", completion: { ...DONE, summary: `try ${round}` } });
+			expect(reply).toMatch(/QA Changes required[^]*still wrong/);
+			expect(t.store().get("B1")!.state).toBe("done");
+			await t.reopen("again");
+		}
+		expect(t.requests).toHaveLength(4);
 	});
 });
 
@@ -420,9 +417,8 @@ describe("a quick item", () => {
 		const t = setup();
 		await t.call({ op: "add", items: [{ title: "Docs", ...READY, state: "todo", size: "quick" }] });
 		t.answer(verdict("Changes required", ["goal not met"]));
-		await expect(
-			t.call({ op: "done", id: "B1", completion: { ...DONE, summary: "goal not met yet", files: ["a.md"] } }),
-		).rejects.toThrow(/not completed/);
+		await t.call({ op: "done", id: "B1", completion: { ...DONE, summary: "goal not met yet", files: ["a.md"] } });
 		expect(t.requests).toHaveLength(1);
+		expect(t.store().get("B1")?.state).toBe("done");
 	});
 });

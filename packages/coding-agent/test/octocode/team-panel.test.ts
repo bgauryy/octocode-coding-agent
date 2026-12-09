@@ -73,10 +73,15 @@ describe("agents panel", () => {
 		const terminalRows = 24;
 		for (const width of [40, 80]) {
 			const rows = widgetLines(agents, "main", NOW, theme, width, [], terminalRows);
-			// Bound: a third of the terminal (8 of 24 rows): the header plus one row per agent fits.
+			// Bound: a third of the terminal (8 of 24 rows). Contract: each agent shown keeps its head and `⎿` rows, and
+			// the agents left out are counted in a `+N more` row.
 			expect(rows.length).toBeLessThanOrEqual(Math.floor(terminalRows / 3));
 			expect(rows.every((row) => visibleWidth(row) <= width)).toBe(true);
-			for (const agent of agents) expect(rows.filter((row) => row.includes(agent.id))).toHaveLength(1);
+			for (const agent of agents) expect(rows.filter((row) => row.includes(agent.id)).length).toBeLessThanOrEqual(1);
+			const shown = agents.filter((agent) => rows.some((row) => row.includes(agent.id)));
+			expect(shown.length).toBeGreaterThanOrEqual(1);
+			expect(rows.filter((row) => row.includes("⎿ reading files"))).toHaveLength(shown.length);
+			expect(rows.at(-1)).toContain(`+${agents.length - shown.length} more`);
 		}
 	});
 
@@ -107,56 +112,47 @@ describe("agents panel", () => {
 			theme,
 			48,
 		);
-		// The narrow form: tree, mark and name; the cut goal under the name; the model without its provider below.
-		expect(plain(rows)).toEqual([
-			" 🦑 main ○",
-			edge(48, " └ ⏺ research-a", "1m"),
-			"     Investigate Investigate Investigate Invest…",
-			"     a-very-long-model-name",
-		]);
+		// Contract: narrow widths keep the same head row (the goal is cut first); the model shows only on a wide terminal.
+		expect(plain(rows)).toEqual([" 🦑 main ○", " └ ⏺ research-a · Investigate Investigate I…  1m"]);
 		expect(rows.join("\n")).not.toMatch(/\b(age|working)\b/);
 		expect(rows.every((row) => visibleWidth(row) <= 48)).toBe(true);
 	});
 
 	it("elapsed time follows the member's join time at the head row's right edge in wide and narrow forms", () => {
-		const agents = [member("research-a", { parentId: "main", goal: "Inspect ".repeat(20) })];
-		// An idle agent draws ○: ⏺ means running only.
+		const agents = [member("research-a", { parentId: "main", status: "working", goal: "Inspect ".repeat(20) })];
 		const wide = plain(widgetLines(agents, "main", NOW, theme, 80));
 		const [head] = groupOf(wide, "research-a");
-		expect(head).toMatch(/^ └ ○ research-a · Inspect Inspect .*… {2}1m$/);
+		expect(head).toMatch(/^ └ ⏺ research-a · Inspect Inspect .*… {2}1m$/);
 		expect(wide).toHaveLength(2);
 		expect(widgetLines(agents, "main", NOW + 5_000, theme, 80)[1]).toMatch(/ {2}1m05s$/);
 		expect(plain(widgetLines(agents, "main", NOW, theme, 32))).toEqual([
 			" 🦑 main ○",
-			edge(32, " └ ○ research-a", "1m"),
-			"     Inspect Inspect Inspect In…",
+			" └ ⏺ research-a · Inspect I…  1m",
 		]);
 	});
 
-	it("narrow layout: below 60 columns the goal and the ↳ action take their own lines under the name", () => {
+	it("narrow layout: below 60 columns an agent keeps its head row and its ⎿ action row, the goal cut first", () => {
 		const id = "researcher-with-a-really-long-name-0001";
-		const head = (width: number) => edge(width, " └ ⏺ researcher-with-a-r… [researcher-…]", "1m");
 		const idle = widgetLines([member(id, { parentId: "main", goal: "Inspect ".repeat(20) })], "main", NOW, theme, 56);
-		expect(idle[1]).toBe(edge(56, " └ ○ researcher-with-a-r… [researcher-…]", "1m"));
-		expect(plain(idle)[2]).toMatch(/^ {5}Inspect Inspect .*…$/);
-		expect(idle).toHaveLength(3);
+		// An idle agent takes one row and says `idle` in its stats.
+		expect(plain(idle)[1]).toMatch(/^ └ ○ researcher-with-a-r… +researcher-… · .* {2}idle$/);
+		expect(idle).toHaveLength(2);
 		const busy = member(id, {
 			parentId: "main",
 			status: "working",
 			goal: "Inspect things",
 			activity: "localFetch x.ts",
 		});
-		for (const width of [56, 52, 48])
-			expect(widgetLines([busy], "main", NOW, theme, width)).toEqual([
-				" 🦑 main ○",
-				head(width),
-				"     Inspect things",
-				"     ↳ localFetch x.ts",
-			]);
+		for (const width of [56, 52, 48]) {
+			const lines = plain(widgetLines([busy], "main", NOW, theme, width));
+			expect(lines).toHaveLength(3);
+			expect(lines[1]).toMatch(/^ └ ⏺ researcher-with-a-r… +researcher-….* {2}1m$/);
+			expect(visibleWidth(lines[1])).toBe(width);
+			expect(lines[2]).toBe("     ⎿ localFetch x.ts");
+		}
 		const [wideHead, wideActivity] = groupOf(widgetLines([busy], "main", NOW, theme, 100), "researcher-with-a-r");
-		expect(wideHead).toBe(edge(100, " └ ⏺ researcher-with-a-r… [researcher-…] · Inspect things", "1m"));
-		expect(wideActivity.endsWith("↳ localFetch x.ts")).toBe(true);
-		expect(wideActivity.indexOf("↳")).toBe(wideHead.indexOf("Inspect things"));
+		expect(wideHead).toBe(edge(100, " └ ⏺ researcher-with-a-r…  researcher-… · Inspect things", "1m"));
+		expect(wideActivity).toBe("     ⎿ localFetch x.ts");
 	});
 
 	const team = [
@@ -201,15 +197,19 @@ describe("agents panel", () => {
 		// Rows with a goal share its separator; a goal-less grandchild has only its usage separator.
 		expect(new Set([rows[0], rows[2]].map((row) => row.indexOf(" · "))).size).toBe(1);
 		expect(rows[0].indexOf("Find where")).toBe(rows[2].indexOf("Review the diff"));
-		// Expanded activity starts under the shared goal column, not inside the head row.
-		const activities = groups.map(([, detail]) => lines[lines.indexOf(detail) + 1]);
-		expect(activities[0].indexOf("↳")).toBe(rows[0].indexOf("Find where"));
-		expect(activities[1].indexOf("↳")).toBe(activities[0].indexOf("↳"));
+		// Contract: the `⎿` row starts under the name, so each action is read under the agent that does it.
+		const activities = groups.map(([, detail]) => detail);
+		expect(activities[0].indexOf("⎿")).toBe(rows[0].indexOf("researcher-3fa9"));
+		expect(activities[1].indexOf("⎿")).toBe(rows[1].indexOf("general-77aa"));
 		for (const row of rows) expect(row).not.toContain("›");
-		// Cost, cache, tool calls and locks end every detail line at the terminal's edge.
-		const spend = ["  ≈$0.04 · 12 tool calls", "  1 tool call", "  3 tool calls · 1 lock"];
+		// Model, cache, tool calls and locks end every row under an agent at the terminal's edge (cost is on the head).
+		const spend = [
+			"claude-opus-4-5 · 12 tool calls",
+			"claude-haiku-4-5 · 1 tool call",
+			"gpt-5 · 3 tool calls · 1 lock",
+		];
 		for (const [index, [, detail]] of groups.entries()) {
-			expect(detail.endsWith(spend[index]), detail).toBe(true);
+			expect(detail.endsWith(`  ${spend[index]}`), detail).toBe(true);
 			expect(visibleWidth(detail)).toBe(160);
 		}
 		expect(lines.every((row) => visibleWidth(row) <= 160)).toBe(true);
@@ -220,21 +220,21 @@ describe("agents panel", () => {
 		const squash = (line: string | undefined) => line!.replace(/ +/g, " ");
 		// No tally and no cost on the root row: the marks say the states, and the footer's Σ is the one total.
 		expect(squash(lines[0])).toBe(" 🦑 main-aaaaaa ○");
-		// The head says who, what, elapsed time and tokens; detail and activity stay below it.
-		expect(squash(lines[1])).toBe(" ├ ⏺ researcher-3fa9 [researcher] · Find where tools register 2m14s · 15k tok");
-		expect(squash(lines[2])).toBe(" │ claude-opus-4-5 ≈$0.04 · 12 tool calls");
-		expect(squash(lines[3])).toContain("↳ localSearch registerTool");
+		// The head says who, what, elapsed time, tokens and cost; the action and detail cells are on the row under it.
+		expect(squash(lines[1])).toBe(
+			" ├ ⏺ researcher-3fa9 researcher · Find where tools register 2m14s · 15k tok · ≈$0.04",
+		);
+		expect(squash(lines[2])).toBe(" │ ⎿ localSearch registerTool claude-opus-4-5 · 12 tool calls");
 		// A grandchild sits under its parent with the tree line beside it.
-		expect(squash(lines[4])).toBe(" │ └ ⏺ general-77aa 5s");
-		expect(squash(lines[5])).toBe(" │ claude-haiku-4-5 1 tool call");
-		expect(squash(lines[6])).toContain("↳ bash yarn test");
-		// The waiting messages close the goal cell; the locks are on the detail line.
-		expect(squash(lines[7])).toBe(" └ ○ reviewer-a1b2 [reviewer] · Review the diff ✉ 1 45s · 5k tok");
-		expect(squash(lines[8])).toBe(" gpt-5 3 tool calls · 1 lock");
-		expect(lines).toHaveLength(9);
-		expect(lines.join("\n")).not.toMatch(/working|idle|🐙/);
+		expect(squash(lines[3])).toBe(" │ └ ⏺ general-77aa 5s");
+		expect(squash(lines[4])).toBe(" │ ⎿ bash yarn test claude-haiku-4-5 · 1 tool call");
+		// The waiting messages close the goal cell; the locks are on the detail row.
+		expect(squash(lines[5])).toBe(" └ ○ reviewer-a1b2 reviewer · Review the diff ✉ 1 idle · 5k tok");
+		expect(squash(lines[6])).toBe(" gpt-5 · 3 tool calls · 1 lock");
+		expect(lines).toHaveLength(7);
+		expect(lines.join("\n")).not.toMatch(/working|🐙/);
 		// A type the id already starts with (`researcher-3fa9`) still shows on the visible row.
-		expect(lines[1]).toContain("[researcher]");
+		expect(lines[1]).toContain("researcher ");
 		// Provider prefixes stay out of the panel.
 		expect(lines.join("\n")).not.toMatch(/anthropic\//);
 	});
@@ -246,32 +246,24 @@ describe("agents panel", () => {
 			const start = lines.findIndex((line) => line.includes("researcher-3fa9"));
 			return { lines, head: lines[start], below: lines.slice(start + 1, start + 3) };
 		};
+		// Contract: the same two rows at every width; the goal is cut first, then the cost leaves the stats; the model and
+		// tool-call cells of an open agent join the `⎿` row from 120 columns.
 		const wide = at(120);
 		expect(wide.head).toBe(
-			edge(120, " ├ ⏺ researcher-3fa9 [researcher] · Find where tools register", "2m14s · 15k tok"),
+			edge(120, " ├ ⏺ researcher-3fa9  researcher   · Find where tools register", "2m14s · 15k tok · ≈$0.04"),
 		);
-		expect(wide.below[0]).toBe(edge(120, " │   claude-opus-4-5", "≈$0.04 · 12 tool calls"));
-		expect(wide.below[1].endsWith("↳ localSearch registerTool")).toBe(true);
-		expect(wide.below[1].indexOf("↳")).toBe(wide.head.indexOf("Find where"));
+		expect(wide.below[0]).toBe(edge(120, " │   ⎿ localSearch registerTool", "claude-opus-4-5 · 12 tool calls"));
 		const medium = at(70);
-		expect(medium.head).toMatch(/^ ├ ⏺ researcher-3fa9 \[researcher\] · Find .*… {2}2m14s · 15k tok$/);
-		expect(medium.below[0]).toBe(edge(70, " │   claude-opus-4-5", "≈$0.04 · 12 tool calls"));
-		expect(medium.below[1]).toBe(" │   ↳ localSearch registerTool");
+		expect(medium.head).toMatch(/^ ├ ⏺ researcher-3fa9  researcher +· Find .*… {2}2m14s · 15k tok( · ≈\$0\.04)?$/);
+		expect(medium.below[0]).toBe(" │   ⎿ localSearch registerTool");
 		const narrow = at(60);
-		expect(narrow.head).toMatch(/^ ├ ⏺ researcher-3fa9 \[researcher\] · Find .*… {2}2m14s · 15k tok$/);
-		expect(narrow.below).toEqual([
-			edge(60, " │   claude-opus-4-5", "≈$0.04 · 12 tool calls"),
-			" │   ↳ localSearch registerTool",
-		]);
-		expect(narrow.lines.join("\n")).toMatch(/reviewer-a1b2 \[reviewer\].*✉ 1/);
+		expect(narrow.head).toMatch(/^ ├ ⏺ researcher-3fa9  researcher +· .*2m14s · 15k tok( · ≈\$0\.04)?$/);
+		expect(narrow.below[0]).toBe(" │   ⎿ localSearch registerTool");
+		expect(narrow.lines.join("\n")).toMatch(/reviewer-a1b2 +reviewer.*✉ 1/);
 		const compact = at(56);
-		expect(compact.head).toBe(edge(56, " ├ ⏺ researcher-3fa9 [researcher]", "2m14s · 15k tok"));
-		expect(compact.lines.slice(2, 5)).toEqual([
-			" │   Find where tools register",
-			edge(56, " │   claude-opus-4-5", "≈$0.04 · 12 tool calls"),
-			" │   ↳ localSearch registerTool",
-		]);
-		expect(compact.lines.join("\n")).toContain(" └ ○ reviewer-a1b2 [reviewer] · ✉ 1");
+		expect(compact.head).toMatch(/^ ├ ⏺ researcher-3fa9  researcher +.*2m14s · 15k tok( · ≈\$0\.04)?$/);
+		expect(compact.lines[2]).toBe(" │   ⎿ localSearch registerTool");
+		expect(compact.lines.join("\n")).toMatch(/ └ ○ reviewer-a1b2 +reviewer +.*✉ 1/);
 	});
 
 	it("keeps a long activity whole below the head without dropping head-row tokens or detail cache", () => {
@@ -290,15 +282,13 @@ describe("agents panel", () => {
 		const lines = widgetLines([member("main-aaaaaa"), busy], "main-aaaaaa", NOW, theme, 70);
 		const [row, stats] = groupOf(lines, "glowing-prawn");
 		expect(row).toBe(edge(70, " └ ⏺ glowing-prawn · ask parent a color, sleep, report", "5s · 410 tok"));
-		expect(stats).toBe(edge(70, "     claude-haiku-5-5", "99% cached"));
-		const action = lines[lines.indexOf(stats) + 1];
-		expect(action.trim()).toBe("↳ Running shell: sleep 25");
-		expect(action.indexOf("↳")).toBe(row.indexOf("ask parent"));
+		// Below 120 columns the action row carries no detail cells: the action stays whole and under the name.
+		expect(stats).toBe("     ⎿ Running shell: sleep 25");
 		const wide = widgetLines([member("main-aaaaaa"), busy], "main-aaaaaa", NOW, theme, 200);
 		expect(groupOf(wide, "glowing-prawn")[0]).toBe(
 			edge(200, " └ ⏺ glowing-prawn · ask parent a color, sleep, report", "5s · 410 tok"),
 		);
-		expect(wide.some((line) => line.includes("↳ Running shell: sleep 25"))).toBe(true);
+		expect(wide.some((line) => line.includes("⎿ Running shell: sleep 25"))).toBe(true);
 	});
 
 	it("keeps a departed agent as a neutral row for FINISHED_MS, after the live ones", () => {
@@ -313,18 +303,18 @@ describe("agents panel", () => {
 			{ ...live, updatedAt: at },
 		];
 		const lines = widgetLines([main, live], "main-aaaaaa", NOW, theme, 120, [], undefined, finished);
-		// The root row has no tally: each agent's mark says its state, and `left` is on the departed agent's ↳ line.
+		// The root row has no tally: each agent's mark says its state, and `left` is on the departed agent's ⎿ line.
 		expect(lines).toEqual([
 			" 🦑 main-aaaaaa ○",
 			edge(120, " ├ ⏺ wobbly-siphon", "1m"),
 			edge(120, " └ ○ sly-crab", "15s"),
-			"     ↳ left",
+			"     ⎿ left",
 		]);
 		// The elapsed time stays the run's length while the row is shown (`FINISHED_MS` after it left, inclusive).
 		const later = widgetLines(beat(lastShown), "main-aaaaaa", lastShown, theme, 120, [], undefined, finished);
 		expect(later.slice(later.findIndex((line) => line.includes("sly-crab")))).toEqual([
 			edge(120, " └ ○ sly-crab", "15s"),
-			"     ↳ left",
+			"     ⎿ left",
 		]);
 		// Then the row is gone; a lone departed agent keeps the panel for that long only.
 		expect(
@@ -371,10 +361,10 @@ describe("agents panel", () => {
 		// 72k new prompt tokens and 35k output; the 1.128M cache reads show as the cached share. The root row has no total.
 		expect(lines).toEqual([
 			" 🦑 main-aaaaaa ○",
-			" ├ ○ researcher-3fa9 [researcher] 1m · 107k tok",
-			" │ ≈$2.28 · 94% cached · 2 tool calls",
-			" └ ○ general-77aa 1m · 4.5k tok",
-			" cost n/a · 1 tool call",
+			" ├ ○ researcher-3fa9 researcher idle · 107k tok · ≈$2.28",
+			" │ 94% cached · 2 tool calls",
+			" └ ○ general-77aa idle · 4.5k tok · cost n/a",
+			" 1 tool call",
 		]);
 	});
 
@@ -494,10 +484,11 @@ describe("panel traffic", () => {
 		expect(lines.join("\n")).toContain(`#${mine}`);
 		// The message block follows its sender's row and stats line, under the sender's tree line.
 		const at = lines.findIndex((line) => line.includes(`#${mine}`));
-		expect(lines[at - 2]).toMatch(/^ ├ ○ researcher-bbbbbb \[researcher\] {2,}\S+$/);
-		// The detail keeps the model; type and elapsed time stay on the head row above it.
-		expect(lines[at - 1]).toBe(" │   claude-haiku-4-5");
+		expect(lines[at - 2]).toMatch(/^ ├ ○ researcher-bbbbbb  researcher {2,}idle$/);
+		// The detail cells keep the model at the right edge; type and elapsed time stay on the head row above it.
+		expect(lines[at - 1]).toMatch(/^ │ {3} +claude-haiku-4-5$/);
 		expect(visibleWidth(lines[at - 2])).toBe(200);
+		expect(visibleWidth(lines[at - 1])).toBe(200);
 		expect(lines[at]).toMatch(new RegExp(`^ │   ✉ #${mine} → tester-cccccc · queued · `));
 		expect(lines[at + 1]).toBe(' │     "ours"');
 		expect(lines.join("\n")).not.toContain("theirs");
@@ -522,7 +513,7 @@ describe("panel traffic", () => {
 		const block = lines.slice(lines.indexOf(heads[0]));
 		expect(block).toHaveLength(3);
 		expect(plain(block)[2]).toMatch(/^ {8}y+…"$/);
-		expect(plain(lines)[1]).toMatch(/^ └ ○ researcher-bbbbbb \[researcher\] · x+… {2}\S+$/);
+		expect(plain(lines)[1]).toMatch(/^ └ ○ researcher-bbbbbb  researcher · x+… {2}\S+$/);
 		expect(lines.every((line) => visibleWidth(line) <= 60)).toBe(true);
 		expect(lines.join("\n")).not.toContain("...");
 	});
@@ -544,5 +535,49 @@ describe("background subagents in the footer", () => {
 		view.stop(ctx);
 		expect(ctx.ui.statuses.get("octocode-running")).toBeUndefined();
 		team.stop();
+	});
+});
+
+describe("the subagent list: a head row and an action row per live agent", () => {
+	const working = (count: number) =>
+		Array.from({ length: count }, (_, index) =>
+			member(`worker-${index}`, {
+				parentId: "main",
+				status: "working",
+				goal: `Goal number ${index}`,
+				activity: `shell: task ${index}`,
+			}),
+		);
+
+	it("shows every live agent's current activity with three agents at 80 and 120 columns", () => {
+		for (const width of [80, 120]) {
+			const lines = plain(widgetLines([member("main"), ...working(3)], "main", NOW, theme, width));
+			expect(lines.every((line) => visibleWidth(line) <= width)).toBe(true);
+			for (let index = 0; index < 3; index += 1) {
+				const at = lines.findIndex((line) => line.includes(`worker-${index}`));
+				expect(at, `worker-${index} at ${width}`).toBeGreaterThan(0);
+				expect(lines[at]).toContain(`Goal number ${index}`);
+				expect(lines[at + 1]).toMatch(new RegExp(`^ [│ ] {3}⎿ shell: task ${index}$`));
+			}
+		}
+	});
+
+	it("keeps at most 10 rows with 12 agents: live agents keep their action rows, the rest are counted", () => {
+		const idle = Array.from({ length: 4 }, (_, index) =>
+			member(`rest-${index}`, { parentId: "main", goal: "Waiting" }),
+		);
+		for (const width of [80, 120]) {
+			const lines = plain(widgetLines([member("main"), ...working(8), ...idle], "main", NOW, theme, width));
+			expect(lines.length).toBeLessThanOrEqual(10);
+			const shown = lines.filter((line) => /worker-\d/.test(line));
+			expect(shown.length).toBeGreaterThan(0);
+			// Every live agent shown has its action row right under it; idle agents leave first.
+			for (const line of shown) {
+				const at = lines.indexOf(line);
+				expect(lines[at + 1]).toMatch(/^ [│ ] {3}⎿ shell: task \d$/);
+			}
+			expect(lines.join("\n")).not.toContain("rest-");
+			expect(lines.at(-1)).toContain(`+${12 - shown.length} more`);
+		}
 	});
 });
