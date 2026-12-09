@@ -171,14 +171,3 @@ export function validateRegistryLock(
 		throw new Error(`Missing ${directName}@${directVersion} in installer lock`);
 	return true;
 }
-
-export function validateReleaseMetadata(name, mapping, metadata, registry) {
-	if (metadata?.version !== mapping.version || metadata.dist?.integrity !== mapping.integrity) {
-		throw new Error(`Registry metadata mismatch for ${name}@${mapping.version}`);
-	}
-	const tarball = new URL(metadata.dist.tarball);
-	const expected = new URL(registry);
-	if (tarball.origin !== expected.origin || !tarball.pathname.startsWith(expected.pathname)) {
-		throw new Error(`Unexpected registry tarball for ${name}: ${tarball}`);
-	}
-}

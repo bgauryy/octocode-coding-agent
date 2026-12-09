@@ -3,19 +3,13 @@
 	"workspaces": {
 		".": {
 			// `scripts/build/build-workspace-state.mjs` reads Mermaid from the webview workspace's dependency (listed there).
-			// `scripts/build/stage-binary.mjs` resolves `@octocodeai/octocode-mcp/package.json` from the coding-agent package, which lists it.
 			// `crates/octocode-tui/tests/fixtures/mermaid/gen.mjs` resolves `grok-mermaid` from the coding-agent package, which lists it.
 			"ignoreDependencies": ["mermaid", "grok-mermaid"],
-			// macOS `sample`: `scripts/test/rust-tui-smoke.mjs` records the host's stack beside a failed scenario's screens.
-			"ignoreBinaries": ["sample"],
+
 			// Build inputs and developer commands invoked by path rather than static imports.
 			"entry": [
-				"scripts/agent-eval/{run,compare,r13-measure}.mjs",
-				"scripts/agent-eval/fixtures/checks/*.mjs",
 				"scripts/check/agent-treeshake-smoke-entry.ts",
 				"scripts/check/browser-smoke-entry.ts",
-				"scripts/release/stage-registry-release.mjs",
-				"scripts/release/use-local-packages.mjs",
 				// `node --test --test-global-setup` (root and tui test scripts).
 				"node-test.global.ts",
 				// Regenerates the Rust TUI Mermaid test suite from the Node renderer.

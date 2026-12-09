@@ -183,7 +183,7 @@ console.log("Building packages for tests...");
 run("yarn run build:offline");
 console.log();
 
-// OCTOCODE_RELEASE_SKIP_TESTS=1 skips the test suite, e.g. when it already passed in `yarn run release:local`
+// OCTOCODE_RELEASE_SKIP_TESTS=1 skips the test suite,
 // and an overloaded machine makes timing-sensitive tests fail. Checks and the install check still run.
 if (process.env.OCTOCODE_RELEASE_SKIP_TESTS === "1") {
 	console.log("Skipping tests (OCTOCODE_RELEASE_SKIP_TESTS=1)\n");

@@ -2,7 +2,7 @@
 
 A map of Octocode's own features. Each line links to the one page that explains it; nothing is explained twice.
 
-The native runtime loads automatically. Octocode has no extensions: features add no CLI flags (`--extension`, `-e` and `--no-extensions` are unknown; `--plan` is built in), and a leftover `extensions` settings key is ignored with a warning. MCP is core and has no switch. Extend the agent with [plugins](plugins.md) and [hooks](hooks.md). Permission checks, reservations and your command hooks run in that order on every tool call. Child sessions have fewer capabilities than the main one; `/help` lists the commands of the current mode.
+The native runtime loads automatically. Octocode has no extensions: features add no CLI flags (`--extension`, `-e` and `--no-extensions` are unknown; `--plan` is built in), and a leftover `extensions` settings key is removed when settings load (the original file is kept as a `.bak` backup). MCP is core and has no switch. Extend the agent with [plugins](plugins.md) and [hooks](hooks.md). Permission checks, reservations and your command hooks run in that order on every tool call. Child sessions have fewer capabilities than the main one; `/help` lists the commands of the current mode.
 
 ```mermaid
 flowchart LR

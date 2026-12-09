@@ -31,7 +31,9 @@ Octocode is a fork of [Pi](https://github.com/earendil-works/pi): Pi's agent loo
 
 ## Run from source
 
-Needs Node.js 24.15 or newer within Node 24 (`.node-version` pins the line) and the sibling `octocode` repository checked out at `../octocode` on the `octocode-20.0.0` branch (its default branch lacks the needed packages). `packages/coding-agent/package.json` links the sibling packages `octocode-mcp`, `octocode-native` and `octocode-browser-tools` with `link:`; build them first, native binaries included. The browser package must accept `--mcp --browser-lifetime=host`: Octocode owns Chrome across child connections and cleans up when the parent session ends. It also links `@octocodeai/octocode-sandbox-runtime`, Octocode's fork of `@anthropic-ai/sandbox-runtime`, from a checkout at `../octocode-sandbox-runtime` on its `octocode` branch: build it with `npm ci && npm run build` and add its prebuilt helpers as its `FORK.md` describes.
+Needs Node.js 24.15 or newer within Node 24 (`.node-version` pins the line) `@octocodeai/octocode-mcp`, `octocode-native` and `octocode-browser-tools` install from npm at the versions `packages/coding-agent/package.json` pins. The browser package must accept `--mcp --browser-lifetime=host`: Octocode owns Chrome across child connections and cleans up when the parent session ends. `packages/coding-agent/package.json` links `@octocodeai/octocode-sandbox-runtime`, Octocode's fork of `@anthropic-ai/sandbox-runtime`, from a checkout at `../octocode-sandbox-runtime` on its `octocode` branch: build it with `npm ci && npm run build` and add its prebuilt helpers as its `FORK.md` describes.
+
+`./install.sh` checks these prerequisites (Node, yarn, Rust per `Cargo.toml`, the sandbox runtime checkout), runs `yarn install --immutable` and `yarn build`; `./start.sh [args]` then runs the built CLI and tells you to run `./install.sh` if there is no build. To run from source instead:
 
 ```sh
 yarn install --immutable
@@ -43,12 +45,12 @@ To update one hydrated provider, run `yarn run generate:models --providers openr
 
 Inside the app: `/providers` connects an account, `/model` picks a model, `/help` lists commands.
 
-| Command                      | Does                                                                                                  |
-| ---------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Command                      | Does                                                                                                              |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | `yarn start research --help` | The research CLI (`@octocodeai/octocode-mcp`; also `octocode-cli` in agent shells, where `octocode` is the agent) |
-| `yarn start native --help`   | The native helper CLI                                                                                 |
-| `yarn run build:offline`     | Builds every workspace after hydration; run `node packages/coding-agent/dist/bundle/cli.js`           |
-| `yarn run build`             | Refreshes model data, then builds                                                                     |
+| `yarn start native --help`   | The native helper CLI                                                                                             |
+| `yarn run build:offline`     | Builds every workspace after hydration; run `node packages/coding-agent/dist/bundle/cli.js`                       |
+| `yarn run build`             | Refreshes model data, then builds                                                                                 |
 
 ## Verify
 
@@ -61,13 +63,13 @@ flowchart LR
 | --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `yarn run check`                                                                        | Typecheck, Oxlint, format check, browser smoke, workspace subpaths, bundle and favicon freshness, package, database and MCP boundaries, paid-test isolation, generated reference pages, Knip; rewrites nothing                                                                                                                                                       |
 | `yarn oxfmt <files>`                                                                    | Formats those files (`yarn run format` formats everything)                                                                                                                                                                                                                                                                                                           |
-| `yarn vitest run --config vitest.octocode.config.ts [paths]` in `packages/coding-agent` | Native suite (`test/octocode/`); `yarn run test:changed` runs only tests for changed files                                                                                                                                                                                                                                                                           |
+| `yarn vitest run --config vitest.octocode.config.ts [paths]` in `packages/coding-agent` | Native suite (`test/octocode/`)                                                                                                                                                                                                                                                                                                                                      |
 | `yarn vitest run [paths]` in `packages/coding-agent`                                    | Core suite                                                                                                                                                                                                                                                                                                                                                           |
 | `yarn workspace @octocodeai/octocode-agent run test:e2e`                                | Real sessions on a scripted model, no network; holds the prompt-size ceilings. `OCTOCODE_E2E_CHROME=1` adds the headless-Chrome browser cases, `OCTOCODE_E2E_SOAK=1` the full 320-turn soak                                                                                                                                                                          |
 | `yarn workspace @octocodeai/octocode-agent run test:architecture`                       | Layering rules in the coding-agent                                                                                                                                                                                                                                                                                                                                   |
 | `yarn workspace <name> run test:live`                                                   | Paid tests (`*.live.test.ts`: real provider or model requests, so they cost money) of that workspace; no default `test` script, `./test.sh` or `yarn run check` runs them, whatever keys the shell exports. The tests also need their own credentials and flags (provider API keys, `TESTKIT_LIVE=1`); `ai`, `coding-agent` and `octocode-agentic-testkit` have them |
-| `yarn run test:scripts`                                                                 | Node tests for `scripts/` (not `scripts/agent-eval/`)                                                                                                                                                                                                                                                                                                                |
-| `yarn run test:agentic`                                                                 | Agent-behavior suites: the agentic testkit's free tests and `scripts/agent-eval/` tests; not part of `./test.sh`                                                                                                                                                                                                                                                     |
+| `yarn run test:scripts`                                                                 | Node tests for `scripts/`                                                                                                                                                                                                                                                                                                                                            |
+| `yarn run test:agentic`                                                                 | Agent-behavior suites: the agentic testkit's free tests; not part of `./test.sh`                                                                                                                                                                                                                                                                                     |
 | `yarn run test:conformance`                                                             | Offline checks of the current CLI and Rust loop using the agentic testkit and simulator, plus child budgets, steering and resume. Requires `yarn build:rust-napi`. Also runs with the simulator's `test` and `verify` commands.                                                                                                                                      |
 | `./test.sh`                                                                             | Every code and UI test with isolated home, config, credentials and temp dir (needs `fd`, `rg`); `yarn run test` is its workspace runner                                                                                                                                                                                                                              |
 | `yarn run test:tmux`, `yarn run test:mcp-conformance`                                   | tmux and MCP conformance suites                                                                                                                                                                                                                                                                                                                                      |
@@ -117,7 +119,7 @@ flowchart LR
   D -->|any failure| F[Refuse]
 ```
 
-`publish:dry` rehearses; `publish` also requires a clean tree and dependency versions on npm. Local packaging (`pack:packages`, `release:local`) turns `link:` and `file:` dependencies into absolute `file:` references in disposable artifacts: they depend on the sibling checkout and are not portable. What each script does: [scripts/README.md](scripts/README.md).
+`publish:dry` rehearses; `publish` also requires a clean tree and dependency versions on npm. What each script does: [scripts/README.md](scripts/README.md).
 
 ### Publish the agentic testkit
 
@@ -131,26 +133,6 @@ npm publish --access public
 
 Bump `version` and move the CHANGELOG's Unreleased entries under it first. The `agentic-testkit` GitHub workflow runs
 the same checks on Linux and macOS with Node 24 and 26.
-
-### Validate a registry release candidate
-
-Staging runs after `yarn run build:offline`, rewrites no development manifest and publishes nothing. Supply a reviewed JSON map: `schemaVersion: 1` and a `packages` object keyed by dependency name, each with an exact `version`, its `sourceRevision` and the registry's `sha512-…` `integrity` (include reviewed native platform packages and other sibling transitive packages). Seed a disposable registry with the candidate and the reviewed sibling tarballs, then:
-
-```sh
-node scripts/release/stage-registry-release.mjs --prepare --map /path/to/map.json \
-  --registry http://127.0.0.1:4873/ --out /tmp/octocode-registry-candidate
-
-# once the registry serves the exact tarballs:
-node scripts/release/stage-registry-release.mjs --verify --map /path/to/map.json \
-  --registry http://127.0.0.1:4873/ --out /tmp/octocode-registry-candidate
-```
-
-| Phase       | Does                                                                                                                                                                                                                                                                                                                                                |
-| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--prepare` | Saves tarballs, checksums and the map digest in `candidate.json`                                                                                                                                                                                                                                                                                    |
-| `--verify`  | Checks registry metadata and integrities, creates an installer lock under the output directory, installs the single staged tarball in a clean consumer, and checks both CLI entries, public imports, roles, research skills, model data and `--help` paths with isolated configuration. Keeps its bytes on failure; discards any prior fixture lock |
-
-A disposable-registry result is not a production lock: after the dependency tarballs are published, rerun `--verify --registry https://registry.npmjs.org/` on the same tarballs, then review and copy the verified lock through the release process. The command never publishes and refuses to write a fixture lock into the production installer-lock directory. Check supported OS/CPU/libc variants separately so native binaries load. `yarn run check:package-install` covers the local multi-tarball graph instead.
 
 ## Packages
 

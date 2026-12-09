@@ -98,7 +98,7 @@ export function getNativeSkillsDir(): string {
 
 /**
  * The public Octocode skill collection (`octocode-research`, `octocode-roast`, ...): `skills/` of the installed
- * `@octocodeai/octocode-mcp` package, or `skills/` next to a standalone executable, which `stage-binary` fills from it.
+ * `@octocodeai/octocode-mcp` package, or `skills/` next to a standalone executable.
  * Undefined when neither exists, so a build without the research CLI lists no collection.
  */
 export function getOctocodeSkillsDir(): string | undefined {

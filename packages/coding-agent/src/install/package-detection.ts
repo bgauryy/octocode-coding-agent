@@ -31,7 +31,7 @@ export function findNodePackageDir(startDir: string): string {
 	while (dir !== dirname(dir)) {
 		if (existsSync(join(dir, "package.json"))) {
 			const parent = dirname(dir);
-			// build:binary places Bun's metadata inside dist/. Node still needs the
+			// A compiled binary keeps its metadata inside dist/. Node still needs the
 			// package root so its dist-relative asset paths do not become dist/dist/.
 			if (basename(dir) === "dist" && existsSync(join(parent, "package.json"))) {
 				return parent;

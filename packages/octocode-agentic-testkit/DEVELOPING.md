@@ -5,7 +5,7 @@ repository (the workspace, `models.json`, the Octocode Agent bundle, the reposit
 
 ## Run the suites
 
-Run these in `packages/octocode-agentic-testkit`. From the repository root, `yarn test:agentic` runs `yarn test` here plus the `scripts/agent-eval/` tests; the root `yarn test` leaves both out.
+Run these in `packages/octocode-agentic-testkit`. From the repository root, `yarn test:agentic` runs `yarn test` here; the root `yarn test` leaves it out.
 
 | Goal                                     | Command                                            | Cost                                     |
 | ---------------------------------------- | -------------------------------------------------- | ---------------------------------------- |
